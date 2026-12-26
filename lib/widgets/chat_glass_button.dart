@@ -2,10 +2,12 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_control_style.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_spec.dart';
 import '../theme/app_typography.dart';
+import 'shared/app_press_feedback.dart';
 
 /// Shared frosted/glass button surface used by composer and top bar chrome.
 class ChatGlassButton extends StatelessWidget {
@@ -102,9 +104,9 @@ class ChatGlassButton extends StatelessWidget {
           colors.semantic.text.inverse.withValues(alpha: 0),
         ];
 
-    return _PressableScale(
+    return AppPressFeedback(
       enabled: enabled,
-      pressedScale: 0.94,
+      pressedScale: 0.97,
       child: Material(
         key: buttonKey,
         color: Colors.transparent,
@@ -119,8 +121,8 @@ class ChatGlassButton extends StatelessWidget {
             borderRadius: borderRadius,
           ),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
+            duration: context.motionDuration(colors.core.motion.quick),
+            curve: colors.core.motion.easeOut,
             decoration: BoxDecoration(
               borderRadius: borderRadius,
               boxShadow: [
@@ -258,52 +260,6 @@ class ChatGlassButton extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Press feedback wrapper for buttons that should keep their own tap logic.
-class _PressableScale extends StatefulWidget {
-  const _PressableScale({
-    required this.child,
-    this.enabled = true,
-    this.pressedScale = 0.9,
-  });
-
-  final Widget child;
-  final bool enabled;
-  final double pressedScale;
-
-  @override
-  State<_PressableScale> createState() => _PressableScaleState();
-}
-
-class _PressableScaleState extends State<_PressableScale> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (!widget.enabled) {
-      return;
-    }
-    if (_pressed != value) {
-      setState(() => _pressed = value);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isActivePressed = _pressed && widget.enabled;
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: AnimatedScale(
-        scale: isActivePressed ? widget.pressedScale : 1,
-        duration: Duration(milliseconds: isActivePressed ? 90 : 240),
-        curve: isActivePressed ? Curves.easeOutCubic : Curves.easeOutBack,
-        child: widget.child,
       ),
     );
   }

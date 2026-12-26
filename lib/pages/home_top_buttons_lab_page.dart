@@ -4,7 +4,6 @@ import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/chat_glass_button.dart';
-import '../widgets/chat_header_button.dart';
 import '../widgets/chat_top_chrome_motion.dart';
 import '../widgets/chat_top_bar_button.dart';
 
@@ -226,16 +225,6 @@ class _HomeTopButtonsLabSceneState extends State<_HomeTopButtonsLabScene> {
                                     tooltip: '会话列表',
                                     onPressed: () {},
                                     motion: motion,
-                                    shadowSpec:
-                                        const ChatHeaderButtonShadowSpec(
-                                      nearShadowAlpha: 0.13,
-                                      nearShadowBlur: 26,
-                                      nearShadowOffsetY: 10,
-                                      farShadowAlpha: 0.1,
-                                      farShadowBlur: 12,
-                                      farShadowOffsetY: 5,
-                                      highlightAlpha: 0.26,
-                                    ),
                                   ),
                                   SizedBox(width: widget.spacing.xs),
                                   Transform.translate(
@@ -256,16 +245,6 @@ class _HomeTopButtonsLabSceneState extends State<_HomeTopButtonsLabScene> {
                                         width: workspaceButtonMaxWidth,
                                         onPressed: () {},
                                         motion: motion,
-                                        shadowSpec:
-                                            const ChatHeaderButtonShadowSpec(
-                                          nearShadowAlpha: 0.09,
-                                          nearShadowBlur: 20,
-                                          nearShadowOffsetY: 7,
-                                          farShadowAlpha: 0.06,
-                                          farShadowBlur: 8,
-                                          farShadowOffsetY: 3,
-                                          highlightAlpha: 0.21,
-                                        ),
                                       ),
                                     ),
                                   ),
@@ -291,16 +270,6 @@ class _HomeTopButtonsLabSceneState extends State<_HomeTopButtonsLabScene> {
                                     tooltip: '新建对话',
                                     onPressed: () {},
                                     motion: motion,
-                                    shadowSpec:
-                                        const ChatHeaderButtonShadowSpec(
-                                      nearShadowAlpha: 0.11,
-                                      nearShadowBlur: 22,
-                                      nearShadowOffsetY: 8,
-                                      farShadowAlpha: 0.08,
-                                      farShadowBlur: 9,
-                                      farShadowOffsetY: 4,
-                                      highlightAlpha: 0.24,
-                                    ),
                                   ),
                                   SizedBox(width: widget.spacing.xxs + 2),
                                   ChatTopBarButton(
@@ -310,20 +279,11 @@ class _HomeTopButtonsLabSceneState extends State<_HomeTopButtonsLabScene> {
                                     buttonKey: const ValueKey(
                                       'debug-test-cases-button',
                                     ),
+                                    secondary: true,
                                     icon: Icons.science_outlined,
                                     tooltip: '测试案例',
                                     onPressed: () {},
                                     motion: motion,
-                                    shadowSpec:
-                                        const ChatHeaderButtonShadowSpec(
-                                      nearShadowAlpha: 0.1,
-                                      nearShadowBlur: 21,
-                                      nearShadowOffsetY: 8,
-                                      farShadowAlpha: 0.07,
-                                      farShadowBlur: 9,
-                                      farShadowOffsetY: 4,
-                                      highlightAlpha: 0.23,
-                                    ),
                                   ),
                                   SizedBox(width: widget.spacing.xxs + 2),
                                   ChatTopBarButton(
@@ -333,22 +293,13 @@ class _HomeTopButtonsLabSceneState extends State<_HomeTopButtonsLabScene> {
                                     buttonKey: const ValueKey(
                                       'debug-turn-inspector-button',
                                     ),
+                                    secondary: true,
                                     icon: Icons.bug_report_outlined,
                                     tooltip: '调试检查器',
                                     onPressed: widget.debugInspectorEnabled
                                         ? widget.onToggleDebugInspector
                                         : null,
                                     motion: motion,
-                                    shadowSpec:
-                                        const ChatHeaderButtonShadowSpec(
-                                      nearShadowAlpha: 0.1,
-                                      nearShadowBlur: 21,
-                                      nearShadowOffsetY: 8,
-                                      farShadowAlpha: 0.07,
-                                      farShadowBlur: 9,
-                                      farShadowOffsetY: 4,
-                                      highlightAlpha: 0.23,
-                                    ),
                                   ),
                                 ],
                               ),

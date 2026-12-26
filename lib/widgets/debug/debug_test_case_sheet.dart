@@ -159,6 +159,7 @@ class DebugTestCaseSheet extends StatelessWidget {
 
   List<(String, List<DebugTestCase>)> _groupCases(List<DebugTestCase> items) {
     const groupOrder = <String>[
+      'visualization',
       'ask-user-question',
       'tool-call',
       'confirmation',
@@ -182,6 +183,8 @@ class DebugTestCaseSheet extends StatelessWidget {
 
   String _groupTitle(String group) {
     switch (group) {
+      case 'visualization':
+        return '可视化讲解';
       case 'ask-user-question':
         return '澄清提问';
       case 'tool-call':

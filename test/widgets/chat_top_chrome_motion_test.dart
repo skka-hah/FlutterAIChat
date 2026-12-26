@@ -75,8 +75,7 @@ void main() {
       );
     });
 
-    testWidgets(
-        'icon-only top bar button remains circular across motion states',
+    testWidgets('flat toolbar keeps a stable hit area across scroll states',
         (tester) async {
       const shellKey = ValueKey('motion-shell');
 
@@ -106,8 +105,55 @@ void main() {
       await pumpForMotion(ChatTopChromeMotion.fromProgress(1));
       final gatheredSize = tester.getSize(find.byKey(shellKey));
 
+      expect(relaxedSize, gatheredSize);
+      expect(relaxedSize.shortestSide, greaterThanOrEqualTo(44));
+      expect(find.byType(BackdropFilter), findsNothing);
       expect(relaxedSize.width, relaxedSize.height);
       expect(gatheredSize.width, gatheredSize.height);
+    });
+
+    testWidgets('toolbar press, cancel and reduced motion preserve the action',
+        (tester) async {
+      const key = ValueKey('press-action');
+      var taps = 0;
+      Future<void> showButton(bool reduced) async {
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduced),
+            child: Scaffold(
+              body: ChatTopBarButton(
+                buttonKey: key,
+                tooltip: '会话列表',
+                onPressed: () => taps++,
+                motion: ChatTopChromeMotion.fromProgress(1),
+                icon: Icons.menu,
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      double scale() =>
+          tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale;
+      await showButton(false);
+      final target = find.byKey(key);
+      final gesture = await tester.startGesture(tester.getCenter(target));
+      await tester.pump();
+      expect(scale(), lessThan(1));
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(scale(), 1);
+      expect(taps, 0);
+
+      await showButton(true);
+      final tap = await tester.startGesture(tester.getCenter(target));
+      await tester.pump();
+      expect(scale(), 1);
+      await tap.up();
+      await tester.pumpAndSettle();
+      expect(taps, 1);
     });
   });
 }

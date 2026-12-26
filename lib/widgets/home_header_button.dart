@@ -2,9 +2,11 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_control_style.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_spec.dart';
+import 'chat_header_button.dart';
 
 /// Shared glass button used by the homepage header and the lab preview.
 class HomeHeaderButton extends StatefulWidget {
@@ -57,9 +59,11 @@ class _HomeHeaderButtonState extends State<HomeHeaderButton> {
     final isActivePressed = _pressed && widget.onPressed != null;
 
     return AnimatedScale(
-      scale: isActivePressed ? 0.92 : 1,
-      duration: Duration(milliseconds: isActivePressed ? 90 : 240),
-      curve: isActivePressed ? Curves.easeOutCubic : Curves.easeOutBack,
+      scale: isActivePressed ? 0.97 : 1,
+      duration: context.motionDuration(isActivePressed
+          ? colors.core.motion.instant
+          : colors.core.motion.quick),
+      curve: colors.core.motion.easeOut,
       child: Material(
         key: widget.shellKey,
         color: Colors.transparent,
@@ -82,33 +86,16 @@ class _HomeHeaderButtonState extends State<HomeHeaderButton> {
               }
             },
             child: AnimatedContainer(
-              duration: Duration(milliseconds: isActivePressed ? 90 : 240),
-              curve: Curves.easeOutCubic,
+              duration: context.motionDuration(isActivePressed
+                  ? colors.core.motion.instant
+                  : colors.core.motion.quick),
+              curve: colors.core.motion.easeOut,
               decoration: BoxDecoration(
                 shape: isLabelButton ? BoxShape.rectangle : BoxShape.circle,
                 borderRadius:
                     isLabelButton ? BorderRadius.circular(radius.pill) : null,
-                boxShadow: [
-                  BoxShadow(
-                    color: colors.core.elevation.shadowColor
-                        .withValues(alpha: isActivePressed ? 0.07 : 0.12),
-                    blurRadius: isActivePressed ? 12 : 24,
-                    spreadRadius: -2,
-                    offset: Offset(0, isActivePressed ? 4 : 9),
-                  ),
-                  BoxShadow(
-                    color: colors.core.elevation.shadowColor
-                        .withValues(alpha: isActivePressed ? 0.06 : 0.09),
-                    blurRadius: isActivePressed ? 6 : 10,
-                    spreadRadius: -1,
-                    offset: Offset(0, isActivePressed ? 2 : 4),
-                  ),
-                  BoxShadow(
-                    color: colors.semantic.text.inverse.withValues(alpha: 0.24),
-                    blurRadius: 6,
-                    offset: const Offset(0, -2),
-                  ),
-                ],
+                boxShadow: const ChatHeaderButtonShadowSpec()
+                    .resolve(colors, isActivePressed),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(radius.pill),
@@ -121,29 +108,14 @@ class _HomeHeaderButtonState extends State<HomeHeaderButton> {
                       borderRadius: isLabelButton
                           ? BorderRadius.circular(radius.pill)
                           : null,
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          colors.assistantSurface
-                              .withValues(alpha: widget.filled ? 0.28 : 0.24),
-                          colors.assistantSurface
-                              .withValues(alpha: widget.filled ? 0.52 : 0.46),
-                          colors.assistantSurface
-                              .withValues(alpha: widget.filled ? 0.72 : 0.66),
-                        ],
-                        stops: const [0, 0.42, 1],
-                      ),
-                      border: Border.all(
-                        color: colors.assistantSurface.withValues(
-                          alpha: widget.filled ? 0.95 : 0.85,
-                        ),
-                        width: 1.5,
-                      ),
+                      color: colors.paper
+                          .withValues(alpha: widget.filled ? 0.98 : 0.90),
+                      border: Border.all(color: colors.divider),
                     ),
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 110),
-                      curve: Curves.easeOutCubic,
+                      duration:
+                          context.motionDuration(colors.core.motion.instant),
+                      curve: colors.core.motion.easeOut,
                       width: isLabelButton ? null : iconButtonSize,
                       height:
                           isLabelButton ? labelButtonHeight : iconButtonSize,

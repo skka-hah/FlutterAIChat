@@ -240,15 +240,15 @@ class _ChatHeaderButtonState extends State<ChatHeaderButton> {
 
 class ChatHeaderButtonShadowSpec {
   const ChatHeaderButtonShadowSpec({
-    this.nearShadowAlpha = 0.12,
-    this.nearShadowBlur = 24,
-    this.nearShadowOffsetY = 9,
+    this.nearShadowAlpha = 0.055,
+    this.nearShadowBlur = 12,
+    this.nearShadowOffsetY = 4,
     this.nearShadowSpread = -2,
-    this.farShadowAlpha = 0.09,
-    this.farShadowBlur = 10,
-    this.farShadowOffsetY = 4,
+    this.farShadowAlpha = 0.045,
+    this.farShadowBlur = 4,
+    this.farShadowOffsetY = 1,
     this.farShadowSpread = -1,
-    this.highlightAlpha = 0.24,
+    this.highlightAlpha = 0.08,
   });
 
   final double nearShadowAlpha;

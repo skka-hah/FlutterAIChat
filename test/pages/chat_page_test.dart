@@ -263,6 +263,18 @@ void main() {
 
     expect(relaxedProgress, 0);
     expect(gatheredProgress, greaterThan(relaxedProgress));
+    scrollController.jumpTo(360);
+    await tester.pump();
+    expect(tester.widget<ChatTopBarButton>(headerMenuButton),
+        same(gatheredButton));
+    scrollController.jumpTo(20);
+    await tester.pump();
+    expect(
+        tester
+            .widget<ChatTopBarButton>(headerMenuButton)
+            .motion!
+            .chromeGatherProgress,
+        inExclusiveRange(0, gatheredProgress));
   });
 
   testWidgets('chat page shows current workspace badge', (tester) async {
@@ -1241,6 +1253,21 @@ void main() {
     final debugButton =
         find.byKey(const ValueKey('debug-turn-inspector-button'));
     expect(debugButton, findsOneWidget);
+
+    // Background trace updates must not rebuild the chat during a swipe.
+    final pageBeforeTrace = tester.widget<Scaffold>(find.byType(Scaffold));
+    final recorder = container.read(selectedStreamingTraceNotifierProvider);
+    recorder.clear();
+    await tester.pump();
+    recorder.recordStage(
+      traceId: 'trace_2',
+      turnId: 'turn_2',
+      stage: StreamingTraceStage.toolCallStreamStarted,
+      timestamp: DateTime(2026, 5, 31, 12, 1),
+      details: const {'toolName': 'create_artifact'},
+    );
+    await tester.pump();
+    expect(tester.widget<Scaffold>(find.byType(Scaffold)), same(pageBeforeTrace));
 
     await tester.longPress(debugButton);
     await tester.pumpAndSettle();
