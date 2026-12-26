@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:ai_chat/models/inline_components/inline_document.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/widgets/inline_components/inline_view.dart';
@@ -104,7 +105,7 @@ void main() {
     await tester.tap(find.text('高').first);
     await tester.drag(find.byType(Slider).first, const Offset(300, 0));
     await tester.pumpAndSettle();
-    final copy = find.text('复制当前结果');
+    final copy = find.byTooltip('复制当前结果');
     expect(copy, findsNWidgets(2));
     await tester.tap(copy.first);
     await tester.pumpAndSettle();
@@ -143,11 +144,16 @@ void main() {
     const prefix = '正文\n\n```component\n{"type":"';
     await tester.pumpWidget(answer(prefix, streaming: true));
     expect(find.text('正在生成…'), findsOneWidget);
+    final mark = find.byWidgetPredicate(
+        (widget) => widget is ActionMark && widget.glyph == ActionGlyph.write);
+    expect(tester.widget<ActionMark>(mark).running, isTrue);
     await tester.pumpWidget(answer(prefix));
     expect(find.text('内容未生成完整'), findsOneWidget);
+    expect(mark, findsNothing);
     final body = '正文\n\n${fence(budget)}';
     await tester.pumpWidget(answer(body, streaming: true));
     expect(find.text('4 元'), findsOneWidget);
+    expect(mark, findsNothing);
     await tester.tap(find.text('高'));
     await tester.pumpAndSettle();
     expect(find.text('10 元'), findsOneWidget);
@@ -266,7 +272,7 @@ void main() {
     final source = fence(
         '{"type":"donut","unit":"元","data":[["交通",30],["餐饮",70],["门票",0]]}');
     await tester.pumpWidget(answer(source));
-    expect(find.text('复制当前结果'), findsNothing);
+    expect(find.byTooltip('复制当前结果'), findsNothing);
     expect(find.text('70%'), findsNWidgets(2));
     expect(find.text('30%'), findsOneWidget);
     await tester.tap(find.text('交通'));

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:ai_chat/models/inline_components/inline_document.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
 import 'package:ai_chat/widgets/shared/app_choice_group.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
@@ -67,9 +68,7 @@ class _InlineViewState extends State<InlineView> {
   }
 
   Widget _withCopy(Widget content, String result) {
-    final spec = context.appThemeSpec;
     final copied = _copied == result;
-    final color = copied ? spec.markdown.copySuccessAccent : spec.secondaryText;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -77,17 +76,11 @@ class _InlineViewState extends State<InlineView> {
         content,
         Align(
           alignment: Alignment.centerRight,
-          child: TextButton.icon(
+          child: AnswerActionButton(
+            tooltip: copied ? '已复制当前结果' : '复制当前结果',
+            icon: Icons.copy_outlined,
+            copied: copied,
             onPressed: () => _copyResult(result),
-            icon: Icon(copied ? Icons.check : Icons.copy_outlined, size: 16),
-            label: Text(copied ? '已复制当前结果' : '复制当前结果',
-                style: context.uiType(13, color: color)),
-            style: TextButton.styleFrom(
-              foregroundColor: color,
-              minimumSize: const Size(44, 44),
-              padding: EdgeInsets.symmetric(horizontal: spec.core.spacing.xxs),
-              animationDuration: context.motionDuration(spec.core.motion.quick),
-            ),
           ),
         ),
       ],

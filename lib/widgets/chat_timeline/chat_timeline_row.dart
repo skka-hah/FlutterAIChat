@@ -1,17 +1,14 @@
-import 'dart:async';
-
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
-import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/tool_card_presentation_mapper.dart';
-import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/animations/message_growth_animation.dart';
@@ -33,15 +30,14 @@ import 'package:ai_chat/widgets/chat_timeline/context_boundary_divider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../services/presentation/turn_sources.dart';
+import '../tool_renderers/web_search_tool_result_card.dart';
+import '../chat_document_attachment.dart';
 import 'chat_timeline_item.dart';
 import 'process_group.dart';
 
 /// Renders a single stable timeline row.
 class ChatTimelineRow extends ConsumerWidget {
-  static const Duration _minRunningVisibleDuration = Duration(seconds: 5);
-  static const ToolPresentationBlockProjector _previewToolBlockProjector =
-      ToolPresentationBlockProjector();
-
   final ChatTimelineItem item;
   final ChatBlockBuilder blockBuilder;
   final int? currentGroupId;
@@ -63,8 +59,18 @@ class ChatTimelineRow extends ConsumerWidget {
     this.onActiveStatusLayoutChanged,
   });
 
+  bool get _artifactOwnsStatus {
+    final status = item.activeStatus;
+    return status != null &&
+        item.block?.artifactProjection?.isRuntimePreview == true &&
+        status.toolName == 'create_artifact' &&
+        (status.phase == ActiveTurnStatusPhase.streamingResponse ||
+            status.phase == ActiveTurnStatusPhase.executingTool);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final status = item.activeStatus;
     final row = switch (item.type) {
       ChatTimelineItemType.contextBoundary => _buildContextBoundary(),
       ChatTimelineItemType.userBubble => _buildUserBubble(context),
@@ -74,6 +80,10 @@ class ChatTimelineRow extends ConsumerWidget {
         ),
       ChatTimelineItemType.processGroup => ProcessGroup(
           process: item.process!,
+          activeStatus: status,
+          buildStatus: status == null
+              ? null
+              : (target) => _inlineStatus(status, target: target),
           identity: item.processId!,
           buildTool: (context, ref, block) {
             final registry = ref.watch(toolUiRendererRegistryProvider);
@@ -111,59 +121,61 @@ class ChatTimelineRow extends ConsumerWidget {
           )
         : row;
 
-    // Leave a measurable anchor for the floating host, but let the visible
-    // drawing canvas own the inline status instead of repeating it below.
-    final status = item.activeStatus;
+    if (item.process != null || _artifactOwnsStatus) {
+      return SizeChangedLayoutNotifier(child: displayRow);
+    }
+    if (status == null) return displayRow;
+    return SizeChangedLayoutNotifier(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [displayRow, _inlineStatus(status)],
+      ),
+    );
+  }
+
+  Widget _inlineStatus(ActiveTurnStatusPresentation status, {String? target}) {
+    // Keep the anchor for the floating host when the content owns the status.
     final hasDrawingCanvas =
-        status?.phase == ActiveTurnStatusPhase.executingTool &&
-            status?.toolName == 'generate_image' &&
+        status.phase == ActiveTurnStatusPhase.executingTool &&
+            status.toolName == 'generate_image' &&
             item.block?.type == AssistantTurnBlockType.toolWorkflow &&
             _extractWorkflowSteps(item.block!).lastOrNull?.status ==
                 ToolWorkflowStepStatus.running;
-    final rowWithStatus = status == null && item.process == null
-        ? displayRow
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              displayRow,
-              if (status != null)
-                KeyedSubtree(
-                  key: item.statusAnchorKey,
-                  child: hasDrawingCanvas
-                      ? const SizedBox.shrink()
-                      : TickerMode(
-                          enabled: !item.hideInlineStatus,
-                          child: IgnorePointer(
-                            ignoring: item.hideInlineStatus,
-                            child: Opacity(
-                              opacity: item.hideInlineStatus ? 0 : 1,
-                              alwaysIncludeSemantics: !item.hideInlineStatus,
-                              child: UnifiedTurnStatusBar(status: status),
-                            ),
-                          ),
-                        ),
+    return KeyedSubtree(
+      key: item.statusAnchorKey,
+      child: hasDrawingCanvas
+          ? const SizedBox.shrink()
+          : TickerMode(
+              enabled: !item.hideInlineStatus,
+              child: IgnorePointer(
+                ignoring: item.hideInlineStatus,
+                child: Opacity(
+                  opacity: item.hideInlineStatus ? 0 : 1,
+                  alwaysIncludeSemantics: !item.hideInlineStatus,
+                  child: UnifiedTurnStatusBar(status: status, target: target),
                 ),
-            ],
-          );
-
-    if (item.activeStatus == null && item.process == null) {
-      return rowWithStatus;
-    }
-
-    return SizeChangedLayoutNotifier(child: rowWithStatus);
+              ),
+            ),
+    );
   }
 
   Widget _buildUserBubble(BuildContext context) {
     final gap = Theme.of(context).extension<AppSpacing>()!;
     final message = item.userMessage!;
+    final photos = message.attachments
+        .where((a) => a.kind == ChatAttachmentKind.image).toList();
     return Padding(
       padding: EdgeInsets.only(right: gap.sm, bottom: gap.xxs),
       child: GestureDetector(
         onLongPressStart: (event) =>
             onLongPressMessage(message, event.globalPosition),
         child: Column(children: [
-          if (message.attachments.isNotEmpty)
-            ChatMessageImageAttachments(attachments: message.attachments),
+          for (final doc in message.attachments)
+            if (doc.kind == ChatAttachmentKind.document)
+              Padding(padding: EdgeInsets.only(bottom: gap.xxs),
+                  child: ChatDocumentAttachment(attachment: doc)),
+          if (photos.isNotEmpty)
+            ChatMessageImageAttachments(attachments: photos),
           if (message.text.trim().isNotEmpty) ...[
             if (message.attachments.isNotEmpty) SizedBox(height: gap.xs),
             UserAnchorBubble(text: message.text),
@@ -220,9 +232,33 @@ class ChatTimelineRow extends ConsumerWidget {
             ? item.sourceMessages.where((m) => m.isUser).firstOrNull
             : null;
         final actions = MessageDraftActions(context, ref);
+        final pages = !canRevisit && block.payload?['isFinalAnswer'] == true
+            ? readPagesForTurn(item.sourceMessages)
+            : const <Map<String, dynamic>>[];
+        final interruptedTurn = sourceMessage?.payloadJson?['agentTurnId'];
+        final localFailure = sourceMessage?.status == MessageStatus.failed &&
+            ref.watch(currentGroupProvider)?.backendId == localAgentBackendId;
+        final hasPriorResult = localFailure &&
+            item.sourceMessages.any((m) =>
+                m.contentType == MessageContentType.toolResult &&
+                m.payloadJson?['agentTurnId'] == interruptedTurn &&
+                m.payloadJson?['status'] == ToolExecutionStatus.success.name);
+        final interrupted = sourceMessage?.status == MessageStatus.interrupted &&
+            sourceMessage?.payloadJson?['processInterrupted'] == true;
         final finalResponse = FinalResponseBlock(
+          onChooseModel: localFailure
+              ? () => ref.read(modelPickerRequestProvider(currentGroupId).notifier)
+                    .state++
+              : null,
+          onContinueInterrupted: interruptedTurn is int &&
+                  (interrupted || hasPriorResult)
+              ? () => actions.continueInterrupted(interruptedTurn)
+              : null,
+          onShowSources: pages.isEmpty
+              ? null
+              : () => showResearchSources(context, '本轮已读取的网页', pages),
           onQuote: !canRevisit && block.payload?['isFinalAnswer'] == true
-              ? () => actions.quote(block.text ?? '')
+              ? actions.quote
               : null,
           onEditPrompt: prompt == null ? null : () => actions.edit(prompt),
           components:
@@ -278,30 +314,13 @@ class ChatTimelineRow extends ConsumerWidget {
           );
           break;
         }
-        final resultWidget = _buildToolResultBlockWidget(
+        // A projected result is terminal. Never replay an earlier "running"
+        // invocation just to keep an animation on screen.
+        blockWidget = _buildToolResultBlockWidget(
           context: context,
           result: result,
           sourceMessage: sourceMessage,
           toolUiRegistry: toolUiRegistry,
-        );
-        final delayedWorkflow = _resolveDelayedWorkflowPreview(
-          ref: ref,
-          context: context,
-          resultBlock: block,
-          result: result,
-          toolUiRegistry: toolUiRegistry,
-        );
-        if (delayedWorkflow == null || result.toolName == 'generate_image') {
-          blockWidget = resultWidget;
-          break;
-        }
-        blockWidget = _MinimumVisibleToolStateSwitcher(
-          key: ValueKey(
-            '${block.id}_${delayedWorkflow.visibleUntil.millisecondsSinceEpoch}',
-          ),
-          visibleUntil: delayedWorkflow.visibleUntil,
-          runningChild: delayedWorkflow.workflowWidget,
-          resultChild: resultWidget,
         );
         break;
       case AssistantTurnBlockType.toolWorkflow:
@@ -318,6 +337,8 @@ class ChatTimelineRow extends ConsumerWidget {
           child: ArtifactBlock(
             key: ValueKey(block.artifactProjection?.artifactId),
             projection: block.artifactProjection,
+            statusAnchorKey: _artifactOwnsStatus ? item.statusAnchorKey : null,
+            hideInlineStatus: _artifactOwnsStatus && item.hideInlineStatus,
             logicalId: block.logicalId,
             onLongPressTitle: sourceMessage == null
                 ? null
@@ -391,6 +412,11 @@ class ChatTimelineRow extends ConsumerWidget {
     required ChatMessage? sourceMessage,
     required ToolUiRendererRegistry toolUiRegistry,
   }) {
+    // A call skipped after an earlier step never produced a preview or
+    // actionable result. Keep its outcome visible, even for delivery tools.
+    if (result.isSkipped || result.errorMessage == 'tool_cancelled') {
+      return ToolInlineStepRow(model: ToolCardPresentationMapper.mapResult(result));
+    }
     final customResultWidget =
         toolUiRegistry.findResultRenderer(result.toolName)?.buildResult(
               context,
@@ -455,140 +481,6 @@ class ChatTimelineRow extends ConsumerWidget {
     return ToolInlineStepRow(model: presentation);
   }
 
-  _DelayedWorkflowPreview? _resolveDelayedWorkflowPreview({
-    required WidgetRef ref,
-    required BuildContext context,
-    required AssistantTurnBlock resultBlock,
-    required ToolResult result,
-    required ToolUiRendererRegistry toolUiRegistry,
-  }) {
-    if (result.toolName.trim() == 'create_artifact__guideline') {
-      return null;
-    }
-    final resultMessage = item.sourceMessage;
-    if (resultMessage == null) {
-      return null;
-    }
-
-    final runningMessage = _findLatestRunningInvocationMessage(
-      sourceMessages: item.sourceMessages,
-      resultMessage: resultMessage,
-      toolName: result.toolName,
-    );
-    if (runningMessage == null) {
-      return null;
-    }
-
-    final visibleUntil =
-        runningMessage.timestamp.add(_minRunningVisibleDuration);
-    if (!visibleUntil.isAfter(resultMessage.timestamp)) {
-      return null;
-    }
-
-    final runningWorkflowBlock = _buildRunningWorkflowPreviewBlock(
-      ref: ref,
-      sourceMessages: item.sourceMessages,
-      runningMessage: runningMessage,
-      turnId: resultBlock.turnId,
-    );
-    if (runningWorkflowBlock == null) {
-      return null;
-    }
-
-    return _DelayedWorkflowPreview(
-      visibleUntil: visibleUntil,
-      workflowWidget: _buildToolWorkflowBlockWidget(
-        context: context,
-        ref: ref,
-        block: runningWorkflowBlock,
-        sourceMessage: runningMessage,
-        toolUiRegistry: toolUiRegistry,
-      ),
-    );
-  }
-
-  ChatMessage? _findLatestRunningInvocationMessage({
-    required List<ChatMessage> sourceMessages,
-    required ChatMessage resultMessage,
-    required String toolName,
-  }) {
-    final normalizedToolName = toolName.trim();
-    for (var index = sourceMessages.length - 1; index >= 0; index -= 1) {
-      final message = sourceMessages[index];
-      if (message.timestamp.isAfter(resultMessage.timestamp)) {
-        continue;
-      }
-      if (message.contentType != MessageContentType.toolInvocation) {
-        continue;
-      }
-      final payload = message.payloadJson;
-      if ((payload?['toolName'] ?? '').toString().trim() !=
-          normalizedToolName) {
-        continue;
-      }
-      if ((payload?['status'] ?? '').toString().trim() !=
-          ToolWorkflowStepStatus.running.name) {
-        continue;
-      }
-      return message;
-    }
-    return null;
-  }
-
-  AssistantTurnBlock? _buildRunningWorkflowPreviewBlock({
-    required WidgetRef ref,
-    required List<ChatMessage> sourceMessages,
-    required ChatMessage runningMessage,
-    required String turnId,
-  }) {
-    final prefixMessages = sourceMessages
-        .where(
-            (message) => !message.timestamp.isAfter(runningMessage.timestamp))
-        .toList(growable: false);
-    if (prefixMessages.isEmpty) {
-      return null;
-    }
-
-    final previewEvents = prefixMessages
-        .where((message) =>
-            message.contentType == MessageContentType.toolInvocation)
-        .map((message) {
-      final payload = message.payloadJson ?? const <String, dynamic>{};
-      final stepId = payload['stepId'];
-      final providerCallId =
-          (payload['providerCallId'] ?? '').toString().trim();
-      return ToolPresentationEvent(
-        toolName: (payload['toolName'] ?? '').toString(),
-        phase: ToolPresentationEventPhase.running,
-        turnId: turnId,
-        stepId: stepId == null ? null : '$turnId-step-$stepId',
-        providerCallId: providerCallId.isEmpty ? null : providerCallId,
-        sourceContentType: MessageContentType.toolInvocation,
-        sourceMessageId: message.id,
-        timestamp: message.timestamp,
-        data: {
-          ...payload,
-          'arguments': payload['arguments'] is Map
-              ? Map<String, dynamic>.from(payload['arguments'] as Map)
-              : const <String, dynamic>{},
-          'summary': payload['summary'] ?? message.text,
-          'requiresConfirmation': payload['requiresConfirmation'] == true,
-        },
-      );
-    }).toList(growable: false);
-    final previewBlocks = _previewToolBlockProjector.project(
-      events: previewEvents,
-    );
-    for (var index = previewBlocks.length - 1; index >= 0; index -= 1) {
-      final block = previewBlocks[index];
-      if (block.turnId == turnId &&
-          block.type == AssistantTurnBlockType.toolWorkflow) {
-        return block;
-      }
-    }
-    return null;
-  }
-
   Map<String, String> _extractStructuredFields(AssistantTurnBlock block) {
     final payload = block.payload;
     if (payload == null) {
@@ -636,96 +528,5 @@ class ChatTimelineRow extends ConsumerWidget {
             : const {},
       );
     }).toList();
-  }
-}
-
-class _DelayedWorkflowPreview {
-  const _DelayedWorkflowPreview({
-    required this.visibleUntil,
-    required this.workflowWidget,
-  });
-
-  final DateTime visibleUntil;
-  final Widget workflowWidget;
-}
-
-class _MinimumVisibleToolStateSwitcher extends StatefulWidget {
-  const _MinimumVisibleToolStateSwitcher({
-    super.key,
-    required this.visibleUntil,
-    required this.runningChild,
-    required this.resultChild,
-  });
-
-  final DateTime visibleUntil;
-  final Widget runningChild;
-  final Widget resultChild;
-
-  @override
-  State<_MinimumVisibleToolStateSwitcher> createState() =>
-      _MinimumVisibleToolStateSwitcherState();
-}
-
-class _MinimumVisibleToolStateSwitcherState
-    extends State<_MinimumVisibleToolStateSwitcher> {
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _scheduleReveal();
-  }
-
-  @override
-  void didUpdateWidget(covariant _MinimumVisibleToolStateSwitcher oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.visibleUntil != widget.visibleUntil) {
-      _scheduleReveal();
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  void _scheduleReveal() {
-    _timer?.cancel();
-    final remaining = widget.visibleUntil.difference(DateTime.now());
-    if (remaining <= Duration.zero) {
-      return;
-    }
-    _timer = Timer(remaining, () {
-      if (mounted) {
-        setState(() {});
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final running = widget.visibleUntil.isAfter(DateTime.now());
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final current = running ? widget.runningChild : widget.resultChild;
-    if (MediaQuery.disableAnimationsOf(context)) return current;
-    return AnimatedSwitcher(
-      duration: motion.standard,
-      reverseDuration: motion.instant,
-      switchInCurve: motion.easeOut,
-      switchOutCurve: motion.easeIn,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween(begin: const Offset(0, .05), end: Offset.zero)
-              .animate(animation),
-          child: child,
-        ),
-      ),
-      child: KeyedSubtree(
-        key: ValueKey(running ? 'tool-running-child' : 'tool-result-child'),
-        child: current,
-      ),
-    );
   }
 }

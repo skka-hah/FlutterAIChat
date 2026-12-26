@@ -1,6 +1,5 @@
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -27,6 +26,31 @@ class MessageDraftActions {
     _fill(prompt);
   }
 
+  /// Prepare a continuation for review. Loading never sends or overwrites.
+  Future<void> continueInterrupted(int turnId) async {
+    final groupId = ref.read(currentGroupProvider)?.id;
+    if (groupId == null) return;
+    final editor = ref.read(textControllerProvider);
+    ChatMessage? input;
+    try {
+      input = await ref
+          .read(chatTurnRepositoryProvider)
+          .continuationDraft(groupId, turnId);
+    } catch (_) {
+      // A missing or deleted task cannot be resumed safely.
+    }
+    if (!context.mounted ||
+        !identical(editor, ref.read(textControllerProvider)) ||
+        ref.read(currentGroupProvider)?.id != groupId) {
+      return;
+    }
+    if (input == null) {
+      _notice('无法恢复这条任务');
+      return;
+    }
+    edit(input);
+  }
+
   /// Reuse the user's original message with its stored media references.
   void edit(ChatMessage message) {
     if (!message.isUser || !_canEdit()) return;
@@ -45,11 +69,11 @@ class MessageDraftActions {
     _fill(message.text);
   }
 
-  /// Keep an existing question and any photos below a readable Markdown quote.
-  void quote(String answer) {
-    if (!_canEdit()) return;
-    final body = readableAnswer(answer).trim();
+  /// Quote only the rendered text selected by the reader. Keep the draft and photos.
+  void quote(String selection) {
+    final body = selection.trim();
     if (body.isEmpty) return;
+    if (!_canEdit()) return;
     final quote = body.split('\n').map((line) => '> $line').join('\n');
     _fill('$quote\n\n${ref.read(textControllerProvider).text}');
   }

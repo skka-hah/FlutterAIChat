@@ -6,6 +6,9 @@ import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_gallery_save_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_host_file_resolver.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/chat_attachment_image_content.dart';
+import 'package:ai_chat/widgets/chat_input_attachment_strip.dart';
 import 'package:ai_chat/widgets/chat_message_image_attachments.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,8 +43,10 @@ void main() {
 
     expect(find.byKey(const ValueKey('chat-message-image-attachments')),
         findsOneWidget);
-    expect(find.byKey(const ValueKey('invalid-image-placeholder')), findsOneWidget);
+    expect(find.byKey(const ValueKey('invalid-image-placeholder')),
+        findsOneWidget);
     expect(find.text('图片已失效'), findsOneWidget);
+    expect(find.byType(ImageLoadingMark), findsNothing);
     expect(find.text('demo.png'), findsNothing);
 
     final align = tester.widget<Align>(
@@ -78,7 +83,63 @@ void main() {
     );
     expect(align.alignment, Alignment.centerLeft);
     expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(ImageLoadingMark), findsOneWidget);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
     expect(find.byIcon(Icons.image_outlined), findsNothing);
+  });
+
+  testWidgets('image feedback stops on first frame and respects reduced motion',
+      (tester) async {
+    final photo = ChatAttachment.generatedImage(
+      localId: 'full',
+      fileName: 'full.png',
+      mimeType: 'image/png',
+      dataUrl: transparentPngDataUrl,
+    );
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.dark(),
+        home:
+            ChatAttachmentImageContent(attachment: photo, fit: BoxFit.contain),
+      ),
+    ));
+    final frames = tester.widget<Image>(find.byType(Image)).frameBuilder!;
+    // Exercise the actual handoff without depending on native decoder timing.
+    Widget scene(int? frame, {bool reduceMotion = false}) => MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Builder(
+              builder: (context) =>
+                  frames(context, const SizedBox.expand(), frame, false),
+            ),
+          ),
+        );
+    await tester.pumpWidget(scene(null));
+    expect(find.byType(ImageLoadingMark), findsOneWidget);
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    await tester.pumpWidget(scene(null, reduceMotion: true));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageLoadingMark), findsOneWidget);
+    expect(tester.binding.transientCallbackCount, 0);
+    await tester.pumpWidget(scene(0));
+    expect(find.byType(ImageLoadingMark), findsNothing);
+
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ChatInputAttachmentStrip(
+            attachments: [
+              photo.copyWith(status: ChatAttachmentStatus.uploading)
+            ],
+            onRemove: (_) {},
+          ),
+        ),
+      ),
+    ));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(ImageLoadingMark), findsNothing);
   });
 
   testWidgets('user message attachments support tap to preview',
