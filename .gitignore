@@ -57,6 +57,8 @@ app.*.map.json
 .gradle-run-no-proxy/
 config/local_defaults.json
 web/config/local_defaults.json
+# Host-only live test credentials, outside Flutter assets
+/.local/
 
 # test file
 request.json

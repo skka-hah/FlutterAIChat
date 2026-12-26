@@ -199,8 +199,20 @@ LlmLocalDefaults _augmentWithCodexResponsesProvider(LlmLocalDefaults defaults) {
 
 LlmProviderConfig? _loadCodexResponsesProvider() {
   try {
-    final configFile = File('/Users/zyb_wl/.codex/config.toml');
-    final authFile = File('/Users/zyb_wl/.codex/auth.json');
+    final environment = Platform.environment;
+    final explicitHome = environment['CODEX_HOME']?.trim();
+    final userHome =
+        environment[Platform.isWindows ? 'USERPROFILE' : 'HOME']?.trim();
+    final String codexHome;
+    if (explicitHome != null && explicitHome.isNotEmpty) {
+      codexHome = explicitHome;
+    } else if (userHome != null && userHome.isNotEmpty) {
+      codexHome = '$userHome/.codex';
+    } else {
+      return null;
+    }
+    final configFile = File('$codexHome/config.toml');
+    final authFile = File('$codexHome/auth.json');
     if (!configFile.existsSync() || !authFile.existsSync()) {
       return null;
     }

@@ -188,6 +188,7 @@ fvm flutter test
 - Web 回归推荐固定 origin 运行，避免本地存储因 host / port 变化而失效
 - Android 提供覆盖安装脚本，真机回归默认使用手动验证
 - LLM 接入改动除了本地测试外，也支持 opt-in 的 live contract tests
+- 本机测试可将与默认配置同格式的凭据保存在 `.local/openai.json`，通过 `LIVE_LLM_LOCAL_DEFAULTS_PATH=.local/openai.json` 指定。该目录已被 Git 忽略，且不属于 Flutter 资源目录。请勿将测试密钥复制到会打包的 `config/`。
 
 常用脚本：
 
