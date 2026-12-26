@@ -14,11 +14,50 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var taskNotifications: TaskNotifications? = null
+    private var mobileInput: MobileInput? = null
+    private var conversationFileSave: ConversationFileSave? = null
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        if (requestCode == TaskNotifications.REQUEST) {
+            taskNotifications?.permissionResult(
+                grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            )
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == ConversationFileSave.CREATE_DOCUMENT) {
+            conversationFileSave?.selected(resultCode, data)
+            return
+        }
+        if (requestCode == MobileInput.PICK) {
+            mobileInput?.picked(resultCode, data)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     private var dshHostChannel: MethodChannel? = null
     private var inlineWebViewTouches: InlineWebViewTouches? = null
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        taskNotifications?.capture(intent)
+        mobileInput?.capture(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        taskNotifications = TaskNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
+        taskNotifications?.capture(intent)
+        mobileInput = MobileInput(this, flutterEngine.dartExecutor.binaryMessenger)
+        mobileInput?.capture(intent)
+        conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
         inlineWebViewTouches = InlineWebViewTouches(flutterEngine)
 
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -63,10 +102,16 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        taskNotifications?.dispose()
+        taskNotifications = null
         inlineWebViewTouches?.dispose()
         inlineWebViewTouches = null
         dshHostChannel?.setMethodCallHandler(null)
         dshHostChannel = null
+        mobileInput?.dispose()
+        mobileInput = null
+        conversationFileSave?.dispose()
+        conversationFileSave = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
