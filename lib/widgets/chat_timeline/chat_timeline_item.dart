@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
+import 'package:ai_chat/models/chat/turn_presentation.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
 import 'package:flutter/widgets.dart';
@@ -9,6 +10,7 @@ enum ChatTimelineItemType {
   contextBoundary,
   userBubble,
   assistantBlock,
+  processGroup,
   backendQuestion,
 }
 
@@ -35,6 +37,12 @@ class ChatTimelineItem {
   /// Assistant block payload for assistant rows.
   final AssistantTurnBlock? block;
 
+  /// Presentation-only group. Never written back as an assistant message.
+  final TurnProcess? process;
+
+  /// Disclosure identity stays stable when a preview becomes a final answer.
+  final String? processId;
+
   /// A live backend question presented at the tail of the same timeline.
   final ChatBackendPendingInteraction? backendQuestion;
 
@@ -60,10 +68,30 @@ class ChatTimelineItem {
     this.sourceMessage,
     this.sourceMessages = const [],
     this.block,
+    this.process,
+    this.processId,
     this.backendQuestion,
     this.activeStatus,
     this.statusAnchorKey,
     this.rowAnchorKey,
     this.hideInlineStatus = false,
   });
+}
+
+/// Resolve the original message for a projected block, including grouped tools.
+ChatMessage? resolveTimelineSource(
+  List<ChatMessage> messages,
+  AssistantTurnBlock block,
+) {
+  final payload = block.payload;
+  final sourceMessageId = payload?['sourceMessageId'];
+  if (sourceMessageId is int) {
+    return messages
+        .where((message) => message.id == sourceMessageId)
+        .firstOrNull;
+  }
+
+  return messages
+      .where((message) => message.timestamp == block.createdAt)
+      .firstOrNull;
 }

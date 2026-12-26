@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/chat/turn_presentation.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_override.dart';
 import '../models/llm/resolved_model_capability.dart';
@@ -28,6 +29,7 @@ class AppSettingsRepository {
       'llm.chat_completions_adapter';
   static const String _duplicateSkillInvocationModeKey =
       'skills.duplicate_invocation_mode';
+  static const _turnPresentationKey = 'appearance.turn_presentation';
   static const String _themeIdKey = 'appearance.theme_id';
   static const String _additionalConfigJsonKey = 'llm.additional_config_json';
   static const String _runtimeImageInputSupportKey =
@@ -392,6 +394,16 @@ class AppSettingsRepository {
 
   Future<String?> getThemeId() async {
     return getThemeIdSync();
+  }
+
+  /// Only the reading preference persists, never a particular turn's disclosure.
+  TurnPresentationMode get turnPresentationMode =>
+      _preferences.getString(_turnPresentationKey) == TurnPresentationMode.detailed.name
+          ? TurnPresentationMode.detailed
+          : TurnPresentationMode.smart;
+
+  Future<void> saveTurnPresentationMode(TurnPresentationMode mode) async {
+    await _preferences.setString(_turnPresentationKey, mode.name);
   }
 
   String? getThemeIdSync() {

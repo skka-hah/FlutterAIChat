@@ -69,7 +69,7 @@ void main() {
                 ),
                 blockBuilder: ChatBlockBuilder(),
                 currentGroupId: 1,
-                onLongPressMessage: (_) {},
+                onLongPressMessage: (_, __) {},
               ),
             ),
           ),
@@ -135,7 +135,7 @@ void main() {
                 ),
                 blockBuilder: ChatBlockBuilder(),
                 currentGroupId: 1,
-                onLongPressMessage: (_) {},
+                onLongPressMessage: (_, __) {},
               ),
             ),
           ),
@@ -189,7 +189,7 @@ void main() {
                 ),
                 blockBuilder: ChatBlockBuilder(),
                 currentGroupId: 1,
-                onLongPressMessage: (_) {},
+                onLongPressMessage: (_, __) {},
               ),
             ),
           ),
@@ -232,7 +232,7 @@ void main() {
                 ),
                 blockBuilder: ChatBlockBuilder(),
                 currentGroupId: 1,
-                onLongPressMessage: (_) {},
+                onLongPressMessage: (_, __) {},
               ),
             ),
           ),
@@ -246,6 +246,90 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+      'successful image result keeps actions and details off the timeline',
+      (tester) async {
+    final message = ChatMessage(
+      id: 5,
+      text: '已生成图片',
+      role: MessageRole.assistant,
+      contentType: MessageContentType.toolResult,
+      attachments: [
+        ChatAttachment.generatedImage(
+          localId: 'result-1',
+          fileName: 'result.png',
+          mimeType: 'image/png',
+          dataUrl: transparentPngDataUrl,
+        ),
+      ],
+    );
+    final now = DateTime(2026);
+    final block = AssistantTurnBlock(
+      id: 'image-result',
+      turnId: 'turn-image',
+      type: AssistantTurnBlockType.toolResultSummary,
+      sequence: 1,
+      createdAt: now,
+      updatedAt: now,
+      toolResult: const ToolResult(
+        toolName: 'generate_image',
+        status: ToolExecutionStatus.success,
+        summary: '已生成图片',
+        data: {'prompt': 'A blue ribbon', 'size': '1024x1024'},
+      ),
+    );
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ChatTimelineRow(
+            item: ChatTimelineItem(
+              stableKey: block.id,
+              type: ChatTimelineItemType.assistantBlock,
+              sourceMessage: message,
+              sourceMessages: [message],
+              block: block,
+            ),
+            blockBuilder: ChatBlockBuilder(),
+            currentGroupId: 1,
+            onLongPressMessage: (_, __) {},
+          ),
+        ),
+      ),
+    ));
+    final photo =
+        find.byKey(const ValueKey('chat-message-attachment-preview-result-1'));
+    expect(photo, findsOneWidget);
+    for (final label in ['已生成图片', '完成', '保存', '分享', '生成详情', 'A blue ribbon']) {
+      expect(find.text(label), findsNothing);
+    }
+    // The test binding can leave image decoding pending. Menus must remain
+    // usable while the placeholder is animating.
+    expect(find.byKey(const ValueKey('image-decoding-canvas')), findsOneWidget);
+    Future<void> finishTransition() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    }
+
+    await tester.longPress(photo);
+    await finishTransition();
+    expect(find.text('保存到相册'), findsOneWidget);
+    expect(find.text('分享'), findsOneWidget);
+    expect(find.byType(PageView), findsNothing);
+    await tester.tap(find.text('生成详情'));
+    await finishTransition();
+    expect(find.text('A blue ribbon'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await finishTransition();
+    await tester.tap(photo);
+    await finishTransition();
+    expect(find.text('分享'), findsNothing);
+    await tester.tap(find.byTooltip('图片操作'));
+    await finishTransition();
+    expect(find.text('生成详情'), findsOneWidget);
+  });
 
   testWidgets(
     'assistant final response row renders generated image attachments on assistant side',
@@ -289,7 +373,7 @@ void main() {
                 ),
                 blockBuilder: ChatBlockBuilder(),
                 currentGroupId: 1,
-                onLongPressMessage: (_) {},
+                onLongPressMessage: (_, __) {},
               ),
             ),
           ),

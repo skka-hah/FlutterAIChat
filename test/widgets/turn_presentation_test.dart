@@ -1,0 +1,202 @@
+import 'package:ai_chat/models/chat/assistant_turn_block.dart';
+import 'package:ai_chat/models/chat/tool_workflow_step.dart';
+import 'package:ai_chat/models/chat/turn_presentation.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/turn_presentation_providers.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
+import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/chat_timeline/process_group.dart';
+import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final _date = DateTime(2026);
+AssistantTurnBlock _block(int i, {String? tool, bool failed = false}) =>
+    AssistantTurnBlock(
+      id: 'block-$i',
+      turnId: 'test',
+      sequence: i,
+      createdAt: _date,
+      updatedAt: _date,
+      type: tool == null
+          ? AssistantTurnBlockType.analysis
+          : AssistantTurnBlockType.toolResultSummary,
+      reasoningText: tool == null ? '思考 $i' : null,
+      toolResult: tool == null
+          ? null
+          : ToolResult(
+              toolName: tool,
+              status: failed
+                  ? ToolExecutionStatus.failure
+                  : ToolExecutionStatus.success,
+              data: {'filePath': '/workspaces/.default/$i.md'},
+            ),
+    );
+
+const _policy = TurnPresentationPolicy(
+    ToolUiRendererRegistry(renderers: [GenerateImageToolUiRenderer()]));
+
+List<TurnSection> _sections(List<AssistantTurnBlock> blocks) =>
+    _policy.organize(blocks: blocks, active: true, sourceFor: (_) => null);
+
+void main() {
+  test('only intermediate work groups, preserving order and visible outputs',
+      () {
+    final blocks = [
+      _block(0).copyWith(text: '计划', payload: {'isTerminal': false}),
+      _block(1, tool: 'Read'),
+      _block(2, tool: 'generate_image'),
+      _block(3, tool: 'Read', failed: true),
+      _block(4, tool: 'Write'),
+      _block(5).copyWith(type: AssistantTurnBlockType.structuredOutput),
+      _block(6).copyWith(type: AssistantTurnBlockType.artifact),
+      _block(7).copyWith(text: '普通回答', reasoningText: ''),
+      _block(8),
+    ];
+    final sections = _sections(blocks);
+    expect(sections.first.process!.blocks, blocks.take(2));
+    expect(sections.first.process!.previewing, isTrue);
+    expect(sections.map((s) => s.block).whereType<AssistantTurnBlock>(),
+        blocks.sublist(2, 8));
+    expect(sections.last.process!.blocks, [blocks.last]);
+  });
+
+  test('explicit answer with reasoning ends preview without changing source',
+      () {
+    final answer = _block(1).copyWith(
+        type: AssistantTurnBlockType.finalResponse,
+        text: '正文',
+        payload: {'isFinalAnswer': true});
+    final sections = _sections([_block(0, tool: 'Read'), answer]);
+    expect(sections.first.process!.previewing, isFalse);
+    expect(sections.first.process!.blocks.last.text, isEmpty);
+    expect(sections.last.block!.text, '正文');
+    expect(sections.last.block!.reasoningText, isEmpty);
+    expect(answer.reasoningText, '思考 1');
+  });
+
+  test(
+      'proposed reads stay grouped, confirmation and cancellation stay visible',
+      () {
+    AssistantTurnBlock step(ToolWorkflowStepStatus status,
+            {bool confirm = false}) =>
+        _block(1).copyWith(
+            type: AssistantTurnBlockType.toolWorkflow,
+            workflowSteps: [
+              ToolWorkflowStep(
+                stepId: 'lookup',
+                turnId: 'test',
+                toolName: 'Read',
+                title: '',
+                summary: '',
+                status: status,
+                requiresConfirmation: confirm,
+              )
+            ]);
+    final running =
+        _sections([_block(0), step(ToolWorkflowStepStatus.proposed)]);
+    expect(running.single.process!.toolCalls, 1);
+    for (final barrier in [
+      step(ToolWorkflowStepStatus.proposed, confirm: true),
+      step(ToolWorkflowStepStatus.awaitingConfirmation),
+      step(ToolWorkflowStepStatus.cancelled),
+      step(ToolWorkflowStepStatus.failed),
+    ]) {
+      expect(_sections([_block(0), barrier]).last.block, same(barrier));
+    }
+  });
+
+  late AppSettingsRepository repository;
+  late ProviderContainer container;
+  late ValueNotifier<bool> active;
+  late ScrollController scroll;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    repository = AppSettingsRepository(await SharedPreferences.getInstance());
+    container = ProviderContainer(overrides: [
+      appSettingsRepositoryProvider.overrideWithValue(repository),
+    ]);
+    active = ValueNotifier(true);
+    scroll = ScrollController();
+    addTearDown(container.dispose);
+    addTearDown(active.dispose);
+    addTearDown(scroll.dispose);
+  });
+
+  Future<void> mount(WidgetTester tester) async {
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ListView(controller: scroll, children: [
+              ValueListenableBuilder<bool>(
+                  valueListenable: active,
+                  builder: (_, running, __) => ProcessGroup(
+                        identity: 'turn-1',
+                        process: TurnProcess(previewing: running, blocks: [
+                          _block(1),
+                          _block(2),
+                          _block(3),
+                          _block(4, tool: 'Read')
+                        ]),
+                        buildTool: (_, __, ___) => const Text('文件详情'),
+                      )),
+              const SizedBox(height: 180),
+              const Text('正文阅读位置'),
+              const SizedBox(height: 1200),
+            ]),
+          )),
+    ));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+      'smart shows three steps then collapses without moving the answer',
+      (tester) async {
+    await mount(tester);
+    expect(find.text('思考 1'), findsNothing);
+    expect(find.text('思考 2'), findsOneWidget);
+    expect(find.text('思考 3'), findsOneWidget);
+    expect(find.textContaining(' · 4.md'), findsOneWidget);
+    scroll.jumpTo(155);
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.text('正文阅读位置')).dy;
+    active.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('思考 2'), findsNothing);
+    expect(tester.getTopLeft(find.text('正文阅读位置')).dy, closeTo(before, 1));
+  });
+
+  testWidgets(
+      'explicit expansion wins over completion, mode switch resets overrides and persists',
+      (tester) async {
+    await mount(tester);
+    await tester.tap(find.text('执行过程'));
+    await tester.pumpAndSettle();
+    active.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('文件详情'), findsOneWidget);
+    await tester.tap(find.text('执行过程'));
+    await tester.pumpAndSettle();
+    expect(find.text('文件详情'), findsNothing);
+    await tester.longPress(find.text('执行过程'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详细'));
+    await tester.pumpAndSettle();
+    expect(find.text('文件详情'), findsOneWidget);
+    expect(repository.turnPresentationMode, TurnPresentationMode.detailed);
+    expect(container.read(processDisclosureProvider), isEmpty);
+    await container
+        .read(turnPresentationModeProvider.notifier)
+        .select(TurnPresentationMode.smart);
+    await tester.pumpAndSettle();
+    expect(find.text('文件详情'), findsNothing);
+  });
+}

@@ -29,6 +29,7 @@
 - 回答正文可直接显示原生图表、指标、进度、时间轴和流程图。模型可以把 Markdown、滑块、分段选择和标签页组合起来，读数在设备上联动。「复制当前结果」导出当前组件可见的选项和读数。「复制全文」与引用使用可读文字，和历史回放一样采用初始值。
 - 长对话上下文管理：不是简单拼接全部历史，而是按上下文预算保留近期内容并压缩较早历史
 - 长期记忆：`/memories` 作为全局 file-based memory 目录，已完成存储层；运行时会自动加载 `MEMORY.md` 索引，并通过 `side` 辅助选择少量相关 topic files 注入 runtime user context，后台自动抽取作为后续环节补齐
+- 对话过程可在设置中或长按过程标题切换。智能模式预览最近三步，回答完成后自动收起。详细模式默认展开，方便排查工具调用。两种模式都能点击标题单独展开或收起。
 - 工具调用工作流：支持搜索、网页读取、文件类工具和结果展示，并可在执行前确认高风险操作
 - 结构化追问与恢复：当模型需要补充信息时，可以在同一轮对话中发起问题卡片，等待用户回答后继续执行
 - 可视化回答支持内联 HTML、SVG、Canvas 和 JavaScript。HTML 中已闭合的内容和带 viewBox 的 SVG 直属图形可在生成中逐步显示。同一组内的图形和文字等该组闭合后一起显示。列表滑动时暂存最新 HTML 片段，停下后继续绘制。完整页面接管时才运行交互脚本，依赖脚本的 Canvas 在此时绘制。Android 内联 WebView 使用原生混合合成，文档增长时按实际高度布局，避免拉伸旧帧。图内可点按或横拖，纵向滑动继续阅读聊天。点击标题旁的「展开」可放大查看或切换到源码。
@@ -205,6 +206,7 @@ fvm flutter test
 - planner streaming 已统一收敛到 preview-event 主链路：provider runtime / stream adapter 直接产出 `StreamingMessageEvent`，再由 accumulator 组装最终 `ModelTurnDecision`
 - `StreamingMessageEvent` 同时作为运行中 preview 的唯一正式出口，供 runtime preview projector / timeline projection 消费
 - 运行中 assistant 正文 / thinking / tool_use / artifact 现在统一由 `runtimeStreamingPreviewState` 投影到 timeline；旧的 generating assistant message 只保留最小兼容兜底，不再作为常规正文流式显示主路径
+- 时间线投影完成后，`TurnPresentationPolicy` 按原顺序归组相邻的思考和工具步骤。显示偏好与单次展开状态由 Riverpod 管理，保留原始消息、工具记录和模型上下文。
 - `finalAnswer` 只负责最终 truth takeover：在落盘 completed assistant message 前清空对应 runtime preview，避免运行中 preview 与最终回答双轨并存
 - provider adapter / runtime / live capability matrix 的详细边界见 [docs/architecture/provider-adapter-runtime-and-live-matrix.md](./docs/architecture/provider-adapter-runtime-and-live-matrix.md)
 - 本地默认配置位于 [config/local_defaults.json](./config/local_defaults.json)

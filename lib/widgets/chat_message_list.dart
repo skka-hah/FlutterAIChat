@@ -13,16 +13,20 @@ import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
+import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
+import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
-import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/widgets/chat_empty_state.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_item.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_row.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:ai_chat/widgets/chat_timeline/message_draft_actions.dart';
+import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+enum _MessageAction { copy, edit, delete }
 
 class ChatMessageList extends ConsumerStatefulWidget {
   const ChatMessageList({
@@ -216,17 +220,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final activeTurnStatus = ref.watch(activeTurnStatusPresentationProvider);
     final shouldFloatActiveStatus =
         ref.watch(activeTurnStatusFloatingVisibilityProvider);
-    Logger.temp(
-      'ChatMessageList',
-      'build called',
-      reason: 'diagnose streaming performance',
-      data: {
-        'assistantBlockCount': timelineProjection.assistantBlocks.length,
-        'artifactBlockCount': timelineProjection.assistantBlocks
-            .where((b) => b.type == AssistantTurnBlockType.artifact)
-            .length,
-      },
-    );
     final hasMoreMessages = ref.watch(hasMoreMessagesProvider);
     final bottomOverlayHeight = ref.watch(chatBottomOverlayHeightProvider);
     final extraBottomInset = ref.watch(chatMessageListExtraBottomInsetProvider);
@@ -310,15 +303,18 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       _groupSwitchStaleMessages = null;
     }
 
-    if (sendPhase == ChatSendPhase.idle &&
-        timelineItems.length > 1 &&
+    if (timelineItems.length > 1 &&
         (previousItemCount == 0 || _pendingInitialHistoryGroupId != null) &&
         !_hasPositionedInitialHistory &&
         !isWaitingForGroupMessageBatch) {
       _hasPositionedInitialHistory = true;
       _pendingInitialHistoryGroupId = null;
       _groupSwitchStaleMessages = null;
-      _scheduleScrollToLatest();
+      // A live reply can be the first batch after a draft gets its group ID.
+      // Consume that batch now so finishing the reply cannot move the reader.
+      if (sendPhase == ChatSendPhase.idle) {
+        _scheduleScrollToLatest();
+      }
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -541,26 +537,11 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       return const [];
     }
 
-    Logger.temp(
-      'ChatMessageList',
-      '_buildTimelineItems received blocks',
-      reason: 'diagnose streaming performance',
-      data: {
-        'projectedBlockCount': projectedAssistantBlocks.length,
-        'projectedBlockTypes':
-            projectedAssistantBlocks.map((b) => b.type.name).join(','),
-        'projectedArtifactCount': projectedAssistantBlocks
-            .where((b) => b.type == AssistantTurnBlockType.artifact)
-            .length,
-        'allProjectedTurnIds': projectedAssistantBlocks
-            .map((b) => '${b.type.name}:${b.turnId}')
-            .join(' | '),
-      },
-    );
-
     final currentGroup = ref.read(currentGroupProvider);
     final sortedMessages = [...messages]..sort(compareChatMessagesForTimeline);
     final effectiveStatus = activeTurnStatus;
+    final policy =
+        TurnPresentationPolicy(ref.watch(toolUiRendererRegistryProvider));
 
     final items = <ChatTimelineItem>[];
     var cursor = 0;
@@ -624,6 +605,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
           _buildAssistantItems(
             sourceMessages: segment,
             blocks: blocks,
+            policy: policy,
             activeStatus:
                 isLatestTurn && hasAssistantOutput ? effectiveStatus : null,
             latestTurnHasAssistantOutput: isLatestTurn && hasAssistantOutput,
@@ -647,6 +629,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         _buildAssistantItems(
           sourceMessages: [current],
           blocks: orphanBlocks,
+          policy: policy,
           activeStatus:
               cursor == sortedMessages.length - 1 ? effectiveStatus : null,
           latestTurnHasAssistantOutput: cursor == sortedMessages.length - 1,
@@ -704,65 +687,63 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   List<ChatTimelineItem> _buildAssistantItems({
     required List<ChatMessage> sourceMessages,
     required List<AssistantTurnBlock> blocks,
+    required TurnPresentationPolicy policy,
     required ActiveTurnStatusPresentation? activeStatus,
     required bool latestTurnHasAssistantOutput,
     required bool hideInlineStatus,
   }) {
-    Logger.temp(
-      'ChatMessageList',
-      '_buildAssistantItems called',
-      reason: 'diagnose streaming performance',
-      data: {
-        'blockCount': blocks.length,
-        'blockTypes': blocks.map((b) => b.type.name).join(','),
-        'takeoverFocusBlocks': blocks
-            .where(
-              (block) =>
-                  block.type == AssistantTurnBlockType.analysis ||
-                  block.type == AssistantTurnBlockType.finalResponse,
-            )
-            .map((block) => {
-                  'type': block.type.name,
-                  'id': block.id,
-                  'logicalId': block.logicalId,
-                  'turnId': block.turnId,
-                  'isRuntimePreview':
-                      block.payload?['isRuntimePreview'] == true,
-                  'previewMessageId': block.payload?['previewMessageId'],
-                  'responseId': block.payload?['responseId'],
-                  'reasoningScope': block.payload?['reasoningScope'],
-                })
-            .toList(growable: false),
-      },
-    );
+    // Pagination can start midway through a turn. Do not combine orphan
+    // tools or assume they belong to the next question.
+    final unanchoredTool = !sourceMessages.first.isUser &&
+        blocks.every((b) => b.toolResult != null || b.workflowSteps != null);
+    final sections = unanchoredTool
+        ? <TurnSection>[
+            for (final block in blocks) (block: block, process: null)
+          ]
+        : policy.organize(
+            blocks: blocks,
+            active: activeStatus != null,
+            sourceFor: (block) => resolveTimelineSource(sourceMessages, block),
+          );
     final items = <ChatTimelineItem>[];
-    for (var index = 0; index < blocks.length; index += 1) {
-      final block = blocks[index];
-      final sourceMessage = _resolveSourceMessage(sourceMessages, block);
-      items.add(
-        ChatTimelineItem(
-          stableKey: _buildAssistantItemKey(block, sourceMessage),
-          type: ChatTimelineItemType.assistantBlock,
-          sourceMessage: sourceMessage,
-          sourceMessages: sourceMessages,
-          block: block,
-          rowAnchorKey:
-              latestTurnHasAssistantOutput && index == blocks.length - 1
-                  ? _latestTimelineTailAnchorKey
-                  : null,
-          activeStatus: activeStatus != null && index == blocks.length - 1
-              ? activeStatus
-              : null,
-          statusAnchorKey: activeStatus != null && index == blocks.length - 1
-              ? _activeStatusAnchorKey
-              : null,
-          hideInlineStatus: activeStatus != null && index == blocks.length - 1
-              ? hideInlineStatus
-              : false,
-        ),
-      );
+    var processIndex = 0;
+    for (final section in sections) {
+      final block = section.block;
+      final process = section.process;
+      final isTail = items.length == sections.length - 1;
+      final status = isTail ? activeStatus : null;
+      final first = process?.blocks.first;
+      final processId = process == null
+          ? null
+          : 'process:${sourceMessages.first.id ?? sourceMessages.first.timestamp.microsecondsSinceEpoch}:${processIndex++}';
+      // Retain the timeline identity of a standalone reasoning stream.
+      final reasoningKey = first != null &&
+              first.logicalId != null &&
+              first.reasoningText?.isNotEmpty == true &&
+              blocks.any((b) => identical(b, first))
+          ? first.logicalId
+          : null;
+      items.add(ChatTimelineItem(
+        stableKey: block == null
+            ? reasoningKey ?? processId!
+            : _buildAssistantItemKey(block),
+        type: process == null
+            ? ChatTimelineItemType.assistantBlock
+            : ChatTimelineItemType.processGroup,
+        sourceMessage:
+            block == null ? null : resolveTimelineSource(sourceMessages, block),
+        sourceMessages: sourceMessages,
+        block: block,
+        process: process,
+        processId: processId,
+        rowAnchorKey: latestTurnHasAssistantOutput && isTail
+            ? _latestTimelineTailAnchorKey
+            : null,
+        activeStatus: status,
+        statusAnchorKey: status != null ? _activeStatusAnchorKey : null,
+        hideInlineStatus: status != null && hideInlineStatus,
+      ));
     }
-
     return items;
   }
 
@@ -783,38 +764,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
     final turnId =
         '${groupId ?? 0}_${userAnchor.id ?? 'user_$fallbackUserIndex'}';
-    Logger.temp(
-      'ChatMessageList',
-      '_blocksForSegment filtering',
-      reason: 'diagnose streaming performance',
-      data: {
-        'targetTurnId': turnId,
-        'projectedBlockCount': projectedAssistantBlocks.length,
-        'projectedBlockTypes':
-            projectedAssistantBlocks.map((b) => b.type.name).join(','),
-        'projectedArtifactCount': projectedAssistantBlocks
-            .where((b) => b.type == AssistantTurnBlockType.artifact)
-            .length,
-        'allBlockTurnIds': projectedAssistantBlocks
-            .map((b) => '${b.type.name}:${b.turnId}')
-            .join(' | '),
-      },
-    );
     final blocks = projectedAssistantBlocks
         .where((block) => block.turnId == turnId)
         .toList(growable: false);
-    Logger.temp(
-      'ChatMessageList',
-      '_blocksForSegment filtered result',
-      reason: 'diagnose streaming performance',
-      data: {
-        'filteredBlockCount': blocks.length,
-        'filteredBlockTypes': blocks.map((b) => b.type.name).join(','),
-        'filteredArtifactCount': blocks
-            .where((b) => b.type == AssistantTurnBlockType.artifact)
-            .length,
-      },
-    );
     if (blocks.isNotEmpty) {
       return blocks;
     }
@@ -874,42 +826,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     return 'user-${message.timestamp.microsecondsSinceEpoch}';
   }
 
-  String _buildAssistantItemKey(
-    AssistantTurnBlock block,
-    ChatMessage? sourceMessage,
-  ) {
+  String _buildAssistantItemKey(AssistantTurnBlock block) {
     final logicalId = block.logicalId?.trim();
-    final key =
-        logicalId != null && logicalId.isNotEmpty ? logicalId : block.id;
-    Logger.temp(
-      'ChatMessageList',
-      'stableKey generated',
-      reason: 'diagnose streaming performance',
-      data: {
-        'blockId': block.id,
-        'blockType': block.type.name,
-        'updatedAtMicros': block.updatedAt.microsecondsSinceEpoch,
-        'stableKey': key,
-      },
-    );
-    return key;
-  }
-
-  ChatMessage? _resolveSourceMessage(
-    List<ChatMessage> messages,
-    AssistantTurnBlock block,
-  ) {
-    final payload = block.payload;
-    final sourceMessageId = payload?['sourceMessageId'];
-    if (sourceMessageId is int) {
-      return messages
-          .where((message) => message.id == sourceMessageId)
-          .firstOrNull;
-    }
-
-    return messages
-        .where((message) => message.timestamp == block.createdAt)
-        .firstOrNull;
+    return logicalId != null && logicalId.isNotEmpty ? logicalId : block.id;
   }
 
   Widget _buildRowWithOptionalAnchor({
@@ -917,29 +836,30 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     required Widget child,
   }) {
     final anchorKey = item.rowAnchorKey;
-    if (anchorKey == null) {
+    if (anchorKey == null && item.process == null) {
       return child;
     }
 
-    final alignment = item.type == ChatTimelineItemType.assistantBlock
+    final alignment = item.type != ChatTimelineItemType.userBubble
         ? Alignment.bottomLeft
         : Alignment.topLeft;
     return Stack(
       fit: StackFit.passthrough,
       children: [
         child,
-        Positioned.fill(
-          child: IgnorePointer(
-            child: Align(
-              alignment: alignment,
-              child: SizedBox(
-                key: anchorKey,
-                width: 0,
-                height: 0,
+        if (anchorKey != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Align(
+                alignment: alignment,
+                child: SizedBox(
+                  key: anchorKey,
+                  width: 0,
+                  height: 0,
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -952,55 +872,71 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     return value is String ? value : null;
   }
 
-  void _showMessageOptionMenu(ChatMessage message) {
-    final messagesNotifier = ref.read(selectedMessagesNotifierProvider);
-
-    showCupertinoModalPopup(
+  Future<void> _showMessageOptionMenu(
+      ChatMessage message, Offset globalPosition) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final anchor = overlay.globalToLocal(globalPosition);
+    final group = ref.read(currentGroupProvider)?.id;
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    final action = await showMenu<_MessageAction>(
       context: context,
-      builder: (context) => CupertinoActionSheet(
-        actions: [
-          CupertinoActionSheetAction(
-            child: const Text('复制'),
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: message.text));
-              final spacing = Theme.of(context).extension<AppSpacing>()!;
-              final messenger = ScaffoldMessenger.of(this.context);
-              messenger
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: const Text('已复制到剪贴板'),
-                    behavior: SnackBarBehavior.floating,
-                    margin: EdgeInsets.fromLTRB(
-                      spacing.lg,
-                      0,
-                      spacing.lg,
-                      spacing.xl * 6.2,
-                    ),
-                    duration: const Duration(milliseconds: 1400),
-                  ),
-                );
-              Navigator.pop(context);
-            },
-          ),
-          CupertinoActionSheetAction(
-            child: const Text('删除'),
-            onPressed: () {
-              final messages = ref.read(messagesProvider);
-              final index = messages.indexOf(message);
-              if (index != -1) {
-                messagesNotifier.deleteMessagePair(index);
-              }
-              Navigator.pop(context);
-            },
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          child: const Text('取消'),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
+      position: RelativeRect.fromRect(
+          (anchor + Offset(0, spacing.xs)) & Size.zero,
+          Offset.zero & overlay.size),
+      constraints: const BoxConstraints(minWidth: 148, maxWidth: 280),
+      popUpAnimationStyle: appMenuAnimation(context),
+      items: [
+        if (message.text.trim().isNotEmpty)
+          appMenuItem(context,
+              value: _MessageAction.copy,
+              icon: Icons.copy_outlined,
+              label: '复制'),
+        if (message.isUser)
+          appMenuItem(context,
+              value: _MessageAction.edit,
+              icon: Icons.edit_outlined,
+              label: '重新编辑'),
+        appMenuItem(context,
+            value: _MessageAction.delete,
+            icon: Icons.delete_outline_rounded,
+            label: '删除',
+            destructive: true),
+      ],
     );
+    if (!mounted ||
+        action == null ||
+        group != ref.read(currentGroupProvider)?.id) {
+      return;
+    }
+    if (action == _MessageAction.edit) {
+      MessageDraftActions(context, ref).edit(message);
+      return;
+    }
+    if (action == _MessageAction.delete) {
+      final index = ref.read(messagesProvider).indexOf(message);
+      if (index >= 0) {
+        ref.read(selectedMessagesNotifierProvider).deleteMessagePair(index);
+      }
+      return;
+    }
+    final answer =
+        message.isAssistant && message.payloadJson?['isFinalAnswer'] == true;
+    await Clipboard.setData(ClipboardData(
+      text: answer ? readableAnswer(message.text) : message.text,
+    ));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('已复制到剪贴板'),
+          behavior: SnackBarBehavior.floating,
+          margin:
+              EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.xl * 6.2),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
   }
 
   void _scheduleActiveStatusVisibilitySync({

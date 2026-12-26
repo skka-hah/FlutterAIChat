@@ -3,6 +3,7 @@ import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat/tool_phase_visibility.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
+import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/debug/debug_test_case.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
@@ -23,6 +24,7 @@ import 'package:ai_chat/widgets/chat_blocks/tool_result_summary_row.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_workflow_card.dart';
 import 'package:ai_chat/widgets/chat_blocks/user_anchor_bubble.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
+import 'package:ai_chat/widgets/chat_timeline/process_group.dart';
 import 'package:ai_chat/widgets/animations/message_growth_animation.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_result_card.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_timeline_card.dart';
@@ -325,7 +327,8 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.streamingResponse,
                 isGenerating: true,
@@ -472,7 +475,8 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
-          runtimeStreamingPreviewForGroupProvider.overrideWith((ref, groupId) => RuntimeStreamingPreviewController(ref),
+          runtimeStreamingPreviewForGroupProvider.overrideWith(
+            (ref, groupId) => RuntimeStreamingPreviewController(ref),
           ),
         ],
       );
@@ -868,7 +872,8 @@ void main() {
           hasMoreMessagesProvider.overrideWith((ref) => false),
           scrollControllerProvider.overrideWith((ref) => scrollController),
           chatBottomOverlayHeightProvider.overrideWith((ref) => 220),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.preparing,
                 isGenerating: false,
@@ -958,7 +963,8 @@ void main() {
           hasMoreMessagesProvider.overrideWith((ref) => false),
           scrollControllerProvider.overrideWith((ref) => scrollController),
           chatBottomOverlayHeightProvider.overrideWith((ref) => 220),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.preparing,
                 isGenerating: false,
@@ -1182,8 +1188,8 @@ void main() {
       final animation = tester.widget<MessageGrowthAnimation>(
         find.byType(MessageGrowthAnimation).last,
       );
-      expect(animation.offsetY, 10);
-      expect(animation.beginScale, 0.985);
+      expect(animation.offsetY, 6);
+      expect(animation.beginScale, 1);
     });
 
     testWidgets(
@@ -1344,7 +1350,8 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.streamingResponse,
                 isGenerating: true,
@@ -1405,6 +1412,47 @@ void main() {
 
       final previewFinder = find.byType(ArtifactPreviewSurface);
       final initialElement = tester.element(previewFinder);
+      final original = container.read(runtimeStreamingPreviewStateProvider);
+      final message = original.messages.single;
+      final block = message.blocks.single;
+      final controller =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      void appendHtml(String partial) {
+        controller.state = original.copyWith(messages: [
+          message.copyWith(blocks: [
+            block.copyWith(
+              text:
+                  '{"id":"demo-artifact","type":"html","title":"Demo","source":"$partial',
+            ),
+          ]),
+        ]);
+      }
+
+      appendHtml('<div>');
+      await tester.pump();
+      final placeholder = container.read(chatTimelineProjectionProvider);
+      appendHtml('<div>12');
+      await tester.pump();
+      // A growing document is available to diagnostics without invalidating
+      // the entire timeline until something visible changes.
+      expect(
+          container
+              .read(runtimeStreamingPreviewStateProvider)
+              .messages
+              .single
+              .blocks
+              .single
+              .text,
+          endsWith('<div>12'));
+      expect(container.read(chatTimelineProjectionProvider), same(placeholder));
+      // Commit the changed markup first. Only the following text append
+      // should retain the very same surface with this updated source.
+      appendHtml('<div>12</div>');
+      await tester.pump();
+      final updatedSurface =
+          tester.widget<ArtifactPreviewSurface>(previewFinder);
+      expect(updatedSurface.source, '<div>12</div>');
+      expect(tester.element(previewFinder), same(initialElement));
 
       container.read(selectedRuntimeStreamingPreviewNotifierProvider).state =
           RuntimeStreamingPreviewState(
@@ -1446,6 +1494,10 @@ void main() {
         identical(initialElement, tester.element(previewFinder)),
         isTrue,
       );
+      expect(tester.widget<ArtifactPreviewSurface>(previewFinder),
+          same(updatedSurface));
+      expect(container.read(chatTimelineProjectionProvider),
+          isNot(same(placeholder)));
     });
 
     testWidgets(
@@ -1454,7 +1506,8 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.idle,
                 isGenerating: false,
@@ -1556,7 +1609,8 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.idle,
                 isGenerating: false,
@@ -2317,6 +2371,70 @@ void main() {
       expect(bubbleTop, lessThan(listBounds.center.dy));
     });
 
+    testWidgets('finishing the first reply preserves the reading position',
+        (tester) async {
+      await _pumpMessageList(tester, messages: const []);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      );
+      final selection = container.read(currentGroupProvider.notifier);
+      final draft = ChatGroup(title: 'New conversation');
+      selection.state = draft;
+      await tester.pump();
+
+      // The first send can persist the draft and add the first user row
+      // before a frame has rendered the newly assigned group ID.
+      selection.state = draft.copyWith(id: 19);
+      final send = container.read(selectedChatSendNotifierProvider);
+      final messages = container.read(selectedMessagesNotifierProvider);
+      send.setPhase(ChatSendPhase.preparing);
+      messages.addMessage(_buildMessage(
+        id: 1,
+        text: 'Explain this',
+        role: MessageRole.user,
+        contentType: MessageContentType.plainText,
+      ));
+      await tester.pump();
+      send.update(phase: ChatSendPhase.streamingResponse, isGenerating: true);
+      messages.addMessage(_buildMessage(
+        id: 2,
+        text: List.generate(90, (i) => 'Paragraph $i').join('\n\n'),
+        role: MessageRole.assistant,
+        contentType: MessageContentType.plainText,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final scroll = container.read(scrollControllerProvider);
+      expect(scroll.position.maxScrollExtent, greaterThan(500));
+      scroll.jumpTo(200);
+      await tester.pump();
+
+      send.update(phase: ChatSendPhase.idle, isGenerating: false);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, closeTo(200, 0.1));
+
+      // A subsequent switch to a saved conversation still opens at the end.
+      selection.state = ChatGroup(id: 20, title: 'Saved conversation');
+      container.read(selectedMessagesNotifierProvider).setMessages([
+        _buildMessage(
+          id: 3,
+          text: 'Older question',
+          role: MessageRole.user,
+          contentType: MessageContentType.plainText,
+        ),
+        _buildMessage(
+          id: 4,
+          text: List.generate(70, (i) => 'Old paragraph $i').join('\n\n'),
+          role: MessageRole.assistant,
+          contentType: MessageContentType.plainText,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(scroll.position.maxScrollExtent, greaterThan(500));
+      expect(scroll.position.extentAfter, closeTo(0, 0.1));
+    });
+
     testWidgets('adding a new user message does not auto-scroll the timeline',
         (tester) async {
       final scrollController = ScrollController();
@@ -2324,7 +2442,8 @@ void main() {
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
           scrollControllerProvider.overrideWith((ref) => scrollController),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.idle,
                 isGenerating: false,
@@ -2396,7 +2515,8 @@ void main() {
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
           scrollControllerProvider.overrideWith((ref) => scrollController),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.preparing,
                 isGenerating: false,
@@ -2477,7 +2597,8 @@ void main() {
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
           scrollControllerProvider.overrideWith((ref) => scrollController),
-          chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+          chatSendStateForGroupProvider.overrideWith(
+            (ref, groupId) => ChatSendStateNotifier()
               ..update(
                 phase: ChatSendPhase.preparing,
                 isGenerating: false,
@@ -2538,12 +2659,18 @@ void main() {
       await tester.pump();
       await tester.pump();
 
+      // Target the timeline even when an inline document has its own scrollable.
+      final timeline = find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.controller == scrollController,
+      );
       await tester.scrollUntilVisible(
         find.byKey(
           const ValueKey('latest-message-running-tail'),
           skipOffstage: false,
         ),
         300,
+        scrollable: timeline,
       );
       await tester.pump();
       await tester.pump();
@@ -2566,6 +2693,7 @@ void main() {
           skipOffstage: false,
         ),
         300,
+        scrollable: timeline,
       );
       await tester.pump();
       await tester.pump();
@@ -2657,16 +2785,21 @@ void main() {
         isFalse,
       );
 
-      await tester.ensureVisible(find.text('思考过程'));
+      await tester.ensureVisible(find.text('思考过程', skipOffstage: false));
       await tester.pump();
       await tester.tap(find.text('思考过程'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
 
       final listRect = tester.getRect(find.byType(ChatMessageList));
-      final statusRect = tester
-          .getRect(find.byKey(const ValueKey('latest-message-running-tail')));
-      expect(statusRect.bottom, greaterThan(listRect.bottom));
+      // The answer and its running tail can be outside the sliver cache.
+      expect(tester.getRect(find.byType(ProcessGroup)).bottom,
+          greaterThan(listRect.bottom));
+      expect(
+          find
+              .byKey(const ValueKey('latest-message-running-tail'))
+              .hitTestable(),
+          findsNothing);
 
       expect(
         container.read(activeTurnStatusFloatingVisibilityProvider),
@@ -2692,6 +2825,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('结构化整理（调试）'), findsNothing);
+      expect(find.text('删除'), findsNothing);
     });
 
     testWidgets(
@@ -2766,6 +2900,90 @@ void main() {
       expect(find.text('删除'), findsNothing);
     });
 
+    testWidgets('reusing a user message keeps history and does not send',
+        (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      final message = _buildMessage(
+        id: 42,
+        text: '这周读哪本书？',
+        role: MessageRole.user,
+        contentType: MessageContentType.plainText,
+      );
+      await _pumpMessageList(tester, textController: controller, messages: [message]);
+      await tester.longPress(find.text(message.text).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新编辑'));
+      await tester.pumpAndSettle();
+      expect(controller.text, message.text);
+      expect(controller.selection.baseOffset, message.text.length);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+      );
+      expect(container.read(messagesProvider), [message]);
+      expect(container.read(composerDocumentControllerProvider).plainText, message.text);
+      controller.text = '另一份草稿';
+      await tester.longPress(find.text(message.text).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新编辑'));
+      await tester.pumpAndSettle();
+      expect(controller.text, '另一份草稿');
+    });
+
+    testWidgets('quote adds a readable answer without losing the drafted question',
+        (tester) async {
+      final controller = TextEditingController(text: '还剩多少？');
+      addTearDown(controller.dispose);
+      await _pumpMessageList(tester, textController: controller, messages: [
+        _buildMessage(
+          text: '预计金额\n\n```component\n{"type":"metric","label":"合计","value":23,"unit":"元"}\n```',
+          role: MessageRole.assistant,
+          contentType: MessageContentType.plainText,
+          payloadJson: const {'isFinalAnswer': true},
+          reasoningContent: '不应出现在引用里的过程',
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('引用追问'));
+      await tester.pump();
+      expect(controller.text, startsWith('> 预计金额'));
+      expect(controller.text, contains('23'));
+      expect(controller.text, endsWith('\n\n还剩多少？'));
+      expect(controller.text, isNot(contains('component')));
+      expect(controller.text, isNot(contains('不应出现在引用里的过程')));
+    });
+
+    for (final status in [MessageStatus.failed, MessageStatus.interrupted]) {
+      testWidgets('review the request after ${status.name} without replaying it',
+          (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        await _pumpMessageList(tester, textController: controller, messages: [
+          _buildMessage(
+            id: 1,
+            text: '告诉我明天的安排',
+            role: MessageRole.user,
+            timestamp: DateTime(2026),
+            contentType: MessageContentType.plainText,
+          ),
+          _buildMessage(
+            id: 2,
+            text: '执行未完成',
+            role: MessageRole.assistant,
+            timestamp: DateTime(2026, 1, 2),
+            status: status,
+            contentType: MessageContentType.plainText,
+          ),
+        ]);
+        await tester.pumpAndSettle();
+        expect(find.text('引用追问'), findsNothing);
+        await tester.tap(find.text('重新编辑问题'));
+        await tester.pump();
+        expect(controller.text, '告诉我明天的安排');
+        expect(find.text('执行未完成'), findsOneWidget);
+      });
+    }
+
     testWidgets('user anchor does not expose structured output action', (
       tester,
     ) async {
@@ -2784,6 +3002,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('结构化整理（调试）'), findsNothing);
+      expect(find.text('复制'), findsOneWidget);
+      expect(find.text('删除'), findsOneWidget);
+      expect(find.byType(CupertinoActionSheet), findsNothing);
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pumpAndSettle();
+      expect(find.text('删除'), findsNothing);
+      expect(find.text('User message'), findsOneWidget);
     });
   });
 }
@@ -2856,14 +3081,16 @@ Future<void> _pumpMessageList(
       if (focusNode != null) focusNodeProvider.overrideWith((ref) => focusNode),
       if (repository != null)
         appSettingsRepositoryProvider.overrideWithValue(repository),
-      chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+      chatSendStateForGroupProvider.overrideWith(
+        (ref, groupId) => ChatSendStateNotifier()
           ..update(
             phase: sendPhase,
             isGenerating: sendPhase == ChatSendPhase.streamingResponse,
             statusText: sendStatusText,
           ),
       ),
-      runtimeStreamingPreviewForGroupProvider.overrideWith((ref, groupId) =>
+      runtimeStreamingPreviewForGroupProvider.overrideWith(
+        (ref, groupId) =>
             RuntimeStreamingPreviewController(ref)..state = runtimePreviewState,
       ),
       if (activeTurnStatus != null)
