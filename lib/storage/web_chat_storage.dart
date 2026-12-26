@@ -16,9 +16,9 @@ import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
 import '../utils/logger.dart';
-import 'chat_storage.dart';
+import 'local_chat_history.dart';
 
-class WebChatStorage implements ChatStorage {
+class WebChatStorage with LocalChatHistory {
   static const String _tag = 'WebChatStorage';
   static const String _eventsKey = 'web.chat_events';
   static const String _groupsKey = 'web.chat_groups';
@@ -614,6 +614,35 @@ class WebChatStorage implements ChatStorage {
         .where((attachment) => attachment['message_id'] == messageId)
         .map(ChatAttachment.fromDatabaseMap)
         .toList(growable: false);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> historyAttachmentRows(Set<int> ids) async =>
+      (await _readMessageAttachments())
+          .where((row) => ids.contains(row['message_id']))
+          .toList();
+
+  @override
+  Stream<Map<String, dynamic>> historyRows({
+    int? groupId,
+    ChatMessage? before,
+  }) async* {
+    final beforeTime = before?.timestamp.millisecondsSinceEpoch;
+    final rows = (await _readMessages()).where((row) {
+      if (groupId == null) return row['content_type'] == 'plainText';
+      if (row['group_id'] != groupId) return false;
+      if (beforeTime == null) return true;
+      final timestamp = row['timestamp'] as int;
+      return timestamp < beforeTime ||
+          (timestamp == beforeTime && (row['id'] as int) < before!.id!);
+    }).toList();
+    rows.sort((a, b) {
+      final time = (b['timestamp'] as int).compareTo(a['timestamp'] as int);
+      return time != 0 ? time : (b['id'] as int).compareTo(a['id'] as int);
+    });
+    for (final row in rows) {
+      yield row;
+    }
   }
 
   @override

@@ -4,6 +4,8 @@ import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/storage/local_chat_history.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
@@ -43,6 +45,75 @@ void main() {
         }
         group = await storage.insertGroup(ChatGroup(title: 'A'));
         executor = ToolExecutor(chatStorage: storage);
+      });
+
+      test(
+          'drawer searches local questions and final answers across groups only',
+          () async {
+        final history = storage as LocalChatHistory;
+        final other = await storage.insertGroup(ChatGroup(title: 'B'));
+        final remote = await storage
+            .insertGroup(ChatGroup(title: 'R', backendId: 'remote'));
+        final time = DateTime(2025);
+        Future<int> add(int id, MessageRole role,
+                {bool finalAnswer = false,
+                MessageContentType type = MessageContentType.plainText}) =>
+            storage.insertMessage(
+                ChatMessage(
+                  role: role,
+                  text: '${'🐬' * 50}Été %_[]',
+                  timestamp: time,
+                  contentType: type,
+                  status: MessageStatus.completed,
+                  payloadJson: finalAnswer ? {'isFinalAnswer': true} : null,
+                ),
+                id);
+        final question = await add(group, MessageRole.user);
+        final answer =
+            await add(other, MessageRole.assistant, finalAnswer: true);
+        await add(other, MessageRole.assistant);
+        await add(group, MessageRole.system);
+        await add(group, MessageRole.assistant,
+            type: MessageContentType.toolResult);
+        await add(remote, MessageRole.user);
+        final groups = await storage.getAllGroups();
+        final hits = await history.searchBodies(groups, 'été %_[]');
+        expect(hits.map((hit) => hit.messageId), [answer, question]);
+        expect(hits.first.group.id, other);
+        expect(hits.first.excerpt, endsWith('Été %_[]'));
+        expect(hits.first.excerpt.runes, isNot(contains(0xfffd)));
+        expect(await history.searchBodies(groups, 'été', cancelled: () => true),
+            isEmpty);
+      });
+
+      test(
+          'history cursor keeps turns whole across equal timestamps and new rows',
+          () async {
+        final history = storage as LocalChatHistory;
+        final time = DateTime(2025);
+        Future<int> add(MessageRole role) => storage.insertMessage(
+            ChatMessage(role: role, text: 'body', timestamp: time), group);
+        final oldId = await add(MessageRole.user);
+        final hit = await add(MessageRole.assistant);
+        final questionId = await add(MessageRole.user);
+        for (var i = 0; i < 34; i++) {
+          await add(MessageRole.assistant);
+        }
+        final page = await history.historyPage(group);
+        expect(page.messages, hasLength(35));
+        expect(page.messages.first.id, questionId);
+        expect(page.hasMore, isTrue);
+        await add(MessageRole.user);
+        final older =
+            await history.historyPage(group, before: page.messages.first);
+        expect(older.messages.map((m) => m.id), [oldId, hit]);
+        expect(older.hasMore, isFalse);
+        final through = await history.historyPage(group, throughMessageId: hit);
+        expect(through.messages.first.id, oldId);
+        expect(through.messages, hasLength(38));
+        final missing = await history.historyPage(group, throughMessageId: -1);
+        expect(missing.messages.first.id, questionId);
+        expect(missing.hasMore, isTrue);
       });
 
       test(

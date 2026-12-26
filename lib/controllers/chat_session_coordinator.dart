@@ -2,12 +2,16 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_history_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/providers/chat_backend_providers.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_registry.dart';
+import 'package:ai_chat/storage/local_chat_history.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -72,7 +76,14 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final latestGroup = await dbHelper.getLatestGroup();
       if (selection != _selectionVersion) return;
 
-      if (latestGroup != null) {
+      final pendingDraft = _ref
+          .read(chatRecoveryRepositoryProvider)
+          .read(SessionRuntimeConfigService.draftGroupId, 'draft');
+      if (pendingDraft != null &&
+          (_defaultBackendId?.call() ?? localAgentBackendId) ==
+              localAgentBackendId) {
+        await createNewGroup();
+      } else if (latestGroup != null) {
         final now = DateTime.now();
         final lastMessageTime = latestGroup.lastMessageAt;
         final isSameDay = now.year == lastMessageTime.year &&
@@ -153,6 +164,9 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
 
   int _showGroup(ChatGroup group) {
     final selection = ++_selectionVersion;
+    if (_ref.read(chatHistoryTargetProvider)?.groupId != group.id) {
+      _ref.read(chatHistoryTargetProvider.notifier).state = null;
+    }
     _isRefreshingHistory = false;
     _ref.read(isInitializingProvider.notifier).state = true;
     _ref.read(isLoadingMoreProvider.notifier).state = false;
@@ -209,6 +223,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         }
       }
       await dbHelper.deleteGroup(id);
+      _ref.read(chatRecoveryRepositoryProvider).remove(id);
       _ref.invalidate(followUpDispatchQueueProvider(id));
       _ref.invalidate(fileToolHostAdaptersForGroupProvider(id));
       _ref.invalidate(messagesForGroupProvider(id));
@@ -294,11 +309,21 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final previousById = {
         for (final message in previous) message.id: message
       };
-      final messages = await dbHelper.getMessagesByGroup(groupId);
+      final target = _ref.read(chatHistoryTargetProvider);
+      final page = dbHelper is LocalChatHistory
+          ? await dbHelper.historyPage(groupId,
+              limit: _pageSize,
+              throughMessageId: target?.groupId == groupId
+                  ? target?.messageId
+                  : _ref.read(chatReadingPositionProvider).get(groupId))
+          : null;
+      final messages =
+          page?.messages ?? await dbHelper.getMessagesByGroup(groupId);
       if (!_isSelected(selection, groupId) || history != _historyVersion) {
         return;
       }
-      final totalCount = await dbHelper.getGroupMessageCount(groupId);
+      final hasMore = page?.hasMore ??
+          await dbHelper.getGroupMessageCount(groupId) > messages.length;
       if (!_isSelected(selection, groupId) || history != _historyVersion) {
         return;
       }
@@ -314,8 +339,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         }
       }
       _ref.read(provider.notifier).setMessages([...merged.values, ...unsaved]);
-      _ref.read(hasMoreMessagesProvider.notifier).state =
-          totalCount > messages.length;
+      _ref.read(hasMoreMessagesProvider.notifier).state = hasMore;
       Logger.i(_tag, '成功加载 ${messages.length} 条历史消息');
     } catch (e) {
       if (_ref.read(currentGroupProvider)?.backendId != localAgentBackendId &&
@@ -395,6 +419,25 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         _ref.read(hasMoreMessagesProvider.notifier).state = page.hasMore;
         return;
       }
+      if (dbHelper is LocalChatHistory) {
+        final before = _ref
+            .read(messagesProvider)
+            .where((message) => message.id != null)
+            .firstOrNull;
+        final page = await dbHelper.historyPage(
+          groupId,
+          before: before,
+          limit: _pageSize,
+        );
+        if (!_isSelected(selection, groupId) || history != _historyVersion) {
+          return;
+        }
+        final loaded = _ref.read(messagesProvider).map((m) => m.id).toSet();
+        _ref.read(selectedMessagesNotifierProvider).insertMessages(
+            0, page.messages.where((m) => !loaded.contains(m.id)).toList());
+        _ref.read(hasMoreMessagesProvider.notifier).state = page.hasMore;
+        return;
+      }
       final totalCount = await dbHelper.getGroupMessageCount(groupId);
       if (!_isSelected(selection, groupId) || history != _historyVersion) {
         return;
@@ -445,7 +488,13 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
           .loadPersisted(groupId);
       if (!_isSelected(selection, groupId)) return;
       _ref.read(currentSessionRuntimeConfigProvider.notifier).state = runtime;
+      final anchor = _ref.read(chatReadingPositionProvider).get(groupId);
       await loadMessages();
+      if (anchor != null && _isSelected(selection, groupId)) {
+        await _ref
+            .read(chatHistoryLocatorProvider)
+            .openMessage(group, anchor, restoring: true);
+      }
     } catch (e) {
       if (_isSelected(selection, groupId)) {
         _ref.read(isInitializingProvider.notifier).state = false;

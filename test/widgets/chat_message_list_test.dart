@@ -24,6 +24,7 @@ import 'package:ai_chat/widgets/chat_blocks/tool_result_summary_row.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_workflow_card.dart';
 import 'package:ai_chat/widgets/chat_blocks/user_anchor_bubble.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
+import 'package:ai_chat/widgets/chat_timeline/chat_timeline_row.dart';
 import 'package:ai_chat/widgets/chat_timeline/process_group.dart';
 import 'package:ai_chat/widgets/animations/message_growth_animation.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_result_card.dart';
@@ -224,6 +225,29 @@ void main() {
       );
 
       expect(find.text('assistant reply'), findsOneWidget);
+    });
+
+    testWidgets('a page starting mid-turn matches each block by source first',
+        (tester) async {
+      await _pumpMessageList(tester, messages: [
+        for (final id in [41, 42])
+          _buildMessage(
+            id: id,
+            text: 'reply $id',
+            role: MessageRole.assistant,
+            contentType: MessageContentType.plainText,
+            payloadJson: {'sourceMessageId': id},
+          ),
+      ]);
+
+      // Both blocks share the first message's turn ID. Looking it up first
+      // would render the second block under both source messages.
+      final rows =
+          tester.widgetList<ChatTimelineRow>(find.byType(ChatTimelineRow));
+      expect(
+        rows.map((row) => (row.item.sourceMessage?.id, row.item.block?.text)),
+        [(41, 'reply 41'), (42, 'reply 42')],
+      );
     });
 
     testWidgets('context boundary message renders as divider instead of bubble',
@@ -1087,7 +1111,7 @@ void main() {
           container.read(chatMessageListExtraBottomInsetProvider);
 
       expect(firstExtraInset, greaterThan(0));
-      expect(nextExtraInset, lessThanOrEqualTo(firstExtraInset));
+      expect(nextExtraInset, lessThan(firstExtraInset));
       expect(nextExtraInset, greaterThanOrEqualTo(0));
     });
 
@@ -2361,25 +2385,37 @@ void main() {
         messages: [
           _buildMessage(
             text: 'older user',
+            timestamp: DateTime.utc(2026, 1, 1, 0, 1),
             role: MessageRole.user,
             contentType: MessageContentType.plainText,
           ),
           _buildMessage(
             text: 'older assistant',
+            timestamp: DateTime.utc(2026, 1, 1, 0, 2),
             role: MessageRole.assistant,
             contentType: MessageContentType.plainText,
           ),
           _buildMessage(
             text: 'newer user',
+            timestamp: DateTime.utc(2026, 1, 1, 0, 3),
             role: MessageRole.user,
             contentType: MessageContentType.plainText,
           ),
           _buildMessage(
             text: 'newer assistant',
+            timestamp: DateTime.utc(2026, 1, 1, 0, 4),
             role: MessageRole.assistant,
             contentType: MessageContentType.plainText,
           ),
         ],
+      );
+
+      final replies = tester
+          .widgetList<ChatTimelineRow>(find.byType(ChatTimelineRow))
+          .where((row) => row.item.block != null);
+      expect(
+        replies.map((row) => (row.item.block!.turnId, row.item.block!.text)),
+        [('0_user_1', 'older assistant'), ('0_user_2', 'newer assistant')],
       );
 
       final listBounds = tester.getRect(find.byType(ChatMessageList));
@@ -2550,9 +2586,19 @@ void main() {
     });
 
     testWidgets(
-        'floating visibility turns on when the inline status anchor scrolls out of view',
+        'floating visibility follows the active anchor and clears on completion during a scroll',
         (tester) async {
       final scrollController = ScrollController();
+      final status = StateProvider<ActiveTurnStatusPresentation?>(
+        (ref) => const ActiveTurnStatusPresentation(
+          phase: ActiveTurnStatusPhase.planning,
+          text: '正在规划下一步',
+          turnId: 'turn-scroll',
+          sourceMessageId: 48,
+          sourceKind: ActiveTurnStatusSourceKind.toolEvent,
+          allowFloating: true,
+        ),
+      );
       final container = ProviderContainer(
         overrides: [
           hasMoreMessagesProvider.overrideWith((ref) => false),
@@ -2565,14 +2611,7 @@ void main() {
               ),
           ),
           activeTurnStatusPresentationProvider.overrideWith(
-            (ref) => const ActiveTurnStatusPresentation(
-              phase: ActiveTurnStatusPhase.planning,
-              text: '正在规划下一步',
-              turnId: 'turn-scroll',
-              sourceMessageId: 48,
-              sourceKind: ActiveTurnStatusSourceKind.toolEvent,
-              allowFloating: true,
-            ),
+            (ref) => ref.watch(status),
           ),
         ],
       );
@@ -2630,6 +2669,17 @@ void main() {
         container.read(activeTurnStatusFloatingVisibilityProvider),
         isTrue,
       );
+
+      // Queue a scroll measurement, then complete the reply before layout.
+      scrollController.jumpTo(100);
+      container.read(status.notifier).state = null;
+      await tester.pump();
+      final floating = container.read(activeTurnStatusFloatingStateProvider);
+      expect(floating.turnId, isNull);
+      expect(floating.isFloating, isFalse);
+      expect(container.read(scrollToBottomButtonVisibleProvider), isTrue);
+      scrollController.jumpTo(scrollController.position.maxScrollExtent);
+      expect(container.read(scrollToBottomButtonVisibleProvider), isFalse);
     });
 
     testWidgets('floating visibility stays stable while returning near inline',
@@ -2972,13 +3022,14 @@ void main() {
       expect(controller.text, '另一份草稿');
     });
 
-    testWidgets('quote adds a readable answer without losing the drafted question',
+    testWidgets('quote adds only selected text and preserves the draft',
         (tester) async {
       final controller = TextEditingController(text: '还剩多少？');
       addTearDown(controller.dispose);
       await _pumpMessageList(tester, textController: controller, messages: [
         _buildMessage(
-          text: '预计金额\n\n```component\n{"type":"metric","label":"合计","value":23,"unit":"元"}\n```',
+          text: '预计金额\n\n**Budget** 已更新\n\n'
+              '```component\n{"type":"metric","label":"合计","value":23,"unit":"元"}\n```',
           role: MessageRole.assistant,
           contentType: MessageContentType.plainText,
           payloadJson: const {'isFinalAnswer': true},
@@ -2986,13 +3037,23 @@ void main() {
         ),
       ]);
       await tester.pumpAndSettle();
+      expect(find.text('引用追问'), findsNothing);
+      expect(find.byTooltip('引用追问'), findsOneWidget);
+      expect(find.byTooltip('复制全文'), findsOneWidget);
+      await tester.longPressAt(
+        tester.getTopLeft(find.text('Budget 已更新')) + const Offset(8, 12),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('引用追问'));
       await tester.pump();
-      expect(controller.text, startsWith('> 预计金额'));
-      expect(controller.text, contains('23'));
-      expect(controller.text, endsWith('\n\n还剩多少？'));
-      expect(controller.text, isNot(contains('component')));
-      expect(controller.text, isNot(contains('不应出现在引用里的过程')));
+      expect(controller.text, '> Budget\n\n还剩多少？');
+      expect(controller.selection.baseOffset, controller.text.length);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+      );
+      expect(container.read(composerDocumentControllerProvider).plainText,
+          controller.text);
+      expect(container.read(messagesProvider), hasLength(1));
     });
 
     for (final status in [MessageStatus.failed, MessageStatus.interrupted]) {
@@ -3018,8 +3079,9 @@ void main() {
           ),
         ]);
         await tester.pumpAndSettle();
-        expect(find.text('引用追问'), findsNothing);
-        await tester.tap(find.text('重新编辑问题'));
+        expect(find.byTooltip('引用追问'), findsNothing);
+        expect(find.text('重新编辑问题'), findsNothing);
+        await tester.tap(find.byTooltip('重新编辑问题'));
         await tester.pump();
         expect(controller.text, '告诉我明天的安排');
         expect(find.text('执行未完成'), findsOneWidget);

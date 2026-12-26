@@ -13,10 +13,10 @@ import '../models/chat_turn.dart';
 import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
-import '../storage/chat_storage.dart';
+import '../storage/local_chat_history.dart';
 import '../utils/logger.dart';
 
-class DatabaseHelper implements ChatStorage {
+class DatabaseHelper with LocalChatHistory {
   static const String _tag = 'DatabaseHelper';
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
@@ -337,16 +337,8 @@ class DatabaseHelper implements ChatStorage {
     ''');
   }
 
-  Future<bool> _tableHasColumn(
-    Database db, {
-    required String tableName,
-    required String columnName,
-  }) async {
-    final result = await db.rawQuery('PRAGMA table_info($tableName)');
-    return result.any((row) => row['name'] == columnName);
-  }
-
   // 分组相关操作
+  @override
   Future<int> insertGroup(ChatGroup group) async {
     try {
       final db = await database;
@@ -357,6 +349,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<List<ChatGroup>> getAllGroups() async {
     try {
       final db = await database;
@@ -371,6 +364,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<ChatGroup?> getGroupById(int id) async {
     try {
       final db = await database;
@@ -388,6 +382,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<ChatGroup?> getLatestGroup() async {
     try {
       final db = await database;
@@ -404,6 +399,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateGroupLastMessageTime(int groupId) async {
     try {
       final db = await database;
@@ -435,6 +431,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateGroupSystemPrompt(
       int groupId, String? systemPrompt) async {
     try {
@@ -451,6 +448,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateGroupTitle(int groupId, String title,
       {bool isSummarized = true}) async {
     try {
@@ -471,6 +469,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> deleteGroup(int groupId) async {
     try {
       final db = await database;
@@ -1029,6 +1028,61 @@ class DatabaseHelper implements ChatStorage {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> historyAttachmentRows(Set<int> ids) async {
+    final db = await database;
+    final rows = <Map<String, dynamic>>[];
+    // Deep links can span more rows than SQLite's bound variable limit.
+    final ordered = ids.toList();
+    for (var i = 0; i < ordered.length; i += 400) {
+      final chunk = ordered.skip(i).take(400).toList();
+      rows.addAll(await db.query(
+        'message_attachments',
+        where: 'message_id IN (${List.filled(chunk.length, '?').join(',')})',
+        whereArgs: chunk,
+        orderBy: 'created_at ASC, id ASC',
+      ));
+    }
+    return rows;
+  }
+
+  @override
+  Stream<Map<String, dynamic>> historyRows({
+    int? groupId,
+    ChatMessage? before,
+  }) async* {
+    final db = await database;
+    final cursor = await db.queryCursor(
+      'messages',
+      columns: groupId == null
+          ? const ['id', 'group_id', 'role', 'status', 'content_type',
+              'text', 'timestamp', 'payload_json']
+          : null,
+      where: groupId == null
+          ? "content_type = 'plainText' AND role IN ('user', 'assistant')"
+          : before == null
+              ? 'group_id = ?'
+              : 'group_id = ? AND (timestamp < ? OR (timestamp = ? AND id < ?))',
+      whereArgs: [
+        if (groupId != null) groupId,
+        if (groupId != null && before != null) ...[
+          before.timestamp.millisecondsSinceEpoch,
+          before.timestamp.millisecondsSinceEpoch,
+          before.id,
+        ],
+      ],
+      orderBy: 'timestamp DESC, id DESC',
+      bufferSize: 32,
+    );
+    try {
+      while (await cursor.moveNext()) {
+        yield cursor.current;
+      }
+    } finally {
+      await cursor.close();
+    }
+  }
+
+  @override
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     final db = await database;
@@ -1232,6 +1286,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateMessage(int id, String newText) async {
     try {
       final db = await database;
@@ -1248,6 +1303,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateMessageReasoning(int id, String? reasoningContent) async {
     try {
       Logger.d(_tag, '更新消息推理内容 ID: $id');
@@ -1270,6 +1326,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<bool> testDatabaseConnection() async {
     try {
       final db = await database;
@@ -1300,6 +1357,7 @@ class DatabaseHelper implements ChatStorage {
     return decoded;
   }
 
+  @override
   Future<void> updateMessageStatus(int id, MessageStatus status) async {
     try {
       final db = await database;
@@ -1317,6 +1375,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateStructuredMessage(
     int id, {
     required String text,
@@ -1344,6 +1403,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> deleteMessage(int id) async {
     try {
       Logger.w(_tag, '删除消息 ID: $id');

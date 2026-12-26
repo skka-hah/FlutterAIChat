@@ -11,6 +11,9 @@ import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
@@ -19,6 +22,7 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/chat_empty_state.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_item.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_row.dart';
+import 'package:ai_chat/widgets/chat_timeline/history_viewport.dart';
 import 'package:ai_chat/widgets/chat_timeline/message_draft_actions.dart';
 import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/foundation.dart';
@@ -50,6 +54,11 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       Duration(milliseconds: 180);
   static const double _ghostHeaderHeight = 56;
   bool _isLoadingOlderHistory = false;
+  final _historyViewport = HistoryViewport();
+  List<ChatTimelineItem> _items = const [];
+  ChatHistoryTarget? _positioning;
+  ChatHistoryTarget? _highlight;
+  double _headerInset = 0;
   late final ScrollController _scrollController;
   final GlobalKey _activeStatusAnchorKey = GlobalKey(
     debugLabel: 'active-turn-status-anchor',
@@ -61,20 +70,16 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     debugLabel: 'latest-timeline-tail-anchor',
   );
   int _previousItemCount = 0;
-  bool _pendingVisibilityCheck = false;
-  int _visibilityCheckGeneration = 0;
   Timer? _floatingVisibilityGraceTimer;
-  bool _pendingDynamicInsetSync = false;
+  bool _layoutSyncScheduled = false;
+  bool _refreshBottomButton = false;
+  ActiveTurnStatusPresentation? _inlineStatus;
+  ({String key, double top})? _pendingPin;
+  double? _minInsetForGrowth;
   bool _hasPositionedInitialHistory = false;
   int? _pendingInitialHistoryGroupId;
   List<ChatMessage>? _groupSwitchStaleMessages;
   String? _lastPinnedLatestUserStableKey;
-  double? _cachedMinBottomInset;
-  double? _cachedTopTargetInset;
-  String? _cachedLatestUserStableKey;
-  String? _cachedLatestTailStableKey;
-  String? _cachedPendingPinnedUserStableKey;
-  ChatSendPhase? _cachedSendPhase;
 
   @override
   void initState() {
@@ -87,32 +92,27 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   void dispose() {
     _scrollController.removeListener(_scrollListener);
     _floatingVisibilityGraceTimer?.cancel();
-    _visibilityCheckGeneration += 1;
     super.dispose();
   }
 
   void _scrollListener() {
-    final scrollController = ref.read(scrollControllerProvider);
-    if (!scrollController.hasClients) {
+    if (!_scrollController.hasClients) {
       return;
     }
 
-    if (_shouldLoadOlderHistory(scrollController)) {
+    if (_shouldLoadOlderHistory(_scrollController)) {
       _loadOlderHistoryPreservingAnchor();
     }
 
-    _scheduleActiveStatusVisibilitySync();
     _syncScrollToBottomButtonVisibility();
-    _scheduleDynamicInsetSync();
+    _scheduleLayoutSync();
   }
 
   void _syncScrollToBottomButtonVisibility() {
-    final controller = ref.read(scrollControllerProvider);
-    if (!controller.hasClients) {
+    if (!_scrollController.hasClients) {
       return;
     }
-    final distanceToBottom =
-        controller.position.maxScrollExtent - controller.offset;
+    final distanceToBottom = _scrollController.position.extentAfter;
     final shouldShow = distanceToBottom > _scrollToBottomVisibilityThreshold;
     final notifier = ref.read(scrollToBottomButtonVisibleProvider.notifier);
     if (notifier.state == shouldShow) {
@@ -122,21 +122,20 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   }
 
   bool _shouldLoadOlderHistory(ScrollController scrollController) {
-    if (_isLoadingOlderHistory || !ref.read(hasMoreMessagesProvider)) {
-      return false;
-    }
-
-    final minScroll = scrollController.position.minScrollExtent;
-    return scrollController.offset <= minScroll + _anchorThreshold;
+    return !_isLoadingOlderHistory &&
+        ref.read(chatHistoryTargetProvider) == null &&
+        scrollController.position.extentBefore <= _anchorThreshold &&
+        ref.read(hasMoreMessagesProvider);
   }
 
   Future<void> _loadOlderHistoryPreservingAnchor() async {
-    final scrollController = ref.read(scrollControllerProvider);
+    final scrollController = _scrollController;
     if (!scrollController.hasClients) {
       return;
     }
 
     _isLoadingOlderHistory = true;
+    final group = ref.read(currentGroupProvider)?.id;
     final previousOffset = scrollController.offset;
     final previousMaxScroll = scrollController.position.maxScrollExtent;
 
@@ -147,7 +146,10 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       }
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !scrollController.hasClients) {
+        if (!mounted ||
+            !scrollController.hasClients ||
+            group != ref.read(currentGroupProvider)?.id ||
+            ref.read(chatHistoryTargetProvider) != null) {
           return;
         }
         final newMaxScroll = scrollController.position.maxScrollExtent;
@@ -156,7 +158,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
           return;
         }
         scrollController.jumpTo(previousOffset + extentDelta);
-        _scheduleActiveStatusVisibilitySync();
+        _scheduleLayoutSync();
       });
     } finally {
       _isLoadingOlderHistory = false;
@@ -164,18 +166,86 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   }
 
   void _scheduleScrollToLatest() {
+    final group = ref.read(currentGroupProvider)?.id;
+    bool canScroll() =>
+        mounted &&
+        _scrollController.hasClients &&
+        ref.read(currentGroupProvider)?.id == group &&
+        ref.read(chatHistoryTargetProvider) == null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) {
-        return;
-      }
+      if (!canScroll()) return;
       _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scrollController.hasClients) {
-          return;
-        }
+        if (!canScroll()) return;
         _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       });
     });
+  }
+
+  int? _messageId(ChatTimelineItem item) =>
+      item.userMessage?.id ??
+      item.sourceMessage?.id ??
+      item.boundaryMessage?.id;
+
+  void _saveReadingPosition() {
+    final group = ref.read(currentGroupProvider);
+    if (group?.id == null ||
+        group?.backendId != localAgentBackendId ||
+        !_scrollController.hasClients ||
+        _isLoadingOlderHistory ||
+        ref.read(chatHistoryTargetProvider) != null ||
+        ref.read(isInitializingProvider)) {
+      return;
+    }
+    final reading = ref.read(chatReadingPositionProvider);
+    final position = _scrollController.position;
+    if (position.extentAfter <= _scrollToBottomVisibilityThreshold) {
+      reading.save(group!.id!, null);
+      return;
+    }
+    for (final row in _historyViewport.rows) {
+      if (row.index >= _items.length ||
+          row.bottom <= position.pixels + _headerInset) {
+        continue;
+      }
+      final item = _items[row.index];
+      final id = _messageId(item) ?? item.sourceMessages.firstOrNull?.id;
+      if (id == null) continue;
+      reading.save(group!.id!, id);
+      return;
+    }
+  }
+
+  Future<void> _reveal(ChatHistoryTarget target) async {
+    _positioning = target;
+    // Re-read layout after each jump. Sliver estimates can change as long
+    // Markdown answers and disclosure rows enter the cache.
+    double? previous;
+    while (true) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          !identical(target, ref.read(chatHistoryTargetProvider)) ||
+          ref.read(currentGroupProvider)?.id != target.groupId) {
+        return;
+      }
+      final index =
+          _items.indexWhere((item) => _messageId(item) == target.messageId);
+      if (index < 0 || !_scrollController.hasClients) break;
+      final offset = _scrollController.offset;
+      final positioned =
+          _historyViewport.position(_scrollController, index, _headerInset);
+      if (positioned) {
+        if (!target.restoring) _highlight = target;
+        break;
+      }
+      if (_scrollController.offset == offset ||
+          previous == _scrollController.offset) {
+        break;
+      }
+      previous = offset;
+    }
+    ref.read(chatHistoryTargetProvider.notifier).state = null;
+    _saveReadingPosition();
   }
 
   void _resetInitialHistoryPosition({
@@ -189,10 +259,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
   void _resetDynamicInsetState() {
     _lastPinnedLatestUserStableKey = null;
-    _cachedLatestUserStableKey = null;
-    _cachedLatestTailStableKey = null;
-    _cachedPendingPinnedUserStableKey = null;
-    _cachedSendPhase = null;
+    _inlineStatus = null;
+    _pendingPin = null;
+    _minInsetForGrowth = null;
     ref.read(pendingPinnedUserMessageStableKeyProvider.notifier).state = null;
     final notifier = ref.read(chatMessageListExtraBottomInsetProvider.notifier);
     if (notifier.state == 0) {
@@ -207,6 +276,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   Widget build(BuildContext context) {
     ref.listen<ChatGroup?>(currentGroupProvider, (previous, next) {
       if (previous?.id != next?.id) {
+        _highlight = null;
         _resetDynamicInsetState();
         _resetInitialHistoryPosition(
           pendingGroupId: next?.id,
@@ -239,7 +309,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       timelineProjection.assistantBlocks,
       activeTurnStatus,
       hideInlineActiveStatus: shouldFloatActiveStatus,
-    ).toList();
+    );
     final group = ref.watch(currentGroupProvider);
     final interactionGroupId = group?.id;
     if (interactionGroupId != null) {
@@ -258,8 +328,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         timelineItems.lastOrNull?.type == ChatTimelineItemType.userBubble
             ? timelineItems.last.stableKey
             : null;
-    final latestTailStableKey =
-        timelineItems.isEmpty ? null : timelineItems.last.stableKey;
     final itemCount = timelineItems.length + 1;
     // Maps each child's ValueKey to its index so the SliverList can relocate
     // (and reuse) a kept-alive child whose index shifted between builds — e.g.
@@ -287,6 +355,15 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       childIndexByKey.remove(key);
     }
     final currentGroupId = ref.read(currentGroupProvider)?.id;
+    _items = timelineItems;
+    _headerInset = topPinnedTargetInset;
+    final target = ref.watch(chatHistoryTargetProvider);
+    if (target != null &&
+        target.ready &&
+        target.groupId == currentGroupId &&
+        !identical(_positioning, target)) {
+      unawaited(_reveal(target));
+    }
     // Detect if new items were added (only animate the last item if count increased)
     final previousItemCount = _previousItemCount;
     final hasNewItems = timelineItems.length > previousItemCount;
@@ -310,17 +387,26 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       _groupSwitchStaleMessages = null;
       // A live reply can be the first batch after a draft gets its group ID.
       // Consume that batch now so finishing the reply cannot move the reader.
-      if (sendPhase == ChatSendPhase.idle) {
+      if (sendPhase == ChatSendPhase.idle && target == null) {
         _scheduleScrollToLatest();
       }
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      _syncScrollToBottomButtonVisibility();
-    });
+    // A scroll can queue a measurement before this build. Replace the whole
+    // set of pending work so a completed turn cannot leave a stale anchor.
+    _inlineStatus = messages.isEmpty ? null : activeTurnStatus;
+    _pendingPin = latestUserStableKey != null &&
+            latestUserStableKey == pendingPinnedUserStableKey &&
+            sendPhase == ChatSendPhase.preparing &&
+            latestUserStableKey != _lastPinnedLatestUserStableKey
+        ? (key: latestUserStableKey, top: topPinnedTargetInset)
+        : null;
+    _minInsetForGrowth = extraBottomInset > 0 &&
+            timelineItems.isNotEmpty &&
+            latestUserStableKey == null
+        ? minBottomInset
+        : null;
+    _scheduleLayoutSync(metricsChanged: true);
 
     if (messages.isEmpty && timelineItems.isEmpty) {
       _resetInitialHistoryPosition();
@@ -333,10 +419,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
           repository = null;
         }
       }
-      _scheduleActiveStatusVisibilitySync(
-        activeStatus: null,
-        hasAnchor: false,
-      );
       final textController = ref.watch(textControllerProvider);
       final document = ref.watch(composerDocumentControllerProvider);
       ref.watch(composerAttachmentsProvider.select((photos) => photos.isEmpty));
@@ -348,7 +430,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
               ? null
               : (prompt) {
                   // A session switch can win the race with a tap.
-                  if (identical(textController, ref.read(textControllerProvider))) {
+                  if (identical(
+                      textController, ref.read(textControllerProvider))) {
                     draft.start(prompt);
                   }
                 },
@@ -378,100 +461,113 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       );
     }
 
-    _scheduleDynamicInsetSync(
-      minBottomInset: minBottomInset,
-      topTargetInset: topPinnedTargetInset,
-      latestUserStableKey: latestUserStableKey,
-      latestTailStableKey: latestTailStableKey,
-      pendingPinnedUserStableKey: pendingPinnedUserStableKey,
-      sendPhase: sendPhase,
-    );
-
     return NotificationListener<SizeChangedLayoutNotification>(
       onNotification: (_) {
-        _scheduleActiveStatusVisibilitySync();
-        _scheduleDynamicInsetSync(
-          minBottomInset: minBottomInset,
-          topTargetInset: topPinnedTargetInset,
-          latestUserStableKey: latestUserStableKey,
-          latestTailStableKey: latestTailStableKey,
-          pendingPinnedUserStableKey: pendingPinnedUserStableKey,
-          sendPhase: sendPhase,
-        );
+        _scheduleLayoutSync(metricsChanged: true);
         return false;
       },
-      child: CustomScrollView(
-        controller: _scrollController,
-        physics: const ClampingScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              spacing.sm,
-              topPinnedTargetInset,
-              spacing.sm,
-              bottomTimelineInset,
-            ),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  if (index == 0) {
-                    return Center(
-                      key: const ValueKey('chat-message-list-load-older-slot'),
-                      child: hasMoreMessages
-                          ? const Padding(
-                              padding: EdgeInsets.all(8.0),
-                              child: CircularProgressIndicator(
-                                key: ValueKey(
-                                  'chat-message-list-load-older-indicator',
+      child: NotificationListener<ScrollEndNotification>(
+        onNotification: (notification) {
+          if (notification.depth == 0) _saveReadingPosition();
+          return false;
+        },
+        child: CustomScrollView(
+          controller: _scrollController,
+          physics: const ClampingScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                spacing.sm,
+                topPinnedTargetInset,
+                spacing.sm,
+                bottomTimelineInset,
+              ),
+              sliver: SliverList(
+                key: _historyViewport.sliverKey,
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    if (index == 0) {
+                      return Center(
+                        key:
+                            const ValueKey('chat-message-list-load-older-slot'),
+                        child: hasMoreMessages
+                            ? const Padding(
+                                padding: EdgeInsets.all(8.0),
+                                child: CircularProgressIndicator(
+                                  key: ValueKey(
+                                    'chat-message-list-load-older-indicator',
+                                  ),
                                 ),
-                              ),
-                            )
-                          : const SizedBox.shrink(),
-                    );
-                  }
+                              )
+                            : const SizedBox.shrink(),
+                      );
+                    }
 
-                  final timelineIndex = index - 1;
-                  final item = timelineItems[timelineIndex];
-                  final isLastItem = timelineIndex == timelineItems.length - 1;
-                  final shouldAnimate = hasNewItems && isLastItem;
+                    final timelineIndex = index - 1;
+                    final item = timelineItems[timelineIndex];
+                    final isLastItem =
+                        timelineIndex == timelineItems.length - 1;
+                    final shouldAnimate = hasNewItems && isLastItem;
 
-                  return Align(
-                    key: ValueKey('timeline-block-${item.stableKey}'),
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: kIsWeb ? 860 : 720,
+                    final highlight = _highlight;
+                    final row = _buildRowWithOptionalAnchor(
+                      item: item,
+                      child: ChatTimelineRow(
+                        item: item,
+                        blockBuilder: _blockBuilder,
+                        currentGroupId: currentGroupId,
+                        onLongPressMessage: _showMessageOptionMenu,
+                        shouldAnimate: shouldAnimate,
+                        onActiveStatusLayoutChanged: _scheduleLayoutSync,
                       ),
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: spacing.sm),
-                        child: _buildRowWithOptionalAnchor(
-                          item: item,
-                          child: ChatTimelineRow(
-                            item: item,
-                            blockBuilder: _blockBuilder,
-                            currentGroupId: currentGroupId,
-                            onLongPressMessage: _showMessageOptionMenu,
-                            shouldAnimate: shouldAnimate,
-                            onActiveStatusLayoutChanged:
-                                _scheduleActiveStatusVisibilitySync,
-                          ),
+                    );
+                    return Align(
+                      key: ValueKey('timeline-block-${item.stableKey}'),
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: kIsWeb ? 860 : 720,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: spacing.sm),
+                          child: highlight != null &&
+                                  _messageId(item) == highlight.messageId
+                              ? TweenAnimationBuilder<Color?>(
+                                  key: ObjectKey(highlight),
+                                  duration: context.motionDuration(
+                                      context.appThemeSpec.core.motion.sweep),
+                                  tween: ColorTween(
+                                    begin: context.appThemeSpec.workflowRunning
+                                        .withValues(alpha: .15),
+                                    end: Colors.transparent,
+                                  ),
+                                  onEnd: () {
+                                    if (identical(_highlight, highlight)) {
+                                      _highlight = null;
+                                    }
+                                  },
+                                  builder: (_, color, child) => ColoredBox(
+                                      color: color ?? Colors.transparent,
+                                      child: child),
+                                  child: row)
+                              : row,
                         ),
                       ),
-                    ),
-                  );
-                },
-                findChildIndexCallback: (key) {
-                  final keyValue = _stringValueKey(key);
-                  if (keyValue == null) {
-                    return null;
-                  }
-                  return childIndexByKey[keyValue];
-                },
-                childCount: itemCount,
+                    );
+                  },
+                  findChildIndexCallback: (key) {
+                    final keyValue = _stringValueKey(key);
+                    if (keyValue == null) {
+                      return null;
+                    }
+                    return childIndexByKey[keyValue];
+                  },
+                  childCount: itemCount,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -526,16 +622,48 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       ActiveTurnStatusPresentation? activeTurnStatus,
       {required bool hideInlineActiveStatus}) {
     if (messages.isEmpty) {
-      return const [];
+      return [];
     }
 
-    final currentGroup = ref.read(currentGroupProvider);
+    final groupId = ref.read(currentGroupProvider)?.id;
     final sortedMessages = [...messages]..sort(compareChatMessagesForTimeline);
     final effectiveStatus = activeTurnStatus;
     final policy =
         TurnPresentationPolicy(ref.watch(toolUiRendererRegistryProvider));
 
+    // Index once per projection. With long chats a scan per turn would
+    // rescan the full block list on every streaming update.
+    final byTurn = <String, List<AssistantTurnBlock>>{};
+    final bySource = <int, List<AssistantTurnBlock>>{};
+    final startsMidTurn = !sortedMessages.first.isUser;
+    for (final block in projectedAssistantBlocks) {
+      (byTurn[block.turnId] ??= []).add(block);
+      if (startsMidTurn) {
+        final id = block.payload?['sourceMessageId'];
+        if (id is int) (bySource[id] ??= []).add(block);
+      }
+    }
+    List<AssistantTurnBlock> blocksFor(
+      List<ChatMessage> segment,
+      int fallbackIndex,
+    ) {
+      final anchor = segment.first;
+      if (!anchor.isUser) {
+        final sourced = bySource[anchor.id];
+        if (sourced != null) return sourced;
+      }
+      final turnId = '${groupId ?? 0}_${anchor.id ?? 'user_$fallbackIndex'}';
+      final projected = byTurn[turnId];
+      if (projected != null) return projected;
+      if (segment.any(_isProjectionOwnedMessage)) return const [];
+      return _blockBuilder.buildAssistantBlocks(
+        messages: segment,
+        groupId: groupId,
+      );
+    }
+
     final items = <ChatTimelineItem>[];
+    var userIndex = 0;
     var cursor = 0;
 
     while (cursor < sortedMessages.length) {
@@ -564,13 +692,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         }
 
         final isLatestTurn = nextCursor >= sortedMessages.length;
-        final blocks = _blocksForSegment(
-          sourceMessages: segment,
-          projectedAssistantBlocks: projectedAssistantBlocks,
-          groupId: currentGroup?.id,
-          fallbackUserIndex:
-              items.where((item) => item.userMessage != null).length,
-        );
+        // Match the one-based fallback in ChatTimelineProjectionService.
+        userIndex += 1;
+        final blocks = blocksFor(segment, userIndex);
         final hasAssistantOutput = blocks.isNotEmpty;
         items.add(
           ChatTimelineItem(
@@ -611,16 +735,11 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         continue;
       }
 
-      final orphanBlocks = _blocksForOrphanAssistantMessage(
-        sourceMessage: current,
-        projectedAssistantBlocks: projectedAssistantBlocks,
-        groupId: currentGroup?.id,
-        fallbackAssistantIndex: cursor + 1,
-      );
+      final orphan = [current];
       items.addAll(
         _buildAssistantItems(
-          sourceMessages: [current],
-          blocks: orphanBlocks,
+          sourceMessages: orphan,
+          blocks: blocksFor(orphan, cursor + 1),
           policy: policy,
           activeStatus:
               cursor == sortedMessages.length - 1 ? effectiveStatus : null,
@@ -634,46 +753,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       cursor += 1;
     }
 
-    _scheduleActiveStatusVisibilitySync(
-      activeStatus: effectiveStatus,
-      hasAnchor: effectiveStatus != null,
-    );
-
     return items;
-  }
-
-  List<AssistantTurnBlock> _blocksForOrphanAssistantMessage({
-    required ChatMessage sourceMessage,
-    required List<AssistantTurnBlock> projectedAssistantBlocks,
-    required int? groupId,
-    required int fallbackAssistantIndex,
-  }) {
-    final projectedBySourceMessage = projectedAssistantBlocks
-        .where(
-          (block) => block.payload?['sourceMessageId'] == sourceMessage.id,
-        )
-        .toList(growable: false);
-    if (projectedBySourceMessage.isNotEmpty) {
-      return projectedBySourceMessage;
-    }
-
-    final turnId =
-        '${groupId ?? 0}_${sourceMessage.id ?? 'user_$fallbackAssistantIndex'}';
-    final projected = projectedAssistantBlocks
-        .where((block) => block.turnId == turnId)
-        .toList(growable: false);
-    if (projected.isNotEmpty) {
-      return projected;
-    }
-
-    if (_isProjectionOwnedMessage(sourceMessage)) {
-      return const <AssistantTurnBlock>[];
-    }
-
-    return _blockBuilder.buildAssistantBlocks(
-      messages: [sourceMessage],
-      groupId: groupId,
-    );
   }
 
   List<ChatTimelineItem> _buildAssistantItems({
@@ -737,40 +817,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       ));
     }
     return items;
-  }
-
-  List<AssistantTurnBlock> _blocksForSegment({
-    required List<ChatMessage> sourceMessages,
-    required List<AssistantTurnBlock> projectedAssistantBlocks,
-    required int? groupId,
-    required int fallbackUserIndex,
-  }) {
-    final userAnchor =
-        sourceMessages.where((message) => message.isUser).firstOrNull;
-    if (userAnchor == null) {
-      return _blockBuilder.buildAssistantBlocks(
-        messages: sourceMessages,
-        groupId: groupId,
-      );
-    }
-
-    final turnId =
-        '${groupId ?? 0}_${userAnchor.id ?? 'user_$fallbackUserIndex'}';
-    final blocks = projectedAssistantBlocks
-        .where((block) => block.turnId == turnId)
-        .toList(growable: false);
-    if (blocks.isNotEmpty) {
-      return blocks;
-    }
-
-    if (sourceMessages.any(_isProjectionOwnedMessage)) {
-      return const <AssistantTurnBlock>[];
-    }
-
-    return _blockBuilder.buildAssistantBlocks(
-      messages: sourceMessages,
-      groupId: groupId,
-    );
   }
 
   bool _isProjectionOwnedMessage(ChatMessage message) {
@@ -931,104 +977,37 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       );
   }
 
-  void _scheduleActiveStatusVisibilitySync({
-    ActiveTurnStatusPresentation? activeStatus,
-    bool hasAnchor = true,
-  }) {
-    if (_pendingVisibilityCheck) {
+  // Scrolling completed history needs no post-frame anchor measurements.
+  // Coalesce active scrolling, row resizes and turn changes into one pass.
+  void _scheduleLayoutSync({bool metricsChanged = false}) {
+    if (metricsChanged) _refreshBottomButton = true;
+    if (_layoutSyncScheduled ||
+        (!_refreshBottomButton &&
+            _inlineStatus == null &&
+            _pendingPin == null &&
+            _minInsetForGrowth == null)) {
       return;
     }
-    _pendingVisibilityCheck = true;
-    final generation = ++_visibilityCheckGeneration;
+    _layoutSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _pendingVisibilityCheck = false;
-      if (!mounted || generation != _visibilityCheckGeneration) {
-        return;
+      _layoutSyncScheduled = false;
+      if (!mounted) return;
+      if (_refreshBottomButton) {
+        _refreshBottomButton = false;
+        _syncScrollToBottomButtonVisibility();
       }
-      _syncActiveStatusVisibility(
-        activeStatus:
-            activeStatus ?? ref.read(activeTurnStatusPresentationProvider),
-        hasAnchor: hasAnchor,
-      );
-    });
-  }
-
-  void _scheduleDynamicInsetSync({
-    double? minBottomInset,
-    double? topTargetInset,
-    String? latestUserStableKey,
-    String? latestTailStableKey,
-    String? pendingPinnedUserStableKey,
-    ChatSendPhase? sendPhase,
-  }) {
-    _cachedMinBottomInset = minBottomInset ?? _cachedMinBottomInset;
-    _cachedTopTargetInset = topTargetInset ?? _cachedTopTargetInset;
-    _cachedLatestUserStableKey =
-        latestUserStableKey ?? _cachedLatestUserStableKey;
-    _cachedLatestTailStableKey =
-        latestTailStableKey ?? _cachedLatestTailStableKey;
-    _cachedPendingPinnedUserStableKey =
-        pendingPinnedUserStableKey ?? _cachedPendingPinnedUserStableKey;
-    _cachedSendPhase = sendPhase ?? _cachedSendPhase;
-    if (_pendingDynamicInsetSync) {
-      return;
-    }
-    _pendingDynamicInsetSync = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _pendingDynamicInsetSync = false;
-      if (!mounted) {
-        return;
+      _syncActiveStatusVisibility(_inlineStatus);
+      final pin = _pendingPin;
+      final minInset = _minInsetForGrowth;
+      if (pin != null) {
+        _initializePinnedLatestUserInset(
+          latestUserStableKey: pin.key,
+          topTargetInset: pin.top,
+        );
+      } else if (minInset != null && _scrollController.hasClients) {
+        _shrinkDynamicInsetIfNeeded(minBottomInset: minInset);
       }
-      _syncDynamicInset(
-        minBottomInset: _cachedMinBottomInset,
-        topTargetInset: _cachedTopTargetInset,
-        latestUserStableKey: _cachedLatestUserStableKey,
-        latestTailStableKey: _cachedLatestTailStableKey,
-        pendingPinnedUserStableKey: _cachedPendingPinnedUserStableKey,
-        sendPhase: _cachedSendPhase,
-      );
     });
-  }
-
-  void _syncDynamicInset({
-    double? minBottomInset,
-    double? topTargetInset,
-    String? latestUserStableKey,
-    String? latestTailStableKey,
-    String? pendingPinnedUserStableKey,
-    ChatSendPhase? sendPhase,
-  }) {
-    if (!_scrollController.hasClients) {
-      return;
-    }
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final resolvedMinBottomInset = minBottomInset ??
-        (ref.read(chatBottomOverlayHeightProvider) > 0
-            ? ref.read(chatBottomOverlayHeightProvider) + spacing.lg
-            : spacing.xl * 4.2);
-    final resolvedTopTargetInset = topTargetInset ??
-        (_ghostHeaderHeight + spacing.xxs + MediaQuery.of(context).padding.top);
-    final resolvedSendPhase = sendPhase ?? ref.read(sendPhaseProvider);
-
-    if (latestUserStableKey != null &&
-        pendingPinnedUserStableKey == latestUserStableKey &&
-        resolvedSendPhase == ChatSendPhase.preparing &&
-        latestUserStableKey != _lastPinnedLatestUserStableKey) {
-      _initializePinnedLatestUserInset(
-        latestUserStableKey: latestUserStableKey,
-        topTargetInset: resolvedTopTargetInset,
-      );
-      return;
-    }
-
-    final shouldShrinkExtraInset = latestTailStableKey != null &&
-        latestUserStableKey != null &&
-        latestTailStableKey != latestUserStableKey;
-    if (!shouldShrinkExtraInset) {
-      return;
-    }
-
-    _shrinkDynamicInsetIfNeeded(minBottomInset: resolvedMinBottomInset);
   }
 
   void _initializePinnedLatestUserInset({
@@ -1049,7 +1028,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         if (!mounted) {
           return;
         }
-        _scheduleDynamicInsetSync();
+        _scheduleLayoutSync();
       });
       return;
     }
@@ -1064,11 +1043,16 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final userTop = userBox.localToGlobal(Offset.zero).dy;
     final delta = userTop - (listTop + topTargetInset);
     _lastPinnedLatestUserStableKey = latestUserStableKey;
+    _pendingPin = null;
 
     if (delta > 1) {
       ref.read(chatMessageListExtraBottomInsetProvider.notifier).state += delta;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scrollController.hasClients) {
+        if (!mounted ||
+            !_scrollController.hasClients ||
+            _lastPinnedLatestUserStableKey != latestUserStableKey ||
+            ref.read(pendingPinnedUserMessageStableKeyProvider) !=
+                latestUserStableKey) {
           return;
         }
         final nextOffset = (_scrollController.offset + delta).clamp(
@@ -1078,15 +1062,13 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         _scrollController.jumpTo(nextOffset);
         ref.read(pendingPinnedUserMessageStableKeyProvider.notifier).state =
             null;
-        _cachedPendingPinnedUserStableKey = null;
-        _scheduleDynamicInsetSync();
+        _scheduleLayoutSync();
       });
       return;
     }
 
     ref.read(pendingPinnedUserMessageStableKeyProvider.notifier).state = null;
-    _cachedPendingPinnedUserStableKey = null;
-    _scheduleDynamicInsetSync();
+    _scheduleLayoutSync();
   }
 
   void _shrinkDynamicInsetIfNeeded({
@@ -1118,11 +1100,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         allowedExtraInset.toDouble();
   }
 
-  void _syncActiveStatusVisibility({
-    required ActiveTurnStatusPresentation? activeStatus,
-    required bool hasAnchor,
-  }) {
-    if (activeStatus == null || !hasAnchor) {
+  void _syncActiveStatusVisibility(ActiveTurnStatusPresentation? activeStatus) {
+    if (activeStatus == null) {
       _setActiveStatusFloatingState(
         const ActiveTurnStatusFloatingState(
           turnId: null,
@@ -1225,7 +1204,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
             isFloating: false,
           );
         } else {
-          _scheduleActiveStatusVisibilitySync();
+          _scheduleLayoutSync();
         }
       },
     );
