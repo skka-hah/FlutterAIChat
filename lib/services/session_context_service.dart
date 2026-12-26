@@ -18,6 +18,7 @@ import '../repositories/session_runtime_config_repository.dart';
 import '../storage/chat_storage.dart';
 import '../utils/logger.dart';
 import 'chat_service.dart';
+import 'prompt/prompt_locale.dart';
 import 'prompt/runtime_user_context_service.dart';
 import 'prompt/user_context_message_builder.dart';
 import 'session_runtime_marker_service.dart';
@@ -332,40 +333,23 @@ class SessionContextService {
     required ChatConfig config,
     required int boundaryEventId,
   }) async {
-    final state = await buildPlannerContextState(
+    final prepared = await _prepareActiveTurnCompaction(
       groupId: groupId,
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
       config: config,
+      boundaryEventId: boundaryEventId,
     );
-    if (!state.budgetEvaluation.shouldCompact) {
-      return null;
-    }
-
-    final compactedEvents = currentTurnTranscript
-        .where((event) => (event.id ?? event.sequence) <= boundaryEventId)
-        .toList(growable: false);
-    final sourceMessages = _buildActiveTurnCompactionMessages(
-      recentSegments: state.recentSegments,
-      compactedEvents: compactedEvents,
-    );
-    if (sourceMessages.isEmpty) {
-      return null;
-    }
-
-    final summary = await _summaryService.summarizeHistory(
-      previousSummary: state.activeSnapshot?.summaryText,
-      historicalMessages: sourceMessages,
-    );
-
+    if (prepared == null) return null;
     return ActiveTurnCompactionPlan(
-      continuationSummaryText: summary.summaryText,
+      continuationSummaryText: prepared.summaryText,
       coveredUntilTurnId: currentTurnId,
       coveredUntilEventId: boundaryEventId,
     );
   }
 
-  Future<ActiveTurnCompactionApplyResult?> applyActiveTurnCompaction({
+  Future<({String userInput, String summaryText})?>
+      _prepareActiveTurnCompaction({
     required int groupId,
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
@@ -402,12 +386,45 @@ class SessionContextService {
       previousSummary: state.activeSnapshot?.summaryText,
       historicalMessages: sourceMessages,
     );
+
+    // A continuation has no new user event. Keep a short omitted request in
+    // the snapshot itself, without replaying the compacted transcript.
+    final request = currentTurn.userInput.trim();
+    var text = summary.summaryText;
+    if (request.isNotEmpty &&
+        request.length <= 1024 &&
+        !text.contains(request)) {
+      final note = config.promptLocale == PromptLocale.chinese
+          ? '本轮原始用户请求（仅供参考）。请结合最新选择和执行进度继续，避免重复已完成的工作。'
+          : 'Original user request for this turn (reference only). Continue '
+              'from the latest choices and progress. Avoid repeating completed work.';
+      text = '$note\n$request\n\n$text';
+    }
+    return (userInput: currentTurn.userInput, summaryText: text);
+  }
+
+  Future<ActiveTurnCompactionApplyResult?> applyActiveTurnCompaction({
+    required int groupId,
+    required int currentTurnId,
+    required List<ChatEvent> currentTurnTranscript,
+    required ChatConfig config,
+    required int boundaryEventId,
+  }) async {
+    final prepared = await _prepareActiveTurnCompaction(
+      groupId: groupId,
+      currentTurnId: currentTurnId,
+      currentTurnTranscript: currentTurnTranscript,
+      config: config,
+      boundaryEventId: boundaryEventId,
+    );
+    if (prepared == null) return null;
     final snapshot = SessionContextSnapshot(
       groupId: groupId,
-      summaryText: summary.summaryText,
+      summaryText: prepared.summaryText,
       coveredUntilTurnId: currentTurnId,
       coveredUntilEventId: boundaryEventId,
-      estimatedTokens: summary.estimatedTokens,
+      estimatedTokens:
+          _tokenBudgetService.estimateTextTokens(prepared.summaryText),
     );
     await _snapshotRepository.upsertLatest(snapshot);
     final boundaryEvent = await _persistContextCompactedBoundary(
@@ -421,7 +438,7 @@ class SessionContextService {
       snapshot: persistedSnapshot,
       coveredUntilTurnId: currentTurnId,
       coveredUntilEventId: boundaryEventId,
-      continuationUserInput: currentTurn.userInput,
+      continuationUserInput: prepared.userInput,
       didWriteBoundary: true,
       boundaryEvent: boundaryEvent,
     );

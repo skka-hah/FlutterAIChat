@@ -11,6 +11,7 @@ import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -114,6 +115,59 @@ void main() {
       expect(plan!.coveredUntilTurnId, currentTurnId);
       expect(plan.coveredUntilEventId, 2);
       expect(plan.continuationSummaryText, contains('Current Work'));
+      expect(plan.continuationSummaryText, contains('继续当前任务'));
+      expect(plan.continuationSummaryText, contains('reference only'));
+
+      await storage.deleteGroup(groupId);
+    });
+
+    test('does not replay empty, oversized, or already summarized requests',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName: 'session_context_active_request_bounds_test.db',
+      );
+      final groupId = await storage.insertGroup(ChatGroup(title: 'Bounds'));
+      final turns = ChatTurnRepository(storage);
+      const summary = '已生成路线图。原始要求是从武汉出发，亲子自驾。';
+      final service = SessionContextService(
+        chatTurnRepository: turns,
+        chatEventRepository: ChatEventRepository(storage),
+        snapshotRepository: SessionContextSnapshotRepository(storage),
+        chatStorage: storage,
+        contextProjector: SessionContextProjector(),
+        tokenBudgetService: _testTokenBudgetService(
+          maxContextTokens: 300,
+          reservedOutputTokens: 50,
+          safetyMarginTokens: 20,
+        ),
+        summaryService:
+            SessionSummaryService(summaryGenerator: (_) async => summary),
+        chatService: ChatService(llm: _FakeBaseLlm()),
+      );
+      for (final input in ['  ', '超长消息' * 1000, ' 从武汉出发，亲子自驾 ']) {
+        final turnId = await turns.createTurn(ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.running,
+          userInput: input,
+        ));
+        final plan = await service.planActiveTurnCompaction(
+          groupId: groupId,
+          currentTurnId: turnId,
+          currentTurnTranscript: [
+            ChatEvent(
+              turnId: turnId,
+              groupId: groupId,
+              sequence: 1,
+              eventType: ChatEventType.toolResult,
+              role: MessageRole.assistant,
+              content: 'search result ' * 100,
+            ),
+          ],
+          config: ChatConfig(systemPrompt: ''),
+          boundaryEventId: 1,
+        );
+        expect(plan?.continuationSummaryText, summary);
+      }
 
       await storage.deleteGroup(groupId);
     });
@@ -234,11 +288,22 @@ void main() {
         ),
       ];
 
+      final config = ChatConfig(
+        systemPrompt: '你是一个助手',
+        promptLocale: PromptLocale.chinese,
+      );
+      final plan = await service.planActiveTurnCompaction(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: transcript,
+        config: config,
+        boundaryEventId: 2,
+      );
       final result = await service.applyActiveTurnCompaction(
         groupId: groupId,
         currentTurnId: currentTurnId,
         currentTurnTranscript: transcript,
-        config: ChatConfig(systemPrompt: '你是一个助手'),
+        config: config,
         boundaryEventId: 2,
       );
 
@@ -263,6 +328,15 @@ void main() {
       expect(snapshot!.coveredUntilTurnId, currentTurnId);
       expect(snapshot.coveredUntilEventId, 2);
       expect(snapshot.summaryText, contains('Current Work'));
+      expect(snapshot.summaryText, plan!.continuationSummaryText);
+      expect(snapshot.summaryText, contains('继续当前任务'));
+      expect(snapshot.summaryText, contains('仅供参考'));
+      expect(
+          snapshot.summaryText, isNot(contains('new event after compaction')));
+      expect(
+        snapshot.estimatedTokens,
+        SessionTokenBudgetService().estimateTextTokens(snapshot.summaryText),
+      );
 
       final events = await eventRepository.listEventsByGroup(groupId);
       expect(
