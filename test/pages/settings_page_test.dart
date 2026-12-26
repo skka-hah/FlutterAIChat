@@ -237,12 +237,12 @@ void main() {
     final connectivityRowHeight = tester
         .getSize(find.byKey(const ValueKey('settings-row-display-连通测试')))
         .height;
-    final connectivityButtonHeight =
-        tester.getSize(find.byKey(const ValueKey('connectivity-test-button')))
-            .height;
+    final connectivityButtonHeight = tester
+        .getSize(find.byKey(const ValueKey('connectivity-test-button')))
+        .height;
 
-    expect(connectivityButtonHeight, lessThanOrEqualTo(24));
-    expect(connectivityRowHeight, lessThanOrEqualTo(providerRowHeight));
+    expect(connectivityButtonHeight, greaterThanOrEqualTo(44));
+    expect(connectivityRowHeight, closeTo(providerRowHeight, 5));
   });
 
   testWidgets(
@@ -407,9 +407,9 @@ void main() {
     final toggleRowHeight = tester
         .getSize(find.byKey(const ValueKey('settings-row-display-重复调用时重载')))
         .height;
-    final toggleHeight =
-        tester.getSize(find.byKey(const ValueKey('duplicate-invocation-toggle')))
-            .height;
+    final toggleHeight = tester
+        .getSize(find.byKey(const ValueKey('duplicate-invocation-toggle')))
+        .height;
 
     expect(toggleHeight, lessThanOrEqualTo(22));
     expect(toggleRowHeight, lessThanOrEqualTo(overviewRowHeight));
@@ -457,15 +457,16 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
-    await tester
-        .ensureVisible(find.byKey(const ValueKey('remove-trusted-create_reminder')));
+    await tester.ensureVisible(
+        find.byKey(const ValueKey('remove-trusted-create_reminder')));
     await tester
         .tap(find.byKey(const ValueKey('remove-trusted-create_reminder')));
     await _settle(tester);
 
     expect(find.text('create_reminder'), findsNothing);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('remove-blocked-delete')));
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('remove-blocked-delete')));
     await tester.tap(find.byKey(const ValueKey('remove-blocked-delete')));
     await _settle(tester);
 

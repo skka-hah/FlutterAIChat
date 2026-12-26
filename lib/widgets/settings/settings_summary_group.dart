@@ -1,3 +1,5 @@
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/app_motion.dart';
@@ -22,7 +24,6 @@ class SettingsSummaryGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -48,25 +49,9 @@ class SettingsSummaryGroup extends StatelessWidget {
             ],
           ),
         ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.settingsPanelBackground.withValues(alpha: 0.54),
-            borderRadius: BorderRadius.circular(radius.lg + 4),
-            border: Border.all(
-              color: colors.divider.withValues(alpha: 0.2),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color:
-                    colors.core.elevation.shadowColor.withValues(alpha: 0.04),
-                blurRadius: 18,
-                spreadRadius: -10,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+        AppSurface(
           child: Padding(
-            padding: EdgeInsets.symmetric(vertical: spacing.xxs + 2),
+            padding: EdgeInsets.symmetric(vertical: spacing.xxs),
             child: Column(
               children: [
                 for (var i = 0; i < children.length; i++) ...[
@@ -76,7 +61,7 @@ class SettingsSummaryGroup extends StatelessWidget {
                       child: Divider(
                         height: 1,
                         thickness: 1,
-                        color: colors.divider.withValues(alpha: 0.34),
+                        color: colors.divider,
                       ),
                     ),
                   children[i],
@@ -118,12 +103,12 @@ class _SettingsSectionHeaderActionState
 
     return AnimatedScale(
       scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
+      duration: context.motionDuration(motion.instant),
       curve: motion.easeOut,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(radius.pill),
+          borderRadius: BorderRadius.circular(radius.sm),
           onTap: widget.onPressed,
           onHighlightChanged: (value) {
             if (_pressed != value) {
@@ -133,7 +118,7 @@ class _SettingsSectionHeaderActionState
             }
           },
           child: AnimatedContainer(
-            duration: motion.quick,
+            duration: context.motionDuration(motion.quick),
             curve: motion.easeOut,
             constraints: const BoxConstraints(minHeight: 30, minWidth: 74),
             padding: EdgeInsets.symmetric(
@@ -141,10 +126,10 @@ class _SettingsSectionHeaderActionState
               vertical: spacing.xxs + 2,
             ),
             decoration: BoxDecoration(
-              color: colors.assistantSurface.withValues(
-                alpha: _pressed ? 0.96 : 0.86,
-              ),
-              borderRadius: BorderRadius.circular(radius.pill),
+              color: _pressed
+                  ? colors.userBubbleSurface
+                  : colors.structuredSurface,
+              borderRadius: BorderRadius.circular(radius.sm),
             ),
             child: Text(
               widget.label,

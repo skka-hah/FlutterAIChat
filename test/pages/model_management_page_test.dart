@@ -6,13 +6,14 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/settings/immersive_settings_scaffold.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('model management page uses immersive nested header', (tester) async {
+  testWidgets('model management page uses immersive nested header',
+      (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -35,7 +36,12 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('模型配置'), findsOneWidget);
-    expect(find.byKey(settingsFloatingHeaderSurfaceKey), findsNothing);
+    expect(find.text('新增 Provider'), findsOneWidget);
+    final header = find.byKey(const ValueKey('settings-floating-header'));
+    expect(find.descendant(of: header, matching: find.byType(BackdropFilter)),
+        findsNothing);
+    expect(tester.getSize(find.byTooltip('返回')).shortestSide,
+        greaterThanOrEqualTo(44));
   });
 
   testWidgets(
@@ -82,10 +88,70 @@ void main() {
     expect(find.text('新增 Provider'), findsOneWidget);
     expect(find.text('AIGoCode'), findsWidgets);
     expect(find.text('2 个模型'), findsOneWidget);
-    expect(find.text('编辑'), findsWidgets);
-    expect(find.text('删除'), findsWidgets);
+    expect(tester.getSize(find.text('2 个模型')).height, greaterThan(12));
+    expect(find.text('删除'), findsNothing);
+    await tester.tap(find.byTooltip('AIGoCode 的更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑'), findsOneWidget);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('确定删除 AIGoCode 吗？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 个模型'), findsOneWidget);
     expect(find.text('当前选中模型'), findsNothing);
     expect(find.text('用于当前会话'), findsNothing);
+  });
+
+  testWidgets(
+      'narrow provider rows keep counts readable and edit the tapped entry',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => null,
+    );
+    for (final id in ['first', 'second']) {
+      await repository.saveProvider(
+        LlmProviderConfig(
+          id: id,
+          name: 'A long provider name for a narrow display $id',
+          apiKey: '',
+          baseUrl: 'https://example.com/very/long/provider/address/$id',
+          models: id == 'first'
+              ? const [
+                  LlmProviderModel(
+                      id: 'long-model-identifier-with-many-parts', name: ''),
+                ]
+              : const [],
+        ),
+      );
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.fromSpec(AppThemeSpec.olivePaper()),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.6),
+            disableAnimations: true,
+          ),
+          child: child!,
+        ),
+        home: ModelManagementPage(repository: repository),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('未填写 API Key'), findsNWidgets(2));
+    expect(find.text('1 个模型'), findsOneWidget);
+    final count = find.text('0 个模型');
+    await tester.ensureVisible(count);
+    await tester.tap(count);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑 Provider'), findsOneWidget);
+    expect(find.text('https://example.com/very/long/provider/address/second'),
+        findsOneWidget);
   });
 
   testWidgets('model management removes overview hero copy', (tester) async {
@@ -121,7 +187,8 @@ void main() {
     expect(find.text('准备接入'), findsNothing);
   });
 
-  testWidgets('provider detail promotes discover models and fallback manual add',
+  testWidgets(
+      'provider detail promotes discover models and fallback manual add',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -149,8 +216,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('编辑').first);
-    await tester.tap(find.text('编辑').first);
+    await tester.ensureVisible(find.text('https://api.openai.com/v1'));
+    await tester.tap(find.text('https://api.openai.com/v1'));
     await tester.pumpAndSettle();
 
     expect(find.text('探测模型'), findsOneWidget);
@@ -160,7 +227,8 @@ void main() {
     expect(find.text('用于当前会话'), findsNothing);
   });
 
-  testWidgets('discovered models are persisted and can become current session selection',
+  testWidgets(
+      'discovered models are persisted and can become current session selection',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -197,8 +265,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('编辑').first);
-    await tester.tap(find.text('编辑').first);
+    await tester.ensureVisible(find.text('https://api.openai.com/v1'));
+    await tester.tap(find.text('https://api.openai.com/v1'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('探测模型'));

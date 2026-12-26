@@ -201,7 +201,7 @@ fvm flutter test
   - 三级页只保留复杂对象编辑；离散选择优先用当前页控件、下拉或共享 bottom sheet
 - 聊天、抽屉和设置通过 `AppToolbarButton` 共用导航按钮与按压反馈。设置列表使用分组底色和行间分隔线，数量与状态使用行内文字。
 - 设置域轻量交互统一走共享 `showAppBottomSheet` 和 `AppMotion` token，避免后续新增配置时出现不同页各自发明的动效和弹层样式
-- 模型配置采用 provider-first 结构，可在设置页管理提供方和模型目录
+- 模型配置按 Provider 分组。点列表行编辑连接与模型目录，点行末更多菜单可编辑或删除，删除前需要确认。
 - 当前运行时选择已从“全局当前模型”改为“session runtime profile”：
   - `primary` slot 用于主对话发送、planner 和主 turn loop
   - `side` slot 用于 summary、`fetch_webpage` 等 side-task

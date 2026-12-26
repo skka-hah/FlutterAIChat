@@ -1,7 +1,8 @@
-import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
 
 /// Shared status row for the settings domain.
@@ -38,25 +39,22 @@ class _SettingsRowState extends State<SettingsRow> {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final isAction = widget.onTap != null;
     final rowPadding = widget.padding ??
-        EdgeInsets.symmetric(horizontal: spacing.lg, vertical: spacing.sm);
+        EdgeInsets.symmetric(horizontal: spacing.lg, vertical: spacing.md);
 
     final content = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         if (widget.leading != null) ...[
-          Padding(
-            padding: EdgeInsets.only(top: widget.subtitle == null ? 2 : 3),
-            child: SizedBox(
-              width: 18,
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: IconTheme(
-                  data: IconThemeData(
-                    size: 16,
-                    color: colors.secondaryText.withValues(alpha: 0.8),
-                  ),
-                  child: widget.leading!,
+          SizedBox(
+            width: 18,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: IconTheme(
+                data: IconThemeData(
+                  size: 18,
+                  color: colors.secondaryText,
                 ),
+                child: widget.leading!,
               ),
             ),
           ),
@@ -72,7 +70,7 @@ class _SettingsRowState extends State<SettingsRow> {
                       color: colors.primaryText,
                       fontWeight: FontWeight.w400,
                       fontSize: 14,
-                      height: 1.18,
+                      height: 1.4,
                     ),
               ),
               if (widget.subtitle != null) ...[
@@ -127,11 +125,11 @@ class _SettingsRowState extends State<SettingsRow> {
       button: true,
       child: AnimatedContainer(
         key: ValueKey('settings-row-shell-${widget.title}'),
-        duration: motion.quick,
+        duration: context.motionDuration(motion.quick),
         curve: motion.easeOut,
         decoration: BoxDecoration(
-          color: colors.assistantSurface.withValues(
-            alpha: _pressed ? 0.72 : 0,
+          color: colors.primaryText.withValues(
+            alpha: _pressed ? 0.055 : 0,
           ),
           borderRadius: BorderRadius.circular(radius.lg),
         ),
@@ -150,7 +148,9 @@ class _SettingsRowState extends State<SettingsRow> {
             child: Padding(
               key: ValueKey('settings-row-action-${widget.title}'),
               padding: rowPadding,
-              child: content,
+              child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: spacing.xl),
+                  child: content),
             ),
           ),
         ),

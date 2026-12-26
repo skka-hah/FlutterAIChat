@@ -6,14 +6,11 @@ import '../models/llm/llm_provider_model.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
-import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_form_controls.dart';
+import '../widgets/shared/app_fields.dart';
 import '../widgets/settings/settings_group_section.dart';
-import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 
 class ProviderFormPage extends StatefulWidget {
@@ -665,21 +662,10 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
             children: [
               SettingsGroupSection(
                 title: '连接与鉴权',
-                summary: '这里只编辑单个 Provider 对象。先完成连接信息，再决定是否探测模型。',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SettingsRow(
-                      title: '编辑对象',
-                      subtitle:
-                          _isEdit ? '当前正在修改已有 Provider' : '当前正在创建新的 Provider',
-                      trailing: SettingsValueBadge(
-                        label: _isEdit ? '编辑中' : '新对象',
-                        tone: SettingsValueBadgeTone.active,
-                      ),
-                    ),
-                    SizedBox(height: spacing.md),
-                    SettingsTextInputField(
+                    AppTextInputField(
                       key: const ValueKey('provider-form-name-field'),
                       inputKey: const ValueKey('provider-form-name-input'),
                       label: 'Provider 名称',
@@ -691,7 +677,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       onChanged: (_) => setState(() {}),
                     ),
                     SizedBox(height: spacing.md),
-                    SettingsTextInputField(
+                    AppTextInputField(
                       key: const ValueKey('provider-form-base-url-field'),
                       inputKey: const ValueKey('provider-form-base-url-input'),
                       label: 'Base URL',
@@ -701,7 +687,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       keyboardType: TextInputType.url,
                     ),
                     SizedBox(height: spacing.sm),
-                    SettingsSelectField(
+                    AppSelectField(
                       key: const ValueKey('provider-form-api-style-select'),
                       label: 'API Style',
                       placeholder: '请选择 API Style',
@@ -709,7 +695,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       onTap: _selectApiStyle,
                     ),
                     SizedBox(height: spacing.md),
-                    SettingsTextInputField(
+                    AppTextInputField(
                       key: const ValueKey('provider-form-api-key-field'),
                       inputKey: const ValueKey('provider-form-api-key-input'),
                       label: 'API Key',
@@ -758,9 +744,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               SizedBox(height: spacing.lg),
               SettingsGroupSection(
                 title: '模型目录',
-                summary: hasModels
-                    ? '优先通过探测更新模型目录，也可按需手动补充。测速会基于当前第一个模型执行。'
-                    : '可先探测模型，再按需手动新增；测速会基于当前第一个模型执行。',
+                summary: hasModels ? '测速使用列表中的第一个模型。' : '可自动探测模型，也可以手动添加。',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -768,25 +752,24 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       spacing: spacing.xs,
                       runSpacing: spacing.xs,
                       children: [
-                        TextButton(
+                        OutlinedButton.icon(
                           onPressed: _isDiscovering ? null : _discoverModels,
-                          child: _isDiscovering
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
+                          icon: _isDiscovering
+                              ? const SizedBox.square(
+                                  dimension: 16,
                                   child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Text('探测模型'),
+                                      CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.travel_explore_outlined,
+                                  size: 18),
+                          label: const Text('探测模型'),
                         ),
-                        if (hasModels)
-                          TextButton(
-                            onPressed: _addModelRow,
-                            child: const Text('手动新增模型'),
-                          ),
+                        TextButton.icon(
+                          onPressed: _addModelRow,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('手动新增模型'),
+                        ),
                       ],
                     ),
-                    SizedBox(height: spacing.md),
                     if (hasModels)
                       Column(
                         children: _models.asMap().entries.map((entry) {
@@ -797,7 +780,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                               bottom:
                                   index == _models.length - 1 ? 0 : spacing.md,
                             ),
-                            child: _ModelEditorCard(
+                            child: _ModelEditorSection(
                               index: index,
                               row: row,
                               onUseModelNow: () => _useModelNow(row),
@@ -818,9 +801,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                             ),
                           );
                         }).toList(growable: false),
-                      )
-                    else
-                      _EmptyModelState(onAddModel: _addModelRow),
+                      ),
                   ],
                 ),
               ),
@@ -829,7 +810,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                 SettingsGroupSection(
                   title: '高级运行时',
                   summary: '仅在需要主模型之外的辅助模型时单独指定。默认留空，随主模型变化。',
-                  child: SettingsSelectField(
+                  child: AppSelectField(
                     key: const ValueKey('provider-form-side-model-select'),
                     label: '当前 Provider 的 Side Model',
                     placeholder: '与主模型一致',
@@ -848,65 +829,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 }
 
-class _EmptyModelState extends StatelessWidget {
-  const _EmptyModelState({required this.onAddModel});
-
-  final VoidCallback onAddModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.chatBackground.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(radius.lg),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor.withValues(alpha: 0.04),
-            blurRadius: 14,
-            spreadRadius: -8,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(spacing.lg),
-        child: Column(
-          children: [
-            Icon(Icons.travel_explore_outlined, color: colors.secondaryText),
-            SizedBox(height: spacing.sm),
-            Text(
-              '还没有模型列表',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-            ),
-            SizedBox(height: spacing.xs),
-            Text(
-              '推荐先点击上方“探测模型”。如果上游接口不支持模型列表，再手动新增。',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.secondaryText,
-                    height: 1.5,
-                  ),
-            ),
-            SizedBox(height: spacing.md),
-            OutlinedButton(
-              onPressed: onAddModel,
-              child: const Text('手动新增模型'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ModelEditorCard extends StatelessWidget {
-  const _ModelEditorCard({
+class _ModelEditorSection extends StatelessWidget {
+  const _ModelEditorSection({
     required this.index,
     required this.row,
     required this.onUseModelNow,
@@ -931,107 +855,88 @@ class _ModelEditorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.chatBackground.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(radius.lg),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor.withValues(alpha: 0.04),
-            blurRadius: 14,
-            spreadRadius: -8,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(spacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Divider(height: spacing.xl),
+        Row(
           children: [
-            Row(
-              children: [
-                Text(
-                  '模型 ${index + 1}',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: onUseModelNow,
-                  child: const Text('用于当前会话'),
-                ),
-              ],
-            ),
-            SizedBox(height: spacing.sm),
-            TextFormField(
-              controller: row.nameController,
-              decoration: InputDecoration(
-                labelText: '模型名称 ${index + 1}',
-                hintText: 'GPT-4o mini',
-              ),
-            ),
-            SizedBox(height: spacing.sm),
-            TextFormField(
-              controller: row.idController,
-              decoration: const InputDecoration(
-                labelText: '模型 ID',
-                hintText: 'gpt-4o-mini',
-              ),
-              validator: (value) =>
-                  (value?.trim().isEmpty ?? true) ? '请输入模型 ID' : null,
-            ),
-            SizedBox(height: spacing.sm),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: row.supportsImageGeneration,
-              onChanged: (value) => onImageGenerationChanged(value ?? false),
-              title: const Text('支持生图'),
-              subtitle: Text(
-                '勾选后该模型可作为 generate_image 的运行模型。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.secondaryText,
-                    ),
-              ),
-            ),
-            SizedBox(height: spacing.sm),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                spacing: spacing.sm,
-                alignment: WrapAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: onSetAsGlobalImageGenerationModel,
-                    child: const Text('设为全局生图模型'),
+            Expanded(
+                child: Text(
+              '模型 ${index + 1}',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
-                  OutlinedButton.icon(
-                    onPressed: isAnyImageGenerationTesting
-                        ? null
-                        : onTestImageGeneration,
-                    icon: isImageGenerationTesting
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.image_search_outlined),
-                    label: Text(isImageGenerationTesting ? '测试中' : '测试生图'),
-                  ),
-                  TextButton(
-                    onPressed: onDelete,
-                    child: const Text('删除'),
-                  ),
-                ],
-              ),
+            )),
+            TextButton(
+              onPressed: onUseModelNow,
+              child: const Text('用于当前会话'),
             ),
           ],
         ),
-      ),
+        SizedBox(height: spacing.sm),
+        TextFormField(
+          controller: row.nameController,
+          decoration: InputDecoration(
+            labelText: '模型名称 ${index + 1}',
+            hintText: 'GPT-4o mini',
+          ),
+        ),
+        SizedBox(height: spacing.sm),
+        TextFormField(
+          controller: row.idController,
+          decoration: const InputDecoration(
+            labelText: '模型 ID',
+            hintText: 'gpt-4o-mini',
+          ),
+          validator: (value) =>
+              (value?.trim().isEmpty ?? true) ? '请输入模型 ID' : null,
+        ),
+        SizedBox(height: spacing.sm),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: row.supportsImageGeneration,
+          onChanged: (value) => onImageGenerationChanged(value ?? false),
+          title: const Text('支持生图'),
+          subtitle: Text(
+            '勾选后该模型可作为 generate_image 的运行模型。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.secondaryText,
+                ),
+          ),
+        ),
+        SizedBox(height: spacing.sm),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Wrap(
+            spacing: spacing.sm,
+            alignment: WrapAlignment.end,
+            children: [
+              TextButton(
+                onPressed: onSetAsGlobalImageGenerationModel,
+                child: const Text('设为全局生图模型'),
+              ),
+              OutlinedButton.icon(
+                onPressed:
+                    isAnyImageGenerationTesting ? null : onTestImageGeneration,
+                icon: isImageGenerationTesting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.image_search_outlined),
+                label: Text(isImageGenerationTesting ? '测试中' : '测试生图'),
+              ),
+              TextButton(
+                onPressed: onDelete,
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

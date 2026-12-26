@@ -42,7 +42,8 @@ void main() {
     expect(find.byTooltip('返回'), findsOneWidget);
   });
 
-  testWidgets('immersive settings scaffold leaves substantial visible body area',
+  testWidgets(
+      'immersive settings scaffold leaves substantial visible body area',
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
@@ -147,6 +148,10 @@ void main() {
       ),
     );
 
-    expect(find.byKey(settingsFloatingHeaderSurfaceKey), findsNothing);
+    final header = find.byKey(const ValueKey('settings-floating-header'));
+    expect(find.descendant(of: header, matching: find.byType(BackdropFilter)),
+        findsNothing);
+    expect(tester.getSize(find.byTooltip('返回')).shortestSide,
+        greaterThanOrEqualTo(44));
   });
 }

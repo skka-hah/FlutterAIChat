@@ -1,3 +1,5 @@
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,8 @@ import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/skill/skill_descriptor.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
+import '../providers/turn_presentation_providers.dart';
+import '../widgets/chat_timeline/turn_presentation_sheet.dart';
 import '../providers/dsh_connection_providers.dart';
 import '../services/llm_model_test_service.dart';
 import '../theme/app_motion.dart';
@@ -15,7 +19,7 @@ import '../theme/app_spacing.dart';
 import '../theme/app_theme_controller.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_form_controls.dart';
+import '../widgets/shared/app_fields.dart';
 import '../widgets/settings/settings_row.dart';
 import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
@@ -62,7 +66,7 @@ class _DshConnectionFormState extends State<_DshConnectionForm> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsTextInputField(
+        AppTextInputField(
           label: 'DSH 启动地址',
           hintText: '粘贴含令牌的启动地址',
           controller: _launchUrl,
@@ -73,6 +77,48 @@ class _DshConnectionFormState extends State<_DshConnectionForm> {
         ),
         SizedBox(height: spacing.sm),
         FilledButton(onPressed: _apply, child: const Text('应用')),
+      ],
+    );
+  }
+}
+
+class _DshAndroidKeyForm extends StatefulWidget {
+  const _DshAndroidKeyForm({required this.initialValue});
+
+  final String initialValue;
+
+  @override
+  State<_DshAndroidKeyForm> createState() => _DshAndroidKeyFormState();
+}
+
+class _DshAndroidKeyFormState extends State<_DshAndroidKeyForm> {
+  late final _apiKey = TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _apiKey.dispose();
+    super.dispose();
+  }
+
+  void _apply() => Navigator.of(context).pop(_apiKey.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppTextInputField(
+          label: 'DeepSeek API Key',
+          hintText: '留空使用端内已有凭据',
+          controller: _apiKey,
+          obscureText: true,
+          textInputAction: TextInputAction.done,
+          onFieldSubmitted: (_) => _apply(),
+        ),
+        SizedBox(height: spacing.sm),
+        FilledButton(onPressed: _apply, child: const Text('保存')),
       ],
     );
   }
@@ -94,6 +140,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   String? _chatCompletionsAdapterType;
   LlmProviderConfig? _currentProvider;
   LlmProviderModel? _currentModel;
+  bool _changingAndroidDshHost = false;
+
+  Future<void> _configureAndroidDshApiKey() async {
+    final repository = ref.read(appSettingsRepositoryProvider);
+    final value = await showAppBottomSheet<String>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      title: 'DeepSeek API Key',
+      body: _DshAndroidKeyForm(initialValue: repository.getDshApiKey()),
+    );
+    if (!mounted || value == null) return;
+    await repository.setDshApiKey(value);
+    ref.read(dshApiKeyProvider.notifier).state = value.trim();
+  }
 
   Future<void> _configureDsh() async {
     final result = await showAppBottomSheet<DshDebugConnection>(
@@ -103,14 +163,64 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: const _DshConnectionForm(),
     );
     if (!mounted || result == null) return;
-    if (result.matches(ref.read(dshDebugConnectionProvider))) {
+    if (ref.read(dshDebugConnectionProvider)?.isEmbedded != true) {
+      await _applyDshConnection(result);
+      return;
+    }
+    setState(() => _changingAndroidDshHost = true);
+    try {
+      await stopAndroidDshHost();
+      if (mounted) await _applyDshConnection(result);
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('端内 DSH 停止失败')),
+      );
+    } finally {
+      if (mounted) setState(() => _changingAndroidDshHost = false);
+    }
+  }
+
+  Future<void> _applyDshConnection(
+    DshDebugConnection? result, {
+    bool awaitHistoryRefresh = true,
+  }) async {
+    if (result != null &&
+        result.matches(ref.read(dshDebugConnectionProvider))) {
       ref.invalidate(dshConnectionVerificationProvider);
       return;
     }
     ref.read(dshDebugConnectionProvider.notifier).state = result;
     final group = ref.read(currentGroupProvider);
     if (group?.backendId == dshBackendId && group?.id != null) {
-      await ref.read(chatControllerProvider).loadMessages();
+      final refresh = ref.read(chatControllerProvider).loadMessages();
+      if (awaitHistoryRefresh) await refresh;
+    }
+  }
+
+  Future<void> _toggleAndroidDshHost() async {
+    if (_changingAndroidDshHost) return;
+    final stop = ref.read(dshDebugConnectionProvider)?.isEmbedded == true;
+    setState(() => _changingAndroidDshHost = true);
+    try {
+      if (stop) {
+        await stopAndroidDshHost();
+        if (mounted) await _applyDshConnection(null);
+      } else {
+        final result = await startAndroidDshHost(
+          ref.read(dshApiKeyProvider),
+        );
+        if (mounted) {
+          await _applyDshConnection(result, awaitHistoryRefresh: false);
+        }
+      }
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(stop ? '端内 DSH 停止失败' : '端内 DSH 启动失败')),
+      );
+    } finally {
+      if (mounted) setState(() => _changingAndroidDshHost = false);
     }
   }
 
@@ -121,6 +231,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _loadSettings() async {
     final repository = ref.read(appSettingsRepositoryProvider);
+    ref.read(dshApiKeyProvider.notifier).state = repository.getDshApiKey();
     final providers = await repository.getProviders();
     final selection = await repository.getSelectionState();
     final toolExecutionModeName = await repository.getToolExecutionModeName();
@@ -441,6 +552,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final dshVerification = dshConnection == null
         ? null
         : ref.watch(dshConnectionVerificationProvider);
+    final androidDshAvailable = dshDebugConnectionSupported &&
+        ref.watch(dshAndroidHostAvailableProvider).valueOrNull == true;
 
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
@@ -467,14 +580,45 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 children: [
                   if (dshDebugConnectionSupported)
                     SettingsSummaryGroup(
-                      title: '远端后端',
+                      title: androidDshAvailable ? 'DSH 后端' : '远端后端',
                       children: [
+                        if (androidDshAvailable)
+                          SettingsRow(
+                            title: 'DeepSeek API Key',
+                            leading: const Icon(Icons.key_outlined),
+                            subtitle: ref.watch(dshApiKeyProvider).isEmpty
+                                ? '未设置'
+                                : dshConnection?.isEmbedded == true
+                                    ? '已设置，重启后生效'
+                                    : '已设置',
+                            onTap: _changingAndroidDshHost
+                                ? null
+                                : _configureAndroidDshApiKey,
+                            trailing: const _StaticValue(label: '配置'),
+                          ),
+                        if (androidDshAvailable)
+                          SettingsRow(
+                            title: '端内 DSH',
+                            leading: const Icon(Icons.smartphone_outlined),
+                            onTap: _changingAndroidDshHost
+                                ? null
+                                : _toggleAndroidDshHost,
+                            trailing: _StaticValue(
+                              label: _changingAndroidDshHost
+                                  ? '处理中'
+                                  : dshConnection?.isEmbedded == true
+                                      ? '点击停止'
+                                      : '点击启动',
+                            ),
+                          ),
                         SettingsRow(
                           title: 'DSH 调试连接',
                           leading: const Icon(Icons.link),
-                          onTap: _configureDsh,
-                          subtitle: dshConnection?.origin.host,
-                          trailing: _StaticValuePill(
+                          onTap: _changingAndroidDshHost ? null : _configureDsh,
+                          subtitle: dshConnection?.isEmbedded == true
+                              ? '当前使用端内宿主'
+                              : dshConnection?.origin.host,
+                          trailing: _StaticValue(
                             label: dshVerification?.when(
                                   data: (_) => '已验证',
                                   error: (_, __) => '已配置 · 验证失败',
@@ -489,7 +633,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           SettingsRow(
                             title: '新对话使用 DSH',
                             leading: const Icon(Icons.chat_bubble_outline),
-                            trailing: _CompactSettingsToggle(
+                            trailing: AppCompactSwitch(
                               value: ref.watch(dshDefaultForNewChatsProvider),
                               onChanged: (value) => ref
                                   .read(dshDefaultForNewChatsProvider.notifier)
@@ -498,144 +642,148 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                       ],
                     ),
+                  if (dshDebugConnectionSupported) SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
-                          title: '模型与运行时',
-                          children: [
-                            SettingsRow(
-                              title: '当前 Provider',
-                              leading: const Icon(Icons.hub_outlined),
-                              trailing: _StaticValuePill(
-                                label: provider?.name ?? '未配置',
-                                emphasize: provider == null,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '当前 Model',
-                              leading:
-                                  const Icon(Icons.chat_bubble_outline_rounded),
-                              trailing: _StaticValuePill(
-                                label: model?.displayName ?? '未配置',
-                                emphasize: model == null,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '连通测试',
-                              leading: const Icon(Icons.wifi_tethering_rounded),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: spacing.lg,
-                                vertical: spacing.xxs + 2,
-                              ),
-                              trailing: _QuickActionButton(
-                                key: const ValueKey('connectivity-test-button'),
-                                label: _isTestingModel ? '测试中' : '测试',
-                                onPressed:
-                                    _isTestingModel ? null : _testCurrentModel,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '模型管理',
-                              leading: const Icon(Icons.tune_rounded),
-                              onTap: _openModelManagement,
-                              trailing: const SizedBox.shrink(),
-                            ),
-                          ],
+                    title: '模型与运行时',
+                    children: [
+                      SettingsRow(
+                        title: '当前 Provider',
+                        leading: const Icon(Icons.hub_outlined),
+                        trailing: _StaticValue(
+                          label: provider?.name ?? '未配置',
+                          emphasize: provider == null,
                         ),
+                      ),
+                      SettingsRow(
+                        title: '当前 Model',
+                        leading: const Icon(Icons.chat_bubble_outline_rounded),
+                        trailing: _StaticValue(
+                          label: model?.displayName ?? '未配置',
+                          emphasize: model == null,
+                        ),
+                      ),
+                      SettingsRow(
+                        title: '连通测试',
+                        leading: const Icon(Icons.wifi_tethering_rounded),
+                        padding: EdgeInsets.symmetric(horizontal: spacing.lg),
+                        trailing: TextButton(
+                          key: const ValueKey('connectivity-test-button'),
+                          onPressed: _isTestingModel ? null : _testCurrentModel,
+                          child: Text(_isTestingModel ? '测试中' : '测试'),
+                        ),
+                      ),
+                      SettingsRow(
+                        title: '模型管理',
+                        leading: const Icon(Icons.tune_rounded),
+                        onTap: _openModelManagement,
+                        trailing: const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
                   SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
-                          title: '工具与安全',
-                          children: [
-                            SettingsRow(
-                              title: '执行模式',
-                              leading: const Icon(Icons.bolt_outlined),
-                              onTap: _openToolExecutionModePicker,
-                              trailing: _TrailingTextValue(
-                                label: _toolExecutionModeTitle(
-                                  _toolExecutionMode,
-                                ),
-                                emphasize: _toolExecutionMode ==
-                                    ToolExecutionMode.aggressive,
-                              ),
-                            ),
-                            _PermissionOverviewBlock(
-                              trustedToolNames: _trustedToolNames,
-                              blockedToolNames: _blockedToolNames,
-                              onRemoveTrusted: _removeTrustedTool,
-                              onRemoveBlocked: _removeBlockedTool,
-                            ),
-                          ],
+                    title: '工具与安全',
+                    children: [
+                      SettingsRow(
+                        title: '执行模式',
+                        leading: const Icon(Icons.bolt_outlined),
+                        onTap: _openToolExecutionModePicker,
+                        trailing: _TrailingTextValue(
+                          label: _toolExecutionModeTitle(
+                            _toolExecutionMode,
+                          ),
+                          emphasize: _toolExecutionMode ==
+                              ToolExecutionMode.aggressive,
                         ),
+                      ),
+                      _PermissionOverviewBlock(
+                        trustedToolNames: _trustedToolNames,
+                        blockedToolNames: _blockedToolNames,
+                        onRemoveTrusted: _removeTrustedTool,
+                        onRemoveBlocked: _removeBlockedTool,
+                      ),
+                    ],
+                  ),
                   SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
-                          title: '扩展能力',
-                          children: [
-                            SettingsRow(
-                              title: '已安装 Skills',
-                              leading: const Icon(Icons.extension_outlined),
-                              trailing: _TrailingTextValue(
-                                label: '$enabledSkillCount/${_skills.length}',
-                                emphasize: enabledSkillCount > 0,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '管理 Skills',
-                              leading: const Icon(Icons.folder_open_outlined),
-                              onTap: _openSkillManagement,
-                              trailing: const SizedBox.shrink(),
-                            ),
-                            SettingsRow(
-                              title: '重复调用时重载',
-                              leading: const Icon(Icons.refresh_rounded),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: spacing.lg,
-                                vertical: spacing.xs,
-                              ),
-                              trailing: _CompactSettingsToggle(
-                                key: const ValueKey(
-                                  'duplicate-invocation-toggle',
-                                ),
-                                value: _duplicateSkillInvocationMode ==
-                                    DuplicateSkillInvocationMode.reload,
-                                onChanged: (value) {
-                                  _saveDuplicateSkillInvocationMode(
-                                    value
-                                        ? DuplicateSkillInvocationMode.reload
-                                        : DuplicateSkillInvocationMode.reuse,
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
+                    title: '扩展能力',
+                    children: [
+                      SettingsRow(
+                        title: '已安装 Skills',
+                        leading: const Icon(Icons.extension_outlined),
+                        trailing: _TrailingTextValue(
+                          label: '$enabledSkillCount/${_skills.length}',
+                          emphasize: enabledSkillCount > 0,
                         ),
+                      ),
+                      SettingsRow(
+                        title: '管理 Skills',
+                        leading: const Icon(Icons.folder_open_outlined),
+                        onTap: _openSkillManagement,
+                        trailing: const SizedBox.shrink(),
+                      ),
+                      SettingsRow(
+                        title: '重复调用时重载',
+                        leading: const Icon(Icons.refresh_rounded),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: spacing.lg,
+                          vertical: spacing.xs,
+                        ),
+                        trailing: AppCompactSwitch(
+                          key: const ValueKey(
+                            'duplicate-invocation-toggle',
+                          ),
+                          value: _duplicateSkillInvocationMode ==
+                              DuplicateSkillInvocationMode.reload,
+                          onChanged: (value) {
+                            _saveDuplicateSkillInvocationMode(
+                              value
+                                  ? DuplicateSkillInvocationMode.reload
+                                  : DuplicateSkillInvocationMode.reuse,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                   SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
-                          title: '外观与兼容',
-                          children: [
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                spacing.md,
-                                spacing.md,
-                                spacing.md,
-                                spacing.xs,
-                              ),
-                              child: _ThemeSelectorBlock(
-                                activeThemeId: activeTheme.id,
-                                onThemeSelected: (themeId) => ref
-                                    .read(appThemeControllerProvider.notifier)
-                                    .setTheme(themeId),
-                              ),
-                            ),
-                            if (showCompatibilityAdapter)
-                              SettingsRow(
-                                title: '兼容适配器',
-                                leading: const Icon(Icons.sync_alt_rounded),
-                                trailing: _TrailingTextValue(
-                                  label: (_chatCompletionsAdapterType ?? 'sdk')
-                                      .toUpperCase(),
-                                  emphasize: true,
-                                ),
-                              ),
-                          ],
+                    title: '外观与兼容',
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          spacing.md,
+                          spacing.md,
+                          spacing.md,
+                          spacing.xs,
                         ),
+                        child: _ThemeSelectorBlock(
+                          activeThemeId: activeTheme.id,
+                          onThemeSelected: (themeId) => ref
+                              .read(appThemeControllerProvider.notifier)
+                              .setTheme(themeId),
+                        ),
+                      ),
+                      SettingsRow(
+                        title: '对话过程',
+                        leading: const Icon(Icons.account_tree_outlined),
+                        trailing: _TrailingTextValue(
+                          label: ref.watch(turnPresentationModeProvider).label,
+                        ),
+                        onTap: () => showTurnPresentationSheet(context, ref),
+                      ),
+                      if (showCompatibilityAdapter)
+                        SettingsRow(
+                          title: '兼容适配器',
+                          leading: const Icon(Icons.sync_alt_rounded),
+                          trailing: _TrailingTextValue(
+                            label: (_chatCompletionsAdapterType ?? 'sdk')
+                                .toUpperCase(),
+                            emphasize: true,
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -643,84 +791,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 }
 
-class _QuickActionButton extends StatefulWidget {
-  const _QuickActionButton({
-    super.key,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  State<_QuickActionButton> createState() => _QuickActionButtonState();
-}
-
-class _QuickActionButtonState extends State<_QuickActionButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return AnimatedScale(
-      scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
-      curve: motion.easeOut,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(radius.pill),
-          onTap: widget.onPressed,
-          onHighlightChanged: (value) {
-            if (_pressed != value) {
-              setState(() {
-                _pressed = value;
-              });
-            }
-          },
-          child: AnimatedContainer(
-            duration: motion.quick,
-            curve: motion.easeOut,
-            constraints: const BoxConstraints(minWidth: 52, minHeight: 24),
-            padding: EdgeInsets.symmetric(
-              horizontal: spacing.xs + 2,
-              vertical: spacing.xxs - 1,
-            ),
-            decoration: BoxDecoration(
-              color: colors.assistantSurface.withValues(
-                alpha:
-                    widget.onPressed == null ? 0.58 : (_pressed ? 0.96 : 0.84),
-              ),
-              borderRadius: BorderRadius.circular(radius.pill),
-            ),
-            child: Center(
-              child: Text(
-                widget.label,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: widget.onPressed == null
-                          ? colors.secondaryText
-                          : colors.primaryText,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 12,
-                      height: 1,
-                    ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StaticValuePill extends StatelessWidget {
-  const _StaticValuePill({
+class _StaticValue extends StatelessWidget {
+  const _StaticValue({
     required this.label,
     this.emphasize = false,
   });
@@ -736,7 +808,7 @@ class _StaticValuePill extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.right,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: emphasize
                 ? colors.workflowWarning.withValues(alpha: 0.9)
                 : colors.secondaryText.withValues(alpha: 0.9),
@@ -764,98 +836,13 @@ class _TrailingTextValue extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.right,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: emphasize
                 ? colors.workflowWarning.withValues(alpha: 0.9)
                 : colors.secondaryText.withValues(alpha: 0.86),
             fontWeight: FontWeight.w600,
             height: 1.15,
           ),
-    );
-  }
-}
-
-class _CompactSettingsToggle extends StatefulWidget {
-  const _CompactSettingsToggle({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  State<_CompactSettingsToggle> createState() => _CompactSettingsToggleState();
-}
-
-class _CompactSettingsToggleState extends State<_CompactSettingsToggle> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return Semantics(
-      button: true,
-      toggled: widget.value,
-      child: AnimatedScale(
-        scale: _pressed ? 0.97 : 1,
-        duration: motion.instant,
-        curve: motion.easeOut,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () => widget.onChanged(!widget.value),
-            borderRadius: BorderRadius.circular(radius.pill),
-            onHighlightChanged: (value) {
-              if (_pressed != value) {
-                setState(() {
-                  _pressed = value;
-                });
-              }
-            },
-            child: AnimatedContainer(
-              duration: motion.quick,
-              curve: motion.easeOut,
-              width: 34,
-              height: 20,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: widget.value
-                    ? colors.workflowRunning.withValues(
-                        alpha: _pressed ? 0.8 : 0.92,
-                      )
-                    : colors.assistantSurface.withValues(
-                        alpha: _pressed ? 0.98 : 0.9,
-                      ),
-                borderRadius: BorderRadius.circular(radius.pill),
-                border: Border.all(
-                  color: widget.value
-                      ? colors.workflowRunning.withValues(alpha: 0.2)
-                      : colors.divider.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Align(
-                alignment: widget.value
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                child: Container(
-                  width: 14,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color:
-                        widget.value ? Colors.white : colors.secondaryText,
-                    borderRadius: BorderRadius.circular(radius.pill),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -876,37 +863,26 @@ class _PermissionOverviewBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        spacing.md,
-        spacing.xs,
-        spacing.md,
-        spacing.sm,
-      ),
-      child: Column(
-        children: [
-          _PermissionBucket(
-            title: '长期授权工具',
-            emptyLabel: '当前没有长期授权项',
-            toolNames: trustedToolNames,
-            tone: SettingsValueBadgeTone.active,
-            removeKeyBuilder: (toolName) =>
-                ValueKey('remove-trusted-$toolName'),
-            onRemove: onRemoveTrusted,
-          ),
-          SizedBox(height: spacing.sm),
-          _PermissionBucket(
-            title: '已阻止工具',
-            emptyLabel: '当前没有阻止项',
-            toolNames: blockedToolNames,
-            tone: SettingsValueBadgeTone.warning,
-            removeKeyBuilder: (toolName) =>
-                ValueKey('remove-blocked-$toolName'),
-            onRemove: onRemoveBlocked,
-          ),
-        ],
-      ),
+    return Column(
+      children: [
+        _PermissionBucket(
+          title: '长期授权工具',
+          icon: Icons.verified_user_outlined,
+          toolNames: trustedToolNames,
+          tone: SettingsValueBadgeTone.active,
+          removeKeyBuilder: (toolName) => ValueKey('remove-trusted-$toolName'),
+          onRemove: onRemoveTrusted,
+        ),
+        Divider(height: 1, indent: spacing.md, endIndent: spacing.md),
+        _PermissionBucket(
+          title: '已阻止工具',
+          icon: Icons.block_rounded,
+          toolNames: blockedToolNames,
+          tone: SettingsValueBadgeTone.warning,
+          removeKeyBuilder: (toolName) => ValueKey('remove-blocked-$toolName'),
+          onRemove: onRemoveBlocked,
+        ),
+      ],
     );
   }
 }
@@ -914,7 +890,7 @@ class _PermissionOverviewBlock extends StatelessWidget {
 class _PermissionBucket extends StatelessWidget {
   const _PermissionBucket({
     required this.title,
-    required this.emptyLabel,
+    required this.icon,
     required this.toolNames,
     required this.tone,
     required this.removeKeyBuilder,
@@ -922,7 +898,7 @@ class _PermissionBucket extends StatelessWidget {
   });
 
   final String title;
-  final String emptyLabel;
+  final IconData icon;
   final List<String> toolNames;
   final SettingsValueBadgeTone tone;
   final Key Function(String toolName) removeKeyBuilder;
@@ -930,87 +906,33 @@ class _PermissionBucket extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final previewNames = toolNames.take(3).toList(growable: false);
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.assistantSurface.withValues(alpha: 0.62),
-        borderRadius: BorderRadius.circular(radius.md),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          spacing.md,
-          spacing.sm,
-          spacing.md,
-          spacing.sm,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SettingsRow(
+          leading: Icon(icon),
+          title: title,
+          trailing: _StaticValue(label: '${toolNames.length} 项'),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        if (toolNames.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.md),
+            child: Wrap(
+              spacing: spacing.sm,
+              runSpacing: spacing.sm,
               children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: colors.primaryText,
-                          fontWeight: FontWeight.w400,
-                          fontSize: 14,
-                        ),
+                for (final name in toolNames.take(3))
+                  _SettingsToolChip(
+                    label: name,
+                    tone: tone,
+                    removeKey: removeKeyBuilder(name),
+                    onRemove: () => onRemove(name),
                   ),
-                ),
-                _PermissionCountBadge(
-                  count: toolNames.length,
-                  tone: tone,
-                ),
               ],
             ),
-            if (previewNames.isNotEmpty) ...[
-              SizedBox(height: spacing.sm),
-              Wrap(
-                spacing: spacing.sm,
-                runSpacing: spacing.sm,
-                children: previewNames
-                    .map(
-                      (toolName) => _SettingsToolChip(
-                        label: toolName,
-                        tone: tone,
-                        removeKey: removeKeyBuilder(toolName),
-                        onRemove: () => onRemove(toolName),
-                      ),
-                    )
-                    .toList(growable: false),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PermissionCountBadge extends StatelessWidget {
-  const _PermissionCountBadge({
-    required this.count,
-    required this.tone,
-  });
-
-  final int count;
-  final SettingsValueBadgeTone tone;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    return Text(
-      '$count 项',
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: colors.secondaryText.withValues(alpha: 0.86),
-            fontWeight: FontWeight.w400,
-            height: 1.15,
           ),
+      ],
     );
   }
 }
@@ -1044,7 +966,7 @@ class _SettingsToolChipState extends State<_SettingsToolChip> {
 
     return AnimatedScale(
       scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
+      duration: context.motionDuration(motion.instant),
       curve: motion.easeOut,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -1217,7 +1139,7 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
 
     return AnimatedScale(
       scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
+      duration: context.motionDuration(motion.instant),
       curve: motion.easeOut,
       child: InkWell(
         key: ValueKey('theme-option-${widget.themeId}'),
@@ -1231,7 +1153,7 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
           }
         },
         child: AnimatedContainer(
-          duration: motion.quick,
+          duration: context.motionDuration(motion.quick),
           curve: motion.easeOut,
           constraints: const BoxConstraints(minHeight: 124),
           padding: EdgeInsets.fromLTRB(
