@@ -1,9 +1,7 @@
 import 'artifact_type.dart';
 
-/// Stable persisted registry entry for one inline artifact file.
-///
-/// This record is the durable identity/source-path truth used to rebuild
-/// artifact projections after app restart or group switching.
+/// Latest editable file for an artifact ID in a group. Historical cards
+/// resolve the path captured in each successful creation result.
 class ArtifactRecord {
   final int? id;
   final String artifactId;
