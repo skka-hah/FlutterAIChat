@@ -227,8 +227,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         ref.watch(pendingPinnedUserMessageStableKeyProvider);
     final sendPhase = ref.watch(sendPhaseProvider);
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final textController = ref.read(textControllerProvider);
-    final focusNode = ref.read(focusNodeProvider);
     final topPinnedTargetInset =
         _ghostHeaderHeight + spacing.xxs + MediaQuery.of(context).padding.top;
     final minBottomInset = bottomOverlayHeight > 0
@@ -339,20 +337,24 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         activeStatus: null,
         hasAnchor: false,
       );
-      if (repository == null) {
-        return ChatEmptyState(
-          suggestions: buildChatEmptySuggestionsFromCases(
-            ref.watch(featuredDebugTestCasesProvider),
-          ),
-          onSuggestionSelected: (prompt) {
-            textController.value = TextEditingValue(
-              text: prompt,
-              selection: TextSelection.collapsed(offset: prompt.length),
-            );
-            focusNode.requestFocus();
-          },
-        );
-      }
+      final textController = ref.watch(textControllerProvider);
+      final document = ref.watch(composerDocumentControllerProvider);
+      ref.watch(composerAttachmentsProvider.select((photos) => photos.isEmpty));
+      final draft = MessageDraftActions(context, ref);
+      final starters = ListenableBuilder(
+        listenable: Listenable.merge([textController, document]),
+        builder: (context, _) => ChatEmptyState(
+          onSuggestionSelected: draft.hasDraft
+              ? null
+              : (prompt) {
+                  // A session switch can win the race with a tap.
+                  if (identical(textController, ref.read(textControllerProvider))) {
+                    draft.start(prompt);
+                  }
+                },
+        ),
+      );
+      if (repository == null) return starters;
       final providerFuture = repository.getProviders();
       final selectionFuture = repository.getSelectionState();
       return FutureBuilder<_EmptyStateModelSetupState>(
@@ -361,25 +363,15 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
           selectionFuture: selectionFuture,
         ),
         builder: (context, snapshot) {
-          final showModelSetupCallout = snapshot.data?.requiresSetup ?? false;
+          if (snapshot.data?.requiresSetup != true) return starters;
           return ChatEmptyState(
-            showModelSetupCallout: showModelSetupCallout,
+            showModelSetupCallout: true,
             onConfigureModel: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => ModelManagementPage(repository: repository!),
                 ),
               );
-            },
-            suggestions: buildChatEmptySuggestionsFromCases(
-              ref.watch(featuredDebugTestCasesProvider),
-            ),
-            onSuggestionSelected: (prompt) {
-              textController.value = TextEditingValue(
-                text: prompt,
-                selection: TextSelection.collapsed(offset: prompt.length),
-              );
-              focusNode.requestFocus();
             },
           );
         },

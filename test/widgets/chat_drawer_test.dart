@@ -4,6 +4,7 @@ import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/pages/debug_hub_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
@@ -14,6 +15,108 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('conversation list', () {
+    Future<ProviderContainer> pumpGroups(WidgetTester tester) async {
+      final scope = ProviderContainer();
+      addTearDown(scope.dispose);
+      final groups = [
+        ChatGroup(id: 1, title: 'Calendar'),
+        ChatGroup(id: 2, title: '行程'),
+        ChatGroup(id: 3, title: 'Notes'),
+      ];
+      scope.read(groupsProvider.notifier).setGroups(groups);
+      scope.read(currentGroupProvider.notifier).state = groups.first;
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const Scaffold(body: ChatDrawer()),
+        ),
+      ));
+      return scope;
+    }
+
+    testWidgets(
+        'activity follows each conversation and clears after completion',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final scope = await pumpGroups(tester);
+      final first = scope.read(chatSendStateForGroupProvider(1).notifier);
+      final second = scope.read(chatSendStateForGroupProvider(2).notifier);
+      final third = scope.read(chatSendStateForGroupProvider(3).notifier);
+      first.setPhase(ChatSendPhase.streamingResponse);
+      second.setPhase(ChatSendPhase.queued);
+      third.setPhase(ChatSendPhase.awaitingConfirmation);
+      await tester.pump();
+      Finder status(String title, String text) => find.descendant(
+          of: find.widgetWithText(ListTile, title), matching: find.text(text));
+      expect(status('Calendar', '生成中'), findsOneWidget);
+      expect(status('行程', '排队中'), findsOneWidget);
+      expect(status('Notes', '待确认'), findsOneWidget);
+      first.update(phase: ChatSendPhase.idle, statusText: '过期进度');
+      second.setPhase(ChatSendPhase.executingTool);
+      await tester.pump();
+      expect(find.text('生成中'), findsNothing);
+      expect(find.text('过期进度'), findsNothing);
+      expect(status('行程', '执行中'), findsOneWidget);
+      expect(status('Notes', '待确认'), findsOneWidget);
+    });
+
+    testWidgets('an old question or failure cannot label a later turn',
+        (tester) async {
+      final scope = await pumpGroups(tester);
+      final messages = scope.read(messagesForGroupProvider(2).notifier);
+      final question = ChatMessage(
+        id: 1,
+        role: MessageRole.assistant,
+        text: '选择日期',
+        contentType: MessageContentType.askUserQuestionPrompt,
+        payloadJson: {'agentTurnId': 2},
+      );
+      messages.addMessage(question);
+      await tester.pump();
+      expect(find.text('待回答'), findsOneWidget);
+      messages.replaceMessage(question.copyWith(
+          contentType: MessageContentType.askUserQuestionResult,
+          payloadJson: {'agentTurnId': 2, 'status': 'submitted'}));
+      await tester.pump();
+      expect(find.text('待回答'), findsNothing);
+      messages.addMessage(ChatMessage(
+          id: 2,
+          role: MessageRole.assistant,
+          text: '失败原因',
+          status: MessageStatus.failed));
+      await tester.pump();
+      expect(find.text('失败'), findsOneWidget);
+      messages
+          .addMessage(ChatMessage(id: 3, role: MessageRole.user, text: '下一轮'));
+      await tester.pump();
+      expect(find.text('失败'), findsNothing);
+    });
+
+    testWidgets('title search filters locally without changing selection',
+        (tester) async {
+      final scope = await pumpGroups(tester);
+      final search = find.byKey(const ValueKey('chat-drawer-search'));
+      await tester.enterText(search, '  NOTE ');
+      await tester.pump();
+      expect(find.text('Notes'), findsOneWidget);
+      expect(find.text('Calendar'), findsNothing);
+      expect(scope.read(currentGroupProvider)?.id, 1);
+      await tester.enterText(search, '没有此标题');
+      await tester.pump();
+      expect(find.text('没有匹配的对话'), findsOneWidget);
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pump();
+      expect(find.text('Calendar'), findsOneWidget);
+      expect(find.text('行程'), findsOneWidget);
+      expect(scope.read(groupsProvider), hasLength(3));
+    });
+  });
+
   testWidgets('chat drawer no longer uses a gradient hero header', (
     tester,
   ) async {

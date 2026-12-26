@@ -1,20 +1,42 @@
 import 'package:ai_chat/constants/route_constant.dart';
-import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../models/chat_group.dart';
-import '../providers/chat_providers.dart';
-import '../services/workspace/workspace_binding_service.dart';
-import 'shared/app_bottom_sheet.dart';
 
-class ChatDrawer extends ConsumerWidget {
+import '../models/chat_group.dart';
+import '../models/chat_message.dart';
+import '../models/interaction/question_card_payload.dart';
+import '../models/response/message_content_type.dart';
+import '../providers/chat_providers.dart';
+import '../services/agent_run_manager.dart';
+import '../services/workspace/workspace_binding_service.dart';
+import 'confirm_dialog.dart';
+import 'shared/app_bottom_sheet.dart';
+import 'shared/app_toolbar_button.dart';
+
+/// Conversation list with local title search and per-conversation activity.
+class ChatDrawer extends ConsumerStatefulWidget {
   const ChatDrawer({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChatDrawer> createState() => _ChatDrawerState();
+}
+
+class _ChatDrawerState extends ConsumerState<ChatDrawer> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // 获取所需状态
     final groups = ref.watch(groupsProvider);
     final currentGroup = ref.watch(currentGroupProvider);
@@ -30,7 +52,13 @@ class ChatDrawer extends ConsumerWidget {
     final colors = theme.extension<AppThemeSpec>()!;
     final spacing = theme.extension<AppSpacing>()!;
     final radius = theme.extension<AppRadius>()!;
-    final showDraftGroup = currentGroup != null && currentGroup.id == null;
+    final query = _search.text.trim().toLowerCase();
+    bool matches(ChatGroup group) => group.title.toLowerCase().contains(query);
+    final visibleGroups =
+        query.isEmpty ? groups : groups.where(matches).toList();
+    final showDraftGroup = currentGroup != null &&
+        currentGroup.id == null &&
+        matches(currentGroup);
     final mediaQuery = MediaQuery.of(context);
     final screenWidth = mediaQuery.size.width;
     final isWideScreen = mediaQuery.size.shortestSide >= 600;
@@ -47,7 +75,7 @@ class ChatDrawer extends ConsumerWidget {
 
     return Drawer(
       width: drawerWidth,
-      backgroundColor: colors.settingsPanelBackground,
+      backgroundColor: colors.chatBackground,
       child: SafeArea(
         child: Column(
           children: [
@@ -64,13 +92,13 @@ class ChatDrawer extends ConsumerWidget {
                     'AI 助手',
                     style: TextStyle(
                       color: colors.primaryText,
-                      fontSize: 28,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 23,
+                      fontWeight: FontWeight.w600,
                       height: 1.05,
                     ),
                   ),
                   SizedBox(height: spacing.lg),
-                  _WorkspaceSwitcherCard(
+                  _WorkspaceSwitcherRow(
                     title: '工作区',
                     subtitle:
                         resolvedWorkspace == null || resolvedWorkspace.isDefault
@@ -91,10 +119,9 @@ class ChatDrawer extends ConsumerWidget {
                               ),
                               body: _WorkspacePickerSheet(
                                 items: workspaceChoices,
-                                currentWorkspaceId:
-                                    resolvedWorkspace?.workspaceId ??
-                                        workspaceBindingService
-                                            .defaultWorkspaceId,
+                                currentWorkspaceId: resolvedWorkspace
+                                        ?.workspaceId ??
+                                    workspaceBindingService.defaultWorkspaceId,
                                 labelBuilder: (workspaceId) => _workspaceLabel(
                                   workspaceBindingService,
                                   workspaceId,
@@ -109,7 +136,8 @@ class ChatDrawer extends ConsumerWidget {
                                 ? null
                                 : selected;
                             if (!context.mounted ||
-                                !identical(ref.read(currentGroupProvider), currentGroup)) {
+                                !identical(ref.read(currentGroupProvider),
+                                    currentGroup)) {
                               return;
                             }
                             await chatController.updateCurrentGroupWorkspace(
@@ -136,11 +164,41 @@ class ChatDrawer extends ConsumerWidget {
                     ),
                   ),
                   SizedBox(height: spacing.lg),
-                  ...List.generate(groups.length + (showDraftGroup ? 1 : 0), (
+                  if (groups.isNotEmpty || _search.text.isNotEmpty) ...[
+                    TextField(
+                      key: const ValueKey('chat-drawer-search'),
+                      controller: _search,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() {}),
+                      style: context.uiType(14),
+                      decoration: InputDecoration(
+                        hintText: '搜索对话标题',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '清除搜索',
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () => setState(_search.clear),
+                              ),
+                      ),
+                    ),
+                    SizedBox(height: spacing.xs),
+                  ],
+                  if (query.isNotEmpty &&
+                      visibleGroups.isEmpty &&
+                      !showDraftGroup)
+                    Padding(
+                      padding: EdgeInsets.all(spacing.md),
+                      child: Text('没有匹配的对话', style: context.captionStyle),
+                    ),
+                  ...List.generate(
+                      visibleGroups.length + (showDraftGroup ? 1 : 0), (
                     index,
                   ) {
                     if (index == 0 && showDraftGroup) {
                       return _DrawerGroupTile(
+                        groupId: null,
                         title: currentGroup.title,
                         subtitle: '新对话',
                         providerLabel: isLocalBackend
@@ -154,11 +212,12 @@ class ChatDrawer extends ConsumerWidget {
                     }
 
                     final adjustedIndex = showDraftGroup ? index - 1 : index;
-                    final group = groups[adjustedIndex];
+                    final group = visibleGroups[adjustedIndex];
                     final isSelected = currentGroup?.id == group.id;
                     final isExternal = group.backendId != localAgentBackendId;
 
                     return _DrawerGroupTile(
+                      groupId: group.id,
                       title: group.title,
                       subtitle: '最后消息：${_formatDateTime(group.lastMessageAt)}',
                       providerLabel: isExternal
@@ -167,7 +226,7 @@ class ChatDrawer extends ConsumerWidget {
                               ? _runtimeLabelFromProviderId(
                                   currentRuntime?.providerId,
                                 )
-                              : 'Session',
+                              : null,
                       isSelected: isSelected,
                       enabled: true,
                       onTap: () {
@@ -177,31 +236,17 @@ class ChatDrawer extends ConsumerWidget {
                       onLongPress: isSendInFlight
                           ? null
                           : () {
-                              showCupertinoDialog(
+                              showDialog<void>(
                                 context: context,
-                                builder: (context) => CupertinoAlertDialog(
-                                  title: Text(
-                                    isExternal ? '从此设备移除对话' : '删除对话',
-                                  ),
-                                  content: Text(
-                                    isExternal
-                                        ? '将从此设备移除"${group.title}"。远端会话记录将保留。'
-                                        : '确定要删除"${group.title}"吗？此操作不可恢复。',
-                                  ),
-                                  actions: [
-                                    CupertinoDialogAction(
-                                      child: const Text('取消'),
-                                      onPressed: () => Navigator.pop(context),
-                                    ),
-                                    CupertinoDialogAction(
-                                      isDestructiveAction: true,
-                                      child: Text(isExternal ? '移除' : '删除'),
-                                      onPressed: () {
-                                        Navigator.pop(context);
-                                        chatController.deleteGroup(group.id!);
-                                      },
-                                    ),
-                                  ],
+                                barrierDismissible: false,
+                                builder: (_) => ConfirmDialog(
+                                  title: isExternal ? '从此设备移除对话' : '删除对话',
+                                  content: isExternal
+                                      ? '将从此设备移除“${group.title}”。远端会话记录将保留。'
+                                      : '确定要删除“${group.title}”吗？此操作不可恢复。',
+                                  confirmText: isExternal ? '移除' : '删除',
+                                  onConfirm: () =>
+                                      chatController.deleteGroup(group.id!),
                                 ),
                               );
                             },
@@ -220,82 +265,39 @@ class ChatDrawer extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const Divider(height: 1),
                   Row(
                     children: [
                       Expanded(
-                        child: Material(
-                          color: colors.assistantSurface,
-                          borderRadius: BorderRadius.circular(radius.md),
-                          child: ListTile(
-                            leading: Icon(
-                              Icons.settings_outlined,
-                              color: colors.secondaryText,
-                            ),
-                            title: Text(
-                              '设置',
-                              style: TextStyle(color: colors.primaryText),
-                            ),
-                            enabled: !isSendInFlight,
-                            onTap: isSendInFlight
-                                ? null
-                                : () {
-                                    Navigator.pop(context);
-                                    Navigator.pushNamed(
-                                      context,
-                                      RouteConstant.settingsPage,
-                                    );
-                                  },
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: spacing.sm),
-                      Material(
-                        color: colors.assistantSurface,
-                        borderRadius: BorderRadius.circular(radius.md),
-                        child: IconButton(
-                          icon: Icon(
-                            Icons.bug_report_outlined,
-                            color: colors.secondaryText,
-                          ),
-                          tooltip: '调试中心',
-                          onPressed: isSendInFlight
+                        child: ListTile(
+                          contentPadding:
+                              EdgeInsets.symmetric(horizontal: spacing.md),
+                          leading: Icon(Icons.settings_outlined,
+                              size: 21, color: colors.secondaryText),
+                          title: const Text('设置'),
+                          enabled: !isSendInFlight,
+                          onTap: isSendInFlight
                               ? null
                               : () {
                                   Navigator.pop(context);
                                   Navigator.pushNamed(
-                                    context,
-                                    RouteConstant.debugHubPage,
-                                  );
+                                      context, RouteConstant.settingsPage);
                                 },
                         ),
                       ),
-                    ],
-                  ),
-                  SizedBox(height: spacing.md),
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: spacing.md,
-                      vertical: spacing.xs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.structuredSurface,
-                      borderRadius: BorderRadius.circular(radius.pill),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colors.primaryText.withValues(alpha: 0.035),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Text(
-                      'Version 1.0.0',
-                      style: TextStyle(
-                        color: colors.secondaryText,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                      AppToolbarButton(
+                        icon: Icons.bug_report_outlined,
+                        secondary: true,
+                        tooltip: '调试中心',
+                        onPressed: isSendInFlight
+                            ? null
+                            : () {
+                                Navigator.pop(context);
+                                Navigator.pushNamed(
+                                    context, RouteConstant.debugHubPage);
+                              },
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ),
@@ -355,10 +357,10 @@ class ChatDrawer extends ConsumerWidget {
     }
   }
 
-  String _runtimeLabelFromProviderId(String? providerId) {
+  String? _runtimeLabelFromProviderId(String? providerId) {
     final normalized = providerId?.trim().toLowerCase() ?? '';
     if (normalized.isEmpty) {
-      return 'Session';
+      return null;
     }
     if (normalized.contains('anthropic') || normalized.contains('claude')) {
       return 'Claude';
@@ -371,12 +373,12 @@ class ChatDrawer extends ConsumerWidget {
         normalized.contains('responses')) {
       return 'GPT';
     }
-    return 'Session';
+    return null;
   }
 }
 
-class _WorkspaceSwitcherCard extends StatelessWidget {
-  const _WorkspaceSwitcherCard({
+class _WorkspaceSwitcherRow extends StatelessWidget {
+  const _WorkspaceSwitcherRow({
     required this.title,
     required this.subtitle,
     required this.onTap,
@@ -388,93 +390,38 @@ class _WorkspaceSwitcherCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.extension<AppThemeSpec>()!;
-    final spacing = theme.extension<AppSpacing>()!;
-    final radius = theme.extension<AppRadius>()!;
-
-    return Material(
-      color: colors.assistantSurface,
-      borderRadius: BorderRadius.circular(radius.lg),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(radius.lg),
-        onTap: onTap,
-        child: Container(
-          width: double.infinity,
-          padding: EdgeInsets.symmetric(
-            horizontal: spacing.md,
-            vertical: spacing.md,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius.lg),
-            border: Border.all(color: colors.divider),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colors.structuredSurface,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: colors.primaryText.withValues(alpha: 0.08),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Icon(
-                  Icons.folder_open_outlined,
-                  size: 18,
-                  color: colors.secondaryText,
-                ),
-              ),
-              SizedBox(width: spacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        color: colors.primaryText,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: spacing.xxs),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        color: colors.secondaryText,
-                        fontSize: 12,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final spacing = colors.core.spacing;
+    return ListTile(
+      contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
+      leading: Icon(Icons.folder_open_outlined,
+          size: 21, color: colors.secondaryText),
+      title: Text(title),
+      subtitle: Text(subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall),
+      trailing: onTap == null
+          ? null
+          : const Icon(Icons.unfold_more_rounded, size: 18),
+      enabled: onTap != null,
+      onTap: onTap,
     );
   }
 }
 
-class _DrawerGroupTile extends StatelessWidget {
+class _DrawerGroupTile extends ConsumerWidget {
+  final int? groupId;
   final String title;
   final String subtitle;
-  final String providerLabel;
+  final String? providerLabel;
   final bool isSelected;
   final bool enabled;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
   const _DrawerGroupTile({
+    required this.groupId,
     required this.title,
     required this.subtitle,
     required this.providerLabel,
@@ -484,75 +431,97 @@ class _DrawerGroupTile extends StatelessWidget {
     this.onLongPress,
   });
 
+  // Never infer an active run from old tool records or transient status text.
+  Widget? _activity(WidgetRef ref) {
+    final id = groupId;
+    if (id == null) return null;
+    final phase =
+        ref.watch(chatSendStateForGroupProvider(id).select((s) => s.phase));
+    switch (phase) {
+      case ChatSendPhase.queued:
+        return const AppBadge(label: '排队中', tone: AppBadgeTone.active);
+      case ChatSendPhase.preparing:
+        return const AppBadge(label: '准备中', tone: AppBadgeTone.active);
+      case ChatSendPhase.executingTool:
+        return const AppBadge(label: '执行中', tone: AppBadgeTone.active);
+      case ChatSendPhase.streamingResponse:
+        return const AppBadge(label: '生成中', tone: AppBadgeTone.active);
+      case ChatSendPhase.awaitingConfirmation:
+        final hasQuestions = ref.watch(
+            chatBackendPendingInteractionsForSessionProvider(id).select(
+                (pending) =>
+                    pending.any((entry) => entry.questions.isNotEmpty)));
+        return AppBadge(
+            label: hasQuestions ? '待回答' : '待确认', tone: AppBadgeTone.warning);
+      case ChatSendPhase.idle:
+        // A local question releases the execution slot while retaining the turn.
+        final latest = ref.watch(messagesForGroupProvider(id)
+            .select((messages) => messages.lastOrNull));
+        if (latest == null) {
+          // Restored checkpoints may not have loaded their history yet.
+          final run = ref.watch(agentRunManagerProvider).mainTurnForGroup(id);
+          return run?.phase == AgentRunPhase.suspended
+              ? const AppBadge(label: '待处理', tone: AppBadgeTone.warning)
+              : null;
+        }
+        if (!latest.isAssistant) return null;
+        if (latest.contentType == MessageContentType.askUserQuestionPrompt &&
+            latest.payloadJson?['agentTurnId'] is int) {
+          final status = latest.payloadJson?['status'];
+          return status == null ||
+                  status == QuestionCardPayloadStatus.awaitingResponse.name
+              ? const AppBadge(label: '待回答', tone: AppBadgeTone.warning)
+              : null;
+        }
+        if (latest.contentType != MessageContentType.plainText) return null;
+        return switch (latest.status) {
+          MessageStatus.failed =>
+            const AppBadge(label: '失败', tone: AppBadgeTone.warning),
+          MessageStatus.interrupted => const AppBadge(label: '已中断'),
+          _ => null,
+        };
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
+    final activity = _activity(ref);
     return Padding(
-      padding:
-          EdgeInsets.symmetric(horizontal: spacing.md, vertical: spacing.xxs),
+      padding: EdgeInsets.symmetric(vertical: spacing.xxs),
       child: Material(
-        color: isSelected
-            ? colors.toolWorkflowSurface
-            : colors.assistantSurface.withValues(alpha: 0.58),
-        borderRadius: BorderRadius.circular(radius.md),
-        shadowColor: Colors.transparent,
-        elevation: isSelected ? 0 : 0,
+        color: Colors.transparent,
         child: ListTile(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radius.md),
-          ),
-          tileColor: isSelected
-              ? colors.toolWorkflowSurface
-              : colors.assistantSurface.withValues(alpha: 0.58),
+          contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
+          selected: isSelected,
+          selectedTileColor: colors.userBubbleSurface,
           leading: Icon(
             Icons.chat_bubble_outline,
+            size: 21,
             color: isSelected ? colors.primaryText : colors.secondaryText,
           ),
           title: Text(
             title,
             style: TextStyle(
               color: colors.primaryText,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Row(
+          subtitle: Wrap(
+            spacing: spacing.xs,
+            runSpacing: spacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Flexible(
-                child: Text(
-                  subtitle,
-                  style: TextStyle(
-                    color: colors.secondaryText,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              if (activity != null) activity,
+              Text(
+                subtitle,
+                style: context.uiType(12,
+                    color: colors.secondaryText, weight: FontWeight.w500),
               ),
-              SizedBox(width: spacing.xs),
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: spacing.xs,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.structuredSurface,
-                  borderRadius: BorderRadius.circular(radius.sm),
-                ),
-                child: Text(
-                  providerLabel,
-                  style: TextStyle(
-                    color: colors.secondaryText,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+              if (providerLabel != null) AppBadge(label: providerLabel!),
             ],
           ),
           enabled: enabled,

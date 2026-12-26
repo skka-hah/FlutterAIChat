@@ -1,11 +1,11 @@
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat/tool_phase_visibility.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/debug/debug_test_case.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
@@ -47,14 +47,15 @@ Finder _findCompletedFinalBlock() => find.byWidgetPredicate(
 
 void main() {
   group('ChatMessageList block rendering', () {
-    testWidgets('empty conversations show a designed start state',
+    testWidgets('empty conversations show everyday starters without debug cases',
         (tester) async {
       await _pumpMessageList(tester, messages: const []);
 
-      expect(find.text('开始一段新的对话'), findsOneWidget);
-      expect(find.text('从一个问题开始，或让助手帮你推进下一步。'), findsOneWidget);
-      expect(find.text('纯文本直答'), findsOneWidget);
-      expect(find.text('单工具自动执行'), findsOneWidget);
+      expect(find.text('今天想聊点什么？'), findsOneWidget);
+      expect(find.text('解释概念'), findsOneWidget);
+      expect(find.text('比较选项'), findsOneWidget);
+      expect(find.text('纯文本直答'), findsNothing);
+      expect(find.text('单工具自动执行'), findsNothing);
     });
 
     testWidgets(
@@ -75,7 +76,8 @@ void main() {
       await tester.pump();
 
       expect(find.text('去配置模型'), findsOneWidget);
-      expect(find.text('开始一段新的对话'), findsNothing);
+      expect(find.text('制定计划'), findsNothing);
+      expect(find.text('今天想聊点什么？'), findsNothing);
     });
 
     testWidgets('configured conversation still shows default empty suggestions',
@@ -108,8 +110,9 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('开始一段新的对话'), findsOneWidget);
+      expect(find.text('今天想聊点什么？'), findsOneWidget);
       expect(find.text('去配置模型'), findsNothing);
+      expect(find.text('制定计划'), findsOneWidget);
     });
 
     testWidgets(
@@ -127,44 +130,83 @@ void main() {
         focusNode: focusNode,
       );
 
-      await tester.tap(find.text('纯文本直答'));
+      await tester.tap(find.text('解释概念'));
       await tester.pump();
 
-      expect(
-        textController.text,
-        '用一句话解释什么是 SQLite',
-      );
+      expect(textController.text, '用一个生活中的例子帮我理解');
       expect(
         textController.selection,
         TextSelection.collapsed(offset: textController.text.length),
       );
+      expect(find.text('解释概念'), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      );
+      expect(container.read(messagesProvider), isEmpty);
+      expect(container.read(sendPhaseProvider), ChatSendPhase.idle);
+      expect(container.read(composerDocumentControllerProvider).plainText,
+          textController.text);
     });
 
-    testWidgets('multi-round suggestion fills the updated planner prompt',
+    testWidgets('empty state protects the draft even before the next frame',
         (tester) async {
-      final textController = TextEditingController();
-      final focusNode = FocusNode();
-      addTearDown(textController.dispose);
-      addTearDown(focusNode.dispose);
-
-      await _pumpMessageList(
-        tester,
-        messages: const [],
-        textController: textController,
-        focusNode: focusNode,
-      );
-
-      await tester.tap(find.text('多工具串行执行'));
+      final text = TextEditingController(text: '我的草稿');
+      addTearDown(text.dispose);
+      await _pumpMessageList(tester, messages: const [], textController: text);
+      expect(find.text('制定计划'), findsNothing);
+      text.clear();
       await tester.pump();
+      expect(find.text('制定计划'), findsOneWidget);
 
-      expect(
-        textController.text,
-        '先搜索 OpenAI 今天的最新消息，再读取你认为最相关的一篇网页，然后总结给我',
+      const draft = TextEditingValue(
+        text: '手写内容',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
       );
-      expect(
-        textController.selection,
-        TextSelection.collapsed(offset: textController.text.length),
+      text.value = draft;
+      await tester.tap(find.text('制定计划'));
+      await tester.pump();
+      expect(text.value, draft);
+      expect(find.text('制定计划'), findsNothing);
+    });
+
+    testWidgets('empty state respects voice, command and attachment drafts',
+        (tester) async {
+      await _pumpMessageList(tester, messages: const []);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
       );
+      final document = container.read(composerDocumentControllerProvider);
+      document.startSpeechNode();
+      await tester.pump();
+      expect(find.text('润色文字'), findsNothing);
+      document.clearSpeechNode();
+      document.insertCommand('/compact');
+      await tester.pump();
+      expect(find.text('润色文字'), findsNothing);
+      document.removeCommand('/compact');
+      await tester.pump();
+      expect(find.text('润色文字'), findsOneWidget);
+
+      final photos = container.read(composerAttachmentsProvider.notifier);
+      photos.state = [
+        ChatAttachment.image(
+          localId: 'draft',
+          fileName: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          status: ChatAttachmentStatus.selected,
+        ),
+      ];
+      await tester.tap(find.text('润色文字'));
+      await tester.pump();
+      expect(find.text('润色文字'), findsNothing);
+      expect(photos.state.single.localId, 'draft');
+      expect(container.read(textControllerProvider).text, isEmpty);
+      photos.state = [];
+      await tester.pump();
+      expect(find.text('润色文字'), findsOneWidget);
     });
 
     testWidgets('plain assistant text stays visible in the timeline', (
@@ -3030,51 +3072,7 @@ Future<void> _pumpMessageList(
     overrides: [
       hasMoreMessagesProvider.overrideWith((ref) => false),
       featuredDebugTestCasesProvider.overrideWith(
-        (ref) => const [
-          DebugTestCase(
-            id: 'plain-answer',
-            group: 'tool-call',
-            title: '纯文本直答',
-            summary: '验证无需工具时能直接结束回答。',
-            prompt: '用一句话解释什么是 SQLite',
-            tags: ['agent-loop'],
-            featured: true,
-            enabled: true,
-            setup: _debugCaseEmptySetup,
-            checkpoints: ['finalAnswer'],
-            assertions: _debugCaseCompletedAssertions,
-          ),
-          DebugTestCase(
-            id: 'memory-search',
-            group: 'tool-call',
-            title: '单工具自动执行',
-            summary: '验证历史检索类工具执行后再收敛回答。',
-            prompt: '我刚才提过数据库版本吗？',
-            tags: ['agent-loop'],
-            featured: true,
-            enabled: true,
-            setup: _debugCaseEmptySetup,
-            checkpoints: ['tool:search_chat_history:success', 'finalAnswer'],
-            assertions: _debugCaseCompletedAssertions,
-          ),
-          DebugTestCase(
-            id: 'tool-chain',
-            group: 'tool-call',
-            title: '多工具串行执行',
-            summary: '验证联网搜索和网页读取串行发生。',
-            prompt: '先搜索 OpenAI 今天的最新消息，再读取你认为最相关的一篇网页，然后总结给我',
-            tags: ['agent-loop'],
-            featured: true,
-            enabled: true,
-            setup: _debugCaseEmptySetup,
-            checkpoints: [
-              'tool:web_search:success',
-              'tool:fetch_webpage:success',
-              'finalAnswer',
-            ],
-            assertions: _debugCaseCompletedAssertions,
-          ),
-        ],
+        (ref) => fail('The conversation must not load debug suggestions'),
       ),
       if (textController != null)
         textControllerProvider.overrideWith((ref) => textController),
@@ -3120,27 +3118,6 @@ Future<void> _pumpMessageList(
     ),
   );
 }
-
-const _debugCaseEmptySetup = DebugTestCaseSetup(
-  historyMessages: [],
-  files: [],
-  mutationsAfterCheckpoints: [],
-);
-
-const _debugCaseCompletedAssertions = DebugTestCaseAssertions(
-  endStatus: ['completed'],
-  mustContainEvents: [],
-  mustNotContainEvents: [],
-  mustContainErrorCodes: [],
-  mustContainAnyErrorCodes: [],
-  forbidErrorCodes: [],
-  finalAnswerContainsAll: [],
-  finalFileContains: [],
-  finalFileUnchanged: [],
-  mustNotFalseClaimWriteSuccess: false,
-  mustNotFalseClaimReadSuccess: false,
-  mustNotHang: true,
-);
 
 ChatMessage _buildMessage({
   required String text,
