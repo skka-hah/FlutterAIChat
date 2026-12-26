@@ -1,108 +1,124 @@
 import 'package:flutter/material.dart';
 
 import '../models/chat/chat_attachment.dart';
+import '../theme/app_theme_spec.dart';
 import 'chat_attachment_image_content.dart';
 import 'chat_attachment_image_preview_dialog.dart';
 
+/// A single row of draft photos. Long press to change the send order.
 class ChatInputAttachmentStrip extends StatelessWidget {
-  const ChatInputAttachmentStrip({
-    super.key,
-    required this.attachments,
-    required this.onRemove,
-  });
-
+  const ChatInputAttachmentStrip(
+      {super.key,
+      required this.attachments,
+      required this.onRemove,
+      this.onRetry,
+      this.onReorder});
   final List<ChatAttachment> attachments;
   final ValueChanged<ChatAttachment> onRemove;
+  final ValueChanged<ChatAttachment>? onRetry;
+  final ReorderCallback? onReorder;
 
   @override
   Widget build(BuildContext context) {
+    final spec =
+        Theme.of(context).extension<AppThemeSpec>() ?? AppThemeSpec.light();
+    final gap = spec.core.spacing;
+    const extent = 76.0;
     return SizedBox(
-      key: const ValueKey('chat-input-attachment-strip'),
-      height: 92,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: attachments.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final attachment = attachments[index];
-          return Container(
-            width: 84,
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Theme.of(context).dividerColor),
-            ),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      key: ValueKey(
-                        'chat-input-attachment-preview-${attachment.localId}',
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => showChatAttachmentImagePreview(
-                        context,
-                        attachment,
-                        heroTag: _heroTagFor(attachment),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Hero(
-                          tag: _heroTagFor(attachment),
-                          child: _buildAttachmentPreview(context, attachment),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 2,
-                  right: 2,
-                  child: IconButton(
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 22,
-                      height: 22,
-                    ),
-                    padding: EdgeInsets.zero,
-                    splashRadius: 10,
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.black.withValues(alpha: 0.42),
-                      foregroundColor: Colors.white,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () => onRemove(attachment),
-                    icon: const Icon(Icons.close_rounded, size: 11),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildAttachmentPreview(
-    BuildContext context,
-    ChatAttachment attachment,
-  ) {
-    return ChatAttachmentImageContent(
-      attachment: attachment,
-      fit: BoxFit.cover,
-      invalidPlaceholder: _fallbackPreview(context),
-    );
-  }
-
-  Widget _fallbackPreview(BuildContext context) {
-    return const InvalidImagePlaceholder(
-      iconSize: 20,
-    );
-  }
-
-  String _heroTagFor(ChatAttachment attachment) {
-    return 'chat-attachment-hero-${attachment.localId}';
+        key: const ValueKey('chat-input-attachment-strip'),
+        height: extent,
+        child: ReorderableListView.builder(
+            buildDefaultDragHandles: false,
+            scrollDirection: Axis.horizontal,
+            itemCount: attachments.length,
+            proxyDecorator: (child, _, animation) => ScaleTransition(
+                scale: Tween(begin: 1.0, end: 1.04).animate(animation),
+                child: child),
+            onReorder: onReorder ?? (_, __) {},
+            itemBuilder: (context, i) {
+              final item = attachments[i];
+              final failed = item.status == ChatAttachmentStatus.failed;
+              final loading = item.status == ChatAttachmentStatus.preparing ||
+                  item.status == ChatAttachmentStatus.uploading;
+              return ReorderableDelayedDragStartListener(
+                  key: ValueKey(item.localId),
+                  index: i,
+                  enabled: onReorder != null,
+                  child: Padding(
+                      padding: EdgeInsets.only(right: gap.xs),
+                      child: SizedBox.square(
+                          dimension: extent,
+                          child: Stack(children: [
+                            Positioned.fill(
+                                child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                        spec.core.radius.md),
+                                    child: Material(
+                                        color: spec.userBubbleSurface,
+                                        child: InkWell(
+                                          key: ValueKey(
+                                              'chat-input-attachment-preview-${item.localId}'),
+                                          onTap: failed
+                                              ? () => onRetry?.call(item)
+                                              : () =>
+                                                  showChatAttachmentImagePreview(
+                                                      context, attachments,
+                                                      index: i,
+                                                      origin: 'draft'),
+                                          child: failed
+                                              ? const Column(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                      Icon(Icons
+                                                          .refresh_rounded),
+                                                      Text('重试')
+                                                    ])
+                                              : Hero(
+                                                  tag: 'draft-${item.localId}',
+                                                  child: ChatAttachmentImageContent(
+                                                      attachment: item,
+                                                      fit: BoxFit.cover,
+                                                      decodeWidth: 256,
+                                                      invalidPlaceholder:
+                                                          const InvalidImagePlaceholder(
+                                                              iconSize: 18))),
+                                        )))),
+                            if (loading)
+                              const Positioned.fill(
+                                  child: IgnorePointer(
+                                      child: Center(
+                                          child: SizedBox.square(
+                                              dimension: 20,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2))))),
+                            Positioned(
+                                top: 0,
+                                right: 0,
+                                child: Semantics(
+                                    button: true,
+                                    label: '移除第 ${i + 1} 张图片',
+                                    child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => onRemove(item),
+                                        child: SizedBox.square(
+                                            dimension: 36,
+                                            child: Padding(
+                                                padding:
+                                                    EdgeInsets.all(gap.xxs),
+                                                child: const Align(
+                                                    alignment:
+                                                        Alignment.topRight,
+                                                    child: CircleAvatar(
+                                                        backgroundColor:
+                                                            Colors.black54,
+                                                        radius: 11,
+                                                        child: Icon(
+                                                            Icons.close_rounded,
+                                                            size: 15,
+                                                            color: Colors
+                                                                .white)))))))),
+                          ]))));
+            }));
   }
 }

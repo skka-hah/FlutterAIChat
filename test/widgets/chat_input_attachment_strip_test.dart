@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:ai_chat/models/chat/chat_attachment.dart';
+import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_gallery_save_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_host_file_resolver.dart';
@@ -15,6 +16,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ChatInputAttachmentStrip(
               attachments: [
@@ -53,6 +55,7 @@ void main() {
           ),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ChatInputAttachmentStrip(
               attachments: [
@@ -77,9 +80,14 @@ void main() {
     expect(find.byKey(const ValueKey('chat-attachment-preview-fallback')), findsOneWidget);
     expect(find.text('图片已失效'), findsAtLeastNWidgets(1));
     expect(find.byKey(const ValueKey('chat-attachment-preview-close')), findsOneWidget);
-    expect(find.byKey(const ValueKey('chat-attachment-preview-save')), findsOneWidget);
+    expect(find.text('保存到相册'), findsNothing);
+    expect(find.text('分享'), findsNothing);
+    await tester.tap(find.byTooltip('图片操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsOneWidget);
+    expect(find.text('生成详情'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('chat-attachment-preview-save')));
+    await tester.tap(find.text('保存到相册'));
     await tester.pumpAndSettle();
 
     expect(saveInvoked, isTrue);

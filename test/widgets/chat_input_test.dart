@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
 import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
@@ -247,10 +248,11 @@ void main() {
 
     expect(harness.speech.startCallCount, 1);
     expect(
-      tester.widget<TextField>(find.byKey(const ValueKey('chat-input-field'))).enabled,
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('chat-input-field')))
+          .enabled,
       isFalse,
     );
-
   });
 
   testWidgets('chat input updates the shared text field while listening', (
@@ -650,6 +652,10 @@ void main() {
     );
     await tester.pump();
 
+    final editor = container.read(focusNodeProvider);
+    editor.requestFocus();
+    await tester.pump();
+    expect(editor.hasFocus, isTrue);
     await tester.tap(find.byKey(const ValueKey('chat-input-model-chip')));
     await tester.pumpAndSettle();
 
@@ -660,6 +666,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('chat-input-model-menu')), findsNothing);
+    expect(editor.hasFocus, isFalse);
     expect(find.text('AIGoCode'), findsNothing);
   });
 
@@ -728,6 +735,10 @@ void main() {
   testWidgets(
       'chat input model chip updates immediately after switching provider and selecting model',
       (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
     final settingsRepository = AppSettingsRepository(
@@ -751,6 +762,7 @@ void main() {
             apiKey: 'key',
             baseUrl: 'https://api.openai.com/v1',
             models: [
+              LlmProviderModel(id: 'gpt-4o-mini', name: '同名模型'),
               LlmProviderModel(id: 'gpt-4.1', name: ''),
             ],
           ),
@@ -780,10 +792,20 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('chat-input-model-chip')));
     await tester.pumpAndSettle();
+    final panel = find.descendant(
+      of: find.byKey(const ValueKey('chat-input-model-menu')),
+      matching: find.byType(AppSurface),
+    );
+    final width = tester.getSize(panel).width;
+    expect(width, lessThanOrEqualTo(320));
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     await tester.tap(find.text('AIGoCode').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('OpenAI'));
     await tester.pumpAndSettle();
+    expect(find.text('同名模型'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(tester.getSize(panel).width, width);
     await tester.tap(find.text('gpt-4.1').last);
     await tester.pumpAndSettle();
 
@@ -1021,7 +1043,8 @@ void main() {
   ) async {
     final container = ProviderContainer(
       overrides: [
-        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith(
+          (ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.awaitingConfirmation,
               isGenerating: false,
@@ -1048,7 +1071,8 @@ void main() {
       (tester) async {
     final container = ProviderContainer(
       overrides: [
-        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith(
+          (ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.preparing,
               isGenerating: false,
@@ -1077,7 +1101,8 @@ void main() {
     var cancelCount = 0;
     final container = ProviderContainer(
       overrides: [
-        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith(
+          (ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.preparing,
               isGenerating: false,
@@ -1111,7 +1136,8 @@ void main() {
       (tester) async {
     final container = ProviderContainer(
       overrides: [
-        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith(
+          (ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.executingTool,
               isGenerating: false,
@@ -1140,7 +1166,8 @@ void main() {
     var cancelCount = 0;
     final container = ProviderContainer(
       overrides: [
-        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith(
+          (ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.executingTool,
               isGenerating: false,
@@ -1176,7 +1203,8 @@ void main() {
     var cancelCount = 0;
     final container = ProviderContainer(
       overrides: [
-        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith(
+          (ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.streamingResponse,
               isGenerating: true,
@@ -1204,6 +1232,227 @@ void main() {
 
     await tester.tap(find.byType(FilledButton));
     expect(cancelCount, 1);
+  });
+
+  group('in-flight messages and failed drafts', () {
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    final followUp = find.byKey(const ValueKey('chat-input-follow-up'));
+    final send = find.byKey(const ValueKey('chat-input-send-button'));
+    late _RecordingCompactChatController recorder;
+
+    Future<ProviderContainer> pumpInput(
+      WidgetTester tester, {
+      ChatSendPhase phase = ChatSendPhase.idle,
+      ChatBackendCapabilities? capabilities,
+      bool remote = false,
+      bool reducedMotion = false,
+    }) async {
+      final scope = ProviderContainer(overrides: [
+        if (capabilities != null)
+          chatBackendCapabilitiesProvider.overrideWithValue(capabilities),
+        chatControllerProvider.overrideWith(
+          (ref) => recorder = _RecordingCompactChatController(ref),
+        ),
+      ]);
+      addTearDown(scope.dispose);
+      scope.read(currentGroupProvider.notifier).state = ChatGroup(
+          id: 1, title: 'A', backendId: remote ? 'dsh' : localAgentBackendId);
+      scope.read(selectedChatSendNotifierProvider).setPhase(phase);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: reducedMotion ? AppTheme.dark() : AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData.fromView(tester.view)
+                .copyWith(disableAnimations: reducedMotion),
+            child: const Scaffold(body: ChatInput()),
+          ),
+        ),
+      ));
+      return scope;
+    }
+
+    for (final mode in SendMessageDispatchMode.values) {
+      testWidgets(
+          'explicit ${mode.name} preserves stop and model on narrow screens',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 640);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final steer = mode == SendMessageDispatchMode.steer;
+        final scope = await pumpInput(tester,
+            phase: steer
+                ? ChatSendPhase.executingTool
+                : ChatSendPhase.streamingResponse,
+            reducedMotion: !steer);
+        expect(followUp, findsNothing);
+        await tester.enterText(field, '补充资料');
+        await tester.pump();
+        expect(find.byKey(const ValueKey('chat-input-model-chip')),
+            findsOneWidget);
+        expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+        await tester.tap(followUp);
+        await tester.pumpAndSettle();
+        expect(find.text('补充本轮'), findsOneWidget);
+        expect(find.text('排到下一轮'), findsOneWidget);
+        await tester.tap(find.text(steer ? '补充本轮' : '排到下一轮'));
+        await tester.pumpAndSettle();
+        expect(recorder.sentRequests.single.dispatchMode, mode);
+        expect(recorder.sentRequests.single.text, '补充资料');
+        expect(scope.read(textControllerProvider).text, isEmpty);
+        expect(find.textContaining(steer ? '补充已提交' : '已排到下一轮'), findsOneWidget);
+        expect(followUp, findsNothing);
+        expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+      });
+    }
+
+    testWidgets('queue-only menu does not send if confirmation intervenes',
+        (tester) async {
+      final scope = await pumpInput(tester,
+          phase: ChatSendPhase.preparing,
+          capabilities: const ChatBackendCapabilities(
+              canStop: true, canQueueInput: true));
+      await tester.enterText(field, '稍后再发');
+      await tester.pump();
+      await tester.tap(followUp);
+      await tester.pumpAndSettle();
+      expect(find.text('补充本轮'), findsNothing);
+      scope
+          .read(selectedChatSendNotifierProvider)
+          .setPhase(ChatSendPhase.awaitingConfirmation);
+      await tester.pump();
+      await tester.tap(find.text('排到下一轮'));
+      await tester.pumpAndSettle();
+      expect(followUp, findsNothing);
+      tester.widget<TextField>(field).onSubmitted!('稍后再发');
+      await tester.pump();
+      expect(recorder.sentRequests, isEmpty);
+      expect(scope.read(textControllerProvider).text, '稍后再发');
+    });
+
+    testWidgets('remote streaming blocks keyboard submissions and follow-ups',
+        (tester) async {
+      final scope = await pumpInput(tester,
+          remote: true,
+          phase: ChatSendPhase.streamingResponse,
+          capabilities: const ChatBackendCapabilities(canStop: true));
+      await tester.enterText(field, '不要误发');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(followUp, findsNothing);
+      expect(recorder.sentRequests, isEmpty);
+      expect(scope.read(textControllerProvider).text, '不要误发');
+    });
+
+    testWidgets('failed send restores the exact text, selection and photos',
+        (tester) async {
+      final scope = await pumpInput(tester);
+      final photo = ChatAttachment.image(
+          localId: 'photo',
+          fileName: 'photo.png',
+          mimeType: 'image/png',
+          status: ChatAttachmentStatus.ready);
+      scope.read(composerAttachmentsProvider.notifier).state = [photo];
+      await tester.enterText(field, '  看图片  ');
+      await tester.pump();
+      final original = scope.read(textControllerProvider).value;
+      recorder.pending = Completer<void>();
+      await tester.tap(send);
+      await tester.pump();
+      expect(scope.read(composerAttachmentsProvider), isEmpty);
+      recorder.pending!.completeError(StateError('offline'));
+      await tester.pump();
+      expect(scope.read(textControllerProvider).value, original);
+      expect(scope.read(composerAttachmentsProvider), [photo]);
+    });
+
+    for (final switchGroup in [true, false]) {
+      testWidgets(
+          'late failure protects ${switchGroup ? "another chat" : "a new draft"}',
+          (tester) async {
+        final scope = await pumpInput(tester);
+        recorder.pending = Completer<void>();
+        await tester.enterText(field, '旧消息');
+        await tester.tap(send);
+        await tester.pump();
+        if (switchGroup) {
+          scope.read(currentGroupProvider.notifier).state =
+              ChatGroup(id: 2, title: 'B');
+          await tester.pump();
+        } else {
+          await tester.enterText(field, '新草稿');
+        }
+        recorder.pending!.completeError(StateError('offline'));
+        await tester.pump();
+        expect(
+            scope.read(textControllerProvider).text, switchGroup ? '' : '新草稿');
+        await tester.enterText(field, '新内容');
+        await tester.pump();
+        expect(scope.read(composerDocumentControllerProvider).exportPlainText(),
+            '新内容');
+        if (switchGroup) {
+          scope.read(currentGroupProvider.notifier).state =
+              ChatGroup(id: 1, title: 'A');
+          await tester.pump();
+          expect(scope.read(textControllerProvider).text, '旧消息');
+          expect(
+              scope.read(composerDocumentControllerProvider).exportPlainText(),
+              '旧消息');
+        }
+      });
+    }
+
+    testWidgets(
+        'leaving a recording discards interim edits and detaches the old stream',
+        (tester) async {
+      final speech = _FakeSpeechToTextService();
+      final scope = ProviderContainer(overrides: [
+        speechInputConfigProvider.overrideWith((_) async =>
+            const SpeechInputConfig(
+                enabled: true,
+                provider: 'aliyun',
+                endpoint: 'wss://speech.example/ws',
+                apiKey: 'test',
+                sampleRate: 16000,
+                languageHints: ['zh', 'en'])),
+        speechToTextServiceProvider.overrideWithValue(speech),
+        audioCaptureServiceProvider
+            .overrideWithValue(_FakeAudioCaptureService()),
+      ]);
+      addTearDown(scope.dispose);
+      final session = scope.read(currentGroupProvider.notifier);
+      final group = ChatGroup(id: 1, title: 'A');
+      session.state = group;
+      await scope.read(speechInputConfigProvider.future);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+            theme: AppTheme.light(), home: const Scaffold(body: ChatInput())),
+      ));
+      await tester.enterText(field, '保留');
+      await tester.tap(find.byKey(const ValueKey('chat-input-voice-button')));
+      await tester.pump();
+      speech.emitPartial('临时文字');
+      await tester.pump();
+      expect(scope.read(textControllerProvider).text, '保留临时文字');
+      final first = scope.read(voiceInputControllerProvider);
+      session.state = ChatGroup(id: 2, title: 'B');
+      await tester.pump();
+      expect(scope.read(voiceInputControllerProvider), isNot(same(first)));
+      speech.emitFinal('迟到的结果');
+      await tester.pump();
+      expect(scope.read(textControllerProvider).text, isEmpty);
+      session.state = group;
+      await tester.pump();
+      expect(scope.read(textControllerProvider).text, '保留');
+      expect(scope.read(composerDocumentControllerProvider).nodes, isEmpty);
+      expect(scope.read(composerDocumentControllerProvider).exportPlainText(),
+          '保留');
+      expect(scope.read(voiceInputControllerProvider)!.state.isSessionActive,
+          isFalse);
+    });
   });
 
   testWidgets(
@@ -1731,11 +1980,13 @@ class _RecordingCompactChatController extends ChatController {
         );
 
   final List<SendMessageRequest> sentRequests = <SendMessageRequest>[];
+  Completer<void>? pending;
   int compactCount = 0;
 
   @override
   Future<void> sendMessageRequest(SendMessageRequest request) async {
     sentRequests.add(request);
+    await pending?.future;
   }
 
   @override
@@ -1840,7 +2091,6 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
 
   @override
   Future<void> updateCurrentGroupWorkspace(String? workspaceId) async {}
-
 }
 
 class _NoopChatSummaryController implements ChatSummaryController {

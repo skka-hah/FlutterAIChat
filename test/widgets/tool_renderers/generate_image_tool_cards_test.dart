@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('generate_image tool cards', () {
-    testWidgets('workflow card shows prompt summary and model provider line', (
+    testWidgets(
+        'workflow reserves a canvas and keeps generation parameters collapsed',
+        (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -39,16 +41,13 @@ void main() {
         ),
       );
 
-      expect(find.text('生成图片'), findsWidgets);
-      expect(find.textContaining('cinematic whale'), findsOneWidget);
-      expect(find.text('gpt-image-2 (beehears)'), findsOneWidget);
-      expect(find.text('Size：1024x1024'), findsNothing);
-
-      final promptText = tester.widget<Text>(
-        find.textContaining('cinematic whale'),
-      );
-      expect(promptText.maxLines, 2);
-      expect(promptText.overflow, TextOverflow.ellipsis);
+      expect(find.text('正在绘制'), findsOneWidget);
+      expect(find.text('执行中'), findsNothing);
+      expect(find.text('生成图片'), findsNothing);
+      expect(find.byKey(const ValueKey('image-generation-canvas')),
+          findsOneWidget);
+      expect(find.textContaining('cinematic whale'), findsNothing);
+      expect(find.textContaining('gpt-image-2'), findsNothing);
     });
 
     testWidgets('workflow card expanded state shows parameter details', (
@@ -95,7 +94,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
-          home: Scaffold(
+          home: const Scaffold(
             body: GenerateImageToolResultCard(
               result: ToolResult(
                 toolName: 'generate_image',
@@ -107,7 +106,7 @@ void main() {
                   'provider': 'beehears',
                   'size': '1024x1024',
                   'quality': 'high',
-                  'generatedImages': const [
+                  'generatedImages': [
                     {'fileName': 'generated-image-1.png'},
                   ],
                 },
@@ -118,16 +117,10 @@ void main() {
       );
 
       expect(find.text('已生成图片'), findsOneWidget);
-      expect(find.text('共生成 1 张图片'), findsOneWidget);
-      expect(find.text('gpt-image-2 (beehears)'), findsOneWidget);
-      expect(find.textContaining('Model：gpt-image-2 (beehears)'), findsNothing);
-
-      final promptText = tester.widget<Text>(
-        find.textContaining('cinematic whale'),
-      );
-      expect(promptText.maxLines, 2);
-      expect(promptText.overflow, TextOverflow.ellipsis);
-
+      expect(find.textContaining('cinematic whale'), findsNothing);
+      expect(find.textContaining('gpt-image-2'), findsNothing);
+      expect(
+          find.byKey(const ValueKey('image-generation-canvas')), findsNothing);
       await tester.tap(find.byType(GenerateImageToolResultCard));
       await tester.pumpAndSettle();
 
@@ -135,6 +128,9 @@ void main() {
       expect(_findRichTextContaining('Size：1024x1024'), findsOneWidget);
       expect(_findRichTextContaining('Quality：high'), findsOneWidget);
       expect(_findRichTextContaining('Count：1'), findsOneWidget);
+      expect(_findRichTextContaining('Model：gpt-image-2 (beehears)'),
+          findsOneWidget);
+      expect(find.textContaining('cinematic whale'), findsOneWidget);
     });
   });
 }

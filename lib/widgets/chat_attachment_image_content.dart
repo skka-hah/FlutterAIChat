@@ -1,13 +1,24 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../theme/app_motion.dart';
+import '../theme/app_control_style.dart';
 import '../models/chat/chat_attachment.dart';
-import '../utils/logger.dart';
+import '../providers/chat_dependency_providers.dart';
+import '../services/attachments/chat_attachment_image_source.dart';
 
-class ChatAttachmentImageContent extends StatelessWidget {
+/// Reuses decoded image providers until the last tile or viewer is disposed.
+final _imageProvider =
+    Provider.autoDispose.family<ImageProvider?, ChatAttachment>((ref, item) {
+  final source = ChatAttachmentImageSource(
+      item, ref.watch(chatAttachmentHostFileResolverProvider));
+  if (source.bytes != null) return MemoryImage(source.bytes!);
+  if (source.file != null) return FileImage(source.file!);
+  return null;
+});
+
+/// Shared renderer for composer thumbnails, message groups and the viewer.
+class ChatAttachmentImageContent extends ConsumerWidget {
   const ChatAttachmentImageContent({
     super.key,
     required this.attachment,
@@ -15,6 +26,9 @@ class ChatAttachmentImageContent extends StatelessWidget {
     this.width,
     this.height,
     this.invalidPlaceholder,
+    this.loadingPlaceholder,
+    this.decodeWidth,
+    this.alignment = Alignment.center,
   });
 
   final ChatAttachment attachment;
@@ -23,81 +37,56 @@ class ChatAttachmentImageContent extends StatelessWidget {
   final double? height;
   final Widget? invalidPlaceholder;
 
+  /// Optional placeholder shown until the image has a decoded first frame.
+  final Widget? loadingPlaceholder;
+
+  /// Physical pixel target for small previews. Full screen uses the original.
+  final int? decodeWidth;
+  final Alignment alignment;
   @override
-  Widget build(BuildContext context) {
-    final dataUrl = attachment.providerFileRefJson?['data_url'];
-    if (dataUrl is String && dataUrl.trim().isNotEmpty) {
-      final bytes = _tryDecodeDataUrl(dataUrl.trim());
-      if (bytes != null) {
-        return Image.memory(
-          bytes,
-          width: width,
-          height: height,
-          fit: fit,
-          errorBuilder: (_, error, __) {
-            _logInvalidImage('failed to render inline attachment image', error);
-            return _buildInvalidPlaceholder(context);
-          },
-        );
-      }
-      _logInvalidImage('failed to decode inline attachment image');
-    }
-
-    final localPath = attachment.localPath;
-    if (_isHostFilePath(localPath)) {
-      final file = File(localPath!);
-      if (!file.existsSync()) {
-        _logInvalidImage('attachment image file missing path=$localPath');
-        return _buildInvalidPlaceholder(context);
-      }
-      return Image.file(
-        file,
-        width: width,
-        height: height,
-        fit: fit,
-        errorBuilder: (_, error, __) {
-          _logInvalidImage(
-            'failed to render attachment image path=$localPath',
-            error,
-          );
-          return _buildInvalidPlaceholder(context);
-        },
-      );
-    }
-
-    return _buildInvalidPlaceholder(context);
-  }
-
-  Uint8List? _tryDecodeDataUrl(String dataUrl) {
-    final match = RegExp(
-      r'^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$',
-    ).firstMatch(dataUrl);
-    if (match == null) {
-      return null;
-    }
-    try {
-      return base64Decode(match.group(2)!);
-    } on FormatException catch (error) {
-      _logInvalidImage('attachment image data_url base64 is invalid', error);
-      return null;
-    }
-  }
-
-  bool _isHostFilePath(String? localPath) {
-    return !kIsWeb &&
-        localPath != null &&
-        localPath.trim().isNotEmpty &&
-        !localPath.startsWith('/attachments/');
-  }
-
-  Widget _buildInvalidPlaceholder(BuildContext context) {
-    return invalidPlaceholder ?? const InvalidImagePlaceholder();
-  }
-
-  void _logInvalidImage(String message, [Object? error]) {
-    Logger.w(
-      'ChatAttachmentImageContent',
-      error == null ? message : '$message error=$error',
+  Widget build(BuildContext context, WidgetRef ref) {
+    final source = ref.watch(_imageProvider(attachment));
+    final fallback = invalidPlaceholder ?? const InvalidImagePlaceholder();
+    if (source == null) return fallback;
+    return Image(
+      image: decodeWidth == null
+          ? source
+          : ResizeImage(source,
+              width: decodeWidth, policy: ResizeImagePolicy.fit),
+      width: width,
+      height: height,
+      fit: fit,
+      alignment: alignment,
+      frameBuilder: decodeWidth == null
+          ? null
+          : (context, child, frame, sync) {
+              if (sync) return child;
+              final motion =
+                  Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
+              if (loadingPlaceholder != null) {
+                final current = frame == null ? loadingPlaceholder! : child;
+                if (MediaQuery.disableAnimationsOf(context)) return current;
+                return AnimatedSwitcher(
+                  duration: motion.emphasized,
+                  switchInCurve: motion.easeOut,
+                  switchOutCurve: motion.easeIn,
+                  layoutBuilder: (current, previous) => Stack(
+                    children: [
+                      for (final old in previous) Positioned.fill(child: old),
+                      if (current != null) current,
+                    ],
+                  ),
+                  child: current,
+                );
+              }
+              return AnimatedOpacity(
+                duration: context.motionDuration(motion.quick),
+                opacity: frame == null ? 0 : 1,
+                child:
+                    frame == null ? const AspectRatio(aspectRatio: 1) : child,
+              );
+            },
+      errorBuilder: (_, __, ___) => fallback,
     );
   }
 }
@@ -129,8 +118,7 @@ class InvalidImagePlaceholder extends StatelessWidget {
       key: const ValueKey('invalid-image-placeholder'),
       width: width,
       height: height,
-      color:
-          backgroundColor ?? theme.colorScheme.surfaceContainerHighest,
+      color: backgroundColor ?? theme.colorScheme.surfaceContainerHighest,
       alignment: Alignment.center,
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -142,11 +130,16 @@ class InvalidImagePlaceholder extends StatelessWidget {
             color: iconColor ?? theme.colorScheme.onSurfaceVariant,
           ),
           const SizedBox(height: 6),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: labelColor ?? theme.colorScheme.onSurfaceVariant,
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(
+                height: 1.2,
+                color: labelColor ?? theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],

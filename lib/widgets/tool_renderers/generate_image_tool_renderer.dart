@@ -7,7 +7,10 @@ import '../../models/chat_message.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/tool_ui_renderer_registry.dart';
 import '../../theme/app_spacing.dart';
-import '../shared/app_bottom_sheet.dart';
+import '../../theme/app_theme_context.dart';
+import '../../theme/app_control_style.dart';
+import '../animations/chat_activity_mark.dart';
+import '../chat_message_image_attachments.dart';
 import 'research_tool_card_shell.dart';
 
 class GenerateImageToolWorkflowCard extends StatelessWidget {
@@ -26,53 +29,42 @@ class GenerateImageToolWorkflowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final step = steps.isEmpty ? null : steps.last;
     final details = step?.details ?? const <String, dynamic>{};
-    final prompt = _readString(details['prompt']);
-    final modelLine = _buildModelLine(details);
-
+    final running = step?.status == ToolWorkflowStepStatus.running;
+    final parameters = GenerateImageParameterDetails(
+      data: details,
+      emptyPromptFallback: '未提供 prompt',
+    );
+    if (running) {
+      final spec = context.appThemeSpec;
+      final gap = spec.core.spacing;
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: gap.sm),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _GenerationCanvas(
+              size: _readString(details['size']),
+              onTap: onTap,
+              expanded: isExpanded),
+          AnimatedSize(
+            alignment: Alignment.topLeft,
+            duration: context.motionDuration(spec.core.motion.standard),
+            curve: spec.core.motion.easeOut,
+            child: isExpanded
+                ? Padding(
+                    padding: EdgeInsets.only(top: gap.sm), child: parameters)
+                : const SizedBox.shrink(),
+          ),
+        ]),
+      );
+    }
     return ResearchToolCardShell(
+      icon: Icons.image_outlined,
       actionLabel: '生成图片',
       primaryText: '生成图片',
       statusLabel: workflowStatusLabel(step),
       statusColor: workflowStatusColor(context, step),
-      isRunning: step?.status == ToolWorkflowStepStatus.running,
       expanded: isExpanded,
       onTap: onTap,
-      footerHint: '查看参数',
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (prompt.isNotEmpty)
-            Text(
-              prompt,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    height: 1.4,
-                  ),
-            ),
-          if (modelLine.isNotEmpty) ...[
-            if (prompt.isNotEmpty)
-              SizedBox(height: Theme.of(context).extension<AppSpacing>()!.xs),
-            Text(
-              modelLine,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.color
-                        ?.withValues(alpha: 0.72),
-                    height: 1.35,
-                  ),
-            ),
-          ],
-        ],
-      ),
-      expandedChild: GenerateImageParameterDetails(
-        data: details,
-        emptyPromptFallback: '未提供 prompt',
-      ),
+      expandedChild: parameters,
     );
   }
 }
@@ -90,23 +82,20 @@ class GenerateImageToolResultCard extends StatefulWidget {
       _GenerateImageToolResultCardState();
 }
 
-class _GenerateImageToolResultCardState extends State<GenerateImageToolResultCard> {
+class _GenerateImageToolResultCardState
+    extends State<GenerateImageToolResultCard> {
   bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final data = widget.result.data;
-    final prompt = _readString(data['prompt']);
-    final modelLine = _buildModelLine(data);
-    final imageCount = _normalizeGeneratedImages(data['generatedImages']).length;
-    final previewLine = widget.result.status == ToolExecutionStatus.success
-        ? (imageCount > 0 ? '共生成 $imageCount 张图片' : widget.result.summary)
-        : widget.result.summary;
-
+    final success = widget.result.status == ToolExecutionStatus.success;
+    final count = _generatedImageCount(data);
     return ResearchToolCardShell(
-      actionLabel: '生成图片',
-      primaryText: widget.result.status == ToolExecutionStatus.success
-          ? '已生成图片'
+      icon: Icons.image_outlined,
+      actionLabel: '',
+      primaryText: success
+          ? (count != null && count > 1 ? '已生成 $count 张图片' : '已生成图片')
           : '生成图片失败',
       statusLabel: widget.result.statusLabel,
       statusColor: resultStatusColor(context, widget.result),
@@ -116,53 +105,83 @@ class _GenerateImageToolResultCardState extends State<GenerateImageToolResultCar
           _expanded = !_expanded;
         });
       },
-      footerHint: _expanded ? '收起参数' : '查看本次参数',
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (prompt.isNotEmpty)
-            Text(
-              prompt,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    height: 1.4,
-                  ),
-            ),
-          if (previewLine.isNotEmpty) ...[
-            if (prompt.isNotEmpty)
-              SizedBox(height: Theme.of(context).extension<AppSpacing>()!.xs),
-            Text(
-              previewLine,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    height: 1.4,
-                  ),
-            ),
-          ],
-          if (modelLine.isNotEmpty) ...[
-            if (prompt.isNotEmpty || previewLine.isNotEmpty)
-              SizedBox(height: Theme.of(context).extension<AppSpacing>()!.xs),
-            Text(
-              modelLine,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.color
-                        ?.withValues(alpha: 0.72),
-                    height: 1.35,
-                  ),
-            ),
-          ],
-        ],
-      ),
+      body: success
+          ? null
+          : Text(widget.result.summary,
+              style: Theme.of(context).textTheme.bodyMedium),
       expandedChild: GenerateImageParameterDetails(
         data: data,
         emptyPromptFallback: '未记录 prompt',
+      ),
+    );
+  }
+}
+
+// Keep the requested shape in the reading column while the provider works.
+class _GenerationCanvas extends StatelessWidget {
+  const _GenerationCanvas(
+      {required this.size,
+      required this.expanded,
+      this.onTap,
+      this.loading = false});
+  final bool loading;
+  final bool expanded;
+  final VoidCallback? onTap;
+  final String size;
+  @override
+  Widget build(BuildContext context) {
+    final dims = size.toLowerCase().split('x');
+    final w = double.tryParse(dims.first) ?? 0;
+    final h = double.tryParse(dims.last) ?? 0;
+    final ratio = w > 0 && h > 0 ? (w / h).clamp(.65, 2.4) : 1.0;
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final motion = spec.core.motion;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: (MediaQuery.sizeOf(context).height * .72).clamp(300.0, 520.0),
+        maxHeight: 620,
+      ),
+      child: AspectRatio(
+        key: ValueKey(
+            loading ? 'image-decoding-canvas' : 'image-generation-canvas'),
+        aspectRatio: ratio,
+        child: Semantics(
+          button: onTap != null,
+          expanded: expanded,
+          liveRegion: !loading,
+          child: Material(
+            color: spec.userBubbleSurface,
+            borderRadius: BorderRadius.circular(spec.core.radius.lg),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Stack(alignment: Alignment.center, children: [
+                const Positioned.fill(
+                    child: ChatActivityMark(activity: ChatActivity.drawing)),
+                Padding(
+                  padding: EdgeInsets.only(top: gap.xl * 2),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
+                        child: Text(loading ? '正在载入' : '正在绘制',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                context.uiType(13, color: spec.secondaryText))),
+                    if (onTap != null)
+                      AnimatedRotation(
+                        turns: expanded ? .5 : 0,
+                        duration: context.motionDuration(motion.quick),
+                        curve: motion.easeOut,
+                        child: Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 16, color: spec.secondaryText),
+                      ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -222,7 +241,8 @@ class GenerateImageParameterDetails extends StatelessWidget {
   }
 }
 
-class GenerateImageToolUiRenderer extends ToolUiRenderer {
+class GenerateImageToolUiRenderer extends ToolUiRenderer
+    implements ToolDeliveryRenderer {
   const GenerateImageToolUiRenderer();
 
   @override
@@ -231,6 +251,23 @@ class GenerateImageToolUiRenderer extends ToolUiRenderer {
     required ToolResult result,
     required ChatMessage? sourceMessage,
   }) {
+    final photos = sourceMessage?.attachments;
+    if (result.status == ToolExecutionStatus.success &&
+        photos != null &&
+        photos.isNotEmpty) {
+      return ChatMessageImageAttachments(
+        alignment: Alignment.centerLeft,
+        attachments: photos,
+        loadingPlaceholder: _GenerationCanvas(
+            size: _readString(result.data['size']),
+            expanded: false,
+            loading: true),
+        generationDetails: GenerateImageParameterDetails(
+          data: result.data,
+          emptyPromptFallback: '未记录 prompt',
+        ),
+      );
+    }
     return GenerateImageToolResultCard(result: result);
   }
 
