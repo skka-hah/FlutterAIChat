@@ -1,0 +1,99 @@
+import 'package:ai_chat/models/agent/model_tool_call.dart';
+import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/services/turn_delivery.dart';
+import 'package:ai_chat/services/presentation/turn_sources.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test(
+      'opted-in batch requires every result, an identity match and visible data',
+      () {
+    const calls = [
+      ModelToolCall(
+          toolName: 'generate_image',
+          providerCallId: 'i',
+          sequence: 1,
+          arguments: {}),
+      ModelToolCall(
+          toolName: 'create_artifact',
+          providerCallId: 'a',
+          sequence: 2,
+          arguments: {'id': 'viz', 'final_delivery': true}),
+    ];
+    ChatEvent result(int index, Map<String, dynamic> data) => ChatEvent(
+          turnId: 3,
+          groupId: 2,
+          sequence: index + 1,
+          eventType: ChatEventType.toolResult,
+          payloadJson: {
+            'status': 'success',
+            'toolName': calls[index].toolName,
+            'providerCallId': calls[index].providerCallId,
+            'data': data
+          },
+        );
+    final image = result(0, {
+      'generatedImages': [
+        {
+          'localId': 'image',
+          'status': 'ready',
+          'localPath': '/workspaces/example/a.png'
+        }
+      ]
+    });
+    final artifact = result(1, {
+      'sourcePath': '/workspaces/example/a.html',
+      'bytes': 100,
+      'artifactId': 'viz'
+    });
+    bool accepts(List<ChatEvent> results) =>
+        TurnDelivery.verified(calls: calls, results: results, steps: const []);
+    expect(accepts([artifact, image]), isTrue);
+    expect(accepts([image]), isFalse);
+    expect(
+        TurnDelivery.verified(
+          calls: [calls.last, calls.last],
+          results: [artifact, artifact],
+          steps: const [],
+        ),
+        isFalse);
+    expect(accepts([image, image]), isFalse);
+    expect(accepts([result(0, {}), artifact]), isFalse);
+    expect(
+        accepts([
+          image,
+          result(1, {'artifactId': 'viz'})
+        ]),
+        isFalse);
+  });
+
+  test(
+      'source sheet uses retrieved pages only and skips failed or unsafe links',
+      () {
+    ChatMessage page(String url,
+            {String tool = 'fetch_webpage',
+            String status = 'success',
+            String text = 'body'}) =>
+        ChatMessage(
+          role: MessageRole.assistant,
+          contentType: MessageContentType.toolResult,
+          text: '',
+          payloadJson: {
+            'toolName': tool,
+            'status': status,
+            'data': {'url': url, 'processedContent': text}
+          },
+        );
+    final pages = readPagesForTurn([
+      page('https://site.example/a#1'),
+      page('https://site.example/a#2'),
+      page('https://site.example/empty', text: ''),
+      page('https://site.example/unread', tool: 'web_search'),
+      page('https://site.example/error', status: 'failure'),
+      page('javascript:alert(1)'),
+    ]);
+    expect(pages.single['url'], 'https://site.example/a#1');
+  });
+}

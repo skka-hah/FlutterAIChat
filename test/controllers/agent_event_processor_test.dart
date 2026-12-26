@@ -66,6 +66,32 @@ void main() {
     expect(messages.last.referenceJson?['attachments'], [photo.toJson()]);
   });
 
+  test('output-only completion ends streaming without an empty reply',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'delivery',
+    );
+    await processor.handle(ChatEvent(
+      turnId: 9,
+      groupId: 7,
+      sequence: 3,
+      eventType: ChatEventType.finalAnswer,
+      role: MessageRole.assistant,
+      content: '',
+      payloadJson: const {'deliveryOnly': true, 'resultSequences': [2]},
+    ));
+    expect(processor.receivedFinalAnswer, isTrue);
+    expect(storage.insertedMessages, isEmpty);
+    await processor.dispose();
+  });
+
   test('failure handoff persists one failed row and keeps final identity',
       () async {
     final storage = _RecordingChatStorage();

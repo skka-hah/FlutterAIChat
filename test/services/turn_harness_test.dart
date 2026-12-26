@@ -957,6 +957,75 @@ void main() {
       );
     });
 
+    for (final optedIn in [true, false]) {
+      test('only verified opted-in output can finish without a text round ($optedIn)', () async {
+        final events = _InMemoryChatEventRepository();
+        final turns = _InMemoryChatTurnRepository();
+        final id = await turns.createTurn(ChatTurn(
+          id: 301,
+          groupId: 1,
+          status: ChatTurnStatus.running,
+          userInput: '做一张互动图',
+          providerStyle: ChatTurnProviderStyle.openaiResponses,
+          modelName: 'test',
+        ));
+        final planner = _NativeDecisionPlannerService([
+          ModelTurnDecision(
+            assistantMessage: null,
+            toolCalls: [ModelToolCall(
+              providerCallId: 'visual',
+              toolName: 'create_artifact',
+              arguments: {'id': 'chart', if (optedIn) 'final_delivery': true},
+              sequence: 1,
+            )],
+            providerState: const {},
+            isTerminal: false,
+          ),
+          const ModelTurnDecision(
+            toolCalls: [],
+            assistantMessage: '补充说明',
+            providerState: {},
+            isTerminal: true,
+          ),
+        ]);
+        final harness = TurnHarness(
+          plannerService: planner,
+          turnRepository: turns,
+          turnStepRepository: _InMemoryChatTurnStepRepository(),
+          eventRepository: events,
+          transcriptBuilderService: TranscriptBuilderService(eventRepository: events),
+          turnVerifier: _AlwaysStopVerifier(),
+          toolCallService: _FakeToolCallService(
+            executeResult: const ToolPreparationResult(
+              toolInvocation: ToolInvocation(
+                toolName: 'create_artifact',
+                arguments: {'id': 'chart'},
+                status: ToolInvocationStatus.running,
+                summary: '绘制图表',
+                requiresConfirmation: false,
+              ),
+              toolResult: ToolResult(
+                toolName: 'create_artifact',
+                status: ToolExecutionStatus.success,
+                data: {'artifactId': 'chart', 'sourcePath': '/workspaces/w/chart.html', 'bytes': 900},
+              ),
+            ),
+          ),
+          limits: const AgentLoopLimits(),
+          chatStorage: _NoopChatStorage(),
+        );
+        final emitted = await harness.runTurn(
+          turn: (await turns.getTurn(id))!,
+          config: ChatConfig(systemPrompt: ''),
+        ).toList();
+        expect(planner.nativeDecisionCalls, optedIn ? 1 : 2);
+        final answer = emitted.singleWhere((e) => e.eventType == ChatEventType.finalAnswer);
+        expect(answer.content, optedIn ? '' : '补充说明');
+        expect(answer.payloadJson?['deliveryOnly'] == true, optedIn);
+        expect((await turns.getTurn(id))?.status, ChatTurnStatus.completed);
+      });
+    }
+
     test(
         'continues loop after file tool failure and returns failure result to planner',
         () async {

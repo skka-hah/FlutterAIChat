@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'turn_delivery.dart';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/agent/chat_turn_step.dart';
@@ -620,6 +622,7 @@ class TurnHarness {
         continuedFromMessageId = null;
 
         DecisionToolExecutionSummary? executionSummary;
+        final deliveryResults = <ChatEvent>[];
         final sharedStepId = _stepRepository == null ||
                 decision.toolCalls.length != 1 ||
                 decision.skippedToolCalls.isNotEmpty
@@ -656,7 +659,12 @@ class TurnHarness {
           sharedStepId: sharedStepId,
         )) {
           if (update.event != null) {
-            yield update.event!;
+            final event = update.event!;
+            if (event.eventType == ChatEventType.toolResult ||
+                event.eventType == ChatEventType.toolError) {
+              deliveryResults.add(event);
+            }
+            yield event;
           }
           if (update.summary != null) {
             executionSummary = update.summary!;
@@ -677,6 +685,32 @@ class TurnHarness {
           break;
         }
 
+        if (executionSummary != null &&
+            !executionSummary.hasFailedStep &&
+            TurnDelivery.requested(decision.toolCalls) &&
+            TurnDelivery.verified(
+              calls: decision.toolCalls,
+              results: deliveryResults,
+              steps: await _stepRepository?.listSteps(turnId) ?? const [],
+            ) &&
+            !(_followUpDispatchQueue?.entriesForGroup(runtimeTurn.groupId)
+                    .any((entry) => entry.stage == FollowUpStage.waiting) ??
+                false)) {
+          if (config.run?.isCancellationRequested == true) return;
+          // Final lifecycle event, with no extra assistant bubble or LLM call.
+          yield await _eventRepository.appendFinalAnswer(
+            turnId: turnId,
+            groupId: runtimeTurn.groupId,
+            content: '',
+            payloadJson: {
+              'deliveryOnly': true,
+              'resultSequences': deliveryResults.map((e) => e.sequence).toList(),
+            },
+          );
+          await _turnRepository.markCompleted(turnId,
+              stopReason: 'visible_deliveries_ready');
+          break;
+        }
         failures = 0;
         continue;
       }

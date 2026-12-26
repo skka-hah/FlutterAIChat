@@ -1,3 +1,4 @@
+import '../../services/turn_delivery.dart';
 import '../../models/chat_message.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
@@ -45,6 +46,7 @@ class GenerateImageToolHandler extends ToolHandler {
         },
         argumentSchema: ToolArgumentSchema(
           properties: {
+            'final_delivery': finalDeliveryProperty,
             'prompt': ToolArgumentProperty.string(
               description: 'Detailed prompt describing the image to generate.',
               localizedDescription: LocalizedToolText(

@@ -523,6 +523,17 @@ class AgentEventProcessor {
     required ChatEvent event,
   }) async {
     _receivedFinalAnswer = true;
+    if (event.payloadJson?['deliveryOnly'] == true && !event.isFailedAnswer &&
+        (event.content ?? '').isEmpty) {
+      _assistantDraftStage = null;
+      _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
+          null;
+      _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
+            isGenerating: false,
+            phase: ChatSendPhase.idle,
+          );
+      return;
+    }
     final runtimeDraft =
         _ref.read(runtimeAssistantDraftForGroupProvider(_groupId));
     final finalText = event.content ?? _latestRuntimePreviewResponseText ?? '';

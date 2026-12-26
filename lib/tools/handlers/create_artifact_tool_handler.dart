@@ -1,3 +1,4 @@
+import '../../services/turn_delivery.dart';
 import '../../models/artifact/artifact_record.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/tool/localized_tool_text.dart';
@@ -72,6 +73,7 @@ class CreateArtifactToolHandler extends ToolHandler {
                 chinese: '宿主在图上方显示的简短标题。',
               ),
             ),
+            'final_delivery': finalDeliveryProperty,
             'source': ToolArgumentProperty.string(
               description:
                   'Fragment inside #artifact-root. Start with visible markup. Put any HTML scripts last.',
