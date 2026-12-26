@@ -2147,6 +2147,29 @@ void main() {
   });
 
   group('image input payloads', () {
+    test('chat completions keeps every photo in planner and direct sends in order', () {
+      final photos = [
+        for (final name in ['b', 'a'])
+          ChatAttachment.image(localId: name, fileName: '$name.png',
+              mimeType: 'image/png', status: ChatAttachmentStatus.ready,
+              localPath: 'https://example.com/$name.png'),
+      ];
+      const adapter = SdkChatCompletionsAdapter();
+      final config = ChatConfig(systemPrompt: '');
+      final planner = adapter.buildPlannerPayloadFromCarriers(
+          carriers: [SyntheticCarrier.user('', attachments: photos)],
+          config: config, modelName: 'vision', availableTools: const [],
+          parallelToolCalls: false);
+      final direct = adapter.buildChatPayload(
+          messages: [ChatMessage(text: '', role: MessageRole.user, attachments: photos)],
+          config: config, modelName: 'vision', stream: false);
+      for (final payload in [planner, direct]) {
+        final parts = (payload['messages'] as List).last['content'] as List;
+        expect(parts.map((part) => part['image_url']['url']),
+            photos.map((p) => p.localPath));
+      }
+    });
+
     test('responses adapter serializes image attachments as input_image items',
         () {
       final payload = const SdkResponsesAdapter().buildChatPayload(
@@ -2176,6 +2199,7 @@ void main() {
     test(
         'responses adapter can serialize local file image attachments without persisted data urls',
         () {
+      final imageUri = Uri.file('/managed/demo.png', windows: false).toString();
       final payload = const SdkResponsesAdapter().buildChatPayload(
         messages: [
           ChatMessage(
@@ -2186,7 +2210,7 @@ void main() {
                 localId: 'att-1',
                 fileName: 'demo.png',
                 mimeType: 'image/png',
-                localPath: 'file:///managed/demo.png',
+                localPath: imageUri,
                 status: ChatAttachmentStatus.ready,
               ),
             ],
@@ -2198,7 +2222,7 @@ void main() {
       );
 
       expect(jsonEncode(payload), contains('input_image'));
-      expect(jsonEncode(payload), contains('file:///managed/demo.png'));
+      expect(jsonEncode(payload), contains(imageUri));
     });
 
     test(

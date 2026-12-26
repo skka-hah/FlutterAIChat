@@ -206,7 +206,11 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       reminderCreator: buildDefaultReminderCreator(),
       calendarEventCreator: buildDefaultCalendarEventCreator(),
       resultSharer: buildDefaultResultSharer(),
-      imageGenerator: buildOpenAIImageGenerator(),
+      imageGenerator: buildOpenAIImageGenerator(
+        storage: hostServices.chatAttachmentStorageService?.forWorkspace(
+          () async => (await storage.getGroupById(groupId))?.workspaceId,
+        ),
+      ),
     );
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
@@ -248,6 +252,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     return TurnHarness(
       plannerService: AgentPlannerService(
         llm: llm,
+        photoResolver: container.read(chatAttachmentHostFileResolverProvider),
         toolPolicyService: toolPolicyService,
         availableTools: runtimeRegistry.getDefinitionsForPlatform(
           _resolveRuntimePlatform(),

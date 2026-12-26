@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
 
 import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -297,7 +300,12 @@ void main() {
             ),
           },
         );
-        final generator = buildOpenAIImageGenerator(client: client);
+        final root = await Directory.systemTemp.createTemp('generated-photo');
+        addTearDown(() => root.delete(recursive: true));
+        final generator = buildOpenAIImageGenerator(
+            client: client,
+            storage: ChatAttachmentStorageService(
+                resolveRootDirectory: () async => root));
 
         final result = await generator(
           prompt: 'A small brass robot painting clouds',
@@ -320,8 +328,14 @@ void main() {
           'quality': 'high',
         });
         final images = result.data['generatedImages'] as List;
-        expect(images.single['dataUrl'], 'data:image/png;base64,AAAA');
+        expect(jsonEncode(images), isNot(contains('base64')));
+        final file = File('${root.path}${images.single['localPath']}');
+        expect(await file.readAsBytes(), [0, 0, 0]);
         expect(images.single['mimeType'], 'image/png');
+        final projected = projector.projectToContextText(result);
+        expect(projected, contains('inline display in chat: 1'));
+        expect(projected, contains('Rendering is unverified'));
+        expect(projected, isNot(contains(images.single['localPath'])));
       });
 
       test('uses low quality and default image model when omitted', () async {
@@ -338,7 +352,12 @@ void main() {
             ),
           },
         );
-        final generator = buildOpenAIImageGenerator(client: client);
+        final root = await Directory.systemTemp.createTemp('generated-photo');
+        addTearDown(() => root.delete(recursive: true));
+        final generator = buildOpenAIImageGenerator(
+            client: client,
+            storage: ChatAttachmentStorageService(
+                resolveRootDirectory: () async => root));
 
         final result = await generator(
           prompt: 'A small brass robot painting clouds',
@@ -358,6 +377,7 @@ void main() {
 
       test('returns stable failure when image api key is missing', () async {
         final generator = buildOpenAIImageGenerator(
+          storage: null,
           client: _FakeHttpClient(responses: const {}),
         );
 

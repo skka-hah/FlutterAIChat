@@ -3,6 +3,8 @@ import 'dart:convert';
 import '../models/llm/base_llm.dart';
 import '../models/llm/llm_config.dart';
 import 'chat_service.dart';
+import 'attachments/chat_attachment_storage_service.dart';
+import '../models/chat/chat_attachment.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart';
@@ -98,6 +100,7 @@ typedef ProviderWebSearcher = Future<ToolResult> Function({
 
 /// Builds an OpenAI-compatible image generation adapter.
 ImageGenerator buildOpenAIImageGenerator({
+  required ChatAttachmentStorageService? storage,
   http.Client? client,
 }) {
   final resolvedClient = client ?? http.Client();
@@ -191,15 +194,33 @@ ImageGenerator buildOpenAIImageGenerator({
             continue;
           }
           final fileName = 'generated-image-${i + 1}.png';
-          images.add({
-            'localId':
-                'generated-image-${DateTime.now().microsecondsSinceEpoch}-$i',
-            'fileName': fileName,
-            'mimeType': 'image/png',
-            'dataUrl': 'data:image/png;base64,${b64.trim()}',
+          final localId = 'generated-image-${DateTime.now().microsecondsSinceEpoch}-$i';
+          final dataUrl = 'data:image/png;base64,${b64.trim()}';
+          final metadata = {
+            'model': resolvedModel,
+            'prompt': prompt,
             if (map['revised_prompt'] is String)
-              'revisedPrompt': (map['revised_prompt'] as String).trim(),
-          });
+              'revised_prompt': (map['revised_prompt'] as String).trim(),
+          };
+          // Native tool results are copied into the event and step ledgers.
+          // Persist the original once before either ledger sees the payload.
+          try {
+            final attachment = storage == null
+                ? ChatAttachment.generatedImage(
+                    localId: localId, fileName: fileName, mimeType: 'image/png',
+                    dataUrl: dataUrl, providerFileRefJson: metadata)
+                : await storage.persistGeneratedImageDataUrl(
+                    localId: localId, fileName: fileName, mimeType: 'image/png',
+                    dataUrl: dataUrl, providerFileRefJson: metadata);
+            images.add(attachment.toJson());
+          } on Exception {
+            return const ToolResult(
+              toolName: 'generate_image',
+              status: ToolExecutionStatus.failure,
+              summary: '图片已生成，但无法保存。请检查设备存储空间后重试。',
+              errorMessage: 'image_storage_failed',
+            );
+          }
         }
       }
 

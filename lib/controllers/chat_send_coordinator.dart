@@ -433,50 +433,36 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         groupId: currentGroupId,
       );
       for (final preparedInput in preparedInputs) {
-        final shouldPersistUserTextMessage =
-            preparedInput.text.trim().isNotEmpty ||
-                preparedInput.userMessage.attachments.isEmpty;
-
-        if (shouldPersistUserTextMessage) {
-          Logger.d(_tag, '保存用户消息到数据库...');
-          final userMessageId = await dbHelper.insertMessage(
-            preparedInput.userMessage,
-            currentGroupId,
+        // An image-only message also needs a row to own its attachments.
+        Logger.d(_tag, '保存用户消息到数据库...');
+        final userMessageId = await dbHelper.insertMessage(
+          preparedInput.userMessage,
+          currentGroupId,
+        );
+        preparedInput.userMessage.id = userMessageId;
+        Logger.runtime(
+          _tag,
+          'user message persisted',
+          data: {
+            'messageId': userMessageId,
+            'groupId': currentGroupId,
+            'attachmentCount': preparedInput.userMessage.attachments.length,
+          },
+        );
+        if (preparedInput.userMessage.attachments.isNotEmpty) {
+          await dbHelper.insertMessageAttachments(
+            userMessageId,
+            preparedInput.userMessage.attachments,
           );
-          preparedInput.userMessage.id = userMessageId;
           Logger.runtime(
             _tag,
-            'user message persisted',
+            'user attachments persisted',
             data: {
               'messageId': userMessageId,
-              'groupId': currentGroupId,
               'attachmentCount': preparedInput.userMessage.attachments.length,
-            },
-          );
-          if (preparedInput.userMessage.attachments.isNotEmpty) {
-            await dbHelper.insertMessageAttachments(
-              userMessageId,
-              preparedInput.userMessage.attachments,
-            );
-            Logger.runtime(
-              _tag,
-              'user attachments persisted',
-              data: {
-                'messageId': userMessageId,
-                'attachmentCount': preparedInput.userMessage.attachments.length,
-                'attachmentPaths': preparedInput.userMessage.attachments
-                    .map((attachment) => attachment.localPath ?? '')
-                    .join(','),
-              },
-            );
-          }
-        } else {
-          Logger.runtime(
-            _tag,
-            'skip persisting empty user text message; attachments remain turn-scoped only',
-            data: {
-              'groupId': currentGroupId,
-              'attachmentCount': preparedInput.userMessage.attachments.length,
+              'attachmentPaths': preparedInput.userMessage.attachments
+                  .map((attachment) => attachment.localPath ?? '')
+                  .join(','),
             },
           );
         }

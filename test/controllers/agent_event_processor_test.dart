@@ -160,6 +160,14 @@ void main() {
       }
     });
 
+    final photo = await container
+        .read(chatAttachmentStorageServiceProvider)!
+        .persistGeneratedImageDataUrl(
+          localId: 'generated-1',
+          fileName: 'generated.png',
+          mimeType: 'image/png',
+          dataUrl: 'data:image/png;base64,AAAA',
+        );
     final processor = AgentEventProcessor(
       ref: container.read(refProvider),
       groupId: 7,
@@ -174,21 +182,14 @@ void main() {
         eventType: ChatEventType.toolResult,
         role: MessageRole.system,
         content: '已生成图片',
-        payloadJson: const {
+        payloadJson: {
           'toolName': 'generate_image',
           'status': 'success',
           'summary': '已生成图片',
           'data': {
             'prompt': 'A calendar cover',
             'model': 'gpt-image-2',
-            'generatedImages': [
-              {
-                'localId': 'generated-1',
-                'fileName': 'generated.png',
-                'mimeType': 'image/png',
-                'dataUrl': 'data:image/png;base64,AAAA',
-              },
-            ],
+            'generatedImages': [photo.toJson()],
           },
         },
       ),
@@ -205,7 +206,8 @@ void main() {
       '/workspaces/.default/attachments/generated/generated-1_generated.png',
     );
     expect(
-      storage.insertedMessages.single.attachments.single.providerFileRefJson?['data_url'],
+      storage.insertedMessages.single.attachments.single
+          .providerFileRefJson?['data_url'],
       isNull,
     );
     expect(
@@ -223,7 +225,8 @@ void main() {
     );
     expect(storage.insertedAttachments.single.messageId, 1);
     expect(storage.insertedAttachments.single.attachments, hasLength(1));
-    expect(container.read(messagesForGroupProvider(7)).single.attachments, hasLength(1));
+    expect(container.read(messagesForGroupProvider(7)).single.attachments,
+        hasLength(1));
   });
 }
 

@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'chat_attachment_image_source.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/chat/chat_attachment.dart';
@@ -41,7 +43,9 @@ class ChatAttachmentGallerySaveService {
     ChatAttachment attachment,
   ) async {
     final platform = _platformOverride ?? defaultTargetPlatform;
-    if (platform != TargetPlatform.android) {
+    if (kIsWeb ||
+        (platform != TargetPlatform.android &&
+            platform != TargetPlatform.iOS)) {
       return const AttachmentGallerySaveResult(
         isSuccess: false,
         message: '当前平台暂不支持保存到系统相册',
@@ -49,7 +53,24 @@ class ChatAttachmentGallerySaveService {
       );
     }
 
-    final sourceFile = _hostFileResolver.resolve(attachment.localPath);
+    final source = ChatAttachmentImageSource(attachment, _hostFileResolver);
+    final sourceFile = source.file;
+    if (source.bytes != null || platform == TargetPlatform.iOS) {
+      try {
+        final bytes = source.bytes ?? await sourceFile?.readAsBytes();
+        if (bytes != null) {
+          await PhotoManager.editor
+              .saveImage(bytes, filename: attachment.fileName);
+          return const AttachmentGallerySaveResult(
+              isSuccess: true, message: '已保存到系统相册');
+        }
+      } on Exception {
+        return const AttachmentGallerySaveResult(
+            isSuccess: false,
+            message: '保存失败，请检查照片权限',
+            errorCode: 'gallery_save_failed');
+      }
+    }
     if (sourceFile == null || !sourceFile.existsSync()) {
       return const AttachmentGallerySaveResult(
         isSuccess: false,

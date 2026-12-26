@@ -108,7 +108,8 @@ List<ChatMessage> normalizeMessagesWithConfiguredSystemPrompt(
   String configuredSystemPrompt,
 ) {
   final normalizedMessages =
-      messages.where((msg) => msg.text.trim().isNotEmpty).toList();
+      messages.where((msg) => msg.text.trim().isNotEmpty ||
+          (msg.role == MessageRole.user && msg.attachments.isNotEmpty)).toList();
   final trimmed = configuredSystemPrompt.trim();
   if (trimmed.isEmpty) {
     return normalizedMessages;

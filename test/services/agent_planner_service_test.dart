@@ -88,6 +88,9 @@ void main() {
       );
 
       expect(llm.lastConfig?.systemPrompt, contains('next best action'));
+      expect(llm.lastMessages.first.role, MessageRole.system);
+      expect(llm.lastMessages.first.text, llm.lastConfig!.systemPrompt);
+      expect(llm.lastMessages.first.text, contains('```component'));
       expect(llm.lastConfig?.systemPrompt, contains('Answer directly'));
       expect(llm.lastConfig?.systemPrompt, isNot(contains('create_reminder')));
     });
@@ -575,7 +578,7 @@ void main() {
       );
 
       expect(
-        llm.lastMessages
+        llm.lastMessages.skip(1)
             .map((message) => '${message.role.name}:${message.text}'),
         [
           'user:帮我确认应该用什么本地存储',
@@ -641,7 +644,7 @@ void main() {
       );
 
       expect(
-        llm.lastMessages.single.text,
+        llm.lastMessages.skip(1).single.text,
         'Edit path: agent/my_hobbies.md\n已编辑文件：agent/my_hobbies.md',
       );
     });
@@ -753,7 +756,7 @@ void main() {
       expect(decision.diagnosticCode, isNull);
       expect(decision.isTerminal, isFalse);
       expect(llm.lastToolOptions, isNotNull);
-      expect(llm.lastMessages.single.text, contains('帮我确认数据库版本'));
+      expect(llm.lastMessages.skip(1).single.text, contains('帮我确认数据库版本'));
     });
 
     test('planNextDecision preserves visible reasoning on tool decisions',
@@ -1894,12 +1897,16 @@ void main() {
         currentTurnRunning: false,
       );
 
-      final toolResultTexts = llm.lastMessages
-          .map((message) => message.text)
-          .where((text) =>
-              text.contains('fetch_webpage') || text.contains('web_search'))
+      // A system prompt may legitimately name the same tools. Check the
+      // actual continuation and the call association, not keyword frequency.
+      final calls = llm.lastCarriers.whereType<RawAssistantCarrier>().single;
+      final results = llm.lastCarriers
+          .skip(llm.lastCarriers.indexOf(calls) + 1)
+          .cast<SyntheticCarrier>()
           .toList();
-      expect(toolResultTexts, hasLength(4));
+      expect(results.map((c) => c.role), everyElement(SyntheticRole.toolResult));
+      expect(results.map((c) => c.toolCallId), ['call_00', 'call_01', 'call_02']);
+      final toolResultTexts = results.map((c) => c.content);
       expect(toolResultTexts.join('\n'),
           contains('fetch_webpage url: https://example.com/a'));
       expect(toolResultTexts.join('\n'), contains('页面 A 的正文摘要'));
@@ -2292,6 +2299,7 @@ Future<ToolPolicyService> _createToolPolicyService() async {
 class _NativeDecisionLLM implements BaseLLM {
   final ModelTurnDecision decision;
   List<ChatMessage> lastMessages = const [];
+  List<PlannerContextCarrier> lastCarriers = const [];
   ChatConfig? lastConfig;
   List<PlannerToolOption>? lastToolOptions;
 
@@ -2312,6 +2320,7 @@ class _NativeDecisionLLM implements BaseLLM {
     required List<PlannerToolOption> availableTools,
     void Function(LlmRetryProgress progress)? onRetryScheduled,
   }) async {
+    lastCarriers = List.unmodifiable(carriers);
     // Convert carriers to ChatMessages for legacy test assertions.
     lastMessages = [
       for (final c in carriers)

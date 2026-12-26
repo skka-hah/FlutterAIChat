@@ -288,7 +288,7 @@ void main() {
       expect(traceTurnId, startsWith('turn_'));
     });
 
-    test('keeps attachment-only send out of persisted user text messages',
+    test('retains image-only messages and attachments on reload',
         () async {
       final databaseHelper = _createTestDatabaseHelper();
       final harness = _FakeTurnHarness(
@@ -339,7 +339,9 @@ void main() {
       expect(inMemoryUserMessages.single.attachments, hasLength(1));
 
       final persisted = await databaseHelper.getMessagesByGroup(groupId);
-      expect(persisted.where((message) => message.isUser), isEmpty);
+      final photoMessage = persisted.singleWhere((message) => message.isUser);
+      expect(photoMessage.text, isEmpty);
+      expect(photoMessage.attachments.single.localId, 'att-1');
     });
 
     test('creates a draft current group when send starts without one',

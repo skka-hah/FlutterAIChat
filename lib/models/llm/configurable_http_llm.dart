@@ -408,7 +408,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         );
       }
       _emitRequestStart(traceContext, payload);
-      Logger.i(_tag, 'native planner 请求体: ${jsonEncode(payload)}');
+      Logger.i(_tag, 'native planner 请求体: ${_requestLog(payload)}');
       final execution = await _performRetriableMainFlowRequest(
         label: 'native_planner',
         onRetryScheduled: onRetryScheduled,
@@ -504,7 +504,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     _emitRequestStart(traceContext, streamingPayload);
     Logger.i(
       _tag,
-      'native planner streaming 请求体: ${jsonEncode(streamingPayload)}',
+      'native planner streaming 请求体: ${_requestLog(streamingPayload)}',
     );
     return _performRetriableMainFlowRequest(
       label: 'native_planner',
@@ -926,6 +926,24 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     );
   }
 
+  // Do not copy user images into device logs, including Anthropic sources.
+  String _requestLog(Map<String, dynamic> payload) {
+    Object? scrub(Object? value) {
+      if (value is String && value.startsWith('data:image/')) {
+        return '[image]';
+      }
+      if (value is Map) {
+        if (value['type'] == 'base64' && value.containsKey('data')) {
+          return {...value, 'data': '[image]'};
+        }
+        return value.map((key, child) => MapEntry(key, scrub(child)));
+      }
+      if (value is List) return value.map(scrub).toList();
+      return value;
+    }
+    return jsonEncode(scrub(payload));
+  }
+
   int _payloadBytes(Map<String, dynamic> payload) {
     return utf8.encode(jsonEncode(payload)).length;
   }
@@ -1090,7 +1108,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       requestOptions: requestOptions,
     );
     _emitRequestStart(traceContext, payload);
-    Logger.i(_tag, '$requestLabel 请求体: ${jsonEncode(payload)}');
+    Logger.i(_tag, '$requestLabel 请求体: ${_requestLog(payload)}');
     final execution = await _performRetriableMainFlowRequest(
       label: requestLabel,
       operation: () => _runtimeRegistry.runtimeFor(apiStyle).execute(

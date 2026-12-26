@@ -8,6 +8,7 @@ import '../models/agent/planner_tool_option.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
 import '../models/context/planner_context_carrier.dart';
+import 'attachments/chat_attachment_host_file_resolver.dart';
 import '../models/llm/base_llm.dart';
 import '../models/llm/streaming_message_event.dart';
 import '../models/tool/tool_access_snapshot.dart';
@@ -57,6 +58,7 @@ class AgentPlannerService {
   // - Provider-native continuation must not become a parallel truth source.
 
   final BaseLLM _llm;
+  final ChatAttachmentHostFileResolver? _photoResolver;
   final List<ToolDefinition> _availableTools;
   final PlannerToolExposureService _toolExposureService;
   final ToolPolicyService? _toolPolicyService;
@@ -67,6 +69,7 @@ class AgentPlannerService {
 
   AgentPlannerService({
     required BaseLLM llm,
+    ChatAttachmentHostFileResolver? photoResolver,
     List<ToolDefinition> availableTools = const [],
     PlannerToolExposureService? toolExposureService,
     ToolPolicyService? toolPolicyService,
@@ -75,6 +78,7 @@ class AgentPlannerService {
     void Function(StreamingMessageEvent event)? onPlannerRuntimeStream,
     void Function(PlannerRequestTraceEvent event)? onPlannerRequestTrace,
   })  : _llm = llm,
+        _photoResolver = photoResolver,
         _availableTools = availableTools,
         _toolExposureService =
             toolExposureService ?? PlannerToolExposureService(),
@@ -162,7 +166,12 @@ class AgentPlannerService {
         'planner decision start turnId=${turn.id} iteration=${turn.iterationCount} toolCalls=${turn.toolCallCount} transcriptEvents=${transcript.length} stepCount=${steps.length} userInput=${_preview(turn.userInput)}',
       );
       final decision = await _llm.planTurnDecision(
-        carriers: carriers,
+        // Planner adapters serialize the carrier list, including the system
+        // prefix. Keep it out of the persisted transcript and provider replay.
+        carriers: [
+          SyntheticCarrier.system(plannerConfig.systemPrompt),
+          ...(await _photoResolver?.forRequest(carriers) ?? carriers),
+        ],
         activeApiStyle: activeApiStyle,
         currentTurnRunning: currentTurnRunning,
         config: plannerConfig,

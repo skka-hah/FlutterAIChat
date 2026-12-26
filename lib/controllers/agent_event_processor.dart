@@ -355,7 +355,7 @@ class AgentEventProcessor {
     required String fallbackText,
     required Map<String, dynamic>? payloadJson,
   }) async {
-    final attachments = await _generatedImageAttachmentsFromToolResult(
+    final attachments = _generatedImageAttachmentsFromToolResult(
       payloadJson,
     );
     final message = ChatMessage(
@@ -374,54 +374,17 @@ class AgentEventProcessor {
     _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 
-  Future<List<ChatAttachment>> _generatedImageAttachmentsFromToolResult(
+  List<ChatAttachment> _generatedImageAttachmentsFromToolResult(
     Map<String, dynamic>? payloadJson,
-  ) async {
-    if (payloadJson?['toolName'] != 'generate_image') {
-      return const <ChatAttachment>[];
-    }
+  ) {
+    if (payloadJson?['toolName'] != 'generate_image') return const [];
     final data = payloadJson?['data'];
-    if (data is! Map) {
-      return const <ChatAttachment>[];
-    }
-    final images = data['generatedImages'];
-    if (images is! List) {
-      return const <ChatAttachment>[];
-    }
-    final model = data['model']?.toString().trim();
-    final prompt = data['prompt']?.toString().trim();
-    final attachmentStorage = _ref.read(chatAttachmentStorageServiceProvider);
-    if (attachmentStorage == null) {
-      return const <ChatAttachment>[];
-    }
-
-    final attachments = <ChatAttachment>[];
-    for (final rawItem in images.whereType<Map>()) {
-      final item = Map<String, dynamic>.from(rawItem);
-      final dataUrl = item['dataUrl']?.toString().trim() ?? '';
-      if (dataUrl.isEmpty) {
-        continue;
-      }
-      final localId = item['localId']?.toString().trim();
-      final fileName = item['fileName']?.toString().trim();
-      final mimeType = item['mimeType']?.toString().trim();
-      final attachment = await attachmentStorage.persistGeneratedImageDataUrl(
-        localId: localId?.isNotEmpty == true
-            ? localId!
-            : 'generated-image-${DateTime.now().microsecondsSinceEpoch}',
-        fileName: fileName?.isNotEmpty == true ? fileName! : 'generated.png',
-        mimeType: mimeType?.isNotEmpty == true ? mimeType! : 'image/png',
-        dataUrl: dataUrl,
-        providerFileRefJson: {
-          if (model != null && model.isNotEmpty) 'model': model,
-          if (prompt != null && prompt.isNotEmpty) 'prompt': prompt,
-          if (item['revisedPrompt'] is String)
-            'revised_prompt': (item['revisedPrompt'] as String).trim(),
-        },
-      );
-      attachments.add(attachment);
-    }
-    return attachments;
+    final images = data is Map ? data['generatedImages'] : null;
+    if (images is! List) return const [];
+    return [
+      for (final image in images.whereType<Map>())
+        ChatAttachment.fromJson(Map<String, dynamic>.from(image)),
+    ];
   }
 
   Map<String, dynamic> _buildToolFailurePayload(ChatEvent event) {

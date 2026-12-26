@@ -25,6 +25,14 @@ class ChatAttachmentStorageService {
   final AttachmentWorkspaceIdResolver _resolveWorkspaceId;
   final WorkspaceBindingService _workspaceBindingService;
 
+  /// Bind storage to the owning conversation, even when the active chat changes.
+  ChatAttachmentStorageService forWorkspace(AttachmentWorkspaceIdResolver resolve) =>
+      ChatAttachmentStorageService(
+        resolveRootDirectory: _resolveRootDirectory,
+        resolveWorkspaceId: resolve,
+        workspaceBindingService: _workspaceBindingService,
+      );
+
   Future<ChatAttachment> persistSelectedImage({
     required ChatAttachment attachment,
   }) async {
@@ -78,15 +86,14 @@ class ChatAttachmentStorageService {
 
     final storedFileName = '${attachment.localId}_${attachment.fileName}';
     final persistedPath = p.join(persistedDir.path, storedFileName);
-    await sourceFile.copy(persistedPath);
-    final bytes = await sourceFile.readAsBytes();
+    final stored = await sourceFile.copy(persistedPath);
     Logger.runtime(
       'ChatAttachmentStorageService',
       'persistSelectedImage completed',
       data: {
         'localId': attachment.localId,
         'persistedPath': persistedPath,
-        'byteCount': bytes.length,
+        'byteCount': await stored.length(),
       },
     );
 
