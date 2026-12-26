@@ -127,8 +127,8 @@ flowchart TD
 | Tool | Category | Purpose |
 | --- | --- | --- |
 | `ask_user_question` | Interaction | 发起结构化问题卡片，在同一轮对话中等待用户补充信息后继续执行 |
-| `create_artifact__guideline` | Visualization | 在首次解释增强型 artifact 创建前返回宿主渲染 contract、design token 引用与布局约束 |
-| `create_artifact` | Visualization | 生成 HTML / SVG artifact，用于图表、表格、交互式说明等可视化回答，并复用项目级 design token 与当前主题语言 |
+| `create_artifact__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
+| `create_artifact` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
 | `search_chat_history` | Context | 按关键词检索当前会话已保存的消息，返回命中处附近的文字和来源。排除当前提问、同轮补充和压缩后的续轮 |
 | `web_search` | Web | 搜索网页与摘要，普通检索不请求图片描述 |
@@ -168,6 +168,12 @@ fvm flutter run
 fvm flutter analyze
 fvm flutter test
 ```
+
+## 在图文回答中引用搜索图片
+
+模型根据用户目标选择正文、原生组件或自定义图文。独立的 `image_search` 复用现有 Tavily 凭据，开启图片描述与安全搜索，不依赖生图模型。未配置该服务或禁用网页搜索时不提供主动搜图。读取网页时，`fetch_webpage` 从本次获取的 HTML 中提取有说明的 Open Graph 图片和正文配图，无需额外访问页面。
+
+每次最多保留三张候选图。工具结果保存图片地址和描述，上下文提供来源域名、简短说明与 `photoId`。HTML 通过 `<img data-photo-id="…" alt="…">` 引用匹配的图片。流式预览和保存都从当前轮次成功的结果解析引用，忽略未知 ID。设备联网加载选中的照片，失败时隐藏图片并保留文字和绘图。保存的 HTML 依赖原站图片可访问，候选说明无法保证内容准确或已获使用授权。
 
 项目技能 [通用聊天能力优化](.agents/skills/improve-ai-chat/SKILL.md) 记录了如何从真实聊天定位问题、确定负责的模块和检查跨场景退化。
 

@@ -3,61 +3,52 @@ import '../../theme/app_theme_spec.dart';
 import 'artifact_host_style_builder.dart';
 import 'artifact_theme_token_mapper.dart';
 
-/// Builds the model-facing guideline contract for explanatory artifacts.
+/// Describes the host capabilities available to model-authored visuals.
 class ArtifactGuidelineContractBuilder {
   const ArtifactGuidelineContractBuilder();
 
+  /// Describes the embedding environment without prescribing a visual design.
   ArtifactGuidelineContract build({
     required AppThemeSpec spec,
   }) {
+    const target = ArtifactHostStyleBuilder.touchTarget;
     final variables = ArtifactThemeTokenMapper.fromSpec(spec);
     final hostStyles = const ArtifactHostStyleBuilder().buildStyleBlock(
       variables,
+      includeControls: false,
     );
 
     return ArtifactGuidelineContract(
       usage:
-          'This result is the required authoring contract for the next explanatory create_artifact call. Apply it directly in the generated source. Your source is authored for placement inside #artifact-root. Before writing source, verify all of the following: author only content for #artifact-root; do not generate a full page document structure; do not use html or body as the primary authored surface; do not declare a replacement root theme token set.',
+          'Plan what the reader needs to see. Use drawings for relationships and real photos for appearance. If seeing the subjects would help the reader recognize or choose them, gather representative photos with image_search before writing, unless you already have suitable references. Skip photos that add no information. Return only the content of #artifact-root for the next create_artifact call. The host supplies the title, surrounding page and styles below. The visual is part of the answer. By default, present the complete explanation in the reading flow, accessible without any action.',
       hostMarkupContract: '''
-<!--
-This is the host wrapper environment your artifact will run inside.
-The app runtime provides this outer structure automatically.
-You should author only the content that goes inside #artifact-root.
-Do not generate a full page document structure yourself.
--->
+<!-- Provided by the app. Reference the variables, do not copy this wrapper. -->
 <html>
   <head>
-${_indentBlock(hostStyles, spaces: 4)}
+$hostStyles
   </head>
   <body>
-    <div id="artifact-root">
-      <!-- model-authored artifact content goes here -->
-    </div>
+    <div id="artifact-root"><!-- your fragment here --></div>
   </body>
 </html>
 ''',
       layoutConstraints: const <String>[
-        'Keep the artifact flow-driven and avoid giant fixed-height outer wrappers.',
-        'Prefer one-screen inline content and avoid exceeding two screens unless the user explicitly asks for more.',
-        'For charts, keep the height within one screen to ensure good display quality. Avoid excessively tall charts that require excessive scrolling.',
-        'Avoid horizontal scrolling on phone-sized layouts.',
-        'Use the host-provided background and surface token references instead of assuming white or transparent backgrounds.',
-        'Use host spacing tokens for consistent layout: var(--app-artifact-space-4) for section gaps, var(--app-artifact-space-5) for horizontal padding, var(--app-artifact-space-2) for tight spacing.',
-        'Ensure adequate content density: avoid cramming elements too closely together.',
+        'Check the composition at a narrow phone width of 320 CSS px. For a full-width SVG, a 320-unit viewBox width makes one drawing unit correspond to one CSS pixel. The conversation handles vertical swipes. Avoid nested scrolling.',
+        'The answer can grow vertically. Include the complete visual even when it extends below the fold. Fit the frame to the content with a small margin. Give distinct views their own space so they stay visible through the full range of motion.',
       ],
       renderingRules: const <String>[
-        'Use the provided token references when theme-aware values are needed.',
-        'Do not hardcode theme-specific colors, spacing scales, or border colors when a host token exists.',
-        'Use chart token references for data series, axis, grid, and highlight treatments.',
-        'Keep the artifact as an explanation-enhancement surface inside the reply rather than a standalone product page.',
-        'Do not rely on remote CSS, external scripts, or network requests.',
-        'For progressive rendering during streaming: write CSS first, then content HTML, then scripts last. This ensures styles are applied before content becomes visible.',
+        'Choose a composition that reveals the subject and its relationships. Give the subject visual priority through scale and detail. Place short labels nearby on clear backgrounds. Keep at least 4.5:1 contrast between text and its actual background across states. Keep labels legible as the artwork changes opacity. Preserve meaningful positions, proportions and values. Mark approximations when precision matters.',
+        'Close the first meaningful part of the markup early so it can appear during generation. A top-level SVG with viewBox fills the host width. For progressive SVG detail, use sibling <g> elements directly under <svg>. Put all scripts last.',
+        'Check the initial content with scripts off. For SVG, include objects, labels, positions, transforms and values in the markup. If scripted, start from the same initial state. For Canvas, skip placeholders and draw on initialization.',
+        'Keep labels at least ${ArtifactHostStyleBuilder.labelFontSize} CSS px after scaling. At other scales compensate for available width / viewBox width and any additional transforms. Reserve space for the longest text at edges and during motion. Use wrapping HTML for longer explanations.',
+        'Use self-contained inline SVG, Canvas, CSS and plain JavaScript. For Canvas colors, read a host variable from a DOM element, e.g. getComputedStyle(document.documentElement).getPropertyValue("--app-artifact-accent").trim(). Assign the resolved value to fillStyle or strokeStyle.',
+        'Use scale, spacing and alignment to distinguish the main subject from supporting details. Group related material with a shared edge and whitespace. Vary emphasis with the information hierarchy.',
+        'HTML photos require a matching photoId from image_search or fetch_webpage this turn. Use <img data-photo-id="exact photoId" alt="description"> without src. Place photos beside the information they explain. Reserve their proportions with CSS aspect-ratio and object-fit. Keep text useful if a photo fails.',
+        'If the purpose is to watch a process, start the motion automatically, respecting reduced motion. Keep related parts and labels in sync. Check that the picture and explanation agree at the start, in between and at the extremes.',
+        'If the goal depends on user input, prefer direct manipulation of the relevant object. When that is sufficient, omit secondary ways to set the same state. Show the result immediately throughout the gesture. If touch is needed, use non-overlapping touch targets of at least $target × $target CSS px. Size the visual content inside each target independently.',
+        'If animating a transition, CSS or window.artifactMotion(durationMs, paint, onFinish) are available. In paint(eased, linear) interpolate from a fixed start to the target. Both values reach 1 before the optional callback. The helper honors reduced motion and returns a cancel function.',
+        'Use unique IDs. If using scripts, check script syntax and references. Verify that each selector resolves to its intended target before use. Trace the calls from initialization or input through state changes to the visible effect, including repeated use.',
       ],
     );
   }
-}
-
-String _indentBlock(String value, {required int spaces}) {
-  final prefix = ' ' * spaces;
-  return value.split('\n').map((line) => '$prefix$line').join('\n');
 }

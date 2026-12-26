@@ -31,9 +31,13 @@ void main() {
         ArtifactThemeTokenMapper.fromSpec(spec),
       );
 
+      expect(previewStyles, contains(':where(.viz-controls)'));
+      expect(contract.hostMarkupContract,
+          isNot(contains(':where(.viz-controls)')));
       expect(
         _normalizeWhitespace(contract.hostMarkupContract),
-        contains(_normalizeWhitespace(_extractStyleBody(previewStyles))),
+        contains(_normalizeWhitespace(
+            _extractStyleBody(previewStyles).split('.viz {').first)),
       );
     });
   });
