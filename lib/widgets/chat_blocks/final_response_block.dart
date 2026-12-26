@@ -1,3 +1,4 @@
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'dart:async';
 
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
@@ -8,6 +9,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/chat_blocks/reasoning_section.dart';
 import 'package:ai_chat/widgets/chat_timeline/stable_markdown_block.dart';
+import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,9 +36,18 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   final String? markdownCacheKey;
   final ValueChanged<bool>? onReasoningExpansionChanged;
 
+  /// Available for a persisted final answer, never for planner text.
+  final VoidCallback? onQuote;
+
+  /// Returns an interrupted or failed request to the composer for review.
+  final VoidCallback? onEditPrompt;
+
   /// True while SSE deltas are still arriving. Drives cursor visibility and
   /// reasoning default expansion; never changes which widget renders the body.
   final bool isStreaming;
+
+  /// Intermediate planner messages can share this layout without rich content.
+  final bool components;
 
   /// Optional streaming trace correlation, only used while [isStreaming].
   final String? streamTraceId;
@@ -49,7 +60,10 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.reasoningText,
     this.markdownCacheKey,
     this.onReasoningExpansionChanged,
+    this.onQuote,
+    this.onEditPrompt,
     this.isStreaming = false,
+    this.components = true,
     this.streamTraceId,
     this.streamTurnId,
   });
@@ -144,7 +158,8 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
   }
 
   Future<void> _copyAnswerBody() async {
-    await Clipboard.setData(ClipboardData(text: widget.text));
+    final text = widget.components ? readableAnswer(widget.text) : widget.text;
+    await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) {
       return;
     }
@@ -174,9 +189,13 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
     final stableMarkdown = StableMarkdownBlock(
       cacheKey: widget.markdownCacheKey ??
           'final:${widget.title.trim()}:${widget.text.hashCode}',
-      child: FlutterMarkdownImpl(
-        data: widget.text,
-        selectable: true,
+      child: ComponentPhase(
+        streaming: widget.isStreaming,
+        child: FlutterMarkdownImpl(
+          data: widget.text,
+          selectable: true,
+          components: widget.components,
+        ),
       ),
     );
 
@@ -186,9 +205,9 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
       opacity: 1,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          spacing.md - 1,
+          spacing.sm,
           0,
-          spacing.md - 1,
+          spacing.sm,
           spacing.xxs,
         ),
         child: SizedBox(
@@ -218,12 +237,27 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
               stableMarkdown,
               if (showCopyButton) ...[
                 SizedBox(height: spacing.xs),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: _FinalResponseCopyButton(
-                    isCopied: _isCopied,
-                    onPressed: _copyAnswerBody,
-                  ),
+                Wrap(
+                  spacing: spacing.xs,
+                  children: [
+                    _FinalResponseAction(
+                      tooltip: '复制全文',
+                      isCopied: _isCopied,
+                      onPressed: _copyAnswerBody,
+                    ),
+                    if (widget.onQuote != null)
+                      _FinalResponseAction(
+                        label: '引用追问',
+                        icon: Icons.format_quote_rounded,
+                        onPressed: widget.onQuote!,
+                      ),
+                    if (widget.onEditPrompt != null)
+                      _FinalResponseAction(
+                        label: '重新编辑问题',
+                        icon: Icons.edit_outlined,
+                        onPressed: widget.onEditPrompt!,
+                      ),
+                  ],
                 ),
               ],
             ],
@@ -234,12 +268,18 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
   }
 }
 
-class _FinalResponseCopyButton extends StatelessWidget {
-  const _FinalResponseCopyButton({
-    required this.isCopied,
+class _FinalResponseAction extends StatelessWidget {
+  const _FinalResponseAction({
+    this.label = '复制',
+    this.icon = Icons.copy_outlined,
+    this.tooltip,
+    this.isCopied = false,
     required this.onPressed,
   });
 
+  final String label;
+  final IconData icon;
+  final String? tooltip;
   final bool isCopied;
   final VoidCallback onPressed;
 
@@ -248,33 +288,31 @@ class _FinalResponseCopyButton extends StatelessWidget {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
 
     return Tooltip(
-      message: '复制全文',
+      message: tooltip ?? label,
       child: TextButton.icon(
         onPressed: onPressed,
         style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          minimumSize: Size.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.symmetric(horizontal: colors.core.spacing.xxs),
+          minimumSize: const Size(44, 44),
           foregroundColor: isCopied
               ? colors.markdown.copySuccessAccent
               : colors.secondaryText.withValues(alpha: 0.8),
         ),
         icon: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
+          duration: context.motionDuration(colors.core.motion.quick),
           child: Icon(
-            isCopied ? Icons.check : Icons.copy_outlined,
+            isCopied ? Icons.check : icon,
             key: ValueKey<bool>(isCopied),
-            size: 14,
+            size: 16,
           ),
         ),
         label: Text(
-          isCopied ? '已复制' : '复制',
+          isCopied ? '已复制' : label,
           style: AppTypography.uiStyle(
             color: isCopied
                 ? colors.markdown.copySuccessAccent
                 : colors.secondaryText.withValues(alpha: 0.8),
-            fontSize: 11.5,
+            fontSize: 13,
             fontWeight: FontWeight.w500,
             height: 1.0,
           ),

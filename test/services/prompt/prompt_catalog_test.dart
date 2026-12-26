@@ -28,6 +28,16 @@ void main() {
       );
     });
 
+    test('inline delivery preserves separately requested text in both locales',
+        () {
+      final en = catalog.communication(PromptLocale.english);
+      final zh = catalog.communication(PromptLocale.chinese);
+      expect(en, contains('inline display in chat'));
+      expect(en, contains('full text, separate versions or explanations'));
+      expect(zh, contains('在聊天中直接呈现'));
+      expect(zh, contains('全文、不同版本或独立说明'));
+    });
+
     test('planner delta prioritizes direct answers before tools', () {
       final plannerEn = catalog.stageDelta(
         PromptStage.planner,

@@ -1,3 +1,4 @@
+import 'inline_component_prompt.dart';
 import 'prompt_catalog.dart';
 import 'prompt_locale.dart';
 import 'prompt_runtime_context_builder.dart';
@@ -31,6 +32,7 @@ class PromptBuilderService {
       sections.add(_catalog.faithfulReporting(locale));
       sections.add(_catalog.communication(locale));
       sections.add(_catalog.stageDelta(stage, locale));
+      sections.add(inlineComponentPrompt(locale));
     }
     sections.addAll(
       _runtimeContextBuilder.buildRuntimeSections(

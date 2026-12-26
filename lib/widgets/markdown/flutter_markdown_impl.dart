@@ -3,6 +3,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../inline_components/component_markdown.dart';
 import 'callout_block_syntax.dart';
 import 'code_block_builder.dart';
 import 'flutter_markdown_reader_tokens.dart';
@@ -16,10 +17,18 @@ import 'rich_table_element_builder.dart';
 class FlutterMarkdownImpl extends StatelessWidget {
   final String data;
   final bool selectable;
+
+  /// Only enabled by the assistant answer host.
+  final bool components;
+
+  /// Embedded copy cannot open links or load external media.
+  final bool embedded;
   const FlutterMarkdownImpl({
     super.key,
     required this.data,
     this.selectable = false,
+    this.components = false,
+    this.embedded = false,
   });
 
   @override
@@ -32,7 +41,9 @@ class FlutterMarkdownImpl extends StatelessWidget {
         data: data,
         selectable: selectable,
         fitContent: false,
-        onTapLink: (text, href, title) => _launchUrl(text, href),
+        onTapLink:
+            embedded ? null : (text, href, title) => _launchUrl(text, href),
+        imageBuilder: embedded ? (uri, title, alt) => Text(alt ?? '') : null,
         extensionSet: md.ExtensionSet(
           [
             const RichTableBlockSyntax(),
@@ -41,9 +52,10 @@ class FlutterMarkdownImpl extends StatelessWidget {
           ],
           md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
         ),
-        blockSyntaxes: const [
-          MathBlockSyntax(),
-          CalloutBlockSyntax(),
+        blockSyntaxes: [
+          if (components) const ComponentSyntax(),
+          const MathBlockSyntax(),
+          const CalloutBlockSyntax(),
         ],
         inlineSyntaxes: [
           MathInlineSyntax(),
@@ -84,6 +96,12 @@ class FlutterMarkdownImpl extends StatelessWidget {
           ),
         ),
         builders: {
+          if (components)
+            'inline-component': ComponentBuilder((text) => FlutterMarkdownImpl(
+                  data: text,
+                  selectable: selectable,
+                  embedded: true,
+                )),
           'math-inline': MarkdownInlineMathBuilder(),
           'math-block': MarkdownBlockMathBuilder(),
           'callout': MarkdownCalloutBuilder(),

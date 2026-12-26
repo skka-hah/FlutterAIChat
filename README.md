@@ -25,6 +25,7 @@
 - Session 级运行时配置：provider / model 选择按 session 持久化；切换会话时会同步恢复该会话的运行时绑定
 - 图片上传 V1：支持在输入区选择本地图片、随用户消息持久化，并以直连 provider 的多模态图片输入发送
 - 流式回复体验：支持流式生成、手动中断、生成中自动跟随与历史回看
+- 回答正文可直接显示原生图表、指标、进度、时间轴和流程图。模型可以把 Markdown、滑块、分段选择和标签页组合起来，读数在设备上联动。「复制当前结果」导出当前组件可见的选项和读数。「复制全文」与引用使用可读文字，和历史回放一样采用初始值。
 - 长对话上下文管理：不是简单拼接全部历史，而是按上下文预算保留近期内容并压缩较早历史
 - 长期记忆：`/memories` 作为全局 file-based memory 目录，已完成存储层；运行时会自动加载 `MEMORY.md` 索引，并通过 `side` 辅助选择少量相关 topic files 注入 runtime user context，后台自动抽取作为后续环节补齐
 - 工具调用工作流：支持搜索、网页读取、文件类工具和结果展示，并可在执行前确认高风险操作
@@ -57,6 +58,12 @@
   - 输入框可立即聚焦和编辑
   - 发送按钮在 bootstrap 完成前保持禁用
 - bootstrap 完成后再接通运行时依赖，并触发会话列表加载
+
+## 正文轻组件
+
+助手在 Markdown 正文中使用顶层 `component` 围栏，每块描述一棵 JSON 组件树。`lib/models/inline_components/inline_document.dart` 定义类型目录、数据校验、局部四则运算和文本导出。`lib/services/prompt/inline_component_prompt.dart` 从同一目录生成模型使用说明。`lib/widgets/inline_components/` 在完整块到达后调用 Flutter 原生渲染器，流式预览、最终消息和历史回放共用正文入口。
+
+每棵树可用 row、column、grid、group 和 tabs 组织内容。输入的 id 只在树内有效，metric 和 progress 可以引用输入值。点选和拖动保存在当前界面，单条回答中的多个组件块互相独立。自定义绘图和复杂模拟由 `create_artifact` 承载。再次创建同名作品时会保存在独立文件中，历史卡片读取各自创建时记录的路径。直接编辑或删除已有文件仍然影响引用该文件的卡片。
 
 ## Agent Loop 架构
 
