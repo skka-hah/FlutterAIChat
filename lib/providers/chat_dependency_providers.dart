@@ -56,6 +56,7 @@ import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/workspace/workspace_binding_service.dart';
+import 'package:ai_chat/services/workspace/workspace_display_path.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/widgets/tool_renderers/compact_tool_row_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_renderer.dart';
@@ -554,10 +555,12 @@ CompactToolRowModel _buildReadWorkflowRow(List<ToolWorkflowStep> steps) {
   final latestStep = steps.isEmpty ? null : steps.last;
   final filePath = latestStep == null
       ? ''
-      : (latestStep.details['file_path'] ?? '').toString().trim();
+      : workspaceDisplayPath(
+          (latestStep.details['file_path'] ?? '').toString().trim());
   return CompactToolRowModel(
     actionLabel: '读取',
-    primaryText: filePath.isEmpty ? '已读取文件' : filePath,
+    primaryText: filePath.isEmpty ? '文件' : filePath,
+    targetHint: filePath.isEmpty ? null : filePath,
     statusLabel: latestStep == null ? '已提议' : _statusLabelForStep(latestStep),
     status: _statusForStep(latestStep),
     isRunning: latestStep?.status == ToolWorkflowStepStatus.running,
@@ -565,10 +568,16 @@ CompactToolRowModel _buildReadWorkflowRow(List<ToolWorkflowStep> steps) {
 }
 
 CompactToolRowModel _buildReadResultRow(ToolResult result) {
-  final filePath = (result.data['filePath'] ?? '').toString().trim();
+  final filePath =
+      workspaceDisplayPath((result.data['filePath'] ?? '').toString().trim());
   return CompactToolRowModel(
     actionLabel: '读取',
-    primaryText: filePath.isEmpty ? '已读取文件' : filePath,
+    primaryText: filePath.isNotEmpty
+        ? filePath
+        : result.status == ToolExecutionStatus.success
+            ? '已读取文件'
+            : '文件',
+    targetHint: filePath.isEmpty ? null : filePath,
     statusLabel: result.statusLabel,
     status: _statusForResult(result),
     isRunning: false,
@@ -699,7 +708,7 @@ CompactToolRowStatus _statusForResult(ToolResult result) {
 }
 
 String _compactDirectoryPath(String rawPath) {
-  final normalized = rawPath.trim().replaceAll('\\', '/');
+  final normalized = workspaceDisplayPath(rawPath).trim().replaceAll('\\', '/');
   if (normalized.isEmpty) {
     return '.';
   }

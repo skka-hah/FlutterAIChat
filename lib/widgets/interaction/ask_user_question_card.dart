@@ -9,6 +9,8 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'question_status_label.dart';
+
 /// Shared timeline card for local and external structured questions.
 class AskUserQuestionCard extends ConsumerStatefulWidget {
   const AskUserQuestionCard({
@@ -97,15 +99,7 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            '继续当前回合所需信息',
-            style: TextStyle(
-              color: colors.secondaryText,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
-            ),
-          ),
+          const QuestionStatusLabel('继续当前回合所需信息'),
           SizedBox(height: spacing.xs),
           Row(
             children: [

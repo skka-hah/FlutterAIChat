@@ -29,7 +29,7 @@ class WebSearchToolResultCard extends StatelessWidget {
     final query = (data['query'] ?? '').toString();
     if (result.toolName.trim() == 'image_search') {
       return ResearchToolCardShell(
-        icon: Icons.image_search_rounded,
+        toolName: result.toolName,
         actionLabel: resolveToolDisplayName(result.toolName),
         primaryText: query.trim(),
         statusLabel: result.status == ToolExecutionStatus.success
@@ -41,6 +41,7 @@ class WebSearchToolResultCard extends StatelessWidget {
     final results = _normalizeResults(data['results']);
 
     return ResearchToolCardShell(
+      toolName: result.toolName,
       actionLabel: '联网搜索',
       primaryText: _buildPrimaryText(
         query: query,
@@ -51,7 +52,7 @@ class WebSearchToolResultCard extends StatelessWidget {
       footerHint: results.isEmpty ? null : '查看来源',
       onTap: results.isEmpty
           ? null
-          : () => _showResultsSheet(context, query, results),
+          : () => showResearchSources(context, query, results),
     );
   }
 
@@ -75,34 +76,35 @@ class WebSearchToolResultCard extends StatelessWidget {
     }
     return value.whereType<Map>().map(Map<String, dynamic>.from).toList();
   }
+}
 
-  Future<void> _showResultsSheet(
-    BuildContext context,
-    String query,
-    List<Map<String, dynamic>> results,
-  ) async {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
+/// The same source list is available from a search and from the final answer.
+Future<void> showResearchSources(
+  BuildContext context,
+  String query,
+  List<Map<String, dynamic>> results,
+) async {
+  final spacing = Theme.of(context).extension<AppSpacing>()!;
 
-    await showAppBottomSheet<void>(
-      context: context,
-      mode: AppBottomSheetMode.fixed80,
-      title: query.trim().isEmpty ? '联网搜索结果' : query.trim(),
-      subtitle: '${results.length} 个来源',
-      bodyPadding: EdgeInsets.fromLTRB(
-        spacing.md,
-        spacing.sm,
-        spacing.md,
-        spacing.lg,
+  await showAppBottomSheet<void>(
+    context: context,
+    mode: AppBottomSheetMode.fixed80,
+    title: query.trim().isEmpty ? '联网搜索结果' : query.trim(),
+    subtitle: '${results.length} 个来源',
+    bodyPadding: EdgeInsets.fromLTRB(
+      spacing.md,
+      spacing.sm,
+      spacing.md,
+      spacing.lg,
+    ),
+    body: ListView.separated(
+      itemCount: results.length,
+      separatorBuilder: (context, index) => SizedBox(height: spacing.sm),
+      itemBuilder: (itemContext, index) => _SearchResultItem(
+        item: results[index],
       ),
-      body: ListView.separated(
-        itemCount: results.length,
-        separatorBuilder: (context, index) => SizedBox(height: spacing.sm),
-        itemBuilder: (itemContext, index) => _SearchResultItem(
-          item: results[index],
-        ),
-      ),
-    );
-  }
+    ),
+  );
 }
 
 class _SearchResultItem extends StatelessWidget {

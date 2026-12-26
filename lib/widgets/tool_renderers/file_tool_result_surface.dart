@@ -2,19 +2,25 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/workspace/workspace_display_path.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
 import '../technical_content_surface.dart';
 
 class FileToolResultSurface extends StatelessWidget {
   const FileToolResultSurface({
     super.key,
+    required this.toolName,
     required this.filePath,
     required this.statusText,
     required this.child,
     this.footer,
   });
 
+  /// The completed operation that produced this file change.
+  final String toolName;
   final String filePath;
   final String statusText;
   final Widget child;
@@ -41,6 +47,8 @@ class FileToolResultSurface extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             header: Row(
               children: [
+                ActionMark(glyph: toolActionGlyph(toolName), running: false),
+                SizedBox(width: spacing.xs),
                 Text(
                   statusText,
                   style: AppTypography.uiStyle(
@@ -53,7 +61,7 @@ class FileToolResultSurface extends StatelessWidget {
                 SizedBox(width: spacing.xs),
                 Expanded(
                   child: Text(
-                    filePath,
+                    workspaceDisplayPath(filePath),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTypography.uiStyle(

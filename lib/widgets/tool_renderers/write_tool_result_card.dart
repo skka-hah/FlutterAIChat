@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/chat/tool_card_presentation_model.dart';
 import '../../models/chat/tool_card_presentation_variant.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/workspace/workspace_display_path.dart';
 import '../chat_blocks/tool_inline_step_row.dart';
 import 'file_change_preview.dart';
 import 'file_tool_result_surface.dart';
@@ -25,18 +26,20 @@ class WriteToolResultCard extends StatelessWidget {
     final hasPreview =
         oldContentPreview.isNotEmpty || newContentPreview.isNotEmpty;
 
-    if (!hasPreview) {
+    if (!hasPreview || result.status == ToolExecutionStatus.failure) {
       return ToolInlineStepRow(
         model: ToolCardPresentationModel(
+          toolName: result.toolName,
           variant: ToolCardPresentationVariant.inlineStep,
           title: result.status == ToolExecutionStatus.failure ? '写入失败' : '写入文件',
-          summary: result.summary,
+          summary: displayToolPathReferences(result.summary, data),
           statusLabel: result.statusLabel,
         ),
       );
     }
 
     return FileToolResultSurface(
+      toolName: result.toolName,
       filePath: filePath,
       statusText: existed ? '已写入' : '已新建',
       child: FileChangePreview(

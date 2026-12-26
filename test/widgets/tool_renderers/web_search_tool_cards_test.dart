@@ -3,7 +3,7 @@ import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/tool_renderers/research_tool_card_shell.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_result_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_workflow_card.dart';
@@ -42,6 +42,9 @@ void main() {
       expect(find.text('海边日落'), findsOneWidget);
       expect(find.text('执行中'), findsOneWidget);
       expect(find.text('无可用图片'), findsNothing);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.imageSearch);
+      expect(mark.running, isTrue);
     });
 
     testWidgets(
@@ -80,6 +83,9 @@ void main() {
         expect(find.text('查看来源'), findsNothing);
         expect(find.byType(Image), findsNothing);
         expect(find.textContaining('example.org'), findsNothing);
+        final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+        expect(mark.glyph, ActionGlyph.imageSearch);
+        expect(mark.running, isFalse);
       }
     });
   });
@@ -117,21 +123,10 @@ void main() {
       expect(find.text('OpenAI latest'), findsOneWidget);
       expect(find.textContaining('最多'), findsNothing);
 
-      final shell = tester.widget<ResearchToolCardShell>(
-        find.byType(ResearchToolCardShell),
-      );
-      expect(shell.usePreciseSweepBounds, isTrue);
-
-      final sweep = tester.widget<RunningSweepSurface>(
-        find.byType(RunningSweepSurface),
-      );
-      expect(sweep.usePreciseChildExtent, isTrue);
-      expect(sweep.widthFactor, 0.56);
-      expect(sweep.duration, const Duration(milliseconds: 2600));
-      expect(sweep.sweepAngle, closeTo(-0.24, 0.0001));
-      expect(sweep.sweepColor, const Color(0xFFF6F6F2));
-      expect(sweep.activeSweepFraction, 1.0);
-      expect(sweep.sweepOpacity, 1.08);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.webSearch);
+      expect(mark.running, isTrue);
+      expect(find.byType(RunningSweepSurface), findsNothing);
     });
 
     testWidgets('result card shows overview first and sources after expand', (
@@ -166,6 +161,9 @@ void main() {
       expect(find.textContaining('OpenAI latest'), findsOneWidget);
       expect(find.textContaining('1 个来源'), findsOneWidget);
       expect(find.text('查看来源'), findsOneWidget);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.webSearch);
+      expect(mark.running, isFalse);
       expect(find.text('openai.com'), findsNothing);
       expect(find.text('OpenAI News'), findsNothing);
 

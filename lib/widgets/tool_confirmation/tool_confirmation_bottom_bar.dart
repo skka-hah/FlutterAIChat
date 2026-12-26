@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../models/chat_message.dart';
 import '../../models/tool/tool_invocation.dart';
+import '../../services/workspace/workspace_display_path.dart';
 import '../../theme/app_theme_spec.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../../tools/core/tool_display_names.dart';
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
 
 /// Shared bottom bar for tool confirmations. It keeps authorization controls
 /// out of the tool-specific timeline cards.
@@ -54,12 +57,18 @@ class ToolConfirmationBottomBar extends StatelessWidget {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
-    final title = resolveToolDisplayName(_toolName ?? _invocation!.toolName);
+    final name = _toolName ?? _invocation!.toolName;
+    final title = resolveToolDisplayName(name);
     final invocationSummary = _invocation?.summary.trim();
     final summary = _summary ??
-        ((invocationSummary ?? '').isEmpty
-            ? _message!.text.trim()
-            : invocationSummary!);
+        displayToolPathReferences(
+          (invocationSummary ?? '').isEmpty
+              ? _message!.text.trim()
+              : invocationSummary!,
+          _invocation!.arguments,
+        );
+    final target = _invocation?.arguments['file_path'];
+    final path = target is String ? workspaceDisplayPath(target) : '';
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -96,15 +105,21 @@ class ToolConfirmationBottomBar extends StatelessWidget {
               ),
             ),
             SizedBox(height: spacing.xs),
-            Text(
-              title,
-              style: TextStyle(
-                color: colors.primaryText,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                height: 1.24,
+            Row(children: [
+              ActionMark(glyph: toolActionGlyph(name), running: false),
+              SizedBox(width: spacing.xs),
+              Flexible(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: colors.primaryText,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    height: 1.24,
+                  ),
+                ),
               ),
-            ),
+            ]),
             if (summary.isNotEmpty) ...[
               SizedBox(height: spacing.xs),
               Text(
@@ -115,6 +130,10 @@ class ToolConfirmationBottomBar extends StatelessWidget {
                   height: 1.42,
                 ),
               ),
+            ],
+            if (path.isNotEmpty && !summary.contains(path)) ...[
+              SizedBox(height: spacing.xs),
+              Text(path, style: Theme.of(context).textTheme.bodyMedium),
             ],
             SizedBox(height: spacing.sm),
             Wrap(

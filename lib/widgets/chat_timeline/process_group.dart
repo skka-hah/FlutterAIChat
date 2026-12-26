@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/chat/active_turn_status_presentation.dart';
 import '../../models/chat/assistant_turn_block.dart';
 import '../../models/chat/tool_workflow_step.dart';
 import '../../models/chat/turn_presentation.dart';
 import '../../providers/turn_presentation_providers.dart';
+import '../../services/workspace/workspace_display_path.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../../tools/core/tool_display_names.dart';
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
 import 'turn_presentation_sheet.dart';
 
 /// One disclosure target for contiguous reasoning, plans and tool activity.
@@ -16,11 +20,20 @@ class ProcessGroup extends ConsumerWidget {
   const ProcessGroup({
     super.key,
     required this.process,
+    this.activeStatus,
+    this.buildStatus,
     required this.identity,
     required this.buildTool,
   });
 
   final TurnProcess process;
+
+  /// Only the current timeline tail receives live status. A visible preview
+  /// alone can also be a restored reasoning-only turn.
+  final ActiveTurnStatusPresentation? activeStatus;
+
+  /// In a compact preview the live line can also carry the tool target.
+  final Widget Function(String? target)? buildStatus;
   final String identity;
   final Widget Function(BuildContext, WidgetRef, AssistantTurnBlock) buildTool;
 
@@ -35,6 +48,12 @@ class ProcessGroup extends ConsumerWidget {
         override ?? ProcessDisclosure.automatic);
     final expanded = view == ProcessView.expanded;
     final calls = process.toolCalls;
+    final activePhase = activeStatus?.phase;
+    final running = process.previewing &&
+        (activePhase == ActiveTurnStatusPhase.thinking ||
+            activePhase == ActiveTurnStatusPhase.planning ||
+            activePhase == ActiveTurnStatusPhase.executingTool);
+
     void toggle() {
       final notifier = ref.read(provider.notifier);
       notifier.state = {
@@ -44,9 +63,19 @@ class ProcessGroup extends ConsumerWidget {
       };
     }
 
+    // A single live step already has a status line. Keep its target there
+    // instead of drawing two identical animations in adjacent rows.
+    final last = process.blocks.lastOrNull?.workflowSteps?.lastOrNull;
+    final liveStep = view == ProcessView.preview &&
+            buildStatus != null &&
+            activePhase == ActiveTurnStatusPhase.executingTool &&
+            last?.status == ToolWorkflowStepStatus.running &&
+            last?.toolName == activeStatus?.toolName
+        ? last
+        : null;
     final body = switch (view) {
       ProcessView.collapsed => const SizedBox.shrink(),
-      ProcessView.preview => _preview(context),
+      ProcessView.preview => _preview(context, liveStep),
       ProcessView.expanded => _details(context, ref),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -63,12 +92,10 @@ class ProcessGroup extends ConsumerWidget {
             padding: EdgeInsets.symmetric(horizontal: gap.sm),
             constraints: const BoxConstraints(minHeight: 44),
             child: Row(children: [
-              Icon(
-                  calls == 0
-                      ? Icons.auto_awesome_outlined
-                      : Icons.account_tree_outlined,
-                  color: spec.secondaryText,
-                  size: 16),
+              ActionMark(
+                glyph: calls == 0 ? ActionGlyph.thinking : ActionGlyph.process,
+                running: running,
+              ),
               SizedBox(width: gap.xs),
               Flexible(
                   child: Text(calls == 0 ? '思考过程' : '执行过程',
@@ -93,6 +120,8 @@ class ProcessGroup extends ConsumerWidget {
         ),
       ),
       _ProcessBody(view: view, body: body),
+      if (buildStatus != null)
+        buildStatus!(liveStep == null ? null : _target(liveStep.details)),
     ]);
   }
 
@@ -126,36 +155,49 @@ class ProcessGroup extends ConsumerWidget {
 
   String _stepLabel(String tool, Map<String, dynamic> data) {
     final name = resolveToolDisplayName(tool);
-    final path = data['filePath'] ?? data['file_path'];
-    final target = path is String
-        ? path.split('/').last
-        : data['query'] ?? data['pattern'] ?? data['title'];
-    return target is String && target.trim().isNotEmpty
-        ? '$name · ${target.trim()}'
-        : name;
+    final target = _target(data);
+    return target == null ? name : '$name · $target';
   }
 
-  Widget _preview(BuildContext context) {
+  String? _target(Map<String, dynamic> data) {
+    final path = data['filePath'] ?? data['file_path'];
+    final url = data['url'];
+    final host = url is String ? Uri.tryParse(url)?.host : null;
+    final target = path is String
+        ? workspaceDisplayPath(path).split('/').last
+        : data['query'] ?? data['pattern'] ?? data['title'] ?? host;
+    return target is String && target.trim().isNotEmpty ? target.trim() : null;
+  }
+
+  Widget _preview(BuildContext context, ToolWorkflowStep? liveStep) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
-    final lines = <({String text, bool? completed})>[];
-    // Walk only the newest steps, including parallel calls merged in one block.
+    final lines =
+        <({String text, String? tool, ToolWorkflowStepStatus? status})>[];
+    // Count the separate live line against the three-line preview limit.
+    final limit = liveStep == null ? 3 : 2;
     for (final block in process.blocks.reversed) {
-      if (lines.length == 3) break;
+      if (lines.length == limit) break;
       final steps = block.workflowSteps;
       final result = block.toolResult;
       if (steps != null) {
-        for (final step in steps.reversed.take(3 - lines.length)) {
+        for (final step in steps.reversed) {
+          if (lines.length == limit) break;
+          if (identical(step, liveStep)) continue;
           lines.add((
             text: _stepLabel(step.toolName, step.details),
-            completed: step.status == ToolWorkflowStepStatus.completed
+            tool: step.toolName,
+            status: step.status
           ));
         }
       } else if (result != null) {
-        lines.add(
-            (text: _stepLabel(result.toolName, result.data), completed: true));
+        lines.add((
+          text: _stepLabel(result.toolName, result.data),
+          tool: result.toolName,
+          status: ToolWorkflowStepStatus.completed,
+        ));
       } else {
-        lines.add((text: _processText(block), completed: null));
+        lines.add((text: _processText(block), tool: null, status: null));
       }
     }
     return Padding(
@@ -166,18 +208,22 @@ class ProcessGroup extends ConsumerWidget {
             padding: EdgeInsets.only(bottom: gap.xs),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SizedBox(
-                  width: 16,
+                  width: 18,
                   height: 19,
-                  child: line.completed == null
+                  child: line.tool == null
                       ? Center(child: Container(width: 2, color: spec.divider))
-                      : Icon(
-                          line.completed!
-                              ? Icons.check_rounded
-                              : Icons.more_horiz_rounded,
-                          size: 15,
-                          color: line.completed!
-                              ? spec.workflowSuccess
-                              : spec.workflowRunning)),
+                      : Center(
+                          child: ActionMark(
+                            glyph: toolActionGlyph(line.tool),
+                            size: 16,
+                            running:
+                                line.status == ToolWorkflowStepStatus.running,
+                            color:
+                                line.status == ToolWorkflowStepStatus.completed
+                                    ? spec.workflowSuccess
+                                    : null,
+                          ),
+                        )),
               SizedBox(width: gap.xs),
               Expanded(
                   child: Text(line.text,

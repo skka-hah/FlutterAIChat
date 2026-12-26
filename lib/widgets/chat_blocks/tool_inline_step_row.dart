@@ -5,6 +5,9 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_status_badge.dart';
 import 'package:flutter/material.dart';
 
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
+
 /// Compact row used for low-noise context-gathering tool steps and results.
 class ToolInlineStepRow extends StatelessWidget {
   final ToolCardPresentationModel model;
@@ -22,7 +25,10 @@ class ToolInlineStepRow extends StatelessWidget {
       padding:
           EdgeInsets.symmetric(horizontal: spacing.sm, vertical: spacing.xs),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(Icons.terminal_rounded, size: 16, color: colors.secondaryText),
+        ActionMark(
+          glyph: toolActionGlyph(model.toolName),
+          running: model.isRunning,
+        ),
         SizedBox(width: spacing.xs),
         Expanded(
             child:

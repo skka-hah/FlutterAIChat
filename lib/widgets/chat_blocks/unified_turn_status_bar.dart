@@ -4,8 +4,10 @@ import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
-import 'package:ai_chat/widgets/animations/chat_activity_mark.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/animations/tool_action_glyph.dart';
 import 'package:ai_chat/widgets/animations/message_growth_animation.dart';
+import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:flutter/material.dart';
 
@@ -14,12 +16,16 @@ class UnifiedTurnStatusBar extends StatelessWidget {
   const UnifiedTurnStatusBar({
     super.key,
     required this.status,
+    this.target,
     this.variant = UnifiedTurnStatusBarVariant.inline,
     this.isRunning = true,
     this.textSweepDuration = const Duration(milliseconds: 2500),
   });
 
   final ActiveTurnStatusPresentation status;
+
+  /// Optional target of the live step when the preview and status share a row.
+  final String? target;
   final UnifiedTurnStatusBarVariant variant;
   final bool isRunning;
   final Duration textSweepDuration;
@@ -37,20 +43,25 @@ class UnifiedTurnStatusBar extends StatelessWidget {
     final activity = switch (status.phase) {
       ActiveTurnStatusPhase.planning ||
       ActiveTurnStatusPhase.thinking =>
-        ChatActivity.thinking,
-      ActiveTurnStatusPhase.executingTool => ChatActivity.tool,
-      ActiveTurnStatusPhase.streamingResponse => ChatActivity.writing,
+        ActionGlyph.thinking,
+      ActiveTurnStatusPhase.executingTool => status.toolName == null
+          ? ActionGlyph.process
+          : toolActionGlyph(status.toolName),
+      ActiveTurnStatusPhase.streamingResponse => status.toolName == null
+          ? ActionGlyph.writing
+          : toolActionGlyph(status.toolName),
       ActiveTurnStatusPhase.awaitingConfirmation ||
       ActiveTurnStatusPhase.idle =>
         null,
     };
     final animate = activity != null && isRunning && !reduceMotion;
+    final label = target == null ? status.text : '${status.text} · $target';
     final line = Row(
-      key: ValueKey((status.phase, status.text)),
+      key: ValueKey((status.phase, activity, status.text)),
       mainAxisSize: MainAxisSize.min,
       children: [
         if (activity != null)
-          ChatActivityMark(activity: activity, running: animate)
+          ActionMark(glyph: activity, running: animate)
         else
           Icon(
               status.phase == ActiveTurnStatusPhase.awaitingConfirmation
@@ -61,16 +72,20 @@ class UnifiedTurnStatusBar extends StatelessWidget {
         SizedBox(width: spacing.xs),
         Flexible(
             child: RunningSweepText(
-          text: status.text,
+          text: label,
           style: AppTypography.uiStyle(
               context: context,
               color: colors.secondaryText,
               fontSize: 13,
               fontWeight: FontWeight.w500,
               height: 1.4),
-          isRunning: animate && activity != ChatActivity.writing,
+          isRunning: animate && activity != ActionGlyph.writing,
           visibleSweepDuration: textSweepDuration,
         )),
+        if (isRunning && status.startedAt != null) ...[
+          SizedBox(width: spacing.xs),
+          OperationElapsed(startedAt: status.startedAt!),
+        ],
       ],
     );
     final content = Container(
@@ -88,7 +103,7 @@ class UnifiedTurnStatusBar extends StatelessWidget {
           : null,
       child: Semantics(
         liveRegion: true,
-        label: status.text,
+        label: label,
         excludeSemantics: true,
         child: reduceMotion
             ? line

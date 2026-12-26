@@ -27,8 +27,9 @@ class FetchWebpageToolResultCard extends StatelessWidget {
         .trim();
 
     return ResearchToolCardShell(
+      toolName: result.toolName,
       actionLabel: '读取网页',
-      primaryText: '阅读网页 · ${host.isEmpty ? '网页内容' : host}',
+      primaryText: host,
       statusLabel: result.statusLabel,
       statusColor: resultStatusColor(context, result),
       footerHint: '查看详情',

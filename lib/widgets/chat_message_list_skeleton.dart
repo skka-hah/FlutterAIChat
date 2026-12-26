@@ -1,8 +1,10 @@
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 
+/// Holds the conversation layout while startup loads the session.
 class ChatMessageListSkeleton extends StatelessWidget {
   const ChatMessageListSkeleton({super.key});
 
@@ -15,11 +17,24 @@ class ChatMessageListSkeleton extends StatelessWidget {
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
         spacing.md,
-        spacing.lg,
+        MediaQuery.paddingOf(context).top + kToolbarHeight + spacing.lg,
         spacing.md,
         spacing.xl * 2,
       ),
       children: [
+        Row(
+          children: [
+            const ActionMark(glyph: ActionGlyph.history, running: true),
+            SizedBox(width: spacing.xs),
+            Flexible(
+              child: Text('正在加载会话',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.secondaryText,
+                      )),
+            ),
+          ],
+        ),
+        SizedBox(height: spacing.md),
         _SkeletonBubble(
           widthFactor: 0.72,
           height: 104,

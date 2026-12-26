@@ -4,7 +4,7 @@ import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/tools/core/tool_display_names.dart';
-import 'package:ai_chat/widgets/animations/chat_activity_mark.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/latest_message_running_status_tail.dart';
@@ -130,7 +130,7 @@ void main() {
       );
 
       expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.byType(ChatActivityMark), findsOneWidget);
+      expect(find.byType(ActionMark), findsOneWidget);
     });
 
     testWidgets('unified turn status bar renders restrained running copy',
@@ -153,7 +153,7 @@ void main() {
       );
 
       expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.byType(ChatActivityMark), findsOneWidget);
+      expect(find.byType(ActionMark), findsOneWidget);
       expect(find.byType(RunningSweepText), findsOneWidget);
       final sweepText = tester.widget<RunningSweepText>(
         find.byType(RunningSweepText),
@@ -164,11 +164,8 @@ void main() {
         sweepText.visibleSweepDuration,
         const Duration(milliseconds: 2500),
       );
-      expect(
-          tester
-              .widget<ChatActivityMark>(find.byType(ChatActivityMark))
-              .activity,
-          ChatActivity.thinking);
+      expect(tester.widget<ActionMark>(find.byType(ActionMark)).glyph,
+          ActionGlyph.thinking);
       expect(
         find.descendant(
           of: find.byType(RunningSweepText),
@@ -199,7 +196,7 @@ void main() {
       );
 
       expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.byType(ChatActivityMark), findsOneWidget);
+      expect(find.byType(ActionMark), findsOneWidget);
       expect(find.byType(RunningSweepText), findsOneWidget);
       final sweepText = tester.widget<RunningSweepText>(
         find.byType(RunningSweepText),
@@ -262,22 +259,21 @@ void main() {
         (tester) async {
       await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
       await tester.pump(const Duration(seconds: 1));
-      final mark = find.byType(ChatActivityMark);
-      final state = tester.state(mark);
+      final mark = find.byType(ActionMark);
+      final element = tester.element(mark);
       await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
-      expect(tester.state(mark), same(state));
+      expect(tester.element(mark), same(element));
       await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
       await tester.pump(const Duration(milliseconds: 40));
       expect(find.text('thinking'), findsOneWidget);
       expect(find.text('executingTool'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('thinking'), findsNothing);
-      expect(tester.widget<ChatActivityMark>(mark).activity, ChatActivity.tool);
+      expect(tester.widget<ActionMark>(mark).glyph, ActionGlyph.process);
       await tester
           .pumpWidget(statusBar(ActiveTurnStatusPhase.streamingResponse));
       await tester.pump(const Duration(milliseconds: 350));
-      expect(
-          tester.widget<ChatActivityMark>(mark).activity, ChatActivity.writing);
+      expect(tester.widget<ActionMark>(mark).glyph, ActionGlyph.writing);
       await tester
           .pumpWidget(statusBar(ActiveTurnStatusPhase.awaitingConfirmation));
       await tester.pumpAndSettle();
@@ -295,10 +291,7 @@ void main() {
       expect(find.text('thinking'), findsNothing);
       expect(find.text('streamingResponse'), findsOneWidget);
       expect(
-          tester
-              .widget<ChatActivityMark>(find.byType(ChatActivityMark))
-              .running,
-          isFalse);
+          tester.widget<ActionMark>(find.byType(ActionMark)).running, isFalse);
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
@@ -518,8 +511,6 @@ $$
       // Streaming and completed phases share the exact same Markdown subtree
       // so takeover is a pure text update; no inline cursor decoration is
       // mounted (active-turn status surfaces the running signal elsewhere).
-      // Streaming selection now reuses SelectableText under MarkdownBody, so
-      // the assertion only guards the shared Markdown path.
       expect(find.byType(MarkdownBody), findsOneWidget);
     });
 
@@ -540,8 +531,11 @@ $$
         ),
       );
 
-      final markdown = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
-      expect(markdown.selectable, isTrue);
+      expect(
+          find.ancestor(
+              of: find.byType(MarkdownBody),
+              matching: find.byType(SelectionArea)),
+          findsOneWidget);
       expect(find.byTooltip('复制全文'), findsNothing);
     });
 
@@ -613,8 +607,11 @@ $$
         ),
       );
 
-      final markdown = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
-      expect(markdown.selectable, isTrue);
+      expect(
+          find.ancestor(
+              of: find.byType(MarkdownBody),
+              matching: find.byType(SelectionArea)),
+          findsOneWidget);
       expect(find.byTooltip('复制全文'), findsOneWidget);
     });
 
@@ -825,18 +822,11 @@ $$
       expect(find.text('命中 4 条历史消息'), findsOneWidget);
       expect(find.byType(ToolInlineStepRow), findsOneWidget);
 
-      final sweeps = tester.widgetList<RunningSweepSurface>(
-        find.byType(RunningSweepSurface),
-      );
-      final runningSweep = sweeps.firstWhere((sweep) => sweep.isRunning);
-      expect(runningSweep.usePreciseChildExtent, isTrue);
-      expect(runningSweep.widthFactor, 0.56);
-      expect(runningSweep.duration, const Duration(milliseconds: 2600));
-      expect(runningSweep.sweepAngle, closeTo(-0.24, 0.0001));
-      expect(runningSweep.sweepColor, const Color(0xFFF6F6F2));
-      expect(runningSweep.activeSweepFraction, 1.0);
-      expect(runningSweep.sweepOpacity, 1.08);
-      expect(runningSweep.showBorder, isFalse);
+      final marks = tester.widgetList<ActionMark>(find.byType(ActionMark));
+      expect(marks.map((mark) => (mark.glyph, mark.running)), [
+        (ActionGlyph.webpage, true),
+        (ActionGlyph.history, false),
+      ]);
     });
 
     testWidgets('workflow confirmation step no longer renders action buttons', (

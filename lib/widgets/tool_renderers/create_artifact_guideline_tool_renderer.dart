@@ -21,12 +21,16 @@ class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
     required ToolResult result,
     required ChatMessage? sourceMessage,
   }) {
-    return const CompactToolRow(
+    final loaded = result.status == ToolExecutionStatus.success;
+    return CompactToolRow(
+      toolName: result.toolName,
       model: CompactToolRowModel(
         actionLabel: '规范',
-        primaryText: '已加载可视化规范',
-        statusLabel: '完成',
-        status: CompactToolRowStatus.success,
+        primaryText: loaded ? '已加载可视化规范' : '可视化规范',
+        statusLabel: result.statusLabel,
+        status: loaded
+            ? CompactToolRowStatus.success
+            : CompactToolRowStatus.warning,
       ),
     );
   }
@@ -53,7 +57,8 @@ class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
     String toolName,
     ToolPresentationEventPhase phase,
   ) {
-    if (toolName.trim() == _toolName && phase != ToolPresentationEventPhase.result) {
+    if (toolName.trim() == _toolName &&
+        phase != ToolPresentationEventPhase.result) {
       return ToolPhaseVisibility.hidden;
     }
     return ToolPhaseVisibility.visible;

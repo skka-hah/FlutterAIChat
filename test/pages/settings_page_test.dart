@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
@@ -5,15 +7,21 @@ import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/dsh_connection_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -244,6 +252,74 @@ void main() {
     expect(connectivityButtonHeight, greaterThanOrEqualTo(44));
     expect(connectivityRowHeight, closeTo(providerRowHeight, 5));
   });
+
+  testWidgets('the model probe animates in place and clears on failure',
+      (tester) async {
+    await _pumpSettingsPage(tester, repository: await _buildRepository());
+    final row = find.byKey(const ValueKey('settings-row-display-连通测试'));
+    final button = find.byKey(const ValueKey('connectivity-test-button'));
+    final idleHeight = tester.getSize(row).height;
+    final response = Completer<http.Response>();
+    http.runWithClient(
+      tester.widget<TextButton>(button).onPressed!,
+      () => MockClient((_) => response.future),
+    );
+    await tester.pump();
+    expect(find.text('测试中'), findsOneWidget);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+    expect(tester.getSize(row).height, idleHeight);
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+
+    response.complete(http.Response('', 503));
+    await _settle(tester);
+    expect(find.byType(ActionMark), findsNothing);
+    expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+  });
+
+  testWidgets('DSH startup and verification animate only their active row',
+      (tester) async {
+    const channel = MethodChannel('ai_chat/dsh_android_host');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final start = Completer<void>();
+    final verified = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'start');
+      await start.future;
+      return {'launchUrl': 'http://127.0.0.1/?token=test', 'hostId': 'test'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _pumpSettingsPage(
+      tester,
+      repository: await _buildRepository(),
+      overrides: [
+        dshAndroidHostAvailableProvider.overrideWith((ref) async => true),
+        dshConnectionVerificationProvider
+            .overrideWith((ref) => verified.future),
+      ],
+    );
+    await tester.tap(find.text('点击启动'));
+    await tester.pump();
+    final mark = find.byType(ActionMark);
+    void expectRunning(String title, String label) {
+      final row = find.ancestor(of: mark, matching: find.byType(SettingsRow));
+      expect(tester.widget<ActionMark>(mark).running, isTrue);
+      expect(tester.widget<SettingsRow>(row).title, title);
+      expect(
+          find.descendant(of: row, matching: find.text(label)), findsOneWidget);
+    }
+
+    expectRunning('端内 DSH', '处理中');
+
+    start.complete();
+    await _settle(tester);
+    expect(find.text('处理中'), findsNothing);
+    expectRunning('DSH 调试连接', '已配置 · 验证中');
+
+    verified.complete();
+    await _settle(tester);
+    expect(mark, findsNothing);
+    expect(find.text('已验证'), findsOneWidget);
+  }, skip: !dshDebugConnectionSupported);
 
   testWidgets(
       'settings page renders execution mode action without badge styling',
@@ -571,10 +647,12 @@ Future<AppSettingsRepository> _buildRepository() async {
 Future<void> _pumpSettingsPage(
   WidgetTester tester, {
   required AppSettingsRepository repository,
+  List<Override> overrides = const [],
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        ...overrides,
         appSettingsRepositoryProvider.overrideWithValue(repository),
         skillRuntimeServiceProvider.overrideWithValue(
           _FakeSkillRuntimeService(

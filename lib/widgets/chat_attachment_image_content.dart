@@ -2,10 +2,23 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../theme/app_motion.dart';
-import '../theme/app_control_style.dart';
 import '../models/chat/chat_attachment.dart';
 import '../providers/chat_dependency_providers.dart';
 import '../services/attachments/chat_attachment_image_source.dart';
+import 'animations/action_mark.dart';
+
+/// Lightweight feedback inside a host-sized photo slot before its first frame.
+class ImageLoadingMark extends StatelessWidget {
+  const ImageLoadingMark({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: '正在载入图片',
+        child: const Center(
+          child: ActionMark(glyph: ActionGlyph.imageSearch, running: true),
+        ),
+      );
+}
 
 /// Reuses decoded image providers until the last tile or viewer is disposed.
 final _imageProvider =
@@ -57,35 +70,36 @@ class ChatAttachmentImageContent extends ConsumerWidget {
       height: height,
       fit: fit,
       alignment: alignment,
-      frameBuilder: decodeWidth == null
-          ? null
-          : (context, child, frame, sync) {
-              if (sync) return child;
-              final motion =
-                  Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
-              if (loadingPlaceholder != null) {
-                final current = frame == null ? loadingPlaceholder! : child;
-                if (MediaQuery.disableAnimationsOf(context)) return current;
-                return AnimatedSwitcher(
-                  duration: motion.emphasized,
-                  switchInCurve: motion.easeOut,
-                  switchOutCurve: motion.easeIn,
-                  layoutBuilder: (current, previous) => Stack(
-                    children: [
-                      for (final old in previous) Positioned.fill(child: old),
-                      if (current != null) current,
-                    ],
-                  ),
-                  child: current,
-                );
-              }
-              return AnimatedOpacity(
-                duration: context.motionDuration(motion.quick),
-                opacity: frame == null ? 0 : 1,
-                child:
-                    frame == null ? const AspectRatio(aspectRatio: 1) : child,
-              );
-            },
+      frameBuilder: (context, child, frame, sync) {
+        if (sync) return child;
+        if (decodeWidth == null) {
+          return frame == null
+              ? loadingPlaceholder ?? const ImageLoadingMark()
+              : child;
+        }
+        final current = frame == null
+            ? loadingPlaceholder ??
+                const AspectRatio(aspectRatio: 1, child: ImageLoadingMark())
+            : child;
+        if (MediaQuery.disableAnimationsOf(context)) return current;
+        final motion =
+            Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
+        return AnimatedSwitcher(
+          duration:
+              loadingPlaceholder == null ? motion.quick : motion.emphasized,
+          switchInCurve: motion.easeOut,
+          switchOutCurve: motion.easeIn,
+          layoutBuilder: (current, previous) => Stack(
+            fit: StackFit.passthrough,
+            children: [
+              for (final old in previous)
+                Positioned.fill(child: TickerMode(enabled: false, child: old)),
+              if (current != null) current,
+            ],
+          ),
+          child: current,
+        );
+      },
       errorBuilder: (_, __, ___) => fallback,
     );
   }

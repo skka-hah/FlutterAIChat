@@ -9,7 +9,7 @@ import '../../services/tool_ui_renderer_registry.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme_context.dart';
 import '../../theme/app_control_style.dart';
-import '../animations/chat_activity_mark.dart';
+import '../animations/action_mark.dart';
 import '../chat_message_image_attachments.dart';
 import 'research_tool_card_shell.dart';
 
@@ -57,7 +57,7 @@ class GenerateImageToolWorkflowCard extends StatelessWidget {
       );
     }
     return ResearchToolCardShell(
-      icon: Icons.image_outlined,
+      toolName: step?.toolName ?? 'generate_image',
       actionLabel: '生成图片',
       primaryText: '生成图片',
       statusLabel: workflowStatusLabel(step),
@@ -92,7 +92,7 @@ class _GenerateImageToolResultCardState
     final success = widget.result.status == ToolExecutionStatus.success;
     final count = _generatedImageCount(data);
     return ResearchToolCardShell(
-      icon: Icons.image_outlined,
+      toolName: widget.result.toolName,
       actionLabel: '',
       primaryText: success
           ? (count != null && count > 1 ? '已生成 $count 张图片' : '已生成图片')
@@ -157,8 +157,30 @@ class _GenerationCanvas extends StatelessWidget {
             child: InkWell(
               onTap: onTap,
               child: Stack(alignment: Alignment.center, children: [
-                const Positioned.fill(
-                    child: ChatActivityMark(activity: ChatActivity.drawing)),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        colors: [
+                          spec.workflowRunning.withValues(alpha: .12),
+                          spec.paper.withValues(alpha: .12),
+                        ],
+                      ),
+                    ),
+                    child: Center(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: gap.xl),
+                        child: ActionMark(
+                          glyph: loading
+                              ? ActionGlyph.imageSearch
+                              : ActionGlyph.imageGeneration,
+                          running: true,
+                          size: 40,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 Padding(
                   padding: EdgeInsets.only(top: gap.xl * 2),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [

@@ -28,8 +28,9 @@ class FetchWebpageToolWorkflowCard extends StatelessWidget {
     final prompt = (details['prompt'] ?? '').toString().trim();
 
     return ResearchToolCardShell(
+      toolName: step?.toolName ?? 'fetch_webpage',
       actionLabel: '读取网页',
-      primaryText: '阅读网页 · ${host.isEmpty ? '网页内容' : host}',
+      primaryText: host,
       statusLabel: workflowStatusLabel(step),
       statusColor: workflowStatusColor(context, step),
       isRunning: step?.status == ToolWorkflowStepStatus.running,

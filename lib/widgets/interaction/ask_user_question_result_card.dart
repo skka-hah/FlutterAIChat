@@ -6,6 +6,8 @@ import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
 
+import 'question_status_label.dart';
+
 /// Compact timeline card for submitted ask-user-question answers.
 class AskUserQuestionResultCard extends StatelessWidget {
   final ChatMessage message;
@@ -45,15 +47,7 @@ class AskUserQuestionResultCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '已补充本回合信息',
-            style: TextStyle(
-              color: colors.secondaryText,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.3,
-            ),
-          ),
+          const QuestionStatusLabel('已补充本回合信息'),
           SizedBox(height: spacing.xs),
           if (answers.isEmpty)
             Text(

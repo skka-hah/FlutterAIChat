@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat/turn_presentation.dart';
@@ -8,6 +9,8 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
 import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:ai_chat/widgets/chat_timeline/process_group.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
 import 'package:flutter/material.dart';
@@ -156,6 +159,70 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('smart preview shares a live target with the status, then rests',
+      (tester) async {
+    const status = ActiveTurnStatusPresentation(
+      phase: ActiveTurnStatusPhase.executingTool,
+      sourceKind: ActiveTurnStatusSourceKind.toolEvent,
+      turnId: 'test',
+      allowFloating: true,
+      text: '正在读取网页',
+      toolName: 'fetch_webpage',
+    );
+    final reading = _block(1).copyWith(
+      type: AssistantTurnBlockType.toolWorkflow,
+      workflowSteps: const [
+        ToolWorkflowStep(
+          stepId: 'read',
+          turnId: 'test',
+          toolName: 'fetch_webpage',
+          title: '读取网页',
+          summary: '',
+          status: ToolWorkflowStepStatus.running,
+          requiresConfirmation: false,
+          details: {'url': 'https://example.org/about'},
+        ),
+      ],
+    );
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: active,
+            builder: (_, running, __) => ProcessGroup(
+              identity: 'turn',
+              activeStatus: running ? status : null,
+              process: TurnProcess(previewing: running, blocks: [
+                _block(0, tool: 'web_search'),
+                if (running) reading else _block(1, tool: 'fetch_webpage'),
+              ]),
+              buildTool: (_, __, ___) => const SizedBox.shrink(),
+              buildStatus: running
+                  ? (target) =>
+                      UnifiedTurnStatusBar(status: status, target: target)
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    ));
+    final marks = find.byType(ActionMark);
+    expect(find.text('正在读取网页 · example.org'), findsOneWidget);
+    expect(
+        tester.widgetList<ActionMark>(marks).map((m) => (m.glyph, m.running)), [
+      (ActionGlyph.process, true),
+      (ActionGlyph.webSearch, false),
+      (ActionGlyph.webpage, true),
+    ]);
+    active.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.widget<ActionMark>(marks).glyph, ActionGlyph.process);
+    expect(tester.widget<ActionMark>(marks).running, isFalse);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
 
   testWidgets(
       'smart shows three steps then collapses without moving the answer',

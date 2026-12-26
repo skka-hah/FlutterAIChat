@@ -5,6 +5,8 @@ import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
 
+import 'question_status_label.dart';
+
 /// Compact timeline placeholder for active ask-user-question checkpoints.
 class AskUserQuestionTimelineCard extends StatelessWidget {
   final ChatMessage message;
@@ -37,15 +39,7 @@ class AskUserQuestionTimelineCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '等待你补充信息',
-            style: TextStyle(
-              color: colors.secondaryText,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.3,
-            ),
-          ),
+          const QuestionStatusLabel('等待你补充信息'),
           SizedBox(height: spacing.xs),
           Text(
             firstQuestion.header.isEmpty ? '继续当前回合' : firstQuestion.header,

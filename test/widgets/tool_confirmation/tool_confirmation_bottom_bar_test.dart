@@ -7,6 +7,33 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ToolConfirmationBottomBar', () {
+    testWidgets('file approvals show the target while preserving its identity',
+        (tester) async {
+      const target = '/workspaces/old-id/notes/old/draft.md';
+      const invocation = ToolInvocation(
+        toolName: 'Delete',
+        arguments: {'file_path': target},
+        status: ToolInvocationStatus.awaitingConfirmation,
+        summary: '请确认执行工具：删除文件',
+        requiresConfirmation: true,
+      );
+      String? approved;
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: ToolConfirmationBottomBar(
+            message: ChatMessage(id: 1, role: MessageRole.assistant, text: ''),
+            invocation: invocation,
+            onContinue: () => approved = invocation.arguments['file_path'],
+          ),
+        ),
+      ));
+      expect(find.text('notes/old/draft.md'), findsOneWidget);
+      expect(find.textContaining('/workspaces/'), findsNothing);
+      await tester.tap(find.text('继续'));
+      expect(approved, target);
+    });
+
     testWidgets('shows backend approval reason and one-time decisions',
         (tester) async {
       var rejected = false;
@@ -43,9 +70,9 @@ void main() {
               ),
               invocation: const ToolInvocation(
                 toolName: 'Write',
-                arguments: {'file_path': 'draft.md'},
+                arguments: {'file_path': '/workspaces/.default/draft.md'},
                 status: ToolInvocationStatus.awaitingConfirmation,
-                summary: '准备写入 draft.md',
+                summary: '准备写入 /workspaces/.default/draft.md',
                 requiresConfirmation: true,
               ),
             ),
@@ -55,6 +82,7 @@ void main() {
 
       expect(find.text('写入文件'), findsOneWidget);
       expect(find.text('准备写入 draft.md'), findsOneWidget);
+      expect(find.text('draft.md'), findsNothing);
       expect(find.text('继续'), findsOneWidget);
       expect(find.text('取消'), findsOneWidget);
       expect(find.text('继续，以后不再确认'), findsOneWidget);

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../animations/action_mark.dart';
 import '../markdown/callout_block_syntax.dart';
 import '../markdown/math_block_syntax.dart';
 import 'inline_view.dart';
@@ -85,7 +86,15 @@ class _UnfinishedComponent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final phase = context.dependOnInheritedWidgetOfExactType<ComponentPhase>();
-    return Text(phase?.streaming == true ? '正在生成…' : '内容未生成完整');
+    if (phase?.streaming != true) return const Text('内容未生成完整');
+    return const Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ActionMark(glyph: ActionGlyph.write, running: true),
+        SizedBox(width: 8),
+        Flexible(child: Text('正在生成…')),
+      ],
+    );
   }
 }
 

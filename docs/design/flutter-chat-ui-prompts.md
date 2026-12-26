@@ -35,7 +35,8 @@ Target impression:
 - Message rhythm matters: group related content cleanly, avoid noisy separators, and preserve vertical breathing room.
 - User and assistant messages should be visually distinguishable without creating a childish “two toy bubbles” effect.
 - User messages should feel like question anchors, not oversized chat balloons.
-- Reasoning, tool-call, loading, and streaming states need their own hierarchy and tone. They should feel integrated into the product, not bolted on.
+- Every active loading state needs sustained, operation-specific motion. Static art, text, timers, and entrance transitions alone are insufficient. Keep one quiet indicator visible through pauses in streaming. Stop it when the work ends or awaits user input. With reduced motion, retain a clear accessible status.
+- Follow the [motion design system](motion-design-system.md) and verify loading in motion after the entrance transition.
 - Empty state should feel calm and premium, with a clear invitation to begin, not like placeholder scaffolding.
 - Input bar should feel anchored, comfortable, and high-confidence. It should visually communicate: type here, stay here, act here.
 - On desktop and web, avoid stretched-mobile emptiness. Use width, padding, and composition intentionally.

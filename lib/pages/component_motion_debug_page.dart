@@ -282,6 +282,7 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
           ),
           SizedBox(height: spacing.md),
           ResearchToolCardShell(
+            toolName: activeStep.toolName,
             actionLabel: 'web_search',
             primaryText: '调研 shimmer / 刀光在 Flutter 里的可用方案',
             statusLabel: workflowStatusLabel(activeStep),

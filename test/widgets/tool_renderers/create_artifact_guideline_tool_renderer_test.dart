@@ -2,6 +2,7 @@ import 'package:ai_chat/models/chat/tool_phase_visibility.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/tool_renderers/compact_tool_row_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_renderer.dart';
 import 'package:flutter/material.dart';
@@ -35,6 +36,26 @@ void main() {
       );
     });
 
+    testWidgets('does not claim the guideline loaded after a failure',
+        (tester) async {
+      const renderer = CreateArtifactGuidelineToolUiRenderer();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => renderer.buildResult(
+                      context,
+                      result: const ToolResult(
+                        toolName: 'create_artifact__guideline',
+                        status: ToolExecutionStatus.failure,
+                      ),
+                      sourceMessage: null,
+                    )!)),
+      ));
+      expect(find.text('已加载可视化规范'), findsNothing);
+      expect(find.text('失败'), findsOneWidget);
+    });
+
     testWidgets('renders a compact guideline hint for successful result',
         (tester) async {
       const renderer = CreateArtifactGuidelineToolUiRenderer();
@@ -61,6 +82,9 @@ void main() {
       );
 
       expect(find.byType(CompactToolRow), findsOneWidget);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.artifactGuide);
+      expect(mark.running, isFalse);
       expect(find.text('已加载可视化规范'), findsOneWidget);
       expect(find.text('完成'), findsOneWidget);
     });

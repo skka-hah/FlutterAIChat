@@ -1,13 +1,15 @@
 import 'package:ai_chat/models/chat/tool_card_presentation_variant.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/services/tool_card_presentation_mapper.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
 
 import 'tool_inline_step_row.dart';
-import '../tool_renderers/tool_running_effects.dart';
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
 import '../tool_renderers/tool_status_badge.dart';
 
 /// Foldable workflow card that only expands the active step by default.
@@ -61,7 +63,8 @@ class ToolWorkflowCard extends StatelessWidget {
             final expanded = step.stepId == expandedStepId;
             final presentation = ToolCardPresentationMapper.mapStep(step);
             final usesInlineHistory = !expanded &&
-                presentation.variant == ToolCardPresentationVariant.inlineStep &&
+                presentation.variant ==
+                    ToolCardPresentationVariant.inlineStep &&
                 step.isContextGatheringTool;
             return Padding(
               padding: EdgeInsets.only(bottom: spacing.xs + spacing.xxs),
@@ -72,78 +75,63 @@ class ToolWorkflowCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(radius.md),
                 child: usesInlineHistory
                     ? ToolInlineStepRow(model: presentation)
-                    : RunningSweepSurface(
-                        isRunning: step.status == ToolWorkflowStepStatus.running,
-                        duration: kRunningCardSweepDuration,
-                        showBorder: false,
-                        sweepOpacity: kRunningCardSweepOpacity,
-                        sweepAngle: kRunningCardSweepAngle,
-                        sweepColor: kRunningCardSweepColor,
-                        activeSweepFraction: 1.0,
-                        borderRadius: BorderRadius.circular(radius.md),
-                        usePreciseChildExtent: true,
-                        widthFactor: kRunningCardSweepWidthFactor,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOut,
-                          padding: EdgeInsets.all(spacing.sm),
-                          decoration: BoxDecoration(
-                            color: expanded
-                                ? colors.assistantSurface.withValues(alpha: 0.96)
-                                : colors.chatBackground.withValues(alpha: 0.56),
-                            borderRadius: BorderRadius.circular(radius.md),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  RunningStatusDot(
-                                    color: _statusColor(colors, step.status),
-                                    isRunning:
-                                        step.status == ToolWorkflowStepStatus.running,
-                                    size: 8,
-                                  ),
-                                  SizedBox(width: spacing.sm),
-                                  Expanded(
-                                    child: Text(
-                                      step.title.isEmpty
-                                          ? step.toolName
-                                          : step.title,
-                                      style: TextStyle(
-                                        color: colors.primaryText,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.3,
-                                      ),
+                    : AnimatedContainer(
+                        duration:
+                            context.motionDuration(colors.core.motion.quick),
+                        curve: colors.core.motion.easeOut,
+                        padding: EdgeInsets.all(spacing.sm),
+                        decoration: BoxDecoration(
+                          color: expanded
+                              ? colors.assistantSurface.withValues(alpha: 0.96)
+                              : colors.chatBackground.withValues(alpha: 0.56),
+                          borderRadius: BorderRadius.circular(radius.md),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                ActionMark(
+                                  glyph: toolActionGlyph(step.toolName),
+                                  running: presentation.isRunning,
+                                ),
+                                SizedBox(width: spacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    presentation.title,
+                                    style: TextStyle(
+                                      color: colors.primaryText,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.3,
                                     ),
                                   ),
-                                  ToolStatusBadge(
-                                    label: _statusLabel(step.status),
-                                    statusColor:
-                                        _statusColor(colors, step.status),
-                                    icon: _statusIcon(step.status),
-                                    isRunning: _isUnsettled(step.status),
-                                  ),
-                                ],
-                              ),
-                              SizedBox(height: spacing.xs),
-                              Text(
-                                step.summary,
-                                maxLines: expanded ? null : 1,
-                                overflow: expanded
-                                    ? TextOverflow.visible
-                                    : TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.secondaryText,
-                                  fontSize: 11.5,
-                                  height: 1.42,
                                 ),
+                                ToolStatusBadge(
+                                  label: _statusLabel(step.status),
+                                  statusColor:
+                                      _statusColor(colors, step.status),
+                                  icon: _statusIcon(step.status),
+                                  isRunning: presentation.isRunning,
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: spacing.xs),
+                            Text(
+                              presentation.summary,
+                              maxLines: expanded ? null : 1,
+                              overflow: expanded
+                                  ? TextOverflow.visible
+                                  : TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.secondaryText,
+                                fontSize: 11.5,
+                                height: 1.42,
                               ),
-                              if (expanded && _showsConfirmationActions(step))
-                                SizedBox(height: spacing.xxs),
-                            ],
-                          ),
+                            ),
+                            if (expanded && _showsConfirmationActions(step))
+                              SizedBox(height: spacing.xxs),
+                          ],
                         ),
                       ),
               ),
@@ -189,23 +177,7 @@ class ToolWorkflowCard extends StatelessWidget {
     }
   }
 
-  /// 一个 step 是否还在"未终结"状态。这些状态下 badge 会启用呼吸 + 着色文字。
-  bool _isUnsettled(ToolWorkflowStepStatus status) {
-    switch (status) {
-      case ToolWorkflowStepStatus.running:
-      case ToolWorkflowStepStatus.awaitingConfirmation:
-      case ToolWorkflowStepStatus.proposed:
-        return true;
-      case ToolWorkflowStepStatus.completed:
-      case ToolWorkflowStepStatus.failed:
-      case ToolWorkflowStepStatus.cancelled:
-        return false;
-    }
-  }
-
-  /// 工作流 step 右侧 status badge 的 icon 选择。running / 待确认 /
-  /// proposed 等没有终态的状态不出 icon（由左侧呼吸点表达），completed 用
-  /// 勾号，failed / cancelled 用空心警示号。
+  /// Terminal outcomes keep a separate success or warning badge.
   IconData? _statusIcon(ToolWorkflowStepStatus status) {
     switch (status) {
       case ToolWorkflowStepStatus.completed:

@@ -5,7 +5,7 @@ import '../../models/tool/tool_result.dart';
 import '../../theme/app_theme_spec.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
-import 'tool_running_effects.dart';
+import '../animations/action_mark.dart';
 import 'tool_status_badge.dart';
 import 'tool_activity_line.dart';
 import '../../theme/app_control_style.dart';
@@ -13,6 +13,7 @@ import '../../theme/app_control_style.dart';
 class ResearchToolCardShell extends StatelessWidget {
   const ResearchToolCardShell({
     super.key,
+    required this.toolName,
     required this.actionLabel,
     required this.primaryText,
     required this.statusLabel,
@@ -23,8 +24,6 @@ class ResearchToolCardShell extends StatelessWidget {
     this.expanded = false,
     this.onTap,
     this.expandedChild,
-    this.usePreciseSweepBounds = true,
-    this.icon = Icons.language_rounded,
   });
 
   final String actionLabel;
@@ -37,10 +36,9 @@ class ResearchToolCardShell extends StatelessWidget {
   final bool expanded;
   final VoidCallback? onTap;
   final Widget? expandedChild;
-  final bool usePreciseSweepBounds;
 
   /// Identifies the tool family without repeating the title.
-  final IconData icon;
+  final String toolName;
 
   @override
   Widget build(BuildContext context) {
@@ -53,67 +51,54 @@ class ResearchToolCardShell extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(radius.md),
       onTap: onTap,
-      child: RunningSweepSurface(
-        isRunning: isRunning && !MediaQuery.disableAnimationsOf(context),
-        duration: kRunningCardSweepDuration,
-        showBorder: false,
-        sweepOpacity: kRunningCardSweepOpacity,
-        sweepAngle: kRunningCardSweepAngle,
-        sweepColor: kRunningCardSweepColor,
-        activeSweepFraction: 1.0,
-        borderRadius: BorderRadius.circular(radius.md),
-        usePreciseChildExtent: usePreciseSweepBounds,
-        widthFactor: kRunningCardSweepWidthFactor,
-        child: Container(
-          width: double.infinity,
-          constraints:
-              onTap == null ? null : const BoxConstraints(minHeight: 44),
-          padding: EdgeInsets.symmetric(
-            horizontal: spacing.sm,
-            vertical: spacing.xs,
-          ),
-          child: AnimatedSize(
-            duration: context.motionDuration(motion.quick),
-            curve: motion.easeOut,
-            alignment: Alignment.topLeft,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ToolActivityLine(
-                  action: actionLabel,
-                  target: primaryText,
-                  status: statusLabel,
-                  statusColor: statusColor,
-                  running: isRunning,
-                  expanded: hasExpandedChild ? expanded : null,
-                  icon: icon,
-                ),
-                if (expanded && expandedChild != null) ...[
-                  if (body != null) ...[
-                    SizedBox(height: spacing.sm),
-                    body!,
-                  ],
-                  SizedBox(height: spacing.sm),
-                  const Divider(height: 1),
-                  SizedBox(height: spacing.sm),
-                  expandedChild!,
-                ] else if (body != null) ...[
+      child: Container(
+        width: double.infinity,
+        constraints: onTap == null ? null : const BoxConstraints(minHeight: 44),
+        padding: EdgeInsets.symmetric(
+          horizontal: spacing.sm,
+          vertical: spacing.xs,
+        ),
+        child: AnimatedSize(
+          duration: context.motionDuration(motion.quick),
+          curve: motion.easeOut,
+          alignment: Alignment.topLeft,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ToolActivityLine(
+                action: actionLabel,
+                target: primaryText,
+                status: statusLabel,
+                statusColor: statusColor,
+                running: isRunning,
+                expanded: hasExpandedChild ? expanded : null,
+                toolName: toolName,
+              ),
+              if (expanded && expandedChild != null) ...[
+                if (body != null) ...[
                   SizedBox(height: spacing.sm),
                   body!,
                 ],
-                if (!expanded &&
-                    footerHint != null &&
-                    footerHint!.trim().isNotEmpty &&
-                    onTap != null) ...[
-                  SizedBox(height: spacing.xs),
-                  Text(
-                    footerHint!,
-                    style: context.captionStyle,
-                  ),
-                ],
+                SizedBox(height: spacing.sm),
+                const Divider(height: 1),
+                SizedBox(height: spacing.sm),
+                expandedChild!,
+              ] else if (body != null) ...[
+                SizedBox(height: spacing.sm),
+                body!,
               ],
-            ),
+              if (!expanded &&
+                  footerHint != null &&
+                  footerHint!.trim().isNotEmpty &&
+                  onTap != null) ...[
+                SizedBox(height: spacing.xs),
+                Text(
+                  footerHint!,
+                  style: context.captionStyle,
+                ),
+              ],
+            ],
           ),
         ),
       ),
@@ -156,12 +141,7 @@ class ResearchWorkflowItem extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          RunningStatusDot(
-            color: statusColor,
-            isRunning: isRunning,
-            size: 6,
-            margin: EdgeInsets.only(top: spacing.xs),
-          ),
+          ActionMark(glyph: ActionGlyph.process, running: isRunning),
           SizedBox(width: spacing.sm),
           Expanded(
             child: Column(

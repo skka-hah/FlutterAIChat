@@ -29,9 +29,13 @@ class WebSearchToolWorkflowCard extends StatelessWidget {
     final images = toolName == 'image_search';
 
     return ResearchToolCardShell(
-      icon: images ? Icons.image_search_rounded : Icons.language_rounded,
+      toolName: toolName,
       actionLabel: resolveToolDisplayName(toolName),
-      primaryText: query.isEmpty ? '搜索中' : query,
+      primaryText: query.isNotEmpty
+          ? query
+          : step?.status == ToolWorkflowStepStatus.running
+              ? '搜索中'
+              : '搜索',
       statusLabel: images && step?.status == ToolWorkflowStepStatus.completed
           ? imageSearchResultLabel(details['images'])
           : workflowStatusLabel(step),

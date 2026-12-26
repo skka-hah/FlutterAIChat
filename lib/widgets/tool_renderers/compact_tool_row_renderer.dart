@@ -5,7 +5,6 @@ import '../../models/chat_message.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/tool_ui_renderer_registry.dart';
 import '../../theme/app_theme_spec.dart';
-import '../../services/workspace/workspace_id_generator.dart';
 import '../../theme/app_spacing.dart';
 import 'tool_activity_line.dart';
 
@@ -33,6 +32,7 @@ class CompactToolRowModel {
     required this.statusLabel,
     required this.status,
     this.isRunning = false,
+    this.targetHint,
   });
 
   /// Low-noise verb that tells the user what kind of tool action happened.
@@ -40,6 +40,9 @@ class CompactToolRowModel {
 
   /// Core target text shown after the action label.
   final String primaryText;
+
+  /// Optional readable label for a target that can be truncated on mobile.
+  final String? targetHint;
 
   /// Compact state label shown on the right side of the row.
   final String statusLabel;
@@ -71,24 +74,25 @@ class CompactToolRow extends StatelessWidget {
   const CompactToolRow({
     super.key,
     required this.model,
+    required this.toolName,
   });
 
   final CompactToolRowModel model;
 
+  /// Tool identity is independent of workspace path formatting.
+  final String toolName;
+
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    const root = '/workspaces/${WorkspaceIdGenerator.defaultWorkspaceId}/';
-    final path = model.primaryText;
-    final relative = path.startsWith(root) && path.length > root.length;
     return Padding(
       padding:
           EdgeInsets.symmetric(horizontal: spacing.sm, vertical: spacing.xs),
       child: ToolActivityLine(
         action: model.actionLabel,
-        target: relative ? path.substring(root.length) : path,
-        targetHint: relative ? path : null,
-        icon: relative ? Icons.description_outlined : Icons.terminal_rounded,
+        target: model.primaryText,
+        targetHint: model.targetHint,
+        toolName: toolName,
         status: model.statusLabel,
         statusColor: compactToolRowStatusColor(context, model.status),
         running: model.isRunning,
@@ -114,7 +118,8 @@ class CompactToolRowToolUiRenderer extends ToolUiRenderer {
     required ToolResult result,
     required ChatMessage? sourceMessage,
   }) {
-    return CompactToolRow(model: resultMapper(result));
+    return CompactToolRow(
+        toolName: result.toolName, model: resultMapper(result));
   }
 
   @override
@@ -125,7 +130,7 @@ class CompactToolRowToolUiRenderer extends ToolUiRenderer {
     required bool isExpanded,
     required VoidCallback? onTap,
   }) {
-    return CompactToolRow(model: workflowMapper(steps));
+    return CompactToolRow(toolName: toolName, model: workflowMapper(steps));
   }
 
   @override

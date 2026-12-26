@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_result_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_workflow_card.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,29 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('fetch_webpage tool cards', () {
+    testWidgets('only an executing page read animates its page mark',
+        (tester) async {
+      for (final status in ToolWorkflowStepStatus.values) {
+        final step = ToolWorkflowStep(
+          stepId: 'page',
+          turnId: 'turn',
+          toolName: 'fetch_webpage',
+          title: '',
+          summary: '',
+          status: status,
+          requiresConfirmation: false,
+        );
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(body: FetchWebpageToolWorkflowCard(steps: [step])),
+        ));
+        final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+        expect(mark.glyph, ActionGlyph.webpage);
+        expect(mark.running, status == ToolWorkflowStepStatus.running);
+        if (!mark.running) await tester.pumpAndSettle();
+      }
+    });
+
     testWidgets('workflow card shows host and prompt summary', (
       tester,
     ) async {
@@ -37,7 +61,7 @@ void main() {
       );
 
       expect(find.text('读取网页'), findsOneWidget);
-      expect(find.text('阅读网页 · flutter.dev'), findsOneWidget);
+      expect(find.text('flutter.dev'), findsOneWidget);
       expect(find.textContaining('键盘焦点丢失'), findsOneWidget);
       expect(find.text('https://flutter.dev/docs'), findsNothing);
     });
@@ -71,10 +95,10 @@ void main() {
         ),
       );
 
-      await tester.tap(find.text('阅读网页 · flutter.dev'));
+      await tester.tap(find.text('flutter.dev'));
       await tester.pumpAndSettle();
 
-      expect(find.text('阅读网页 · flutter.dev'), findsOneWidget);
+      expect(find.text('flutter.dev'), findsOneWidget);
       expect(find.textContaining('焦点丢失'), findsOneWidget);
       expect(find.text('网页详情'), findsNothing);
     });
@@ -106,10 +130,13 @@ void main() {
         ),
       );
 
-      expect(find.text('阅读网页 · flutter.dev'), findsOneWidget);
+      expect(find.text('flutter.dev'), findsOneWidget);
       expect(find.textContaining('焦点丢失'), findsWidgets);
       expect(find.textContaining('频繁 rebuild'), findsOneWidget);
       expect(find.text('查看详情'), findsOneWidget);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.webpage);
+      expect(mark.running, isFalse);
     });
 
     testWidgets(
@@ -140,7 +167,7 @@ void main() {
         ),
       );
 
-      await tester.tap(find.text('阅读网页 · flutter.dev'));
+      await tester.tap(find.text('flutter.dev'));
       await tester.pumpAndSettle();
 
       expect(find.text('flutter.dev'), findsWidgets);

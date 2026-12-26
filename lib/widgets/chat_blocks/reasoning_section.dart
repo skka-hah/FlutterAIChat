@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 
 enum ReasoningSectionVariant {
@@ -53,7 +54,7 @@ class _ReasoningSectionState extends State<ReasoningSection> {
         widget.variant == ReasoningSectionVariant.finalAnswerCollapsible;
     final expanded = !collapsible || _isExpanded;
     final heading = Row(children: [
-      Icon(Icons.auto_awesome_outlined, size: 16, color: colors.secondaryText),
+      const ActionMark(glyph: ActionGlyph.thinking, running: false),
       SizedBox(width: spacing.xs),
       Flexible(
           child: Text('思考过程',

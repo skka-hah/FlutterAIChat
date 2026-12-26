@@ -9,7 +9,10 @@ import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/skill/skill_descriptor.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
+import '../providers/task_notifications.dart';
 import '../providers/turn_presentation_providers.dart';
+import '../providers/memory_providers.dart';
+import '../widgets/settings/memory_settings_sheet.dart';
 import '../widgets/chat_timeline/turn_presentation_sheet.dart';
 import '../providers/dsh_connection_providers.dart';
 import '../services/llm_model_test_service.dart';
@@ -18,6 +21,7 @@ import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_controller.dart';
 import '../theme/app_theme_spec.dart';
+import '../widgets/animations/action_mark.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/shared/app_fields.dart';
 import '../widgets/settings/settings_row.dart';
@@ -554,6 +558,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         : ref.watch(dshConnectionVerificationProvider);
     final androidDshAvailable = dshDebugConnectionSupported &&
         ref.watch(dshAndroidHostAvailableProvider).valueOrNull == true;
+    // Reuse the leading icon slot so busy labels keep their full width.
+    const working = ActionMark(glyph: ActionGlyph.process, running: true);
 
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
@@ -599,7 +605,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         if (androidDshAvailable)
                           SettingsRow(
                             title: '端内 DSH',
-                            leading: const Icon(Icons.smartphone_outlined),
+                            leading: _changingAndroidDshHost
+                                ? working
+                                : const Icon(Icons.smartphone_outlined),
                             onTap: _changingAndroidDshHost
                                 ? null
                                 : _toggleAndroidDshHost,
@@ -613,7 +621,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                         SettingsRow(
                           title: 'DSH 调试连接',
-                          leading: const Icon(Icons.link),
+                          leading: dshVerification?.isLoading == true
+                              ? working
+                              : const Icon(Icons.link),
                           onTap: _changingAndroidDshHost ? null : _configureDsh,
                           subtitle: dshConnection?.isEmbedded == true
                               ? '当前使用端内宿主'
@@ -664,7 +674,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       SettingsRow(
                         title: '连通测试',
-                        leading: const Icon(Icons.wifi_tethering_rounded),
+                        leading: _isTestingModel
+                            ? working
+                            : const Icon(Icons.wifi_tethering_rounded),
                         padding: EdgeInsets.symmetric(horizontal: spacing.lg),
                         trailing: TextButton(
                           key: const ValueKey('connectivity-test-button'),
@@ -684,6 +696,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   SettingsSummaryGroup(
                     title: '工具与安全',
                     children: [
+                      if (ref.watch(memoryStoreProvider) != null)
+                        const MemorySettingsRow(),
+                      if (supportsTaskNotifications)
+                        SettingsRow(
+                          title: '后台任务提醒',
+                          subtitle: '离开应用后，任务完成或需要你回应时提醒。',
+                          leading: const Icon(Icons.notifications_none_rounded),
+                          trailing: AppCompactSwitch(
+                            value: ref.watch(taskNotificationsProvider),
+                            onChanged: (enabled) async {
+                              final saved = await ref
+                                  .read(taskNotificationsProvider.notifier)
+                                  .enable(enabled);
+                              if (!context.mounted || saved) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(enabled
+                                    ? '未能开启提醒，请检查系统通知权限'
+                                    : '未能更新提醒设置')),
+                              );
+                            },
+                          ),
+                        ),
                       SettingsRow(
                         title: '执行模式',
                         leading: const Icon(Icons.bolt_outlined),

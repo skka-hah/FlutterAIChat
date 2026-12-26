@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +43,9 @@ void main() {
       );
 
       expect(find.text('正在绘制'), findsOneWidget);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.imageGeneration);
+      expect(mark.running, isTrue);
       expect(find.text('执行中'), findsNothing);
       expect(find.text('生成图片'), findsNothing);
       expect(find.byKey(const ValueKey('image-generation-canvas')),
@@ -117,6 +121,9 @@ void main() {
       );
 
       expect(find.text('已生成图片'), findsOneWidget);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.imageGeneration);
+      expect(mark.running, isFalse);
       expect(find.textContaining('cinematic whale'), findsNothing);
       expect(find.textContaining('gpt-image-2'), findsNothing);
       expect(

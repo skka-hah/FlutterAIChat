@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
 import 'tool_status_badge.dart';
 
 /// Common action, target and result line for compact and expandable tools.
@@ -13,7 +15,7 @@ class ToolActivityLine extends StatelessWidget {
     required this.status,
     required this.statusColor,
     required this.running,
-    this.icon = Icons.terminal_rounded,
+    required this.toolName,
     this.targetHint,
     this.expanded,
   });
@@ -24,7 +26,9 @@ class ToolActivityLine extends StatelessWidget {
   final String status;
   final Color statusColor;
   final bool running;
-  final IconData icon;
+
+  /// Stable identity shared by workflow and result, independent of the label.
+  final String toolName;
 
   /// Null when the action does not disclose more content.
   final bool? expanded;
@@ -38,7 +42,7 @@ class ToolActivityLine extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: context.uiType(13, weight: FontWeight.w500));
     return Row(children: [
-      Icon(icon, size: 16, color: spec.secondaryText),
+      ActionMark(glyph: toolActionGlyph(toolName), running: running),
       SizedBox(width: gap.xs),
       Expanded(
           child: Wrap(
