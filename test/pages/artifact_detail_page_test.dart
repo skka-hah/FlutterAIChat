@@ -2,6 +2,7 @@ import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/pages/artifact_detail_page.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -29,7 +30,8 @@ void main() {
       ),
     );
 
-    expect(find.text('预览'), findsOneWidget);
+    final preview = tester.state(find.byType(ArtifactPreviewSurface));
+    expect(find.text('/artifacts/group/sales.html'), findsNothing);
     expect(find.text('源码'), findsOneWidget);
     expect(find.text('<div>Sales</div>'), findsNothing);
 
@@ -37,10 +39,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('<div>Sales</div>'), findsOneWidget);
+    expect(find.text('/artifacts/group/sales.html'), findsOneWidget);
     expect(find.byTooltip('复制源码'), findsOneWidget);
+
+    await tester.tap(find.text('预览'));
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(ArtifactPreviewSurface)), same(preview));
+    expect(find.text('<div>Sales</div>'), findsNothing);
   });
 
-  testWidgets('shows empty state when source mode has no content', (tester) async {
+  testWidgets('shows empty state when source mode has no content',
+      (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),

@@ -5,6 +5,12 @@ import 'package:ai_chat/models/artifact/artifact_render_session_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/services/artifact/artifact_render_session_recorder.dart';
 import 'package:ai_chat/services/artifact/artifact_host_style_builder.dart';
+import 'package:ai_chat/services/artifact/artifact_control_script.dart';
+import 'package:ai_chat/services/artifact/artifact_motion_script.dart';
+import 'package:ai_chat/services/artifact/artifact_label_layout_script.dart';
+import 'package:ai_chat/services/artifact/artifact_streaming_dom.dart';
+import 'package:ai_chat/services/web_search_images.dart';
+import 'package:ai_chat/services/artifact/artifact_source_edits.dart';
 import 'package:ai_chat/services/artifact/artifact_webview_lease_coordinator.dart';
 import 'package:ai_chat/services/debug/streaming_visibility_reporter.dart';
 import 'package:ai_chat/services/artifact/artifact_theme_token_mapper.dart';
@@ -13,17 +19,23 @@ import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_page_storage.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart'
+    show OptionalMethodChannel, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 const double _minArtifactPreviewHeight = 180;
 const double _defaultArtifactPreviewHeight = 260;
 const String _artifactHeightChannelName = 'ArtifactHeight';
 const String _artifactRenderStateChannelName = 'ArtifactRenderState';
-const Duration _streamingDebounceDelay = Duration(milliseconds: 1000);
+const Duration _streamingDebounceDelay = Duration(milliseconds: 240);
 const Duration _heightUpdateDebounceDelay = Duration(milliseconds: 100);
 const String _artifactPreviewLogTag = 'ArtifactPreviewSurface';
 const String _artifactPreviewSweepShellKey = 'artifact-preview-sweep-shell';
@@ -402,16 +414,62 @@ double? _maxNormalizedPositiveHeight(double? first, double? second) {
   return a > b ? a : b;
 }
 
+// Both documents must agree on whether to supply the outer host. Only a
+// leading document declaration counts. Tags in literal content do not.
+const _documentStart =
+    r'^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<(?:html|head)(?=[\s>]))';
+final _documentStartPattern = RegExp(_documentStart, caseSensitive: false);
+
+// Restrict network loads to the photo paths known to this document.
+// CSP ignores URL queries, so keep the exact URL in the ID map only.
+String _artifactResourcePolicy(Iterable<String> photos) {
+  final paths = photos.map((url) {
+    final uri = Uri.parse(url);
+    final path = uri.path.replaceAll(';', '%3B').replaceAll(',', '%2C');
+    return const HtmlEscape().convert('${uri.origin}$path');
+  }).toSet();
+  final sources = ['data:', 'blob:', ...paths].join(' ');
+  return '''<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src $sources; style-src 'unsafe-inline' data:; font-src data:; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; media-src data: blob:; frame-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'">''';
+}
+
+// A saved document contains the resolved photos, including when reopened
+// without its chat timeline. Ignore unrelated URLs and mismatched IDs.
+Iterable<String> _savedPhotos(String source) sync* {
+  if (!source.toLowerCase().contains('data-photo-id')) return;
+  final doc = html.parseFragment(source);
+  for (final image in doc.querySelectorAll('img[data-photo-id][src]')) {
+    final url = image.attributes['src']!;
+    if (isPublicImageUrl(url) &&
+        webSearchPhotoId(url) == image.attributes['data-photo-id']) {
+      yield url;
+    }
+  }
+}
+
 /// Builds a constrained HTML document for native artifact preview.
 String buildArtifactPreviewDocument({
   bool lockScroll = true,
+  String? initialMarkup,
+  Map<String, String> photoUrls = const {},
   Map<String, String> hostCssVariables = const <String, String>{},
 }) {
   final hostStyles = buildArtifactPreviewHostStyles(hostCssVariables);
+  final photos = {
+    for (final entry in photoUrls.entries)
+      if (isPublicImageUrl(entry.value) &&
+          webSearchPhotoId(entry.value) == entry.key)
+        entry.key: entry.value,
+  };
+  // Bootstrap through the same inert DOM path as subsequent deltas. Encoding
+  // the markup keeps even a literal closing script tag out of the host code.
+  final firstPaint = initialMarkup == null
+      ? ''
+      : '<script>window.__applyArtifactPayload__("${base64Encode(utf8.encode(initialMarkup))}")</script>';
   final headInjection = '''
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline' data: https: http:; font-src data: https: http:; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; media-src data: blob:; frame-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'">
+${_artifactResourcePolicy(photos.values)}
 <base target="_self">
 <script>
   (function() {
@@ -425,27 +483,26 @@ String buildArtifactPreviewDocument({
         document.body.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
       }
     };
-    const isFullDocumentSource = (source) => {
-      const trimmed = (source || '').trimStart();
-      return /^<!doctype html/i.test(trimmed) || /<html[\\s>]/i.test(trimmed);
-    };
+$_artifactReadoutScript
+    const isFullDocumentSource = source => /$_documentStart/i.test(source);
     const applyManagedHead = (parsed) => {
       document.head
         .querySelectorAll('[data-artifact-managed-head="true"]')
         .forEach((node) => node.remove());
       Array.from(parsed.head.children).forEach((node) => {
-        const tagName = node.tagName.toLowerCase();
-        if (tagName === 'meta' || tagName === 'title' || tagName === 'base') {
-          return;
-        }
-        if (tagName === 'script') {
-          return;
-        }
+        // The preview is inert. Only the document's own styles apply.
+        if (node.localName !== 'style') return;
         const clone = node.cloneNode(true);
         clone.setAttribute('data-artifact-managed-head', 'true');
         document.head.appendChild(clone);
       });
     };
+$artifactLabelLayoutScript
+    document.addEventListener('DOMContentLoaded', () => {
+      labelLayout.watch(document.getElementById('artifact-root'), false);
+    });
+    const photoUrls = ${jsonEncode(photos)};
+$artifactStreamingDom
     window.__applyArtifactSource__ = (rawSource) => {
       try {
         const root = document.getElementById('artifact-root');
@@ -453,16 +510,8 @@ String buildArtifactPreviewDocument({
           return 'no-root';
         }
         const source = rawSource || '';
-        if (isFullDocumentSource(source)) {
-          const parsed = new DOMParser().parseFromString(source, 'text/html');
-          applyManagedHead(parsed);
-          root.innerHTML = parsed.body ? parsed.body.innerHTML : '';
-        } else {
-          document.head
-            .querySelectorAll('[data-artifact-managed-head="true"]')
-            .forEach((node) => node.remove());
-          root.innerHTML = source;
-        }
+        if (!paintPreview(root, source)) return 'success';
+        fitReadouts(root);
         lockScroll();
         if (window.__artifactHeight__) {
           requestAnimationFrame(window.__artifactHeight__);
@@ -500,10 +549,16 @@ String buildArtifactPreviewDocument({
     const postHeight = () => {
       const body = document.body;
       const root = document.documentElement;
+      // An unattached Android WebView can wrap every character onto its own
+      // line. ResizeObserver reports the actual layout once it has a width.
+      if (!root || !root.clientWidth) return;
       const artifactRoot = document.getElementById('artifact-root');
       const artifactRectHeight = artifactRoot
         ? artifactRoot.getBoundingClientRect().height
         : 0;
+      // An empty host has no intrinsic height. Its viewport includes the
+      // backing space reserved for later layers and must not size the row.
+      if (artifactRoot && !artifactRectHeight) return;
       const artifactOffsetHeight = artifactRoot ? artifactRoot.offsetHeight : 0;
       const artifactScrollHeight = artifactRoot ? artifactRoot.scrollHeight : 0;
       const artifactClientHeight = artifactRoot ? artifactRoot.clientHeight : 0;
@@ -565,6 +620,7 @@ String buildArtifactPreviewDocument({
       requestAnimationFrame(postHeight);
     });
     window.addEventListener('resize', () => {
+      fitReadouts(document);
       lockScroll();
       postHeight();
     });
@@ -588,6 +644,10 @@ String buildArtifactPreviewDocument({
   })();
 </script>
 $hostStyles
+${ArtifactHostStyleBuilder.controlPaint}
+<style>
+#artifact-root * { animation: none !important; transition: none !important; }
+</style>
 ''';
   return '''
 <!DOCTYPE html>
@@ -597,39 +657,39 @@ $hostStyles
   </head>
   <body>
     <div id="artifact-root"></div>
+    $firstPaint
   </body>
 </html>
 ''';
 }
 
 /// Builds the final preview document by loading the complete source as a
-/// browser document, with only host measurement and containment injected.
+/// browser document, with host measurement, theme and touch handling.
 String buildFinalArtifactPreviewDocument(
   String source, {
   bool lockScroll = true,
+  bool reduceMotion = false,
   Map<String, String> hostCssVariables = const <String, String>{},
 }) {
   final headInjection = _buildArtifactPreviewHeadInjection(
+    photoUrls: _savedPhotos(source),
     lockScroll: lockScroll,
+    reduceMotion: reduceMotion,
     hostCssVariables: hostCssVariables,
   );
-  final htmlTagPattern = RegExp(r'<html[\s>]', caseSensitive: false);
-  final headTagPattern = RegExp(r'<head[^>]*>', caseSensitive: false);
-  final hasHtmlTag = htmlTagPattern.hasMatch(source);
-  final headMatch = headTagPattern.firstMatch(source);
-  if (headMatch != null) {
-    final matchedHead = headMatch.group(0)!;
-    return source.replaceFirst(matchedHead, '$matchedHead$headInjection');
-  }
-  if (hasHtmlTag) {
-    final htmlMatch =
-        RegExp(r'<html[^>]*>', caseSensitive: false).firstMatch(source);
-    if (htmlMatch != null) {
-      final matchedHtml = htmlMatch.group(0)!;
-      return source.replaceFirst(
-        matchedHtml,
-        '$matchedHtml<head>$headInjection</head>',
-      );
+  if (_documentStartPattern.hasMatch(source)) {
+    // Insert after an actual opening tag. Preserve the rest byte for byte,
+    // including quoted > characters, scripts, comments and SVG attributes.
+    final doc = html.parse(source, generateSpans: true);
+    final head = doc.head?.sourceSpan == null ? null : doc.head;
+    final anchor = head ??
+        (doc.documentElement?.sourceSpan != null
+            ? doc.documentElement
+            : doc.nodes.whereType<dom.DocumentType>().firstOrNull);
+    if (anchor != null) {
+      final offset = ArtifactSourceEdits(source).endOf(anchor);
+      return source.replaceRange(offset, offset,
+          head == null ? '<head>$headInjection</head>' : headInjection);
     }
   }
   return '''
@@ -647,18 +707,133 @@ String buildFinalArtifactPreviewDocument(
 ''';
 }
 
+// Preview and final layout must agree before their first height reports.
+// Keep a fitted size during dragging so adjacent controls remain stationary.
+const _artifactReadoutScript = r'''
+    const fitReadout = output => {
+      if (output.childElementCount) return;
+      const wrap = output.style.whiteSpace;
+      output.style.whiteSpace = 'nowrap';
+      const width = output.clientWidth;
+      const content = output.scrollWidth;
+      if (width > 0 && content > width) {
+        const size = parseFloat(getComputedStyle(output).fontSize);
+        if (size > 16) {
+          output.style.fontSize = Math.max(16, Math.floor(size * width / content)) + 'px';
+        }
+      }
+      output.style.whiteSpace = wrap;
+    };
+    const fitReadouts = root => {
+      root.querySelectorAll('.viz output.viz-readout').forEach(fitReadout);
+    };
+''';
+
+String _motionPreferenceScript(bool reduce) =>
+    "document.documentElement.dataset.artifactReducedMotion = '$reduce';";
+
 String _buildArtifactPreviewHeadInjection({
+  required Iterable<String> photoUrls,
   required bool lockScroll,
+  required bool reduceMotion,
   required Map<String, String> hostCssVariables,
 }) {
   final hostStyles = buildArtifactPreviewHostStyles(hostCssVariables);
   return '''
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline' data: https: http:; font-src data: https: http:; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; media-src data: blob:; frame-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'">
+${_artifactResourcePolicy(photoUrls)}
 <base target="_self">
 <script>
   (function() {
+$_artifactReadoutScript
+${_motionPreferenceScript(reduceMotion)}
+$artifactMotionScript
+$artifactControlScript
+$artifactLabelLayoutScript
+    // Capture initialization failures before authored scripts run. Preserve
+    // only a category and location for diagnostics, never the source/message.
+    const recordIssue = (kind, line, column) => {
+      if (window.__artifactScriptIssue__) return;
+      window.__artifactScriptIssue__ = {kind, line, column};
+      window.ArtifactRenderState?.postMessage(JSON.stringify({
+        event: 'script_issue', kind, line, column
+      }));
+    };
+    window.addEventListener('error', event => {
+      if (event instanceof ErrorEvent) {
+        recordIssue(event.error instanceof SyntaxError ? 'syntax' : 'runtime',
+          event.lineno, event.colno);
+      }
+    });
+    window.addEventListener('unhandledrejection', () => recordIssue('promise', 0, 0));
+    // A missing external photo should not displace the surrounding text.
+    document.addEventListener('error', event => {
+      const image = event.target;
+      if (image instanceof HTMLImageElement && image.hasAttribute('data-photo-id')) {
+        image.hidden = true;
+      }
+    }, true);
+    window.addEventListener('DOMContentLoaded', () => {
+      fitReadouts(document);
+      labelLayout.watch(document.getElementById('artifact-root') || document.body, true);
+      document.querySelectorAll('.viz output.viz-readout').forEach(output => {
+        let pending = false;
+        new MutationObserver(() => {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(() => {
+            pending = false;
+            if (output.isConnected) fitReadout(output);
+          });
+        }).observe(output, {
+          childList: true, characterData: true, subtree: true
+        });
+      });
+    });
+    // WebView can coalesce the last move before pointerup. Only reconcile a
+    // horizontal touch released beyond a thumb center. Keep native stepping,
+    // taps, intermediate values, keyboard input and cancellations untouched.
+    const finishRange = (drag, event) => {
+      const {input, x, y} = drag;
+      if (event.pointerType !== 'touch' || !input.isConnected || input.disabled ||
+          Math.abs(event.clientX - x) <= Math.max(8, Math.abs(event.clientY - y))) return;
+      const box = input.getBoundingClientRect();
+      if (box.width <= box.height) return;
+      const radius = ${ArtifactHostStyleBuilder.rangeThumbSize} / 2;
+      const left = event.clientX <= box.left + radius;
+      if (!left && event.clientX < box.right - radius) return;
+      const towardMin = left !== (getComputedStyle(input).direction === 'rtl');
+      const previous = input.value;
+      input.value = towardMin ? input.min || '0' : input.max || '100';
+      if (input.value !== previous) {
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+    };
+    // Android drops :active during native tracking. Paint only at gesture
+    // boundaries. No move listener competes with the timeline for scrolling.
+    const drags = new Map();
+    const release = event => {
+      const drag = drags.get(event.pointerId);
+      if (!drag) return;
+      drags.delete(event.pointerId);
+      drag.input.removeAttribute('data-artifact-drag');
+      if (event.type === 'pointerup') finishRange(drag, event);
+    };
+    const passive = {capture: true, passive: true};
+    document.addEventListener('pointerdown', event => {
+      const input = event.target;
+      if (!event.isPrimary || !input.matches('${ArtifactHostStyleBuilder.rangeSelector}:enabled')) return;
+      drags.set(event.pointerId, {input, x: event.clientX, y: event.clientY});
+      input.setAttribute('data-artifact-drag', '');
+    }, passive);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      document.addEventListener(type, release, passive);
+    }
+    window.addEventListener('blur', () => {
+      drags.forEach(({input}) => input.removeAttribute('data-artifact-drag'));
+      drags.clear();
+    });
     const lockScroll = () => {
       if (document.documentElement) {
         document.documentElement.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
@@ -672,10 +847,16 @@ String _buildArtifactPreviewHeadInjection({
     const postHeight = () => {
       const body = document.body;
       const root = document.documentElement;
+      // An unattached Android WebView can wrap every character onto its own
+      // line. ResizeObserver reports the actual layout once it has a width.
+      if (!root || !root.clientWidth) return;
       const artifactRoot = document.getElementById('artifact-root');
       const artifactRectHeight = artifactRoot
         ? artifactRoot.getBoundingClientRect().height
         : 0;
+      // An empty host has no intrinsic height. Its viewport includes the
+      // backing space reserved for later layers and must not size the row.
+      if (artifactRoot && !artifactRectHeight) return;
       const artifactOffsetHeight = artifactRoot ? artifactRoot.offsetHeight : 0;
       const artifactScrollHeight = artifactRoot ? artifactRoot.scrollHeight : 0;
       const artifactClientHeight = artifactRoot ? artifactRoot.clientHeight : 0;
@@ -730,6 +911,7 @@ String _buildArtifactPreviewHeadInjection({
       setTimeout(postHeight, 360);
     });
     window.addEventListener('resize', () => {
+      fitReadouts(document);
       lockScroll();
       postHeight();
     });
@@ -753,11 +935,86 @@ String _buildArtifactPreviewHeadInjection({
   })();
 </script>
 $hostStyles
+${ArtifactHostStyleBuilder.controlPaint}
 ''';
 }
 
 String buildArtifactPreviewHostStyles(Map<String, String> hostCssVariables) {
   return const ArtifactHostStyleBuilder().buildStyleBlock(hostCssVariables);
+}
+
+/// A constant layout with no platform view or gesture detectors. Only the
+/// small status dot repaints while the source is being written.
+class _InteractivePlaceholder extends StatelessWidget {
+  const _InteractivePlaceholder();
+
+  static const height = 440.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final spec = theme.extension<AppThemeSpec>();
+    final ink = spec?.semantic.text.secondary ?? theme.colorScheme.onSurface;
+    final tint = spec?.semantic.interaction.focus ?? theme.colorScheme.primary;
+    Widget line(double fraction, double thickness) => FractionallySizedBox(
+          alignment: Alignment.centerLeft,
+          widthFactor: fraction,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: ink.withValues(alpha: .09),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: SizedBox(height: thickness),
+          ),
+        );
+    return SizedBox(
+      key: const Key('artifact-interactive-placeholder'),
+      height: height,
+      child: ColoredBox(
+        color: spec?.semantic.surfaces.pageBackground ??
+            theme.scaffoldBackgroundColor,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              line(.46, 20),
+              const SizedBox(height: 20),
+              Expanded(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: ink.withValues(alpha: .045),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Center(
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      RepaintBoundary(
+                        child: RunningStatusDot(
+                          color: tint,
+                          isRunning: !MediaQuery.disableAnimationsOf(context),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text('正在绘制交互图',
+                            style: theme.textTheme.bodyMedium
+                                ?.copyWith(color: ink)),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              line(.88, 12),
+              const SizedBox(height: 12),
+              line(.62, 12),
+              const SizedBox(height: 24),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Minimal native preview surface for inline artifacts.
@@ -768,6 +1025,8 @@ class ArtifactPreviewSurface extends StatefulWidget {
     required this.source,
     required this.sourcePath,
     this.isRuntimePreview = false,
+    this.photoUrls = const {},
+    this.waitForInteractiveContent = false,
     this.enableInternalScroll = false,
     this.sessionRecorder,
     this.leaseCoordinator,
@@ -779,6 +1038,12 @@ class ArtifactPreviewSurface extends StatefulWidget {
   final String? source;
   final String sourcePath;
   final bool isRuntimePreview;
+
+  /// Approved candidate references from successful tools in this turn.
+  final Map<String, String> photoUrls;
+
+  /// Reserve space for HTML and defer expensive mounts during list gestures.
+  final bool waitForInteractiveContent;
   final bool enableInternalScroll;
   final ArtifactRenderSessionRecorder? sessionRecorder;
 
@@ -821,6 +1086,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   String? _lastRenderedSource;
   String? _lastThemeSignature;
   bool _isControllerReady = false;
+  // An inert preview must be promoted even if its last source happens to be
+  // byte-for-byte identical to the final document (e.g. after reattachment).
+  bool _isPreviewDocument = false;
   Completer<void>? _controllerReadyCompleter;
   // Incremented whenever the active controller (or its document) is replaced;
   // in-flight applies compare generations after each await and abandon
@@ -829,6 +1097,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   int _runtimeApplyRetryCount = 0;
   bool _hasRebuiltControllerForApplyFailure = false;
   Timer? _takeoverFallbackTimer;
+  ValueNotifier<bool>? _waitingForScroll;
 
   // Height update debouncing
   Timer? _heightDebounceTimer;
@@ -843,7 +1112,6 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   bool _hasRenderedVisibleContent = false;
   int _lastObservedSourceLength = 0;
   int _controllerOrdinal = 0;
-  bool _previousWidgetWasRuntimePreview = false;
 
   // WebView lease state.
   ArtifactWebViewLeaseHandle? _leaseHandle;
@@ -873,9 +1141,26 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _recordSurfaceLifecycle('initState');
   }
 
+  bool _reduceMotion = false;
+
+  Future<void> _syncMotionPreference(WebViewController? controller) async {
+    if (controller == null) return;
+    try {
+      await controller.runJavaScript(_motionPreferenceScript(_reduceMotion));
+    } catch (_) {
+      // A detached WebView gets the latest preference on its next load.
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduceMotion != reduce) {
+      _reduceMotion = reduce;
+      unawaited(_syncMotionPreference(_controller));
+      unawaited(_syncMotionPreference(_pendingFinalController));
+    }
     _restorePreviewStateFromPageStorage();
     _syncLeaseRegistration();
     final nextSignature = _currentThemeSignature();
@@ -922,7 +1207,6 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   @override
   void didUpdateWidget(covariant ArtifactPreviewSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _previousWidgetWasRuntimePreview = oldWidget.isRuntimePreview;
     _recordSurfaceLifecycle(
       'didUpdateWidget',
       data: <String, dynamic>{
@@ -937,6 +1221,12 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       },
     );
 
+    if (widget.isRuntimePreview &&
+        oldWidget.isRuntimePreview &&
+        !mapEquals(widget.photoUrls, oldWidget.photoUrls)) {
+      _restartRuntimePreviewHostDocument(widget.source);
+      return;
+    }
     if (oldWidget.source != widget.source ||
         oldWidget.isRuntimePreview != widget.isRuntimePreview) {
       if (!widget.isRuntimePreview || widget.enableInternalScroll) {
@@ -977,6 +1267,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _pendingSource = null;
         _streamingUpdateTimer?.cancel();
         _streamingUpdateTimer = null;
+        _releaseStreamingPin();
         _loadFinalSource(source);
       }
     }
@@ -999,6 +1290,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _hasRebuiltControllerForApplyFailure = false;
     _errorText = null;
     _previewHeight = _defaultArtifactPreviewHeight;
+    _hasRenderedVisibleContent = false;
     _isWaitingForHeightRenderCatchUp = false;
     _recordSurfaceLifecycle(
       'runtime_restart_host_rebuild',
@@ -1049,6 +1341,11 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       _stopStreamingUpdateLoopIfIdle();
       return;
     }
+    if (_deferHtmlWorkUntilIdle()) {
+      _streamingUpdateTimer?.cancel();
+      _streamingUpdateTimer = null;
+      return;
+    }
     _pendingSource = null;
 
     if (newSource == _lastRenderedSource) {
@@ -1080,7 +1377,6 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       } else if (mounted) {
         setState(() {
           _errorText = null;
-          _previewHeight = _defaultArtifactPreviewHeight;
           _controller = _createController();
         });
       }
@@ -1131,14 +1427,36 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       // Deferred: `_handleLeaseMountGranted` re-runs the takeover on regrant.
       return;
     }
+    if (_deferHtmlWorkUntilIdle()) return;
+    // Script-only content may finish before its first preview ever mounted.
+    if (_controller == null && widget.waitForInteractiveContent) {
+      _controller = _createController();
+      return;
+    }
     if (!shouldPrepareFinalArtifactTakeover(
       source: source,
       lastRenderedSource: _lastRenderedSource,
       pendingFinalSource: _pendingFinalSource,
       hasPendingFinalController: _pendingFinalController != null,
       isRuntimePreview: widget.isRuntimePreview,
-      previousWasRuntimePreview: _previousWidgetWasRuntimePreview,
+      previousWasRuntimePreview: _isPreviewDocument,
     )) {
+      return;
+    }
+    final active = _controller;
+    if (active != null && _inlineAndroidHtml && _isPreviewDocument) {
+      // Android can starve an invisible preloaded WebView while the user is
+      // scrolling. Navigate the mounted view once, at its established width.
+      _beginControllerDocumentLoad();
+      _isPreviewDocument = false;
+      _pendingFinalSource = source;
+      _lastRenderedSource = source;
+      _sessionRecorder.recordFinalControllerPrepared(
+        sessionId: _sessionId,
+        sourceLength: source.length,
+        timestamp: DateTime.now(),
+      );
+      unawaited(_loadFinalDocument(active, source));
       return;
     }
     final controller = _createFinalController(source);
@@ -1203,9 +1521,11 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       return;
     }
     _beginControllerDocumentLoad();
+    _isPreviewDocument = false;
     activeController.loadHtmlString(
       buildFinalArtifactPreviewDocument(
         source,
+        reduceMotion: _reduceMotion,
         lockScroll: !widget.enableInternalScroll,
         hostCssVariables: _resolveHostCssVariables(),
       ),
@@ -1237,14 +1557,20 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _releaseTakeoverPin();
     // Abandon applies still targeting the superseded runtime controller.
     _controllerGeneration += 1;
+    _heightDebounceTimer?.cancel();
+    _pendingHeight = null;
     setState(() {
       _controller = controller;
+      _isPreviewDocument = false;
       _pendingFinalController = null;
       _pendingFinalSource = null;
       _lastRenderedSource = source;
       _markControllerReady();
     });
     _markVisibleContentReady();
+    // A preloaded page can finish measuring before it becomes the active
+    // controller. Its early height messages were intentionally ignored.
+    unawaited(controller.runJavaScript('window.__artifactHeight__?.()'));
   }
 
   Future<void> _applySourceToController(
@@ -1397,6 +1723,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
 
   @override
   void dispose() {
+    _stopWaitingForScroll();
     _streamingUpdateTimer?.cancel();
     _heightDebounceTimer?.cancel();
     _takeoverFallbackTimer?.cancel();
@@ -1413,18 +1740,25 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     super.dispose();
   }
 
+  bool get _inlineAndroidHtml =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      !widget.enableInternalScroll &&
+      widget.waitForInteractiveContent;
+
   WebViewController? _createController() {
     final source = widget.source;
     if (kIsWeb || source == null || source.trim().isEmpty) {
       return null;
     }
+    if (_deferHtmlWorkUntilIdle()) return null;
 
     try {
       _beginControllerDocumentLoad();
       late final WebViewController controller;
       controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..enableZoom(false)
+        ..enableZoom(widget.enableInternalScroll)
         ..setNavigationDelegate(
           NavigationDelegate(
             onNavigationRequest: (request) {
@@ -1440,9 +1774,19 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
                 return;
               }
               _markControllerReady();
-              if (!widget.isRuntimePreview &&
+              if (!_isPreviewDocument &&
+                  !widget.isRuntimePreview &&
                   widget.source != null &&
                   widget.source!.trim().isNotEmpty) {
+                if (_pendingFinalController == null &&
+                    _pendingFinalSource == widget.source) {
+                  _sessionRecorder.recordFinalTakeover(
+                    sessionId: _sessionId,
+                    sourceLength: widget.source!.length,
+                    timestamp: DateTime.now(),
+                  );
+                  setState(() => _pendingFinalSource = null);
+                }
                 _markVisibleContentReady();
               }
             },
@@ -1459,32 +1803,105 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         origin: widget.isRuntimePreview ? 'runtime_host' : 'initial_final',
         sourcePath: widget.sourcePath,
       );
-      if (!widget.enableInternalScroll) {
-        _addArtifactHeightChannel(controller);
-        _addArtifactRenderStateChannel(controller);
-      }
-      controller.loadHtmlString(
-        widget.isRuntimePreview
-            ? buildArtifactPreviewDocument(
-                lockScroll: !widget.enableInternalScroll,
-                hostCssVariables: _resolveHostCssVariables(),
-              )
-            : buildFinalArtifactPreviewDocument(
-                source,
-                lockScroll: !widget.enableInternalScroll,
-                hostCssVariables: _resolveHostCssVariables(),
-              ),
-      );
-      if (widget.isRuntimePreview) {
-        unawaited(_applySourceToController(controller, source));
+      _configureInlineController(controller);
+      _isPreviewDocument = widget.isRuntimePreview;
+      if (_isPreviewDocument) {
+        final bootstrap = _inlineAndroidHtml;
+        controller.loadHtmlString(buildArtifactPreviewDocument(
+          lockScroll: !widget.enableInternalScroll,
+          initialMarkup: bootstrap ? source : null,
+          photoUrls: widget.photoUrls,
+          hostCssVariables: _resolveHostCssVariables(),
+        ));
+        if (bootstrap) {
+          _lastRenderedSource = source;
+        } else {
+          unawaited(_applySourceToController(controller, source));
+        }
       } else {
         _lastRenderedSource = source;
+        unawaited(_loadFinalDocument(controller, source));
       }
       return controller;
     } catch (error) {
       _errorText = '$error';
       return null;
     }
+  }
+
+  // Android can run inline scripts before the platform view has a width.
+  // A later resize repaints a canvas but cannot recover initial coordinates
+  // computed from zero. Wait only for a new scripted view, never on a drag.
+  Future<void> _loadFinalDocument(
+    WebViewController controller,
+    String source,
+  ) async {
+    bool current() =>
+        mounted &&
+        widget.source == source &&
+        (identical(controller, _controller) ||
+            identical(controller, _pendingFinalController));
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        RegExp(r'<script\b', caseSensitive: false).hasMatch(source)) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!current()) return;
+      // The blank document can lag the Flutter layout by a few frames.
+      // Bound the wait for WebViews that have no DOM until navigation.
+      for (var i = 0; i < 5; ++i) {
+        try {
+          final width = await controller
+              .runJavaScriptReturningResult('window.innerWidth')
+              .timeout(const Duration(milliseconds: 150));
+          if (width != 0) break;
+        } catch (_) {
+          break;
+        }
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+      }
+      if (!current()) return;
+    }
+    await controller.loadHtmlString(buildFinalArtifactPreviewDocument(
+      source,
+      reduceMotion: _reduceMotion,
+      lockScroll: !widget.enableInternalScroll,
+      hostCssVariables: _resolveHostCssVariables(),
+    ));
+  }
+
+  bool _deferHtmlWorkUntilIdle() {
+    if (!widget.waitForInteractiveContent) return false;
+    final scrolling = Scrollable.maybeOf(context)?.position.isScrollingNotifier;
+    _stopWaitingForScroll();
+    if (scrolling == null || !scrolling.value) return false;
+    _waitingForScroll = scrolling;
+    scrolling.addListener(_onScrollIdle);
+    return true;
+  }
+
+  void _stopWaitingForScroll() {
+    _waitingForScroll?.removeListener(_onScrollIdle);
+    _waitingForScroll = null;
+  }
+
+  void _onScrollIdle() {
+    if (_waitingForScroll?.value != false) return;
+    _stopWaitingForScroll();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_leaseAllowsWebView || _deferHtmlWorkUntilIdle()) return;
+      final source = widget.source;
+      if (source == null || source.isEmpty) return;
+      if (_controller == null) {
+        _pendingSource = null;
+        setState(() => _controller = _createController());
+        _stopStreamingUpdateLoopIfIdle();
+      } else if (widget.isRuntimePreview) {
+        unawaited(_drainPendingSource());
+      } else {
+        _loadFinalSource(source);
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   WebViewController? _createFinalController(String source) {
@@ -1496,7 +1913,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       late final WebViewController controller;
       controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..enableZoom(false)
+        ..enableZoom(widget.enableInternalScroll)
         ..setNavigationDelegate(
           NavigationDelegate(
             onNavigationRequest: (request) {
@@ -1522,17 +1939,8 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         origin: 'final_preload',
         sourcePath: widget.sourcePath,
       );
-      if (!widget.enableInternalScroll) {
-        _addArtifactHeightChannel(controller);
-        _addArtifactRenderStateChannel(controller);
-      }
-      controller.loadHtmlString(
-        buildFinalArtifactPreviewDocument(
-          source,
-          lockScroll: !widget.enableInternalScroll,
-          hostCssVariables: _resolveHostCssVariables(),
-        ),
-      );
+      _configureInlineController(controller);
+      unawaited(_loadFinalDocument(controller, source));
       return controller;
     } catch (error) {
       _errorText = '$error';
@@ -1634,7 +2042,8 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     switch (state) {
       case ArtifactWebViewLeaseState.mounted:
         _handleLeaseMountGranted(
-          wasControllerOnly: previous == ArtifactWebViewLeaseState.controllerOnly,
+          wasControllerOnly:
+              previous == ArtifactWebViewLeaseState.controllerOnly,
         );
         break;
       case ArtifactWebViewLeaseState.controllerOnly:
@@ -1671,7 +2080,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       if (!widget.isRuntimePreview &&
           source != null &&
           source.trim().isNotEmpty &&
-          _lastRenderedSource != source &&
+          (_isPreviewDocument || _lastRenderedSource != source) &&
           _pendingFinalController == null) {
         // A final source arrived while the webview was unmounted.
         _loadFinalSource(source);
@@ -1793,12 +2202,39 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     });
   }
 
+  void _configureInlineController(WebViewController controller) {
+    if (widget.enableInternalScroll) return;
+    _addArtifactHeightChannel(controller);
+    _addArtifactRenderStateChannel(controller);
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(_trackInlineTouches(platform.webViewIdentifier));
+    }
+  }
+
+  Future<void> _trackInlineTouches(int id) async {
+    const channel = OptionalMethodChannel('ai_chat/inline_webview');
+    try {
+      if (await channel.invokeMethod<bool>('trackTouches', id) == true) return;
+    } on PlatformException {
+      // The engine may be detaching. Leave platform gesture handling intact.
+    }
+    Logger.temp(
+      _artifactPreviewLogTag,
+      'inline WebView touch registration unavailable',
+      level: LogLevel.warning,
+      reason: 'diagnose inline gesture routing',
+    );
+  }
+
   void _addArtifactHeightChannel(WebViewController controller) {
     controller.addJavaScriptChannel(
       _artifactHeightChannelName,
       onMessageReceived: (message) {
         final payload = message.message.trim();
-        if (!mounted) {
+        if (!mounted ||
+            !identical(controller, _controller) ||
+            _pendingFinalController != null) {
           return;
         }
         final parsed = _parseArtifactHeightPayload(payload);
@@ -1888,7 +2324,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   }
 
   void _applyResolvedArtifactHeight(double nextHeight) {
-    if (!mounted) {
+    if (!mounted || (nextHeight - _previewHeight).abs() < 0.5) {
       return;
     }
     final shouldStartRenderShield = shouldStartArtifactHeightRenderShield(
@@ -1945,9 +2381,8 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       }
       final sample = _resolveHostViewportProbeSample();
       final renderHeight = sample.renderHeight;
-      final renderGapPx = renderHeight == null
-          ? null
-          : configuredHeight - renderHeight;
+      final renderGapPx =
+          renderHeight == null ? null : configuredHeight - renderHeight;
       _recordSurfaceLifecycle(
         'height_apply_render_probe',
         data: <String, dynamic>{
@@ -2000,11 +2435,21 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         if (!mounted) {
           return;
         }
+        if (!identical(controller, _controller) &&
+            !identical(controller, _pendingFinalController)) {
+          return;
+        }
         final payload = _parseArtifactRenderStatePayload(message.message);
         if (payload == null) {
           return;
         }
-        if (payload.event == 'dom_commit') {
+        if (payload.event == 'script_issue') {
+          _recordSurfaceLifecycle(payload.event, data: payload.diagnostic);
+          return;
+        }
+        if (payload.event == 'dom_commit' &&
+            widget.isRuntimePreview &&
+            identical(controller, _controller)) {
           _markVisibleContentReady();
           _sessionRecorder.recordDomCommit(
             sessionId: _sessionId,
@@ -2093,17 +2538,6 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   @override
   Widget build(BuildContext context) {
     final source = widget.source;
-    Logger.temp(
-      _artifactPreviewLogTag,
-      'build called',
-      reason: 'diagnose streaming performance',
-      data: {
-        'sourcePath': widget.sourcePath,
-        'sourceLength': source?.length ?? 0,
-        'sourceHashCode': source?.hashCode ?? 0,
-        'hasController': _controller != null,
-      },
-    );
     if (_errorText != null) {
       return _buildInfoMessage(context, 'Preview unavailable\n$_errorText');
     }
@@ -2117,8 +2551,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       );
     }
     assert(
-      _controller == null ||
-          !identical(_controller, _pendingFinalController),
+      _controller == null || !identical(_controller, _pendingFinalController),
       'The same WebViewController must never be mounted twice.',
     );
     if (!_leaseAllowsWebView) {
@@ -2137,120 +2570,80 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       return _buildPreviewShell(context, isRunning: true);
     }
 
-    final isUpdating = widget.isRuntimePreview ||
-        _pendingSource != null ||
-        _isStreamingUpdateInFlight ||
-        _pendingFinalController != null;
     final showWaitingShell = !_hasRenderedVisibleContent;
-    final showResizeShield =
-        _isWaitingForHeightRenderCatchUp && !showWaitingShell;
-    if (widget.enableInternalScroll) {
-      return ClipRRect(
-        key: _previewViewportKey,
-        borderRadius: BorderRadius.circular(12),
-        child: Stack(
-          children: [
-            if (!showWaitingShell)
-              Positioned.fill(
-                child: RepaintBoundary(
-                  child: WebViewWidget(
-                    controller: _controller!,
-                  ),
-                ),
-              ),
-            if (_pendingFinalController != null)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: Opacity(
-                    opacity: 0,
-                    child: RepaintBoundary(
-                      child: WebViewWidget(
-                        controller: _pendingFinalController!,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (showWaitingShell)
-              Positioned.fill(
-                child: _buildPreviewShell(context, isRunning: true),
-              )
-            else if (showResizeShield)
-              Positioned.fill(
-                child: _buildPreviewShell(
-                  context,
-                  isRunning: true,
-                  shellKey: const Key(_artifactPreviewResizeShieldKey),
-                ),
-              )
-            else if (isUpdating)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: _buildSweepOverlay(context),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-
+    final pending = _pendingFinalController;
+    // Keep the actual platform view mounted behind the initial shell. Waiting
+    // for its first commit before mounting gives the DOM a desktop-sized
+    // viewport, whose first measurement can pin the preview too tall.
+    final viewport = Stack(
+      fit: StackFit.expand,
+      children: [
+        _webViewLayer(_controller!, hidden: false),
+        if (pending != null) _webViewLayer(pending, hidden: true),
+        if (showWaitingShell)
+          _buildPreviewShell(context, isRunning: true)
+        // Never sweep or cover an already visible drawing on growth. The
+        // header continues to show generation status until takeover.
+        else if (_isWaitingForHeightRenderCatchUp)
+          const AbsorbPointer(key: Key(_artifactPreviewResizeShieldKey)),
+      ],
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Stack(
-            children: [
-              SizedBox(
-                key: _previewViewportKey,
-                height: _previewHeight,
-                child: Stack(
-                  children: [
-                    if (!showWaitingShell)
-                      Positioned.fill(
-                        child: RepaintBoundary(
-                          child: WebViewWidget(
-                            controller: _controller!,
-                          ),
-                        ),
-                      ),
-                    if (_pendingFinalController != null)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: Opacity(
-                            opacity: 0,
-                            child: RepaintBoundary(
-                              child: WebViewWidget(
-                                controller: _pendingFinalController!,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (showWaitingShell)
-                      Positioned.fill(
-                        child: _buildPreviewShell(context, isRunning: true),
-                      ),
-                    if (showResizeShield)
-                      Positioned.fill(
-                        child: _buildPreviewShell(
-                          context,
-                          isRunning: true,
-                          shellKey: const Key(_artifactPreviewResizeShieldKey),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (!showWaitingShell && !showResizeShield && isUpdating)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: _buildSweepOverlay(context),
-                  ),
-                ),
-            ],
-          ),
-        ],
+      child: SizedBox(
+        key: _previewViewportKey,
+        width: double.infinity,
+        height: widget.enableInternalScroll ? null : _previewHeight,
+        child: viewport,
+      ),
+    );
+  }
+
+  // Identical structure and identity in preload and active slots let Flutter
+  // promote the rendered platform view without tearing it down and rebuilding.
+  Widget _webViewLayer(WebViewController controller, {required bool hidden}) {
+    // Use the same device threshold as the ancestor drawer gesture. With the
+    // generic fallback slop the drawer can win before the slider sees a move.
+    final settings = MediaQuery.gestureSettingsOf(context);
+    final holdDelay =
+        Theme.of(context).extension<AppThemeSpec>()?.core.motion.standard;
+    final gestures = <Factory<OneSequenceGestureRecognizer>>{
+      if (!widget.enableInternalScroll) ...[
+        Factory<HorizontalDragGestureRecognizer>(
+          () => HorizontalDragGestureRecognizer()..gestureSettings = settings,
+        ),
+        // Forward a hold while the finger is still down. Vertical drags
+        // continue to belong to the chat.
+        Factory<LongPressGestureRecognizer>(
+          () => LongPressGestureRecognizer(duration: holdDelay)
+            ..gestureSettings = settings,
+        ),
+      ],
+    };
+    // A growing inline document can exceed the screen many times over.
+    // Resizing a texture stretches its previous frame and moving it during
+    // a drag can repaint the entire document. Keep the native view in the
+    // Android hierarchy for its entire inline lifetime, including takeover.
+    final view = !widget.enableInternalScroll &&
+            defaultTargetPlatform == TargetPlatform.android
+        ? WebViewWidget.fromPlatformCreationParams(
+            params: AndroidWebViewWidgetCreationParams(
+              controller: controller.platform,
+              gestureRecognizers: gestures,
+              displayWithHybridComposition: true,
+            ),
+          )
+        : WebViewWidget(controller: controller, gestureRecognizers: gestures);
+    return IgnorePointer(
+      key: ObjectKey(controller),
+      ignoring: hidden ||
+          !_hasRenderedVisibleContent ||
+          widget.isRuntimePreview ||
+          _isPreviewDocument ||
+          _pendingFinalSource != null,
+      child: Opacity(
+        opacity: hidden ? 0 : 1,
+        child: RepaintBoundary(child: view),
       ),
     );
   }
@@ -2273,7 +2666,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     );
     final resolved = resolveArtifactPreviewVisualState(
       cachedSnapshot: snapshot,
-      defaultPreviewHeight: _defaultArtifactPreviewHeight,
+      defaultPreviewHeight: widget.waitForInteractiveContent
+          ? _InteractivePlaceholder.height
+          : _defaultArtifactPreviewHeight,
     );
     if (_previewHeight == resolved.previewHeight) {
       return;
@@ -2355,6 +2750,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     required bool isRunning,
     Key? shellKey,
   }) {
+    if (isRunning && widget.waitForInteractiveContent) {
+      return const _InteractivePlaceholder();
+    }
     final theme = Theme.of(context);
     final spec = theme.extension<AppThemeSpec>();
     final shellSurface = Color.lerp(
@@ -2729,6 +3127,16 @@ _ArtifactRenderStatePayload? _parseArtifactRenderStatePayload(
     if (event is! String || event.trim().isEmpty) {
       return null;
     }
+    // The bridge is visible to authored scripts. Never log arbitrary fields.
+    if (event == 'script_issue') {
+      final kind = decoded['kind'];
+      if (!const {'syntax', 'runtime', 'promise'}.contains(kind)) return null;
+      return _ArtifactRenderStatePayload(event: event, diagnostic: {
+        'kind': kind,
+        for (final key in ['line', 'column'])
+          if (decoded[key] is int) key: decoded[key],
+      });
+    }
     return _ArtifactRenderStatePayload(
       event: event,
       sourceLength: decoded['sourceLength'] is num
@@ -2744,11 +3152,13 @@ _ArtifactRenderStatePayload? _parseArtifactRenderStatePayload(
 class _ArtifactRenderStatePayload {
   const _ArtifactRenderStatePayload({
     required this.event,
+    this.diagnostic = const {},
     this.sourceLength,
     this.artifactRectHeight,
   });
 
   final String event;
+  final Map<String, dynamic> diagnostic;
   final int? sourceLength;
   final double? artifactRectHeight;
 }

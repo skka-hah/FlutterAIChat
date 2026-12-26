@@ -1,33 +1,286 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
+import 'package:ai_chat/pages/artifact_detail_page.dart';
+import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_block.dart';
+import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+
+import '../../helpers/fake_webview_platform.dart';
 
 void main() {
-  testWidgets('renders inline artifact preview without card chrome', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: Scaffold(
-          body: ArtifactBlock(
-            projection: ArtifactTurnProjection(
-              artifactId: 'portfolio-pie',
-              turnId: '7_1',
-              title: '投资组合饼图',
-              type: ArtifactType.html,
-              sourcePath: '/artifacts/7/portfolio-pie.html',
-              source: '<div>artifact</div>',
-              createdAt: DateTime(2026, 4, 30, 10),
-              updatedAt: DateTime(2026, 4, 30, 10),
-            ),
-          ),
+  setUp(() => WebViewPlatform.instance = FakeWebViewPlatform());
+
+  const title = '从单位圆到正弦曲线，观察角度和高度之间的关系';
+  Widget exampleBlock({
+    bool streaming = false,
+    VoidCallback? onLongPress,
+    ArtifactType type = ArtifactType.html,
+    String source = '<div>artifact</div>',
+    Map<String, String> photoUrls = const {},
+  }) {
+    return SizedBox(
+      width: 300,
+      child: ArtifactBlock(
+        onLongPressTitle: onLongPress,
+        projection: ArtifactTurnProjection(
+          artifactId: 'sine',
+          turnId: '7_1',
+          title: title,
+          type: type,
+          sourcePath: '/workspaces/.default/artifacts/sine.html',
+          source: source,
+          photoUrls: photoUrls,
+          isRuntimePreview: streaming,
+          createdAt: DateTime(2026, 4, 30, 10),
+          updatedAt: DateTime(2026, 4, 30, 10),
         ),
       ),
     );
+  }
 
-    expect(find.byType(ArtifactBlock), findsOneWidget);
-    expect(find.byType(ArtifactBlock), findsOneWidget);
+  Widget buildExample({
+    bool streaming = false,
+    VoidCallback? onLongPress,
+    ArtifactType type = ArtifactType.html,
+  }) =>
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+            body: exampleBlock(
+                streaming: streaming, onLongPress: onLongPress, type: type)),
+      );
+
+  testWidgets(
+      'a changed photo grant updates an otherwise stable streaming host',
+      (tester) async {
+    const url = 'https://cdn.example.com/photo.jpg';
+    final id = webSearchPhotoId(url);
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    Widget scene(Map<String, String> photos) => MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: exampleBlock(
+              streaming: true,
+              source: '<p>Intro</p><img data-photo-id="$id">',
+              photoUrls: photos,
+            ),
+          ),
+        );
+    await tester.pumpWidget(scene({id: url}));
+    expect(platform.controllers.single.loadedHtmlStrings.single, contains(url));
+    await tester.pumpWidget(scene({id: url}));
+    expect(platform.controllers, hasLength(1));
+    await tester.pumpWidget(scene({}));
+    expect(platform.controllers, hasLength(2));
+    expect(platform.controllers.last.loadedHtmlStrings.single,
+        isNot(contains(url)));
+  });
+
+  testWidgets('only the final visual can open the detail page', (tester) async {
+    await tester.pumpWidget(buildExample(streaming: true));
+    expect(find.text('生成中'), findsOneWidget);
+    expect(find.text('展开'), findsNothing);
+    final preview = tester.state(find.byType(ArtifactPreviewSurface));
+
+    await tester.pumpWidget(buildExample());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.state(find.byType(ArtifactPreviewSurface)), same(preview));
+    expect(find.text('生成中'), findsNothing);
+    expect(find.text(title), findsOneWidget);
+    expect(find.byType(Card), findsNothing);
+    await tester.tap(find.text('展开'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtifactDetailPage), findsOneWidget);
+    expect(
+        tester
+            .widget<ArtifactPreviewSurface>(
+              find.byType(ArtifactPreviewSurface),
+            )
+            .enableInternalScroll,
+        isTrue);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(ArtifactPreviewSurface)), same(preview));
+  });
+
+  testWidgets('message actions stay outside the interactive surface',
+      (tester) async {
+    var count = 0;
+    await tester.pumpWidget(buildExample(onLongPress: () => count++));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byType(ArtifactPreviewSurface));
+    await tester.pumpAndSettle();
+    expect(count, 0);
+    expect(find.byType(ArtifactDetailPage), findsNothing);
+    await tester.longPress(find.text(title));
+    expect(count, 1);
+  });
+
+  testWidgets('mounts at phone width and promotes the same preloaded WebView',
+      (tester) async {
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    platform.autoCompletePageLoads = false;
+    Widget scene(bool streaming) => MediaQuery(
+          data: const MediaQueryData(
+            gestureSettings: DeviceGestureSettings(touchSlop: 8),
+          ),
+          child: buildExample(streaming: streaming, type: ArtifactType.svg),
+        );
+    await tester.pumpWidget(scene(true));
+    final views = find.byType(WebViewWidget);
+    expect(views, findsOneWidget);
+    expect(tester.getSize(views).width, 300);
+    final view = tester.widget<WebViewWidget>(views);
+    final recognizers = view.platform.params.gestureRecognizers
+        .map((factory) => factory.constructor())
+        .toList();
+    expect(
+        recognizers.whereType<HorizontalDragGestureRecognizer>(), hasLength(1));
+    expect(recognizers.whereType<LongPressGestureRecognizer>(), hasLength(1));
+    expect(recognizers.whereType<VerticalDragGestureRecognizer>(), isEmpty);
+    for (final recognizer in recognizers) {
+      expect(recognizer.gestureSettings?.touchSlop, 8);
+      recognizer.dispose();
+    }
+    platform.controllers.single.firePageFinished();
+    await tester.pump();
+    await tester.pumpWidget(scene(false));
+    expect(views, findsNWidgets(2));
+    final preloaded = tester.element(views.last);
+    platform.controllers.last.firePageFinished();
+    await tester.pump();
+    expect(views, findsOneWidget);
+    expect(tester.element(views), same(preloaded));
+    expect(platform.controllers, hasLength(2));
+  });
+
+  testWidgets(
+      'Android inline content keeps native composition across growth '
+      'and takeover, while the detail view retains its own scrolling',
+      (tester) async {
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    final view = find.byType(WebViewWidget);
+    void expectInline() {
+      final params = tester.widget<WebViewWidget>(view).platform.params;
+      expect(params, isA<AndroidWebViewWidgetCreationParams>());
+      expect(
+          (params as AndroidWebViewWidgetCreationParams)
+              .displayWithHybridComposition,
+          isTrue);
+      expect(params.gestureRecognizers.map((factory) => factory.type),
+          isNot(contains(VerticalDragGestureRecognizer)));
+    }
+
+    Widget scene(bool streaming) => MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ListView(children: [exampleBlock(streaming: streaming)]),
+          ),
+        );
+    await tester.pumpWidget(scene(true));
+    await tester.pump(const Duration(milliseconds: 300));
+    expectInline();
+    final mounted = tester.element(view);
+    final controller = platform.controllers.single;
+    for (final height in [520, 1170, 3024]) {
+      controller.javaScriptChannels['ArtifactHeight']!.onMessageReceived(
+        JavaScriptMessage(message: '$height'),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(tester.getSize(view).height, height.toDouble());
+      expect(tester.element(view), same(mounted));
+      expectInline();
+    }
+    await tester.pumpWidget(scene(false));
+    await tester.pumpAndSettle();
+    expect(tester.element(view), same(mounted));
+    expectInline();
+    await tester.tap(find.text('展开'));
+    await tester.pumpAndSettle();
+    final detail = tester.widget<WebViewWidget>(view);
+    expect(detail.platform.params,
+        isNot(isA<AndroidWebViewWidgetCreationParams>()));
+    expect(detail.platform.params.gestureRecognizers, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('empty HTML waits through a drag and mounts the final page once',
+      (tester) async {
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    Widget scene(bool streaming) => MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ListView(
+              controller: scroll,
+              children: [
+                const SizedBox(height: 100),
+                exampleBlock(
+                  streaming: streaming,
+                  source: streaming ? '' : '<div>artifact</div>',
+                ),
+                const SizedBox(height: 600),
+              ],
+            ),
+          ),
+        );
+    await tester.pumpWidget(scene(true));
+    final placeholder =
+        find.byKey(const Key('artifact-interactive-placeholder'));
+    final originalHeight = tester.getSize(placeholder).height;
+    final drag = await tester.startGesture(tester.getCenter(placeholder));
+    await drag.moveBy(const Offset(0, -90));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, -40));
+    await tester.pumpWidget(scene(false));
+    expect(scroll.offset, greaterThan(0));
+    expect(tester.getSize(placeholder).height, originalHeight);
+    expect(platform.controllers, isEmpty);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(platform.controllers, hasLength(1));
+    expect(find.byType(WebViewWidget), findsOneWidget);
+    expect(placeholder, findsNothing);
+  });
+
+  testWidgets('HTML keeps the painted preview until a drag ends',
+      (tester) async {
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    Widget scene(bool streaming) => MaterialApp(
+          home: Scaffold(
+            body: ListView(children: [
+              exampleBlock(streaming: streaming),
+              const SizedBox(height: 900),
+            ]),
+          ),
+        );
+    await tester.pumpWidget(scene(true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final preview = platform.controllers.single;
+    expect(preview.loadedHtmlStrings.single,
+        contains('<script>window.__applyArtifactPayload__("'));
+    expect(preview.loadedHtmlStrings.single,
+        isNot(contains('<div>artifact</div>')));
+    final drag = await tester.startGesture(const Offset(100, 210));
+    await drag.moveBy(const Offset(0, -80));
+    await tester.pump();
+    await tester.pumpWidget(scene(false));
+    expect(platform.controllers.single, same(preview));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(platform.controllers.single, same(preview));
+    expect(preview.loadedHtmlStrings, hasLength(2));
+    expect(preview.loadedHtmlStrings.last, contains('<div>artifact</div>'));
+    expect(find.byType(WebViewWidget), findsOneWidget);
   });
 }

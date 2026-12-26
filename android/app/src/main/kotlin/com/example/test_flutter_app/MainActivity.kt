@@ -15,9 +15,11 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var dshHostChannel: MethodChannel? = null
+    private var inlineWebViewTouches: InlineWebViewTouches? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        inlineWebViewTouches = InlineWebViewTouches(flutterEngine)
 
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             dshHostChannel = MethodChannel(
@@ -61,6 +63,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        inlineWebViewTouches?.dispose()
+        inlineWebViewTouches = null
         dshHostChannel?.setMethodCallHandler(null)
         dshHostChannel = null
         super.cleanUpFlutterEngine(flutterEngine)

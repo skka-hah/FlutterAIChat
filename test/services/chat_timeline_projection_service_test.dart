@@ -13,6 +13,7 @@ import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
+import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_tool_renderer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1083,6 +1084,80 @@ void main() {
       );
     });
 
+    test('scopes preview photo URLs to successful results in this turn', () {
+      final now = DateTime(2026, 5, 15);
+      String url(int id) => 'https://cdn.example.com/image-$id.jpg';
+      ChatMessage user(int id) => ChatMessage(
+            id: id,
+            timestamp: now,
+            role: MessageRole.user,
+            text: '图文介绍',
+          );
+      ChatMessage result(int id, String name, {String status = 'success'}) =>
+          ChatMessage(
+            id: id,
+            timestamp: now,
+            role: MessageRole.assistant,
+            text: '工具结果',
+            contentType: MessageContentType.toolResult,
+            payloadJson: {
+              'toolName': name,
+              'status': status,
+              'data': {
+                'images': [
+                  {'url': url(id), 'description': 'image $id'}
+                ],
+              },
+            },
+          );
+      final state = RuntimeStreamingPreviewState(messages: [
+        RuntimeStreamingPreviewMessage(
+          messageId: 'preview',
+          createdAt: now,
+          updatedAt: now,
+          blocks: [
+            RuntimeStreamingPreviewBlock(
+              contentBlockId: 'preview:call',
+              blockType: StreamingContentBlockType.toolUse,
+              toolName: 'create_artifact',
+              createdAt: now,
+              updatedAt: now,
+              text: '{"id":"gallery","type":"html","source":"<p>Intro</p>',
+            ),
+          ],
+        )
+      ]);
+      final projection = service.build(
+        groupId: 7,
+        messages: [
+          user(1),
+          result(2, 'web_search'),
+          user(3),
+          result(4, 'fetch_webpage'),
+          result(5, 'image_search'),
+          result(6, 'web_search', status: 'failure'),
+          result(7, 'other'),
+        ],
+        runtimePreviewState: state,
+      );
+      final preview = projection.assistantBlocks
+          .singleWhere((b) => b.type == AssistantTurnBlockType.artifact)
+          .artifactProjection!;
+      expect(preview.turnId, '7_3');
+      expect(preview.source, '<p>Intro</p>');
+      expect(preview.photoUrls, {
+        webSearchPhotoId(url(4)): url(4),
+        webSearchPhotoId(url(5)): url(5),
+      });
+      final next = service.build(
+        groupId: 8,
+        messages: [user(3)],
+        runtimePreviewState: state,
+      );
+      expect(
+          next.assistantBlocks.single.artifactProjection!.photoUrls, isEmpty);
+    });
+
     test(
         'prefers persisted artifact over runtime preview for the same create_artifact tool call',
         () async {
@@ -1140,15 +1215,13 @@ void main() {
               createdAt: DateTime(2026, 4, 30, 10, 0, 1),
               updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
               blocks: [
-                RuntimeStreamingPreviewBlock(
+                _SavedArtifactBlock(
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
                   toolName: 'create_artifact',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
-                  text:
-                      '{"id":"food-rank","type":"html","title":"中国美食","source":"<div>渐进预览</div>"}',
                 ),
               ],
             ),
@@ -1174,6 +1247,7 @@ void main() {
         '<div>最终落盘内容</div>',
       );
       expect(artifactBlocks.single.logicalId, 'artifact:call_artifact_1');
+      expect(artifactBlocks.single.createdAt, DateTime(2026, 4, 30, 10, 0, 1));
 
       await tempDirectory.delete(recursive: true);
     });
@@ -1635,4 +1709,21 @@ void main() {
       await tempDirectory.delete(recursive: true);
     });
   });
+}
+
+// The provider call id and timestamp are sufficient to anchor a saved drawing.
+// New text deltas must not decode the old source again.
+class _SavedArtifactBlock extends RuntimeStreamingPreviewBlock {
+  const _SavedArtifactBlock({
+    required super.contentBlockId,
+    required super.blockType,
+    required super.toolUseId,
+    required super.toolName,
+    required super.createdAt,
+    required super.updatedAt,
+  }) : super(isCompleted: true);
+
+  @override
+  String get text =>
+      throw StateError('Read arguments of an already saved artifact');
 }

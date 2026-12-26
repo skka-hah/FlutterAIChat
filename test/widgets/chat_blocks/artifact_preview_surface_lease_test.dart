@@ -22,6 +22,28 @@ void main() {
     artifactLeaseReattachProbeDelay = const Duration(milliseconds: 300);
   });
 
+  testWidgets('a scripted preview starts once after Android reports a width',
+      (tester) async {
+    var width = 0;
+    platform.javaScriptResultHandler =
+        (js) => js == 'window.innerWidth' ? width : '"success"';
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: ArtifactPreviewSurface(
+          artifactId: 'seed',
+          source: '<canvas></canvas><script>start()</script>',
+          sourcePath: 'test://seed',
+        ),
+      ),
+    ));
+    await tester.pump();
+    final controller = platform.controllers.single;
+    expect(controller.loadedHtmlStrings, isEmpty);
+    width = 320;
+    await tester.pumpAndSettle();
+    expect(controller.loadedHtmlStrings.single, contains('start()'));
+  });
+
   Widget buildArtifactList({
     required ScrollController controller,
     required ArtifactWebViewLeaseCoordinator coordinator,
@@ -229,8 +251,8 @@ class EventRecordingSessionRecorder extends ArtifactRenderSessionRecorder {
       .toList(growable: false);
 
   List<String> leaseStatesFor(String artifactId) => events
-      .where((e) =>
-          e.artifactId == artifactId && e.event == 'lease_state_changed')
+      .where(
+          (e) => e.artifactId == artifactId && e.event == 'lease_state_changed')
       .map((e) => '${e.data['leaseState']}')
       .toList(growable: false);
 }

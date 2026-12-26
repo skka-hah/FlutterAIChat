@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
@@ -8,7 +9,6 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/models/debug/debug_test_case.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
-import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
@@ -16,12 +16,14 @@ import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
 import 'package:ai_chat/services/latest_message_running_status_resolver.dart';
 import 'package:ai_chat/services/runtime_streaming_preview_projector.dart';
 import 'package:ai_chat/services/turn_projection_dispatcher.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -200,13 +202,68 @@ class PendingToolConfirmation {
   final ToolInvocation invocation;
 }
 
+// Select only what can change a timeline row. The raw preview still receives
+// every event, including source bytes needed by the inspector. Unchanged
+// blocks keep their identity when the streaming projector appends a delta.
+class _TimelinePreview {
+  _TimelinePreview(this.state) {
+    const parser = RuntimeArtifactPreviewParser();
+    for (final message in state.messages) {
+      _visible.add((
+        message.messageId,
+        message.createdAt,
+        message.responseId,
+        message.streamTraceId,
+        message.streamTurnId,
+        message.isCompleted,
+      ));
+      for (final block in message.blocks) {
+        final preview = block.isCompleted
+            ? null
+            : parser.parse(
+                message: message,
+                block: block,
+                turnId: message.streamTurnId ?? message.messageId,
+                includePartialHtml: false,
+              );
+        if (preview != null && preview.type == ArtifactType.html) {
+          _visible.add((
+            preview.entryId,
+            preview.artifactId,
+            preview.providerCallId,
+            preview.createdAt,
+            preview.title,
+            RuntimeArtifactPreviewParser.htmlPreviewBoundary(block.text),
+          ));
+        } else {
+          _visible.add(block);
+        }
+      }
+    }
+  }
+
+  final RuntimeStreamingPreviewState state;
+  final _visible = <Object>[];
+
+  @override
+  bool operator ==(Object other) =>
+      other is _TimelinePreview && listEquals(_visible, other._visible);
+
+  @override
+  int get hashCode => Object.hashAll(_visible);
+}
+
 /// Single projection snapshot used by timeline widgets and waiting-state
 /// providers so they consume one consistent derived view.
 final chatTimelineProjectionProvider = Provider<ChatTimelineProjection>((ref) {
   final groupId = ref.watch(currentGroupProvider)?.id;
   final messages = ref.watch(messagesProvider);
   final runtimeDraft = ref.watch(runtimeAssistantDraftProvider);
-  final runtimePreviewState = ref.watch(runtimeStreamingPreviewStateProvider);
+  final runtimePreviewState = ref
+      .watch(
+        runtimeStreamingPreviewStateProvider.select(_TimelinePreview.new),
+      )
+      .state;
   return ref.watch(chatTimelineProjectionServiceProvider).build(
         messages: messages,
         groupId: groupId,
@@ -351,34 +408,6 @@ class RuntimeStreamingPreviewController
   void publish(StreamingMessageEvent event) {
     if (!mounted) {
       return;
-    }
-
-    // Log tool_use events for artifact diagnosis
-    if (event is StreamingContentBlockStartEvent &&
-        event.blockType == StreamingContentBlockType.toolUse) {
-      Logger.temp(
-        'RuntimeStreamingPreviewController',
-        'tool_use block started',
-        reason: 'diagnose streaming performance',
-        data: {
-          'messageId': event.messageId,
-          'contentBlockId': event.contentBlockId,
-          'toolName': event.toolName,
-        },
-      );
-    }
-    if (event is StreamingContentBlockDeltaEvent &&
-        event.deltaType == StreamingContentDeltaType.inputJson) {
-      Logger.temp(
-        'RuntimeStreamingPreviewController',
-        'inputJson delta received',
-        reason: 'diagnose streaming performance',
-        data: {
-          'messageId': event.messageId,
-          'contentBlockId': event.contentBlockId,
-          'valueLength': event.value.length,
-        },
-      );
     }
 
     final now = DateTime.now();
@@ -530,20 +559,6 @@ class RuntimeStreamingPreviewController
     final newState = _projector.currentState();
     final eventCount = _pendingPublishedEventCount;
     _pendingPublishedEventCount = 0;
-
-    Logger.temp(
-      'RuntimeStreamingPreviewController',
-      'state flushed',
-      reason: 'diagnose streaming performance',
-      data: {
-        'eventCount': eventCount,
-        'messageCount': newState.messages.length,
-        'totalBlocks': newState.messages.fold<int>(
-          0,
-          (sum, msg) => sum + msg.blocks.length,
-        ),
-      },
-    );
 
     state = newState;
 

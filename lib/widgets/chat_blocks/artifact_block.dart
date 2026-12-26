@@ -1,7 +1,11 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
+import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/pages/artifact_detail_page.dart';
-import 'package:ai_chat/utils/logger.dart';
+import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 final Map<String, GlobalKey> _artifactPreviewSurfaceKeys =
@@ -14,61 +18,109 @@ GlobalKey _artifactPreviewSurfaceKeyFor(String cacheKey) {
   );
 }
 
-/// Lightweight inline artifact card.
+/// Keeps chart gestures separate from the title and full-screen action.
 class ArtifactBlock extends StatelessWidget {
   const ArtifactBlock({
     super.key,
     required this.projection,
     this.logicalId,
+    this.onLongPressTitle,
   });
 
+  /// Runtime or persisted visual shown in the conversation.
   final ArtifactTurnProjection? projection;
+
+  /// Timeline identity shared across the streaming and final projections.
   final String? logicalId;
+
+  /// Opens the surrounding message actions without intercepting the WebView.
+  final VoidCallback? onLongPressTitle;
 
   @override
   Widget build(BuildContext context) {
     final artifact = projection;
-    Logger.temp(
-      'ArtifactBlock',
-      'build called',
-      reason: 'diagnose streaming performance',
-      data: {
-        'hasArtifact': artifact != null,
-        'artifactId': artifact?.artifactId ?? 'null',
-        'logicalId': logicalId ?? 'null',
-        'previewCacheKey': artifact == null
-            ? 'null'
-            : _buildArtifactPreviewCacheKey(artifact),
-        'sourceLength': artifact?.source?.length ?? 0,
-        'sourcePath': artifact?.sourcePath ?? 'null',
-      },
-    );
     if (artifact == null) {
       return const SizedBox.shrink();
     }
-    final previewCacheKey = _buildArtifactPreviewCacheKey(artifact);
 
-    return GestureDetector(
-      key: ValueKey('inner_gesture_$previewCacheKey'),
-      behavior: HitTestBehavior.opaque,
-      onLongPress: () {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => ArtifactDetailPage(projection: artifact),
+    final spec =
+        Theme.of(context).extension<AppThemeSpec>() ?? AppThemeSpec.light();
+    final spacing = spec.core.spacing;
+    final hasSource = !artifact.isRuntimePreview &&
+        (artifact.source?.trim().isNotEmpty ?? false);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: spacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onLongPress: onLongPressTitle,
+                  child: Text(
+                    artifact.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.uiStyle(
+                      context: context,
+                      color: spec.semantic.text.primary,
+                      fontSize: 16,
+                      height: 1.4,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(width: spacing.xs),
+              if (artifact.isRuntimePreview)
+                SizedBox(
+                  height: kMinInteractiveDimension,
+                  child: Center(
+                    child: Text(
+                      '生成中',
+                      style: AppTypography.uiStyle(
+                        context: context,
+                        color: spec.semantic.text.secondary,
+                        fontSize: 13,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+                )
+              else if (hasSource)
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ArtifactDetailPage(projection: artifact),
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: spec.semantic.text.secondary,
+                    overlayColor: spec.semantic.interaction.focus,
+                    padding: EdgeInsets.symmetric(horizontal: spacing.xs),
+                    textStyle: AppTypography.uiStyle(
+                      context: context,
+                      color: spec.semantic.text.secondary,
+                      fontSize: 14,
+                      height: 1.4,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  icon: const Icon(Icons.open_in_full_rounded, size: 16),
+                  label: const Text('展开'),
+                ),
+            ],
           ),
-        );
-      },
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: ArtifactPreviewSurface(
-          key: _artifactPreviewSurfaceKeyFor(previewCacheKey),
-          artifactId: artifact.artifactId,
-          source: artifact.source,
-          sourcePath: artifact.sourcePath,
-          isRuntimePreview: artifact.isRuntimePreview,
-          turnId: artifact.turnId,
-          providerCallId: artifact.providerCallId,
-        ),
+          _StableArtifactPreview(
+            key: _artifactPreviewSurfaceKeyFor(
+                _buildArtifactPreviewCacheKey(artifact)),
+            artifact: artifact,
+          ),
+        ],
       ),
     );
   }
@@ -83,5 +135,52 @@ class ArtifactBlock extends StatelessWidget {
       return 'artifact:$providerCallId';
     }
     return 'artifact:${artifact.turnId}:${artifact.artifactId}';
+  }
+}
+
+// The global key moves the cache with the preview when the tail anchor moves
+// to the next message. The title and its callbacks are always current.
+class _StableArtifactPreview extends StatefulWidget {
+  const _StableArtifactPreview({required super.key, required this.artifact});
+  final ArtifactTurnProjection artifact;
+
+  @override
+  State<_StableArtifactPreview> createState() => _StableArtifactPreviewState();
+}
+
+class _StableArtifactPreviewState extends State<_StableArtifactPreview> {
+  ArtifactPreviewSurface? _surface;
+
+  // Text and status updates elsewhere in the conversation must not rebuild
+  // an unchanged platform view. Theme dependencies remain on the surface.
+  @override
+  Widget build(BuildContext context) {
+    final artifact = widget.artifact;
+    final interactive = artifact.type == ArtifactType.html;
+    final source = interactive && artifact.isRuntimePreview
+        ? RuntimeArtifactPreviewParser.previewMarkup(artifact.source)
+        : artifact.source;
+    final previous = _surface;
+    if (previous != null &&
+        previous.artifactId == artifact.artifactId &&
+        previous.turnId == artifact.turnId &&
+        previous.providerCallId == artifact.providerCallId &&
+        previous.sourcePath == artifact.sourcePath &&
+        previous.waitForInteractiveContent == interactive &&
+        previous.isRuntimePreview == artifact.isRuntimePreview &&
+        mapEquals(previous.photoUrls, artifact.photoUrls) &&
+        previous.source == source) {
+      return previous;
+    }
+    return _surface = ArtifactPreviewSurface(
+      artifactId: artifact.artifactId,
+      source: source,
+      photoUrls: artifact.photoUrls,
+      waitForInteractiveContent: interactive,
+      sourcePath: artifact.sourcePath,
+      isRuntimePreview: artifact.isRuntimePreview,
+      turnId: artifact.turnId,
+      providerCallId: artifact.providerCallId,
+    );
   }
 }

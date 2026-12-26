@@ -215,6 +215,55 @@ void main() {
       );
     });
 
+    test('HTML updates the timeline before JSON closes and skips script deltas',
+        () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(selectedMessagesNotifierProvider).setMessages([
+        ChatMessage(id: 30, text: '画图', role: MessageRole.user),
+      ]);
+      final notifier =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      notifier.publish(const StreamingMessageStartEvent(messageId: 'm'));
+      notifier.publish(const StreamingContentBlockStartEvent(
+        messageId: 'm',
+        contentBlockId: 'm:tool:c',
+        blockType: StreamingContentBlockType.toolUse,
+        toolUseId: 'c',
+        toolName: 'create_artifact',
+      ));
+      Future<void> append(String value) async {
+        notifier.publish(StreamingContentBlockDeltaEvent(
+          messageId: 'm',
+          contentBlockId: 'm:tool:c',
+          deltaType: StreamingContentDeltaType.inputJson,
+          value: value,
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+
+      await append(
+          '{"id":"diagram","type":"html","title":"Demo","source":"<div>');
+      final first = container.read(chatTimelineProjectionProvider);
+      await append('first</div>');
+      final visible = container.read(chatTimelineProjectionProvider);
+      expect(visible, isNot(same(first)));
+      expect(visible.assistantBlocks.single.artifactProjection?.source,
+          '<div>first</div>');
+      await append('<script>const starts = 1;');
+      await append('if (starts > 0) {');
+      expect(container.read(chatTimelineProjectionProvider), same(visible));
+      expect(
+          container
+              .read(runtimeStreamingPreviewStateProvider)
+              .messages
+              .single
+              .blocks
+              .single
+              .text,
+          endsWith('if (starts > 0) {'));
+    });
+
     test('reading timeline projection does not mutate streaming trace state',
         () async {
       final container = ProviderContainer();

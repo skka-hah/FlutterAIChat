@@ -62,7 +62,8 @@ void main() {
     expect(resolveWebviewDebugReplayTargetLength(50000, 1200), 1200);
   });
 
-  test('resolveStreamingInterval divides total playback duration by chunk count',
+  test(
+      'resolveStreamingInterval divides total playback duration by chunk count',
       () {
     expect(
       resolveWebviewDebugStreamingInterval(
@@ -82,21 +83,22 @@ void main() {
 
   testWidgets('fixed clock banner stays visible while the page scrolls',
       (tester) async {
-    final tempRoot = await Directory.systemTemp.createTemp(
+    // Widget tests use a fake clock. Prepare real files before pumping frames.
+    final tempRoot = Directory.systemTemp.createTempSync(
       'webview_debug_page_clock_test',
     );
     addTearDown(() async {
       await tester.binding.setSurfaceSize(null);
-      if (await tempRoot.exists()) {
-        await tempRoot.delete(recursive: true);
+      if (tempRoot.existsSync()) {
+        tempRoot.deleteSync(recursive: true);
       }
     });
 
     final artifactRoot = Directory(
       '${tempRoot.path}/agent/workspaces/.default/artifacts',
     );
-    await artifactRoot.create(recursive: true);
-    await File('${artifactRoot.path}/sample-artifact.html').writeAsString(
+    artifactRoot.createSync(recursive: true);
+    File('${artifactRoot.path}/sample-artifact.html').writeAsStringSync(
       '<div>${List.filled(400, 'artifact body').join(' ')}</div>',
     );
 
@@ -115,8 +117,13 @@ void main() {
       ),
     );
 
-    await tester.pump();
-    await tester.pump();
+    // Directory enumeration and file reads need real event-loop turns.
+    for (var i = 0; i < 100 && find.byType(ListView).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    expect(find.byType(ListView), findsOneWidget);
 
     final clockBanner = find.byKey(const Key('webview-debug-clock-banner'));
     expect(clockBanner, findsOneWidget);

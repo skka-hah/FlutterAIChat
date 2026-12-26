@@ -18,6 +18,8 @@ class ToolPresentationBlockProjector {
 
   List<AssistantTurnBlock> project({
     required List<ToolPresentationEvent> events,
+    /// Stop unfinished steps in closed turns while preserving real results.
+    Set<String> interruptedTurns = const {},
   }) {
     if (events.isEmpty) {
       return const <AssistantTurnBlock>[];
@@ -55,6 +57,7 @@ class ToolPresentationBlockProjector {
         ToolPresentationEventPhase.awaitingConfirmation ||
         ToolPresentationEventPhase.running =>
           _buildWorkflowBlock(
+            interrupted: interruptedTurns.contains(event.turnId),
             event: event,
             sequence: nextSequence,
           ),
@@ -66,6 +69,7 @@ class ToolPresentationBlockProjector {
   }
 
   AssistantTurnBlock _buildWorkflowBlock({
+    required bool interrupted,
     required ToolPresentationEvent event,
     required int sequence,
   }) {
@@ -75,7 +79,9 @@ class ToolPresentationBlockProjector {
       toolName: event.toolName,
       title: (event.data['summary'] ?? '').toString(),
       summary: (event.data['summary'] ?? '').toString(),
-      status: _stepStatusForPhase(event.phase),
+      status: interrupted && event.phase == ToolPresentationEventPhase.running
+          ? ToolWorkflowStepStatus.cancelled
+          : _stepStatusForPhase(event.phase),
       requiresConfirmation: event.data['requiresConfirmation'] == true,
       executionPolicy: event.data['executionPolicy'] as String?,
       toolAccess: event.data['toolAccess'] is Map

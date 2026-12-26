@@ -13,6 +13,7 @@ class ChatTimelineProjection {
     this.pendingToolConfirmation,
     this.assistantBlocks = const <AssistantTurnBlock>[],
     this.toolPresentationEvents = const <ToolPresentationEvent>[],
+    this.interruptedTurns = const <String>{},
     this.runtimeAssistantDraft,
     this.runtimePreviewState = const RuntimeStreamingPreviewState(),
   });
@@ -28,6 +29,9 @@ class ChatTimelineProjection {
 
   /// Standardized tool phase events for pluggable presentation consumers.
   final List<ToolPresentationEvent> toolPresentationEvents;
+
+  /// Timeline turns closed by an interruption, even without a tool result.
+  final Set<String> interruptedTurns;
 
   /// Runtime-only stage draft used to render active streaming/reasoning UI.
   final RuntimeAssistantDraft? runtimeAssistantDraft;

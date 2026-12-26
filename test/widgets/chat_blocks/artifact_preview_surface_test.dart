@@ -1,9 +1,37 @@
+import 'package:html/parser.dart' as html;
+import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('streaming and saved hosts allow only known photo paths', () {
+    const url = 'https://cdn.example.com/pic.jpg?width=720&height=480';
+    final id = webSearchPhotoId(url);
+    final preview = buildArtifactPreviewDocument(photoUrls: {
+      id: url,
+      'forged': 'https://wrong.example.com/other.png',
+    });
+    final saved = buildFinalArtifactPreviewDocument(
+        '<img data-photo-id="$id" src="https://cdn.example.com/pic.jpg?width=720&amp;height=480">'
+        '<img data-photo-id="fake" src="https://wrong.example.com/other.png">');
+    for (final document in [preview, saved]) {
+      final csp = html
+          .parse(document)
+          .querySelector('meta[http-equiv="Content-Security-Policy"]')!
+          .attributes['content']!;
+      expect(csp,
+          contains('img-src data: blob: https://cdn.example.com/pic.jpg;'));
+      expect(csp, isNot(contains('wrong.example.com')));
+      expect(csp, isNot(contains('width=720')));
+      expect(document, contains('no-referrer'));
+    }
+    expect(preview, isNot(contains('wrong.example.com')));
+    expect(preview, contains(url));
+    expect(buildArtifactPreviewDocument(), contains('img-src data: blob:;'));
+  });
+
   testWidgets(
       'mounts artifact preview without inherited widget initState error',
       (WidgetTester tester) async {
@@ -166,6 +194,48 @@ void main() {
     expect(document, isNot(contains(source)));
   });
 
+  test('preserves author scripts and native Canvas behavior', () {
+    const source = '''<canvas id="cv"></canvas><script>
+      const color = getComputedStyle(document.documentElement)
+        .getPropertyValue('--app-artifact-accent').trim();
+      cv.getContext('2d').fillStyle = color;
+      const example = '<html><head><title>Example</title></head></html>';
+    </script>''';
+    final page = buildFinalArtifactPreviewDocument(
+      source,
+      hostCssVariables: const {'--app-artifact-accent': '#7c3145'},
+    );
+    expect(page, contains(source));
+    expect(page, contains('<div id="artifact-root">'));
+    expect(page, isNot(contains('window.CanvasRenderingContext2D')));
+    expect(page.indexOf('__artifactScriptIssue__'),
+        inInclusiveRange(0, page.indexOf(source)));
+  });
+
+  test('injects only after a real opening tag and preserves line endings', () {
+    const preamble =
+        '<!-- <head> -->\r\n<!DOCTYPE HTML>\r\n<html>\r\n<head title="a > b">';
+    const body = '<title>A</title></head><body>Hi</body></html>';
+    final page = buildFinalArtifactPreviewDocument(preamble + body);
+    expect(page, startsWith(preamble));
+    expect(page, endsWith(body));
+    expect(page, contains('Content-Security-Policy'));
+  });
+
+  test('both hosts skip the zero-width Android layout and remeasure on resize',
+      () {
+    for (final html in [
+      buildArtifactPreviewDocument(),
+      buildFinalArtifactPreviewDocument('<p>说明</p>'),
+    ]) {
+      final reporter = html.substring(html.indexOf('const postHeight ='));
+      final guard = reporter.indexOf('if (!root || !root.clientWidth) return;');
+      expect(guard, isNonNegative);
+      expect(guard, lessThan(reporter.indexOf('const artifactRectHeight')));
+      expect(reporter, contains('observer.observe(document.documentElement)'));
+    }
+  });
+
   test('injects height reporter script into preview document', () {
     final document = buildArtifactPreviewDocument();
 
@@ -184,9 +254,11 @@ void main() {
       () {
     final document = buildArtifactPreviewDocument();
 
-    expect(document, contains('requestAnimationFrame(window.__artifactHeight__)'));
+    expect(
+        document, contains('requestAnimationFrame(window.__artifactHeight__)'));
     expect(document, isNot(contains('window.__artifactHeight__();')));
-    expect(document, isNot(contains('setTimeout(window.__artifactHeight__, 50)')));
+    expect(
+        document, isNot(contains('setTimeout(window.__artifactHeight__, 50)')));
     expect(
       document,
       isNot(contains('setTimeout(window.__artifactHeight__, 150)')),
@@ -212,6 +284,16 @@ void main() {
     expect(document, isNot(contains('executeArtifactScripts')));
     expect(document, isNot(contains("document.createElement('script')")));
     expect(document, isNot(contains('original.replaceWith')));
+  });
+
+  test('header in a fragment keeps the same root as the streaming preview', () {
+    const source = '<header>Result</header><section class="viz">42</section>';
+    final document = buildFinalArtifactPreviewDocument(source);
+
+    expect(document, contains('<div id="artifact-root">'));
+    expect(document, contains(source));
+    expect(document.indexOf('Content-Security-Policy'),
+        lessThan(document.indexOf('<header>')));
   });
 
   test('final preview document loads the complete source with host injection',
@@ -309,7 +391,8 @@ void main() {
     expect(clampArtifactPreviewHeight(5000, viewportHeight: 800), 5000);
   });
 
-  test('runtime preview height stays monotonic when a smaller sample arrives', () {
+  test('runtime preview height stays monotonic when a smaller sample arrives',
+      () {
     expect(
       resolveNextArtifactPreviewHeight(
         currentAppliedHeight: 440,
@@ -336,7 +419,9 @@ void main() {
     );
   });
 
-  test('runtime preview applies growth immediately but not shrink or final updates', () {
+  test(
+      'runtime preview applies growth immediately but not shrink or final updates',
+      () {
     expect(
       shouldApplyArtifactHeightImmediately(
         currentAppliedHeight: 260,
@@ -371,7 +456,8 @@ void main() {
     );
   });
 
-  test('runtime preview starts a resize shield only for external-height growth', () {
+  test('runtime preview starts a resize shield only for external-height growth',
+      () {
     expect(
       shouldStartArtifactHeightRenderShield(
         currentAppliedHeight: 260,
@@ -410,7 +496,8 @@ void main() {
     );
   });
 
-  test('continues height render probing only while render height still lags', () {
+  test('continues height render probing only while render height still lags',
+      () {
     expect(
       shouldContinueArtifactHeightRenderProbe(
         configuredHeight: 440,
@@ -535,9 +622,31 @@ void main() {
     expect(styles, contains(':root'));
     expect(styles, contains('--app-artifact-page-bg: #faf9f5;'));
     expect(styles, contains('--app-artifact-chart-1: #c96442;'));
-    expect(styles, contains('html, body'));
-    expect(styles, contains('#artifact-root'));
-    expect(styles, isNot(contains('background: transparent')));
+    // Controls can be transparent, but both page surfaces must paint paper.
+    for (final selector in ['html, body', '#artifact-root']) {
+      final declarations = styles.split('$selector {')[1].split('}').first;
+      expect(declarations, contains('background: var(--app-artifact-page-bg'));
+      expect(declarations, isNot(contains('background: transparent')));
+    }
+  });
+
+  test('paints and tracks native ranges without requiring a layout class', () {
+    final preview = buildArtifactPreviewDocument();
+    final finalPage = buildFinalArtifactPreviewDocument(
+      '<article><label>Time<input type="range"></label></article>',
+    );
+    const slider = ':where(#artifact-root, .viz) :where(input[type=range])';
+    for (final document in [preview, finalPage]) {
+      expect(document, contains('$slider::-webkit-slider-thumb'));
+      expect(document, contains('$slider::-webkit-slider-runnable-track'));
+      expect(document, contains('touch-action: pan-y'));
+      expect(document, contains('prefers-reduced-motion: no-preference'));
+      expect(document, contains('min-height: 44px'));
+    }
+    expect(preview, isNot(contains("addEventListener('pointerdown'")));
+    expect(finalPage, contains("addEventListener('pointerdown'"));
+    expect(finalPage, contains("input.matches('$slider:enabled')"));
+    expect(finalPage, contains("'pointercancel', 'lostpointercapture'"));
   });
 
   test('rebuilds runtime host when preview restarts after final takeover', () {

@@ -30,7 +30,7 @@
 - 长期记忆：`/memories` 作为全局 file-based memory 目录，已完成存储层；运行时会自动加载 `MEMORY.md` 索引，并通过 `side` 辅助选择少量相关 topic files 注入 runtime user context，后台自动抽取作为后续环节补齐
 - 工具调用工作流：支持搜索、网页读取、文件类工具和结果展示，并可在执行前确认高风险操作
 - 结构化追问与恢复：当模型需要补充信息时，可以在同一轮对话中发起问题卡片，等待用户回答后继续执行
-- 可视化回答：支持生成 inline artifact，在回答中插入 HTML / SVG 形式的图表、表格或交互式说明；解释增强型 artifact 会先读取配套 guideline，再按项目级 design token 渲染
+- 可视化回答支持内联 HTML、SVG、Canvas 和 JavaScript。HTML 中已闭合的内容和带 viewBox 的 SVG 直属图形可在生成中逐步显示。同一组内的图形和文字等该组闭合后一起显示。列表滑动时暂存最新 HTML 片段，停下后继续绘制。完整页面接管时才运行交互脚本，依赖脚本的 Canvas 在此时绘制。Android 内联 WebView 使用原生混合合成，文档增长时按实际高度布局，避免拉伸旧帧。图内可点按或横拖，纵向滑动继续阅读聊天。点击标题旁的「展开」可放大查看或切换到源码。
 - 可配置模型接入：支持 provider-first 的多提供方、多模型配置，并可在设置页测试模型连通性
 - 可扩展 skills：支持安装、启用和停用本地 skills，为运行时 Agent 增加额外能力
 
