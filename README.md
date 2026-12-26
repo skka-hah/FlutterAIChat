@@ -41,6 +41,13 @@
 - 长对话上下文基础设施：内建 summary snapshot、token budget 控制和 recent-turn working set，兼顾连续性与成本
 - 面向真实接入的验证链路：提供多 provider 兼容、live contract tests、Web 固定 origin 回归和 Android 真机 smoke 脚本
 
+## 界面设计系统
+
+- `lib/theme/app_theme_spec.dart` 定义 Claude 和 Olive Paper 的纸面、文字、操作、状态与图表色。两套都是浅色主题，主题 ID 和用户选择由 `AppThemeController` 管理。
+- `AppTheme.fromSpec` 在应用根部通过 `AppComponentTheme` 统一按钮、输入、选择、列表、弹窗、进度与路由过渡。`app_control_style.dart` 提供排版和减少动态效果的入口。
+- `lib/widgets/shared/` 提供跨页面的表面、导航按钮、状态徽标、分段选择、紧凑开关、表单、按压反馈和底部面板。调用方提供数据和回调，控件不持有业务状态。
+- 回答里的图表和图解复用上述主题与控件。只有数据解析、图形绘制和局部联动属于轻组件层。
+
 ## 启动流程
 
 - `runApp()` 前只做最小化系统初始化，避免把数据库、设置、LLM 运行时和工具装配都堆在冷启动首屏前

@@ -263,6 +263,8 @@ To add or extend provider support:
 - Prefer continuing on the current `main` branch and in the current workspace unless the user explicitly requests a different branch or a separate worktree.
 - New or updated spec/design/plan docs under `docs/superpowers/` must be written in Chinese.
 - When adding a new feature, explicitly consider whether logging coverage, automated tests, `README.md`, `AGENTS.md`, and backlog/todo docs also need updates.
+- Use `AppThemeSpec` and `AppComponentTheme` for palette and Material defaults. Reuse the app controls in `lib/widgets/shared/` across features. Keep model, routing, and provider decisions outside shared controls.
+- Use `AppMotion` and `context.motionDuration` for custom UI transitions. Check both built-in palettes and reduced motion when changing shared controls.
 - New modal bottom sheet UI should default to the shared `showAppBottomSheet` entry and shared outer shell unless the task explicitly requires a different presentation primitive.
 - Settings-domain pages must preserve the approved layering rules:
   - Level-1 settings page is overview-first and should show as much current state as is practical.

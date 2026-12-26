@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:flutter/material.dart';
 
-import '../../theme/app_motion.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme_spec.dart';
@@ -24,7 +24,7 @@ Future<T?> showAppBottomSheet<T>({
   bool useSafeArea = true,
   bool useRootNavigator = false,
 }) {
-  final motion = Theme.of(context).extension<AppMotion>()!;
+  final motion = AppThemeSpec.of(context).core.motion;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -33,8 +33,8 @@ Future<T?> showAppBottomSheet<T>({
     enableDrag: true,
     backgroundColor: Colors.transparent,
     sheetAnimationStyle: AnimationStyle(
-      duration: motion.standard,
-      reverseDuration: motion.quick,
+      duration: context.motionDuration(motion.standard),
+      reverseDuration: context.motionDuration(motion.quick),
     ),
     builder: (_) => AppBottomSheetScaffold(
       mode: mode,
@@ -88,7 +88,7 @@ class AppBottomSheetScaffold extends StatelessWidget {
     final shell = Container(
       key: const ValueKey('app-bottom-sheet'),
       decoration: BoxDecoration(
-        color: colors.chatBackground,
+        color: colors.paper,
         borderRadius: BorderRadius.vertical(top: Radius.circular(radius.lg)),
       ),
       child: Padding(
@@ -100,8 +100,8 @@ class AppBottomSheetScaffold extends StatelessWidget {
             Center(
               child: Container(
                 key: const ValueKey('app-bottom-sheet-drag-handle'),
-                width: 42,
-                height: 4,
+                width: spacing.xl * 2,
+                height: spacing.xxs,
                 decoration: BoxDecoration(
                   color: colors.secondaryText.withValues(alpha: 0.28),
                   borderRadius: BorderRadius.circular(radius.pill),
@@ -117,16 +117,17 @@ class AppBottomSheetScaffold extends StatelessWidget {
                   spacing.sm,
                 ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if ((title ?? '').trim().isNotEmpty)
                       Text(
                         title!.trim(),
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              color: colors.primaryText,
-                              fontWeight: FontWeight.w700,
-                            ),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: colors.primaryText,
+                                  fontWeight: FontWeight.w600,
+                                ),
                       ),
                     if ((subtitle ?? '').trim().isNotEmpty) ...[
                       SizedBox(height: spacing.xs),

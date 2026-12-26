@@ -18,7 +18,21 @@ class AppTheme {
             ? const ColorScheme.dark()
             : const ColorScheme.light())
         .copyWith(
-      primary: spec.workflowRunning,
+      primary: spec.actionInk,
+      error: spec.semantic.state.error,
+      onError: spec.semantic.text.inverse,
+      surfaceContainerLowest: spec.paper,
+      surfaceContainerLow: spec.chatBackground,
+      surfaceContainer: spec.structuredSurface,
+      surfaceContainerHigh: spec.userBubbleSurface,
+      surfaceContainerHighest: spec.toolOutcomeSurface,
+      onSurfaceVariant: spec.secondaryText,
+      outline: spec.semantic.interaction.border,
+      primaryContainer: spec.structuredSurface,
+      onPrimaryContainer: spec.primaryText,
+      secondaryContainer: spec.userBubbleSurface,
+      onSecondaryContainer: spec.primaryText,
+      surfaceTint: Colors.transparent,
       secondary: spec.workflowSuccess,
       surface: spec.assistantSurface,
       onSurface: spec.primaryText,
@@ -27,7 +41,7 @@ class AppTheme {
       outlineVariant: spec.divider,
     );
 
-    return ThemeData(
+    final base = ThemeData(
       useMaterial3: true,
       fontFamily: spec.core.typography.uiFontFamily,
       colorScheme: colorScheme,
@@ -41,12 +55,9 @@ class AppTheme {
       ),
       canvasColor: spec.settingsPanelBackground,
       splashFactory: NoSplash.splashFactory,
-      highlightColor: Colors.transparent,
-      hoverColor: Colors.transparent,
-      inputDecorationTheme: AppComponentTheme.inputDecorationTheme(
-        spec,
-      ),
-      cardTheme: AppComponentTheme.cardTheme(spec),
+      highlightColor: spec.primaryText.withValues(alpha: .055),
+      hoverColor: spec.primaryText.withValues(alpha: .04),
+      focusColor: spec.semantic.interaction.focus.withValues(alpha: .1),
       dividerColor: spec.divider,
       iconTheme: IconThemeData(color: spec.primaryText),
       appBarTheme: AppBarTheme(
@@ -62,5 +73,6 @@ class AppTheme {
         spec.core.motion,
       ],
     );
+    return AppComponentTheme.apply(base, spec);
   }
 }

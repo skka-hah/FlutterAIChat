@@ -29,48 +29,45 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
   factory AppThemeSpec.dark() => AppThemeSpec.olivePaper();
 
   factory AppThemeSpec.claude() {
-    // Claude app tonal hierarchy:
-    //   bg-100 (paper)   → page / reading
-    //   bg-200 (panel)   → composer / structural cards / workflow shells
-    //   bg-300 (sunken)  → tool inline / user bubble / muted surfaces
-    //   bg-400 (recessed)→ tool results / artifact muted
+    // Warm neutral canvas, lifted paper, and a restrained terracotta accent.
     const surfaces = AppSurfaceSemanticTokens(
-      pageBackground: Color(0xFFFAF9F5),
-      panelBackground: Color(0xFFF0EEE6),
-      readingSurface: Color(0xFFFAF9F5),
-      userBubbleSurface: Color(0xFFEDE6D6),
-      toolInlineSurface: Color(0xFFEDE6D6),
-      toolResultSurface: Color(0xFFE5DDC9),
-      dangerSurface: Color(0xFFFBF1E8),
-      structuralSurface: Color(0xFFF0EEE6),
+      pageBackground: Color(0xFFF9F8F5),
+      panelBackground: Color(0xFFFFFEFC),
+      readingSurface: Color(0xFFF9F8F5),
+      userBubbleSurface: Color(0xFFEFEDE7),
+      toolInlineSurface: Color(0xFFF1EFEA),
+      toolResultSurface: Color(0xFFEAE8E2),
+      dangerSurface: Color(0xFFFCF0ED),
+      structuralSurface: Color(0xFFF1F0EB),
     );
     const text = AppTextSemanticTokens(
-      primary: Color(0xFF1F1F1E),
-      secondary: Color(0xFF3D3D3A),
-      tertiary: Color(0xFF75726A),
+      primary: Color(0xFF22221F),
+      secondary: Color(0xFF585752),
+      tertiary: Color(0xFF6C6A64),
       inverse: Colors.white,
     );
     const state = AppStateSemanticTokens(
-      running: Color(0xFFC96442),
-      success: Color(0xFF6F8C4C),
-      warning: Color(0xFFD4A347),
-      error: Color(0xFFBE2222),
-      info: Color(0xFF8A5A44),
+      running: Color(0xFFB75132),
+      success: Color(0xFF397053),
+      warning: Color(0xFF875715),
+      error: Color(0xFFB3322C),
+      info: Color(0xFF426789),
     );
     const chart = AppChartSemanticTokens(
-      series1: Color(0xFFC96442),
-      series2: Color(0xFF2F6A4F),
-      series3: Color(0xFF9A6C37),
-      series4: Color(0xFF8A5A44),
-      series5: Color(0xFF7C6A58),
-      grid: Color(0xFFE8E6DC),
-      axis: Color(0xFF75726A),
-      highlight: Color(0xFF1F1F1E),
+      series1: Color(0xFFC76340),
+      series2: Color(0xFF287369),
+      series3: Color(0xFF6086B0),
+      series4: Color(0xFFBD883C),
+      series5: Color(0xFF8676A6),
+      grid: Color(0xFFE8E7E2),
+      axis: Color(0xFF6C6A64),
+      highlight: Color(0xFF22221F),
     );
     const interactions = AppInteractionSemanticTokens(
-      border: Color(0xFFD9D6CC),
-      focus: Color(0xFFC96442),
-      subtleBorder: Color(0xFFE8E6DC),
+      actionInk: Color(0xFF22221F),
+      border: Color(0xFFDAD8D1),
+      focus: Color(0xFFAC4C30),
+      subtleBorder: Color(0xFFEAE8E2),
     );
 
     return AppThemeSpec(
@@ -105,52 +102,53 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
         interaction: interactions,
       ),
       markdown: const MarkdownTokens(
-        codeBlockBackground: Color(0xFFE6E2D6),
-        codePanelBackground: Color(0xFFF0EBDD),
-        codeForeground: Color(0xFF31414A),
-        copySuccessAccent: Color(0xFF6F8C4C),
+        codeBlockBackground: Color(0xFFEEEDE8),
+        codePanelBackground: Color(0xFFF4F3EF),
+        codeForeground: Color(0xFF313633),
+        copySuccessAccent: Color(0xFF397053),
       ),
     );
   }
 
   factory AppThemeSpec.olivePaper() {
     const surfaces = AppSurfaceSemanticTokens(
-      pageBackground: Color(0xFFF3F1EC),
-      panelBackground: Color(0xFFE3E4DE),
-      readingSurface: Color(0xFFECE7DE),
-      userBubbleSurface: Color(0xFFD6DBD2),
-      toolInlineSurface: Color(0xFFDDE4D8),
-      toolResultSurface: Color(0xFFE1E8DE),
-      dangerSurface: Color(0xFFEEE2D7),
-      structuralSurface: Color(0xFFE6E1D6),
+      pageBackground: Color(0xFFF5F7F4),
+      panelBackground: Color(0xFFFEFFFD),
+      readingSurface: Color(0xFFF5F7F4),
+      userBubbleSurface: Color(0xFFE5ECE6),
+      toolInlineSurface: Color(0xFFEAF0EA),
+      toolResultSurface: Color(0xFFE1EAE2),
+      dangerSurface: Color(0xFFFCF0ED),
+      structuralSurface: Color(0xFFECF1EC),
     );
     const text = AppTextSemanticTokens(
-      primary: Color(0xFF182019),
-      secondary: Color(0xFF596259),
-      tertiary: Color(0xFF73796F),
+      primary: Color(0xFF1E2924),
+      secondary: Color(0xFF4C5B54),
+      tertiary: Color(0xFF606E65),
       inverse: Colors.white,
     );
     const state = AppStateSemanticTokens(
-      running: Color(0xFF35594A),
-      success: Color(0xFF2F6A4F),
-      warning: Color(0xFF9A6C37),
-      error: Color(0xFFB5483C),
-      info: Color(0xFF4B6C8A),
+      running: Color(0xFF30614E),
+      success: Color(0xFF346949),
+      warning: Color(0xFF835714),
+      error: Color(0xFFB3342A),
+      info: Color(0xFF3E6283),
     );
     const chart = AppChartSemanticTokens(
-      series1: Color(0xFF35594A),
-      series2: Color(0xFF4B6C8A),
-      series3: Color(0xFF9A6C37),
-      series4: Color(0xFFB5483C),
-      series5: Color(0xFF73796F),
-      grid: Color(0x2E20281F),
-      axis: Color(0xFF596259),
-      highlight: Color(0xFF182019),
+      series1: Color(0xFF387660),
+      series2: Color(0xFF426B93),
+      series3: Color(0xFFBB774E),
+      series4: Color(0xFF8A779D),
+      series5: Color(0xFFA78B3F),
+      grid: Color(0xFFDDE5DE),
+      axis: Color(0xFF606E65),
+      highlight: Color(0xFF1E2924),
     );
     const interactions = AppInteractionSemanticTokens(
-      border: Color(0x664F5F55),
-      focus: Color(0xFF35594A),
-      subtleBorder: Color(0x2E20281F),
+      actionInk: Color(0xFF326750),
+      border: Color(0xFFCED9D0),
+      focus: Color(0xFF326750),
+      subtleBorder: Color(0xFFE2E8E2),
     );
 
     return AppThemeSpec(
@@ -185,10 +183,10 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
         interaction: interactions,
       ),
       markdown: const MarkdownTokens(
-        codeBlockBackground: Color(0xFFCED7C5),
-        codePanelBackground: Color(0xFFDDE3D2),
-        codeForeground: Color(0xFF1F2A1F),
-        copySuccessAccent: Color(0xFF2F6A4F),
+        codeBlockBackground: Color(0xFFE7EDE7),
+        codePanelBackground: Color(0xFFF1F4F0),
+        codeForeground: Color(0xFF25342C),
+        copySuccessAccent: Color(0xFF346949),
       ),
     );
   }
@@ -215,6 +213,12 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
     assert(spec != null, 'AppThemeSpec is missing from ThemeData.extensions');
     return spec!;
   }
+
+  /// Elevated forms, menus, sheets and grouped content.
+  Color get paper => semantic.surfaces.panelBackground;
+
+  /// Ink buttons intentionally have stronger contrast than accent graphics.
+  Color get actionInk => semantic.interaction.actionInk;
 
   Color get chatBackground => semantic.surfaces.pageBackground;
   Color get settingsPanelBackground => semantic.surfaces.panelBackground;
@@ -481,11 +485,14 @@ class AppChartSemanticTokens {
 
 @immutable
 class AppInteractionSemanticTokens {
+  /// High contrast ink for primary controls, independent of chart colors.
+  final Color actionInk;
   final Color border;
   final Color focus;
   final Color subtleBorder;
 
   const AppInteractionSemanticTokens({
+    required this.actionInk,
     required this.border,
     required this.focus,
     required this.subtleBorder,
@@ -496,6 +503,7 @@ class AppInteractionSemanticTokens {
     double t,
   ) {
     return AppInteractionSemanticTokens(
+      actionInk: Color.lerp(actionInk, other.actionInk, t)!,
       border: Color.lerp(border, other.border, t)!,
       focus: Color.lerp(focus, other.focus, t)!,
       subtleBorder: Color.lerp(subtleBorder, other.subtleBorder, t)!,

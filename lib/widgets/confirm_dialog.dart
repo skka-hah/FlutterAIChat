@@ -30,9 +30,6 @@ class ConfirmDialog extends StatelessWidget {
     return AlertDialog(
       title: Text(title),
       content: Text(content),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -49,9 +46,6 @@ class ConfirmDialog extends StatelessWidget {
           style: ElevatedButton.styleFrom(
             backgroundColor: resolvedConfirmColor,
             foregroundColor: colors.semantic.text.inverse,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
           ),
           child: Text(confirmText),
         ),

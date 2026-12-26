@@ -77,8 +77,8 @@ class AppMotion extends ThemeExtension<AppMotion> {
     return const AppMotion(
       // Durations
       instant: Duration(milliseconds: 100),
-      quick: Duration(milliseconds: 200),
-      standard: Duration(milliseconds: 300),
+      quick: Duration(milliseconds: 180),
+      standard: Duration(milliseconds: 260),
       emphasized: Duration(milliseconds: 400),
       gentle: Duration(milliseconds: 600),
       pulse: Duration(milliseconds: 800),
@@ -143,56 +143,64 @@ class AppMotion extends ThemeExtension<AppMotion> {
           instant.inMilliseconds,
           other.instant.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       quick: Duration(
         milliseconds: lerpDouble(
           quick.inMilliseconds,
           other.quick.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       standard: Duration(
         milliseconds: lerpDouble(
           standard.inMilliseconds,
           other.standard.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       emphasized: Duration(
         milliseconds: lerpDouble(
           emphasized.inMilliseconds,
           other.emphasized.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       gentle: Duration(
         milliseconds: lerpDouble(
           gentle.inMilliseconds,
           other.gentle.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       pulse: Duration(
         milliseconds: lerpDouble(
           pulse.inMilliseconds,
           other.pulse.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       sweep: Duration(
         milliseconds: lerpDouble(
           sweep.inMilliseconds,
           other.sweep.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       ambient: Duration(
         milliseconds: lerpDouble(
           ambient.inMilliseconds,
           other.ambient.inMilliseconds,
           t,
-        )!.round(),
+        )!
+            .round(),
       ),
       easeOut: easeOut,
       easeIn: easeIn,
