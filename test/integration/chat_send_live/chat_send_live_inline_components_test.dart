@@ -1,0 +1,79 @@
+import 'dart:io';
+
+import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/inline_components/inline_document.dart';
+import 'package:ai_chat/services/debug_test_case_loader.dart';
+import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown/markdown.dart' as md;
+
+import 'chat_send_live_assertions.dart';
+import 'chat_send_live_test_harness.dart';
+
+void main() {
+  const cases = {
+    'inline-stores': [InlineKind.bar],
+    'inline-weather': [InlineKind.slider],
+    'inline-budget': [
+      InlineKind.slider,
+      InlineKind.segmented,
+      InlineKind.progress
+    ],
+  };
+  for (final entry in cases.entries) {
+    for (var trial = 1; trial <= 2; trial++) {
+      test('live native answer ${entry.key} attempt $trial', () async {
+        final harness = await ChatSendLiveTestHarness.bootstrap(
+            providerStyle:
+                (Platform.environment['HEADLESS_LIVE_PROVIDER_ANTHROPIC'] ?? '')
+                        .isNotEmpty
+                    ? ChatTurnProviderStyle.anthropicMessages
+                    : ChatTurnProviderStyle.openaiChatCompletions,
+            enableArtifacts: true);
+        addTearDown(harness.dispose);
+        final library = await AssetDebugTestCaseLoader().load();
+        final item = library.allCases.singleWhere((c) => c.id == entry.key);
+        await harness.sendUserMessage(item.prompt);
+        final state = await harness.snapshotState();
+        expectNoPlannerRequestFailure(state);
+        expectTurnState(state, expectedStatus: ChatTurnStatus.completed);
+        final answer = state.events
+            .lastWhere((e) => e.eventType == ChatEventType.finalAnswer)
+            .content!;
+        if (Platform.environment['HEADLESS_VISUAL_EXPORT'] == '1') {
+          final root =
+              await Directory('build/inline-check').create(recursive: true);
+          final run = await root.createTemp('${entry.key}-$trial-');
+          await File('${run.path}/answer.txt').writeAsString(answer);
+        }
+        expect(
+            state.events
+                .where((e) => e.eventType == ChatEventType.assistantToolCall),
+            isEmpty,
+            reason:
+                'These self-contained questions should render in one response.');
+        final nodes =
+            md.Document(blockSyntaxes: const [ComponentSyntax()]).parse(answer);
+        final kinds = <InlineKind>[];
+        void visit(InlineNode node) {
+          kinds.add(node.kind);
+          node.children.forEach(visit);
+        }
+
+        for (final node in nodes
+            .whereType<md.Element>()
+            .where((n) => n.tag == 'inline-component')) {
+          expect(node.attributes['closed'], 'true');
+          final document = InlineDocument.parse(node.attributes['source']!);
+          expect(document, isNotNull);
+          visit(document!.root);
+        }
+        expect(kinds, containsAll(entry.value));
+      },
+          tags: const ['live-headless-agent'],
+          skip: Platform.environment['HEADLESS_LIVE_INLINE_COMPONENTS'] != '1',
+          timeout: const Timeout(Duration(minutes: 3)));
+    }
+  }
+}

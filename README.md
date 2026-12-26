@@ -186,6 +186,54 @@ fvm flutter test
 
 项目技能 [通用聊天能力优化](.agents/skills/improve-ai-chat/SKILL.md) 记录了如何从真实聊天定位问题、确定负责的模块和检查跨场景退化。
 
+## 验收可视化回答
+
+交互图使用 HTML 片段。模型应尽早输出首层图形，先在标记里画出初始状态，再补细节、图注和控件，最后写脚本。直接放在根节点下、带 `viewBox` 的 SVG 已自适应宽度。预览按闭合的内容和图层推进，跳过脚本及事件处理器，保留后续可展示的内容。首帧的位置、数值和变换由作品标记提供。Android 内联 HTML 在同一 WebView 内切换到完整文档。
+
+Android 聊天内的 WebView 从挂载到接管始终使用 Hybrid Composition。原生层 `InlineWebViewTouches` 按控制器标识绑定内联视图，在每次触摸时用当前事件的屏幕坐标和 Flutter 视图原点计算偏移，避免视图随列表移动时沿用上一帧的位置。Flutter 继续处理手势竞争，纵向拖动由聊天列表处理，点击和横向拖动交给作品。视图卸载时移除监听，重新挂载时重新绑定。展开页保留独立滚动和缩放。
+
+预览和交互阶段都按 WebView 实测边界调整带 `viewBox` 的 SVG 普通文字。边缘标签向内收，重叠标签在附近找空位，移动时尽量避开原本没有覆盖的填充图形。校正只改变显示位置，保留原始坐标、变换和事件。绘图者可在文字或分组上设置 `data-label-layout="fixed"` 保持原位。固定文字保留占位。沿路径或有独立动画的文字、蒙版、嵌套 SVG 和 Canvas 不参与自动移动。超过 120 个可见标签时仅校正边界，超过 120 个填充图形时跳过图形避让。空间不足时不保证消除全部遮挡。
+
+分析生成耗时可运行 `bash scripts/analyze_create_artifact_incident.sh latest "$device"`。`firstSuccessfulRenderAtMs` 记录预览会话开始至首次非空 DOM 提交的间隔。背景或装饰也可能先提交，请用录屏核对主体何时可辨认。
+
+默认让读者直接看到要讲的内容。观看动图无需先执行操作。确实需要用户改变状态时，优先考虑直接操作相应对象。模型按需求选择交互方式，宿主提供控件默认样式，具体控件示例不进入通用生成规范。
+
+图内的按钮、分段选择和滑块使用当前主题的控件颜色、圆角与动效。触控区域应至少为 44 × 44 CSS 像素，彼此不重叠。较小的图形在控件内部独立设置尺寸。宿主提供默认尺寸，作者显式设置的尺寸遵循 CSS 层叠规则。回放测试检查可见且可用的按钮是否达到触控尺寸要求。模型可以用 `data-variant="primary"` 或 `data-variant="quiet"` 表明按钮主次，用 `role="radiogroup"` 与 `aria-checked` 表明互斥选择。画面布局和绘制方式由模型决定。需要分步动效时，`window.artifactMotion(durationMs, paint, onFinish)` 按帧提供缓动进度和线性进度，返回取消函数。取消后不调用完成回调，开启减少动态效果时直接绘制终态。作者自行编写的动画需自行处理这一偏好。
+
+在 Android 调试版聊天页打开测试用例，选跷跷板、抛物线或圆面积。入口只把 [自然问题](assets/debug/test_cases.json) 填入输入框。发送后观察生成中的首帧，完成后横拖至两端，点按预设，再回到初值。核对读数、方向和说明是否一致，以及滑块会不会上下跳动。用不同新对话重复同一问题，分别保留成功和失败的结果。
+
+也可在本机使用已配置的模型跑完整聊天测试。下例会调用真实服务并把本轮生成的源码导出到 `build/visual-debug/` 下的独立目录。默认测试不联网。
+
+```bash
+HEADLESS_VISUAL_CASE=artifact-mobile-parabola HEADLESS_VISUAL_EXPORT=1 \
+  HEADLESS_LIVE_PROVIDER_ANTHROPIC=deepseek-anthropic \
+  fvm flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_artifact_test.dart
+```
+
+历史、科普与日常规划验收都使用调试库中的自然问题。把下一条命令中的 `explain-tang` 换成 `explain-volcano`、`explain-bicycle`、`explain-qin`、`explain-moon`、`explain-moon-orbit`、`explain-lock`、`explain-dandelion`、`explain-fridge`、`explain-architecture`、`explain-travel` 或 `explain-outing` 即可切换题目。测试记录模型实际选择的正文、内联组件或可视化文件，导出最终回答和生成的图。验收可对照静态插图、演示动画和需要用户操作的题目。先看画面是否完整、文字是否清楚、主体是否突出，再逐项确认操作能带来什么变化，留意重复的入口和无意义的步骤。回放会检查首屏按钮是否可操作。若按钮全被禁用但画面本身可能支持触摸，会提示人工确认。实机应检查按住时是否已有反馈、松开后物体是否连续运动、能否中途重置再操作，以及从图内上下滑动时聊天是否跟手。
+
+```bash
+HEADLESS_VISUAL_CASE=explain-tang HEADLESS_VISUAL_EXPORT=1 \
+  HEADLESS_LIVE_PROVIDER_ANTHROPIC=deepseek-anthropic \
+  fvm flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_explainer_test.dart
+```
+
+若要单独复现动态问题，把 `device` 设为专用 Android 模拟器的序列号，`sample` 设为本轮导出的 `visual.html` 文件路径。以下测试临时替换调试版入口，使用真实 WebView 分段回放同一份源码，无需再次请求模型。
+
+```bash
+ANDROID_DEBUG_TARGET=integration_test/artifact_replay_test.dart bash scripts/android_install_debug.sh "$device"
+adb -s "$device" shell am force-stop com.example.ai_chat
+adb -s "$device" shell run-as com.example.ai_chat mkdir -p files
+adb -s "$device" shell -T 'run-as com.example.ai_chat sh -c "cat > files/visual-replay.html"' < "$sample"
+bash scripts/android_capture_app_log.sh clear "$device"
+adb -s "$device" shell am start -n com.example.ai_chat/.MainActivity
+# 等待测试完成后读取测试进程输出，最后恢复普通调试入口
+adb -s "$device" logcat --pid="$(adb -s "$device" shell pidof com.example.ai_chat)" -d -s flutter
+bash scripts/android_install_debug.sh "$device"
+```
+
+回放用合成的分段时序和 DOM 事件测试渲染器。它会额外加载不执行脚本的草图，与脚本执行后的高度比较，检查首帧内容复用、滑块两端和中点、复位、单选阶段按钮的选中状态与触控尺寸、普通文字的完整边界越界、控件位移及交互脚本异常。WebView 在作品脚本执行前开启错误监听，在渲染会话的 `script_issue` 事件中只记录首次异常类别和行列。回放也会报告缩放后小于 13 CSS 像素的 SVG 文字，供人工检查。支持 CSS 路径检测的 WebView 还会检查 SVG 路径语法。插图有时会刻意超出画面，需结合实际交互判断。普通聊天会逐步展示已生成的 HTML 和 SVG，不进行额外的回放对照。请在已有聊天里实际操作，生成期间从占位区开始上下滑动，停下后再横拖滑块。用录屏核对控件响应、图形、公式和说明是否一致。
+
 ## 文档排版调试页
 
 - 仓库内提供独立的文档排版调试页，用于稳定回归大模型文档回复中的 Markdown 排版效果

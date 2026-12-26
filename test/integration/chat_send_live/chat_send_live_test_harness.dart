@@ -17,6 +17,7 @@ import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
@@ -30,6 +31,7 @@ import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
@@ -45,7 +47,10 @@ import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
+import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/widgets.dart';
@@ -92,6 +97,7 @@ class ChatSendLiveTestHarness {
   static Future<ChatSendLiveTestHarness> bootstrap({
     String? providerId,
     ChatTurnProviderStyle? providerStyle,
+    bool enableArtifacts = false,
   }) async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
@@ -239,8 +245,22 @@ class ChatSendLiveTestHarness {
       calendarEventCreator: buildDefaultCalendarEventCreator(),
       resultSharer: buildDefaultResultSharer(),
     );
+    final artifactFiles = enableArtifacts
+        ? ArtifactFileStorageService(rootDirectory: workspaceRoot)
+        : null;
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
+      createArtifactGuidelineHandler: enableArtifacts
+          ? CreateArtifactGuidelineToolHandler(
+              activeThemeSpecProvider: AppThemeSpec.claude,
+            )
+          : null,
+      createArtifactHandler: artifactFiles == null
+          ? null
+          : CreateArtifactToolHandler(
+              artifactRepository: ArtifactRepository(databaseHelper),
+              fileStorageService: artifactFiles,
+            ),
     );
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
@@ -293,6 +313,8 @@ class ChatSendLiveTestHarness {
       overrides: [
         appSettingsRepositoryProvider.overrideWithValue(settingsRepository),
         databaseProvider.overrideWith((ref) => databaseHelper),
+        if (artifactFiles != null)
+          artifactFileStorageServiceProvider.overrideWithValue(artifactFiles),
         traceRecorderProvider.overrideWithValue(traceRecorder),
         chatServiceFactoryProvider.overrideWithValue(chatService),
         turnHarnessFactoryProvider.overrideWithValue((_) => turnHarness),
