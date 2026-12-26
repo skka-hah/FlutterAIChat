@@ -4,6 +4,7 @@ import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
 import 'package:ai_chat/bootstrap/app_runtime.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
@@ -127,6 +128,15 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   );
 });
 
+/// Shared recovery checkpoints are available when bootstrap supplies storage.
+final chatRecoveryRepositoryProvider = Provider<ChatRecoveryRepository>((ref) {
+  try {
+    return ChatRecoveryRepository(ref.watch(sharedPreferencesProvider));
+  } on UnimplementedError {
+    return ChatRecoveryRepository(null);
+  }
+});
+
 final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
   final runtime = ref.watch(appBootstrapRuntimeProvider);
   if (runtime != null) {
@@ -239,6 +249,13 @@ final traceRecorderProvider = Provider<ChatTraceRecorder>((ref) {
 /// Pending input belongs to the target session across execution attempts.
 final followUpDispatchQueueProvider =
     Provider.family<FollowUpDispatchQueue, int>((ref, groupId) {
+  return ref.watch(chatRecoveryRepositoryProvider).followUps(groupId);
+});
+
+/// A new conversation can receive input while its first database write waits.
+/// Keep separate drafts isolated until the coordinator transfers the queue.
+final draftFollowUpDispatchQueueProvider =
+    Provider.autoDispose.family<FollowUpDispatchQueue, DateTime>((ref, createdAt) {
   return FollowUpDispatchQueue();
 });
 

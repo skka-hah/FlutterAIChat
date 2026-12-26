@@ -776,26 +776,32 @@ class TurnHarness {
     if (pending.isEmpty) {
       return const <ChatEvent>[];
     }
-    final existingEvents = await _eventRepository.listEventsByTurn(turnId);
-    final kind = _isStartUserSegment(existingEvents)
-        ? ChatEventUserMessageKind.start
-        : ChatEventUserMessageKind.followUp;
-    final appendedEvents = <ChatEvent>[];
-    for (final pendingEntry in pending) {
-      for (final request in _flattenPendingRequests(pendingEntry.request)) {
-        appendedEvents.add(await _eventRepository.appendUserMessage(
-          turnId: turnId,
-          groupId: turn.groupId,
-          content: request.text,
-          kind: kind,
-          attachments: request.attachments,
-          // Seeded and queued inputs already have timeline rows. Only these
-          // entries first reach the timeline when a planner consumes them.
-          extraPayloadJson: {'dispatchMode': SendMessageDispatchMode.steer.name},
-        ));
+    try {
+      final existingEvents = await _eventRepository.listEventsByTurn(turnId);
+      final kind = _isStartUserSegment(existingEvents)
+          ? ChatEventUserMessageKind.start
+          : ChatEventUserMessageKind.followUp;
+      final appendedEvents = <ChatEvent>[];
+      for (final pendingEntry in pending) {
+        for (final request in _flattenPendingRequests(pendingEntry.request)) {
+          appendedEvents.add(await _eventRepository.appendUserMessage(
+            turnId: turnId,
+            groupId: turn.groupId,
+            content: request.text,
+            kind: kind,
+            attachments: request.attachments,
+            // Seeded and queued inputs already have timeline rows. Only these
+            // entries first reach the timeline when a planner consumes them.
+            extraPayloadJson: {'dispatchMode': SendMessageDispatchMode.steer.name},
+          ));
+        }
+        queue.acknowledge([pendingEntry]);
       }
+      return appendedEvents;
+    } catch (_) {
+      queue.reject(pending);
+      rethrow;
     }
-    return appendedEvents;
   }
 
   bool _isStartUserSegment(List<ChatEvent> events) {

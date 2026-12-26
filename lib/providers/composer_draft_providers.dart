@@ -2,11 +2,81 @@ import 'package:ai_chat/controllers/composer_document_controller.dart';
 import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/composer/composer_node.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
+import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// In-memory state only. Drafts never enter the transcript until submitted.
+/// Local editing state. Checkpoints never enter the transcript until submitted.
 class ComposerDraft {
+  ComposerDraft._(this._recovery, this._groupId) {
+    final groupId = _groupId;
+    if (groupId == null) return;
+    final snapshot = _recovery.read(groupId, 'draft');
+    if (snapshot != null) {
+      final content = snapshot['text'];
+      if (content is String) {
+        int offset(dynamic value) =>
+            value is int ? value.clamp(0, content.length) : content.length;
+        text.value = TextEditingValue(
+          text: content,
+          selection: TextSelection(
+            baseOffset: offset(snapshot['base']),
+            extentOffset: offset(snapshot['extent']),
+          ),
+        );
+        document.setPlainText(content);
+      }
+      final commands = snapshot['commands'];
+      if (commands is List) {
+        for (final command in commands.whereType<String>()) {
+          document.insertCommand(command);
+        }
+      }
+      _photos = ChatRecoveryRepository.readPhotos(snapshot);
+    }
+    text.addListener(_save);
+    document.addListener(_save);
+  }
+
+  final ChatRecoveryRepository _recovery;
+  int? _groupId;
+
+  void _save() {
+    final id = _groupId;
+    if (id == null ||
+        _disposed ||
+        document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
+      return;
+    }
+    final commands = document.nodes
+        .whereType<CommandComposerNode>()
+        .map((node) => node.commandText)
+        .toList();
+    final photos = ChatRecoveryRepository.photos(_photos);
+    if (text.text.isEmpty && commands.isEmpty && photos.isEmpty) {
+      _recovery.write(id, 'draft', null);
+      return;
+    }
+    _recovery.write(id, 'draft', {
+      'text': text.text,
+      'base': text.selection.baseOffset,
+      'extent': text.selection.extentOffset,
+      'commands': commands,
+      'photos': photos,
+    });
+  }
+
+  void _promote(int id) {
+    if (_groupId == null) return;
+    _recovery.write(_groupId!, 'draft', null);
+    _groupId = id;
+    _save();
+  }
+
   /// Plain input and cursor selection for this draft.
   final text = ComposerTextEditingController();
 
@@ -62,38 +132,57 @@ class ComposerSubmission {
     _draft.document.setPlainText(_value.text);
     _draft._photos = _photos;
     _draft._visiblePhotos?.state = _photos;
+    _draft._save();
   }
 }
 
 /// Keeps the same editing session when the first send assigns a database ID.
 class ComposerDraftStore {
+  ComposerDraftStore(this._recovery);
+  final ChatRecoveryRepository _recovery;
   final _groups = <int, ComposerDraft>{};
   DateTime? _newGroupCreatedAt;
   ComposerDraft? _newGroup;
 
-  ComposerDraft _resolve(int? id, DateTime? createdAt) {
+  ComposerDraft _resolve(ChatGroup? group) {
+    final id = group?.id;
+    final createdAt = group?.createdAt;
     if (id == null) {
       if (_newGroupCreatedAt != createdAt) {
+        if (_newGroupCreatedAt != null && _newGroup != null) {
+          _recovery.write(
+              SessionRuntimeConfigService.draftGroupId, 'draft', null);
+        }
         _newGroup?._dispose();
         _newGroup = null;
         _newGroupCreatedAt = createdAt;
       }
-      return _newGroup ??= ComposerDraft();
+      return _newGroup ??= ComposerDraft._(
+        _recovery,
+        group?.backendId == localAgentBackendId
+            ? SessionRuntimeConfigService.draftGroupId
+            : null,
+      );
     }
     return _groups.putIfAbsent(id, () {
       final draft = _newGroup;
       if (draft != null &&
           createdAt != null &&
-          createdAt == _newGroupCreatedAt) {
+          createdAt == _newGroupCreatedAt &&
+          _recovery.read(id, 'draft') == null) {
         _newGroup = null;
+        draft._promote(id);
         return draft;
       }
-      return ComposerDraft();
+      return ComposerDraft._(_recovery, id);
     });
   }
 
   /// Release a deleted session, including any unsent attachments.
-  void remove(int id) => _groups.remove(id)?._dispose();
+  void remove(int id) {
+    _groups.remove(id)?._dispose();
+    _recovery.write(id, 'draft', null);
+  }
 
   void _dispose() {
     _newGroup?._dispose();
@@ -105,17 +194,15 @@ class ComposerDraftStore {
 
 /// Shared by the composer and session deletion lifecycle.
 final composerDraftStoreProvider = Provider<ComposerDraftStore>((ref) {
-  final store = ComposerDraftStore();
+  final store = ComposerDraftStore(ref.watch(chatRecoveryRepositoryProvider));
   ref.onDispose(store._dispose);
   return store;
 });
 
 /// The current editing session, including its submission lifecycle.
 final activeComposerDraftProvider = Provider<ComposerDraft>((ref) {
-  final (id, createdAt) = ref.watch(
-    currentGroupProvider.select((group) => (group?.id, group?.createdAt)),
-  );
-  return ref.watch(composerDraftStoreProvider)._resolve(id, createdAt);
+  final group = ref.watch(currentGroupProvider);
+  return ref.watch(composerDraftStoreProvider)._resolve(group);
 });
 
 /// Text and cursor selection belong to the active conversation.
@@ -140,7 +227,10 @@ final composerAttachmentsProvider = StateNotifierProvider<
         photo,
   ]);
   draft._visiblePhotos = photos;
-  final unsubscribe = photos.addListener((next) => draft._photos = next);
+  final unsubscribe = photos.addListener((next) {
+    draft._photos = next;
+    draft._save();
+  });
   ref.onDispose(() {
     unsubscribe();
     if (identical(draft._visiblePhotos, photos)) draft._visiblePhotos = null;

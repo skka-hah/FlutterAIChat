@@ -1,6 +1,12 @@
+import 'dart:convert';
+
+import '../models/agent/chat_turn_step.dart';
+import '../models/tool/tool_result.dart';
+import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
 import '../models/chat_message.dart';
 import '../storage/chat_storage.dart';
+import 'chat_recovery_repository.dart';
 
 class ChatTurnRepository {
   final ChatStorage _storage;
@@ -8,7 +14,9 @@ class ChatTurnRepository {
   ChatTurnRepository(this._storage);
 
   /// Settles executions left running by a prior app process at bootstrap.
-  Future<List<ChatTurn>> interruptAbandonedTurns() async {
+  Future<List<ChatTurn>> interruptAbandonedTurns({
+    ChatRecoveryRepository? recovery,
+  }) async {
     final checkpoints = <ChatTurn>[];
     for (final group in await _storage.getAllGroups()) {
       final groupId = group.id;
@@ -23,23 +31,131 @@ class ChatTurnRepository {
         final turnId = turn.id;
         if (turnId == null || turn.status != ChatTurnStatus.running) continue;
         final messages = await _storage.getMessagesByGroup(groupId);
-        if (!messages.any((message) =>
-            message.payloadJson?['agentTurnId'] == turnId &&
-            message.status == MessageStatus.interrupted)) {
+        final owned = messages.where((message) =>
+            message.isAssistant &&
+            message.payloadJson?['agentTurnId'] == turnId);
+        final answer = owned
+            .where((message) => message.payloadJson?['isFinalAnswer'] == true)
+            .lastOrNull;
+        if (answer?.status == MessageStatus.completed) {
+          await markCompleted(turnId, finalResponseText: answer!.text);
+          continue;
+        }
+        if (answer?.status == MessageStatus.failed) {
+          await markFailed(turnId, errorMessage: answer!.text);
+          continue;
+        }
+        if (!owned
+            .any((message) => message.status == MessageStatus.interrupted)) {
+          final preview = recovery?.read(groupId, 'preview');
+          final partial =
+              preview?['turn'] == turnId ? (preview?['text']) : null;
           await _storage.insertMessage(
             ChatMessage(
-              text: '上次运行因应用退出而中断。',
+              text: partial is String && partial.trim().isNotEmpty
+                  ? '上次运行因应用退出而中断。以下是已生成的部分。\n\n$partial'
+                  : '上次运行因应用退出而中断。',
               role: MessageRole.assistant,
               status: MessageStatus.interrupted,
-              payloadJson: {'agentTurnId': turnId},
+              payloadJson: {
+                'agentTurnId': turnId,
+                'processInterrupted': true,
+              },
             ),
             groupId,
           );
         }
         await markCancelled(turnId, stopReason: 'app_process_interrupted');
       }
+      recovery?.write(groupId, 'preview', null);
     }
     return checkpoints;
+  }
+
+  /// Reviewable input for a new turn. Completed steps are evidence only.
+  /// Never restart the old executor, replay a tool call or copy tool output
+  /// into a user instruction.
+  Future<ChatMessage?> continuationDraft(int groupId, int turnId) async {
+    final turn = await _storage.getTurn(turnId);
+    if (turn == null ||
+        turn.groupId != groupId ||
+        !(turn.status == ChatTurnStatus.failed ||
+            (turn.status == ChatTurnStatus.cancelled &&
+                turn.stopReason == 'app_process_interrupted'))) {
+      return null;
+    }
+    final inputs = (await _storage.getEventsByTurn(turnId)).where((event) =>
+        event.groupId == groupId &&
+        event.eventType == ChatEventType.userMessage &&
+        event.userMessageKind != ChatEventUserMessageKind.systemReminder);
+    final steps = await _storage.getTurnSteps(turnId);
+    final finished = <String>[];
+    final uncertain = <String>[];
+    final sources = <String>{};
+    for (final step in steps) {
+      if (step.status == ChatTurnStepStatus.running ||
+          (step.status == ChatTurnStepStatus.failed &&
+              step.resultJson?['outcome'] == 'unconfirmed')) {
+        uncertain.add(step.toolName);
+      }
+      if (step.status != ChatTurnStepStatus.completed) continue;
+      final result = ToolResult(
+          toolName: step.toolName,
+          status: ToolExecutionStatus.success,
+          data: step.resultJson);
+      final action = result.externalActionOutcome;
+      if (action != null && action != ExternalActionOutcome.created) {
+        uncertain.add(step.toolName);
+        continue;
+      }
+      finished.add(step.toolName);
+      final data = result.data;
+      final path = switch (step.toolName) {
+        'create_artifact' => data['sourcePath'],
+        'Write' || 'Edit' || 'Read' => data['filePath'],
+        _ => null,
+      };
+      if (path is String && path.startsWith('/') && path.length <= 512) {
+        sources.add(jsonEncode(path));
+      }
+      if (step.toolName == 'fetch_webpage') {
+        final url = data['finalUrl'] ?? data['url'];
+        final uri = url is String ? Uri.tryParse(url) : null;
+        if (uri != null &&
+            (uri.scheme == 'https' || uri.scheme == 'http') &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty &&
+            !uri.hasQuery &&
+            !uri.hasFragment &&
+            uri.path.length <= 512) {
+          sources.add(jsonEncode(uri.toString()));
+        }
+      }
+    }
+    if (turn.status == ChatTurnStatus.failed &&
+        finished.isEmpty &&
+        uncertain.isEmpty) {
+      return null;
+    }
+    return ChatMessage(
+      role: MessageRole.user,
+      text: [
+        '请继续上次中断的任务。',
+        if (inputs.isEmpty) turn.userInput,
+        for (final input in inputs)
+          if (input.content?.isNotEmpty == true) input.content!,
+        if (finished.isNotEmpty) '上次已有返回的步骤为 ${finished.join('、')}。',
+        if (sources.isNotEmpty) '可核对的来源为 ${sources.take(8).join('、')}。',
+        if (uncertain.isNotEmpty) '上次未能确认结果的步骤为 ${uncertain.join('、')}。',
+        if (steps.isNotEmpty) '请先核对进度，不要重复执行。涉及外部改动时请先向我确认。',
+      ].join('\n'),
+      attachments: [
+        for (final input in inputs)
+          ...ChatRecoveryRepository.readPhotos({
+            'photos': input.payloadJson?['attachments'],
+          }),
+      ],
+    );
   }
 
   Future<int> createTurn(ChatTurn turn) {

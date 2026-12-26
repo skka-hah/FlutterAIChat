@@ -89,6 +89,7 @@ class AgentEventProcessor {
   bool _receivedFinalAnswer = false;
   bool _responseOwnedByRuntimePreview = false;
   String? _latestRuntimePreviewResponseText;
+  DateTime? _lastPreviewCheckpoint;
   bool _disposed = false;
   ProviderSubscription<RuntimeStreamingPreviewState>?
       _runtimePreviewSubscription;
@@ -281,6 +282,10 @@ class AgentEventProcessor {
     _disposed = true;
     _runtimePreviewSubscription?.close();
     _runtimePreviewSubscription = null;
+    final recovery = _ref.read(chatRecoveryRepositoryProvider);
+    if (recovery.read(_groupId, 'preview')?['turn'] == _agentTurnId) {
+      recovery.write(_groupId, 'preview', null);
+    }
     _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
         null;
     await _ref
@@ -577,6 +582,18 @@ class AgentEventProcessor {
       return;
     }
     _latestRuntimePreviewResponseText = responseText;
+    // Checkpoint only user-visible answer text, never reasoning or tool JSON.
+    // The preview remains outside the transcript even after process death.
+    final now = DateTime.now();
+    final last = _lastPreviewCheckpoint;
+    if (last == null || now.difference(last) >= const Duration(seconds: 1)) {
+      _lastPreviewCheckpoint = now;
+      _ref.read(chatRecoveryRepositoryProvider).write(
+        _groupId,
+        'preview',
+        {'turn': _agentTurnId, 'text': responseText},
+      );
+    }
     if (_responseOwnedByRuntimePreview) {
       return;
     }

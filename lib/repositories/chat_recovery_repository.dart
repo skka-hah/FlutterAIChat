@@ -1,0 +1,123 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/chat/chat_attachment.dart';
+import '../models/chat/send_message_request.dart';
+import '../services/follow_up_dispatch_queue.dart';
+import '../utils/logger.dart';
+
+/// Best-effort UI checkpoints only. No checkpoint is an executable request,
+/// an authoritative transcript entry or a source for automatic retries.
+class ChatRecoveryRepository {
+  ChatRecoveryRepository(this._preferences);
+
+  final SharedPreferences? _preferences;
+
+  /// Read a session-local checkpoint. Ignore invalid records independently.
+  Map<String, dynamic>? read(int groupId, String name) {
+    try {
+      final data = _preferences?.getString(_key(groupId, name));
+      if (data != null) return jsonDecode(data) as Map<String, dynamic>;
+    } catch (_) {
+      Logger.w('ChatRecovery', 'Ignored malformed $name checkpoint');
+    }
+    return null;
+  }
+
+  /// Save only changed content. The preferences cache updates synchronously.
+  void write(int groupId, String name, Map<String, dynamic>? value) {
+    final preferences = _preferences;
+    if (preferences == null) return;
+    final key = _key(groupId, name);
+    try {
+      final encoded = value == null ? null : jsonEncode(value);
+      if (preferences.get(key) == encoded) return;
+      final operation = encoded == null
+          ? preferences.remove(key)
+          : preferences.setString(key, encoded);
+      unawaited(operation.then<void>((ok) {
+        if (!ok) Logger.w('ChatRecovery', 'Could not save $name checkpoint');
+      }, onError: (Object error) {
+        Logger.w('ChatRecovery', 'Could not save $name checkpoint');
+      }));
+    } catch (_) {
+      Logger.w('ChatRecovery', 'Could not encode $name checkpoint');
+    }
+  }
+
+  String _key(int id, String name) => 'chat.recovery.$id.$name';
+
+  /// Clear the per-session data when its conversation is deleted.
+  void remove(int groupId) {
+    for (final name in ['draft', 'reading', 'followUps', 'preview']) {
+      write(groupId, name, null);
+    }
+  }
+
+  /// Restore unsent input into a non-dispatchable state. A crash between a
+  /// database append and acknowledgement must never replay tools or input.
+  FollowUpDispatchQueue followUps(int id) {
+    final queue = FollowUpDispatchQueue();
+    final saved = read(id, 'followUps')?['entries'];
+    if (saved is List) {
+      for (final item in saved.whereType<Map<String, dynamic>>()) {
+        final text = item['text'];
+        final attachments = readPhotos(item);
+        if (text is! String || (text.isEmpty && attachments.isEmpty)) continue;
+        queue.recover(
+            id, SendMessageRequest(text: text, attachments: attachments));
+      }
+    }
+    queue.addListener(() {
+      final entries = [
+        for (final entry in queue.entriesForGroup(id))
+          if (entry.stage != FollowUpStage.included &&
+              entry.stage != FollowUpStage.sent)
+            {
+              'text': entry.request.text,
+              'photos': photos(entry.request.attachments),
+            },
+      ];
+      write(id, 'followUps', entries.isEmpty ? null : {'entries': entries});
+    });
+    return queue;
+  }
+
+  /// Keep durable file references only. Never store temporary picker paths,
+  /// inline image data, provider tokens or transient upload metadata.
+  static List<Map<String, dynamic>> photos(List<ChatAttachment> items) => [
+        for (final item in items)
+          if (item.kind == ChatAttachmentKind.document)
+            {
+              ...item.toJson(),
+              'localPath': null,
+              'thumbnailPath': null,
+              'providerFileRefJson': {
+                'text': item.documentText,
+                'truncated': item.documentTruncated,
+              },
+            }
+          else if (item.localPath?.startsWith('/workspaces/') == true)
+            item.toJson()..remove('providerFileRefJson'),
+      ];
+
+  /// An interrupted upload cannot be resumed as a ready attachment.
+  static List<ChatAttachment> readPhotos(Map<String, dynamic> snapshot) {
+    final photos = <ChatAttachment>[];
+    final stored = snapshot['photos'];
+    if (stored is! List) return photos;
+    for (final raw in stored) {
+      try {
+        final item = ChatAttachment.fromJson(raw as Map<String, dynamic>);
+        photos.add(item.status == ChatAttachmentStatus.ready
+            ? item
+            : item.copyWith(status: ChatAttachmentStatus.failed));
+      } catch (_) {
+        Logger.w('ChatRecovery', 'Dropped malformed attachment reference');
+      }
+    }
+    return photos;
+  }
+}

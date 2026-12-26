@@ -1,4 +1,5 @@
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
@@ -12,6 +13,44 @@ void main() {
   });
 
   group('ChatTurnRepository', () {
+    test('failed task reuses source references without replaying actions',
+        () async {
+      final storage = DatabaseHelper(databaseName: 'failed_task_review.db');
+      final repo = ChatTurnRepository(storage);
+      final group = await storage.insertGroup(ChatGroup(title: 'review'));
+      final turn = await repo.createTurn(ChatTurn(
+          groupId: group, status: ChatTurnStatus.failed, userInput: '整理记录'));
+      expect(await repo.continuationDraft(group, turn), isNull);
+      var index = 0;
+      Future<int> add(String tool, ChatTurnStepStatus status,
+              Map<String, dynamic> result) =>
+          storage.insertTurnStep(ChatTurnStep(
+            turnId: turn,
+            stepIndex: index++,
+            toolName: tool,
+            toolArgsJson: const {'secret': 'private'},
+            resultJson: result,
+            status: status,
+          ));
+      await add('Write', ChatTurnStepStatus.completed,
+          {'filePath': '/workspaces/notes/report.md', 'content': 'private'});
+      await add('create_calendar_event', ChatTurnStepStatus.completed,
+          {'launchStatus': 'launched'});
+      await add('fetch_webpage', ChatTurnStepStatus.completed,
+          {'url': 'https://example.org/record', 'processedContent': 'private'});
+      await add('fetch_webpage', ChatTurnStepStatus.completed,
+          {'url': 'https://example.org/?token=private'});
+      await add('Delete', ChatTurnStepStatus.skipped, {});
+      expect(await repo.continuationDraft(group + 1, turn), isNull);
+      final draft = (await repo.continuationDraft(group, turn))!;
+      expect(draft.text, contains('/workspaces/notes/report.md'));
+      expect(draft.text, contains('https://example.org/record'));
+      expect(draft.text, contains('未能确认结果的步骤为 create_calendar_event'));
+      expect(draft.text, isNot(contains('Delete')));
+      expect(draft.text, isNot(contains('private')));
+      expect((await repo.getTurn(turn))!.status, ChatTurnStatus.failed);
+      await storage.deleteGroup(group);
+    });
     test('create and load turn, then update status and counters', () async {
       final storage =
           DatabaseHelper(databaseName: 'chat_turn_repository_test_v8.db');

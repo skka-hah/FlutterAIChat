@@ -1,108 +1,172 @@
+import 'package:flutter/foundation.dart';
+
 import '../models/chat/send_message_request.dart';
 import '../models/session/session_runtime_config.dart';
 
 /// Configuration captured when a follow-up is submitted.
 typedef FollowUpRuntime = ({SessionRuntimeConfig? runtime, String? prompt});
 
-class PendingFollowUpRequest {
-  const PendingFollowUpRequest({
-    required this.request,
-    required this.dispatchMode,
-    required this.sequence,
-    this.groupId,
-    this.runtime,
-  });
-
-  final int? groupId;
-  final SendMessageRequest request;
-  final SendMessageDispatchMode dispatchMode;
-  final int sequence;
-  final FollowUpRuntime? runtime;
+/// Runtime delivery evidence. A claimed request cannot be withdrawn or replayed.
+enum FollowUpStage {
+  waiting,
+  queued,
+  adding,
+  sending,
+  included,
+  sent,
+  cancelled,
+  failed,
+  recovered,
 }
 
-/// Runtime-only queue for follow-up user inputs submitted while a turn is
-/// still active. Pending entries are intentionally not persisted.
-class FollowUpDispatchQueue {
-  final Map<int?, List<PendingFollowUpRequest>> _pendingByGroup = {};
-  int _nextSequence = 1;
+/// One submission, including the acknowledgement shown by its own composer.
+class PendingFollowUpRequest {
+  PendingFollowUpRequest._(this.groupId, this.request, this.runtime)
+      : _stage = request.dispatchMode == SendMessageDispatchMode.steer
+            ? FollowUpStage.waiting
+            : FollowUpStage.queued;
 
-  bool get isEmpty =>
-      _pendingByGroup.values.every((entries) => entries.isEmpty);
+  /// Null only until a new conversation is saved.
+  final int? groupId;
 
-  int pendingCountForGroup(int? groupId) {
-    return _pendingForResolvedGroup(groupId).length;
-  }
+  /// Original content, including attachments and the user's delivery choice.
+  final SendMessageRequest request;
 
+  /// Model and prompt to use if this becomes a new turn.
+  final FollowUpRuntime? runtime;
+
+  FollowUpStage _stage;
+
+  /// Changes only through the owning queue.
+  FollowUpStage get stage => _stage;
+
+  /// Withdrawals must happen before the planner or send coordinator claims it.
+  bool get canWithdraw =>
+      stage == FollowUpStage.waiting || stage == FollowUpStage.queued;
+}
+
+/// In-memory pending input and receipts. Only the owning execution writes
+/// accepted requests to the transcript, never the composer or this queue.
+class FollowUpDispatchQueue extends ChangeNotifier {
+  final _entries = <PendingFollowUpRequest>[];
+
+  /// Ordered entries for one conversation, including undismissed receipts.
+  List<PendingFollowUpRequest> entriesForGroup(int? groupId) => _entries
+      .where((entry) => entry.groupId == groupId)
+      .toList(growable: false);
+
+  /// Whether there is any input still waiting to be claimed.
+  bool get isEmpty => !_entries.any((entry) => entry.canWithdraw);
+
+  /// Number still waiting for a planner boundary or a new turn.
+  int pendingCountForGroup(int? groupId) =>
+      entriesForGroup(groupId).where((entry) => entry.canWithdraw).length;
+
+  /// Retain the exact submission until its owning turn claims or cancels it.
   void enqueue({
     required int? groupId,
     required SendMessageRequest request,
     FollowUpRuntime? runtime,
   }) {
-    final entry = PendingFollowUpRequest(
-      groupId: groupId,
-      request: request,
-      dispatchMode: request.dispatchMode,
-      sequence: _nextSequence++,
-      runtime: runtime,
-    );
-    _pendingByGroup.putIfAbsent(groupId, () => <PendingFollowUpRequest>[]).add(
-          entry,
-        );
+    _entries.add(PendingFollowUpRequest._(groupId, request, runtime));
+    notifyListeners();
   }
 
+  /// Restored input is editable only. Never claim or submit it automatically.
+  void recover(int groupId, SendMessageRequest request) {
+    _entries.add(PendingFollowUpRequest._(groupId, request, null)
+      .._stage = FollowUpStage.recovered);
+    notifyListeners();
+  }
+
+  /// Cancel a specific pending input without stopping the active answer.
+  void withdraw(PendingFollowUpRequest entry) {
+    if (!entry.canWithdraw || !_entries.contains(entry)) return;
+    entry._stage = FollowUpStage.cancelled;
+    notifyListeners();
+  }
+
+  /// Drop a receipt without touching input that is still being delivered.
+  void dismiss(PendingFollowUpRequest entry) {
+    if (entry.canWithdraw ||
+        entry.stage == FollowUpStage.adding ||
+        entry.stage == FollowUpStage.sending) {
+      return;
+    }
+    if (_entries.remove(entry)) notifyListeners();
+  }
+
+  /// Claim all current-turn additions once at the next planner boundary.
   List<PendingFollowUpRequest> takeSteerForPlanner(int groupId) {
-    final pending = _pendingForResolvedGroup(groupId);
-    if (pending.isEmpty) {
-      return const <PendingFollowUpRequest>[];
-    }
-    final steer = pending
-        .where((entry) => entry.dispatchMode == SendMessageDispatchMode.steer)
+    final batch = entriesForGroup(groupId)
+        .where((entry) => entry.stage == FollowUpStage.waiting)
         .toList(growable: false);
-    if (steer.isEmpty) {
-      return const <PendingFollowUpRequest>[];
-    }
-    _removeEntries(steer);
-    return steer;
-  }
-
-  List<PendingFollowUpRequest> takeAllForNextTurn(int groupId) {
-    final pending = _pendingForResolvedGroup(groupId);
-    if (pending.isEmpty) {
-      return const <PendingFollowUpRequest>[];
-    }
-    _removeEntries(pending);
-    return pending;
-  }
-
-  /// Batches adjacent requests submitted with the same configuration.
-  List<PendingFollowUpRequest> takeNextTurn(int groupId) {
-    final pending = _pendingForResolvedGroup(groupId);
-    if (pending.isEmpty) return pending;
-    final batch = pending
-        .takeWhile((entry) => entry.runtime == pending.first.runtime)
-        .toList(growable: false);
-    _removeEntries(batch);
+    _setStage(batch, FollowUpStage.adding);
     return batch;
   }
 
-  List<PendingFollowUpRequest> _pendingForResolvedGroup(int? groupId) {
-    final combined = <PendingFollowUpRequest>[
-      ...?_pendingByGroup[groupId],
-      if (groupId != null) ...?_pendingByGroup[null],
-    ]..sort((left, right) => left.sequence.compareTo(right.sequence));
-    return combined;
+  /// Mark delivery only after a transcript append or the next turn starts.
+  void acknowledge(Iterable<PendingFollowUpRequest> batch) {
+    if (batch.isEmpty) return;
+    for (final entry in batch) {
+      entry._stage = switch (entry.stage) {
+        FollowUpStage.adding => FollowUpStage.included,
+        FollowUpStage.sending => FollowUpStage.sent,
+        _ => entry.stage,
+      };
+    }
+    notifyListeners();
   }
 
-  void _removeEntries(List<PendingFollowUpRequest> entries) {
-    for (final entry in entries) {
-      final list = _pendingByGroup[entry.groupId];
-      if (list == null) {
-        continue;
-      }
-      list.removeWhere((candidate) => candidate.sequence == entry.sequence);
-      if (list.isEmpty) {
-        _pendingByGroup.remove(entry.groupId);
-      }
+  /// Only unacknowledged claims can fail. Already written input stays accepted.
+  void reject(Iterable<PendingFollowUpRequest> batch,
+      {bool cancelled = false}) {
+    _setStage(
+      batch.where((entry) =>
+          entry.stage == FollowUpStage.adding ||
+          entry.stage == FollowUpStage.sending),
+      cancelled ? FollowUpStage.cancelled : FollowUpStage.failed,
+    );
+  }
+
+  /// Abandon unsent input when its owning session cannot continue.
+  void endPending(int? groupId, {required bool cancelled}) {
+    _setStage(entriesForGroup(groupId).where((entry) => entry.canWithdraw),
+        cancelled ? FollowUpStage.cancelled : FollowUpStage.failed);
+  }
+
+  /// Remove only unclaimed entries on deletion or draft promotion.
+  List<PendingFollowUpRequest> takeAllForNextTurn(int? groupId) {
+    final pending = entriesForGroup(groupId)
+        .where((entry) => entry.canWithdraw)
+        .toList(growable: false);
+    _entries.removeWhere(pending.contains);
+    if (pending.isNotEmpty) notifyListeners();
+    return pending;
+  }
+
+  /// Freeze all late steers as next-turn inputs, even across model changes.
+  /// Batch only adjacent requests submitted with the same configuration.
+  List<PendingFollowUpRequest> takeNextTurn(int groupId) {
+    final pending = entriesForGroup(groupId)
+        .where((entry) => entry.canWithdraw)
+        .toList(growable: false);
+    for (final entry in pending) {
+      entry._stage = FollowUpStage.queued;
     }
+    final batch = pending
+        .takeWhile((entry) => entry.runtime == pending.first.runtime)
+        .toList(growable: false);
+    _setStage(batch, FollowUpStage.sending);
+    return batch;
+  }
+
+  void _setStage(Iterable<PendingFollowUpRequest> batch, FollowUpStage stage) {
+    var changed = false;
+    for (final entry in batch) {
+      entry._stage = stage;
+      changed = true;
+    }
+    if (changed) notifyListeners();
   }
 }

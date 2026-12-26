@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ai_chat/providers/task_notifications.dart';
+
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
@@ -76,8 +78,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   final Ref _ref;
   final ValueChanged<int>? _onTurnCompleted;
-  final _draftFollowUps = <ChatGroup,
-      List<({SendMessageRequest request, FollowUpRuntime runtime})>>{};
+  final _draftFollowUps = <DateTime, FollowUpDispatchQueue>{};
   final _interactionClaims = <int>{};
 
   AgentRunManager get _runs => _ref.read(agentRunManagerProvider);
@@ -190,13 +191,18 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     final prompt = _ref.read(systemPromptProvider);
     var groupId = group.id;
     if (groupId == null) {
-      final pending = _draftFollowUps[group];
+      final pending = _draftFollowUps[group.createdAt];
       if (pending != null) {
-        pending.add(
-            (request: request, runtime: (runtime: runtime, prompt: prompt)));
+        pending.enqueue(
+          groupId: null,
+          request: request,
+          runtime: (runtime: runtime, prompt: prompt),
+        );
         return;
       }
-      _draftFollowUps[group] = [];
+      final draft =
+          _ref.read(draftFollowUpDispatchQueueProvider(group.createdAt));
+      _draftFollowUps[group.createdAt] = draft;
       _sendState(null).setPhase(ChatSendPhase.preparing);
       try {
         final db = _ref.read(databaseProvider);
@@ -212,19 +218,22 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           _ref.read(currentGroupProvider.notifier).state =
               persisted.copyWith(id: groupId);
         }
-        for (final followUp in _draftFollowUps[group]!) {
+        for (final followUp in draft.takeAllForNextTurn(null)) {
           _ref.read(followUpDispatchQueueProvider(groupId)).enqueue(
             groupId: groupId,
             request: followUp.request,
             runtime: (
-              runtime: followUp.runtime.runtime?.copyWith(groupId: groupId),
-              prompt: followUp.runtime.prompt,
+              runtime: followUp.runtime?.runtime?.copyWith(groupId: groupId),
+              prompt: followUp.runtime?.prompt,
             ),
           );
         }
         unawaited(_loadGroups());
+      } catch (_) {
+        draft.endPending(null, cancelled: false);
+        rethrow;
       } finally {
-        _draftFollowUps.remove(group);
+        _draftFollowUps.remove(group.createdAt);
         _sendState(null).setPhase(ChatSendPhase.idle);
       }
     }
@@ -243,10 +252,16 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required SessionRuntimeConfig? runtime,
     required String? prompt,
     required VoidCallback scheduleAutoSummary,
+    List<PendingFollowUpRequest> batch = const [],
   }) async {
     final pending = _ref.read(followUpDispatchQueueProvider(groupId));
     if (_interactionClaims.contains(groupId) ||
         _runs.mainTurnForGroup(groupId) != null) {
+      // Draining already claimed a batch. Never enqueue its merged copy.
+      if (batch.isNotEmpty) {
+        pending.reject(batch);
+        return;
+      }
       pending.enqueue(
         groupId: groupId,
         request: request,
@@ -260,16 +275,34 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           _sendState(groupId).setPhase(ChatSendPhase.preparing);
           await _executeSend(request,
               run: run,
+              onTurnStarted: () => pending.acknowledge(batch),
               runtime: runtime,
               prompt: prompt,
               scheduleAutoSummary: scheduleAutoSummary);
           return _runOutcome(run);
         })!;
     _sendState(groupId).setPhase(ChatSendPhase.queued);
-    final outcome = await run.done;
-    if (outcome != AgentRunOutcome.suspended) {
+    final AgentRunOutcome outcome;
+    try {
+      outcome = await run.done;
+    } catch (_) {
+      pending.reject(batch, cancelled: run.isCancellationRequested);
+      pending.endPending(groupId, cancelled: run.isCancellationRequested);
       _sendState(groupId)
           .update(phase: ChatSendPhase.idle, isGenerating: false);
+      rethrow;
+    }
+    if (outcome != AgentRunOutcome.suspended) {
+      // Validation can fail before a turn exists. A queued attempt can also
+      // be stopped before its executor gets a slot.
+      final cancelled = outcome == AgentRunOutcome.cancelled;
+      pending.reject(batch, cancelled: cancelled);
+      _sendState(groupId)
+          .update(phase: ChatSendPhase.idle, isGenerating: false);
+      if (cancelled || run.turnId == null) {
+        pending.endPending(groupId, cancelled: cancelled);
+        return;
+      }
       await _startQueuedNextTurnIfNeeded(
         groupId: groupId,
         runtime: runtime,
@@ -283,6 +316,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     final turnId = run.turnId;
     if (turnId == null) return AgentRunOutcome.completed;
     final stored = await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
+    if (stored != null && !run.isCancellationRequested) {
+      unawaited(_ref
+          .read(taskNotificationsProvider.notifier)
+          .report(run.groupId, stored.status));
+    }
     return switch (stored?.status) {
       ChatTurnStatus.awaitingToolConfirmation ||
       ChatTurnStatus.awaitingUserInteraction =>
@@ -295,6 +333,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   Future<void> _executeSend(
     SendMessageRequest request, {
     required AgentRun run,
+    required VoidCallback onTurnStarted,
     required SessionRuntimeConfig? runtime,
     required String? prompt,
     required VoidCallback scheduleAutoSummary,
@@ -487,6 +526,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         throw StateError('turnHarnessFactoryProvider is required');
       }
       await _sendMessageWithAgentLoop(
+        onTurnStarted: onTurnStarted,
         text: preparedInputs.first.text,
         currentGroupId: currentGroupId,
         preparedInputs: preparedInputs,
@@ -532,6 +572,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 
   Future<void> _sendMessageWithAgentLoop({
+    required VoidCallback onTurnStarted,
     required String text,
     required int currentGroupId,
     required List<_PreparedOutboundUserMessage> preparedInputs,
@@ -564,6 +605,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     );
     final turnRecordId = await turnRepository.createTurn(createdTurn);
     run.bindTurn(turnRecordId);
+    onTurnStarted();
     final persistedTurn = createdTurn.copyWith(id: turnRecordId);
     _ref
         .read(streamingTraceRecorderForGroupProvider(currentGroupId).notifier)
@@ -891,6 +933,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required String? prompt,
     required VoidCallback scheduleAutoSummary,
   }) async {
+    if (_runs.mainTurnForGroup(groupId) != null ||
+        _interactionClaims.contains(groupId)) {
+      return;
+    }
     final pending =
         _ref.read(followUpDispatchQueueProvider(groupId)).takeNextTurn(groupId);
     if (pending.isEmpty) {
@@ -914,6 +960,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         additionalStartMessages: requests.skip(1).toList(growable: false),
       ),
       groupId: groupId,
+      batch: pending,
       runtime: queuedRuntime.runtime,
       prompt: queuedRuntime.prompt,
       scheduleAutoSummary: scheduleAutoSummary,
@@ -1473,8 +1520,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         !_interactionClaims.add(groupId)) {
       return;
     }
-    final runtime = _ref.read(currentSessionRuntimeConfigProvider);
-    final prompt = _ref.read(systemPromptProvider);
     try {
       if (!await _isPendingInteraction(
         groupId,
@@ -1504,6 +1549,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       );
       _messages(groupId).replaceMessage(cancelledMessage);
       _runs.releaseSuspendedTurn(groupId: groupId, turnId: agentTurnId);
+      _ref.read(followUpDispatchQueueProvider(groupId)).endPending(
+            groupId,
+            cancelled: true,
+          );
       _sendState(groupId).setPhase(ChatSendPhase.idle);
 
       traceRecorder.record(
@@ -1520,11 +1569,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     } finally {
       _interactionClaims.remove(groupId);
     }
-    await _startQueuedNextTurnIfNeeded(
-        groupId: groupId,
-        runtime: runtime,
-        prompt: prompt,
-        scheduleAutoSummary: () {});
   }
 
   @override
@@ -1697,9 +1741,13 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     }
     if (run == null) return;
     _sendState(groupId).setPhase(ChatSendPhase.queued);
+    final pending = _ref.read(followUpDispatchQueueProvider(groupId));
     try {
       final outcome = await run.done;
       if (outcome == AgentRunOutcome.suspended) return;
+      if (outcome == AgentRunOutcome.cancelled) {
+        pending.endPending(groupId, cancelled: true);
+      }
       final latest =
           await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
       if (latest?.status == expectedStatus &&
@@ -1712,12 +1760,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       }
       _sendState(groupId)
           .update(phase: ChatSendPhase.idle, isGenerating: false);
+      if (outcome == AgentRunOutcome.cancelled) return;
       await _startQueuedNextTurnIfNeeded(
           groupId: groupId,
           runtime: runtime,
           prompt: prompt,
           scheduleAutoSummary: () {});
     } catch (_) {
+      pending.endPending(groupId, cancelled: run.isCancellationRequested);
       _sendState(groupId).setPhase(ChatSendPhase.idle);
       rethrow;
     }

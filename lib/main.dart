@@ -20,6 +20,7 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
@@ -136,7 +137,9 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
   );
   final traceRecorder = ChatTraceRecorder();
   final turnRepository = ChatTurnRepository(storage);
-  final checkpoints = await turnRepository.interruptAbandonedTurns();
+  final checkpoints = await turnRepository.interruptAbandonedTurns(
+    recovery: ChatRecoveryRepository(preferences),
+  );
   final runManager = container.read(agentRunManagerProvider);
   for (final turn in checkpoints) {
     runManager.restoreSuspendedTurn(groupId: turn.groupId, turnId: turn.id!);
