@@ -5,6 +5,92 @@ void main() {
   group('ArtifactRenderLogAnalyzer', () {
     const analyzer = ArtifactRenderLogAnalyzer();
 
+    ArtifactRenderFlowAnalysis preview(Map<int, String> events) {
+      final start = DateTime.utc(2026, 12, 26);
+      final log = {0: 'session_started phase=runtime', ...events}.entries.map(
+        (event) {
+          final at = start.add(Duration(milliseconds: event.key));
+          return '${at.toIso8601String()} DEBUG [temp] '
+              '[ArtifactRenderSessionRecorder] artifact.preview.${event.value} '
+              'sessionId=preview flowId=flow';
+        },
+      ).join('\n');
+      return analyzer.analyze(log).selectedFlow!;
+    }
+
+    test('counts the first content commit before the final height change', () {
+      final flow = preview({
+        12287:
+            'dom_commit phase=runtime sourceLength=957 artifactRectHeight=457.33',
+        12317: 'height_sampled rawHeight=458 previousAppliedHeight=656',
+        12871: 'runtime_apply_completed result="success"',
+        24305: 'final_takeover phase=finalTakeover',
+        24691: 'height_applied appliedHeight=617',
+        24699: 'height_sampled rawHeight=617',
+      });
+      final attempt = flow.primaryAttempt!;
+      expect(attempt.firstSuccessfulRenderAtMs, 12287);
+      expect(attempt.tailWindowMs, 12412);
+      expect(attempt.toJson()['firstRenderBasis'], 'dom_commit');
+      expect(flow.summarySignals, isNot(contains('late_first_render')));
+    });
+
+    test('no resize is required and an open log cannot prove a late render',
+        () {
+      final flow = preview({
+        4000: 'dom_commit sourceLength=42 artifactRectHeight=100',
+      });
+      expect(flow.primaryAttempt!.firstSuccessfulRenderAtMs, 4000);
+      expect(flow.primaryAttempt!.heightAppliedCount, 0);
+      expect(flow.summarySignals, isNot(contains('late_first_render')));
+    });
+
+    test('empty or unmeasured commits never establish a visible preview', () {
+      final flow = preview({
+        10: 'runtime_apply_completed result="success"',
+        20: 'dom_commit sourceLength=0 artifactRectHeight=120',
+        30: 'dom_commit sourceLength=20 artifactRectHeight=0',
+        40: 'dom_commit sourceLength=30 artifactRectHeight=Infinity',
+        50: 'dom_commit sourceLength=40',
+        60: 'dom_commit phase=finalTakeover sourceLength=50 artifactRectHeight=30',
+        80: 'height_applied appliedHeight=220',
+        5000: 'session_done domCommitCount=5 totalStreamingDurationMs=5000 '
+            'firstSuccessfulRenderAtMs=4900',
+      });
+      final attempt = flow.primaryAttempt!;
+      expect(attempt.domCommitCount, 5);
+      expect(attempt.firstSuccessfulRenderAtMs, isNull);
+      expect(attempt.firstRenderBasis, isNull);
+      expect(attempt.tailWindowMs, isNull);
+      expect(flow.summarySignals, isNot(contains('late_first_render')));
+    });
+
+    test('a delayed recorder anomaly cannot override earlier DOM evidence', () {
+      final flow = preview({
+        100: 'dom_commit sourceLength=42 artifactRectHeight=100',
+        5900: 'height_applied appliedHeight=220',
+        6000: 'session_done domCommitCount=1 totalStreamingDurationMs=6000 '
+            'firstSuccessfulRenderAtMs=5900 '
+            'anomalyCodes=[artifact_first_render_in_final_second]',
+      });
+      expect(flow.primaryAttempt!.firstSuccessfulRenderAtMs, 100);
+      expect(flow.primaryAttempt!.tailWindowMs, 5900);
+      expect(
+          flow.anomalyCodes, contains('artifact_first_render_in_final_second'));
+      expect(flow.summarySignals, isNot(contains('late_first_render')));
+    });
+
+    test('flags a genuinely late first nonempty commit', () {
+      final flow = preview({
+        500: 'dom_commit sourceLength=5 artifactRectHeight=0',
+        5600: 'dom_commit sourceLength=120 artifactRectHeight=90',
+        6000: 'final_takeover phase=finalTakeover',
+      });
+      expect(flow.primaryAttempt!.firstSuccessfulRenderAtMs, 5600);
+      expect(flow.primaryAttempt!.tailWindowMs, 400);
+      expect(flow.summarySignals, contains('late_first_render'));
+    });
+
     test('groups explicit flowId logs and picks the strongest render attempt',
         () {
       const log = '''
@@ -67,6 +153,7 @@ void main() {
       expect(primary.attemptIndex, 2);
       expect(primary.phaseSummary, 'runtime->finalTakeover');
       expect(primary.firstSuccessfulRenderAtMs, 3500);
+      expect(primary.firstRenderBasis, 'session_done');
       expect(primary.tailWindowMs, 700);
       expect(primary.anomalyCodes,
           contains('artifact_first_render_in_final_second'));

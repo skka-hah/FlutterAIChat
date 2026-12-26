@@ -55,6 +55,7 @@ class ArtifactRenderSessionSnapshot {
   final double? finalAppliedHeight;
   final double largestDropPx;
   final int totalStreamingDurationMs;
+  /// Time from preview start to the first nonempty runtime DOM commit.
   final int? firstSuccessfulRenderAtMs;
   final int sourceProgressCount;
   final int applyCount;

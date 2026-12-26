@@ -128,6 +128,7 @@ class ArtifactRenderAttemptAnalysis {
     required this.heightSampleCount,
     required this.totalStreamingDurationMs,
     required this.firstSuccessfulRenderAtMs,
+    required this.firstRenderBasis,
     required this.tailWindowMs,
     required this.maxAppliedHeight,
     required this.finalAppliedHeight,
@@ -175,7 +176,15 @@ class ArtifactRenderAttemptAnalysis {
   final int heightAppliedCount;
   final int heightSampleCount;
   final int? totalStreamingDurationMs;
+
+  /// Milliseconds from session start to the first nonempty preview DOM commit.
+  /// Summary-only logs supply the recorder's estimate instead.
   final int? firstSuccessfulRenderAtMs;
+
+  /// Log event supporting the estimate, or null without render evidence.
+  final String? firstRenderBasis;
+
+  /// Time left until session completion or the last observed render event.
   final int? tailWindowMs;
   final double? maxAppliedHeight;
   final double? finalAppliedHeight;
@@ -207,6 +216,14 @@ class ArtifactRenderAttemptAnalysis {
   bool get hasRenderSignal =>
       domCommitCount > 0 || heightAppliedCount > 0 || applyCount > 0;
 
+  // A log cut off mid-preview cannot establish a final-second incident.
+  bool get _renderedLate =>
+      (doneAt != null || phaseSummary == 'runtime->finalTakeover') &&
+      (totalStreamingDurationMs ?? 0) > 3000 &&
+      tailWindowMs != null &&
+      tailWindowMs! >= 0 &&
+      tailWindowMs! <= 1000;
+
   Map<String, dynamic> toJson() {
     return {
       'attemptIndex': attemptIndex,
@@ -228,6 +245,7 @@ class ArtifactRenderAttemptAnalysis {
       'heightSampleCount': heightSampleCount,
       'totalStreamingDurationMs': totalStreamingDurationMs,
       'firstSuccessfulRenderAtMs': firstSuccessfulRenderAtMs,
+      'firstRenderBasis': firstRenderBasis,
       'tailWindowMs': tailWindowMs,
       'maxAppliedHeight': maxAppliedHeight,
       'finalAppliedHeight': finalAppliedHeight,
@@ -484,12 +502,8 @@ class _FlowBuilder {
   }
 
   void handleRuntimeApplyCompleted(_ArtifactLogEntry entry) {
-    final attempt = _resolveAttempt(entry);
-    if (attempt == null) {
-      return;
-    }
-    attempt.runtimeApplyCompletedCount += 1;
-    attempt.runtimeApplyCompletedAt ??= entry.timestamp;
+    // Even an incomplete prefix can return success without painting.
+    _resolveAttempt(entry);
   }
 
   void handleDomCommit(_ArtifactLogEntry entry) {
@@ -498,7 +512,16 @@ class _FlowBuilder {
       return;
     }
     attempt.domCommitCount += 1;
-    attempt.firstDomCommitAt ??= entry.timestamp;
+    // The surface releases its placeholder at dom_commit. Content may fit
+    // the reserved height for the entire preview without a height_applied.
+    final height = _readDouble(entry.fields, 'artifactRectHeight');
+    if ((_readString(entry.fields, 'phase') ?? attempt.phase) == 'runtime' &&
+        (_readInt(entry.fields, 'sourceLength') ?? 0) > 0 &&
+        height != null &&
+        height.isFinite &&
+        height > 0) {
+      attempt.firstContentCommitAt ??= entry.timestamp;
+    }
   }
 
   void handleHeightSampled(_ArtifactLogEntry entry) {
@@ -617,7 +640,6 @@ class _FlowBuilder {
         _readString(entry.fields, 'isPreviewTruncated') == 'true';
 
     attempt.finalAppliedHeight = appliedHeight;
-    attempt.firstHeightAppliedAt ??= entry.timestamp;
     attempt.finalIsPreviewTruncated = isPreviewTruncated;
 
     final previousHeight = attempt.lastAppliedHeight;
@@ -656,7 +678,6 @@ class _FlowBuilder {
       attempt.sawTruncationRelease = true;
     }
     attempt.lastIsPreviewTruncated = isPreviewTruncated;
-    attempt._maybeSetFirstSuccessfulRender(entry.timestamp);
   }
 
   void handlePhaseEvent(_ArtifactLogEntry entry) {
@@ -694,21 +715,19 @@ class _FlowBuilder {
         _readString(entry.fields, 'sourcePath') ?? attempt.sourcePath;
     attempt.totalStreamingDurationMs =
         _readInt(entry.fields, 'totalStreamingDurationMs');
-    attempt.firstSuccessfulRenderAtMs =
-        _readInt(entry.fields, 'firstSuccessfulRenderAtMs') ??
-            _readInt(entry.fields, 'timeToFirstSuccessfulRenderMs');
-    if (attempt.totalStreamingDurationMs != null &&
-        attempt.firstSuccessfulRenderAtMs != null) {
-      attempt.tailWindowMs = attempt.totalStreamingDurationMs! -
-          attempt.firstSuccessfulRenderAtMs!;
+    // A summary cannot override observed commits, including empty ones.
+    final reportedCommits = _readInt(entry.fields, 'domCommitCount');
+    if (attempt.domCommitCount == 0 && (reportedCommits ?? 0) > 0) {
+      attempt.summaryFirstRenderAtMs =
+          _readInt(entry.fields, 'firstSuccessfulRenderAtMs') ??
+              _readInt(entry.fields, 'timeToFirstSuccessfulRenderMs');
     }
     attempt.sourceProgressCount =
         _readInt(entry.fields, 'sourceProgressCount') ??
             attempt.sourceProgressCount;
     attempt.applyCount =
         _readInt(entry.fields, 'applyCount') ?? attempt.applyCount;
-    attempt.domCommitCount =
-        _readInt(entry.fields, 'domCommitCount') ?? attempt.domCommitCount;
+    attempt.domCommitCount = reportedCommits ?? attempt.domCommitCount;
     attempt.heightAppliedCount = _readInt(entry.fields, 'heightAppliedCount') ??
         attempt.heightAppliedCount;
     attempt.heightSampleCount = _readInt(entry.fields, 'heightSampleCount') ??
@@ -831,17 +850,9 @@ class _FlowBuilder {
     if (remountEvidence.isNotEmpty) {
       signals.add('remount');
     }
-    if (attempts.any(
-      (attempt) =>
-          attempt.anomalyCodes.contains(
-            'artifact_first_render_in_final_second',
-          ) ||
-          (attempt.totalStreamingDurationMs != null &&
-              attempt.firstSuccessfulRenderAtMs != null &&
-              attempt.totalStreamingDurationMs! > 3000 &&
-              attempt.tailWindowMs != null &&
-              attempt.tailWindowMs! <= 1000),
-    )) {
+    // Preserve the recorder's raw anomaly codes separately. Its first height
+    // update may occur long after a visible preview.
+    if (attempts.any((attempt) => attempt._renderedLate)) {
       signals.add('late_first_render');
     }
     if (attempts.any((attempt) => attempt.heightPattern == 'finalTakeoverDrop')) {
@@ -953,14 +964,13 @@ class _FlowBuilder {
         'Flow remounted across ${attempts.length} attempts and $uniqueSessionIds sessionIds.',
       );
     }
-    if (summarySignals.contains('late_first_render') && primaryAttempt != null) {
-      final tailWindowMs = primaryAttempt.tailWindowMs;
-      final durationMs = primaryAttempt.totalStreamingDurationMs;
-      if (tailWindowMs != null && durationMs != null) {
-        findings.add(
-          'Primary attempt first rendered in the final ${tailWindowMs}ms of a ${durationMs}ms stream.',
-        );
-      }
+    for (final attempt in attempts.where((a) => a._renderedLate)) {
+      final label = identical(attempt, primaryAttempt)
+          ? 'Primary attempt'
+          : 'Attempt #${attempt.attemptIndex}';
+      findings.add(
+        '$label first rendered in the final ${attempt.tailWindowMs}ms of a ${attempt.totalStreamingDurationMs}ms stream.',
+      );
     }
     if (summarySignals.contains('pending_final_injection') &&
         primaryAttempt != null) {
@@ -1138,19 +1148,14 @@ class _AttemptBuilder {
   final Set<String> anomalyCodes = <String>{};
   int sourceProgressCount = 0;
   int applyCount = 0;
-  int runtimeApplyCompletedCount = 0;
   int domCommitCount = 0;
   int heightAppliedCount = 0;
   int heightSampleCount = 0;
   int increaseCount = 0;
   int decreaseCount = 0;
   int? totalStreamingDurationMs;
-  int? firstSuccessfulRenderAtMs;
-  int? tailWindowMs;
-  DateTime? runtimeApplyCompletedAt;
-  DateTime? firstDomCommitAt;
-  DateTime? firstHeightAppliedAt;
-  DateTime? firstSuccessfulRenderAt;
+  int? summaryFirstRenderAtMs;
+  DateTime? firstContentCommitAt;
   bool sawFinalTakeoverEvent = false;
   double? lastAppliedHeight;
   double? maxAppliedHeight;
@@ -1186,19 +1191,19 @@ class _AttemptBuilder {
   bool sawTruncationRelease = false;
 
   ArtifactRenderAttemptAnalysis build() {
-    final derivedPhaseSummary =
-        phaseSummary ?? (sawFinalTakeoverEvent ? 'runtime->finalTakeover' : phase);
-    final derivedFirstSuccessfulRenderAtMs =
-        firstSuccessfulRenderAtMs ?? _deriveFirstSuccessfulRenderAtMs();
+    final derivedPhaseSummary = phaseSummary ??
+        (sawFinalTakeoverEvent ? 'runtime->finalTakeover' : phase);
+    final start = startedAt;
+    final commitMs = start == null
+        ? null
+        : firstContentCommitAt?.difference(start).inMilliseconds;
+    final derivedFirstSuccessfulRenderAtMs = commitMs ?? summaryFirstRenderAtMs;
     final derivedTotalStreamingDurationMs =
         totalStreamingDurationMs ?? _deriveTotalStreamingDurationMs();
-    final derivedTailWindowMs =
-        tailWindowMs ??
-            (derivedTotalStreamingDurationMs != null &&
-                    derivedFirstSuccessfulRenderAtMs != null
-                ? derivedTotalStreamingDurationMs -
-                    derivedFirstSuccessfulRenderAtMs
-                : null);
+    final derivedTailWindowMs = derivedTotalStreamingDurationMs != null &&
+            derivedFirstSuccessfulRenderAtMs != null
+        ? derivedTotalStreamingDurationMs - derivedFirstSuccessfulRenderAtMs
+        : null;
     final derivedLargestDropPx = largestDropPx ?? 0.0;
     final derivedHeightPattern = heightPattern ?? _deriveHeightPattern();
     final derivedLargestRecoveryPx = largestRecoveryPx ?? 0.0;
@@ -1227,6 +1232,11 @@ class _AttemptBuilder {
       heightSampleCount: heightSampleCount,
       totalStreamingDurationMs: derivedTotalStreamingDurationMs,
       firstSuccessfulRenderAtMs: derivedFirstSuccessfulRenderAtMs,
+      firstRenderBasis: commitMs != null
+          ? 'dom_commit'
+          : summaryFirstRenderAtMs != null
+              ? 'session_done'
+              : null,
       tailWindowMs: derivedTailWindowMs,
       maxAppliedHeight: maxAppliedHeight,
       finalAppliedHeight: finalAppliedHeight,
@@ -1382,39 +1392,12 @@ class _AttemptBuilder {
     sampleSpikeDeltaPx = spikeDelta;
   }
 
-  void _maybeSetFirstSuccessfulRender(DateTime timestamp) {
-    if (firstSuccessfulRenderAt != null) {
-      return;
-    }
-    if (runtimeApplyCompletedAt == null) {
-      return;
-    }
-    if (firstDomCommitAt == null) {
-      return;
-    }
-    if (heightAppliedCount < 1) {
-      return;
-    }
-    firstSuccessfulRenderAt = timestamp;
-  }
-
   int? _deriveTotalStreamingDurationMs() {
     final startedAtValue = startedAt;
     if (startedAtValue == null) {
       return null;
     }
     return lastEventAt.difference(startedAtValue).inMilliseconds;
-  }
-
-  int? _deriveFirstSuccessfulRenderAtMs() {
-    final startedAtValue = startedAt;
-    final firstSuccessfulRenderAtValue = firstSuccessfulRenderAt;
-    if (startedAtValue == null || firstSuccessfulRenderAtValue == null) {
-      return null;
-    }
-    return firstSuccessfulRenderAtValue
-        .difference(startedAtValue)
-        .inMilliseconds;
   }
 
   String _deriveHeightPattern() {
