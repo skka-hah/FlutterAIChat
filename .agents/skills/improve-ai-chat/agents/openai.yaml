@@ -1,0 +1,4 @@
+interface:
+  display_name: "通用聊天能力优化"
+  short_description: "从真实对话区分模型表现、产品取舍与应用可控问题，验证改动能否跨场景生效"
+  default_prompt: "使用 $improve-ai-chat 分析真实对话，找出应用能改善的环节，提出通用方案和能推翻它的反例。"

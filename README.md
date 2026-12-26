@@ -150,6 +150,8 @@ fvm flutter analyze
 fvm flutter test
 ```
 
+项目技能 [通用聊天能力优化](.agents/skills/improve-ai-chat/SKILL.md) 记录了如何从真实聊天定位问题、确定负责的模块和检查跨场景退化。
+
 ## 文档排版调试页
 
 - 仓库内提供独立的文档排版调试页，用于稳定回归大模型文档回复中的 Markdown 排版效果

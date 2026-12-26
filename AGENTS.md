@@ -274,3 +274,4 @@ To add or extend provider support:
 - For agent-loop regression coverage, prefer simulated integration tests built around fake planner/tool services plus real `TurnHarness`, `AgentEventProcessor`, and projection providers before reaching for heavier e2e flows.
 - For new interaction checkpoints, prefer message-card interactions over modal-only state and keep turn status, event payload, message payload, and step ledger aligned.
 - Keep the chat timeline under a single vertical scroll owner; avoid nested vertical scroll containers in timeline cards by default.
+- For general chatbot improvements, follow [improve-ai-chat](.agents/skills/improve-ai-chat/SKILL.md). Derive the requirement from the user’s task, fix the responsible layer, and check transfer to unrelated topics and cases that should not trigger the behavior. Keep natural first attempts separate from prompted follow-ups and replays.
