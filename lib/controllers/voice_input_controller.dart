@@ -41,6 +41,9 @@ class VoiceInputController extends ChangeNotifier {
 
   SpeechInputState get state => _state;
 
+  /// Recognition segments confirmed by the provider, excluding live drafts.
+  String get confirmedTranscript => _pendingFinalText.trim();
+
   /// Restore this edit if the owning conversation changes during recognition.
   TextEditingValue? get inputBeforeRecording =>
       _speechInsertionSelection == null || !_state.isSessionActive
@@ -243,8 +246,7 @@ class VoiceInputController extends ChangeNotifier {
     await _errorSubscription?.cancel();
     _errorSubscription = null;
     if (closeServices) {
-      await _speechToTextService.close();
-      await _audioCaptureService.dispose();
+      await Future.wait([_audioCaptureService.dispose(), _speechToTextService.close()]);
     }
   }
 

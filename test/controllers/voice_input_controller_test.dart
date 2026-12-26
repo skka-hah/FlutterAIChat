@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:ai_chat/controllers/voice_input_controller.dart';
+import 'package:ai_chat/controllers/voice_conversation_controller.dart';
+import 'package:ai_chat/services/speech/speech_output.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
 import 'package:ai_chat/models/speech/speech_input_state.dart';
 import 'package:ai_chat/services/audio/audio_capture_service.dart';
@@ -10,6 +12,161 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  group('continuous voice', () {
+    late _FakeSpeechToTextService speech;
+    late _FakeAudioCaptureService audio;
+    late _Engine engine;
+    late SpeechOutput output;
+    late VoiceConversationController conversation;
+    late List<String> sent;
+    late int opened;
+    late int cancelled;
+    Completer<String?>? pending;
+
+    void initialize({Duration limit = const Duration(seconds: 40)}) {
+      engine = _Engine();
+      output = SpeechOutput(engine);
+      opened = 0;
+      cancelled = 0;
+      pending = null;
+      sent = [];
+      conversation = VoiceConversationController(
+        endOfSpeech: const Duration(milliseconds: 20),
+        listenLimit: limit,
+        capture: () {
+          opened++;
+          speech = _FakeSpeechToTextService();
+          audio = _FakeAudioCaptureService(permissionGranted: true);
+          return VoiceInputController(
+            textController: TextEditingController(),
+            speechInputConfig: const SpeechInputConfig(
+              enabled: true,
+              provider: 'aliyun',
+              endpoint: 'wss://speech.example/ws',
+              apiKey: 'test',
+              sampleRate: 16000,
+              languageHints: ['zh'],
+            ),
+            speechToTextService: speech,
+            audioCaptureService: audio,
+          );
+        },
+        send: (text) async {
+          expect(audio.disposeCallCount, 1);
+          sent.add(text);
+          if (pending != null) return pending!.future;
+          return '**完成** [来源](https://example.com)';
+        },
+        cancelTurn: () => cancelled++,
+        output: output,
+      );
+    }
+
+    tearDown(() {
+      conversation.dispose();
+      output.dispose();
+    });
+
+    test('requires explicit start and never submits provisional speech',
+        () async {
+      initialize();
+      expect(opened, 0);
+      await conversation.start();
+      speech.emitPartial('暂时的识别');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(sent, isEmpty);
+      await conversation.pause();
+      await Future<void>.delayed(Duration.zero);
+      expect(opened, 1);
+      expect(audio.disposeCallCount, 1);
+      expect(sent, isEmpty);
+    });
+
+    test('reopens only after playback and allows a tap to interrupt it',
+        () async {
+      initialize();
+      await conversation.start();
+      speech.emitFinal('第一句');
+      await Future<void>.delayed(Duration.zero);
+
+      speech.emitPartial('第二');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(sent, isEmpty);
+      speech.emitFinal('第二句');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(sent, ['第一句第二句']);
+      expect(conversation.phase, VoiceConversationPhase.speaking);
+      expect(engine.spoken, ['完成 来源']);
+      expect(opened, 1);
+      engine.current.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(opened, 2);
+      expect(conversation.phase, VoiceConversationPhase.listening);
+      speech.emitFinal('再来一次');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(conversation.phase, VoiceConversationPhase.speaking);
+      await conversation.interrupt();
+      expect(opened, 3);
+      expect(engine.stopped, 1);
+      engine.current.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(opened, 3);
+      await conversation.pause();
+    });
+
+    test(
+        'leaving while generating cancels only the owner and drops the late answer',
+        () async {
+      initialize();
+      pending = Completer<String?>();
+      await conversation.start();
+      speech.emitFinal('晚餐建议');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(conversation.phase, VoiceConversationPhase.waiting);
+      await conversation.pause();
+      pending!.complete('late');
+      await Future<void>.delayed(Duration.zero);
+      expect(cancelled, 1);
+      expect(engine.spoken, isEmpty);
+      expect(opened, 1);
+      expect(conversation.phase, VoiceConversationPhase.ready);
+    });
+
+    test('a silent microphone times out and needs an explicit restart',
+        () async {
+      initialize(limit: const Duration(milliseconds: 20));
+      await conversation.start();
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(conversation.phase, VoiceConversationPhase.ready);
+      expect(audio.disposeCallCount, 1);
+      expect(sent, isEmpty);
+    });
+
+    test('only one answer owns playback, late stops and old chunks are ignored',
+        () async {
+      initialize();
+      final first = Object();
+      final second = Object();
+      final older = output.play(first, '长' * 2000);
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.spoken.single.length, 1500);
+      final newer = output.play(second, '新答复');
+      await Future<void>.delayed(Duration.zero);
+      expect(await older, isFalse);
+      await output.stop(owner: first);
+      expect(output.isSpeaking(second), isTrue);
+      expect(engine.spoken.last, '新答复');
+      engine.current.complete();
+      expect(await newer, isTrue);
+    });
+  });
+
   group('VoiceInputController', () {
     test('returns configuration error when speech input is unavailable',
         () async {
@@ -318,5 +475,23 @@ class _FakeAudioCaptureService implements AudioCaptureService {
   @override
   Future<void> stop() async {
     stopCallCount += 1;
+  }
+}
+
+class _Engine implements SpeechEngine {
+  final spoken = <String>[];
+  int stopped = 0;
+  late Completer<void> current;
+
+  @override
+  Future<void> speak(String text) {
+    spoken.add(text);
+    current = Completer<void>();
+    return current.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopped++;
   }
 }
