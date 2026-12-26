@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
+import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -15,6 +16,7 @@ import 'package:http/http.dart' as http;
 
 void main() {
   group('default tool adapters', () {
+    const projector = ToolResultContextProjector();
     test('web search adapter maps tavily results into stable payload',
         () async {
       final searcher = buildTavilyWebSearcher(
@@ -288,6 +290,24 @@ void main() {
       expect(result.summary, '已发起分享');
       expect(result.data['subject'], '分享标题');
       expect(result.data['shareStatus'], 'success');
+      expect(result.statusLabel, '已发起');
+      final text = projector.projectToContextText(result);
+      expect(text, contains('delivery is unconfirmed'));
+      expect(text, isNot(contains('这是一段要分享的内容')));
+    });
+
+    test('dismissed share sheet ends the call without implying delivery',
+        () async {
+      final share = buildDefaultResultSharer(
+        shareInvoker: ({required text, subject}) async =>
+            const ShareAdapterResult(status: ShareAdapterStatus.dismissed),
+      );
+      final result = await share(text: 'private');
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.summary, '已取消分享');
+      expect(result.statusLabel, '已取消');
+      expect(projector.projectToContextText(result),
+          contains('sharing cancelled'));
     });
 
     test('result sharer maps plugin failure into stable tool result', () async {
@@ -327,6 +347,9 @@ void main() {
       expect(result.status, ToolExecutionStatus.success);
       expect(result.summary, '已发起提醒创建：交周报');
       expect(result.data['launchStatus'], 'launched');
+      expect(result.statusLabel, '已打开');
+      expect(projector.projectToContextText(result),
+          contains('saving is unconfirmed'));
     });
 
     test('calendar event creator returns success when host intent is launched',
@@ -354,6 +377,9 @@ void main() {
       expect(result.status, ToolExecutionStatus.success);
       expect(result.summary, '已发起日历事件创建：项目评审');
       expect(result.data['launchStatus'], 'launched');
+      expect(result.statusLabel, '已打开');
+      expect(projector.projectToContextText(result),
+          contains('saving is unconfirmed'));
     });
 
     test('host intent failure falls back to clipboard for reminder', () async {
@@ -399,6 +425,10 @@ void main() {
       expect(result.summary, '宿主提醒不可用，已复制提醒信息：交周报');
       expect(result.data['launchMode'], 'clipboard_fallback');
       expect(result.data['fallbackAction'], 'clipboard');
+      expect(result.statusLabel, '已复制');
+      final projected = projector.projectToContextText(result);
+      expect(projected, contains('nothing was created'));
+      expect(projected, isNot(contains(copiedText!)));
       expect(copiedText, contains('交周报'));
       expect(copiedText, contains('2026-03-31 20:00 GMT+08:00'));
     });
@@ -418,7 +448,10 @@ void main() {
       );
 
       expect(result.status, ToolExecutionStatus.success);
-      expect(result.summary, '已改为日历事件创建：交周报');
+      expect(result.summary, '已改用日历，请确认保存：交周报');
+      expect(result.statusLabel, '已打开日历');
+      expect(projector.projectToContextText(result),
+          contains('calendar opened instead'));
       expect(result.data['launchMode'], 'calendar_fallback');
     });
 
@@ -499,6 +532,10 @@ void main() {
       expect(result.summary, '宿主日历不可用，已复制事件信息：项目评审');
       expect(result.data['launchMode'], 'clipboard_fallback');
       expect(result.data['fallbackAction'], 'clipboard');
+      expect(result.statusLabel, '已复制');
+      final projected = projector.projectToContextText(result);
+      expect(projected, contains('nothing was created'));
+      expect(projected, isNot(contains(copiedText!)));
       expect(copiedText, contains('项目评审'));
       expect(copiedText, contains('2026-04-01 15:00 GMT+08:00'));
       expect(copiedText, contains('会议室 A'));

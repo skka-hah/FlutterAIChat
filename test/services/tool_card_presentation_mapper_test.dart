@@ -38,8 +38,23 @@ void main() {
 
       expect(model.variant.name, 'inlineStep');
       expect(model.title, '创建提醒');
+      expect(model.statusLabel, '未确认');
       expect(model.primaryFields['title'], '设计评审');
       expect(model.primaryFields['dueAt'], '2026-04-18T09:00:00Z');
+    });
+
+    test('a completed workflow can carry a dismissed share result', () {
+      const step = ToolWorkflowStep(
+        stepId: 'step-share',
+        turnId: 'turn-share',
+        toolName: 'share_result',
+        title: '分享',
+        summary: '已取消分享',
+        status: ToolWorkflowStepStatus.completed,
+        requiresConfirmation: false,
+        details: {'shareStatus': 'dismissed'},
+      );
+      expect(ToolCardPresentationMapper.mapStep(step).statusLabel, '已取消');
     });
 
     test('maps awaiting confirmation workflow step to confirmationStep', () {

@@ -20,7 +20,7 @@ class ToolCardPresentationMapper {
       title: step.title.isEmpty ? resolveToolDisplayName(step.toolName) : step.title,
       summary: step.summary,
       primaryFields: _stringFields(step.details),
-      statusLabel: _stepStatusLabel(step.status),
+      statusLabel: _stepStatusLabel(step),
       isRunning: step.status == ToolWorkflowStepStatus.running,
     );
   }
@@ -55,14 +55,19 @@ class ToolCardPresentationMapper {
     return fields;
   }
 
-  static String _stepStatusLabel(ToolWorkflowStepStatus status) {
-    switch (status) {
+  static String _stepStatusLabel(ToolWorkflowStep step) {
+    switch (step.status) {
       case ToolWorkflowStepStatus.awaitingConfirmation:
         return '待确认';
       case ToolWorkflowStepStatus.running:
         return '执行中';
       case ToolWorkflowStepStatus.completed:
-        return '完成';
+        // Grouped steps carry the same result data in their merged details.
+        return ToolResult(
+          toolName: step.toolName,
+          status: ToolExecutionStatus.success,
+          data: step.details,
+        ).statusLabel;
       case ToolWorkflowStepStatus.failed:
         return '失败';
       case ToolWorkflowStepStatus.cancelled:

@@ -581,21 +581,25 @@ ResultSharer buildDefaultResultSharer({
   }) async {
     try {
       final result = await resolvedInvoker(text: text, subject: subject);
-      final isSuccess = result.status == ShareAdapterStatus.success ||
-          result.status == ShareAdapterStatus.dismissed;
+      // Dismissing the sheet completes the invocation without sending anything.
+      final handled = result.status != ShareAdapterStatus.unavailable;
       return ToolResult(
         toolName: 'share_result',
-        status: isSuccess
+        status: handled
             ? ToolExecutionStatus.success
             : ToolExecutionStatus.failure,
-        summary: isSuccess ? '已发起分享' : '分享结果失败',
+        summary: switch (result.status) {
+          ShareAdapterStatus.success => '已发起分享',
+          ShareAdapterStatus.dismissed => '已取消分享',
+          ShareAdapterStatus.unavailable => '分享结果失败',
+        },
         data: {
           'text': text,
           'subject': subject,
           'shareStatus': result.status.name,
           if (result.raw != null) 'rawStatus': result.raw,
         },
-        errorMessage: isSuccess ? null : 'share_unavailable',
+        errorMessage: handled ? null : 'share_unavailable',
       );
     } catch (_) {
       return ToolResult(
@@ -692,7 +696,7 @@ ReminderCreator buildDefaultReminderCreator({
       toolName: 'create_reminder',
       status: ToolExecutionStatus.success,
       summary: launchMode == 'calendar_fallback'
-          ? '已改为日历事件创建：$title'
+          ? '已改用日历，请确认保存：$title'
           : '已发起提醒创建：$title',
       data: {
         'title': title,
@@ -922,9 +926,8 @@ Future<ShareAdapterResult> _defaultShareInvoker({
   required String text,
   String? subject,
 }) async {
-  final result = await Share.share(
-    text,
-    subject: subject,
+  final result = await SharePlus.instance.share(
+    ShareParams(text: text, subject: subject),
   );
 
   final status = switch (result.status) {

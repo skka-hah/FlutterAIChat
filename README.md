@@ -104,6 +104,8 @@ flowchart TD
 
 带端内载荷的 Android arm64 调试构建会在「设置 → DSH 后端」显示「端内 DSH」。App 启动回环 Gateway，聊天仍通过同一 DSH 后端处理。新对话通过全局开关选择 DSH，已有会话按宿主身份绑定。端内数据存放在 App 私有目录，重启宿主后可继续读取。载荷构建与调试步骤见 [Android 端内 DSH 调试接入计划](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)。
 
+工具执行结果通过 [ToolResultContextProjector](lib/services/tool_result_context_projector.dart) 进入下一次规划。`Read` 保留行号、正文和分页边界，目录和搜索工具保留命中或空结果。提醒、日历和分享使用宿主实际确认的状态，区分打开应用、已复制、发起分享、用户取消和已创建。作品和生成图可供展示时，提示模型结合图文完成交付，是否已成功渲染需要单独验证。
+
 ## 文件沙盒
 
 - Agent 看到的是以 `/` 为根的 file-native 沙盒路径
@@ -204,6 +206,8 @@ fvm flutter test
 ```bash
 bash scripts/android_install_debug.sh
 bash scripts/run_live_llm_contract_tests.sh minimax-openai
+# 在独立测试工作区写入动态编号，验证模型可以通过 Read 提取并原样回答
+HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=my-chat-provider flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_read_test.dart
 HEADLESS_LIVE_PROVIDER_RESPONSES=my-responses-provider flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_responses_test.dart
 ```
 

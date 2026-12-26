@@ -13,22 +13,26 @@ class ToolResultContextProjector {
   final InvokedSkillReminderBuilder _invokedSkillReminderBuilder;
 
   String? projectToContextText(ToolResult result) {
+    // Partial result data must never turn a failed call into evidence of success.
+    if (result.status == ToolExecutionStatus.failure) {
+      return _projectFailure(result);
+    }
+    final action = result.externalActionOutcome;
+    if (action != null) return _projectActionResult(result, action);
     final projected = switch (result.toolName.trim()) {
       'web_search' => _projectWebSearch(result),
       'generate_image' => _projectGenerateImage(result),
+      'create_artifact__guideline' => _projectArtifactGuideline(result),
       'search_chat_history' => _projectSearchChatHistory(result),
       'fetch_webpage' => _projectFetchWebpage(result),
       'LS' || 'Glob' || 'Grep' => _projectDiscoveryResult(result),
       'Read' ||
       'Write' ||
       'Edit' ||
+      'Delete' ||
       'create_artifact' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
-      'create_reminder' ||
-      'create_calendar_event' ||
-      'share_result' =>
-        _projectActionResult(result),
       _ => null,
     };
     if (projected != null && projected.trim().isNotEmpty) {
@@ -37,18 +41,52 @@ class ToolResultContextProjector {
     return _projectFallback(result);
   }
 
+  // The planner receives only the projected string, never the raw tool data.
+  // Preserve the contract as readable text without replaying UI or trace fields.
+  String? _projectArtifactGuideline(ToolResult result) {
+    final lines = <String>[];
+    for (final key in const [
+      'usage',
+      'layout_constraints',
+      'rendering_rules',
+      'host_markup_contract',
+    ]) {
+      final value = result.data[key];
+      if (value is String && value.trim().isNotEmpty) {
+        lines.add(value.trim());
+      } else if (value is List) {
+        lines.addAll(value.whereType<String>().map((rule) => '- $rule'));
+      }
+    }
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+
   String? _projectGenerateImage(ToolResult result) {
     final prompt = result.data['prompt']?.toString().trim();
     final model = result.data['model']?.toString().trim();
     final rawImages = result.data['generatedImages'];
-    final imageCount = rawImages is List ? rawImages.length : 0;
-    if (imageCount == 0) {
+    if (rawImages is! List || rawImages.isEmpty) {
       return null;
     }
 
+    final imageCount = rawImages.length;
+    final ready = rawImages.whereType<Map>().where((image) {
+      final ref = image['providerFileRefJson'];
+      final source =
+          image['localPath'] ?? (ref is Map ? ref['data_url'] : null);
+      final id = image['localId'];
+      return image['kind'] == 'image' &&
+          image['status'] == 'ready' &&
+          id is String &&
+          id.trim().isNotEmpty &&
+          source is String &&
+          source.isNotEmpty;
+    }).length;
     final noun = imageCount == 1 ? 'image' : 'images';
     final lines = <String>[
       'generate_image generated $imageCount $noun',
+      if (ready > 0)
+        'Ready for inline display in chat: $ready. Rendering is unverified.',
     ];
     if (model != null && model.isNotEmpty) {
       lines.add('model: $model');
@@ -128,7 +166,11 @@ class ToolResultContextProjector {
     if (query != null && query.isNotEmpty) {
       lines.add('search_chat_history query: $query');
     }
-    for (var i = 0; i < matches.length && i < 5; i++) {
+    if (rawMatches is List && matches.isEmpty) {
+      lines.add('matches: empty');
+    }
+    // The search service already limits the number and length of excerpts.
+    for (var i = 0; i < matches.length; i++) {
       final item = matches[i];
       if (item is! Map) {
         continue;
@@ -137,6 +179,11 @@ class ToolResultContextProjector {
       final text = map['text']?.toString().trim();
       if (text != null && text.isNotEmpty) {
         lines.add('${i + 1}. $text');
+        final source = [
+          for (final key in const ['id', 'role', 'timestamp'])
+            if (map[key] != null) '$key: ${map[key]}',
+        ];
+        if (source.isNotEmpty) lines.add(source.join(', '));
       }
     }
     return lines.isEmpty ? null : lines.join('\n');
@@ -151,7 +198,41 @@ class ToolResultContextProjector {
     if (path != null && path.isNotEmpty) {
       lines.add('${result.toolName} path: $path');
     }
-    if (message != null && message.isNotEmpty) {
+    final content = result.data['content'];
+    if (result.toolName == 'Read' && content is String) {
+      // Read already applies the shared file budget before numbering lines.
+      // Keeping the footer after the content preserves trailing whitespace
+      // through the context carrier's trim().
+      final start = result.data['startLine'];
+      final count = result.data['linesReturned'];
+      final total = result.data['totalLines'];
+      lines.add('content:\n$content');
+      if (start is int && count is int && total is int) {
+        lines.add(
+            'startLine: $start, linesReturned: $count, totalLines: $total');
+        if (total == 0) {
+          lines.add('empty file');
+        } else if (count > 0 && start - 1 + count < total) {
+          // The Read argument is zero-based. A clipped final line alone
+          // doesn't imply another page.
+          lines.add('next Read offset: ${start - 1 + count}');
+        }
+      }
+      if (result.data['truncated'] is bool) {
+        lines.add('truncated: ${result.data['truncated']}');
+      }
+      return lines.join('\n');
+    }
+    final artifactId = result.data['artifactId'];
+    final source = result.data['sourcePath'];
+    if (result.toolName == 'create_artifact' &&
+        artifactId is String &&
+        artifactId.trim().isNotEmpty &&
+        source is String &&
+        source.trim().isNotEmpty) {
+      lines.add('Artifact $artifactId created for inline display in chat. '
+          'Rendering is unverified.');
+    } else if (message != null && message.isNotEmpty) {
       lines.add(message);
     }
     return lines.isEmpty ? null : lines.join('\n');
@@ -168,81 +249,76 @@ class ToolResultContextProjector {
       lines.add('pattern: $pattern');
     }
 
-    final entries = result.data['entries'];
-    if (entries is List) {
-      if (entries.isEmpty) {
-        lines.add('entries: empty');
-      } else {
-        for (var i = 0; i < entries.length && i < 5; i++) {
-          final item = entries[i];
-          if (item is! Map) {
-            continue;
-          }
-          final map = Map<String, dynamic>.from(item);
-          final entryPath = map['path']?.toString().trim();
-          final entryType = map['entryType']?.toString().trim() ??
-              map['type']?.toString().trim();
-          if (entryPath == null || entryPath.isEmpty) {
-            continue;
-          }
-          lines.add(
-            entryType == null || entryType.isEmpty
-                ? entryPath
-                : '$entryType: $entryPath',
-          );
+    // Grep supplies all three collections. Only the requested mode carries
+    // evidence, so the other empty collections do not mean "no matches".
+    final mode = result.data['mode'];
+    final key = switch (result.toolName) {
+      'LS' => 'entries',
+      'Grep' when mode == 'count' => 'counts',
+      'Grep' when mode == 'files_with_matches' => 'files',
+      _ => 'matches',
+    };
+    final values = result.data[key];
+    final items = switch (values) {
+      List list => list,
+      Map counts => counts.entries.map((e) => '${e.key}: ${e.value}').toList(),
+      _ => null,
+    };
+    if (items != null) {
+      // Keep unbounded directory listings and path sets out of the transcript.
+      // Content matches already carry a file-tool character and line budget.
+      final limit = mode == 'content' ? items.length : 50;
+      if (items.isEmpty) lines.add('$key: empty');
+      for (final item in items.take(limit)) {
+        if (item is String) {
+          lines.add(item);
+        } else if (item is Map && item['relativePath'] is String) {
+          final type = item['isDirectory'] == true ? 'directory' : 'file';
+          lines.add('$type: ${item['relativePath']}');
+        } else if (item is Map && item['filePath'] is String) {
+          final number = item['lineNumber'];
+          final location = number == null ? '' : ':$number';
+          lines.add('${item['filePath']}$location: ${item['lineText']}');
         }
       }
-    }
-
-    final matches = result.data['matches'];
-    if (matches is List) {
-      if (matches.isEmpty) {
-        lines.add('matches: empty');
-      } else {
-        for (var i = 0; i < matches.length && i < 5; i++) {
-          final item = matches[i];
-          if (item is! Map) {
-            continue;
-          }
-          final map = Map<String, dynamic>.from(item);
-          final matchPath = map['path']?.toString().trim();
-          final lineText = map['lineText']?.toString().trim() ??
-              map['text']?.toString().trim();
-          if (matchPath != null && matchPath.isNotEmpty) {
-            lines.add(matchPath);
-          }
-          if (lineText != null && lineText.isNotEmpty) {
-            lines.add(lineText);
-          }
-        }
+      if (items.length > limit) {
+        lines.add('$key truncated: $limit of ${items.length}');
       }
-    }
-
-    final message = result.data['message']?.toString().trim();
-    if (message != null && message.isNotEmpty) {
-      lines.add(message);
     }
     return lines.isEmpty ? null : lines.join('\n');
   }
 
-  String? _projectActionResult(ToolResult result) {
-    final title = result.data['title']?.toString().trim();
-    final scheduledAt = result.data['scheduledAt']?.toString().trim() ??
-        result.data['dueAt']?.toString().trim() ??
-        result.data['startAt']?.toString().trim();
-    final id = result.data['reminderId']?.toString().trim() ??
-        result.data['eventId']?.toString().trim();
-    final lines = <String>['${result.toolName} status: ${result.status.name}'];
-    if (title != null && title.isNotEmpty) {
-      lines.add('title: $title');
-    }
-    if (scheduledAt != null && scheduledAt.isNotEmpty) {
-      lines.add('scheduledAt: $scheduledAt');
-    }
-    if (id != null && id.isNotEmpty) {
-      lines.add('id: $id');
-    }
-    return lines.join('\n');
+  String _projectActionResult(ToolResult result, ExternalActionOutcome action) {
+    final evidence = switch (action) {
+      ExternalActionOutcome.opened => 'host app opened, saving is unconfirmed',
+      ExternalActionOutcome.calendarOpened =>
+        'calendar opened instead, no reminder created, saving is unconfirmed',
+      ExternalActionOutcome.copied =>
+        'details copied to clipboard only, nothing was created',
+      ExternalActionOutcome.shareInitiated =>
+        'sharing initiated, delivery is unconfirmed',
+      ExternalActionOutcome.cancelled => 'sharing cancelled',
+      ExternalActionOutcome.created => 'creation confirmed',
+      ExternalActionOutcome.unconfirmed => 'completion unconfirmed',
+      ExternalActionOutcome.failed => 'failed',
+    };
+    final requestedTime = result.data['scheduledAt'] ??
+        result.data['dueAt'] ??
+        result.data['startAt'];
+    return [
+      '${result.toolName} outcome: $evidence',
+      for (final key in const [
+        'title',
+        'launchStatus',
+        'launchMode',
+        'fallbackAction',
+        'shareStatus'
+      ])
+        if (result.data[key] != null) '$key: ${result.data[key]}',
+      if (requestedTime != null) 'requested time: $requestedTime',
+      if (action == ExternalActionOutcome.created)
+        'id: ${result.createdItemId}',
+    ].join('\n');
   }
 
   String? _projectSkillResult(ToolResult result) {
@@ -281,14 +357,21 @@ class ToolResultContextProjector {
     );
   }
 
+  String _projectFailure(ToolResult result) {
+    final error = result.errorMessage?.trim();
+    // File tools report the resolved agent path, and the artifact validator
+    // can return a correction the planner needs for a retry.
+    final path = result.data['filePath'];
+    final correction = result.data['message'];
+    return [
+      '${result.toolName} failed${error == null || error.isEmpty ? '' : ': $error'}',
+      if (path is String && path.isNotEmpty) 'path: $path',
+      if (result.toolName == 'create_artifact' && correction is String)
+        correction,
+    ].join('\n');
+  }
+
   String? _projectFallback(ToolResult result) {
-    if (result.status == ToolExecutionStatus.failure) {
-      final error = result.errorMessage?.trim();
-      if (error != null && error.isNotEmpty) {
-        return '${result.toolName} failed: $error';
-      }
-      return '${result.toolName} failed';
-    }
     if (result.data.isNotEmpty) {
       return '${result.toolName} returned structured result';
     }

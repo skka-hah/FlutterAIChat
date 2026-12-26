@@ -190,7 +190,7 @@ void main() {
 
       expect(
         message?.text,
-        '[user tool_result] create_reminder status: success\ntitle: 同步\nscheduledAt: 今晚 8 点',
+        '[user tool_result] create_reminder outcome: completion unconfirmed\ntitle: 同步\nrequested time: 今晚 8 点',
       );
       expect(message?.role, MessageRole.user);
     });

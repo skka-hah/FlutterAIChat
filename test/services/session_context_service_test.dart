@@ -1704,7 +1704,10 @@ void main() {
                   'create_artifact__guideline returned structured result',
               'providerCallId': 'call_00_Wb4vfroJvsouMPg95VfJ6175',
               'data': {
-                'structured': true,
+                'usage': 'Use the host theme.',
+                'host_markup_contract': '<div id="artifact-root"></div>',
+                'layout_constraints': ['Leave vertical swipes to chat.'],
+                'rendering_rules': ['Work offline.'],
               },
             },
           ),
@@ -1739,6 +1742,12 @@ void main() {
         toolResults.single.toolCallId,
         'call_00_Wb4vfroJvsouMPg95VfJ6175',
       );
+      final content = toolResults.single.content;
+      expect(content, contains('Use the host theme.'));
+      expect(content, contains('artifact-root'));
+      expect(content, contains('Leave vertical swipes to chat.'));
+      expect(content, contains('Work offline.'));
+      expect(content, isNot(contains('returned structured result')));
 
       await storage.deleteGroup(groupId);
     });
