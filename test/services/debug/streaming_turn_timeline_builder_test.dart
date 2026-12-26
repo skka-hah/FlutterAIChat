@@ -426,7 +426,7 @@ void main() {
       );
     });
 
-    test('extends tool span when preview tool-use streaming exceeds threshold', () {
+    test('tool argument streaming does not count as execution', () {
       final startedAt = DateTime(2026, 5, 31, 12, 0, 0);
       final snapshot = StreamingTraceSnapshot(
         traceId: 'trace_4',
@@ -510,7 +510,7 @@ void main() {
       );
       expect(
         timeline.segments.map((segment) => segment.durationMs).toList(),
-        [1000, 2000, 300, 700],
+        [1310, 1690, 300, 700],
       );
     });
 

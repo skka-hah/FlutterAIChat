@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/services/debug/streaming_turn_timeline_builder.dart';
 import 'package:ai_chat/theme/app_radius.dart';
@@ -8,15 +10,50 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// Lightweight runtime-only overlay for inspecting the streaming timeline.
-class StreamingTraceOverlayCard extends StatelessWidget {
-  static const _timelineBuilder = StreamingTurnTimelineBuilder();
-
+class StreamingTraceOverlayCard extends StatefulWidget {
   const StreamingTraceOverlayCard({
     super.key,
     required this.snapshot,
   });
 
   final StreamingTraceSnapshot snapshot;
+
+  @override
+  State<StreamingTraceOverlayCard> createState() =>
+      _StreamingTraceOverlayCardState();
+}
+
+class _StreamingTraceOverlayCardState extends State<StreamingTraceOverlayCard> {
+  static const _timelineBuilder = StreamingTurnTimelineBuilder();
+  Timer? _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncClock();
+  }
+
+  @override
+  void didUpdateWidget(StreamingTraceOverlayCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncClock();
+  }
+
+  void _syncClock() {
+    if (widget.snapshot.status == StreamingTraceLifecycleStatus.running) {
+      _clock ??=
+          Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    } else {
+      _clock?.cancel();
+      _clock = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -26,12 +63,25 @@ class StreamingTraceOverlayCard extends StatelessWidget {
     final mediaQuery = MediaQuery.of(context);
     final isPhone = !kIsWeb && mediaQuery.size.shortestSide < 600;
     final maxTimelineHeight = isPhone ? 440.0 : 220.0;
-    final timeline = _timelineBuilder.build(snapshot);
+    final timeline = _timelineBuilder.build(widget.snapshot);
+    final metrics = [
+      if (timeline.firstResultMs != null)
+        '首个结果 ${_formatDuration(timeline.firstResultMs!)}',
+      for (final entry in const {
+        StreamingTurnTimelineSegmentType.waitingModel: '初始等待',
+        StreamingTurnTimelineSegmentType.toolCall: '工具执行',
+        StreamingTurnTimelineSegmentType.stepWait: '步骤间等待',
+        StreamingTurnTimelineSegmentType.confirmation: '等待确认',
+        StreamingTurnTimelineSegmentType.userInput: '等待回答',
+        StreamingTurnTimelineSegmentType.finalAnswer: '正文生成',
+      }.entries)
+        if (timeline.durationFor(entry.key) > 0)
+          '${entry.value} ${_formatDuration(timeline.durationFor(entry.key))}',
+    ];
     final maxDurationMs = timeline.segments.fold<int>(
       1,
-      (current, segment) => segment.durationMs > current
-          ? segment.durationMs
-          : current,
+      (current, segment) =>
+          segment.durationMs > current ? segment.durationMs : current,
     );
 
     return Material(
@@ -88,8 +138,22 @@ class StreamingTraceOverlayCard extends StatelessWidget {
                   height: 1.28,
                 ),
               ),
+              Wrap(
+                spacing: spacing.sm,
+                children: [
+                  for (final metric in metrics)
+                    Text(metric,
+                        style: AppTypography.uiStyle(
+                          color: colors.secondaryText,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          height: 1.5,
+                        )),
+                ],
+              ),
               SizedBox(height: spacing.sm),
-              ConstrainedBox(
+              Flexible(
+                  child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: maxTimelineHeight,
                 ),
@@ -97,7 +161,9 @@ class StreamingTraceOverlayCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (var index = 0; index < timeline.segments.length; index += 1)
+                      for (var index = 0;
+                          index < timeline.segments.length;
+                          index += 1)
                         Padding(
                           padding: EdgeInsets.only(bottom: spacing.sm),
                           child: _TimelineSegmentRow(
@@ -109,7 +175,7 @@ class StreamingTraceOverlayCard extends StatelessWidget {
                     ],
                   ),
                 ),
-              ),
+              )),
             ],
           ),
         ),
@@ -223,7 +289,8 @@ class _TimelineSegmentRow extends StatelessWidget {
                 child: Container(
                   height: 7,
                   decoration: BoxDecoration(
-                    color: accent.withValues(alpha: segment.isOngoing ? 0.92 : 0.76),
+                    color: accent.withValues(
+                        alpha: segment.isOngoing ? 0.92 : 0.76),
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
@@ -246,11 +313,11 @@ class _TimelineSegmentRow extends StatelessWidget {
     final metrics = <String>[];
     final firstChunkDelayMs = segment.modelFirstChunkDelayMs;
     if (firstChunkDelayMs != null) {
-      metrics.add('首包 ${ _formatDuration(firstChunkDelayMs) }');
+      metrics.add('首包 ${_formatDuration(firstChunkDelayMs)}');
     }
     final streamingDurationMs = segment.modelStreamingDurationMs;
     if (streamingDurationMs != null) {
-      metrics.add('流式 ${ _formatDuration(streamingDurationMs) }');
+      metrics.add('流式 ${_formatDuration(streamingDurationMs)}');
     }
     if (metrics.isEmpty) {
       return segment.detail;
@@ -265,14 +332,19 @@ class _TimelineSegmentRow extends StatelessWidget {
   ) {
     switch (type) {
       case StreamingTurnTimelineSegmentType.waitingModel:
-        return colors.workflowWarning.withValues(alpha: isOngoing ? 0.92 : 0.82);
+        return colors.workflowWarning
+            .withValues(alpha: isOngoing ? 0.92 : 0.82);
       case StreamingTurnTimelineSegmentType.toolCall:
-        return colors.workflowRunning.withValues(alpha: isOngoing ? 0.96 : 0.84);
+        return colors.workflowRunning
+            .withValues(alpha: isOngoing ? 0.96 : 0.84);
+      case StreamingTurnTimelineSegmentType.confirmation:
+      case StreamingTurnTimelineSegmentType.userInput:
       case StreamingTurnTimelineSegmentType.stepWait:
         return colors.semantic.interaction.focus
             .withValues(alpha: isOngoing ? 0.94 : 0.82);
       case StreamingTurnTimelineSegmentType.finalAnswer:
-        return colors.workflowSuccess.withValues(alpha: isOngoing ? 0.94 : 0.84);
+        return colors.workflowSuccess
+            .withValues(alpha: isOngoing ? 0.94 : 0.84);
     }
   }
 }

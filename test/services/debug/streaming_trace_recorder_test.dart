@@ -5,6 +5,29 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('StreamingTraceRecorder', () {
+    test('late visible frames cannot reopen or replace a terminal trace', () {
+      final recorder = StreamingTraceRecorder();
+      addTearDown(recorder.dispose);
+      void log(String id, StreamingTraceStage stage) => recorder.recordStage(
+            traceId: id,
+            turnId: id,
+            timestamp: DateTime(2026),
+            stage: stage,
+          );
+      log('A', StreamingTraceStage.turnStarted);
+      log('A', StreamingTraceStage.uiFirstVisible);
+      log('A', StreamingTraceStage.finalTakeover);
+      recorder.markCompleted(traceId: 'A');
+      log('A', StreamingTraceStage.uiUpdated);
+      expect(recorder.activeSnapshot!.status,
+          StreamingTraceLifecycleStatus.completed);
+      log('B', StreamingTraceStage.turnStarted);
+      log('A', StreamingTraceStage.uiUpdated);
+      expect(recorder.activeSnapshot!.turnId, 'B');
+      expect(recorder.activeSnapshot!.firstVisibleAt, isNull);
+      expect(recorder.activeSnapshot!.takeoverAt, isNull);
+    });
+
     test('records ordered streaming stages into one active snapshot', () {
       final recorder = StreamingTraceRecorder();
 

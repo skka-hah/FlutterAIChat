@@ -10,6 +10,9 @@ enum StreamingTraceStage {
   timelineProjectionBuilt,
   toolCallStreamStarted,
   toolCallStreamCompleted,
+  waitingForConfirmation,
+  waitingForInput,
+  interactionResumed,
   toolCallStarted,
   toolCallCompleted,
   toolCallFailed,
@@ -129,6 +132,8 @@ class StreamingTraceSnapshot {
 /// User-facing segment kinds shown in the current-turn timeline overlay.
 enum StreamingTurnTimelineSegmentType {
   waitingModel,
+  confirmation,
+  userInput,
   toolCall,
   stepWait,
   finalAnswer,
@@ -187,6 +192,7 @@ class StreamingTurnTimeline {
     required this.turnId,
     required this.status,
     required this.totalElapsedMs,
+    this.firstResultMs,
     required this.currentStatusTitle,
     required this.currentStatusDetail,
     required this.segments,
@@ -203,6 +209,15 @@ class StreamingTurnTimeline {
 
   /// Elapsed time from turn start to completed end or current wall clock.
   final int totalElapsedMs;
+
+  /// First visible answer text or a verified ready output. Null means no
+  /// evidence was observed, including a failed response without any output.
+  final int? firstResultMs;
+
+  /// Wall time with overlapping calls counted only once.
+  int durationFor(StreamingTurnTimelineSegmentType type) => segments
+      .where((segment) => segment.type == type)
+      .fold(0, (sum, segment) => sum + segment.durationMs);
 
   /// Current high-level status label displayed in the overlay summary.
   final String currentStatusTitle;

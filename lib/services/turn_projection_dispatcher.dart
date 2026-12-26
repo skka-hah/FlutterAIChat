@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
@@ -86,6 +88,8 @@ class TurnProjectionDispatcher {
             timestamp: DateTime.now(),
             details: {
               'eventType': event.eventType.name,
+              'answerAvailable': !event.isFailedAnswer &&
+                  (event.content?.trim().isNotEmpty == true),
               'previewText': event.content ?? '',
             },
           );
@@ -112,68 +116,42 @@ class TurnProjectionDispatcher {
     final traceId = streamingTraceIdForTurn(event.turnId);
     final timestamp = event.createdAt;
     final payload = event.payloadJson;
-    switch (event.eventType) {
-      case ChatEventType.assistantToolCall:
-      case ChatEventType.assistantToolConfirmation:
-      case ChatEventType.toolExecutionStarted:
-        final toolName = _readToolName(payload);
-        if (toolName == null) {
-          return;
-        }
-        recorder.recordStage(
-          traceId: traceId,
-          turnId: event.turnId.toString(),
-          stage: StreamingTraceStage.toolCallStarted,
-          timestamp: timestamp,
-          details: {
-            'toolName': toolName,
-          },
-        );
-        return;
-      case ChatEventType.toolResult:
-        final toolName = _readToolName(payload);
-        if (toolName == null) {
-          return;
-        }
-        recorder.recordStage(
-          traceId: traceId,
-          turnId: event.turnId.toString(),
-          stage: StreamingTraceStage.toolCallCompleted,
-          timestamp: timestamp,
-          details: {
-            'toolName': toolName,
-          },
-        );
-        return;
-      case ChatEventType.toolError:
-        final toolName = _readToolName(payload);
-        if (toolName == null) {
-          return;
-        }
-        recorder.recordStage(
-          traceId: traceId,
-          turnId: event.turnId.toString(),
-          stage: StreamingTraceStage.toolCallFailed,
-          timestamp: timestamp,
-          details: {
-            'toolName': toolName,
-          },
-        );
-        return;
-      case ChatEventType.userMessage:
-      case ChatEventType.contextCompacted:
-      case ChatEventType.assistantPlannerMessage:
-      case ChatEventType.assistantReasoningDelta:
-      case ChatEventType.assistantTextDelta:
-      case ChatEventType.assistantTextFinal:
-      case ChatEventType.assistantQuestionPrompt:
-      case ChatEventType.assistantTurnSnapshot:
-      case ChatEventType.userInteractionResult:
-      case ChatEventType.turnStatus:
-      case ChatEventType.finalAnswer:
-      case ChatEventType.error:
-        return;
-    }
+    // Proposals and skipped provider calls have no execution interval.
+    final stage = switch (event.eventType) {
+      ChatEventType.assistantToolConfirmation =>
+        StreamingTraceStage.waitingForConfirmation,
+      ChatEventType.assistantQuestionPrompt =>
+        StreamingTraceStage.waitingForInput,
+      ChatEventType.userInteractionResult =>
+        StreamingTraceStage.interactionResumed,
+      ChatEventType.toolExecutionStarted => StreamingTraceStage.toolCallStarted,
+      ChatEventType.toolResult => StreamingTraceStage.toolCallCompleted,
+      ChatEventType.toolError
+          when payload?['errorMessage'] == 'tool_cancelled' =>
+        StreamingTraceStage.interactionResumed,
+      ChatEventType.toolError
+          when payload?['errorMessage'] != 'tool_not_executed' =>
+        StreamingTraceStage.toolCallFailed,
+      _ => null,
+    };
+    if (stage == null) return;
+    final name = _readToolName(payload);
+    recorder.recordStage(
+      traceId: traceId,
+      turnId: event.turnId.toString(),
+      stage: stage,
+      timestamp: timestamp,
+      details: {
+        if (name != null) 'toolName': name,
+        if (payload?['stepId'] != null) 'stepId': payload!['stepId'],
+        if (payload?['providerCallId'] != null)
+          'providerCallId': payload!['providerCallId'],
+        if (stage == StreamingTraceStage.toolCallCompleted &&
+            payload != null &&
+            TurnDelivery.hasDisplayableResult(ToolResult.fromJson(payload)))
+          'outputReady': true,
+      },
+    );
   }
 
   Future<void> clearRuntimePreview({int? turnId}) {
@@ -183,7 +161,9 @@ class TurnProjectionDispatcher {
       if (snapshot != null &&
           (turnId == null ||
               snapshot.traceId == streamingTraceIdForTurn(turnId)) &&
-          snapshot.status == StreamingTraceLifecycleStatus.running) {
+          snapshot.status == StreamingTraceLifecycleStatus.running &&
+          snapshot.currentStage != StreamingTraceStage.waitingForConfirmation &&
+          snapshot.currentStage != StreamingTraceStage.waitingForInput) {
         _ref
             .read(streamingTraceRecorderForGroupProvider(_groupId).notifier)
             .markAborted(

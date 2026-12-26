@@ -2,10 +2,6 @@ import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 
 /// Builds a user-facing current-turn timeline from low-level trace entries.
 class StreamingTurnTimelineBuilder {
-  static const int _minStandaloneToolStreamDurationMs = 20;
-  static const Duration _maxPreviewToTruthMergeGap =
-      Duration(milliseconds: 120);
-
   const StreamingTurnTimelineBuilder();
 
   StreamingTurnTimeline build(
@@ -15,14 +11,22 @@ class StreamingTurnTimelineBuilder {
     final resolvedNow = now ?? DateTime.now();
     final isCompleted =
         snapshot.status == StreamingTraceLifecycleStatus.completed;
-    final entries = [...snapshot.entries]..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    final stopped = snapshot.status == StreamingTraceLifecycleStatus.aborted;
+    final active = !isCompleted && !stopped;
+    // Keep append order for equal timestamps, including instant local calls.
+    final indexed = snapshot.entries.indexed.toList()
+      ..sort((a, b) {
+        final byTime = a.$2.timestamp.compareTo(b.$2.timestamp);
+        return byTime != 0 ? byTime : a.$1.compareTo(b.$1);
+      });
+    final entries = indexed.map((e) => e.$2).toList();
     final turnStart = _resolveTurnStart(snapshot, entries);
     final finalAnswerStart = _resolveFinalAnswerStart(entries);
     final finalAnswerPreview = _resolveLatestPreviewText(entries);
-    final modelPhases = _resolveModelPhases(entries, resolvedNow);
-    final toolSpans = _resolveToolSpans(entries, resolvedNow);
-    final completedEnd = _resolveCompletedEnd(snapshot, entries);
-    final timelineEnd = isCompleted ? completedEnd : resolvedNow;
+    final timelineEnd =
+        active ? resolvedNow : _resolveCompletedEnd(snapshot, entries);
+    final modelPhases = _resolveModelPhases(entries, timelineEnd);
+    final toolSpans = _resolveToolSpans(entries, timelineEnd, active);
 
     final segments = <StreamingTurnTimelineSegment>[];
     var cursor = turnStart;
@@ -51,7 +55,7 @@ class StreamingTurnTimelineBuilder {
         ),
       );
       cursor = span.endedAt;
-      previousToolName = span.toolName;
+      previousToolName = span.toolName.isEmpty ? null : span.toolName;
     }
 
     if (finalAnswerStart != null) {
@@ -78,7 +82,11 @@ class StreamingTurnTimelineBuilder {
         StreamingTurnTimelineSegment(
           id: 'final_${segments.length}',
           type: StreamingTurnTimelineSegmentType.finalAnswer,
-          title: isCompleted ? '回复已生成' : '回复生成中',
+          title: stopped
+              ? '回复已中断'
+              : isCompleted
+                  ? '回复已生成'
+                  : '回复生成中',
           detail: _buildFinalAnswerDetail(
             finalAnswerPreview,
             completed: isCompleted,
@@ -89,7 +97,7 @@ class StreamingTurnTimelineBuilder {
               answerEnd.difference(effectiveFinalAnswerStart).inMilliseconds,
           modelFirstChunkDelayMs: finalAnswerModelPhase?.firstChunkDelayMs,
           modelStreamingDurationMs: finalAnswerModelPhase?.streamingDurationMs,
-          isOngoing: !isCompleted,
+          isOngoing: active,
         ),
       );
       cursor = answerEnd;
@@ -101,7 +109,7 @@ class StreamingTurnTimelineBuilder {
           endedAt: timelineEnd,
           previousToolName: previousToolName,
           isFirstGap: segments.isEmpty,
-          ongoing: true,
+          ongoing: active,
         ),
       );
     }
@@ -114,14 +122,18 @@ class StreamingTurnTimelineBuilder {
           endedAt: timelineEnd,
           previousToolName: null,
           isFirstGap: true,
-          ongoing: !isCompleted,
+          ongoing: active,
         ),
       );
     }
 
     final totalElapsedMs = timelineEnd.difference(turnStart).inMilliseconds;
     final currentSegment = segments.last;
-    final currentStatusTitle = isCompleted ? '已完成' : currentSegment.title;
+    final currentStatusTitle = stopped
+        ? '已中断'
+        : isCompleted
+            ? '已完成'
+            : currentSegment.title;
     final currentStatusDetail = isCompleted
         ? _buildCompletedStatusDetail(currentSegment)
         : currentSegment.detail;
@@ -131,11 +143,35 @@ class StreamingTurnTimelineBuilder {
       turnId: snapshot.turnId,
       status: snapshot.status,
       totalElapsedMs: totalElapsedMs,
+      firstResultMs:
+          _firstResult(entries)?.difference(turnStart).inMilliseconds,
       currentStatusTitle: currentStatusTitle,
       currentStatusDetail: currentStatusDetail,
-      segments: List.unmodifiable(segments.where((segment) => segment.durationMs >= 0)),
+      segments: List.unmodifiable(
+          segments.where((segment) => segment.durationMs >= 0)),
     );
   }
+
+  DateTime? _firstResult(List<StreamingTraceEntry> entries) {
+    for (final entry in entries) {
+      if (_isAnswerFrame(entry) ||
+          (entry.stage == StreamingTraceStage.uiFirstVisible &&
+              entry.details['source'] == 'artifact_final_preview') ||
+          entry.details['outputReady'] == true ||
+          entry.details['answerAvailable'] == true) {
+        return entry.timestamp;
+      }
+    }
+    return null;
+  }
+
+  // The shared visibility reporter also sees unfinished artifact previews.
+  // They are neither a delivered output nor the first frame of answer text.
+  bool _isAnswerFrame(StreamingTraceEntry entry) =>
+      (entry.stage == StreamingTraceStage.uiFirstVisible ||
+          entry.stage == StreamingTraceStage.uiUpdated) &&
+      entry.details['source'] != 'artifact_runtime_preview' &&
+      entry.details['source'] != 'artifact_final_preview';
 
   DateTime _resolveTurnStart(
     StreamingTraceSnapshot snapshot,
@@ -165,8 +201,7 @@ class StreamingTurnTimelineBuilder {
 
   DateTime? _resolveFinalAnswerStart(List<StreamingTraceEntry> entries) {
     for (final entry in entries) {
-      if (entry.stage == StreamingTraceStage.uiFirstVisible ||
-          entry.stage == StreamingTraceStage.uiUpdated) {
+      if (_isAnswerFrame(entry)) {
         return entry.timestamp;
       }
     }
@@ -190,9 +225,13 @@ class StreamingTurnTimelineBuilder {
   }) {
     return StreamingTurnTimelineSegment(
       id: 'tool_${index}_${span.toolName}',
-      type: StreamingTurnTimelineSegmentType.toolCall,
-      title: '调用 ${span.toolName}',
-      detail: '正在调用 ${span.toolName}',
+      type: span.type,
+      title: switch (span.type) {
+        StreamingTurnTimelineSegmentType.confirmation => '等待确认',
+        StreamingTurnTimelineSegmentType.userInput => '等待回答',
+        _ => '调用 ${span.toolName}',
+      },
+      detail: span.isOngoing ? '进行中' : '已结束',
       startedAt: span.startedAt,
       endedAt: span.endedAt,
       durationMs: span.endedAt.difference(span.startedAt).inMilliseconds,
@@ -202,77 +241,90 @@ class StreamingTurnTimelineBuilder {
     );
   }
 
+  // A streamed call describes a proposal. Only the execution boundary can
+  // open a tool interval. Concurrent calls share one wall-clock interval.
   List<_ToolSpan> _resolveToolSpans(
     List<StreamingTraceEntry> entries,
-    DateTime now,
+    DateTime end,
+    bool active,
   ) {
-    final previewSpans = _resolvePreviewToolSpans(entries, now);
-    final truthSpans = _resolveTruthToolSpans(entries, now);
-    final consumedPreviewSpanIndexes = <int>{};
-    final merged = <_ToolSpan>[];
+    final spans = <_ToolSpan>[];
+    final running = <Object, String>{};
+    final names = <String>{};
+    DateTime? started;
+    StreamingTurnTimelineSegmentType? wait;
+    DateTime? waitingSince;
 
-    for (final truthSpan in truthSpans) {
-      var previewIndex = -1;
-      for (var index = 0; index < previewSpans.length; index += 1) {
-        if (consumedPreviewSpanIndexes.contains(index)) {
-          continue;
-        }
-        final previewSpan = previewSpans[index];
-        if (previewSpan.toolName != truthSpan.toolName) {
-          continue;
-        }
-        final overlaps = previewSpan.startedAt.isBefore(truthSpan.endedAt) &&
-            previewSpan.endedAt.isAfter(
-              truthSpan.startedAt.subtract(const Duration(milliseconds: 1)),
-            );
-        final isNearby = !previewSpan.endedAt.isBefore(
-              truthSpan.startedAt.subtract(_maxPreviewToTruthMergeGap),
-            ) &&
-            !previewSpan.startedAt.isAfter(
-              truthSpan.endedAt.add(_maxPreviewToTruthMergeGap),
-            );
-        if (!overlaps && !isNearby) {
-          continue;
-        }
-        previewIndex = index;
-        break;
+    void closeWait(DateTime timestamp, {bool ongoing = false}) {
+      if (wait == null) return;
+      spans.add(_ToolSpan(
+          type: wait!,
+          toolName: '',
+          startedAt: waitingSince!,
+          endedAt: timestamp,
+          isOngoing: ongoing));
+      wait = null;
+      if (running.isNotEmpty) {
+        started = timestamp;
+        names.addAll(running.values);
       }
-      if (previewIndex == -1) {
-        merged.add(truthSpan);
-        continue;
-      }
-      final previewSpan = previewSpans[previewIndex];
-      consumedPreviewSpanIndexes.add(previewIndex);
-      final shouldExtendWithPreview =
-          previewSpan.durationMs > _minStandaloneToolStreamDurationMs;
-      merged.add(
-        _ToolSpan(
-          toolName: truthSpan.toolName,
-          startedAt: shouldExtendWithPreview &&
-                  previewSpan.startedAt.isBefore(truthSpan.startedAt)
-              ? previewSpan.startedAt
-              : truthSpan.startedAt,
-          endedAt: truthSpan.endedAt.isAfter(previewSpan.endedAt)
-              ? truthSpan.endedAt
-              : previewSpan.endedAt,
-          isOngoing: truthSpan.isOngoing || previewSpan.isOngoing,
-        ),
-      );
     }
 
-    for (var index = 0; index < previewSpans.length; index += 1) {
-      if (consumedPreviewSpanIndexes.contains(index)) {
-        continue;
-      }
-      final previewSpan = previewSpans[index];
-      if (previewSpan.durationMs <= _minStandaloneToolStreamDurationMs) {
-        continue;
-      }
-      merged.add(previewSpan);
+    void closeTools(DateTime timestamp, {bool ongoing = false}) {
+      if (started == null) return;
+      spans.add(_ToolSpan(
+          type: StreamingTurnTimelineSegmentType.toolCall,
+          toolName: names.join('、'),
+          startedAt: started!,
+          endedAt: timestamp,
+          isOngoing: ongoing));
+      started = null;
+      names.clear();
     }
 
-    merged.sort((a, b) => a.startedAt.compareTo(b.startedAt));
-    return merged;
+    for (final entry in entries) {
+      final time = entry.timestamp;
+      final name = _readToolName(entry);
+      final key =
+          entry.details['stepId'] ?? entry.details['providerCallId'] ?? name;
+      switch (entry.stage) {
+        case StreamingTraceStage.waitingForConfirmation:
+        case StreamingTraceStage.waitingForInput:
+          closeWait(time);
+          closeTools(time);
+          wait = entry.stage == StreamingTraceStage.waitingForConfirmation
+              ? StreamingTurnTimelineSegmentType.confirmation
+              : StreamingTurnTimelineSegmentType.userInput;
+          waitingSince = time;
+          break;
+        case StreamingTraceStage.interactionResumed:
+        case StreamingTraceStage.finalTakeover:
+          closeWait(time);
+          break;
+        case StreamingTraceStage.toolCallStarted:
+          closeWait(time);
+          if (name == null || key == null) continue;
+          started ??= time;
+          names.add(name);
+          running[key] = name;
+          break;
+        case StreamingTraceStage.toolCallCompleted:
+        case StreamingTraceStage.toolCallFailed:
+          // A parallel call can finish while a separate question is pending.
+          if (running.containsKey(key) && wait != null) {
+            running.remove(key);
+            continue;
+          }
+          closeWait(time);
+          if (running.remove(key) != null && running.isEmpty) closeTools(time);
+          break;
+        default:
+          break;
+      }
+    }
+    closeWait(end, ongoing: active);
+    closeTools(end, ongoing: active);
+    return spans;
   }
 
   List<_ModelRequestPhase> _resolveModelPhases(
@@ -352,6 +404,9 @@ class StreamingTurnTimelineBuilder {
         case StreamingTraceStage.previewEventConsumed:
         case StreamingTraceStage.previewStateCommitted:
         case StreamingTraceStage.timelineProjectionBuilt:
+        case StreamingTraceStage.waitingForConfirmation:
+        case StreamingTraceStage.waitingForInput:
+        case StreamingTraceStage.interactionResumed:
         case StreamingTraceStage.toolCallStreamStarted:
         case StreamingTraceStage.toolCallStreamCompleted:
         case StreamingTraceStage.toolCallStarted:
@@ -375,167 +430,6 @@ class StreamingTurnTimelineBuilder {
     }
 
     return phases;
-  }
-
-  List<_ToolSpan> _resolvePreviewToolSpans(
-    List<StreamingTraceEntry> entries,
-    DateTime now,
-  ) {
-    final spans = <_ToolSpan>[];
-    _OpenToolSpan? openSpan;
-
-    for (final entry in entries) {
-      switch (entry.stage) {
-        case StreamingTraceStage.toolCallStreamStarted:
-          final toolName = _readToolName(entry);
-          if (toolName == null) {
-            continue;
-          }
-          if (openSpan != null && openSpan.toolName != toolName) {
-            spans.add(
-              _ToolSpan(
-                toolName: openSpan.toolName,
-                startedAt: openSpan.startedAt,
-                endedAt: entry.timestamp,
-                isOngoing: false,
-              ),
-            );
-          }
-          openSpan = _OpenToolSpan(
-            toolName: toolName,
-            startedAt: entry.timestamp,
-          );
-          break;
-        case StreamingTraceStage.toolCallStreamCompleted:
-          final toolName = _readToolName(entry);
-          if (openSpan == null) {
-            continue;
-          }
-          if (toolName != null && toolName != openSpan.toolName) {
-            continue;
-          }
-          spans.add(
-            _ToolSpan(
-              toolName: openSpan.toolName,
-              startedAt: openSpan.startedAt,
-              endedAt: entry.timestamp,
-              isOngoing: false,
-            ),
-          );
-          openSpan = null;
-          break;
-        case StreamingTraceStage.turnStarted:
-        case StreamingTraceStage.modelRequestStarted:
-        case StreamingTraceStage.modelFirstChunk:
-        case StreamingTraceStage.modelRequestCompleted:
-        case StreamingTraceStage.streamEventReceived:
-        case StreamingTraceStage.previewEventConsumed:
-        case StreamingTraceStage.previewStateCommitted:
-        case StreamingTraceStage.timelineProjectionBuilt:
-        case StreamingTraceStage.toolCallStarted:
-        case StreamingTraceStage.toolCallCompleted:
-        case StreamingTraceStage.toolCallFailed:
-        case StreamingTraceStage.uiFirstVisible:
-        case StreamingTraceStage.uiUpdated:
-        case StreamingTraceStage.finalTakeover:
-          break;
-      }
-    }
-
-    if (openSpan != null) {
-      spans.add(
-        _ToolSpan(
-          toolName: openSpan.toolName,
-          startedAt: openSpan.startedAt,
-          endedAt: now,
-          isOngoing: true,
-        ),
-      );
-    }
-
-    return spans;
-  }
-
-  List<_ToolSpan> _resolveTruthToolSpans(
-    List<StreamingTraceEntry> entries,
-    DateTime now,
-  ) {
-    final spans = <_ToolSpan>[];
-    _OpenToolSpan? openSpan;
-
-    for (final entry in entries) {
-      switch (entry.stage) {
-        case StreamingTraceStage.toolCallStarted:
-          final toolName = _readToolName(entry);
-          if (toolName == null) {
-            continue;
-          }
-          if (openSpan != null) {
-            if (openSpan.toolName == toolName) {
-              continue;
-            }
-            spans.add(
-              _ToolSpan(
-                toolName: openSpan.toolName,
-                startedAt: openSpan.startedAt,
-                endedAt: entry.timestamp,
-                isOngoing: false,
-              ),
-            );
-          }
-          openSpan = _OpenToolSpan(
-            toolName: toolName,
-            startedAt: entry.timestamp,
-          );
-          break;
-        case StreamingTraceStage.toolCallCompleted:
-        case StreamingTraceStage.toolCallFailed:
-          final toolName = _readToolName(entry);
-          if (openSpan == null) {
-            continue;
-          }
-          if (toolName != null && toolName != openSpan.toolName) {
-            continue;
-          }
-          spans.add(
-            _ToolSpan(
-              toolName: openSpan.toolName,
-              startedAt: openSpan.startedAt,
-              endedAt: entry.timestamp,
-              isOngoing: false,
-            ),
-          );
-          openSpan = null;
-          break;
-        case StreamingTraceStage.turnStarted:
-        case StreamingTraceStage.modelRequestStarted:
-        case StreamingTraceStage.modelFirstChunk:
-        case StreamingTraceStage.modelRequestCompleted:
-        case StreamingTraceStage.streamEventReceived:
-        case StreamingTraceStage.previewEventConsumed:
-        case StreamingTraceStage.previewStateCommitted:
-        case StreamingTraceStage.timelineProjectionBuilt:
-        case StreamingTraceStage.toolCallStreamStarted:
-        case StreamingTraceStage.toolCallStreamCompleted:
-        case StreamingTraceStage.uiFirstVisible:
-        case StreamingTraceStage.uiUpdated:
-        case StreamingTraceStage.finalTakeover:
-          break;
-      }
-    }
-
-    if (openSpan != null) {
-      spans.add(
-        _ToolSpan(
-          toolName: openSpan.toolName,
-          startedAt: openSpan.startedAt,
-          endedAt: now,
-          isOngoing: true,
-        ),
-      );
-    }
-
-    return spans;
   }
 
   _ModelRequestPhase? _matchToolModelPhase({
@@ -598,7 +492,7 @@ class StreamingTurnTimelineBuilder {
         ? '等待模型开始下一步'
         : previousToolName == null
             ? '等待模型继续'
-            : '已完成 $previousToolName，正在规划下一步';
+            : '$previousToolName 结束，等待下一步';
     return StreamingTurnTimelineSegment(
       id: id,
       type: type,
@@ -615,7 +509,8 @@ class StreamingTurnTimelineBuilder {
     String? previewText, {
     required bool completed,
   }) {
-    final normalized = previewText?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+    final normalized =
+        previewText?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
     if (normalized.isEmpty) {
       return completed ? '最终回复已完整显示' : '正在生成回复';
     }
@@ -671,34 +566,25 @@ class StreamingTurnTimelineBuilder {
     required DateTime otherEndedAt,
   }) {
     return startedAt.isBefore(otherEndedAt) &&
-        endedAt.isAfter(otherStartedAt.subtract(const Duration(milliseconds: 1)));
+        endedAt
+            .isAfter(otherStartedAt.subtract(const Duration(milliseconds: 1)));
   }
-}
-
-class _OpenToolSpan {
-  const _OpenToolSpan({
-    required this.toolName,
-    required this.startedAt,
-  });
-
-  final String toolName;
-  final DateTime startedAt;
 }
 
 class _ToolSpan {
   const _ToolSpan({
+    required this.type,
     required this.toolName,
     required this.startedAt,
     required this.endedAt,
     required this.isOngoing,
   });
 
+  final StreamingTurnTimelineSegmentType type;
   final String toolName;
   final DateTime startedAt;
   final DateTime endedAt;
   final bool isOngoing;
-
-  int get durationMs => endedAt.difference(startedAt).inMilliseconds;
 }
 
 enum _ModelReplyPhase {
@@ -763,8 +649,10 @@ class _ModelRequestPhase {
   final DateTime endedAt;
   final bool isOngoing;
 
-  int? get firstChunkDelayMs => firstChunkAt?.difference(startedAt).inMilliseconds;
+  int? get firstChunkDelayMs =>
+      firstChunkAt?.difference(startedAt).inMilliseconds;
 
-  int? get streamingDurationMs =>
-      firstChunkAt == null ? null : endedAt.difference(firstChunkAt!).inMilliseconds;
+  int? get streamingDurationMs => firstChunkAt == null
+      ? null
+      : endedAt.difference(firstChunkAt!).inMilliseconds;
 }
