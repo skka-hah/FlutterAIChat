@@ -5,6 +5,7 @@ import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
+import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +81,43 @@ void main() {
     expect(platform.controllers, hasLength(2));
     expect(platform.controllers.last.loadedHtmlStrings.single,
         isNot(contains(url)));
+  });
+
+  testWidgets(
+      'the first paintable HTML mounts immediately and progress '
+      'continues until the visual is complete', (tester) async {
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    Widget scene(String source, {bool streaming = true}) => MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+              body: exampleBlock(
+            streaming: streaming,
+            source: source,
+          )),
+        );
+    await tester.pumpWidget(scene('<style>p{margin:0}</style>'));
+    expect(platform.controllers, isEmpty);
+    expect(find.text('正在编排页面'), findsOneWidget);
+    final timer = tester.element(find.byType(OperationElapsed));
+
+    const first = '<p>First paragraph</p>';
+    await tester.pumpWidget(scene(first));
+    expect(platform.controllers, hasLength(1));
+    expect(find.text('正在编排页面'), findsOneWidget);
+    final controller = platform.controllers.single;
+    controller.javaScriptChannels['ArtifactRenderState']!.onMessageReceived(
+      const JavaScriptMessage(
+          message: '{"event":"dom_commit","sourceLength":22}'),
+    );
+    await tester.pump();
+    expect(find.text('正在编排页面'), findsNothing);
+    expect(tester.element(find.byType(OperationElapsed)), same(timer));
+    await tester.pumpWidget(scene('$first<p>More</p>'));
+    expect(platform.controllers.single, same(controller));
+    await tester.pumpWidget(scene('$first<p>More</p>', streaming: false));
+    await tester.pumpAndSettle();
+    expect(find.byType(OperationElapsed), findsNothing);
+    expect(find.text('展开'), findsOneWidget);
   });
 
   testWidgets('only the final visual can open the detail page', (tester) async {

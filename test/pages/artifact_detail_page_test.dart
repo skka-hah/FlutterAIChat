@@ -13,7 +13,7 @@ void main() {
       turnId: 'turn-1',
       title: '销售图表',
       type: ArtifactType.html,
-      sourcePath: '/artifacts/group/sales.html',
+      sourcePath: '/workspaces/auto/artifacts/group/sales.html',
       source: source,
       createdAt: DateTime(2026, 4, 30, 10),
       updatedAt: DateTime(2026, 4, 30, 10, 1),
@@ -31,7 +31,7 @@ void main() {
     );
 
     final preview = tester.state(find.byType(ArtifactPreviewSurface));
-    expect(find.text('/artifacts/group/sales.html'), findsNothing);
+    expect(find.text('artifacts/group/sales.html'), findsNothing);
     expect(find.text('源码'), findsOneWidget);
     expect(find.text('<div>Sales</div>'), findsNothing);
 
@@ -39,7 +39,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('<div>Sales</div>'), findsOneWidget);
-    expect(find.text('/artifacts/group/sales.html'), findsOneWidget);
+    expect(find.text('artifacts/group/sales.html'), findsOneWidget);
+    expect(find.textContaining('/workspaces/'), findsNothing);
+    expect(
+      tester.widget<ArtifactPreviewSurface>(
+          find.byType(ArtifactPreviewSurface, skipOffstage: false))
+          .sourcePath,
+      '/workspaces/auto/artifacts/group/sales.html',
+    );
     expect(find.byTooltip('复制源码'), findsOneWidget);
 
     await tester.tap(find.text('预览'));

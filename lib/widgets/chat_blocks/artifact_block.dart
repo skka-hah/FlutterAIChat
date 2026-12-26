@@ -4,7 +4,9 @@ import 'package:ai_chat/pages/artifact_detail_page.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
+import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
@@ -25,6 +27,8 @@ class ArtifactBlock extends StatelessWidget {
     required this.projection,
     this.logicalId,
     this.onLongPressTitle,
+    this.statusAnchorKey,
+    this.hideInlineStatus = false,
   });
 
   /// Runtime or persisted visual shown in the conversation.
@@ -32,6 +36,14 @@ class ArtifactBlock extends StatelessWidget {
 
   /// Timeline identity shared across the streaming and final projections.
   final String? logicalId;
+
+  /// Lets the timeline measure the visible loading label instead of the
+  /// bottom of a potentially multi-screen document.
+  final Key? statusAnchorKey;
+
+  /// The floating status now owns the animation and clock. Keep the
+  /// original label's geometry for viewport measurements.
+  final bool hideInlineStatus;
 
   /// Opens the surrounding message actions without intercepting the WebView.
   final VoidCallback? onLongPressTitle;
@@ -57,6 +69,11 @@ class ArtifactBlock extends StatelessWidget {
         children: [
           Row(
             children: [
+              ActionMark(
+                glyph: ActionGlyph.artifact,
+                running: artifact.isRuntimePreview && !hideInlineStatus,
+              ),
+              SizedBox(width: spacing.xs),
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -77,16 +94,30 @@ class ArtifactBlock extends StatelessWidget {
               ),
               SizedBox(width: spacing.xs),
               if (artifact.isRuntimePreview)
-                SizedBox(
-                  height: kMinInteractiveDimension,
-                  child: Center(
-                    child: Text(
-                      '生成中',
-                      style: AppTypography.uiStyle(
-                        context: context,
-                        color: spec.semantic.text.secondary,
-                        fontSize: 13,
-                        height: 1.5,
+                ConstrainedBox(
+                  key: statusAnchorKey,
+                  constraints: const BoxConstraints(
+                    minHeight: kMinInteractiveDimension,
+                  ),
+                  child: TickerMode(
+                    enabled: !hideInlineStatus,
+                    child: Opacity(
+                      opacity: hideInlineStatus ? 0 : 1,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '生成中',
+                            style: AppTypography.uiStyle(
+                              context: context,
+                              color: spec.semantic.text.secondary,
+                              fontSize: 13,
+                              height: 1.5,
+                            ),
+                          ),
+                          SizedBox(width: spacing.xs),
+                          OperationElapsed(startedAt: artifact.createdAt),
+                        ],
                       ),
                     ),
                   ),

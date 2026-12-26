@@ -1,4 +1,5 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
+import 'package:ai_chat/services/workspace/workspace_display_path.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
@@ -118,7 +119,7 @@ class _ArtifactSourceView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            projection.sourcePath,
+            workspaceDisplayPath(projection.sourcePath),
             style: AppTypography.codeStyle(
               color: spec.semantic.text.secondary,
               fontSize: 13,

@@ -73,6 +73,95 @@ void main() {
     );
   }
 
+  testWidgets('document replacement cancels the previous delayed height',
+      (tester) async {
+    await tester.pumpWidget(buildSurface(source: '<div>first</div>'));
+    await tester.pumpAndSettle();
+    final channel =
+        platform.controllers.single.javaScriptChannels['ArtifactHeight']!;
+    void report(int height) =>
+        channel.onMessageReceived(JavaScriptMessage(message: '$height'));
+    double height() =>
+        tester.getSize(find.byType(ArtifactPreviewSurface)).height;
+
+    report(490);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(height(), 490);
+    report(280);
+    await tester.pumpWidget(
+      buildSurface(source: '<div>next</div>', isRuntimePreview: true),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(height(), 490);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('deferred HTML mounts keep the measured height of their own call',
+      (tester) async {
+    final bucket = PageStorageBucket();
+    Widget page(String call, {bool loading = false}) => MaterialApp(
+          home: Scaffold(
+            body: PageStorage(
+              bucket: bucket,
+              child: ArtifactPreviewSurface(
+                key: ValueKey(call),
+                artifactId: loading ? 'runtime-artifact' : 'saved',
+                turnId: 'turn',
+                providerCallId: call,
+                waitForInteractiveContent: true,
+                source: loading ? null : '<div>saved</div>',
+                sourcePath: 'inline://page',
+                isRuntimePreview: loading,
+              ),
+            ),
+          ),
+        );
+    double height() =>
+        tester.getSize(find.byType(ArtifactPreviewSurface)).height;
+    await tester.pumpWidget(page('a'));
+    await tester.pump();
+    final initial = height();
+    platform.controllers.single.javaScriptChannels['ArtifactHeight']!
+        .onMessageReceived(const JavaScriptMessage(message: '520'));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(height(), 520);
+
+    await tester.pumpWidget(page('b', loading: true));
+    expect(height(), initial);
+    await tester.pumpWidget(page('a', loading: true));
+    expect(height(), 520);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'a final resize can shrink, grow, or return to the current '
+      'height before the debounce expires', (tester) async {
+    await tester.pumpWidget(buildSurface(source: '<div>doc</div>'));
+    await tester.pumpAndSettle();
+    final channel =
+        platform.controllers.single.javaScriptChannels['ArtifactHeight']!;
+    void report(int height) =>
+        channel.onMessageReceived(JavaScriptMessage(message: '$height'));
+    double height() =>
+        tester.getSize(find.byType(ArtifactPreviewSurface)).height;
+    final initial = height();
+    report(480);
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(height(), initial);
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(height(), 480);
+
+    report(250);
+    await tester.pump(const Duration(milliseconds: 50));
+    report(480);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(height(), 480);
+
+    report(250);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(height(), 250);
+  });
+
   testWidgets('sub-resource error keeps the preview alive',
       (WidgetTester tester) async {
     await tester.pumpWidget(buildSurface(source: '<div>doc</div>'));

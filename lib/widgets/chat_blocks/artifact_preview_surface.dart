@@ -16,6 +16,7 @@ import 'package:ai_chat/services/debug/streaming_visibility_reporter.dart';
 import 'package:ai_chat/services/artifact/artifact_theme_token_mapper.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/utils/logger.dart';
+import 'package:ai_chat/widgets/chat_blocks/artifact_page_loading.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_page_storage.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:flutter/foundation.dart';
@@ -473,16 +474,6 @@ ${_artifactResourcePolicy(photos.values)}
 <base target="_self">
 <script>
   (function() {
-    const lockScroll = () => {
-      if (document.documentElement) {
-        document.documentElement.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
-        document.documentElement.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
-      }
-      if (document.body) {
-        document.body.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
-        document.body.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
-      }
-    };
 $_artifactReadoutScript
     const isFullDocumentSource = source => /$_documentStart/i.test(source);
     const applyManagedHead = (parsed) => {
@@ -513,9 +504,7 @@ $artifactStreamingDom
         if (!paintPreview(root, source)) return 'success';
         fitReadouts(root);
         lockScroll();
-        if (window.__artifactHeight__) {
-          requestAnimationFrame(window.__artifactHeight__);
-        }
+        requestAnimationFrame(postHeight);
         if (window.__artifactDomCommit__) {
           window.__artifactDomCommit__({
             sourceLength: source.length,
@@ -546,62 +535,6 @@ $artifactStreamingDom
         return 'error:' + e.message;
       }
     };
-    const postHeight = () => {
-      const body = document.body;
-      const root = document.documentElement;
-      // An unattached Android WebView can wrap every character onto its own
-      // line. ResizeObserver reports the actual layout once it has a width.
-      if (!root || !root.clientWidth) return;
-      const artifactRoot = document.getElementById('artifact-root');
-      const artifactRectHeight = artifactRoot
-        ? artifactRoot.getBoundingClientRect().height
-        : 0;
-      // An empty host has no intrinsic height. Its viewport includes the
-      // backing space reserved for later layers and must not size the row.
-      if (artifactRoot && !artifactRectHeight) return;
-      const artifactOffsetHeight = artifactRoot ? artifactRoot.offsetHeight : 0;
-      const artifactScrollHeight = artifactRoot ? artifactRoot.scrollHeight : 0;
-      const artifactClientHeight = artifactRoot ? artifactRoot.clientHeight : 0;
-      const bodyHeight = Math.max(
-        body ? body.scrollHeight : 0,
-        body ? body.offsetHeight : 0
-      );
-      const payload = {
-        event: 'height_measure',
-        artifactRectHeight,
-        artifactOffsetHeight,
-        artifactScrollHeight,
-        artifactClientHeight,
-        bodyScrollHeight: body ? body.scrollHeight : 0,
-        bodyOffsetHeight: body ? body.offsetHeight : 0,
-        bodyClientHeight: body ? body.clientHeight : 0,
-        rootScrollHeight: root ? root.scrollHeight : 0,
-        rootOffsetHeight: root ? root.offsetHeight : 0,
-        rootClientHeight: root ? root.clientHeight : 0
-      };
-      let height = 0;
-      let heightBasis = 'none';
-      if (artifactRectHeight > 0) {
-        height = Math.ceil(artifactRectHeight);
-        heightBasis = 'artifactRect';
-      } else if (bodyHeight > 0) {
-        height = bodyHeight;
-        heightBasis = 'body';
-      } else if (payload.rootOffsetHeight > 0) {
-        height = payload.rootOffsetHeight;
-        heightBasis = 'rootOffset';
-      } else if (payload.rootScrollHeight > 0) {
-        height = payload.rootScrollHeight;
-        heightBasis = 'rootScroll';
-      }
-      if (window.ArtifactHeight && typeof window.ArtifactHeight.postMessage === 'function') {
-        window.ArtifactHeight.postMessage(JSON.stringify({
-          ...payload,
-          height,
-          heightBasis
-        }));
-      }
-    };
     window.__artifactDomCommit__ = (meta) => {
       if (window.ArtifactRenderState &&
           typeof window.ArtifactRenderState.postMessage === 'function') {
@@ -612,35 +545,7 @@ $artifactStreamingDom
         }));
       }
     };
-    window.__artifactLockScroll__ = lockScroll;
-    window.__artifactHeight__ = postHeight;
-    lockScroll();
-    window.addEventListener('load', () => {
-      lockScroll();
-      requestAnimationFrame(postHeight);
-    });
-    window.addEventListener('resize', () => {
-      fitReadouts(document);
-      lockScroll();
-      postHeight();
-    });
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(() => {
-        lockScroll();
-        postHeight();
-      });
-      window.addEventListener('DOMContentLoaded', () => {
-        if (document.body) observer.observe(document.body);
-        if (document.documentElement) observer.observe(document.documentElement);
-        lockScroll();
-        postHeight();
-      });
-    } else {
-      window.addEventListener('DOMContentLoaded', () => {
-        lockScroll();
-        postHeight();
-      });
-    }
+${_artifactViewportScript(lockScroll: lockScroll, isRuntimePreview: true)}
   })();
 </script>
 $hostStyles
@@ -728,6 +633,108 @@ const _artifactReadoutScript = r'''
       root.querySelectorAll('.viz output.viz-readout').forEach(fitReadout);
     };
 ''';
+
+// Keep the sizing and explicit remeasurement contract identical across hosts.
+String _artifactViewportScript({
+  required bool lockScroll,
+  required bool isRuntimePreview,
+}) {
+  final loadProbes = isRuntimePreview
+      ? '      requestAnimationFrame(postHeight);'
+      : '''
+      postHeight();
+      requestAnimationFrame(postHeight);
+      setTimeout(postHeight, 120);
+      setTimeout(postHeight, 360);''';
+  return '''
+    const lockScroll = () => {
+      if (document.documentElement) {
+        document.documentElement.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
+        document.documentElement.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
+      }
+      if (document.body) {
+        document.body.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
+        document.body.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
+      }
+    };
+    // The same layout can be reported by apply, resize, ResizeObserver and
+    // load. Remember only the most recent row extent for this document.
+    let lastHeight, lastBasis;
+    const postHeight = (force = false) => {
+      const channel = window.ArtifactHeight;
+      if (!channel || typeof channel.postMessage !== 'function') return;
+      const root = document.documentElement;
+      // A detached WebView can wrap every character onto its own line.
+      if (!root || !root.clientWidth) return;
+      const body = document.body;
+      const artifactRoot = document.getElementById('artifact-root');
+      const artifactRectHeight = artifactRoot
+        ? artifactRoot.getBoundingClientRect().height
+        : 0;
+      // An empty host's viewport must not size the row.
+      if (artifactRoot && !artifactRectHeight) return;
+      let height = Math.ceil(artifactRectHeight);
+      let heightBasis = 'artifactRect';
+      if (!height) {
+        height = Math.max(body?.scrollHeight || 0, body?.offsetHeight || 0);
+        heightBasis = 'body';
+        if (!height) {
+          height = root.offsetHeight || root.scrollHeight;
+          heightBasis = root.offsetHeight ? 'rootOffset' : 'rootScroll';
+        }
+      }
+      // Animation-frame callbacks pass a timestamp, never an explicit true.
+      if (!height || (force !== true && height === lastHeight && heightBasis === lastBasis)) return;
+      channel.postMessage(JSON.stringify({
+        event: 'height_measure',
+        height,
+        heightBasis,
+        artifactRectHeight,
+        artifactOffsetHeight: artifactRoot?.offsetHeight || 0,
+        artifactScrollHeight: artifactRoot?.scrollHeight || 0,
+        artifactClientHeight: artifactRoot?.clientHeight || 0,
+        bodyScrollHeight: body?.scrollHeight || 0,
+        bodyOffsetHeight: body?.offsetHeight || 0,
+        bodyClientHeight: body?.clientHeight || 0,
+        rootScrollHeight: root.scrollHeight,
+        rootOffsetHeight: root.offsetHeight,
+        rootClientHeight: root.clientHeight
+      }));
+      lastHeight = height;
+      lastBasis = heightBasis;
+    };
+    window.__artifactLockScroll__ = lockScroll;
+    // A preloaded controller's reports are ignored until it is promoted.
+    window.__artifactHeight__ = () => postHeight(true);
+    lockScroll();
+    window.addEventListener('load', () => {
+      lockScroll();
+$loadProbes
+    });
+    window.addEventListener('resize', () => {
+      fitReadouts(document);
+      lockScroll();
+      postHeight();
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        lockScroll();
+        postHeight();
+      });
+      window.addEventListener('DOMContentLoaded', () => {
+        if (document.body) observer.observe(document.body);
+        if (document.documentElement) observer.observe(document.documentElement);
+        lockScroll();
+        postHeight();
+      });
+    } else {
+      window.addEventListener('DOMContentLoaded', () => {
+        lockScroll();
+        postHeight();
+      });
+    }
+''';
+}
 
 String _motionPreferenceScript(bool reduce) =>
     "document.documentElement.dataset.artifactReducedMotion = '$reduce';";
@@ -834,104 +841,7 @@ $artifactLabelLayoutScript
       drags.forEach(({input}) => input.removeAttribute('data-artifact-drag'));
       drags.clear();
     });
-    const lockScroll = () => {
-      if (document.documentElement) {
-        document.documentElement.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
-        document.documentElement.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
-      }
-      if (document.body) {
-        document.body.style.overflow = '${lockScroll ? 'hidden' : 'auto'}';
-        document.body.style.touchAction = '${lockScroll ? 'none' : 'auto'}';
-      }
-    };
-    const postHeight = () => {
-      const body = document.body;
-      const root = document.documentElement;
-      // An unattached Android WebView can wrap every character onto its own
-      // line. ResizeObserver reports the actual layout once it has a width.
-      if (!root || !root.clientWidth) return;
-      const artifactRoot = document.getElementById('artifact-root');
-      const artifactRectHeight = artifactRoot
-        ? artifactRoot.getBoundingClientRect().height
-        : 0;
-      // An empty host has no intrinsic height. Its viewport includes the
-      // backing space reserved for later layers and must not size the row.
-      if (artifactRoot && !artifactRectHeight) return;
-      const artifactOffsetHeight = artifactRoot ? artifactRoot.offsetHeight : 0;
-      const artifactScrollHeight = artifactRoot ? artifactRoot.scrollHeight : 0;
-      const artifactClientHeight = artifactRoot ? artifactRoot.clientHeight : 0;
-      const bodyHeight = Math.max(
-        body ? body.scrollHeight : 0,
-        body ? body.offsetHeight : 0
-      );
-      const payload = {
-        event: 'height_measure',
-        artifactRectHeight,
-        artifactOffsetHeight,
-        artifactScrollHeight,
-        artifactClientHeight,
-        bodyScrollHeight: body ? body.scrollHeight : 0,
-        bodyOffsetHeight: body ? body.offsetHeight : 0,
-        bodyClientHeight: body ? body.clientHeight : 0,
-        rootScrollHeight: root ? root.scrollHeight : 0,
-        rootOffsetHeight: root ? root.offsetHeight : 0,
-        rootClientHeight: root ? root.clientHeight : 0
-      };
-      let height = 0;
-      let heightBasis = 'none';
-      if (artifactRectHeight > 0) {
-        height = Math.ceil(artifactRectHeight);
-        heightBasis = 'artifactRect';
-      } else if (bodyHeight > 0) {
-        height = bodyHeight;
-        heightBasis = 'body';
-      } else if (payload.rootOffsetHeight > 0) {
-        height = payload.rootOffsetHeight;
-        heightBasis = 'rootOffset';
-      } else if (payload.rootScrollHeight > 0) {
-        height = payload.rootScrollHeight;
-        heightBasis = 'rootScroll';
-      }
-      if (window.ArtifactHeight && typeof window.ArtifactHeight.postMessage === 'function') {
-        window.ArtifactHeight.postMessage(JSON.stringify({
-          ...payload,
-          height,
-          heightBasis
-        }));
-      }
-    };
-    window.__artifactLockScroll__ = lockScroll;
-    window.__artifactHeight__ = postHeight;
-    lockScroll();
-    window.addEventListener('load', () => {
-      lockScroll();
-      postHeight();
-      requestAnimationFrame(postHeight);
-      setTimeout(postHeight, 120);
-      setTimeout(postHeight, 360);
-    });
-    window.addEventListener('resize', () => {
-      fitReadouts(document);
-      lockScroll();
-      postHeight();
-    });
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(() => {
-        lockScroll();
-        postHeight();
-      });
-      window.addEventListener('DOMContentLoaded', () => {
-        if (document.body) observer.observe(document.body);
-        if (document.documentElement) observer.observe(document.documentElement);
-        lockScroll();
-        postHeight();
-      });
-    } else {
-      window.addEventListener('DOMContentLoaded', () => {
-        lockScroll();
-        postHeight();
-      });
-    }
+${_artifactViewportScript(lockScroll: lockScroll, isRuntimePreview: false)}
   })();
 </script>
 $hostStyles
@@ -941,80 +851,6 @@ ${ArtifactHostStyleBuilder.controlPaint}
 
 String buildArtifactPreviewHostStyles(Map<String, String> hostCssVariables) {
   return const ArtifactHostStyleBuilder().buildStyleBlock(hostCssVariables);
-}
-
-/// A constant layout with no platform view or gesture detectors. Only the
-/// small status dot repaints while the source is being written.
-class _InteractivePlaceholder extends StatelessWidget {
-  const _InteractivePlaceholder();
-
-  static const height = 440.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final spec = theme.extension<AppThemeSpec>();
-    final ink = spec?.semantic.text.secondary ?? theme.colorScheme.onSurface;
-    final tint = spec?.semantic.interaction.focus ?? theme.colorScheme.primary;
-    Widget line(double fraction, double thickness) => FractionallySizedBox(
-          alignment: Alignment.centerLeft,
-          widthFactor: fraction,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: ink.withValues(alpha: .09),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: SizedBox(height: thickness),
-          ),
-        );
-    return SizedBox(
-      key: const Key('artifact-interactive-placeholder'),
-      height: height,
-      child: ColoredBox(
-        color: spec?.semantic.surfaces.pageBackground ??
-            theme.scaffoldBackgroundColor,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              line(.46, 20),
-              const SizedBox(height: 20),
-              Expanded(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: ink.withValues(alpha: .045),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Center(
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      RepaintBoundary(
-                        child: RunningStatusDot(
-                          color: tint,
-                          isRunning: !MediaQuery.disableAnimationsOf(context),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: Text('正在绘制交互图',
-                            style: theme.textTheme.bodyMedium
-                                ?.copyWith(color: ink)),
-                      ),
-                    ]),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              line(.88, 12),
-              const SizedBox(height: 12),
-              line(.62, 12),
-              const SizedBox(height: 24),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// Minimal native preview surface for inline artifacts.
@@ -1101,7 +937,6 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
 
   // Height update debouncing
   Timer? _heightDebounceTimer;
-  double? _pendingHeight;
   int _heightRenderProbeGeneration = 0;
   bool _isWaitingForHeightRenderCatchUp = false;
   late final ArtifactRenderSessionRecorder _sessionRecorder;
@@ -1161,7 +996,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       unawaited(_syncMotionPreference(_controller));
       unawaited(_syncMotionPreference(_pendingFinalController));
     }
-    _restorePreviewStateFromPageStorage();
+    // PageStorage seeds a new surface. Reparenting a live platform view
+    // must not overwrite a measured height with an old or missing snapshot.
+    if (_lastThemeSignature == null) _restorePreviewStateFromPageStorage();
     _syncLeaseRegistration();
     final nextSignature = _currentThemeSignature();
     if (_lastThemeSignature == nextSignature) {
@@ -1261,6 +1098,16 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _pendingSource = source;
         _ensureStreamingUpdateLoop();
       } else if (widget.isRuntimePreview) {
+        // The first paintable HTML should not pay the update throttle.
+        // Creation still defers to the scroll-idle listener during a drag.
+        if (widget.waitForInteractiveContent &&
+            _controller == null &&
+            _leaseAllowsWebView) {
+          _pendingSource = null;
+          _controller = _createController();
+          _stopStreamingUpdateLoopIfIdle();
+          return;
+        }
         _pendingSource = source;
         _ensureStreamingUpdateLoop();
       } else {
@@ -1283,13 +1130,12 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _pendingFinalController = null;
     _pendingFinalSource = null;
     _lastRenderedSource = null;
-    _controllerGeneration += 1;
+    _invalidateDocument();
     _abandonControllerReadyWaiters();
     _isControllerReady = false;
     _controllerReadyCompleter = null;
     _hasRebuiltControllerForApplyFailure = false;
     _errorText = null;
-    _previewHeight = _defaultArtifactPreviewHeight;
     _hasRenderedVisibleContent = false;
     _isWaitingForHeightRenderCatchUp = false;
     _recordSurfaceLifecycle(
@@ -1407,14 +1253,13 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _lastRenderedSource = null;
     // Release any apply awaiting the old document before swapping controllers
     // so the streaming loop's in-flight flag cannot get stuck.
-    _controllerGeneration += 1;
+    _invalidateDocument();
     _abandonControllerReadyWaiters();
     _isControllerReady = false;
     _controllerReadyCompleter = null;
     _runtimeApplyRetryCount = 0;
     _hasRebuiltControllerForApplyFailure = false;
     _errorText = null;
-    _previewHeight = _defaultArtifactPreviewHeight;
     _isWaitingForHeightRenderCatchUp = false;
     _controller = _createController();
     if (mounted) {
@@ -1556,9 +1401,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _takeoverFallbackTimer = null;
     _releaseTakeoverPin();
     // Abandon applies still targeting the superseded runtime controller.
-    _controllerGeneration += 1;
-    _heightDebounceTimer?.cancel();
-    _pendingHeight = null;
+    _invalidateDocument();
     setState(() {
       _controller = controller;
       _isPreviewDocument = false;
@@ -2104,7 +1947,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _takeoverFallbackTimer?.cancel();
     _takeoverFallbackTimer = null;
     _releaseTakeoverPin();
-    _controllerGeneration += 1;
+    _invalidateDocument();
     _abandonControllerReadyWaiters();
     _isControllerReady = false;
     _controllerReadyCompleter = null;
@@ -2287,7 +2130,6 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
           },
         );
 
-        _pendingHeight = clampedHeight;
         _sessionRecorder.recordHeightSampled(
           sessionId: _sessionId,
           rawHeight: value,
@@ -2301,6 +2143,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
           sampledHeight: clampedHeight,
           isRuntimePreview: widget.isRuntimePreview,
         );
+        // Returning to the current height cancels a pending change without
+        // starting a no-op timer that could fire after document takeover.
+        if ((nextHeight - _previewHeight).abs() < 0.5) return;
         if (shouldApplyArtifactHeightImmediately(
           currentAppliedHeight: _previewHeight,
           nextResolvedHeight: nextHeight,
@@ -2310,14 +2155,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
           return;
         }
         _heightDebounceTimer = Timer(_heightUpdateDebounceDelay, () {
-          if (!mounted) return;
-          final nextSampledHeight = _pendingHeight ?? _previewHeight;
-          final resolvedHeight = resolveNextArtifactPreviewHeight(
-            currentAppliedHeight: _previewHeight,
-            sampledHeight: nextSampledHeight,
-            isRuntimePreview: widget.isRuntimePreview,
-          );
-          _applyResolvedArtifactHeight(resolvedHeight);
+          _applyResolvedArtifactHeight(nextHeight);
         });
       },
     );
@@ -2488,8 +2326,15 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     }
   }
 
-  void _beginControllerDocumentLoad() {
+  // A delayed measurement belongs to the document that produced it.
+  void _invalidateDocument() {
     _controllerGeneration += 1;
+    _heightDebounceTimer?.cancel();
+    _heightDebounceTimer = null;
+  }
+
+  void _beginControllerDocumentLoad() {
+    _invalidateDocument();
     _abandonControllerReadyWaiters();
     _isControllerReady = false;
     _controllerReadyCompleter = Completer<void>();
@@ -2659,15 +2504,23 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     return viewportHeight;
   }
 
+  // A streaming placeholder and the saved document share a call. Separate
+  // calls can share the same temporary artifact ID while streaming.
+  String get _previewStorageId {
+    final call = widget.providerCallId?.trim();
+    if (call == null || call.isEmpty) return widget.artifactId;
+    return 'call:${widget.turnId ?? ''}:$call';
+  }
+
   void _restorePreviewStateFromPageStorage() {
     final snapshot = readArtifactPreviewPageStorageSnapshot(
       context: context,
-      artifactId: widget.artifactId,
+      artifactId: _previewStorageId,
     );
     final resolved = resolveArtifactPreviewVisualState(
       cachedSnapshot: snapshot,
       defaultPreviewHeight: widget.waitForInteractiveContent
-          ? _InteractivePlaceholder.height
+          ? ArtifactPageLoading.initialHeight
           : _defaultArtifactPreviewHeight,
     );
     if (_previewHeight == resolved.previewHeight) {
@@ -2682,7 +2535,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   }) {
     writeArtifactPreviewPageStorageSnapshot(
       context: context,
-      artifactId: widget.artifactId,
+      artifactId: _previewStorageId,
       snapshot: ArtifactPreviewPageStorageSnapshot(
         previewHeight: previewHeight,
         isPreviewTruncated: isPreviewTruncated,
@@ -2706,6 +2559,14 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   }
 
   Widget _buildSweepOverlay(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return Center(
+        child: Text(
+          widget.isRuntimePreview ? '正在生成内容' : '正在打开内容',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
+    }
     final spec = Theme.of(context).extension<AppThemeSpec>();
     final shellSurface = spec?.structuredSurface ??
         Theme.of(context).colorScheme.surfaceContainerHighest;
@@ -2751,7 +2612,10 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     Key? shellKey,
   }) {
     if (isRunning && widget.waitForInteractiveContent) {
-      return const _InteractivePlaceholder();
+      return ArtifactPageLoading(
+        height: _previewHeight,
+        generating: widget.isRuntimePreview,
+      );
     }
     final theme = Theme.of(context);
     final spec = theme.extension<AppThemeSpec>();

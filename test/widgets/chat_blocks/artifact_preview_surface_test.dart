@@ -95,6 +95,29 @@ void main() {
     expect(find.textContaining('正在准备预览'), findsNothing);
   });
 
+  testWidgets('reduced motion replaces the preview sweep with readable status',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: ArtifactPreviewSurface(
+              artifactId: 'artifact-1',
+              source: null,
+              sourcePath: 'runtime://artifact',
+              isRuntimePreview: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(RunningSweepSurface), findsNothing);
+    expect(find.text('正在生成内容'), findsOneWidget);
+    expect(tester.binding.transientCallbackCount, 0);
+  });
+
   testWidgets('waiting runtime preview uses the configured shimmer sweep',
       (WidgetTester tester) async {
     await tester.pumpWidget(
@@ -249,22 +272,18 @@ void main() {
     expect(document, contains('JSON.stringify'));
   });
 
-  test(
-      'runtime preview host schedules only a single animation-frame height probe after apply',
-      () {
-    final document = buildArtifactPreviewDocument();
-
-    expect(
-        document, contains('requestAnimationFrame(window.__artifactHeight__)'));
-    expect(document, isNot(contains('window.__artifactHeight__();')));
-    expect(
-        document, isNot(contains('setTimeout(window.__artifactHeight__, 50)')));
-    expect(
-      document,
-      isNot(contains('setTimeout(window.__artifactHeight__, 150)')),
+  test('only final pages schedule delayed height probes', () {
+    final preview = buildArtifactPreviewDocument();
+    final apply = preview.substring(
+      preview.indexOf('window.__applyArtifactSource__ ='),
+      preview.indexOf('const decodeArtifactPayload'),
     );
-    expect(document, isNot(contains('setTimeout(postHeight, 120)')));
-    expect(document, isNot(contains('setTimeout(postHeight, 360)')));
+    expect('requestAnimationFrame(postHeight)'.allMatches(apply), hasLength(1));
+    expect(apply, isNot(contains('__artifactHeight__')));
+    expect(preview, isNot(contains('setTimeout(postHeight')));
+    final saved = buildFinalArtifactPreviewDocument('<p>Content</p>');
+    expect(saved, contains('setTimeout(postHeight, 120)'));
+    expect(saved, contains('setTimeout(postHeight, 360)'));
   });
 
   test('does not inline artifact source into the host document script context',

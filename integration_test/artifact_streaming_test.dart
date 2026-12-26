@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
@@ -281,6 +282,46 @@ void main() {
       })()
     '''), true);
   });
+
+  for (final streaming in [true, false]) {
+    final phase = streaming ? 'streaming' : 'saved';
+    testWidgets('$phase HTML reports changes and explicit measurements only',
+        (tester) async {
+      final controller = WebViewController();
+      await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      final heights = <num>[];
+      await controller.addJavaScriptChannel(
+        'ArtifactHeight',
+        onMessageReceived: (event) =>
+            heights.add(jsonDecode(event.message)['height'] as num),
+      );
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: WebViewWidget(controller: controller)),
+      ));
+      const content = '<div id="content" style="height:300px">sample</div>';
+      await controller.loadHtmlString(streaming
+          ? buildArtifactPreviewDocument(initialMarkup: content)
+          : buildFinalArtifactPreviewDocument(content));
+      for (var i = 0; i < 100 && heights.isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(heights, [300]);
+      // ResizeObserver, platform resize and delayed load probes can all
+      // sample the same layout. A takeover must still be able to query it.
+      await controller.runJavaScript('''
+        (() => {
+          const content = document.getElementById('content');
+          for (const height of [300, 300, 540, 540, 300, 300]) {
+            content.style.height = height + 'px';
+            window.dispatchEvent(new Event('resize'));
+          }
+          window.__artifactHeight__();
+        })();
+      ''');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(heights, [300, 540, 300, 300]);
+    });
+  }
 
   testWidgets('inline Android view follows the row across multiple screens',
       (tester) async {
