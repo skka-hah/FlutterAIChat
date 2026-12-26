@@ -720,6 +720,7 @@ void main() {
       );
 
       expect(client.lastRequestBody?['stream'], isTrue);
+      expect(client.lastRequestBody, isNot(contains('prompt_cache_retention')));
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
       expect(decision.toolCalls.single.providerCallId, 'call_1');
@@ -954,7 +955,7 @@ void main() {
       );
 
       final spec = runtime.lastExecuteRequestSpec as JsonProtocolRequestSpec;
-      expect(spec.payload['prompt_cache_retention'], 'in-memory');
+      expect(spec.payload['prompt_cache_retention'], 'in_memory');
     });
 
     test('trace start records cache hint metadata for responses planner',
@@ -1016,7 +1017,7 @@ void main() {
       );
       expect(start['data'],
           containsPair('cacheStrategy', LlmCacheStrategy.providerHints.name));
-      expect(start['data'], containsPair('cacheRetention', 'in-memory'));
+      expect(start['data'], containsPair('cacheRetention', 'in_memory'));
       expect(start['data'], containsPair('cacheKeyPresent', false));
     });
 

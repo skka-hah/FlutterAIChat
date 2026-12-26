@@ -820,10 +820,15 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
   LlmCacheRequestOptions _defaultCacheOptionsFor(ApiStyle apiStyle) {
     switch (apiStyle) {
       case ApiStyle.responses:
-      case ApiStyle.chatCompletions:
         return const LlmCacheRequestOptions(
           strategy: LlmCacheStrategy.providerHints,
-          retention: 'in-memory',
+          retention: 'in_memory',
+        );
+      case ApiStyle.chatCompletions:
+        // The chat SDK serializes in_memory as "unknown". Let the server
+        // choose its default retention instead of sending an invalid hint.
+        return const LlmCacheRequestOptions(
+          strategy: LlmCacheStrategy.providerHints,
         );
       case ApiStyle.anthropicMessages:
         return const LlmCacheRequestOptions(
