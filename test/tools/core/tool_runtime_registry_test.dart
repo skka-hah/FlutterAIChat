@@ -151,6 +151,7 @@ Future<ToolResult> _noopSearchHistory({
 Future<ToolResult> _noopWebSearch({
   required String query,
   int? maxResults,
+  bool includeImages = false,
 }) async {
   return const ToolResult(
     toolName: 'web_search',

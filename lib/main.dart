@@ -172,6 +172,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       webSearcher: ({
         required query,
         maxResults,
+        includeImages = false,
       }) async {
         final config = await settingsRepository.getLlmConfig();
         final provider =
@@ -194,6 +195,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
         return tavilyWebSearcher(
           query: query,
           maxResults: maxResults,
+          includeImages: includeImages,
           apiKey:
               config.additionalConfig['web_search.tavily_api_key'] as String?,
           baseUrl:

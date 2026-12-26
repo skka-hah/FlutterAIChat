@@ -61,6 +61,109 @@ void main() {
       });
     });
 
+    test('web search opts in to described Tavily photos only on request',
+        () async {
+      final client = _FakeHttpClient(
+        responses: {
+          'https://api.tavily.com/search': http.Response(
+            jsonEncode({
+              'results': [],
+              'images': [
+                'https://cdn.example.com/no-caption.jpg',
+                for (final url in [
+                  'http://cdn.example.com/1.jpg',
+                  'https://user:password@cdn.example.com/2.jpg',
+                  'https://cdn.example.com/3.jpg?X-Amz-Signature=secret',
+                  'https://cdn.example.com/4.jpg?access_token=secret',
+                  'https://localhost/5.jpg',
+                  'https://host.local/6.jpg',
+                  'https://127.0.0.1/7.jpg',
+                  'https://192.168.1.10/8.jpg',
+                  'https://[::1]/9.jpg',
+                  'https://cdn.example.com/${'a' * 520}.jpg',
+                ])
+                  {'url': url, 'description': 'rejected'},
+                {
+                  'url': 'https://cdn.example.com/empty.jpg',
+                  'description': ' ',
+                },
+                {
+                  'url': 'https://cdn.example.com/a.jpg?w=480',
+                  'description': '  湖畔\n晨光  ',
+                  'irrelevant': 'omitted',
+                },
+                {
+                  'url': 'https://cdn.example.com/a.jpg?w=480',
+                  'description': 'duplicate',
+                },
+                for (final id in ['b', 'c', 'd'])
+                  {
+                    'url': 'https://cdn.example.com/$id.jpg',
+                    'description': '🌲' * 120,
+                  },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        },
+      );
+      final search = buildTavilyWebSearcher(client: client);
+      final plain = await search(query: '湖畔晨光', apiKey: 'tavily-key');
+      expect(client.singleJsonBody, {
+        'query': '湖畔晨光',
+        'api_key': 'tavily-key',
+        'max_results': 5,
+      });
+      expect(plain.data, isNot(contains('images')));
+      final withPhotos = await search(
+        query: '湖畔晨光',
+        apiKey: 'tavily-key',
+        includeImages: true,
+        maxResults: 2,
+      );
+      expect(jsonDecode(client.requests.last.body), {
+        'query': '湖畔晨光',
+        'api_key': 'tavily-key',
+        'max_results': 2,
+        'include_images': true,
+        'include_image_descriptions': true,
+        'safe_search': true,
+      });
+      expect(withPhotos.data['images'], [
+        {'url': 'https://cdn.example.com/a.jpg?w=480', 'description': '湖畔 晨光'},
+        for (final id in ['b', 'c'])
+          {
+            'url': 'https://cdn.example.com/$id.jpg',
+            'description': '${'🌲' * 96}…',
+          },
+      ]);
+    });
+
+    test('page reading projects captioned photos with no extra requests',
+        () async {
+      const url = 'https://example.com/facts';
+      final client = _FakeHttpClient(responses: {
+        url: http.Response(
+            '<article><p>A construction detail</p>'
+            '<figure><img src="/join.jpg"><figcaption>柱头结构</figcaption></figure></article>',
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'}),
+      });
+      final result = await buildDefaultWebpageFetcher(client: client)(
+          groupId: 1, url: url, prompt: 'Describe the structure');
+      expect(client.requests, hasLength(1));
+      expect(result.data['images'], [
+        {'url': 'https://example.com/join.jpg', 'description': '柱头结构'}
+      ]);
+      final text =
+          const ToolResultContextProjector().projectToContextText(result)!;
+      expect(text, contains('A construction detail'));
+      expect(text, contains('photoId='));
+      expect(text, contains('example.com - 柱头结构'));
+      expect(text, isNot(contains('/join.jpg')));
+    });
+
     test('webpage fetcher extracts readable text from html response', () async {
       final fetcher = buildDefaultWebpageFetcher(
         client: _FakeHttpClient(

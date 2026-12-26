@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart';
 
 import 'tool_executor.dart';
+import 'web_search_images.dart';
+import 'webpage_images.dart';
 import '../utils/logger.dart';
 
 const MethodChannel _hostToolsChannel = MethodChannel('ai_chat/host_tools');
@@ -91,6 +93,7 @@ typedef ProviderWebSearcher = Future<ToolResult> Function({
   String? apiKey,
   String? baseUrl,
   int? maxResults,
+  bool includeImages,
 });
 
 /// Builds an OpenAI-compatible image generation adapter.
@@ -248,6 +251,7 @@ ImageGenerator buildOpenAIImageGenerator({
 ///   - `source`: host extracted from `url`
 ///   - `score`: optional Tavily ranking score
 ///   - `publishedDate`: optional provider publication date
+/// - `images`: only on request, up to three candidate URL/description pairs
 ProviderWebSearcher buildTavilyWebSearcher({
   http.Client? client,
 }) {
@@ -258,6 +262,7 @@ ProviderWebSearcher buildTavilyWebSearcher({
     String? apiKey,
     String? baseUrl,
     int? maxResults,
+    bool includeImages = false,
   }) async {
     final normalizedApiKey = apiKey?.trim() ?? '';
     if (normalizedApiKey.isEmpty) {
@@ -286,6 +291,9 @@ ProviderWebSearcher buildTavilyWebSearcher({
           'query': query,
           'api_key': normalizedApiKey,
           'max_results': maxResults ?? 5,
+          if (includeImages) 'include_images': true,
+          if (includeImages) 'include_image_descriptions': true,
+          if (includeImages) 'safe_search': true,
         }),
       );
 
@@ -341,6 +349,8 @@ ProviderWebSearcher buildTavilyWebSearcher({
               : query,
           'provider': 'tavily',
           'results': results,
+          if (includeImages)
+            'images': normalizeWebSearchImages(decoded['images']),
         },
       );
     } catch (_) {
@@ -395,6 +405,7 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 /// - `resultPreview`: compact preview derived from processed output
 /// - `rawExcerpt`: truncated readable text kept as evidence
 /// - `finalUrl`: final address used for this fetch
+/// - `images`: optional described photos from this same HTML response
 WebpageFetcher buildDefaultWebpageFetcher({
   http.Client? client,
   BaseLLM? sideModelLlm,
@@ -427,7 +438,8 @@ WebpageFetcher buildDefaultWebpageFetcher({
         );
       }
 
-      final content = _extractReadableText(response.body);
+      final body = response.body;
+      final content = _extractReadableText(body);
       if (content.isEmpty) {
         return ToolResult(
           toolName: 'fetch_webpage',
@@ -453,7 +465,9 @@ WebpageFetcher buildDefaultWebpageFetcher({
       final normalizedProcessedContent = processedContent.trim().isEmpty
           ? content.trim()
           : processedContent.trim();
-      final extractedTitle = _extractHtmlTitle(response.body);
+      final extractedTitle = _extractHtmlTitle(body);
+      final pageUri = response.request?.url ?? requestUri;
+      final images = extractWebpageImages(body, pageUri);
 
       return ToolResult(
         toolName: 'fetch_webpage',
@@ -466,7 +480,8 @@ WebpageFetcher buildDefaultWebpageFetcher({
           'processedContent': normalizedProcessedContent,
           'resultPreview': _buildResultPreview(normalizedProcessedContent),
           'rawExcerpt': _buildRawExcerpt(content),
-          'finalUrl': url,
+          'finalUrl': pageUri.toString(),
+          if (images.isNotEmpty) 'images': images,
           'message': _buildFetchWebpageContextText(
             url: url,
             prompt: prompt,

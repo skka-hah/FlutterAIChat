@@ -277,3 +277,4 @@ To add or extend provider support:
 - For new interaction checkpoints, prefer message-card interactions over modal-only state and keep turn status, event payload, message payload, and step ledger aligned.
 - Keep the chat timeline under a single vertical scroll owner; avoid nested vertical scroll containers in timeline cards by default.
 - For general chatbot improvements, follow [improve-ai-chat](.agents/skills/improve-ai-chat/SKILL.md). Derive the requirement from the user’s task, fix the responsible layer, and check transfer to unrelated topics and cases that should not trigger the behavior. Keep natural first attempts separate from prompted follow-ups and replays.
+- Keep photo discovery separate from text search and image generation. Reuse the same bounded, described photo references from successful current-turn tools in the streaming and saved views. Avoid downloading candidates during discovery.

@@ -81,6 +81,7 @@ class ToolWorkflowStep {
     switch (toolName.trim()) {
       case 'search_chat_history':
       case 'web_search':
+      case 'image_search':
       case 'fetch_webpage':
       case 'LS':
       case 'Glob':

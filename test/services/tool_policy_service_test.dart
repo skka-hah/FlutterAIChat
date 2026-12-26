@@ -213,6 +213,27 @@ void main() {
       expect(blockedAccess.executionPolicyLabel, 'blocked');
     });
 
+    test('image search requires a configured search provider and honors blocks',
+        () async {
+      const tool = ToolDefinition(name: 'image_search');
+      expect(
+          (await service.resolveToolAccess(tool)).isVisibleToPlanner, isFalse);
+      final configured = ToolPolicyService(
+          repository:
+              AppSettingsRepository(await SharedPreferences.getInstance(),
+                  localDefaultsLoader: () async => const LlmLocalDefaults(
+                        additionalConfig: {'web_search.tavily_api_key': 'test'},
+                      )));
+      expect((await configured.resolveToolAccess(tool)).isVisibleToPlanner,
+          isTrue);
+      for (final name in ['web_search', 'image_search']) {
+        await configured.blockTool(name);
+        expect((await configured.resolveToolAccess(tool)).isVisibleToPlanner,
+            isFalse);
+        await configured.unblockTool(name);
+      }
+    });
+
     test('generate_image is hidden from planner without image capable model',
         () async {
       const generateImageTool = ToolDefinition(
@@ -267,6 +288,5 @@ void main() {
       expect(access.executionDecision, ToolPolicyDecision.autoRun);
       expect(access.isVisibleToPlanner, isTrue);
     });
-
   });
 }

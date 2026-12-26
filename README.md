@@ -124,8 +124,9 @@ flowchart TD
 | `create_artifact` | Visualization | 生成 HTML / SVG artifact，用于图表、表格、交互式说明等可视化回答，并复用项目级 design token 与当前主题语言 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
 | `search_chat_history` | Context | 按关键词检索当前会话已保存的消息，返回命中处附近的文字和来源。排除当前提问、同轮补充和压缩后的续轮 |
-| `web_search` | Web | 搜索互联网信息并返回候选结果 |
-| `fetch_webpage` | Web | 读取指定网页，并按给定 prompt 处理网页内容 |
+| `web_search` | Web | 搜索网页与摘要，普通检索不请求图片描述 |
+| `image_search` | Web | 按画面主体查找现有照片，复用 Tavily 搜索配置，按需获取最多三张带说明的候选图 |
+| `fetch_webpage` | Web | 读取并处理指定网页，同时提取有说明的页面图片 |
 | `ls` | File | 列出目录内容 |
 | `glob` | File | 按模式匹配文件路径 |
 | `grep` | File | 在工作区内搜索文本内容 |

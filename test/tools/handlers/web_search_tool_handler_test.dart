@@ -8,7 +8,9 @@ void main() {
   group('WebSearchToolHandler', () {
     test('normalizes maxResults and executes search adapter', () async {
       final handler = WebSearchToolHandler(
-        webSearcher: ({required query, maxResults}) async => ToolResult(
+        webSearcher: (
+                {required query, maxResults, includeImages = false}) async =>
+            ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
           summary: '已执行联网搜索',
@@ -30,6 +32,7 @@ void main() {
       expect(resolution.isValid, isTrue);
       expect(resolution.normalizedArguments['query'], 'OpenAI 最新消息');
       expect(resolution.normalizedArguments['maxResults'], 5);
+      expect(resolution.normalizedArguments, isNot(contains('includeImages')));
 
       final result = await handler.execute(
         ToolExecutionContext(
@@ -46,9 +49,12 @@ void main() {
       expect(result.data['maxResults'], 5);
     });
 
-    test('accepts planner num_results alias and clamps it into maxResults', () async {
+    test('accepts planner num_results alias and clamps it into maxResults',
+        () async {
       final handler = WebSearchToolHandler(
-        webSearcher: ({required query, maxResults}) async => ToolResult(
+        webSearcher: (
+                {required query, maxResults, includeImages = false}) async =>
+            ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
           summary: '已执行联网搜索',
@@ -77,7 +83,9 @@ void main() {
 
     test('description includes current month-year and sources requirement', () {
       final handler = WebSearchToolHandler(
-        webSearcher: ({required query, maxResults}) async => const ToolResult(
+        webSearcher: (
+                {required query, maxResults, includeImages = false}) async =>
+            const ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
           summary: 'ok',
@@ -87,6 +95,10 @@ void main() {
 
       final description = handler.definition.descriptionForModel;
 
+      final schema = handler.definition.resolvedArgumentSchema;
+      expect(schema.properties, isNot(contains('includeImages')));
+      expect(schema.required, ['query']);
+      expect(description, contains('image_search'));
       expect(description, contains('Sources:'));
       expect(description, contains('April 2026'));
       expect(description, contains('You MUST use this year'));

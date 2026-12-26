@@ -160,6 +160,62 @@ void main() {
         isNot(contains('inline display')));
   });
 
+  test('web_search preserves sources and limits only long planner excerpts',
+      () {
+    final longSnippet = '${'🌳' * 480}omitted';
+    final result = ToolResult(
+      toolName: 'web_search',
+      status: ToolExecutionStatus.success,
+      data: {
+        'query': '森林',
+        'results': [
+          {'title': '散步', 'url': 'https://example.com/a', 'snippet': '林间步道'},
+          {
+            'title': '公园',
+            'url': 'https://example.com/b',
+            'snippet': longSnippet
+          },
+        ],
+      },
+    );
+    final text =
+        const ToolResultContextProjector().projectToContextText(result);
+    expect(
+      text,
+      'web_search query: 森林\n'
+      '1. 散步 - https://example.com/a\nsnippet: 林间步道\n'
+      '2. 公园 - https://example.com/b\n'
+      'snippet: ${'🌳' * 480}… [truncated, use fetch_webpage for details]',
+    );
+    expect(result.data['results'][1]['snippet'], longSnippet);
+  });
+
+  test('web_search limits photo candidates even with no text results', () {
+    final result = ToolResult(
+      toolName: 'web_search',
+      status: ToolExecutionStatus.success,
+      data: {
+        'query': '湖畔晨光',
+        'results': [],
+        'images': [
+          {'url': 'https://localhost/a.jpg', 'description': 'private'},
+          for (var i = 1; i <= 4; i++)
+            {'url': 'https://cdn.example.com/$i.jpg', 'description': '湖畔 $i'},
+        ],
+      },
+    );
+    final text =
+        const ToolResultContextProjector().projectToContextText(result)!;
+    expect(text, contains('Candidate images'));
+    expect(text, contains('usage rights are unverified'));
+    expect(text, contains('this turn only'));
+    expect(text, contains('<img data-photo-id="PHOTO_ID" alt="...">'));
+    expect(text, contains('photoId=752f8ef02323 cdn.example.com - 湖畔 1'));
+    expect('photoId='.allMatches(text), hasLength(3));
+    expect(text, isNot(contains('localhost')));
+    expect(text, isNot(contains('4.jpg')));
+  });
+
   test('failed guideline cannot leak partial instructions into the planner',
       () {
     const result = ToolResult(

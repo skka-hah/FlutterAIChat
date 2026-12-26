@@ -14,6 +14,7 @@ import 'handlers/fetch_webpage_tool_handler.dart';
 import 'handlers/generate_image_tool_handler.dart';
 import 'handlers/glob_tool_handler.dart';
 import 'handlers/grep_tool_handler.dart';
+import 'handlers/image_search_tool_handler.dart';
 import 'handlers/ls_tool_handler.dart';
 import 'handlers/read_tool_handler.dart';
 import 'handlers/search_chat_history_tool_handler.dart';
@@ -43,17 +44,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
         ),
       AskUserQuestionToolHandler(),
       SearchChatHistoryToolHandler(searcher: toolExecutor.executeSearchChatHistory),
-      WebSearchToolHandler(
-        webSearcher: ({
-          required query,
-          maxResults,
-        }) {
-          return toolExecutor.executeWebSearch(
-            query: query,
-            maxResults: maxResults,
-          );
-        },
-      ),
+      WebSearchToolHandler(webSearcher: toolExecutor.executeWebSearch),
+      ImageSearchToolHandler(webSearcher: toolExecutor.executeWebSearch),
       FetchWebpageToolHandler(
         webpageFetcher: ({
           required groupId,

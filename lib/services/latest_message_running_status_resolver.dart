@@ -207,6 +207,8 @@ class LatestMessageRunningStatusResolver {
     switch (toolName.trim()) {
       case 'web_search':
         return '正在联网搜索';
+      case 'image_search':
+        return '正在搜索图片';
       case 'fetch_webpage':
         return '正在读取网页';
       case 'Read':

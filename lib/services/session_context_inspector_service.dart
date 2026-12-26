@@ -438,6 +438,7 @@ class SessionContextInspectorService {
     final toolName = result.toolName.trim();
     switch (toolName) {
       case 'web_search':
+      case 'image_search':
         return _firstNonEmpty([
               data['query'],
               data['title'],

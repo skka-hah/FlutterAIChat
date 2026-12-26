@@ -48,7 +48,8 @@ class ToolPolicyService {
     }
 
     final blockedTools = await _repository.getBlockedToolNames();
-    if (blockedTools.contains(tool.name)) {
+    if (blockedTools.contains(tool.name) ||
+        (tool.name == 'image_search' && blockedTools.contains('web_search'))) {
       Logger.i(
         _tag,
         'resolveToolAccess tool=${tool.name} decision=blocked source=blocked_list',
@@ -59,6 +60,19 @@ class ToolPolicyService {
       );
     }
 
+    // Image discovery uses the configured search provider, independently
+    // of whether an image generation model is available.
+    if (tool.name == 'image_search') {
+      final config = await _repository.getAdditionalConfig();
+      final provider =
+          (config['web_search.provider'] as String?)?.trim() ?? 'tavily';
+      final key = config['web_search.tavily_api_key'];
+      if (provider != 'tavily' || key is! String || key.trim().isEmpty) {
+        Logger.i(_tag,
+            'resolveToolAccess tool=image_search decision=blocked source=search_not_configured');
+        return _buildToolAccess(tool, ToolPolicyDecision.blocked);
+      }
+    }
     final trustedTools = await _repository.getTrustedToolNames();
     if (trustedTools.contains(tool.name)) {
       Logger.i(

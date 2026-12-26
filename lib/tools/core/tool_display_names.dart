@@ -3,8 +3,12 @@ String resolveToolDisplayName(String toolName) {
   switch (toolName.trim()) {
     case 'search_chat_history':
       return '搜索聊天记录';
+    case 'generate_image':
+      return '生成图片';
     case 'web_search':
       return '联网搜索';
+    case 'image_search':
+      return '搜索图片';
     case 'fetch_webpage':
       return '读取网页';
     case 'LS':

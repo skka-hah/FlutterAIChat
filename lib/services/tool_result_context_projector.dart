@@ -1,6 +1,7 @@
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
+import 'web_search_images.dart';
 
 /// Projects structured tool results into planner-visible context text.
 /// The transcript payload remains the semantic source; summary text is UI-only.
@@ -20,7 +21,7 @@ class ToolResultContextProjector {
     final action = result.externalActionOutcome;
     if (action != null) return _projectActionResult(result, action);
     final projected = switch (result.toolName.trim()) {
-      'web_search' => _projectWebSearch(result),
+      'web_search' || 'image_search' => _projectWebSearch(result),
       'generate_image' => _projectGenerateImage(result),
       'create_artifact__guideline' => _projectArtifactGuideline(result),
       'search_chat_history' => _projectSearchChatHistory(result),
@@ -101,11 +102,28 @@ class ToolResultContextProjector {
     final query = result.data['query']?.toString().trim();
     final rawResults = result.data['results'];
     final results = rawResults is List ? rawResults : const [];
-    if (query == null || query.isEmpty || results.isEmpty) {
+    final images = normalizeWebSearchImages(result.data['images']);
+    if (result.toolName == 'image_search') {
+      final lines = ['image_search query: $query'];
+      if (images.isEmpty) {
+        lines.add(
+            'No usable photos. Continue without a photo for this subject.');
+      }
+      _appendPhotos(lines, images);
+      return lines.join('\n');
+    }
+    if (query == null || query.isEmpty) {
       return null;
     }
     final lines = <String>['web_search query: $query'];
-    for (var i = 0; i < results.length && i < 5; i++) {
+    if (rawResults is List && results.isEmpty && images.isEmpty) {
+      return '${lines.first}\nresults: empty';
+    }
+    // Bound combined excerpts as a search can return up to ten long pages.
+    // Keep each result's title and URL available for targeted reading.
+    final excerptLimit =
+        results.isEmpty ? 0 : (1200 ~/ results.length).clamp(1, 480);
+    for (var i = 0; i < results.length; i++) {
       final item = results[i];
       if (item is! Map) {
         continue;
@@ -126,10 +144,30 @@ class ToolResultContextProjector {
       }
       lines.add('${i + 1}. ${parts.join(' - ')}');
       if (snippet != null && snippet.isNotEmpty) {
-        lines.add('snippet: $snippet');
+        // Limit planner context only. The original ToolResult retains evidence.
+        final excerpt = String.fromCharCodes(snippet.runes.take(excerptLimit));
+        lines.add(excerpt.length == snippet.length
+            ? 'snippet: $snippet'
+            : 'snippet: $excerpt… [truncated, use fetch_webpage for details]');
       }
     }
+    _appendPhotos(lines, images);
     return lines.length > 1 ? lines.join('\n') : null;
+  }
+
+  void _appendPhotos(List<String> lines, List<Map<String, String>> images) {
+    if (images.isNotEmpty) {
+      lines.add(
+        'Candidate images only. Relevance and usage rights are unverified. '
+        'For an HTML artifact in this turn only, use '
+        '<img data-photo-id="PHOTO_ID" alt="..."> with a photoId below.',
+      );
+      for (final image in images) {
+        final url = image['url']!;
+        lines.add(
+            'photoId=${webSearchPhotoId(url)} ${Uri.parse(url).host} - ${image['description']}');
+      }
+    }
   }
 
   String? _projectFetchWebpage(ToolResult result) {
@@ -155,6 +193,7 @@ class ToolResultContextProjector {
         }
       }
     }
+    _appendPhotos(lines, normalizeWebSearchImages(result.data['images']));
     return lines.isEmpty ? null : lines.join('\n');
   }
 

@@ -12,10 +12,11 @@ typedef WebpageFetcher = Future<ToolResult> Function({
   LLMConfig? sideRuntimeConfigOverride,
 });
 
-/// Searches the web and returns a normalized result list payload.
+/// Searches the web, optionally requesting described image candidates.
 typedef WebSearcher = Future<ToolResult> Function({
   required String query,
   int? maxResults,
+  bool includeImages,
 });
 
 /// Creates a reminder entry in the host platform and returns a tool result.
@@ -133,12 +134,17 @@ class ToolExecutor {
   Future<ToolResult> executeWebSearch({
     required String query,
     int? maxResults,
+    bool includeImages = false,
   }) async {
     final searcher = _webSearcher;
     if (searcher == null) {
       return _unsupportedToolResult('web_search');
     }
-    return searcher(query: query, maxResults: maxResults);
+    return searcher(
+      query: query,
+      maxResults: maxResults,
+      includeImages: includeImages,
+    );
   }
 
   /// Loads webpage content through an injected fetcher to keep platform code out

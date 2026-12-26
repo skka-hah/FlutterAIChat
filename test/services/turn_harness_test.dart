@@ -79,6 +79,7 @@ void main() {
       Future<ToolResult> fakeWebSearcher({
         required String query,
         int? maxResults,
+        bool includeImages = false,
       }) async {
         return const ToolResult(
           toolName: 'web_search',
