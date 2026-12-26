@@ -1,3 +1,4 @@
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_typography.dart';
@@ -41,186 +42,87 @@ class _ReasoningSectionState extends State<ReasoningSection> {
 
   @override
   Widget build(BuildContext context) {
-    final normalized = widget.text.trim();
-    if (normalized.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    final text = widget.text.trim();
+    if (text.isEmpty) return const SizedBox.shrink();
+
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: spacing.sm),
-      child: widget.variant == ReasoningSectionVariant.finalAnswerCollapsible
-          ? _buildFinalAnswerCollapsedShell(
-              context: context,
-              colors: colors,
-              spacing: spacing,
-              normalized: normalized,
-            )
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color: _backgroundColor(colors),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  spacing.sm,
-                  spacing.xs,
-                  spacing.sm,
-                  spacing.xs,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 2,
-                      margin: EdgeInsets.only(top: 2, right: spacing.sm),
-                      decoration: BoxDecoration(
-                        color: _railColor(colors),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                    Expanded(
-                      child: _buildExpandedContent(
-                        colors: colors,
-                        spacing: spacing,
-                        normalized: normalized,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-    );
-  }
-
-  Widget _buildFinalAnswerCollapsedShell({
-    required BuildContext context,
-    required AppThemeSpec colors,
-    required AppSpacing spacing,
-    required String normalized,
-  }) {
-    return Padding(
-      padding: EdgeInsets.only(
-        top: spacing.xxs,
-        bottom: spacing.xs - 1,
-      ),
-      child: _buildCollapsibleContent(
-        context: context,
-        colors: colors,
-        spacing: spacing,
-        normalized: normalized,
-      ),
-    );
-  }
-
-  Widget _buildCollapsibleContent({
-    required BuildContext context,
-    required AppThemeSpec colors,
-    required AppSpacing spacing,
-    required String normalized,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: () {
-            setState(() => _isExpanded = !_isExpanded);
-            final onExpansionChanged = widget.onExpansionChanged;
-            if (onExpansionChanged != null) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) {
-                  return;
-                }
-                onExpansionChanged(_isExpanded);
-              });
-            }
-          },
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: spacing.xxs),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '思考过程',
-                    style: AppTypography.uiStyle(
-                      color: colors.secondaryText.withValues(alpha: 0.68),
-                      fontSize: 10.8,
-                      fontWeight: FontWeight.w500,
-                      height: 1.2,
-                    ),
-                  ),
-                ),
-                Icon(
-                  _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                  size: 14,
-                  color: colors.secondaryText.withValues(alpha: 0.52),
-                ),
-              ],
-            ),
-          ),
+    final motion = colors.core.motion;
+    final duration = context.motionDuration(motion.quick);
+    final collapsible =
+        widget.variant == ReasoningSectionVariant.finalAnswerCollapsible;
+    final expanded = !collapsible || _isExpanded;
+    final heading = Row(children: [
+      Icon(Icons.auto_awesome_outlined, size: 16, color: colors.secondaryText),
+      SizedBox(width: spacing.xs),
+      Flexible(
+          child: Text('思考过程',
+              style: context.uiType(13,
+                  color: colors.secondaryText, weight: FontWeight.w500))),
+      if (collapsible) ...[
+        SizedBox(width: spacing.xxs),
+        AnimatedRotation(
+          turns: expanded ? .25 : 0,
+          duration: duration,
+          curve: motion.easeOut,
+          child: Icon(Icons.chevron_right_rounded,
+              size: 18, color: colors.secondaryText),
         ),
-        if (_isExpanded) ...[
-          SizedBox(height: spacing.xxs),
-          SelectableText(
-            normalized,
-            style: AppTypography.documentStyle(
-              color: colors.secondaryText.withValues(alpha: 0.86),
-              fontSize: 12.2,
-              height: 1.42,
-            ),
-          ),
-        ],
       ],
-    );
-  }
+    ]);
 
-  Widget _buildExpandedContent({
-    required AppThemeSpec colors,
-    required AppSpacing spacing,
-    required String normalized,
-  }) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          '思考过程',
-          style: AppTypography.uiStyle(
-            color: colors.secondaryText.withValues(alpha: 0.82),
-            fontSize: 10.8,
-            fontWeight: FontWeight.w600,
-            height: 1.15,
-          ),
-        ),
-        SizedBox(height: spacing.xxs),
-        SelectableText(
-          normalized,
-          style: AppTypography.documentStyle(
-            color: colors.secondaryText.withValues(alpha: 0.82),
-            fontSize: 12.0,
-            height: 1.42,
+        if (collapsible)
+          Semantics(
+              button: true,
+              expanded: expanded,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(colors.core.radius.sm),
+                onTap: () {
+                  setState(() => _isExpanded = !_isExpanded);
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: heading,
+                ),
+              ))
+        else
+          heading,
+        // Only animate explicit disclosure. Streaming text grows directly.
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: expanded ? 1 : 0),
+          duration: duration,
+          curve: motion.easeOut,
+          onEnd: () => widget.onExpansionChanged?.call(_isExpanded),
+          builder: (context, fraction, child) => fraction == 0
+              ? const SizedBox.shrink()
+              : ClipRect(
+                  child: Align(
+                  alignment: Alignment.topLeft,
+                  heightFactor: fraction,
+                  child: child,
+                )),
+          child: Container(
+            width: double.infinity,
+            margin: EdgeInsets.only(
+                top: collapsible ? 0 : spacing.xs, bottom: spacing.xs),
+            padding: EdgeInsets.only(left: spacing.md),
+            decoration: BoxDecoration(
+                border: Border(
+                    left: BorderSide(
+                        color: colors.semantic.interaction.border,
+                        width: colors.core.stroke.strong))),
+            child: SelectableText(text,
+                style: AppTypography.documentStyle(
+                    context: context,
+                    color: colors.secondaryText,
+                    fontSize: 14,
+                    height: 1.55)),
           ),
         ),
       ],
     );
-  }
-
-  Color _backgroundColor(AppThemeSpec colors) {
-    switch (widget.variant) {
-      case ReasoningSectionVariant.toolUseInline:
-        return colors.assistantSurface.withValues(alpha: 0.22);
-      case ReasoningSectionVariant.finalAnswerCollapsible:
-        return Colors.transparent;
-    }
-  }
-
-  Color _railColor(AppThemeSpec colors) {
-    switch (widget.variant) {
-      case ReasoningSectionVariant.toolUseInline:
-        return colors.secondaryText.withValues(alpha: 0.28);
-      case ReasoningSectionVariant.finalAnswerCollapsible:
-        return colors.secondaryText.withValues(alpha: 0.42);
-    }
   }
 }

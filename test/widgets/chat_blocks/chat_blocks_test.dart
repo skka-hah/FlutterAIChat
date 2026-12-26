@@ -4,6 +4,7 @@ import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/tools/core/tool_display_names.dart';
+import 'package:ai_chat/widgets/animations/chat_activity_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/latest_message_running_status_tail.dart';
@@ -110,7 +111,7 @@ void main() {
       expect(find.text('先确认上下文，再给出答案。'), findsNothing);
 
       final label = tester.widget<Text>(find.text('思考过程'));
-      expect(label.style?.fontSize, 10.8);
+      expect(label.style?.fontSize, 13);
       expect(label.style?.fontWeight, FontWeight.w500);
       expect(find.byType(AnimatedOpacity), findsOneWidget);
     });
@@ -129,7 +130,7 @@ void main() {
       );
 
       expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.byType(AnimatedOpacity), findsOneWidget);
+      expect(find.byType(ChatActivityMark), findsOneWidget);
     });
 
     testWidgets('unified turn status bar renders restrained running copy',
@@ -152,26 +153,22 @@ void main() {
       );
 
       expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.byType(AnimatedOpacity), findsOneWidget);
+      expect(find.byType(ChatActivityMark), findsOneWidget);
       expect(find.byType(RunningSweepText), findsOneWidget);
       final sweepText = tester.widget<RunningSweepText>(
         find.byType(RunningSweepText),
       );
-      expect(sweepText.style.fontWeight, FontWeight.w700);
+      expect(sweepText.style.fontWeight, FontWeight.w500);
       expect(sweepText.style.height, greaterThanOrEqualTo(1.24));
       expect(
         sweepText.visibleSweepDuration,
         const Duration(milliseconds: 2500),
       );
-      expect(find.byType(RunningSweepStatusDot), findsOneWidget);
-      final sweepDot = tester.widget<RunningSweepStatusDot>(
-        find.byType(RunningSweepStatusDot),
-      );
       expect(
-        sweepDot.sweepDuration,
-        const Duration(milliseconds: 2500),
-      );
-      expect(sweepDot.minOpacity, 0.6);
+          tester
+              .widget<ChatActivityMark>(find.byType(ChatActivityMark))
+              .activity,
+          ChatActivity.thinking);
       expect(
         find.descendant(
           of: find.byType(RunningSweepText),
@@ -202,18 +199,23 @@ void main() {
       );
 
       expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.byType(AnimatedOpacity), findsOneWidget);
+      expect(find.byType(ChatActivityMark), findsOneWidget);
       expect(find.byType(RunningSweepText), findsOneWidget);
       final sweepText = tester.widget<RunningSweepText>(
         find.byType(RunningSweepText),
       );
-      expect(sweepText.style.fontWeight, FontWeight.w700);
+      expect(sweepText.style.fontWeight, FontWeight.w500);
       expect(sweepText.style.height, greaterThanOrEqualTo(1.24));
       expect(
         sweepText.visibleSweepDuration,
         const Duration(milliseconds: 2500),
       );
-      expect(find.byType(RunningSweepStatusDot), findsOneWidget);
+      expect(
+          tester
+              .widget<Container>(
+                  find.byKey(const ValueKey('latest-message-running-tail')))
+              .decoration,
+          isNotNull);
     });
 
     testWidgets('running status dot keeps a restrained pulse footprint',
@@ -236,86 +238,68 @@ void main() {
       expect(animatedBuilder.animation, isNotNull);
     });
 
-    testWidgets('running sweep status dot stays near-rest at sweep edges',
-        (tester) async {
-      Future<void> pumpSweepDot(double progress) async {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.light(),
-            home: Scaffold(
-              body: RunningSweepStatusDot(
-                color: Colors.blue,
-                isRunning: true,
-                sweepProgress: progress,
-                sweepDuration: const Duration(milliseconds: 2500),
+    Widget statusBar(ActiveTurnStatusPhase phase, {bool reduce = false}) =>
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduce),
+            child: Scaffold(
+              body: UnifiedTurnStatusBar(
+                status: ActiveTurnStatusPresentation(
+                  phase: phase,
+                  text: phase.name,
+                  turnId: 'one',
+                  sourceKind: ActiveTurnStatusSourceKind.runtimePreview,
+                  allowFloating: true,
+                ),
               ),
             ),
           ),
         );
-      }
 
-      await pumpSweepDot(0.0);
-      var transform = tester.widget<Transform>(
-        find.descendant(
-          of: find.byType(RunningSweepStatusDot),
-          matching: find.byType(Transform),
-        ),
-      );
-      var fill = tester.widget<DecoratedBox>(
-        find.descendant(
-          of: find.descendant(
-            of: find.byType(RunningSweepStatusDot),
-            matching: find.byType(Transform),
-          ),
-          matching: find.byType(DecoratedBox),
-        ),
-      );
-      var fillDecoration = fill.decoration as BoxDecoration;
-      expect(transform.transform.storage[0], greaterThan(0.95));
-      expect(transform.transform.storage[5], greaterThan(0.95));
-      expect(fillDecoration.color!.a, greaterThan(0.96));
+    testWidgets(
+        'phase changes transition once and unchanged deltas keep the same mark',
+        (tester) async {
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
+      await tester.pump(const Duration(seconds: 1));
+      final mark = find.byType(ChatActivityMark);
+      final state = tester.state(mark);
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
+      expect(tester.state(mark), same(state));
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.text('thinking'), findsOneWidget);
+      expect(find.text('executingTool'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('thinking'), findsNothing);
+      expect(tester.widget<ChatActivityMark>(mark).activity, ChatActivity.tool);
+      await tester
+          .pumpWidget(statusBar(ActiveTurnStatusPhase.streamingResponse));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(
+          tester.widget<ChatActivityMark>(mark).activity, ChatActivity.writing);
+      await tester
+          .pumpWidget(statusBar(ActiveTurnStatusPhase.awaitingConfirmation));
+      await tester.pumpAndSettle();
+      expect(mark, findsNothing);
+      expect(find.byIcon(Icons.pause_circle_outline_rounded), findsOneWidget);
+    });
 
-      await pumpSweepDot(0.5);
-      transform = tester.widget<Transform>(
-        find.descendant(
-          of: find.byType(RunningSweepStatusDot),
-          matching: find.byType(Transform),
-        ),
-      );
-      fill = tester.widget<DecoratedBox>(
-        find.descendant(
-          of: find.descendant(
-            of: find.byType(RunningSweepStatusDot),
-            matching: find.byType(Transform),
-          ),
-          matching: find.byType(DecoratedBox),
-        ),
-      );
-      fillDecoration = fill.decoration as BoxDecoration;
-      expect(transform.transform.storage[0], lessThan(0.78));
-      expect(transform.transform.storage[5], lessThan(0.78));
-      expect(fillDecoration.color!.a, closeTo(0.6, 0.03));
-
-      await pumpSweepDot(1.0);
-      transform = tester.widget<Transform>(
-        find.descendant(
-          of: find.byType(RunningSweepStatusDot),
-          matching: find.byType(Transform),
-        ),
-      );
-      fill = tester.widget<DecoratedBox>(
-        find.descendant(
-          of: find.descendant(
-            of: find.byType(RunningSweepStatusDot),
-            matching: find.byType(Transform),
-          ),
-          matching: find.byType(DecoratedBox),
-        ),
-      );
-      fillDecoration = fill.decoration as BoxDecoration;
-      expect(transform.transform.storage[0], greaterThan(0.95));
-      expect(transform.transform.storage[5], greaterThan(0.95));
-      expect(fillDecoration.color!.a, greaterThan(0.96));
+    testWidgets(
+        'reduced motion stops running effects and replaces the label immediately',
+        (tester) async {
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
+      await tester.pumpWidget(
+          statusBar(ActiveTurnStatusPhase.streamingResponse, reduce: true));
+      await tester.pumpAndSettle();
+      expect(find.text('thinking'), findsNothing);
+      expect(find.text('streamingResponse'), findsOneWidget);
+      expect(
+          tester
+              .widget<ChatActivityMark>(find.byType(ChatActivityMark))
+              .running,
+          isFalse);
+      expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
     testWidgets('markdown typography follows hybrid reader rhythm', (
@@ -335,7 +319,7 @@ void main() {
       final markdown = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
       final styleSheet = markdown.styleSheet!;
 
-      expect(styleSheet.p!.fontSize, 13.2);
+      expect(styleSheet.p!.fontSize, 15);
       expect(styleSheet.p!.height, 1.52);
       expect(styleSheet.p!.fontFamily, 'AnthropicSans');
       expect(styleSheet.p!.fontWeight, FontWeight.w400);
@@ -346,11 +330,11 @@ void main() {
         ),
       );
       expect(styleSheet.strong!.fontWeight, FontWeight.w500);
-      expect(styleSheet.h1!.fontSize, 17);
+      expect(styleSheet.h1!.fontSize, 21);
       expect(styleSheet.h1!.fontWeight, FontWeight.w500);
-      expect(styleSheet.h2!.fontSize, 15.2);
+      expect(styleSheet.h2!.fontSize, 18);
       expect(styleSheet.h2!.fontWeight, FontWeight.w500);
-      expect(styleSheet.h3!.fontSize, 14);
+      expect(styleSheet.h3!.fontSize, 16);
       expect(styleSheet.blockSpacing, 10);
       expect(
           styleSheet.h2Padding!.top, greaterThan(styleSheet.h2Padding!.bottom));

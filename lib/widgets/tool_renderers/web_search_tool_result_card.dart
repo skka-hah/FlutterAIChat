@@ -5,8 +5,15 @@ import '../../models/tool/tool_result.dart';
 import '../../theme/app_theme_spec.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
+import '../../tools/core/tool_display_names.dart';
 import '../shared/app_bottom_sheet.dart';
 import 'research_tool_card_shell.dart';
+
+/// Count only the returned candidates, without requesting their thumbnails.
+String imageSearchResultLabel(Object? images) {
+  final count = images is List ? images.whereType<Map>().length : 0;
+  return count == 0 ? '无可用图片' : '$count 张';
+}
 
 class WebSearchToolResultCard extends StatelessWidget {
   const WebSearchToolResultCard({
@@ -20,6 +27,17 @@ class WebSearchToolResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final data = result.data;
     final query = (data['query'] ?? '').toString();
+    if (result.toolName.trim() == 'image_search') {
+      return ResearchToolCardShell(
+        icon: Icons.image_search_rounded,
+        actionLabel: resolveToolDisplayName(result.toolName),
+        primaryText: query.trim(),
+        statusLabel: result.status == ToolExecutionStatus.success
+            ? imageSearchResultLabel(data['images'])
+            : result.statusLabel,
+        statusColor: resultStatusColor(context, result),
+      );
+    }
     final results = _normalizeResults(data['results']);
 
     return ResearchToolCardShell(

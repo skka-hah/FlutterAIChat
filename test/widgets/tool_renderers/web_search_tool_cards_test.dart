@@ -1,3 +1,5 @@
+import 'package:ai_chat/models/chat/tool_phase_visibility.dart';
+import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -9,6 +11,79 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('image_search tool cards', () {
+    const renderer = WebSearchToolUiRenderer();
+
+    testWidgets('only shows the query while gathering images', (tester) async {
+      const step = ToolWorkflowStep(
+        stepId: 'image-1',
+        turnId: 'turn-1',
+        toolName: 'image_search',
+        title: '搜索图片',
+        summary: '搜索图片',
+        status: ToolWorkflowStepStatus.running,
+        requiresConfirmation: false,
+        details: {'query': '海边日落'},
+      );
+      expect(step.isContextGatheringTool, isTrue);
+      expect(renderer.supportsWorkflowStep(step.toolName), isTrue);
+      expect(
+        renderer.visibilityForPhase(
+          step.toolName,
+          ToolPresentationEventPhase.proposed,
+        ),
+        ToolPhaseVisibility.hidden,
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: WebSearchToolWorkflowCard(steps: [step])),
+      ));
+      expect(find.text('搜索图片'), findsOneWidget);
+      expect(find.text('海边日落'), findsOneWidget);
+      expect(find.text('执行中'), findsOneWidget);
+      expect(find.text('无可用图片'), findsNothing);
+    });
+
+    testWidgets(
+        'distinguishes candidate counts, no results and failed searches',
+        (tester) async {
+      expect(renderer.supportsResult('image_search'), isTrue);
+      for (final (data, status, label) in [
+        (
+          {
+            'images': [
+              {'url': 'https://example.org/1.jpg', 'description': '图一'},
+              {'url': 'https://example.org/2.jpg', 'description': '图二'},
+            ],
+          },
+          ToolExecutionStatus.success,
+          '2 张'
+        ),
+        ({'images': []}, ToolExecutionStatus.success, '无可用图片'),
+        ({'reason': 'network_error'}, ToolExecutionStatus.failure, '失败'),
+      ]) {
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: WebSearchToolResultCard(
+              result: ToolResult(
+                toolName: 'image_search',
+                status: status,
+                data: {'query': '海边日落', ...data},
+              ),
+            ),
+          ),
+        ));
+        expect(find.text('搜索图片'), findsOneWidget);
+        expect(find.text('海边日落'), findsOneWidget);
+        expect(find.text(label), findsOneWidget);
+        expect(find.text('查看来源'), findsNothing);
+        expect(find.byType(Image), findsNothing);
+        expect(find.textContaining('example.org'), findsNothing);
+      }
+    });
+  });
+
   group('web_search tool cards', () {
     testWidgets('workflow card summarizes query without exposing max results', (
       tester,

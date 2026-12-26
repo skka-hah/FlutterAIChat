@@ -2,6 +2,9 @@
 enum ActiveTurnStatusPhase {
   idle,
   planning,
+
+  /// The latest live content block is provider-supplied reasoning.
+  thinking,
   awaitingConfirmation,
   executingTool,
   streamingResponse,
@@ -48,4 +51,27 @@ class ActiveTurnStatusPresentation {
 
   /// Whether this status is allowed to move into a floating host.
   final bool allowFloating;
+
+  // A new text delta can recompute the status without changing the banner.
+  @override
+  bool operator ==(Object other) =>
+      other is ActiveTurnStatusPresentation &&
+      phase == other.phase &&
+      text == other.text &&
+      turnId == other.turnId &&
+      sourceMessageId == other.sourceMessageId &&
+      toolName == other.toolName &&
+      sourceKind == other.sourceKind &&
+      allowFloating == other.allowFloating;
+
+  @override
+  int get hashCode => Object.hash(
+        phase,
+        text,
+        turnId,
+        sourceMessageId,
+        toolName,
+        sourceKind,
+        allowFloating,
+      );
 }

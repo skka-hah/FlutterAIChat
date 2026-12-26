@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
+import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/tools/core/tool_display_names.dart';
 
@@ -41,9 +42,15 @@ class ActiveTurnStatusResolver {
       );
     }
 
-    final latestToolEvent = _latestToolEvent(projection.toolPresentationEvents);
+    final events = projection.interruptedTurns.isEmpty
+        ? projection.toolPresentationEvents
+        : projection.toolPresentationEvents
+            .where(
+                (event) => !projection.interruptedTurns.contains(event.turnId))
+            .toList(growable: false);
+    final latestToolEvent = _latestToolEvent(events);
     final activeRunningEvents = _activeRunningEvents(
-      projection.toolPresentationEvents,
+      events,
     );
     final latestActiveRunningEvent =
         activeRunningEvents.isEmpty ? null : activeRunningEvents.last;
@@ -69,9 +76,16 @@ class ActiveTurnStatusResolver {
     if (!projection.runtimePreviewState.isEmpty ||
         sendState.phase == ChatSendPhase.streamingResponse) {
       if (!projection.runtimePreviewState.isEmpty || sendState.isGenerating) {
+        final message = projection.runtimePreviewState.messages.lastOrNull;
+        final latest = message?.blocks.lastOrNull;
+        final thinking = message?.isCompleted == false &&
+            latest?.blockType == StreamingContentBlockType.thinking &&
+            latest?.isCompleted == false;
         return ActiveTurnStatusPresentation(
-          phase: ActiveTurnStatusPhase.streamingResponse,
-          text: '正在生成回复',
+          phase: thinking
+              ? ActiveTurnStatusPhase.thinking
+              : ActiveTurnStatusPhase.streamingResponse,
+          text: thinking ? '正在思考' : '正在生成回复',
           turnId: _turnIdForPreview(projection),
           sourceKind: projection.runtimePreviewState.isEmpty
               ? ActiveTurnStatusSourceKind.sendPhaseFallback
@@ -82,7 +96,7 @@ class ActiveTurnStatusResolver {
     }
 
     final resultEvent = _latestEventForPhase(
-      projection.toolPresentationEvents,
+      events,
       ToolPresentationEventPhase.result,
     );
     if (resultEvent != null ||

@@ -1,8 +1,7 @@
 import 'package:ai_chat/models/chat/tool_card_presentation_model.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/theme/app_radius.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
-import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_status_badge.dart';
 import 'package:flutter/material.dart';
 
@@ -19,61 +18,32 @@ class ToolInlineStepRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return SubtleRunningBreathingSurface(
-      isRunning: model.isRunning,
-      baseColor: colors.structuredSurface.withValues(alpha: 0.42),
-      borderRadius: BorderRadius.circular(radius.sm + 1),
-      child: Container(
-        width: double.infinity,
-        padding: EdgeInsets.symmetric(
-          horizontal: spacing.xs + spacing.xxs,
-          vertical: spacing.xs - 1,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                RunningStatusDot(
-                  color: colors.workflowRunning,
-                  isRunning: model.isRunning,
-                  size: 8,
-                ),
-                SizedBox(width: spacing.sm),
-                Expanded(
-                  child: Text(
-                    model.title,
-                    style: TextStyle(
-                      color: colors.primaryText,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if ((model.statusLabel ?? '').isNotEmpty)
-                  ToolStatusBadge(
-                    label: model.statusLabel!,
-                    statusColor: colors.workflowRunning,
-                    isRunning: model.isRunning,
-                  ),
-              ],
-            ),
+    return Padding(
+      padding:
+          EdgeInsets.symmetric(horizontal: spacing.sm, vertical: spacing.xs),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.terminal_rounded, size: 16, color: colors.secondaryText),
+        SizedBox(width: spacing.xs),
+        Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(model.title, style: context.uiType(13, weight: FontWeight.w500)),
+          if (model.summary.isNotEmpty && model.title != model.summary) ...[
             SizedBox(height: spacing.xxs),
-            Text(
-              model.summary,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: colors.secondaryText,
-                fontSize: 10.5,
-                height: 1.28,
-              ),
-            ),
+            Text(model.summary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.uiType(13, color: colors.secondaryText)),
           ],
-        ),
-      ),
+        ])),
+        if ((model.statusLabel ?? '').isNotEmpty) ...[
+          SizedBox(width: spacing.xs),
+          ToolStatusBadge(
+              label: model.statusLabel!,
+              statusColor: colors.workflowRunning,
+              isRunning: model.isRunning),
+        ],
+      ]),
     );
   }
 }
