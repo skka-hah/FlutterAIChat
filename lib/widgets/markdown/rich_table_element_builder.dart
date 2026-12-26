@@ -54,6 +54,7 @@ class RichTableElementBuilder extends MarkdownElementBuilder {
           colors.assistantSurface.withValues(alpha: isDark ? 0.3 : 0.14);
 
       final headerStyle = AppTypography.uiStyle(
+        context: context,
         color: bodyColor,
         fontSize: 12.5,
         height: 1.2,
@@ -61,6 +62,7 @@ class RichTableElementBuilder extends MarkdownElementBuilder {
         letterSpacing: 0.08,
       );
       final bodyStyle = AppTypography.documentStyle(
+        context: context,
         color: bodyColor,
         fontSize: 12.8,
         height: 1.35,

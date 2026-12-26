@@ -1,9 +1,11 @@
 import 'package:ai_chat/debug/layout_debug_cases.dart';
 import 'package:ai_chat/models/debug/layout_debug_block.dart';
 import 'package:ai_chat/models/debug/layout_debug_case.dart';
+import 'package:ai_chat/models/debug/layout_debug_font_option.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/document_font_preview_scope.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
 import 'package:flutter/material.dart';
 
@@ -17,11 +19,13 @@ class LayoutDebugPage extends StatefulWidget {
 
 class _LayoutDebugPageState extends State<LayoutDebugPage> {
   late LayoutDebugCase _selectedCase;
+  late LayoutDebugFontOption _selectedFont;
 
   @override
   void initState() {
     super.initState();
     _selectedCase = kLayoutDebugCases.first;
+    _selectedFont = kLayoutDebugFontOptions.first;
   }
 
   @override
@@ -92,6 +96,8 @@ class _LayoutDebugPageState extends State<LayoutDebugPage> {
                   color: colors.secondaryText,
                 ),
           ),
+          SizedBox(height: spacing.lg),
+          _buildFontSelector(colors, spacing, radius),
           SizedBox(height: spacing.lg),
           Expanded(
             child: ListView.separated(
@@ -172,6 +178,7 @@ class _LayoutDebugPageState extends State<LayoutDebugPage> {
           ),
           SizedBox(height: spacing.xs),
           DropdownButtonFormField<String>(
+            key: const ValueKey('layout-debug-case-picker'),
             initialValue: _selectedCase.id,
             decoration: InputDecoration(
               filled: true,
@@ -204,6 +211,8 @@ class _LayoutDebugPageState extends State<LayoutDebugPage> {
                   color: colors.secondaryText,
                 ),
           ),
+          SizedBox(height: spacing.md),
+          _buildFontSelector(colors, spacing, radius),
         ],
       ),
     );
@@ -218,6 +227,8 @@ class _LayoutDebugPageState extends State<LayoutDebugPage> {
       color: colors.chatBackground,
       child: SafeArea(
         top: false,
+        child: DocumentFontPreviewScope(
+          config: _selectedFont.previewConfig,
           child: SingleChildScrollView(
             padding: EdgeInsets.all(spacing.lg),
             child: Center(
@@ -231,7 +242,8 @@ class _LayoutDebugPageState extends State<LayoutDebugPage> {
                       _buildBlock(entry.value, entry.key),
                       SizedBox(height: spacing.lg),
                     ],
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -260,5 +272,64 @@ class _LayoutDebugPageState extends State<LayoutDebugPage> {
     setState(() {
       _selectedCase = nextCase;
     });
+  }
+
+  Widget _buildFontSelector(
+    AppThemeSpec colors,
+    AppSpacing spacing,
+    AppRadius radius,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '预览字体',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+        SizedBox(height: spacing.xs),
+        DropdownButtonFormField<String>(
+          key: const ValueKey('layout-debug-font-picker'),
+          initialValue: _selectedFont.id,
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: colors.assistantSurface,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(radius.md),
+            ),
+          ),
+          items: [
+            for (final item in kLayoutDebugFontOptions)
+              DropdownMenuItem<String>(
+                value: item.id,
+                child: Text(item.label),
+              ),
+          ],
+          onChanged: (value) {
+            if (value == null) {
+              return;
+            }
+            final nextFont = kLayoutDebugFontOptions.firstWhere(
+              (item) => item.id == value,
+            );
+            if (nextFont.id == _selectedFont.id) {
+              return;
+            }
+            setState(() {
+              _selectedFont = nextFont;
+            });
+          },
+        ),
+        SizedBox(height: spacing.xs),
+        Text(
+          _selectedFont.note,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.secondaryText,
+                height: 1.35,
+              ),
+        ),
+      ],
+    );
   }
 }

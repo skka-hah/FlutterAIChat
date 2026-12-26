@@ -24,30 +24,35 @@ class FlutterMarkdownReaderTokens {
 
     return MarkdownReaderStyles(
       body: AppTypography.documentStyle(
+        context: context,
         color: bodyColor,
-        fontSize: 13.2,
+        fontSize: 15,
         height: 1.52,
       ),
       secondaryBody: AppTypography.documentStyle(
+        context: context,
         color: secondaryColor,
         fontSize: 13,
         height: 1.5,
       ),
       h1: AppTypography.documentStyle(
+        context: context,
         color: bodyColor,
-        fontSize: 17,
+        fontSize: 21,
         height: 1.18,
         fontWeight: FontWeight.w500,
       ),
       h2: AppTypography.documentStyle(
+        context: context,
         color: bodyColor,
-        fontSize: 15.2,
+        fontSize: 18,
         height: 1.2,
         fontWeight: FontWeight.w500,
       ),
       h3: AppTypography.documentStyle(
+        context: context,
         color: bodyColor,
-        fontSize: 14,
+        fontSize: 16,
         height: 1.22,
         fontWeight: FontWeight.w500,
       ),

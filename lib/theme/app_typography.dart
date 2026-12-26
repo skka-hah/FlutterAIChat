@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'document_font_preview_scope.dart';
+
 /// Centralized typography roles for the chat experience.
 ///
 /// We keep the product chrome on Anthropic Sans, while the document reader
@@ -22,7 +24,23 @@ class AppTypography {
     'sans-serif',
   ];
 
+  static String resolveUiFontFamily(BuildContext context) {
+    return DocumentFontPreviewScope.maybeOf(context)?.uiFontFamily ??
+        uiFontFamily;
+  }
+
+  static String resolveDocumentFontFamily(BuildContext context) {
+    return DocumentFontPreviewScope.maybeOf(context)?.documentFontFamily ??
+        uiFontFamily;
+  }
+
+  static List<String> resolveDocumentFontFallback(BuildContext context) {
+    return DocumentFontPreviewScope.maybeOf(context)?.documentFontFallback ??
+        documentFontFallback;
+  }
+
   static TextStyle documentStyle({
+    BuildContext? context,
     required Color color,
     required double fontSize,
     required double height,
@@ -30,8 +48,12 @@ class AppTypography {
     FontStyle fontStyle = FontStyle.normal,
   }) {
     return TextStyle(
-      fontFamily: uiFontFamily,
-      fontFamilyFallback: documentFontFallback,
+      fontFamily: context == null
+          ? uiFontFamily
+          : resolveDocumentFontFamily(context),
+      fontFamilyFallback: context == null
+          ? documentFontFallback
+          : resolveDocumentFontFallback(context),
       color: color,
       fontSize: fontSize,
       height: height,
@@ -41,6 +63,7 @@ class AppTypography {
   }
 
   static TextStyle uiStyle({
+    BuildContext? context,
     required Color color,
     required double fontSize,
     required double height,
@@ -49,8 +72,11 @@ class AppTypography {
     double? letterSpacing,
   }) {
     return TextStyle(
-      fontFamily: uiFontFamily,
-      fontFamilyFallback: documentFontFallback,
+      fontFamily:
+          context == null ? uiFontFamily : resolveUiFontFamily(context),
+      fontFamilyFallback: context == null
+          ? documentFontFallback
+          : resolveDocumentFontFallback(context),
       color: color,
       fontSize: fontSize,
       height: height,
