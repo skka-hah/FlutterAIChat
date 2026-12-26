@@ -9,6 +9,7 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
+import 'package:ai_chat/models/tool/tool_access_snapshot.dart';
 import 'package:ai_chat/models/tool/tool_argument_property.dart';
 import 'package:ai_chat/models/tool/tool_argument_schema.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
@@ -16,6 +17,7 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
+import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1368,6 +1370,150 @@ void main() {
       expect(decision.isTerminal, isFalse);
     });
 
+    group('output-only delivery', () {
+      Future<ModelTurnDecision> plan(List<ModelToolCall> calls) async {
+        final input = ModelTurnDecision(
+          toolCalls: calls,
+          assistantMessage: '正在准备',
+          providerState: const {'response_id': 'resp_a'},
+          isTerminal: false,
+        );
+        final service = AgentPlannerService(
+          llm: _NativeDecisionLLM(decision: input),
+          toolPolicyService: _AllowPlannerTools(),
+          availableTools: const [
+            ToolDefinition(name: 'generate_image'),
+            ToolDefinition(name: 'create_artifact'),
+            ToolDefinition(name: 'other'),
+          ],
+        );
+        final decision = await service.planNextDecision(
+          turn: _turn(),
+          transcript: [_userEvent()],
+          steps: const [],
+          config: ChatConfig(systemPrompt: ''),
+          limits: const AgentLoopLimits(),
+          carriers: const [],
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: false,
+        );
+        expect(decision!.providerState, same(input.providerState));
+        expect(decision.assistantMessage, input.assistantMessage);
+        expect(decision.isTerminal, isFalse);
+        return decision;
+      }
+
+      const image = ModelToolCall(
+        toolName: 'generate_image',
+        providerCallId: 'first',
+        arguments: {'prompt': 'river'},
+        sequence: 0,
+      );
+      const lastImage = ModelToolCall(
+        toolName: 'generate_image',
+        providerCallId: 'second',
+        arguments: {'final_delivery': true, 'prompt': 'river'},
+        sequence: 1,
+      );
+      const chart = ModelToolCall(
+        toolName: 'create_artifact',
+        providerCallId: 'third',
+        arguments: {'id': 'chart', 'source': '<svg/>', 'final_delivery': true},
+        sequence: 2,
+      );
+
+      test('delivery metadata alone cannot cause a second generation',
+          () async {
+        final decision = await plan([image, lastImage]);
+        expect(decision.toolCalls.single, same(image));
+        expect(decision.skippedToolCalls.single,
+            (call: lastImage, reason: 'duplicate_tool_call'));
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('skipped results are unique and never shadow retained IDs',
+          () async {
+        ModelToolCall missing(String? id) => ModelToolCall(
+              toolName: 'unavailable',
+              providerCallId: id,
+              arguments: const {},
+              sequence: 0,
+            );
+        final decision = await plan([
+          missing('first'),
+          image,
+          missing('first'),
+          missing(null),
+          missing(' '),
+          missing('other'),
+          missing(' other '),
+        ]);
+        expect(decision.toolCalls.single, same(image));
+        final skipped = decision.skippedToolCalls.single;
+        expect(skipped.call.providerCallId, 'other');
+        expect(skipped.reason, 'unsupported_tool');
+      });
+
+      test('a dropped duplicate invalidates delivery on a later call',
+          () async {
+        final decision = await plan([image, lastImage, chart]);
+        expect(decision.toolCalls.map((c) => c.providerCallId),
+            ['first', 'third']);
+        expect(decision.toolCalls.last.sequence, chart.sequence);
+        expect(decision.toolCalls.last.arguments,
+            {'id': 'chart', 'source': '<svg/>'});
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+        expect(chart.arguments['final_delivery'], isTrue);
+      });
+
+      test('explicit false and true refer to one artifact operation', () async {
+        final decision = await plan(const [
+          ModelToolCall(
+            toolName: 'create_artifact',
+            providerCallId: 'previous',
+            arguments: {
+              'final_delivery': false,
+              'source': '<svg/>',
+              'id': 'chart',
+            },
+            sequence: 0,
+          ),
+          chart,
+        ]);
+        expect(decision.toolCalls.single.providerCallId, 'previous');
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('stripping an unavailable call invalidates delivery', () async {
+        final decision = await plan(const [
+          ModelToolCall(toolName: 'unavailable', arguments: {}, sequence: 0),
+          lastImage,
+        ]);
+        expect(decision.toolCalls.single.arguments, image.arguments);
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('valid distinct calls retain the delivery choice', () async {
+        final decision = await plan([image, chart]);
+        expect(decision.toolCalls, [image, chart]);
+        expect(TurnDelivery.requested(decision.toolCalls), isTrue);
+      });
+
+      test('other tools retain parameters with the same name', () async {
+        final decision = await plan(const [
+          ModelToolCall(toolName: 'other', arguments: {}, sequence: 0),
+          ModelToolCall(
+            toolName: 'other',
+            arguments: {'final_delivery': true},
+            sequence: 1,
+          ),
+        ]);
+        expect(decision.toolCalls, hasLength(2));
+        expect(decision.toolCalls.last.arguments['final_delivery'], isTrue);
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+    });
+
     test('planNextDecision passes visible tool schemas into native planner',
         () async {
       final llm = _NativeDecisionLLM(
@@ -2294,6 +2440,12 @@ Future<ToolPolicyService> _createToolPolicyService() async {
       localDefaultsLoader: () async => null,
     ),
   );
+}
+
+class _AllowPlannerTools extends Fake implements ToolPolicyService {
+  @override
+  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
+      ToolAccessSnapshot.autoRun(definition: tool);
 }
 
 class _NativeDecisionLLM implements BaseLLM {

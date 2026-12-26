@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat_event.dart';
@@ -1189,6 +1190,8 @@ void main() {
             content: '准备执行工具：创建提醒',
             payloadJson: const {
               'toolName': 'create_reminder',
+              'stepId': 1,
+              'providerCallId': 'cancel_1',
               'arguments': {'title': '交周报'},
             },
           ),
@@ -1211,6 +1214,18 @@ void main() {
       await container.read(chatControllerProvider).sendMessage('提醒我交周报');
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
+      final turnId = orchestrator.recordedTurns.single.id!;
+      final stepId = await databaseHelper.insertTurnStep(
+        ChatTurnStep(
+          turnId: turnId,
+          stepIndex: 1,
+          providerCallId: 'cancel_1',
+          toolName: 'create_reminder',
+          toolArgsJson: const {'title': '交周报'},
+          status: ChatTurnStepStatus.planned,
+        ),
+      );
+      expect(stepId, 1);
       final confirmationMessage = container.read(messagesProvider).firstWhere(
             (message) =>
                 message.contentType == MessageContentType.actionConfirmation,
@@ -1224,7 +1239,22 @@ void main() {
           .read(messagesProvider)
           .firstWhere((message) => message.id == confirmationMessage.id);
       expect(updatedMessage.text, '已取消工具执行');
-      expect(updatedMessage.contentType, MessageContentType.plainText);
+      expect(updatedMessage.contentType, MessageContentType.toolInvocation);
+      expect(updatedMessage.payloadJson?['status'], 'cancelled');
+      expect(updatedMessage.payloadJson?['requiresConfirmation'], isFalse);
+      final saved = (await databaseHelper.getMessagesByGroup(groupId))
+          .singleWhere((item) => item.id == confirmationMessage.id);
+      expect(saved.payloadJson?['status'], 'cancelled');
+      expect((await databaseHelper.getTurnStep(stepId))!.status,
+          ChatTurnStepStatus.skipped);
+      await container
+          .read(chatControllerProvider)
+          .cancelToolInvocation(confirmationMessage);
+      final cancellation = (await databaseHelper.getEventsByTurn(turnId))
+          .singleWhere((e) => e.eventType == ChatEventType.toolError);
+      expect(cancellation.payloadJson?['providerCallId'], 'cancel_1');
+      expect(cancellation.payloadJson?['errorMessage'], 'tool_cancelled');
+      expect((await databaseHelper.getTurn(turnId))!.toolCallCount, 0);
 
       final initialTurnId = traceLogs.firstWhere((entry) =>
           entry['stage'] == ChatTraceStage.sendStart.name)['turnId'] as String;
@@ -2073,7 +2103,6 @@ class _FakeTurnHarness extends TurnHarness {
   final List<bool> resumedTrustFlags = [];
   final Completer<void>? runTurnGate;
   final Completer<void>? resumeQuestionGate;
-  final Completer<void>? resumeGate;
   final Object? runTurnError;
   final String? runTurnFailureCode;
 
@@ -2084,7 +2113,6 @@ class _FakeTurnHarness extends TurnHarness {
     this.resumedQuestionEvents = const [],
     this.runTurnGate,
     this.resumeQuestionGate,
-    this.resumeGate,
     this.runTurnError,
     this.runTurnFailureCode,
   }) : super(
@@ -2152,10 +2180,6 @@ class _FakeTurnHarness extends TurnHarness {
     resumedTrustFlags.add(trustTool);
     final repository = ChatTurnRepository(databaseHelper);
     await repository.markRunning(turnId);
-    final gate = resumeGate;
-    if (gate != null) {
-      await gate.future;
-    }
     for (final event in resumedEvents) {
       if (event.eventType == ChatEventType.assistantToolConfirmation) {
         await repository.markAwaitingToolConfirmation(turnId);
@@ -2362,9 +2386,6 @@ class _FakeChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> selectGroup(ChatGroup group) async {
     selectedGroups.add(group);
   }
-
-  @override
-  Future<void> syncDraftGroupProviderStyle() async {}
 
   @override
   Future<void> deleteGroup(int id) async {

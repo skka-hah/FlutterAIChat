@@ -27,12 +27,16 @@ class DecisionToolExecutionSummary {
   final bool shouldStopFurtherExecution;
   final int executedToolCount;
 
+  /// Failure streak after all parallel results have settled.
+  final int consecutiveFailures;
+
   const DecisionToolExecutionSummary({
     this.enteredAwaitingConfirmation = false,
     this.enteredAwaitingUserInteraction = false,
     this.hasFailedStep = false,
     this.shouldStopFurtherExecution = false,
     this.executedToolCount = 0,
+    this.consecutiveFailures = 0,
   });
 }
 
@@ -108,13 +112,36 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
   }) async* {
     final decisionResponseId = _resolveDecisionResponseId(decision);
     var executedToolCount = 0;
-    var enteredAwaitingConfirmation = false;
-    var enteredAwaitingUserInteraction = false;
-    var hasFailedStep = false;
-    var shouldStopFurtherExecution = false;
+    var summary = const DecisionToolExecutionSummary();
+    String? stopReason;
+    final filtered = ListQueue<SkippedToolCall>.of(decision.skippedToolCalls);
+
+    Stream<DecisionToolExecutionUpdate> skippedResults(
+      List<SkippedToolCall> calls,
+    ) =>
+        recordSkippedToolCalls(
+          turn: turn,
+          stepRepository: _stepRepository,
+          eventRepository: _eventRepository,
+          calls: calls,
+          responseId: decisionResponseId,
+          suspended: summary.enteredAwaitingConfirmation ||
+              summary.enteredAwaitingUserInteraction,
+        ).map(DecisionToolExecutionUpdate.event);
 
     for (final batch in debugBuildExecutionBatches(decision.toolCalls)) {
       if (config.run?.isCancellationRequested == true) break;
+      // A filtered call belongs in the transcript but must neither execute nor
+      // contribute to the failure count or stop a later, valid batch.
+      if (filtered.isNotEmpty) {
+        final preceding = <SkippedToolCall>[];
+        while (filtered.isNotEmpty &&
+            filtered.first.call.sequence < batch.toolCalls.first.sequence) {
+          preceding.add(filtered.removeFirst());
+        }
+        if (preceding.isNotEmpty) yield* skippedResults(preceding);
+        if (config.run?.isCancellationRequested == true) break;
+      }
       final preparedCalls = await _createPreparedToolCalls(
         turnId: turn.id!,
         toolCalls: batch.toolCalls,
@@ -122,111 +149,92 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         decisionResponseId: decisionResponseId,
       );
 
-      if (batch.isConcurrent) {
-        var batchHasFailedStep = false;
-        var batchEnteredAwaitingConfirmation = false;
-        var batchEnteredAwaitingUserInteraction = false;
-        await for (final update in _executeConcurrentBatch(
-          turn: turn,
-          preparedCalls: preparedCalls,
-          consecutiveFailures: consecutiveFailures,
-          config: config,
-        )) {
-          final event = update.event;
-          if (event != null) {
-            switch (event.eventType) {
-              case ChatEventType.toolError:
-                batchHasFailedStep = true;
-                break;
-              case ChatEventType.assistantToolConfirmation:
-                batchEnteredAwaitingConfirmation = true;
-                break;
-              case ChatEventType.assistantQuestionPrompt:
-                batchEnteredAwaitingUserInteraction = true;
-                break;
-              default:
-                break;
-            }
-          }
-          yield update;
-        }
-        executedToolCount += preparedCalls.length;
-        final batchSummary = await _summarizeBatchOutcome(
-          turn: turn,
-          stepIds: preparedCalls.map((call) => call.stepId).toList(),
-          hasFailedStepHint: batchHasFailedStep,
-          enteredAwaitingConfirmationHint: batchEnteredAwaitingConfirmation,
-          enteredAwaitingUserInteractionHint:
-              batchEnteredAwaitingUserInteraction,
-        );
-        enteredAwaitingConfirmation = enteredAwaitingConfirmation ||
-            batchSummary.enteredAwaitingConfirmation;
-        enteredAwaitingUserInteraction = enteredAwaitingUserInteraction ||
-            batchSummary.enteredAwaitingUserInteraction;
-        hasFailedStep = hasFailedStep || batchSummary.hasFailedStep;
-        shouldStopFurtherExecution = batchSummary.shouldStopFurtherExecution;
-      } else {
-        for (final preparedCall in preparedCalls) {
-          var batchHasFailedStep = false;
-          var batchEnteredAwaitingConfirmation = false;
-          var batchEnteredAwaitingUserInteraction = false;
-          await for (final event in _executePlannedToolCall(
-            turn: turn,
-            toolCall: preparedCall.toolCall,
-            stepId: preparedCall.stepId,
-            consecutiveFailures: consecutiveFailures,
-            config: config,
-            providerResponseId: preparedCall.providerResponseId,
-          )) {
-            switch (event.eventType) {
-              case ChatEventType.toolError:
-                batchHasFailedStep = true;
-                break;
-              case ChatEventType.assistantToolConfirmation:
-                batchEnteredAwaitingConfirmation = true;
-                break;
-              case ChatEventType.assistantQuestionPrompt:
-                batchEnteredAwaitingUserInteraction = true;
-                break;
-              default:
-                break;
-            }
-            yield DecisionToolExecutionUpdate.event(event);
-          }
-
-          executedToolCount += 1;
-          final executionSummary = await _summarizeBatchOutcome(
-            turn: turn,
-            stepIds: [preparedCall.stepId],
-            hasFailedStepHint: batchHasFailedStep,
-            enteredAwaitingConfirmationHint: batchEnteredAwaitingConfirmation,
-            enteredAwaitingUserInteractionHint:
-                batchEnteredAwaitingUserInteraction,
-          );
-          enteredAwaitingConfirmation = enteredAwaitingConfirmation ||
-              executionSummary.enteredAwaitingConfirmation;
-          enteredAwaitingUserInteraction = enteredAwaitingUserInteraction ||
-              executionSummary.enteredAwaitingUserInteraction;
-          hasFailedStep = hasFailedStep || executionSummary.hasFailedStep;
-          shouldStopFurtherExecution =
-              executionSummary.shouldStopFurtherExecution;
-          if (shouldStopFurtherExecution) {
+      final events = batch.isConcurrent
+          ? _executeConcurrentBatch(
+              turn: turn,
+              preparedCalls: preparedCalls,
+              config: config,
+            )
+          : _executePlannedToolCall(
+              turn: turn,
+              toolCall: preparedCalls.single.toolCall,
+              stepId: preparedCalls.single.stepId,
+              config: config,
+              providerResponseId: decisionResponseId,
+            );
+      String? failure;
+      var hasResult = false;
+      await for (final event in events) {
+        switch (event.eventType) {
+          case ChatEventType.toolError:
+            failure ??= event.payloadJson?['errorMessage'] as String? ??
+                'tool_execution_failed';
+            stopReason = 'earlier_tool_failed';
+          case ChatEventType.assistantToolConfirmation:
+            stopReason = 'awaiting_confirmation';
+          case ChatEventType.assistantQuestionPrompt:
+            stopReason = 'awaiting_user_input';
+          case ChatEventType.toolResult:
+            hasResult = true;
+            // A completed host call does not necessarily confirm an external
+            // action. Let the planner review that evidence before more work.
+            final result = ToolResult.fromJson(event.payloadJson ?? const {});
+            stopReason ??= switch (result.externalActionOutcome) {
+              null || ExternalActionOutcome.created => null,
+              ExternalActionOutcome.cancelled => 'earlier_action_cancelled',
+              ExternalActionOutcome.failed => 'earlier_tool_failed',
+              _ => 'earlier_action_unconfirmed',
+            };
+          default:
             break;
-          }
         }
+        yield DecisionToolExecutionUpdate.event(event);
       }
-      if (shouldStopFurtherExecution) {
+      executedToolCount += preparedCalls.length;
+      if (config.run?.isCancellationRequested == true) break;
+
+      summary = await _summarizeBatchOutcome(
+        turn: turn,
+        stepIds: preparedCalls.map((call) => call.stepId).toList(),
+        hasFailedStepHint: failure != null,
+        enteredAwaitingConfirmationHint: stopReason == 'awaiting_confirmation',
+        enteredAwaitingUserInteractionHint: stopReason == 'awaiting_user_input',
+      );
+      consecutiveFailures =
+          summary.hasFailedStep && !hasResult ? consecutiveFailures + 1 : 0;
+      if (stopReason != null || summary.shouldStopFurtherExecution) {
+        // A concurrent batch can finish in any order. Wait for every result
+        // before applying a consecutive-failure limit.
+        final maxFailures = _limits.maxConsecutiveFailures;
+        if (failure != null &&
+            maxFailures != null &&
+            consecutiveFailures >= maxFailures) {
+          await _turnRepository.markFailed(turn.id!, errorMessage: failure);
+        }
         break;
       }
     }
 
+    final remaining = [
+      ...filtered,
+      if (stopReason != null)
+        for (final call in decision.toolCalls.skip(executedToolCount))
+          (call: call, reason: stopReason),
+    ];
+    if (remaining.isNotEmpty && config.run?.isCancellationRequested != true) {
+      remaining.sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
+      yield* skippedResults(remaining);
+    }
+
     yield DecisionToolExecutionUpdate.summary(
       DecisionToolExecutionSummary(
-        enteredAwaitingConfirmation: enteredAwaitingConfirmation,
-        enteredAwaitingUserInteraction: enteredAwaitingUserInteraction,
-        hasFailedStep: hasFailedStep,
-        shouldStopFurtherExecution: shouldStopFurtherExecution,
+        enteredAwaitingConfirmation: summary.enteredAwaitingConfirmation,
+        enteredAwaitingUserInteraction: summary.enteredAwaitingUserInteraction,
+        hasFailedStep: summary.hasFailedStep,
+        shouldStopFurtherExecution:
+            summary.shouldStopFurtherExecution || stopReason != null,
         executedToolCount: executedToolCount,
+        consecutiveFailures: consecutiveFailures,
       ),
     );
   }
@@ -306,17 +314,16 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     return preparedCalls;
   }
 
-  Stream<DecisionToolExecutionUpdate> _executeConcurrentBatch({
+  Stream<ChatEvent> _executeConcurrentBatch({
     required ChatTurn turn,
     required List<_PreparedDecisionToolCall> preparedCalls,
-    required int consecutiveFailures,
     required ChatConfig config,
   }) async* {
     if (preparedCalls.isEmpty) {
       return;
     }
 
-    final controller = StreamController<DecisionToolExecutionUpdate>();
+    final controller = StreamController<ChatEvent>();
     final queue = ListQueue<_PreparedDecisionToolCall>.from(preparedCalls);
     Object? fatalError;
     StackTrace? fatalStackTrace;
@@ -333,6 +340,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     }
 
     void scheduleNext() {
+      if (config.run?.isCancellationRequested == true) queue.clear();
       while (fatalError == null &&
           activeCount < _maxConcurrentExecutions &&
           queue.isNotEmpty) {
@@ -344,13 +352,13 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               turn: turn,
               toolCall: preparedCall.toolCall,
               stepId: preparedCall.stepId,
-              consecutiveFailures: consecutiveFailures,
               config: config,
               providerResponseId: preparedCall.providerResponseId,
             )) {
-              controller.add(DecisionToolExecutionUpdate.event(event));
+              controller.add(event);
             }
           } catch (error, stackTrace) {
+            queue.clear();
             fatalError ??= error;
             fatalStackTrace ??= stackTrace;
           } finally {
@@ -438,7 +446,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatTurn turn,
     required ModelToolCall toolCall,
     required int? stepId,
-    required int consecutiveFailures,
     required ChatConfig config,
     String? providerResponseId,
   }) async* {
@@ -520,7 +527,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     final controller = StreamController<ChatEvent>();
     unawaited(() async {
       try {
-        final currentTurnEvents = await _eventRepository.listEventsByTurn(turn.id!);
+        final currentTurnEvents =
+            await _eventRepository.listEventsByTurn(turn.id!);
         if (config.run?.isCancellationRequested == true) return;
         final execution = await _toolCallService.executeToolInvocation(
           groupId: turn.groupId,
@@ -551,9 +559,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           turn: turn,
           invocation: invocation,
           execution: execution,
-          consecutiveFailures: consecutiveFailures,
-          config: config,
-          resumeLoopAfterSuccess: false,
           stepId: stepId,
           providerCallId: toolCall.providerCallId,
         )) {
@@ -573,9 +578,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatTurn turn,
     required ToolInvocation invocation,
     required ToolPreparationResult execution,
-    required int consecutiveFailures,
-    required ChatConfig config,
-    bool resumeLoopAfterSuccess = true,
     int? stepId,
     String? providerCallId,
   }) async* {
@@ -626,9 +628,9 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       }
     }
 
-    final toolResult = execution.toolResult;
-    if (toolResult == null ||
-        toolResult.status == ToolExecutionStatus.failure) {
+    final toolResult = execution.toolResult ??
+        ToolResult.missing(toolName: invocation.toolName);
+    if (toolResult.status == ToolExecutionStatus.failure) {
       Logger.trace(
         _tag,
         'tool.failed',
@@ -637,20 +639,21 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           'turnId': turnId,
           'stepId': stepId,
           'toolName': invocation.toolName,
-          'error': toolResult?.errorMessage ?? 'tool_execution_failed',
+          'error': toolResult.errorMessage ?? 'tool_execution_failed',
         },
       );
       Logger.w(
         _tag,
-        'tool execution failed for ${invocation.toolName}: ${toolResult?.errorMessage ?? 'tool_execution_failed'}',
+        'tool execution failed for ${invocation.toolName}: ${toolResult.errorMessage ?? 'tool_execution_failed'}',
       );
       yield await _eventRepository.appendToolError(
         turnId: turnId,
         groupId: groupId,
-        content: toolResult?.summary ?? 'tool_execution_failed',
-        errorCode: toolResult?.errorMessage,
+        content: toolResult.summary,
+        errorCode: toolResult.errorMessage,
         payloadJson: {
-          ...?toolResult?.toJson(),
+          ...toolResult.toJson(),
+          if (stepId != null) 'stepId': stepId,
           if (providerCallId != null) 'providerCallId': providerCallId,
         },
       );
@@ -658,20 +661,12 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       if (stepId != null) {
         await _stepRepository?.markFailed(
           stepId,
-          errorCode: toolResult?.errorMessage ?? 'tool_execution_failed',
-          resultSummary: toolResult?.summary,
-          resultJson: toolResult?.data,
+          errorCode: toolResult.errorMessage ?? 'tool_execution_failed',
+          resultSummary: toolResult.summary,
+          resultJson: toolResult.data,
         );
       }
 
-      final maxConsecutiveFailures = _limits.maxConsecutiveFailures;
-      if (maxConsecutiveFailures != null &&
-          consecutiveFailures + 1 >= maxConsecutiveFailures) {
-        await _turnRepository.markFailed(
-          turnId,
-          errorMessage: toolResult?.errorMessage ?? 'tool_execution_failed',
-        );
-      }
       return;
     }
 
@@ -737,6 +732,129 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     }
     return '请先回答这 ${request.questions.length} 个问题';
   }
+}
+
+/// Record calls removed by the planner or skipped after a blocked batch.
+/// A suspended turn closes its checkpoint before emitting the skipped tail.
+Stream<ChatEvent> recordSkippedToolCalls({
+  required ChatTurn turn,
+  required ChatTurnStepRepository? stepRepository,
+  required ChatEventRepository eventRepository,
+  required List<SkippedToolCall> calls,
+  required String? responseId,
+  bool suspended = false,
+}) async* {
+  final steps = await stepRepository?.listSteps(turn.id!) ?? const [];
+  var index = steps.isEmpty ? 0 : steps.last.stepIndex;
+  for (final (:call, :reason) in calls) {
+    final step = ChatTurnStep(
+      turnId: turn.id!,
+      stepIndex: ++index,
+      providerResponseId: responseId,
+      providerCallId: call.providerCallId,
+      toolName: call.toolName,
+      toolArgsJson: call.arguments,
+      status: ChatTurnStepStatus.skipped,
+      errorCode: 'tool_not_executed',
+      resultSummary: '未执行：${resolveToolDisplayName(call.toolName)}',
+      resultJson: {'reason': reason},
+      completedAt: DateTime.now(),
+    );
+    final id = await stepRepository?.createStep(step);
+    if (suspended && id != null) continue;
+    yield await _appendSkippedToolResult(
+      eventRepository,
+      turn.groupId,
+      step.copyWith(id: id),
+    );
+  }
+}
+
+/// A rejected confirmation resolves its provider call without executing it.
+Future<void> recordCancelledToolCall({
+  required ChatTurnStepRepository stepRepository,
+  required ChatEventRepository eventRepository,
+  required ChatTurn turn,
+  required ToolInvocation invocation,
+}) async {
+  final id = invocation.stepId;
+  final step = id == null ? null : await stepRepository.getStep(id);
+  final result = ToolResult(
+    toolName: invocation.toolName,
+    status: ToolExecutionStatus.failure,
+    summary: invocation.summary,
+    errorMessage: 'tool_cancelled',
+    providerCallId: invocation.providerCallId,
+  );
+  if (step != null && step.turnId == turn.id) {
+    await stepRepository.updateStep(step.copyWith(
+      status: ChatTurnStepStatus.skipped,
+      errorCode: result.errorMessage,
+      resultSummary: result.summary,
+      updatedAt: DateTime.now(),
+      completedAt: DateTime.now(),
+    ));
+  }
+  await eventRepository.appendToolError(
+    turnId: turn.id!,
+    groupId: turn.groupId,
+    content: result.summary,
+    errorCode: result.errorMessage,
+    payloadJson: {...result.toJson(), if (id != null) 'stepId': id},
+  );
+  await appendDeferredToolResults(
+    stepRepository: stepRepository,
+    eventRepository: eventRepository,
+    turn: turn,
+    checkpointId: id,
+  ).drain<void>();
+}
+
+/// Finish the unexecuted tail of a suspended decision after its checkpoint.
+/// A new planner decision must receive one result per proposed provider call.
+Stream<ChatEvent> appendDeferredToolResults({
+  required ChatTurnStepRepository? stepRepository,
+  required ChatEventRepository eventRepository,
+  required ChatTurn turn,
+  required int? checkpointId,
+}) async* {
+  if (stepRepository == null || checkpointId == null) return;
+  final steps = await stepRepository.listSteps(turn.id!);
+  final checkpoint = steps.indexWhere((step) => step.id == checkpointId);
+  if (checkpoint < 0) return;
+  for (final step in steps.skip(checkpoint + 1)) {
+    if (step.status != ChatTurnStepStatus.skipped ||
+        step.errorCode != 'tool_not_executed') {
+      break;
+    }
+    yield await _appendSkippedToolResult(eventRepository, turn.groupId, step);
+  }
+}
+
+/// Pair an unexecuted call with its provider ID without reporting it as run.
+Future<ChatEvent> _appendSkippedToolResult(
+  ChatEventRepository repository,
+  int groupId,
+  ChatTurnStep step,
+) {
+  final result = ToolResult(
+    toolName: step.toolName,
+    status: ToolExecutionStatus.failure,
+    summary: step.resultSummary,
+    errorMessage: step.errorCode,
+    data: step.resultJson,
+    providerCallId: step.providerCallId,
+  );
+  return repository.appendToolError(
+    turnId: step.turnId,
+    groupId: groupId,
+    content: result.summary,
+    errorCode: result.errorMessage,
+    payloadJson: {
+      ...result.toJson(),
+      if (step.id != null) 'stepId': step.id,
+    },
+  );
 }
 
 class _PreparedDecisionToolCall {

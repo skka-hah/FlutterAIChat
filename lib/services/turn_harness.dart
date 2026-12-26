@@ -228,6 +228,20 @@ class TurnHarness {
         .toList(growable: false);
   }
 
+  Future<bool> _isPendingStep(
+    int turnId,
+    int? stepId,
+    String? providerCallId,
+  ) async {
+    if (_stepRepository == null) return true;
+    if (stepId == null) return false;
+    final step = await _stepRepository!.getStep(stepId);
+    return step != null &&
+        step.turnId == turnId &&
+        step.status == ChatTurnStepStatus.planned &&
+        (step.providerCallId ?? '').trim() == (providerCallId ?? '').trim();
+  }
+
   Stream<ChatEvent> resumeAfterConfirmation({
     required int turnId,
     required ToolInvocation invocation,
@@ -235,6 +249,15 @@ class TurnHarness {
     bool trustTool = false,
   }) async* {
     final currentTurn = await _requireTurn(turnId);
+    if (currentTurn.status != ChatTurnStatus.awaitingToolConfirmation ||
+        !await _isPendingStep(
+          turnId,
+          invocation.stepId,
+          invocation.providerCallId,
+        ) ||
+        config.run?.isCancellationRequested == true) {
+      return;
+    }
     Logger.trace(
       _tag,
       'interaction.resume_confirmation',
@@ -281,8 +304,6 @@ class TurnHarness {
           turn: currentTurn,
           invocation: invocation,
           execution: execution,
-          consecutiveFailures: 0,
-          config: config,
           stepId: invocation.stepId,
         )) {
           controller.add(event);
@@ -290,14 +311,25 @@ class TurnHarness {
 
         final refreshedTurn =
             await _turnRepository.getTurn(turnId) ?? currentTurn;
-        final failedToolExecution = execution.toolResult == null ||
-            execution.toolResult!.status == ToolExecutionStatus.failure;
-        if (failedToolExecution &&
-            refreshedTurn.status == ChatTurnStatus.running) {
+        if (refreshedTurn.status == ChatTurnStatus.awaitingToolConfirmation) {
+          return;
+        }
+        await for (final event in appendDeferredToolResults(
+          stepRepository: _stepRepository,
+          eventRepository: _eventRepository,
+          turn: currentTurn,
+          checkpointId: invocation.stepId,
+        )) {
+          controller.add(event);
+        }
+        if (refreshedTurn.status == ChatTurnStatus.running) {
           await for (final event in _continueTurnLoop(
             turn: refreshedTurn,
             config: config,
-            consecutiveFailures: 1,
+            consecutiveFailures:
+                execution.toolResult?.status == ToolExecutionStatus.success
+                    ? 0
+                    : 1,
           )) {
             controller.add(event);
           }
@@ -319,6 +351,11 @@ class TurnHarness {
     required ChatConfig config,
   }) async* {
     final currentTurn = await _requireTurn(turnId);
+    if (currentTurn.status != ChatTurnStatus.awaitingUserInteraction ||
+        !await _isPendingStep(turnId, request.stepId, request.providerCallId) ||
+        config.run?.isCancellationRequested == true) {
+      return;
+    }
     Logger.trace(
       _tag,
       'interaction.resumed',
@@ -355,6 +392,12 @@ class TurnHarness {
       );
     }
 
+    yield* appendDeferredToolResults(
+      stepRepository: _stepRepository,
+      eventRepository: _eventRepository,
+      turn: currentTurn,
+      checkpointId: request.stepId,
+    );
     final resumedTurn = await _turnRepository.getTurn(turnId) ?? currentTurn;
     yield* _continueTurnLoop(
       turn: resumedTurn,
@@ -546,6 +589,16 @@ class TurnHarness {
         );
       }
       final decisionResponseId = _resolveDecisionResponseId(decision);
+      if (decision.toolCalls.isEmpty && decision.skippedToolCalls.isNotEmpty) {
+        // Even an entirely filtered snapshot needs matching tool results.
+        yield* recordSkippedToolCalls(
+          turn: runtimeTurn,
+          stepRepository: _stepRepository,
+          eventRepository: _eventRepository,
+          calls: decision.skippedToolCalls,
+          responseId: decisionResponseId,
+        );
+      }
       if (decision.toolCalls.isNotEmpty) {
         final reasoningEvent = await _appendVisibleReasoningIfPresent(
           turnId: turnId,
@@ -567,8 +620,9 @@ class TurnHarness {
         continuedFromMessageId = null;
 
         DecisionToolExecutionSummary? executionSummary;
-        final sharedStepId =
-            _stepRepository == null || decision.toolCalls.length != 1
+        final sharedStepId = _stepRepository == null ||
+                decision.toolCalls.length != 1 ||
+                decision.skippedToolCalls.isNotEmpty
                 ? null
                 : await _stepRepository!.createStep(
                     ChatTurnStep(
@@ -609,9 +663,7 @@ class TurnHarness {
           }
         }
 
-        if (executionSummary?.hasFailedStep == true) {
-          failures += 1;
-        }
+        failures = executionSummary?.consecutiveFailures ?? 0;
 
         if (executionSummary?.shouldStopFurtherExecution == true) {
           if (executionSummary?.enteredAwaitingConfirmation == true ||
@@ -652,10 +704,10 @@ class TurnHarness {
           'planner chose final response path for turnId=$turnId responsePreview=${_preview(decision.assistantMessage ?? '')}',
         );
 
-        if (decision.diagnosticCode == 'planner_request_failed') {
+        if (_isPlannerFailure(decision)) {
           Logger.w(
             _tag,
-            'planner_request_failed short-circuits final-answer streaming for turnId=$turnId',
+            '${decision.diagnosticCode} ends turnId=$turnId without a successful answer',
           );
           yield await _eventRepository.appendFinalAnswer(
             turnId: turnId,
@@ -668,7 +720,7 @@ class TurnHarness {
           );
           await _turnRepository.markFailed(
             turnId,
-            errorMessage: decision.diagnosticCode ?? 'planner_request_failed',
+            errorMessage: decision.diagnosticCode,
           );
           break;
         }
@@ -1057,6 +1109,10 @@ class TurnHarness {
     };
   }
 
+  bool _isPlannerFailure(ModelTurnDecision decision) =>
+      decision.diagnosticCode == 'planner_request_failed' ||
+      decision.diagnosticCode == 'planner_unsupported_tool';
+
   Map<String, dynamic>? _buildFinalAnswerPayload({
     required int turnId,
     required ModelTurnDecision decision,
@@ -1067,8 +1123,7 @@ class TurnHarness {
     final payload = <String, dynamic>{
       'isFinalAnswer': true,
       'logicalId': 'final:$turnId',
-      if (decision.diagnosticCode == 'planner_request_failed')
-        'messageStatus': MessageStatus.failed.name,
+      if (_isPlannerFailure(decision)) 'messageStatus': MessageStatus.failed.name,
       if (_resolveDecisionResponseId(decision) != null)
         'responseId': _resolveDecisionResponseId(decision),
     };
@@ -1123,9 +1178,6 @@ class TurnHarness {
     required ChatTurn turn,
     required ToolInvocation invocation,
     required ToolPreparationResult execution,
-    required int consecutiveFailures,
-    required ChatConfig config,
-    bool resumeLoopAfterSuccess = true,
     int? stepId,
   }) async* {
     final turnId = turn.id!;
@@ -1170,9 +1222,9 @@ class TurnHarness {
       }
     }
 
-    final toolResult = execution.toolResult;
-    if (toolResult == null ||
-        toolResult.status == ToolExecutionStatus.failure) {
+    final toolResult = execution.toolResult ??
+        ToolResult.missing(toolName: invocation.toolName);
+    if (toolResult.status == ToolExecutionStatus.failure) {
       Logger.trace(
         _tag,
         'tool.failed',
@@ -1181,42 +1233,40 @@ class TurnHarness {
           'turnId': turnId,
           'stepId': stepId,
           'toolName': invocation.toolName,
-          'error': toolResult?.errorMessage ?? 'tool_execution_failed',
+          'error': toolResult.errorMessage ?? 'tool_execution_failed',
         },
       );
       Logger.w(
         _tag,
-        'tool execution failed for ${invocation.toolName}: ${toolResult?.errorMessage ?? 'tool_execution_failed'}',
+        'tool execution failed for ${invocation.toolName}: ${toolResult.errorMessage ?? 'tool_execution_failed'}',
       );
       yield await _eventRepository.appendToolError(
         turnId: turnId,
         groupId: groupId,
-        content: toolResult?.summary ?? 'tool_execution_failed',
-        errorCode: toolResult?.errorMessage,
-        payloadJson: toolResult == null
-            ? null
-            : {
-                ...toolResult.toJson(),
-                if ((invocation.providerCallId ?? '').trim().isNotEmpty)
-                  'providerCallId': invocation.providerCallId!.trim(),
-              },
+        content: toolResult.summary,
+        errorCode: toolResult.errorMessage,
+        payloadJson: {
+          ...toolResult.toJson(),
+          if (stepId != null) 'stepId': stepId,
+          if ((invocation.providerCallId ?? '').trim().isNotEmpty)
+            'providerCallId': invocation.providerCallId!.trim(),
+        },
       );
       await _turnRepository.incrementToolCallCount(turnId);
       if (stepId != null) {
         await _stepRepository?.markFailed(
           stepId,
-          errorCode: toolResult?.errorMessage ?? 'tool_execution_failed',
-          resultSummary: toolResult?.summary,
-          resultJson: toolResult?.data,
+          errorCode: toolResult.errorMessage ?? 'tool_execution_failed',
+          resultSummary: toolResult.summary,
+          resultJson: toolResult.data,
         );
       }
 
       final maxConsecutiveFailures = _limits.maxConsecutiveFailures;
-      if (maxConsecutiveFailures != null &&
-          consecutiveFailures + 1 >= maxConsecutiveFailures) {
+      if (maxConsecutiveFailures != null && maxConsecutiveFailures <= 1) {
         await _turnRepository.markFailed(
           turnId,
-          errorMessage: toolResult?.errorMessage ?? 'tool_execution_failed',
+          errorMessage: toolResult.errorMessage ?? 'tool_execution_failed',
         );
         return;
       }
@@ -1248,6 +1298,7 @@ class TurnHarness {
       content: toolResult.summary,
       payloadJson: {
         ...toolResult.toJson(),
+        if (stepId != null) 'stepId': stepId,
         if ((invocation.providerCallId ?? '').trim().isNotEmpty)
           'providerCallId': invocation.providerCallId!.trim(),
       },
@@ -1258,15 +1309,6 @@ class TurnHarness {
         stepId,
         resultSummary: toolResult.summary,
         resultJson: toolResult.data,
-      );
-    }
-
-    if (resumeLoopAfterSuccess) {
-      final resumedTurn = await _turnRepository.getTurn(turnId) ?? turn;
-      yield* _continueTurnLoop(
-        turn: resumedTurn,
-        config: config,
-        consecutiveFailures: 0,
       );
     }
   }

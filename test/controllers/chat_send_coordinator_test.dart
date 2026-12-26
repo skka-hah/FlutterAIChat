@@ -15,7 +15,6 @@ import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
-import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
@@ -31,6 +30,7 @@ import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
@@ -288,8 +288,7 @@ void main() {
       expect(traceTurnId, startsWith('turn_'));
     });
 
-    test('retains image-only messages and attachments on reload',
-        () async {
+    test('retains image-only messages and attachments on reload', () async {
       final databaseHelper = _createTestDatabaseHelper();
       final harness = _FakeTurnHarness(
         databaseHelper: databaseHelper,
@@ -436,26 +435,26 @@ void main() {
         defaultProviderId: 'global-provider',
         defaultModelId: 'global-model',
         providers: [
-          LlmProviderConfig(
+          const LlmProviderConfig(
             id: 'global-provider',
             name: 'Global',
             apiKey: 'global-key',
             baseUrl: 'https://global.example/v1/chat/completions',
             apiStyle: ApiStyle.chatCompletions,
-            models: const [
+            models: [
               LlmProviderModel(
                 id: 'global-model',
                 name: 'global-model',
               ),
             ],
           ),
-          LlmProviderConfig(
+          const LlmProviderConfig(
             id: 'session-provider',
             name: 'Session',
             apiKey: 'session-key',
             baseUrl: 'https://session.example/v1/chat/completions',
             apiStyle: ApiStyle.chatCompletions,
-            models: const [
+            models: [
               LlmProviderModel(
                 id: 'session-model',
                 name: 'session-model',
@@ -511,13 +510,13 @@ void main() {
         defaultProviderId: 'responses-provider',
         defaultModelId: 'responses-model',
         providers: [
-          LlmProviderConfig(
+          const LlmProviderConfig(
             id: 'responses-provider',
             name: 'Responses',
             apiKey: 'responses-key',
             baseUrl: 'https://responses.example/v1/responses',
             apiStyle: ApiStyle.responses,
-            models: const [
+            models: [
               LlmProviderModel(
                 id: 'responses-model',
                 name: 'responses-model',
@@ -1647,6 +1646,9 @@ void main() {
                 container.read(chatControllerProvider).cancelStreamSubscription,
           );
 
+      final queue = container.read(followUpDispatchQueueProvider(groupId));
+      final entry = queue.entriesForGroup(groupId).single;
+      expect(entry.stage, FollowUpStage.queued);
       final persistedWhileRunning =
           await databaseHelper.getMessagesByGroup(groupId);
       expect(
@@ -1661,6 +1663,10 @@ void main() {
 
       afterEventsGate.complete();
       await firstSend.timeout(const Duration(seconds: 1));
+      expect(entry.stage, FollowUpStage.sent);
+      expect(harness.recordedTurns.map((turn) => turn.userInput),
+          ['第一问', '第二问排队']);
+      expect(queue.takeNextTurn(groupId), isEmpty);
     });
 
     test(
@@ -1712,6 +1718,9 @@ void main() {
                 container.read(chatControllerProvider).cancelStreamSubscription,
           );
 
+      final queue = container.read(followUpDispatchQueueProvider(groupId));
+      final entry = queue.entriesForGroup(groupId).single;
+      expect(entry.stage, FollowUpStage.waiting);
       final persistedWhileRunning =
           await databaseHelper.getMessagesByGroup(groupId);
       expect(
@@ -1724,7 +1733,73 @@ void main() {
 
       afterEventsGate.complete();
       await firstSend.timeout(const Duration(seconds: 1));
+      expect(entry.stage, FollowUpStage.sent);
+      expect(harness.recordedTurns.map((turn) => turn.userInput),
+          ['第一问', '引导当前对话']);
+      expect(queue.takeNextTurn(groupId), isEmpty);
     });
+
+    for (final cancelled in [false, true]) {
+      test(
+          'unsent follow-up can be recovered after '
+          '${cancelled ? "stop" : "failed validation"} without restarting',
+          () async {
+        final db = _createTestDatabaseHelper();
+        final gate = Completer<void>();
+        final harness = _FakeTurnHarness(
+          databaseHelper: db,
+          events: const [],
+          afterEventsGate: gate,
+        );
+        final scope = await _createContainer(
+          databaseHelper: db,
+          harness: harness,
+          llm: _ImageUnsupportedBaseLLM(),
+        );
+        addTearDown(scope.dispose);
+        final id = await db.insertGroup(ChatGroup(title: 'A'));
+        scope.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: id, title: 'A');
+        final controller = scope.read(chatControllerProvider);
+        final first = controller.sendMessage('第一轮');
+        await _waitForSendPhase(scope, ChatSendPhase.preparing);
+        await controller.sendMessageRequest(SendMessageRequest(
+          text: '我的补充',
+          dispatchMode: SendMessageDispatchMode.queue,
+          attachments: [
+            if (!cancelled)
+              ChatAttachment.image(
+                localId: 'demo',
+                fileName: 'demo.png',
+                mimeType: 'image/png',
+                status: ChatAttachmentStatus.ready,
+              ),
+          ],
+        ));
+        if (cancelled) controller.cancelStreamSubscription();
+        scope.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: id + 1, title: 'B');
+        gate.complete();
+        await first;
+        final queue = scope.read(followUpDispatchQueueProvider(id));
+        final receipt = queue.entriesForGroup(id).single;
+        expect(receipt.stage,
+            cancelled ? FollowUpStage.cancelled : FollowUpStage.failed);
+        expect(receipt.request.text, '我的补充');
+        expect(queue.takeNextTurn(id), isEmpty);
+        expect(
+            scope
+                .read(followUpDispatchQueueProvider(id + 1))
+                .entriesForGroup(id + 1),
+            isEmpty);
+        expect(scope.read(sendPhaseProvider), ChatSendPhase.idle);
+        expect(
+            (await db.getMessagesByGroup(id))
+                .where((m) => m.isUser)
+                .map((m) => m.text),
+            ['第一轮']);
+      });
+    }
 
     test('cancelled turn marks active tool workflow message as cancelled',
         () async {
@@ -2092,22 +2167,6 @@ Future<AppSettingsRepository> _createSettingsRepository({
   );
 }
 
-Future<void> _waitForAssistantStatus(
-  ProviderContainer container,
-  MessageStatus status,
-) async {
-  for (var attempt = 0; attempt < 50; attempt += 1) {
-    final messages = container.read(messagesProvider);
-    final assistant =
-        messages.where((message) => message.isAssistant).lastOrNull;
-    if (assistant?.status == status) {
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  fail('Timed out waiting for assistant status $status');
-}
-
 Future<void> _waitForSendPhase(
   ProviderContainer container,
   ChatSendPhase phase,
@@ -2323,31 +2382,6 @@ class _SkillFixture {
       isEnabled: true,
     );
   }
-}
-
-Future<void> _interruptLatestAssistant({
-  required ProviderContainer container,
-  required DatabaseHelper databaseHelper,
-}) async {
-  container.read(selectedChatSendNotifierProvider).update(
-        isGenerating: false,
-        phase: ChatSendPhase.idle,
-      );
-  final assistant = container
-      .read(messagesProvider)
-      .where((message) => message.isAssistant)
-      .lastOrNull;
-  if (assistant?.id == null) {
-    fail('Expected an assistant message to interrupt');
-  }
-  final assistantId = assistant!.id!;
-  container
-      .read(selectedMessagesNotifierProvider)
-      .updateMessageStatus(assistantId, MessageStatus.interrupted);
-  await databaseHelper.updateMessageStatus(
-    assistantId,
-    MessageStatus.interrupted,
-  );
 }
 
 class _NoopBaseLLM implements BaseLLM {

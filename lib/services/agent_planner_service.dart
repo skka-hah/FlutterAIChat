@@ -19,6 +19,7 @@ import 'planner_tool_exposure_service.dart';
 import 'prompt/prompt_builder_service.dart';
 import 'prompt/prompt_locale.dart';
 import 'tool_policy_service.dart';
+import 'turn_delivery.dart';
 import '../utils/logger.dart';
 import 'prompt/prompt_stage.dart';
 
@@ -270,12 +271,14 @@ class AgentPlannerService {
 
     final originalCount = decision.toolCalls.length;
     final filteredCalls = <ModelToolCall>[];
+    final skipped = <SkippedToolCall>[];
     final seenToolCalls = <String>{};
     var duplicateCount = 0;
     var unsupportedCount = 0;
     for (final toolCall in decision.toolCalls) {
       if (!allowedToolNames.contains(toolCall.toolName.trim())) {
         unsupportedCount += 1;
+        skipped.add((call: toolCall, reason: 'unsupported_tool'));
         Logger.w(
           _tag,
           'native planner emitted unsupported tool: ${toolCall.toolName}',
@@ -285,9 +288,10 @@ class AgentPlannerService {
       final fingerprint = _decisionToolCallFingerprint(toolCall);
       if (!seenToolCalls.add(fingerprint)) {
         duplicateCount += 1;
+        skipped.add((call: toolCall, reason: 'duplicate_tool_call'));
         Logger.w(
           _tag,
-          'native planner emitted duplicate tool call in same decision: ${toolCall.toolName} args=${_compactJson(toolCall.arguments)}',
+          'native planner emitted duplicate tool call in same decision: ${toolCall.toolName}',
         );
         continue;
       }
@@ -295,6 +299,20 @@ class AgentPlannerService {
     }
 
     if (duplicateCount > 0 || unsupportedCount > 0) {
+      // A provider result is keyed by call ID. A retained call takes priority
+      // even when the filtered call appeared first in the original response.
+      final claimedIds = {
+        for (final call in filteredCalls) call.providerCallId?.trim(),
+      };
+      skipped.removeWhere((entry) {
+        final id = entry.call.providerCallId?.trim();
+        return id == null || id.isEmpty || !claimedIds.add(id);
+      });
+      // The model opted in for the original batch. Any removed call requires
+      // the planner to review what actually ran before ending this turn.
+      for (var i = 0; i < filteredCalls.length; i++) {
+        filteredCalls[i] = _withoutDeliveryFlag(filteredCalls[i]);
+      }
       Logger.i(
         _tag,
         'planner decision sanitized original=$originalCount retained=${filteredCalls.length} duplicates=$duplicateCount unsupported=$unsupportedCount',
@@ -312,38 +330,21 @@ class AgentPlannerService {
     }
 
     if (filteredCalls.isEmpty) {
-      final hasAssistantMessage =
-          (decision.assistantMessage ?? '').trim().isNotEmpty;
-      if (hasAssistantMessage) {
-        return ModelTurnDecision(
-          toolCalls: const [],
-          assistantMessage: decision.assistantMessage,
-          visibleReasoning: decision.visibleReasoning,
-          diagnosticCode: decision.diagnosticCode,
-          providerState: decision.providerState,
-          providerStyle: decision.providerStyle,
-          modelName: decision.modelName,
-          isTerminal: decision.isTerminal,
-        );
-      }
-      return const ModelTurnDecision(
-        toolCalls: [],
+      // Pre-tool narration survives in the original snapshot. It cannot
+      // serve as a completed answer when none of the calls could run.
+      return decision.copyWith(
+        toolCalls: const [],
+        skippedToolCalls: skipped,
         assistantMessage: '抱歉，我暂时无法规划下一步动作，请直接重试。',
         diagnosticCode: 'planner_unsupported_tool',
-        providerState: {},
         isTerminal: true,
       );
     }
 
-    return ModelTurnDecision(
+    return decision.copyWith(
       toolCalls: filteredCalls,
-      assistantMessage: decision.assistantMessage,
-      visibleReasoning: decision.visibleReasoning,
-      diagnosticCode: decision.diagnosticCode,
-      providerState: decision.providerState,
-      providerStyle: decision.providerStyle,
-      modelName: decision.modelName,
-      isTerminal: decision.isTerminal && filteredCalls.isEmpty,
+      skippedToolCalls: skipped,
+      isTerminal: false,
     );
   }
 
@@ -363,7 +364,23 @@ class AgentPlannerService {
   }
 
   String _decisionToolCallFingerprint(ModelToolCall toolCall) {
-    return '${toolCall.toolName.trim()}:${_compactJson(toolCall.arguments)}';
+    final execution = _withoutDeliveryFlag(toolCall);
+    return '${execution.toolName.trim()}:${_compactJson(execution.arguments)}';
+  }
+
+  // Delivery is a planner choice, not an input to the underlying operation.
+  // Keep the provider's original call intact for transcript replay.
+  ModelToolCall _withoutDeliveryFlag(ModelToolCall call) {
+    if (!TurnDelivery.supportsTool(call.toolName.trim()) ||
+        !call.arguments.containsKey('final_delivery')) {
+      return call;
+    }
+    return ModelToolCall(
+      providerCallId: call.providerCallId,
+      toolName: call.toolName,
+      arguments: {...call.arguments}..remove('final_delivery'),
+      sequence: call.sequence,
+    );
   }
 
   String _compactJson(Map<String, dynamic> value) {

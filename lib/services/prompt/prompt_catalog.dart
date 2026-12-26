@@ -191,6 +191,7 @@ Memory 是你协助用户时可用的多种持久化机制之一。区别通常�
 Report outcomes faithfully. Do not present plans, guesses, or intended actions as completed facts.
 If an external action was not actually executed, do not imply that it succeeded.
 If a result was not confirmed by the information already available to you, say that it is unverified instead of implying success.
+For multi-step work, distinguish what is verified, what failed, and what was never attempted. Preserve completed results. Report any remaining work that affects the user.
 Never characterize incomplete, unexecuted, or broken work as done. The goal is an accurate report, not a defensive one.
 ''';
       case PromptLocale.chinese:
@@ -198,6 +199,7 @@ Never characterize incomplete, unexecuted, or broken work as done. The goal is a
 忠实汇报结果。不要把计划、猜测或打算执行的动作描述成已经完成的事实。
 如果某个外部动作并没有被真实执行，就不要暗示它已经成功。
 如果某个结果没有被你当前已经掌握的信息确认，就应明确说明它尚未验证，而不是暗示成功。
+多步任务要区分已验证、失败和未执行的部分。保留已有成果，说明仍影响用户目标的未完成事项。
 不要把未完成、未执行或已损坏的工作描述成已经完成。目标是准确汇报，而不是防御性汇报。
 ''';
     }
@@ -248,6 +250,7 @@ Default priority:
 Do not confuse a plan with completed work.
 If the user request requires a real external action, do not end the turn with text that merely sounds like the action already happened.
 Do not retry the same failed tool call without new evidence.
+Resume from confirmed results. Do not repeat completed actions. Check the outcome of an uncertain external action before retrying it and respect cancellations.
 '''
             : '''
 你当前是在选择下一步最优动作。决定是否调用工具前，同时考虑所需信息与呈现形式。选择直接回答时，请在本次回复中给出完整答复。
@@ -259,6 +262,7 @@ Do not retry the same failed tool call without new evidence.
 不要把计划写成已经完成的结果。
 如果用户请求需要一个真实的外部动作，不要用一段“听起来像已经做完了”的文本直接结束当前回合。
 没有新依据时，不要重复失败的工具调用。
+从已确认的结果继续。不要重复已完成的操作。重试结果不明的外部操作前先核实状态，并尊重用户的取消决定。
 ''';
       case PromptStage.finalAnswer:
         return locale == PromptLocale.english

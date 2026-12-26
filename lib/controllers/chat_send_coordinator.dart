@@ -26,7 +26,9 @@ import 'package:ai_chat/providers/chat_ui_providers.dart';
 import 'package:ai_chat/providers/memory_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
@@ -1529,20 +1531,35 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       )) {
         return;
       }
+      final dbHelper = _ref.read(databaseProvider);
+      final turnRepository = ChatTurnRepository(dbHelper);
+      final turn = await turnRepository.getTurn(agentTurnId);
+      if (turn == null || turn.status != ChatTurnStatus.awaitingToolConfirmation) {
+        return;
+      }
+      final invocation = ToolInvocation.fromJson(payload!).copyWith(
+        status: ToolInvocationStatus.cancelled,
+        requiresConfirmation: false,
+        summary: '已取消工具执行',
+      );
+      await recordCancelledToolCall(
+        stepRepository: ChatTurnStepRepository(dbHelper),
+        eventRepository: _ref.read(chatEventRepositoryProvider),
+        turn: turn,
+        invocation: invocation,
+      );
       final cancelledMessage = message.copyWith(
         text: '已取消工具执行',
-        contentType: MessageContentType.plainText,
-        payloadJson: null,
+        contentType: MessageContentType.toolInvocation,
+        payloadJson: {...payload, ...invocation.toJson()},
       );
-      final dbHelper = _ref.read(databaseProvider);
       await dbHelper.updateStructuredMessage(
         message.id!,
         text: cancelledMessage.text,
         status: cancelledMessage.status,
         contentType: cancelledMessage.contentType,
-        payloadJson: null,
+        payloadJson: jsonEncode(cancelledMessage.payloadJson),
       );
-      final turnRepository = ChatTurnRepository(dbHelper);
       await turnRepository.markCancelled(
         agentTurnId,
         stopReason: 'cancelled_by_user',

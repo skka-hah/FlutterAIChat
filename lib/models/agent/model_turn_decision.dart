@@ -1,6 +1,10 @@
 import 'model_tool_call.dart';
 import '../chat_turn.dart';
 
+/// A provider call excluded from execution, paired with its machine-readable
+/// reason for a matching "not executed" result in the transcript.
+typedef SkippedToolCall = ({ModelToolCall call, String reason});
+
 /// Normalized provider decision for one model turn before tool execution.
 ///
 /// A single provider turn may contain both visible assistant text and one or
@@ -8,6 +12,10 @@ import '../chat_turn.dart';
 /// model output, not only a final answer.
 class ModelTurnDecision {
   final List<ModelToolCall> toolCalls;
+
+  /// Distinct provider calls omitted from [toolCalls] during validation.
+  /// They still belong to the original assistant snapshot.
+  final List<SkippedToolCall> skippedToolCalls;
   final String? assistantMessage;
 
   /// Provider-returned reasoning/thinking text that is safe to show in the UI.
@@ -37,6 +45,7 @@ class ModelTurnDecision {
 
   const ModelTurnDecision({
     required this.toolCalls,
+    this.skippedToolCalls = const [],
     required this.assistantMessage,
     this.visibleReasoning,
     this.diagnosticCode,
@@ -48,6 +57,7 @@ class ModelTurnDecision {
 
   ModelTurnDecision copyWith({
     List<ModelToolCall>? toolCalls,
+    List<SkippedToolCall>? skippedToolCalls,
     String? assistantMessage,
     String? visibleReasoning,
     String? diagnosticCode,
@@ -58,6 +68,7 @@ class ModelTurnDecision {
   }) {
     return ModelTurnDecision(
       toolCalls: toolCalls ?? this.toolCalls,
+      skippedToolCalls: skippedToolCalls ?? this.skippedToolCalls,
       assistantMessage: assistantMessage ?? this.assistantMessage,
       visibleReasoning: visibleReasoning ?? this.visibleReasoning,
       diagnosticCode: diagnosticCode ?? this.diagnosticCode,

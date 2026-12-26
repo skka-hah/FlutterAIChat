@@ -130,7 +130,7 @@ void main() {
         stepRepository: stepRepository,
         eventRepository: eventRepository,
         toolCallService: toolCallService,
-        limits: const AgentLoopLimits(),
+        limits: const AgentLoopLimits(maxConsecutiveFailures: 1),
         maxConcurrentExecutions: 3,
       );
 
@@ -151,6 +151,8 @@ void main() {
       final summary = updates.last.summary!;
       expect(toolCallService.executedKeys, ['ok-a.txt', 'bad.txt', 'ok-c.txt']);
       expect(summary.executedToolCount, 3);
+      expect(summary.consecutiveFailures, 0);
+      expect((await turnRepository.getTurn(turnId))!.status, ChatTurnStatus.running);
       expect(summary.hasFailedStep, isTrue);
       expect(summary.shouldStopFurtherExecution, isTrue);
       final steps = await stepRepository.listSteps(turnId);
@@ -212,8 +214,8 @@ void main() {
       await executor
           .executeDecisionToolCalls(
             turn: turn,
-            decision: ModelTurnDecision(
-              toolCalls: const [
+            decision: const ModelTurnDecision(
+              toolCalls: [
                 ModelToolCall(
                   providerCallId: 'call_alpha',
                   toolName: 'Read',
@@ -228,7 +230,7 @@ void main() {
                 ),
               ],
               assistantMessage: null,
-              providerState: const {'response_id': 'resp_parallel_calls'},
+              providerState: {'response_id': 'resp_parallel_calls'},
               isTerminal: false,
             ),
             config: ChatConfig(systemPrompt: ''),
@@ -594,7 +596,9 @@ void main() {
       expect(summary.hasFailedStep, isTrue);
       expect(summary.shouldStopFurtherExecution, isTrue);
       final steps = await stepRepository.listSteps(turnId);
-      expect(steps, hasLength(2));
+      expect(steps, hasLength(3));
+      expect(steps.last.status, ChatTurnStepStatus.skipped);
+      expect(steps.last.resultJson?['reason'], 'earlier_tool_failed');
     });
   });
 }
