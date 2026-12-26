@@ -1333,6 +1333,109 @@ void main() {
     });
 
     test(
+        'buildPlannerCarriers keeps document text out of the image protocol for mixed input',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName: 'session_context_document_test.db',
+      );
+      final groupId = await storage.insertGroup(
+        ChatGroup(
+          title: 'attachment reminder carrier',
+        ),
+      );
+      final turnRepository = ChatTurnRepository(storage);
+      final eventRepository = ChatEventRepository(storage);
+      final snapshotRepository = SessionContextSnapshotRepository(storage);
+
+      final currentTurnId = await turnRepository.createTurn(
+        ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.running,
+          userInput: '',
+        ),
+      );
+
+      final service = SessionContextService(
+        chatTurnRepository: turnRepository,
+        chatEventRepository: eventRepository,
+        snapshotRepository: snapshotRepository,
+        chatStorage: storage,
+        contextProjector: SessionContextProjector(),
+        tokenBudgetService: _testTokenBudgetService(
+          maxContextTokens: 10000,
+          reservedOutputTokens: 1000,
+          safetyMarginTokens: 500,
+        ),
+        summaryService: SessionSummaryService(
+          summaryGenerator: (_) async => throw UnimplementedError(),
+        ),
+        chatService: ChatService(llm: _FakeBaseLlm()),
+      );
+
+      final carriers = await service.buildPlannerCarriers(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: [
+          ChatEvent(
+            turnId: currentTurnId,
+            groupId: groupId,
+            sequence: 1,
+            eventType: ChatEventType.userMessage,
+            role: MessageRole.user,
+            content: '',
+            payloadJson: {
+              'attachments': [
+                ChatAttachment(
+                  localId: 'doc',
+                  kind: ChatAttachmentKind.document,
+                  source: ChatAttachmentSource.localFile,
+                  fileName: 'notes.txt',
+                  mimeType: 'text/plain',
+                  status: ChatAttachmentStatus.ready,
+                  providerFileRefJson: const {'text': 'Text from notes'},
+                ).toJson(),
+                ChatAttachment.image(
+                  localId: 'att-1',
+                  fileName: 'demo.png',
+                  mimeType: 'image/png',
+                  status: ChatAttachmentStatus.ready,
+                  providerFileRefJson: const {
+                    'data_url': 'data:image/png;base64,AAAA',
+                  },
+                ).toJson(),
+              ],
+            },
+          ),
+        ],
+        config: ChatConfig(systemPrompt: ''),
+      );
+
+      final systemCarriers = carriers
+          .whereType<SyntheticCarrier>()
+          .where((c) => c.role == SyntheticRole.system)
+          .toList();
+      expect(
+        systemCarriers.any(
+          (carrier) =>
+              carrier.content.contains('<system-reminder>') &&
+              carrier.content.contains('The user sent 1 image attachment') &&
+              carrier.content.contains('Do not say that no image was provided'),
+        ),
+        isTrue,
+      );
+      final attachmentUserCarriers = carriers
+          .whereType<SyntheticCarrier>()
+          .where((c) => c.role == SyntheticRole.user)
+          .where((c) => c.attachments.isNotEmpty)
+          .toList();
+      expect(attachmentUserCarriers, hasLength(1));
+      expect(attachmentUserCarriers.single.content, contains('Text from notes'));
+      expect(attachmentUserCarriers.single.attachments.single.localId, 'att-1');
+
+      await storage.deleteGroup(groupId);
+    });
+
+    test(
         'buildPlannerCarriers adds hidden attachment reminder for attachment-only user turn',
         () async {
       final storage = DatabaseHelper(

@@ -1,3 +1,4 @@
+import 'attachments/document_input.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat_message.dart';
@@ -139,13 +140,15 @@ class SessionContextProjector {
         },
       );
     }
-    return _contextItemEncoder.encode(item, attachments: attachments);
+    return _contextItemEncoder.encode(item, attachments: attachments
+        .where((a) => a.kind == ChatAttachmentKind.image).toList(growable: false));
   }
 
   ModelContextItem? projectEventToContextItem(ChatEvent event) {
     switch (event.eventType) {
       case ChatEventType.userMessage:
-        final content = event.content?.trim() ?? '';
+        final content = DocumentInput.context(
+            event.content?.trim() ?? '', _attachmentsFromEvent(event));
         if (content.isEmpty) {
           return null;
         }

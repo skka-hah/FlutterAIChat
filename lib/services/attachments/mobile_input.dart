@@ -1,0 +1,83 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../models/chat/chat_attachment.dart';
+import 'document_input.dart';
+import 'image_picker_chat_attachment_picker_service.dart';
+
+/// Local pick, paste and share-in. Only the composer can accept a draft.
+/// Incoming data never starts a conversation or sends anything automatically.
+class MobileInput {
+  static const _channel = MethodChannel('ai_chat/mobile_input');
+  static bool get supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+
+  static void listen(Future<void> Function()? onShare) {
+    if (!supported) return;
+    _channel.setMethodCallHandler(onShare == null
+        ? null
+        : (call) async {
+            if (call.method == 'incoming') await onShare();
+          });
+  }
+
+  /// Paths issued by our own bridge, never ordinary photo-library paths.
+  static final _temporaryImages = <String>{};
+
+  static Future<void> releaseTemporaryImage(ChatAttachment item) async {
+    final path = item.localPath;
+    if (path == null || !_temporaryImages.remove(path)) return;
+    try {
+      await File(path).delete();
+    } on FileSystemException {
+      // OS-owned cache is also reclaimed by the host.
+    }
+  }
+
+  static Future<bool> get hasShared async =>
+      await _channel.invokeMethod<bool>('hasShared') == true;
+
+  static Future<List<ChatAttachment>> read(String method,
+      {ValueChanged<int>? onSkipped}) async {
+    final items = await _channel.invokeListMethod<Object?>(method);
+    if (items == null || items.isEmpty) {
+      if (method == 'paste') throw const FormatException('剪贴板中没有可添加的图片或文档');
+      return const [];
+    }
+    final selected = <ChatAttachment>[];
+    var skipped = 0;
+    for (final value in items) {
+      final item = value as Map;
+      if (item['skipped'] case final int count) {
+        skipped += count;
+        continue;
+      }
+      try {
+        if (item['imagePath'] case final String path) {
+          final images = await ImagePickerChatAttachmentPickerService.fromFiles(
+              [XFile(path)]);
+          _temporaryImages.add(path);
+          selected.addAll(images);
+        } else {
+          selected.add(await compute(
+              DocumentInput.decode, Map<Object?, Object?>.from(item)));
+        }
+      } on Exception {
+        if (items.length == 1) rethrow;
+        skipped++;
+      }
+    }
+    if (skipped != 0) {
+      if (selected.isEmpty) {
+        throw const FormatException('无法读取文件，请检查格式、大小或访问权限');
+      }
+      onSkipped?.call(skipped);
+    }
+    return selected;
+  }
+}

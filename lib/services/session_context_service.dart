@@ -1,3 +1,4 @@
+import 'attachments/document_input.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat_message.dart';
@@ -645,8 +646,10 @@ class SessionContextService {
           if (text.isNotEmpty || attachments.isNotEmpty) {
             carriers.add(
               SyntheticCarrier.user(
-                text,
-                attachments: attachments,
+                DocumentInput.context(text, attachments),
+                attachments: attachments
+                    .where((a) => a.kind == ChatAttachmentKind.image)
+                    .toList(growable: false),
               ),
             );
           }

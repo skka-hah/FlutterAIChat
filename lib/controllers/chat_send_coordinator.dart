@@ -1306,7 +1306,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required BaseLLM llm,
     required bool allowUnsupportedImageInputAttempt,
   }) async {
-    if (attachments.isEmpty) {
+    if (!attachments.any((a) => a.kind == ChatAttachmentKind.image)) {
       return null;
     }
 
@@ -1401,7 +1401,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     List<ChatAttachment> attachments,
     SessionRuntimeConfig? runtime,
   ) async {
-    if (attachments.isEmpty) {
+    if (!attachments.any((a) => a.kind == ChatAttachmentKind.image)) {
       return;
     }
     try {
