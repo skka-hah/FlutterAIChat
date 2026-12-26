@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
-import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
@@ -12,9 +11,8 @@ import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
-import 'package:ai_chat/controllers/composer_document_controller.dart';
-import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -27,7 +25,7 @@ import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-// 正在自动摘要状态提供者
+export 'composer_draft_providers.dart';
 
 // 加载更多状态提供者
 final isLoadingMoreProvider = StateProvider<bool>((ref) => false);
@@ -44,23 +42,6 @@ final scrollControllerProvider = Provider<ScrollController>((ref) {
   ref.onDispose(() => controller.dispose());
   return controller;
 });
-
-// 文本控制器提供者
-final textControllerProvider = Provider<TextEditingController>((ref) {
-  final controller = ComposerTextEditingController();
-  ref.onDispose(() => controller.dispose());
-  return controller;
-});
-
-final composerDocumentControllerProvider =
-    Provider<ComposerDocumentController>((ref) {
-  final controller = ComposerDocumentController();
-  ref.onDispose(controller.dispose);
-  return controller;
-});
-
-final composerAttachmentsProvider =
-    StateProvider<List<ChatAttachment>>((ref) => const <ChatAttachment>[]);
 
 /// Measured height of the bottom overlay host that sits above the timeline.
 /// The message list consumes this to keep the latest content clear of the
@@ -95,15 +76,22 @@ final voiceInputControllerProvider = Provider<VoiceInputController?>((ref) {
     return null;
   }
 
+  final draft = ref.watch(activeComposerDraftProvider);
   final controller = VoiceInputController(
     textController: ref.watch(textControllerProvider),
     speechInputConfig: speechInputConfig,
     speechToTextService: speechToTextService,
     audioCaptureService: audioCaptureService,
   );
-  ref.onDispose(controller.dispose);
   ref.onDispose(() {
-    unawaited(controller.close());
+    final original = controller.inputBeforeRecording;
+    if (original != null) {
+      final preview = controller.textController.text;
+      // Finish detaching the old field before its listeners see the rollback.
+      scheduleMicrotask(() => draft.discardSpeech(original, preview));
+    }
+    controller.dispose();
+    unawaited(controller.close(closeServices: false));
   });
   return controller;
 });

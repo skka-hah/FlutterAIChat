@@ -49,7 +49,8 @@ void main() {
       expect(controller.state.hasPermission, isFalse);
     });
 
-    test('updates active text field at cursor from partial results and keeps final transcript',
+    test(
+        'updates active text field at cursor from partial results and keeps final transcript',
         () async {
       final speech = _FakeSpeechToTextService();
       final audio = _FakeAudioCaptureService(permissionGranted: true);
@@ -137,7 +138,8 @@ void main() {
       );
     });
 
-    test('restores original text when released without final transcript', () async {
+    test('restores original text when released without final transcript',
+        () async {
       final speech = _FakeSpeechToTextService();
       final audio = _FakeAudioCaptureService(permissionGranted: true);
       final textController = TextEditingController(text: '会前 ');
@@ -166,6 +168,34 @@ void main() {
 
       expect(textController.text, '会前 ');
       expect(controller.state.draftText, isEmpty);
+    });
+
+    test('closing while permission is pending never opens the microphone',
+        () async {
+      final permission = Completer<bool>();
+      final audio = _FakeAudioCaptureService(permissionGranted: true)
+        ..permission = permission;
+      final speech = _FakeSpeechToTextService();
+      final controller = VoiceInputController(
+        textController: TextEditingController(),
+        speechInputConfig: const SpeechInputConfig(
+          enabled: true,
+          provider: 'aliyun',
+          endpoint: 'wss://speech.example/ws',
+          apiKey: 'test',
+          sampleRate: 16000,
+          languageHints: ['zh', 'en'],
+        ),
+        speechToTextService: speech,
+        audioCaptureService: audio,
+      );
+      final starting = controller.pressStart();
+      controller.dispose();
+      await controller.close();
+      permission.complete(true);
+      await starting;
+      expect(speech.startCallCount, 0);
+      expect(audio.startCallCount, 0);
     });
 
     test('close disposes speech and audio resources once', () async {
@@ -251,6 +281,7 @@ class _FakeSpeechToTextService implements SpeechToTextService {
 
 class _FakeAudioCaptureService implements AudioCaptureService {
   final bool permissionGranted;
+  Completer<bool>? permission;
   final StreamController<Uint8List> _frameController =
       StreamController<Uint8List>.broadcast();
 
@@ -276,7 +307,8 @@ class _FakeAudioCaptureService implements AudioCaptureService {
   }
 
   @override
-  Future<bool> requestPermission() async => permissionGranted;
+  Future<bool> requestPermission() =>
+      permission?.future ?? Future.value(permissionGranted);
 
   @override
   Future<void> start({required int sampleRate}) async {

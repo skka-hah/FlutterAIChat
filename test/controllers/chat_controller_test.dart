@@ -158,10 +158,7 @@ void main() {
       await runCase(1, (c) => c.deleteGroup(1));
     });
     test('selectGroup preserves pending summaries', () async {
-      final group = ChatGroup(
-          id: 1,
-          title: '新对话 1',
-          systemPrompt: '');
+      final group = ChatGroup(id: 1, title: '新对话 1', systemPrompt: '');
       await runCase(null, (c) => c.selectGroup(group));
     });
   });
@@ -336,14 +333,13 @@ void main() {
         timestamp: DateTime(2026, 1, 1, 10),
       ),
     ]);
-    final selectFuture = container
-        .read(chatSessionCoordinatorProvider)
-        .selectGroup(
-          ChatGroup(
-            id: 2,
-            title: 'Next group',
-          ),
-        );
+    final selectFuture =
+        container.read(chatSessionCoordinatorProvider).selectGroup(
+              ChatGroup(
+                id: 2,
+                title: 'Next group',
+              ),
+            );
 
     expect(container.read(messagesProvider), isEmpty);
 
@@ -352,6 +348,35 @@ void main() {
       container.read(messagesProvider).map((message) => message.text).toList(),
       ['Next group message'],
     );
+  });
+
+  test(
+      'deleting the active chat keeps its editor alive during replacement lookup',
+      () async {
+    final lookup = Completer<ChatGroup?>();
+    final started = Completer<void>();
+    final storage = _FakeChatStorage(readLatestGroup: () {
+      started.complete();
+      return lookup.future;
+    });
+    final scope = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(scope.dispose);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 1, title: 'A');
+    final draft = scope.read(activeComposerDraftProvider);
+    final deletion = scope.read(chatSessionCoordinatorProvider).deleteGroup(1);
+    await started.future;
+    draft.text.text = 'still mounted';
+    final submission = draft.beginSubmission();
+    draft.text.clear();
+    lookup.complete(ChatGroup(id: 2, title: 'B'));
+    await deletion;
+    submission.restoreIfEmpty();
+    expect(submission.isLatest, isFalse);
+    expect(scope.read(currentGroupProvider)?.id, 2);
+    expect(scope.read(textControllerProvider).text, isEmpty);
   });
 
   test('late runtime for A leaves selected group B configured', () async {
@@ -815,6 +840,7 @@ class _FakeChatStorage implements ChatStorage {
     this.readRuntime,
     this.readFirstHistory,
     this.readPage,
+    this.readLatestGroup,
   });
 
   final Map<int, List<ChatMessage>> messagesByGroup;
@@ -824,6 +850,7 @@ class _FakeChatStorage implements ChatStorage {
   final Future<SessionRuntimeConfig?>? readRuntime;
   final Future<List<ChatMessage>> Function()? readFirstHistory;
   final Future<List<ChatMessage>> Function(int groupId)? readPage;
+  final Future<ChatGroup?> Function()? readLatestGroup;
   bool _didReadFirstHistory = false;
 
   @override
@@ -875,7 +902,7 @@ class _FakeChatStorage implements ChatStorage {
   Future<int> getGroupMessageCount(int groupId) async => groupMessageCount;
 
   @override
-  Future<ChatGroup?> getLatestGroup() async => null;
+  Future<ChatGroup?> getLatestGroup() async => readLatestGroup?.call();
 
   @override
   Future<ChatGroup?> getGroupById(int id) async => null;

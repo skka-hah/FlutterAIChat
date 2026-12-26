@@ -224,18 +224,25 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
 
       final currentGroup = _ref.read(currentGroupProvider);
       if (currentGroup?.id != id) {
+        _ref.read(composerDraftStoreProvider).remove(id);
         return;
       }
 
       final selection = _selectionVersion;
-      final latestGroup = await dbHelper.getLatestGroup();
-      if (!_isSelected(selection, id)) return;
-      if (latestGroup != null) {
-        await selectGroup(latestGroup);
-        return;
+      try {
+        final latestGroup = await dbHelper.getLatestGroup();
+        if (!_isSelected(selection, id)) return;
+        if (latestGroup != null) {
+          await selectGroup(latestGroup);
+        }
+      } finally {
+        // Keep the editor alive while the replacement session is loading.
+        // Never leave a deleted group selected if the lookup itself fails.
+        if (_isSelected(selection, id)) {
+          await createNewGroup();
+        }
+        _ref.read(composerDraftStoreProvider).remove(id);
       }
-
-      await createNewGroup();
     } catch (e) {
       Logger.e(_tag, '删除分组失败', e);
     }

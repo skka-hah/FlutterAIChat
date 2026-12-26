@@ -41,6 +41,15 @@ class VoiceInputController extends ChangeNotifier {
 
   SpeechInputState get state => _state;
 
+  /// Restore this edit if the owning conversation changes during recognition.
+  TextEditingValue? get inputBeforeRecording =>
+      _speechInsertionSelection == null || !_state.isSessionActive
+          ? null
+          : TextEditingValue(
+              text: _speechOriginalText,
+              selection: _speechInsertionSelection!,
+            );
+
   @override
   void notifyListeners() {
     if (!_isClosed && hasListeners) {
@@ -55,17 +64,26 @@ class VoiceInputController extends ChangeNotifier {
   }
 
   /// Releases async speech/audio resources owned by this controller.
-  Future<void> close() async {
+  Future<void> close({bool closeServices = true}) async {
     if (_resourcesReleased) {
       return;
     }
-    await _disposeResources();
+    _isClosed = true;
+    await _disposeResources(closeServices: closeServices);
   }
 
   Future<void> pressStart() async {
     if (_isClosed) {
       throw StateError('voice_input_controller_closed');
     }
+    try {
+      await _startRecording();
+    } catch (_) {
+      if (!_isClosed) rethrow;
+    }
+  }
+
+  Future<void> _startRecording() async {
     final config = _speechInputConfig;
     if (config == null || !config.isValid) {
       _state = _state.copyWith(
@@ -94,6 +112,7 @@ class VoiceInputController extends ChangeNotifier {
         : TextSelection.collapsed(offset: textController.text.length);
 
     final granted = await _audioCaptureService.requestPermission();
+    if (_isClosed) return;
     if (!granted) {
       _state = _state.copyWith(
         phase: SpeechInputPhase.error,
@@ -115,8 +134,10 @@ class VoiceInputController extends ChangeNotifier {
     await _finalSubscription?.cancel();
     await _errorSubscription?.cancel();
     await _audioFrameSubscription?.cancel();
+    if (_isClosed) return;
 
     _partialSubscription = _speechToTextService.partialResults.listen((text) {
+      if (_isClosed) return;
       final draftText = _composeDraftText(partialText: text);
       _state = _state.copyWith(
         phase: SpeechInputPhase.listening,
@@ -127,6 +148,7 @@ class VoiceInputController extends ChangeNotifier {
     });
 
     _finalSubscription = _speechToTextService.finalResults.listen((text) {
+      if (_isClosed) return;
       final normalized = text.trim();
       if (normalized.isEmpty) {
         return;
@@ -150,10 +172,13 @@ class VoiceInputController extends ChangeNotifier {
     });
 
     await _speechToTextService.startSession();
+    if (_isClosed) return;
     _audioFrameSubscription = _audioCaptureService.audioFrames.listen((frame) {
+      if (_isClosed) return;
       unawaited(_speechToTextService.sendAudioFrame(frame));
     });
     await _audioCaptureService.start(sampleRate: config.sampleRate);
+    if (_isClosed) return;
     _state = _state.copyWith(
       phase: SpeechInputPhase.listening,
       clearErrorMessage: true,
@@ -162,6 +187,7 @@ class VoiceInputController extends ChangeNotifier {
   }
 
   Future<void> releaseStop() async {
+    if (_isClosed) return;
     if (_state.phase != SpeechInputPhase.listening &&
         _state.phase != SpeechInputPhase.connecting &&
         _state.phase != SpeechInputPhase.finalizing) {
@@ -170,12 +196,17 @@ class VoiceInputController extends ChangeNotifier {
 
     _state = _state.copyWith(phase: SpeechInputPhase.finalizing);
     notifyListeners();
-    await _audioCaptureService.stop();
-    await _audioFrameSubscription?.cancel();
-    _audioFrameSubscription = null;
-    await _speechToTextService.finishSession();
-    await Future<void>.delayed(Duration.zero);
-    _commitFinalTranscript();
+    try {
+      await _audioCaptureService.stop();
+      await _audioFrameSubscription?.cancel();
+      _audioFrameSubscription = null;
+      if (_isClosed) return;
+      await _speechToTextService.finishSession();
+      await Future<void>.delayed(Duration.zero);
+      if (!_isClosed) _commitFinalTranscript();
+    } catch (_) {
+      if (!_isClosed) rethrow;
+    }
   }
 
   void _commitFinalTranscript() {
@@ -198,7 +229,7 @@ class VoiceInputController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _disposeResources() async {
+  Future<void> _disposeResources({required bool closeServices}) async {
     if (_resourcesReleased) {
       return;
     }
@@ -211,8 +242,10 @@ class VoiceInputController extends ChangeNotifier {
     _finalSubscription = null;
     await _errorSubscription?.cancel();
     _errorSubscription = null;
-    await _speechToTextService.close();
-    await _audioCaptureService.dispose();
+    if (closeServices) {
+      await _speechToTextService.close();
+      await _audioCaptureService.dispose();
+    }
   }
 
   String _composeDraftText({required String partialText}) {
@@ -236,8 +269,8 @@ class VoiceInputController extends ChangeNotifier {
     final end = selection.end.clamp(0, _speechOriginalText.length);
     final normalizedStart = start <= end ? start : end;
     final normalizedEnd = start <= end ? end : start;
-    final nextText =
-        _speechOriginalText.replaceRange(normalizedStart, normalizedEnd, speechText);
+    final nextText = _speechOriginalText.replaceRange(
+        normalizedStart, normalizedEnd, speechText);
     final caretOffset = normalizedStart + speechText.length;
     _state = _state.copyWith(
       draftRangeStart: normalizedStart,

@@ -158,6 +158,10 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
         'Authorization': 'Bearer ${_config.apiKey}',
       },
     );
+    if (_isClosed) {
+      await socket.close();
+      return;
+    }
     _socket = socket;
     _socketSubscription = socket.listen(
       _handleSocketMessage,

@@ -1,4 +1,5 @@
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
+import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
 import 'package:ai_chat/bootstrap/app_runtime.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
@@ -146,6 +147,8 @@ final audioCaptureServiceProvider = Provider<AudioCaptureService?>((ref) {
   if (config == null || !config.isValid) {
     return null;
   }
+  // A recorder and its recognition stream must have the same draft owner.
+  ref.watch(activeComposerDraftProvider);
   final service = RecordAudioCaptureService();
   ref.onDispose(service.dispose);
   return service;
@@ -201,6 +204,7 @@ final aliyunRealtimeAsrClientProvider = Provider<AliyunRealtimeAsrClient?>(
       return null;
     }
 
+    ref.watch(activeComposerDraftProvider);
     final client = DashScopeAliyunRealtimeAsrClient(config: config);
     ref.onDispose(() {
       client.close();
@@ -219,7 +223,9 @@ final speechToTextServiceProvider = Provider<SpeechToTextService?>((ref) {
   if (config.provider != 'aliyun') {
     return null;
   }
-  return AliyunSpeechToTextService(client: client);
+  final service = AliyunSpeechToTextService(client: client);
+  ref.onDispose(service.close);
+  return service;
 });
 
 final traceRecorderProvider = Provider<ChatTraceRecorder>((ref) {
