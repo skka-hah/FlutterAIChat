@@ -1,0 +1,215 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+
+import '../models/artifact/artifact_type.dart';
+import '../models/chat/chat_attachment.dart';
+import '../models/chat_group.dart';
+import '../models/chat_message.dart';
+import '../models/response/message_content_type.dart';
+import '../models/tool/tool_result.dart';
+import '../storage/local_chat_history.dart';
+import 'file_tools/file_tool_models.dart';
+import 'file_tools/file_tool_path_policy.dart';
+import 'file_tools/file_tool_root_service.dart';
+import 'workspace/workspace_display_path.dart';
+
+/// Metadata for reopening an existing visual without loading its source.
+typedef ConversationVisual = ({
+  String id,
+  ArtifactType type,
+  String? callId,
+});
+
+/// A persisted attachment or a file produced in this conversation.
+/// Only the display name is suitable for presentation and export.
+class ConversationFile {
+  const ConversationFile._({
+    required this.name,
+    required this.updatedAt,
+    required this.messageId,
+    required this.uploaded,
+    this.agentPath,
+    this.visual,
+    this.attachment,
+    FileToolVersionSnapshot? version,
+  }) : _version = version;
+
+  final FileToolVersionSnapshot? _version;
+
+  /// User-facing title with extension, without any storage prefix.
+  final String name;
+
+  /// Last operation in the conversation affecting this entry.
+  final DateTime updatedAt;
+
+  /// The message that supplied this version.
+  final int messageId;
+
+  /// Whether this is an attachment sent by the user.
+  final bool uploaded;
+
+  /// Internal, validated path of a tool output. Never a device path.
+  final String? agentPath;
+
+  /// Rendering identity for a saved interactive page or SVG.
+  final ConversationVisual? visual;
+
+  /// Existing attachment reference, including text-only document extracts.
+  final ChatAttachment? attachment;
+
+  /// Document uploads retain the text seen by the model, not the original.
+  bool get isExtract => attachment?.kind == ChatAttachmentKind.document;
+
+  /// Only actual images use the gallery and its save/share actions.
+  bool get isImage => attachment?.kind == ChatAttachmentKind.image;
+
+  /// Read only on explicit open or export. Never follow a link outside the
+  /// recorded location, including a link in a parent directory.
+  Future<Uint8List> readBytes(FileToolRootService? root) async {
+    final path = agentPath;
+    if (root == null || path == null) throw StateError('File unavailable');
+    final resolved = FileToolPathPolicy(rootService: root)
+        .normalizeSandboxPath(path, cwd: '/');
+    if (!resolved.isValid || resolved.agentPath != path) {
+      throw StateError('Invalid file location');
+    }
+    final file = root.resolveFile(resolved.relativePath!);
+    final base = await root.rootDirectory.resolveSymbolicLinks();
+    final actual = await file.resolveSymbolicLinks();
+    if (!p.equals(actual, p.join(base, resolved.relativePath!))) {
+      throw const FileSystemException('File location changed');
+    }
+    final bytes = await file.readAsBytes();
+    // An older shared location may have been overwritten by another chat.
+    // Do not open or export that replacement as this conversation's file.
+    final version = _version;
+    if (version != null &&
+        (bytes.length != version.sizeBytes ||
+            (await file.lastModified()).millisecondsSinceEpoch !=
+                version.modifiedAtMillis)) {
+      throw const FileSystemException('File version changed');
+    }
+    return bytes;
+  }
+}
+
+bool _isFilePath(String path) {
+  final parts = path.split('/');
+  return parts.length >= 4 &&
+      parts.first.isEmpty &&
+      parts[1] == 'workspaces' &&
+      !path.contains('\\') &&
+      !path.contains('\x00') &&
+      !parts.skip(2).any((s) => s.isEmpty || s == '.' || s == '..');
+}
+
+/// Local history is the source of ownership. Multiple conversations can
+/// share one storage directory, and the timeline only loads a recent page.
+Future<List<ConversationFile>> loadConversationFiles(
+  LocalChatHistory history,
+  int groupId, {
+  bool Function()? cancelled,
+}) async {
+  final group = await history.getGroupById(groupId);
+  if (group?.backendId != localAgentBackendId) return const [];
+  final operations = <ChatMessage>[];
+  final owners = <int, ({bool uploaded, DateTime time})>{};
+  await for (final row in history.historyRows(groupId: groupId)) {
+    if (cancelled?.call() == true) return const [];
+    final id = row['id'] as int;
+    if (row['role'] == MessageRole.user.name) {
+      owners[id] = (
+        uploaded: true,
+        time: DateTime.fromMillisecondsSinceEpoch(row['timestamp'] as int)
+      );
+    } else if (row['role'] == MessageRole.assistant.name &&
+        row['content_type'] == MessageContentType.toolResult.wireName) {
+      final message = ChatMessage.fromMap(row);
+      final payload = message.payloadJson;
+      if (payload?['status'] != ToolExecutionStatus.success.name) continue;
+      switch (payload?['toolName']) {
+        case 'generate_image':
+          owners[id] = (uploaded: false, time: message.timestamp);
+        case 'create_artifact' || 'Write' || 'Edit' || 'Delete':
+          operations.add(message);
+      }
+    }
+  }
+
+  // Replay only successful mutations in stable chronological order. An edit
+  // retains a visual's title. A delete followed by recreation starts afresh.
+  final files = <String, ConversationFile>{};
+  for (final message in operations.reversed) {
+    final result = ToolResult.fromJson(message.payloadJson!);
+    final data = result.data;
+    final visual = result.toolName == 'create_artifact';
+    final path = data[visual ? 'sourcePath' : 'filePath'];
+    if (path is! String || !_isFilePath(path)) continue;
+    if (result.toolName == 'Delete') {
+      files.removeWhere((key, _) => key == path || p.posix.isWithin(path, key));
+      continue;
+    }
+    final previous = files[path];
+    var name = previous?.name ?? p.posix.basename(path);
+    var metadata = previous?.visual;
+    if (visual) {
+      final id = data['artifactId'];
+      if (id is! String || id.isEmpty) continue;
+      final type = ArtifactTypeX.fromWireValue(data['type']?.toString() ?? '');
+      metadata = (id: id, type: type, callId: result.providerCallId);
+      final title = workspaceDisplayPath(data['title']?.toString().trim() ?? '')
+          .replaceAll(RegExp(r'[\r\n]+'), ' ');
+      if (title.isNotEmpty) {
+        final extension = '.${type.wireValue}';
+        name = title.toLowerCase().endsWith(extension)
+            ? title
+            : '$title$extension';
+      }
+    }
+    files[path] = ConversationFile._(
+      name: name,
+      version: switch (data['fileVersion']) {
+        {
+          'sizeBytes': final int bytes,
+          'modifiedAtMillis': final int modified
+        } =>
+          FileToolVersionSnapshot(sizeBytes: bytes, modifiedAtMillis: modified),
+        _ => null,
+      },
+      updatedAt: message.timestamp,
+      messageId: message.id!,
+      agentPath: path,
+      visual: metadata,
+      uploaded: false,
+    );
+  }
+  if (cancelled?.call() == true) return const [];
+  // Query attachments once, after the message cursor closes. Generated images
+  // are persisted here too, so never decode a second copy from a tool result.
+  final attachments = <String, ConversationFile>{};
+  if (owners.isNotEmpty) {
+    for (final row
+        in await history.historyAttachmentRows(owners.keys.toSet())) {
+      final id = row['message_id'] as int;
+      final owner = owners[id];
+      if (owner == null) continue;
+      final item = ChatAttachment.fromDatabaseMap(row);
+      if (item.status != ChatAttachmentStatus.ready) continue;
+      final path = item.localPath;
+      if (path != null && path.isNotEmpty && !_isFilePath(path)) continue;
+      attachments[item.localId] = ConversationFile._(
+        name: p.posix.basename(item.fileName),
+        attachment: item,
+        updatedAt: owner.time,
+        messageId: id,
+        uploaded: owner.uploaded,
+      );
+    }
+  }
+  return [...files.values, ...attachments.values]..sort((a, b) {
+      final time = b.updatedAt.compareTo(a.updatedAt);
+      return time != 0 ? time : b.messageId.compareTo(a.messageId);
+    });
+}

@@ -7,8 +7,10 @@ import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/pages/debug_hub_page.dart';
+import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,7 +19,12 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   group('conversation list', () {
     Future<ProviderContainer> pumpGroups(WidgetTester tester) async {
-      final scope = ProviderContainer();
+      final scope = ProviderContainer(overrides: [
+        chatHistorySearchProvider.overrideWith((ref, query) async {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          return [];
+        }),
+      ]);
       addTearDown(scope.dispose);
       final groups = [
         ChatGroup(id: 1, title: 'Calendar'),
@@ -53,9 +60,16 @@ void main() {
       await tester.pump();
       Finder status(String title, String text) => find.descendant(
           of: find.widgetWithText(ListTile, title), matching: find.text(text));
+      Finder activity(String title) => find.descendant(
+          of: find.widgetWithText(ListTile, title),
+          matching: find.byType(ActionMark));
       expect(status('Calendar', '生成中'), findsOneWidget);
       expect(status('行程', '排队中'), findsOneWidget);
       expect(status('Notes', '待确认'), findsOneWidget);
+      expect(tester.widget<ActionMark>(activity('Calendar')).glyph,
+          ActionGlyph.writing);
+      expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);
+      expect(activity('Notes'), findsNothing);
       first.update(phase: ChatSendPhase.idle, statusText: '过期进度');
       second.setPhase(ChatSendPhase.executingTool);
       await tester.pump();
@@ -63,6 +77,12 @@ void main() {
       expect(find.text('过期进度'), findsNothing);
       expect(status('行程', '执行中'), findsOneWidget);
       expect(status('Notes', '待确认'), findsOneWidget);
+      expect(activity('Calendar'), findsNothing);
+      expect(
+          tester.widget<ActionMark>(activity('行程')).glyph, ActionGlyph.process);
+      second.setPhase(ChatSendPhase.preparing);
+      await tester.pump();
+      expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);
     });
 
     testWidgets('an old question or failure cannot label a later turn',
@@ -79,6 +99,7 @@ void main() {
       messages.addMessage(question);
       await tester.pump();
       expect(find.text('待回答'), findsOneWidget);
+      expect(find.byType(ActionMark), findsNothing);
       messages.replaceMessage(question.copyWith(
           contentType: MessageContentType.askUserQuestionResult,
           payloadJson: {'agentTurnId': 2, 'status': 'submitted'}));
@@ -97,6 +118,29 @@ void main() {
       expect(find.text('失败'), findsNothing);
     });
 
+    testWidgets('conversations expose their titles without storage controls',
+        (tester) async {
+      final scope = await pumpGroups(tester);
+      expect(find.text('工作区'), findsNothing);
+
+      const storageId = 'ws_20260602_a3k9qx';
+      final groups = scope.read(groupsProvider);
+      final bound = groups.last.copyWith(workspaceId: storageId);
+      scope.read(groupsProvider.notifier).setGroups([
+        ...groups.take(groups.length - 1),
+        bound,
+      ]);
+      scope.read(currentGroupProvider.notifier).state = bound;
+      await tester.pump();
+
+      expect(find.text(bound.title), findsOneWidget);
+      expect(find.text('新建对话'), findsOneWidget);
+      expect(find.text('工作区'), findsNothing);
+      expect(find.textContaining(storageId), findsNothing);
+      expect(find.byTooltip(storageId), findsNothing);
+      expect(scope.read(currentGroupProvider)?.workspaceId, storageId);
+    });
+
     testWidgets('title search filters locally without changing selection',
         (tester) async {
       final scope = await pumpGroups(tester);
@@ -108,6 +152,14 @@ void main() {
       expect(scope.read(currentGroupProvider)?.id, 1);
       await tester.enterText(search, '没有此标题');
       await tester.pump();
+      expect(find.text('正在搜索本地消息…'), findsOneWidget);
+      expect(find.text('没有匹配的对话'), findsNothing);
+      final searching = find.byWidgetPredicate((w) =>
+          w is ActionMark && w.glyph == ActionGlyph.history && w.running);
+      expect(searching, findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(searching, findsNothing);
       expect(find.text('没有匹配的对话'), findsOneWidget);
       await tester.tap(find.byTooltip('清除搜索'));
       await tester.pump();
@@ -257,62 +309,6 @@ void main() {
     expect(find.byType(DebugHubPage), findsOneWidget);
     expect(find.text('调试中心'), findsOneWidget);
   });
-
-  testWidgets('chat drawer workspace picker updates current chat workspace', (
-    tester,
-  ) async {
-    final sessionCoordinator = _RecordingSessionCoordinator();
-    final container = ProviderContainer(
-      overrides: [
-        chatSessionCoordinatorProvider
-            .overrideWith((ref) => sessionCoordinator),
-        chatSendCoordinatorProvider
-            .overrideWith((ref) => _StubSendCoordinator()),
-        chatSummaryControllerProvider.overrideWith(
-          (ref) => _StubSummaryController(),
-        ),
-        chatPreferencesControllerProvider.overrideWith(
-          (ref) => _StubPreferencesController(),
-        ),
-      ],
-    );
-    container.read(groupsProvider.notifier).setGroups([
-      ChatGroup(
-        id: 1,
-        title: 'Default',
-      ),
-      ChatGroup(
-        id: 2,
-        title: 'Shared',
-        workspaceId: 'ws_20260602_a3k9qx',
-      ),
-    ]);
-    container.read(currentGroupProvider.notifier).state = ChatGroup(
-      id: 1,
-      title: 'Default',
-    );
-    addTearDown(container.dispose);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const Scaffold(
-            body: ChatDrawer(),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('工作区'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('ws_20260602_a3k9qx').last);
-    await tester.pumpAndSettle();
-
-    expect(sessionCoordinator.updatedWorkspaceIds, ['ws_20260602_a3k9qx']);
-  });
 }
 
 class _StubSendCoordinator implements ChatSendCoordinator {
@@ -372,15 +368,6 @@ class _StubSessionCoordinator implements ChatSessionCoordinator {
 
   @override
   Future<void> updateCurrentGroupWorkspace(String? workspaceId) async {}
-}
-
-class _RecordingSessionCoordinator extends _StubSessionCoordinator {
-  final List<String?> updatedWorkspaceIds = [];
-
-  @override
-  Future<void> updateCurrentGroupWorkspace(String? workspaceId) async {
-    updatedWorkspaceIds.add(workspaceId);
-  }
 }
 
 class _StubSummaryController implements ChatSummaryController {

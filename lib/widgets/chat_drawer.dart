@@ -3,6 +3,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,13 +13,13 @@ import '../models/chat_message.dart';
 import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
 import '../providers/chat_providers.dart';
+import '../providers/chat_history_providers.dart';
 import '../services/agent_run_manager.dart';
-import '../services/workspace/workspace_binding_service.dart';
+import 'conversation_files_sheet.dart';
 import 'confirm_dialog.dart';
-import 'shared/app_bottom_sheet.dart';
 import 'shared/app_toolbar_button.dart';
 
-/// Conversation list with local title search and per-conversation activity.
+/// Conversation titles and matching local user or final-answer excerpts.
 class ChatDrawer extends ConsumerStatefulWidget {
   const ChatDrawer({super.key});
 
@@ -53,6 +54,10 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     final spacing = theme.extension<AppSpacing>()!;
     final radius = theme.extension<AppRadius>()!;
     final query = _search.text.trim().toLowerCase();
+    final results = query.isEmpty
+        ? null
+        : ref.watch(chatHistorySearchProvider(_search.text.trim()));
+    final hits = results?.valueOrNull ?? const [];
     bool matches(ChatGroup group) => group.title.toLowerCase().contains(query);
     final visibleGroups =
         query.isEmpty ? groups : groups.where(matches).toList();
@@ -63,15 +68,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     final screenWidth = mediaQuery.size.width;
     final isWideScreen = mediaQuery.size.shortestSide >= 600;
     final drawerWidth = screenWidth * (isWideScreen ? 0.4 : 0.8);
-    final workspaceBindingService = WorkspaceBindingService();
-    final workspaceChoices = _workspaceChoices(
-      workspaceBindingService: workspaceBindingService,
-      currentWorkspaceId: currentGroup?.workspaceId,
-      groups: groups,
-    );
-    final resolvedWorkspace = currentGroup == null
-        ? null
-        : workspaceBindingService.resolveWorkspaceId(currentGroup.workspaceId);
 
     return Drawer(
       width: drawerWidth,
@@ -88,65 +84,34 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                   spacing.md,
                 ),
                 children: [
-                  Text(
-                    'AI 助手',
-                    style: TextStyle(
-                      color: colors.primaryText,
-                      fontSize: 23,
-                      fontWeight: FontWeight.w600,
-                      height: 1.05,
-                    ),
-                  ),
-                  SizedBox(height: spacing.lg),
-                  _WorkspaceSwitcherRow(
-                    title: '工作区',
-                    subtitle:
-                        resolvedWorkspace == null || resolvedWorkspace.isDefault
-                            ? '默认'
-                            : resolvedWorkspace.workspaceId,
-                    onTap: !isLocalBackend || isSendInFlight
-                        ? null
-                        : () async {
-                            final selected = await showAppBottomSheet<String>(
-                              context: context,
-                              mode: AppBottomSheetMode.adaptive,
-                              title: '工作区',
-                              bodyPadding: EdgeInsets.fromLTRB(
-                                spacing.lg,
-                                spacing.sm,
-                                spacing.lg,
-                                spacing.lg,
-                              ),
-                              body: _WorkspacePickerSheet(
-                                items: workspaceChoices,
-                                currentWorkspaceId: resolvedWorkspace
-                                        ?.workspaceId ??
-                                    workspaceBindingService.defaultWorkspaceId,
-                                labelBuilder: (workspaceId) => _workspaceLabel(
-                                  workspaceBindingService,
-                                  workspaceId,
-                                ),
-                              ),
-                            );
-                            if (selected == null) {
-                              return;
-                            }
-                            final nextWorkspaceId = selected ==
-                                    workspaceBindingService.defaultWorkspaceId
-                                ? null
-                                : selected;
-                            if (!context.mounted ||
-                                !identical(ref.read(currentGroupProvider),
-                                    currentGroup)) {
-                              return;
-                            }
-                            await chatController.updateCurrentGroupWorkspace(
-                              nextWorkspaceId,
-                            );
-                            if (context.mounted) {
-                              Navigator.of(context).pop();
-                            }
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'AI 助手',
+                        style: TextStyle(
+                          color: colors.primaryText,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w600,
+                          height: 1.05,
+                        ),
+                      ),
+                      if (isLocalBackend && currentGroup?.id != null)
+                        TextButton.icon(
+                          icon: const Icon(Icons.folder_open_rounded, size: 19),
+                          label: const Text('对话文件'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: colors.secondaryText,
+                            textStyle:
+                                context.uiType(14, weight: FontWeight.w500),
+                          ),
+                          onPressed: () {
+                            Scaffold.maybeOf(context)?.closeDrawer();
+                            showConversationFiles(context, currentGroup!.id!);
                           },
+                        ),
+                    ],
                   ),
                   SizedBox(height: spacing.lg),
                   SizedBox(
@@ -172,7 +137,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                       onChanged: (_) => setState(() {}),
                       style: context.uiType(14),
                       decoration: InputDecoration(
-                        hintText: '搜索对话标题',
+                        hintText: '搜索标题和本地消息',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _search.text.isEmpty
                             ? null
@@ -187,6 +152,9 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                   ],
                   if (query.isNotEmpty &&
                       visibleGroups.isEmpty &&
+                      hits.isEmpty &&
+                      results?.isLoading != true &&
+                      results?.hasError != true &&
                       !showDraftGroup)
                     Padding(
                       padding: EdgeInsets.all(spacing.md),
@@ -252,6 +220,58 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                             },
                     );
                   }),
+                  if (query.isNotEmpty &&
+                      (hits.isNotEmpty ||
+                          results?.isLoading == true ||
+                          results?.hasError == true))
+                    Padding(
+                      padding: EdgeInsets.all(spacing.md),
+                      child: results?.isLoading == true
+                          ? Row(
+                              children: [
+                                const ActionMark(
+                                  glyph: ActionGlyph.history,
+                                  running: true,
+                                  size: 16,
+                                ),
+                                SizedBox(width: spacing.xs),
+                                Flexible(
+                                  child: Text('正在搜索本地消息…',
+                                      style: context.captionStyle),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              results?.hasError == true ? '暂时无法搜索本地消息' : '本地消息',
+                              style: context.captionStyle,
+                            ),
+                    ),
+                  for (final hit in hits)
+                    ListTile(
+                      key: ValueKey('history-hit-${hit.messageId}'),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: spacing.md),
+                      title: Text(
+                          '${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
+                          style: context.captionStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      subtitle: Text(hit.excerpt,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.uiType(14)),
+                      onTap: () async {
+                        final locator = ref.read(chatHistoryLocatorProvider);
+                        final messenger = ScaffoldMessenger.of(context);
+                        Navigator.pop(context);
+                        final found =
+                            await locator.openMessage(hit.group, hit.messageId);
+                        if (!found && messenger.mounted) {
+                          messenger.showSnackBar(
+                              const SnackBar(content: Text('这条消息已不可用')));
+                        }
+                      },
+                    ),
                 ],
               ),
             ),
@@ -308,40 +328,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     );
   }
 
-  List<String> _workspaceChoices({
-    required WorkspaceBindingService workspaceBindingService,
-    required String? currentWorkspaceId,
-    required List<dynamic> groups,
-  }) {
-    final values = <String>[workspaceBindingService.defaultWorkspaceId];
-    final seen = <String>{workspaceBindingService.defaultWorkspaceId};
-    for (final group in groups) {
-      final workspaceId = group.workspaceId?.trim();
-      if (workspaceId == null ||
-          workspaceId.isEmpty ||
-          !seen.add(workspaceId)) {
-        continue;
-      }
-      values.add(workspaceId);
-    }
-    final currentWorkspace = currentWorkspaceId?.trim();
-    if (currentWorkspace != null &&
-        currentWorkspace.isNotEmpty &&
-        seen.add(currentWorkspace)) {
-      values.add(currentWorkspace);
-    }
-    return values;
-  }
-
-  String _workspaceLabel(
-    WorkspaceBindingService workspaceBindingService,
-    String workspaceId,
-  ) {
-    return workspaceId == workspaceBindingService.defaultWorkspaceId
-        ? 'Default workspace'
-        : workspaceId;
-  }
-
   String _formatDateTime(DateTime dateTime) {
     final now = DateTime.now();
     final difference = now.difference(dateTime);
@@ -377,39 +363,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   }
 }
 
-class _WorkspaceSwitcherRow extends StatelessWidget {
-  const _WorkspaceSwitcherRow({
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final String title;
-  final String subtitle;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = colors.core.spacing;
-    return ListTile(
-      contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
-      leading: Icon(Icons.folder_open_outlined,
-          size: 21, color: colors.secondaryText),
-      title: Text(title),
-      subtitle: Text(subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall),
-      trailing: onTap == null
-          ? null
-          : const Icon(Icons.unfold_more_rounded, size: 18),
-      enabled: onTap != null,
-      onTap: onTap,
-    );
-  }
-}
-
 class _DrawerGroupTile extends ConsumerWidget {
   final int? groupId;
   final String title;
@@ -432,11 +385,7 @@ class _DrawerGroupTile extends ConsumerWidget {
   });
 
   // Never infer an active run from old tool records or transient status text.
-  Widget? _activity(WidgetRef ref) {
-    final id = groupId;
-    if (id == null) return null;
-    final phase =
-        ref.watch(chatSendStateForGroupProvider(id).select((s) => s.phase));
+  Widget? _activity(WidgetRef ref, int id, ChatSendPhase phase) {
     switch (phase) {
       case ChatSendPhase.queued:
         return const AppBadge(label: '排队中', tone: AppBadgeTone.active);
@@ -487,7 +436,18 @@ class _DrawerGroupTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final activity = _activity(ref);
+    final id = groupId;
+    final phase = id == null
+        ? ChatSendPhase.idle
+        : ref.watch(chatSendStateForGroupProvider(id).select((s) => s.phase));
+    final activity = id == null ? null : _activity(ref, id, phase);
+    // Use the existing icon slot so activity never widens the badge row.
+    final glyph = switch (phase) {
+      ChatSendPhase.queued || ChatSendPhase.preparing => ActionGlyph.thinking,
+      ChatSendPhase.executingTool => ActionGlyph.process,
+      ChatSendPhase.streamingResponse => ActionGlyph.writing,
+      ChatSendPhase.awaitingConfirmation || ChatSendPhase.idle => null,
+    };
     return Padding(
       padding: EdgeInsets.symmetric(vertical: spacing.xxs),
       child: Material(
@@ -496,11 +456,13 @@ class _DrawerGroupTile extends ConsumerWidget {
           contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
           selected: isSelected,
           selectedTileColor: colors.userBubbleSurface,
-          leading: Icon(
-            Icons.chat_bubble_outline,
-            size: 21,
-            color: isSelected ? colors.primaryText : colors.secondaryText,
-          ),
+          leading: glyph != null
+              ? ActionMark(glyph: glyph, running: true, size: 21)
+              : Icon(
+                  Icons.chat_bubble_outline,
+                  size: 21,
+                  color: isSelected ? colors.primaryText : colors.secondaryText,
+                ),
           title: Text(
             title,
             style: TextStyle(
@@ -529,43 +491,6 @@ class _DrawerGroupTile extends ConsumerWidget {
           onLongPress: onLongPress,
         ),
       ),
-    );
-  }
-}
-
-class _WorkspacePickerSheet extends StatelessWidget {
-  const _WorkspacePickerSheet({
-    required this.items,
-    required this.currentWorkspaceId,
-    required this.labelBuilder,
-  });
-
-  final List<String> items;
-  final String currentWorkspaceId;
-  final String Function(String workspaceId) labelBuilder;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ...items.map(
-          (workspaceId) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(labelBuilder(workspaceId)),
-            trailing: workspaceId == currentWorkspaceId
-                ? Icon(
-                    Icons.check_circle_rounded,
-                    color: colors.workflowRunning,
-                  )
-                : null,
-            onTap: () => Navigator.of(context).pop(workspaceId),
-          ),
-        ),
-      ],
     );
   }
 }

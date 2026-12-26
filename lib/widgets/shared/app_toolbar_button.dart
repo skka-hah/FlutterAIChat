@@ -4,7 +4,7 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import 'app_press_feedback.dart';
 
-/// Flat navigation control with a stable target and optional workspace label.
+/// Flat navigation control with a stable target and optional menu label.
 class AppToolbarButton extends StatelessWidget {
   const AppToolbarButton({
     super.key,

@@ -37,8 +37,12 @@ enum _PhotoAction { save, share, details }
 /// Offers the same actions on a result thumbnail and in the full-screen viewer.
 class PhotoActions extends ConsumerStatefulWidget {
   const PhotoActions(
-      {super.key, required this.photo, this.thumbnail, this.generationDetails});
+      {super.key, required this.photo, this.thumbnail, this.generationDetails,
+      this.iconColor = Colors.white});
   final ChatAttachment photo;
+
+  /// Contrast against the gallery overlay or the conversation file list.
+  final Color iconColor;
 
   /// Long-press target. Without a thumbnail, render a compact overflow button.
   final Widget? thumbnail;
@@ -143,7 +147,7 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
     }
     return IconButton(
       tooltip: '图片操作',
-      color: Colors.white,
+      color: widget.iconColor,
       onPressed: _busy ? null : () => _open(),
       icon: const Icon(Icons.more_horiz_rounded),
     );

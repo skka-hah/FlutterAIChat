@@ -8,6 +8,8 @@ import '../models/chat_group.dart';
 import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
 import '../providers/chat_providers.dart';
+import '../providers/chat_reading_position_providers.dart';
+import '../providers/task_notifications.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
@@ -24,7 +26,6 @@ import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_toolbar_button.dart';
 import '../widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
-import '../services/workspace/workspace_binding_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
 const double _bottomOverlayVeilHeadroom = 30;
@@ -43,8 +44,6 @@ class ChatPage extends ConsumerStatefulWidget {
 class _ChatPageState extends ConsumerState<ChatPage> {
   static const String _debugIdleStatusText = '测试边界状态';
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final WorkspaceBindingService _workspaceBindingService =
-      WorkspaceBindingService();
   bool _didScheduleBootstrapReadyLoad = false;
 
   @override
@@ -52,18 +51,34 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     super.initState();
   }
 
+  Future<void> _openNotification(int groupId) async {
+    if (!mounted) return;
+    final group = await ref.read(databaseProvider).getGroupById(groupId);
+    if (!mounted || group == null || group.backendId != localAgentBackendId) {
+      return;
+    }
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    ref.read(chatReadingPositionProvider).save(groupId, null);
+    await ref.read(chatControllerProvider).selectGroup(group);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ref.read(currentGroupProvider)?.id != groupId) return;
+      final scroll = ref.read(scrollControllerProvider);
+      if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final bootstrapState = ref.watch(appBootstrapStateProvider);
     final isBootstrapReady = bootstrapState.isReady;
-    final currentGroup = ref.watch(currentGroupProvider);
     final isLoadingMore = ref.watch(isLoadingMoreProvider);
     final pendingConfirmation =
         ref.watch(activePendingToolConfirmationProvider);
     final pendingBackendInteraction =
         ref.watch(activeChatBackendPendingInteractionProvider);
     final backendCapabilities = ref.watch(chatBackendCapabilitiesProvider);
-    final selectedGroupId = currentGroup?.id;
+    final selectedGroupId =
+        ref.watch(currentGroupProvider.select((group) => group?.id));
     final backendSessionError = selectedGroupId == null
         ? null
         : ref.watch(chatBackendSessionErrorProvider(selectedGroupId));
@@ -86,7 +101,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
-      Future.microtask(() => ref.read(chatControllerProvider).loadGroups());
+      Future.microtask(() async {
+        if (!mounted) return;
+        await ref.read(chatControllerProvider).loadGroups();
+        if (!mounted) return;
+        await ref
+            .read(taskNotificationsProvider.notifier)
+            .listenForTaps(_openNotification);
+      });
     }
 
     ref.listen(streamingTraceSnapshotProvider, (previous, next) {
@@ -96,30 +118,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             .closeIfAnchorDisappeared();
       }
     });
-    ref.listen<ChatGroup?>(currentGroupProvider, (previous, next) {
-      if (!mounted || previous == null || next == null) {
-        return;
-      }
-      if (previous.id == null || previous.id != next.id) {
-        return;
-      }
-      final previousWorkspace =
-          _workspaceBindingService.resolveWorkspaceId(previous.workspaceId);
-      final nextWorkspace =
-          _workspaceBindingService.resolveWorkspaceId(next.workspaceId);
-      if (!previousWorkspace.isDefault || nextWorkspace.isDefault) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('当前对话已切换到 workspace ${nextWorkspace.workspaceId}'),
-          duration: const Duration(seconds: 3),
-        ),
-      );
-    });
-    final resolvedWorkspace = currentGroup == null
-        ? null
-        : _workspaceBindingService.resolveWorkspaceId(currentGroup.workspaceId);
 
     final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -332,14 +330,21 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                             if (!scrollController.hasClients) {
                                               return;
                                             }
+                                            if (selectedGroupId != null) {
+                                              ref
+                                                  .read(chatReadingPositionProvider)
+                                                  .save(selectedGroupId, null);
+                                            }
                                             scrollController.jumpTo(
                                               scrollController
                                                   .position.maxScrollExtent,
                                             );
                                             WidgetsBinding.instance
                                                 .addPostFrameCallback((_) {
-                                              if (!scrollController
-                                                  .hasClients) {
+                                              if (!mounted ||
+                                                  ref.read(currentGroupProvider)?.id !=
+                                                      selectedGroupId ||
+                                                  !scrollController.hasClients) {
                                                 return;
                                               }
                                               scrollController.jumpTo(
@@ -380,14 +385,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         _scaffoldKey.currentState?.openDrawer(),
                     onNewChatPressed:
                         ref.read(chatControllerProvider).createNewGroup,
-                    workspaceLabel:
-                        resolvedWorkspace == null || resolvedWorkspace.isDefault
-                            ? null
-                            : resolvedWorkspace.workspaceId,
-                    onWorkspacePressed:
-                        resolvedWorkspace == null || resolvedWorkspace.isDefault
-                            ? null
-                            : () => _scaffoldKey.currentState?.openDrawer(),
                     onDebugCasesPressed:
                         kDebugMode ? () => _showDebugTestCases(context) : null,
                     onDebugInspectorPressed: kDebugMode
@@ -591,8 +588,6 @@ class _GhostHeader extends StatelessWidget {
   final ScrollController scrollController;
   final VoidCallback onMenuPressed;
   final VoidCallback onNewChatPressed;
-  final String? workspaceLabel;
-  final VoidCallback? onWorkspacePressed;
   final VoidCallback? onDebugCasesPressed;
   final VoidCallback? onDebugInspectorPressed;
   final VoidCallback? onDebugInspectorLongPressed;
@@ -601,8 +596,6 @@ class _GhostHeader extends StatelessWidget {
     required this.scrollController,
     required this.onMenuPressed,
     required this.onNewChatPressed,
-    required this.workspaceLabel,
-    required this.onWorkspacePressed,
     required this.onDebugCasesPressed,
     required this.onDebugInspectorPressed,
     required this.onDebugInspectorLongPressed,
@@ -612,7 +605,7 @@ class _GhostHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
-    // Cache only for this configuration. A new workspace, theme or set of
+    // Cache only for this configuration. A new theme or set of
     // actions rebuilds the header, but scrolling past the transition does not.
     const transitionDistance = 40.0;
     Widget? settledHeader;
@@ -650,23 +643,7 @@ class _GhostHeader extends StatelessWidget {
                   onPressed: onMenuPressed,
                   motion: motion,
                 ),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: workspaceLabel == null
-                        ? null
-                        : ChatTopBarButton(
-                            shellKey:
-                                const ValueKey('header-workspace-button-shell'),
-                            buttonKey:
-                                const ValueKey('header-workspace-button'),
-                            tooltip: workspaceLabel!,
-                            onPressed: onWorkspacePressed,
-                            label: workspaceLabel,
-                            motion: motion,
-                          ),
-                  ),
-                ),
+                const Spacer(),
                 ChatTopBarButton(
                   shellKey: const ValueKey('header-new-chat-button-shell'),
                   buttonKey: const ValueKey('header-new-chat-button'),
@@ -779,24 +756,39 @@ class _MeasuredBottomOverlayHostState
   }
 }
 
-class _ScrollToBottomButton extends StatelessWidget {
+class _ScrollToBottomButton extends ConsumerWidget {
   const _ScrollToBottomButton({required this.onPressed});
 
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    return Material(
-      key: const ValueKey('scroll-to-bottom-button-shell'),
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      color: Theme.of(context).extension<AppThemeSpec>()!.paper,
-      elevation: 2,
-      child: AppToolbarButton(
-        buttonKey: const ValueKey('scroll-to-bottom-button'),
-        tooltip: '滑动到底部',
-        onPressed: onPressed,
-        icon: Icons.keyboard_arrow_down_rounded,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final group = ref.watch(currentGroupProvider);
+    final id = group?.id;
+    final hasResult = id != null &&
+        group?.backendId == localAgentBackendId &&
+        ref
+            .watch(chatReadingPositionProvider)
+            .hasNewResult(id, ref.watch(messagesProvider));
+    final colors = AppThemeSpec.of(context);
+    return Badge(
+      key: const ValueKey('chat-new-result-indicator'),
+      isLabelVisible: hasResult,
+      backgroundColor: colors.workflowRunning,
+      alignment: const AlignmentDirectional(0.78, -0.78),
+      smallSize: 9,
+      child: Material(
+        key: const ValueKey('scroll-to-bottom-button-shell'),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        color: colors.paper,
+        elevation: 2,
+        child: AppToolbarButton(
+          buttonKey: const ValueKey('scroll-to-bottom-button'),
+          tooltip: hasResult ? '查看新回答' : '滑动到底部',
+          onPressed: onPressed,
+          icon: Icons.keyboard_arrow_down_rounded,
+        ),
       ),
     );
   }

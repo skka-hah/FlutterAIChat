@@ -18,6 +18,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/chat_top_bar_button.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
@@ -277,7 +278,8 @@ void main() {
         inExclusiveRange(0, gatheredProgress));
   });
 
-  testWidgets('chat page shows current workspace badge', (tester) async {
+  testWidgets('automatic file storage stays invisible in the chat header',
+      (tester) async {
     final container = ProviderContainer(
       overrides: [
         chatSessionCoordinatorProvider
@@ -293,11 +295,8 @@ void main() {
         hasMoreMessagesProvider.overrideWith((ref) => false),
       ],
     );
-    container.read(currentGroupProvider.notifier).state = ChatGroup(
-      id: 1,
-      title: 'Workspace chat',
-      workspaceId: 'ws_20260602_a3k9qx',
-    );
+    final group = ChatGroup(id: 1, title: 'Writing');
+    container.read(currentGroupProvider.notifier).state = group;
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
@@ -311,7 +310,20 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('ws_20260602_a3k9qx'), findsOneWidget);
+    const storageId = 'ws_20260602_a3k9qx';
+    final menu = find.byTooltip('会话列表');
+    final initialBounds = tester.getRect(menu);
+    container.read(currentGroupProvider.notifier).state =
+        group.copyWith(workspaceId: storageId);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(tester.getRect(menu), initialBounds);
+    expect(find.byTooltip('新建对话'), findsOneWidget);
+    expect(find.byTooltip(storageId), findsNothing);
+    expect(find.textContaining(storageId), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(container.read(currentGroupProvider)?.workspaceId, storageId);
   });
 
   testWidgets('chat page anchors viewport near the latest turn end',
@@ -1447,6 +1459,12 @@ void main() {
     await tester.pump();
 
     expect(find.byType(ChatMessageListSkeleton), findsOneWidget);
+    final loading = find.descendant(
+      of: find.byType(ChatMessageListSkeleton),
+      matching: find.byType(ActionMark),
+    );
+    expect(tester.widget<ActionMark>(loading).running, isTrue);
+    expect(find.text('正在加载会话'), findsOneWidget);
     expect(find.byType(ChatMessageList), findsNothing);
     expect(coordinator.loadGroupsCallCount, 0);
   });

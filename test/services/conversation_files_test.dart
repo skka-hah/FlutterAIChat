@@ -1,0 +1,309 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/artifact/artifact_type.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
+import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
+import 'package:ai_chat/services/conversation_files.dart';
+import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
+import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
+import 'package:ai_chat/storage/local_chat_history.dart';
+import 'package:ai_chat/storage/web_chat_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  const workspace = 'shared';
+  const base = '/workspaces/$workspace';
+  // Equal timestamps exercise the message ID tie-breaker on both stores.
+  final time = DateTime(2026, 1, 1);
+
+  for (final web in [false, true]) {
+    group(web ? 'Web conversation files' : 'SQLite conversation files', () {
+      late LocalChatHistory history;
+      late int chat;
+      late FileToolRootService root;
+
+      setUp(() async {
+        if (web) {
+          SharedPreferences.setMockInitialValues({});
+          history = WebChatStorage(await SharedPreferences.getInstance());
+        } else {
+          final storage = DatabaseHelper(
+              databaseName:
+                  'conversation-files-${DateTime.now().microsecondsSinceEpoch}.db');
+          final db = await storage.database;
+          addTearDown(() async {
+            await db.close();
+            await databaseFactory.deleteDatabase(db.path);
+          });
+          history = storage;
+        }
+        chat = await history
+            .insertGroup(ChatGroup(title: 'A', workspaceId: workspace));
+        final dir =
+            await Directory.systemTemp.createTemp('conversation-files-');
+        addTearDown(() => dir.delete(recursive: true));
+        root = FileToolRootService(rootDirectory: dir);
+      });
+
+      Future<int> result(String tool, Map<String, dynamic> data,
+              {int? owner,
+              String? call,
+              ToolExecutionStatus status = ToolExecutionStatus.success,
+              MessageContentType type = MessageContentType.toolResult}) =>
+          history.insertMessage(
+              ChatMessage(
+                text: tool,
+                timestamp: time,
+                status: MessageStatus.completed,
+                role: MessageRole.assistant,
+                contentType: type,
+                payloadJson: ToolResult(
+                  toolName: tool,
+                  status: status,
+                  data: data,
+                  providerCallId: call,
+                ).toJson(),
+              ),
+              owner ?? chat);
+
+      Future<int> mutate(String tool, String path, {int? owner}) =>
+          result(tool, {'filePath': path}, owner: owner);
+
+      test('lists older outputs by conversation even in a shared directory',
+          () async {
+        final other = await history
+            .insertGroup(ChatGroup(title: 'B', workspaceId: workspace));
+        final remote = await history.insertGroup(ChatGroup(
+            title: 'Remote', backendId: 'remote', workspaceId: workspace));
+        final early = await mutate('Write', '$base/a/notes.md');
+        await mutate('Write', '$base/b/other.md', owner: other);
+        await mutate('Write', '$base/remote.md', owner: remote);
+        for (var i = 0; i < 40; i++) {
+          await history.insertMessage(
+              ChatMessage(
+                  text: 'Question $i', role: MessageRole.user, timestamp: time),
+              chat);
+        }
+        final latest = await mutate('Write', '$base/latest.txt');
+        expect((await history.historyPage(chat)).hasMore, isTrue);
+        final files = await loadConversationFiles(history, chat);
+        expect(files.map((f) => f.messageId), [latest, early]);
+        expect(files.map((f) => f.name), ['latest.txt', 'notes.md']);
+        expect((await loadConversationFiles(history, other)).single.name,
+            'other.md');
+        expect(await loadConversationFiles(history, remote), isEmpty);
+        expect(await loadConversationFiles(history, -1), isEmpty);
+        expect(
+            await loadConversationFiles(history, chat, cancelled: () => true),
+            isEmpty);
+      });
+
+      test(
+          'ignores proposals, read-only tools, failed operations and unsafe paths',
+          () async {
+        const valid = '$base/kept.txt';
+        final saved = await mutate('Write', valid);
+        await result('Write', {'filePath': '$base/proposed'},
+            type: MessageContentType.toolInvocation);
+        await result('Delete', {'filePath': valid},
+            status: ToolExecutionStatus.failure);
+        await result('Write', {'filePath': '$base/failed'},
+            status: ToolExecutionStatus.failure);
+        await mutate('Read', '$base/read.txt');
+        await mutate('share_result', '$base/shared.txt');
+        for (final path in [
+          '/memories/MEMORY.md',
+          '/skills/guide.md',
+          'workspaces/shared/doc.txt',
+          '/workspaces//empty',
+          '$base/',
+          '$base/../another/escape',
+          '$base/./bad',
+          '$base/a\\b',
+          '$base/x\x00y',
+          'https://example.org/file',
+        ]) {
+          await mutate('Write', path);
+        }
+        final kept = (await loadConversationFiles(history, chat)).single;
+        expect(kept.messageId, saved);
+        expect(kept.agentPath, valid);
+      });
+
+      test('replays edits, recursive deletes and recreation in write order',
+          () async {
+        const path = '$base/draft/figure.svg';
+        await result('create_artifact', {
+          'artifactId': 'figure',
+          'title': '图示.svg',
+          'type': 'svg',
+          'sourcePath': path,
+        });
+        final edit = await mutate('Edit', path);
+        final edited = (await loadConversationFiles(history, chat)).single;
+        expect(edited.name, '图示.svg');
+        expect(edited.visual?.type, ArtifactType.svg);
+        expect(edited.messageId, edit);
+        await mutate('Write', '$base/draft/nested/notes.md');
+        await mutate('Write', '$base/draft-2/kept.md');
+        await mutate('Delete', '$base/draft');
+        final rewrite = await mutate('Write', path);
+        final files = await loadConversationFiles(history, chat);
+        expect(files.map((f) => f.name), ['figure.svg', 'kept.md']);
+        expect(files.first.messageId, rewrite);
+        expect(files.first.visual, isNull);
+        await mutate('Delete', path);
+        expect((await loadConversationFiles(history, chat)).single.name,
+            'kept.md');
+      });
+
+      test('reopens the exact saved visual when titles and IDs are reused',
+          () async {
+        final artifacts = ArtifactFileStorageService(
+          rootDirectory: root.rootDirectory,
+          workspaceIdResolver: (_) async => workspace,
+        );
+        for (final version in ['first', 'second']) {
+          final output = await artifacts.saveArtifactSource(
+              groupId: chat,
+              artifactId: 'chart',
+              title: '趋势',
+              type: ArtifactType.html,
+              source: '<p>$version</p>');
+          await result('create_artifact', output.toJson(), call: version);
+        }
+        final files = await loadConversationFiles(history, chat);
+        expect(files, hasLength(2));
+        expect(files.map((f) => f.name), everyElement('趋势.html'));
+        expect(files.map((f) => f.visual?.callId), ['second', 'first']);
+        expect(files.first.agentPath, isNot(files.last.agentPath));
+        expect(utf8.decode(await files.first.readBytes(root)), '<p>second</p>');
+        expect(utf8.decode(await files.last.readBytes(root)), '<p>first</p>');
+        await expectLater(files.first.readBytes(null), throwsStateError);
+      });
+
+      test(
+          'keeps document extracts, uploaded photos and generated images distinct',
+          () async {
+        final upload = await history.insertMessage(
+            ChatMessage(text: '资料', role: MessageRole.user, timestamp: time),
+            chat);
+        final photo = ChatAttachment.image(
+          localId: 'photo',
+          fileName: 'photo.png',
+          mimeType: 'image/png',
+          status: ChatAttachmentStatus.ready,
+          localPath: '/workspaces/.default/attachments/persisted/photo.png',
+        );
+        await history.insertMessageAttachments(upload, [
+          ChatAttachment(
+            localId: 'doc',
+            fileName: '文档.pdf',
+            mimeType: 'application/pdf',
+            status: ChatAttachmentStatus.ready,
+            kind: ChatAttachmentKind.document,
+            source: ChatAttachmentSource.localFile,
+            providerFileRefJson: const {'text': '正文', 'truncated': true},
+          ),
+          photo,
+          photo.copyWith(localId: 'bad', status: ChatAttachmentStatus.failed),
+          photo.copyWith(
+              localId: 'escape', localPath: '$base/../other/photo.png'),
+        ]);
+        final output = photo.copyWith(
+            localId: 'output',
+            fileName: '绘图.png',
+            localPath: '$base/attachments/generated/output.png');
+        final generation = await result('generate_image', {
+          'generatedImages': [output.toJson()]
+        });
+        await history.insertMessageAttachments(generation, [output]);
+        final failed = await result('generate_image', {},
+            status: ToolExecutionStatus.failure);
+        await history.insertMessageAttachments(
+            failed, [output.copyWith(localId: 'failed')]);
+        final files = await loadConversationFiles(history, chat);
+        expect(files, hasLength(3));
+        final image = files.first;
+        expect(image.messageId, generation);
+        expect(image.uploaded, isFalse);
+        expect(image.isImage, isTrue);
+        expect(image.attachment?.localId, 'output');
+        final original = files.singleWhere((f) => f.uploaded && f.isImage);
+        expect(original.name, 'photo.png');
+        final document = files.singleWhere((f) => f.isExtract);
+        expect(document.uploaded, isTrue);
+        expect(document.attachment?.documentText, '正文');
+        expect(document.attachment?.documentTruncated, isTrue);
+      });
+
+      test('only opens the recorded version of a shared output', () async {
+        final other = await history
+            .insertGroup(ChatGroup(title: 'B', workspaceId: workspace));
+        final file = root.resolveFile('workspaces/shared/note.txt');
+        await file.parent.create(recursive: true);
+        Future<void> record(int owner, String text, DateTime modified) async {
+          await file.writeAsString(text);
+          await file.setLastModified(modified);
+          final version =
+              FileToolSessionGuard().snapshotForStat(await file.stat());
+          await result(
+              'Write',
+              {
+                'filePath': '$base/note.txt',
+                'fileVersion': version.toJson(),
+              },
+              owner: owner);
+        }
+
+        await record(chat, 'first', time);
+        final early = (await loadConversationFiles(history, chat)).single;
+        expect(utf8.decode(await early.readBytes(root)), 'first');
+        // Change each component of the version independently.
+        await record(other, 'later', time.add(const Duration(days: 1)));
+        await expectLater(
+            early.readBytes(root), throwsA(isA<FileSystemException>()));
+        await record(other, 'different length', time);
+        await expectLater(
+            early.readBytes(root), throwsA(isA<FileSystemException>()));
+        final current = (await loadConversationFiles(history, other)).single;
+        expect(utf8.decode(await current.readBytes(root)), 'different length');
+      });
+
+      test('refuses replaced files and parent directories on open', () async {
+        await mutate('Write', '$base/doc/hello.txt');
+        final entry = (await loadConversationFiles(history, chat)).single;
+        final file = root.resolveFile('workspaces/shared/doc/hello.txt');
+        await file.parent.create(recursive: true);
+        await file.writeAsString('hello');
+        expect(utf8.decode(await entry.readBytes(root)), 'hello');
+        final private = root.resolveFile('memories/hello.txt');
+        await private.parent.create();
+        await private.writeAsString('private');
+        await file.delete();
+        final link = await Link(file.path).create(private.path);
+        await expectLater(
+            entry.readBytes(root), throwsA(isA<FileSystemException>()));
+        await link.delete();
+        await file.parent.delete();
+        await Link(file.parent.path).create(private.parent.path);
+        await expectLater(
+            entry.readBytes(root), throwsA(isA<FileSystemException>()));
+      }, skip: Platform.isWindows);
+    });
+  }
+}
