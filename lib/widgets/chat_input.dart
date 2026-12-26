@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
 
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'shared/app_menu.dart';
@@ -18,8 +19,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/chat_providers.dart';
+import 'chat_follow_up_strip.dart';
 import 'chat_input_attachment_strip.dart';
 import 'chat_photo_sheet.dart';
+import 'voice_conversation_sheet.dart';
+import '../providers/speech_output_provider.dart';
+import '../services/attachments/mobile_input.dart';
 import '../models/speech/speech_input_state.dart';
 import 'context_window/context_window_usage_indicator.dart';
 import '../models/chat/send_message_request.dart';
@@ -83,10 +88,53 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     _listenedVoiceController?.addListener(_handleVoiceStateChanged);
     _listenedFocusNode = ref.read(focusNodeProvider);
     _listenedFocusNode?.addListener(_handleFocusChanged);
+    if (MobileInput.supported) {
+      MobileInput.listen(_acceptSharedFiles);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _acceptSharedFiles());
+    }
+  }
+
+  Future<void> _acceptSharedFiles() async {
+    if (!mounted ||
+        !ref.read(appBootstrapStateProvider).isReady ||
+        ref.read(isInitializingProvider) ||
+        ref.read(currentGroupProvider) == null) {
+      return;
+    }
+    final draft = ref.read(textControllerProvider);
+    try {
+      if (!ref.read(chatBackendCapabilitiesProvider).canAttachFiles) {
+        if (await MobileInput.hasShared && mounted) {
+          throw const FormatException('当前会话不支持附件，请切换到本地会话接收分享');
+        }
+        return;
+      }
+      final items = await MobileInput.read('takeShared', onSkipped: (count) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('有 $count 个文件未添加。一次最多分享 4 个文件，单个不超过 12 MB'),
+          ));
+        }
+      });
+      if (items.isEmpty) return;
+      if (!mounted || !identical(draft, ref.read(textControllerProvider))) {
+        for (final item in items) {
+          await MobileInput.releaseTemporaryImage(item);
+        }
+        throw const FormatException('会话已切换，请在目标会话重新添加文件');
+      }
+      await _prepareAttachments(items);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e is FormatException ? e.message : '无法读取分享的文件，请检查格式和大小'),
+      ));
+    }
   }
 
   @override
   void dispose() {
+    MobileInput.listen(null);
     _removeSlashSuggestionsOverlay();
     _listenedController?.removeListener(_handleTextChanged);
     _listenedVoiceController?.removeListener(_handleVoiceStateChanged);
@@ -159,14 +207,14 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     _syncSlashSuggestionsOverlay();
   }
 
-  Future<void> _preparePhotos(List<ChatAttachment> items,
+  Future<void> _prepareAttachments(List<ChatAttachment> items,
       {bool retry = false}) async {
     final media = ref.read(chatAttachmentStorageServiceProvider);
     final workspace = ref.read(currentGroupProvider)?.workspaceId;
     final storage =
         workspace == null ? media : media?.forWorkspace(() async => workspace);
     final draft = ref.read(composerAttachmentsProvider.notifier);
-    ChatAttachment pending(ChatAttachment p) => storage == null
+    ChatAttachment pending(ChatAttachment p) => storage == null || p.kind == ChatAttachmentKind.document
         ? p
         : p.copyWith(status: ChatAttachmentStatus.preparing);
     draft.state = retry
@@ -181,11 +229,13 @@ class _ChatInputState extends ConsumerState<ChatInput> {
         mounted &&
         identical(draft, ref.read(composerAttachmentsProvider.notifier));
     for (final item in items) {
+      if (item.kind == ChatAttachmentKind.document) continue;
       if (!stillPreparing()) return;
       if (!draft.state.any((p) => p.localId == item.localId)) continue;
       ChatAttachment result;
       try {
         result = await storage.persistSelectedImage(attachment: item);
+        await MobileInput.releaseTemporaryImage(item);
       } catch (error) {
         Logger.w('ChatInput', 'Failed to prepare photo: ${error.runtimeType}');
         result = item.copyWith(status: ChatAttachmentStatus.failed);
@@ -217,12 +267,16 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     final runtime = ref.read(currentSessionRuntimeConfigProvider);
     final providers = await repository.getProviders();
     final saved = runtime == null ? await repository.getSelectionState() : null;
-    final displayedModel = _displaySelection(
+    final selection = _displaySelection(
             providers,
             runtime?.providerId ?? saved?.selectedProviderId,
-            runtime?.modelId ?? saved?.selectedModelId)
-        ?.$2;
-    final nextLabel = displayedModel?.displayName;
+            runtime?.modelId ?? saved?.selectedModelId);
+    // An existing session keeps its model until the user changes it. Do not
+    // show a fallback model as active after a provider or model was removed.
+    final missing = runtime != null && (selection?.$1.id != runtime.providerId ||
+        selection?.$2?.id != runtime.modelId);
+    final displayedModel = missing ? null : selection?.$2;
+    final nextLabel = missing ? '${runtime.modelId} · 不可用' : displayedModel?.displayName;
     if (!mounted ||
         !identical(ref.read(currentGroupProvider), modelGroup) ||
         ref.read(currentSessionRuntimeConfigProvider) != runtime) {
@@ -331,6 +385,14 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   Widget build(BuildContext context) {
     final sendPhase = ref.watch(sendPhaseProvider);
     final bootstrapState = ref.watch(appBootstrapStateProvider);
+    if (MobileInput.supported) {
+      ref.listen(isInitializingProvider, (previous, next) {
+        if (previous == true && !next) _acceptSharedFiles();
+      });
+      ref.listen(appBootstrapStateProvider, (previous, next) {
+        if (next.isReady && previous?.isReady != true) _acceptSharedFiles();
+      });
+    }
     final textController = ref.watch(textControllerProvider);
     final focusNode = ref.watch(focusNodeProvider);
     final chatController = ref.read(chatControllerProvider);
@@ -358,11 +420,11 @@ class _ChatInputState extends ConsumerState<ChatInput> {
             !identical(textController, ref.read(textControllerProvider))) {
           return;
         }
-        await _preparePhotos(picked);
+        await _prepareAttachments(picked);
       } catch (error) {
         if (!context.mounted) return;
         final reason =
-            error is FormatException ? error.message : '无法读取照片，请检查权限或重新选择';
+            error is FormatException ? error.message : '无法读取附件，请检查格式、大小或访问权限';
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(reason)));
       } finally {
@@ -394,6 +456,8 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     }
     if (settingsRepository != null) {
       final repository = settingsRepository;
+      // Session selection loads the persisted model after the group changes.
+      ref.watch(currentSessionRuntimeConfigProvider);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _refreshModelChipLabel(repository);
@@ -402,8 +466,14 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     }
     final voiceState = voiceInputController?.state;
     final hasVoiceInput = voiceInputController != null;
+    final voiceConfig = ref.watch(speechInputConfigProvider).valueOrNull;
     final isVoiceListening = voiceState?.isListening ?? false;
     final isVoiceSessionActive = voiceState?.isSessionActive ?? false;
+    final voiceActivity = switch (voiceState?.phase) {
+      SpeechInputPhase.connecting => ActionGlyph.process,
+      SpeechInputPhase.finalizing => ActionGlyph.writing,
+      _ => null,
+    };
 
     final bottomSafeArea = MediaQuery.of(context).padding.bottom;
     final keyboardHeight = MediaQuery.of(context).viewInsets.bottom;
@@ -651,16 +721,6 @@ class _ChatInputState extends ConsumerState<ChatInput> {
             'followUp': followUp?.name,
           },
         );
-        if (followUp != null && ownsDraft() && submission.isLatest) {
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(
-              content: Text(followUp == SendMessageDispatchMode.queue
-                  ? '已排到下一轮'
-                  : '补充已提交，本轮来不及处理时将排到下一轮'),
-              behavior: SnackBarBehavior.floating,
-            ));
-        }
       } catch (error, stackTrace) {
         Logger.e('ChatInput', 'send message request failed', error);
         Logger.e('ChatInput', 'send message request stack trace', stackTrace);
@@ -774,6 +834,11 @@ class _ChatInputState extends ConsumerState<ChatInput> {
       await _refreshModelChipLabel(repository);
     }
 
+    ref.listen(modelPickerRequestProvider(ref.watch(currentGroupProvider)?.id),
+        (_, __) {
+      if (mounted && isLocalBackend) unawaited(openModelPicker());
+    });
+
     final modelChipLabel = !isLocalBackend
         ? backendId.toUpperCase()
         : settingsRepository == null
@@ -844,9 +909,11 @@ class _ChatInputState extends ConsumerState<ChatInput> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                colors.paper.withValues(alpha: 0.76),
-                colors.paper.withValues(alpha: 0.84),
-                colors.paper.withValues(alpha: 0.92),
+                // Keep the composer legible over text and photos without
+                // re-filtering the scrolling timeline on every frame.
+                colors.paper.withValues(alpha: 0.96),
+                colors.paper.withValues(alpha: 0.98),
+                colors.paper.withValues(alpha: 0.99),
               ],
               stops: const [0, 0.42, 1],
             ),
@@ -878,8 +945,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(radius.lg + 8),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
+            child: RepaintBoundary(
               child: AnimatedContainer(
                 duration: context.motionDuration(colors.core.motion.quick),
                 curve: colors.core.motion.easeOut,
@@ -910,6 +976,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                         key: const ValueKey('chat-input-panel'),
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (isLocalBackend) const ChatFollowUpStrip(),
                           Semantics(
                             container: true,
                             textField: true,
@@ -973,17 +1040,25 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                                               'chat-input-voice-status'),
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            Container(
-                                              key: const ValueKey(
-                                                'chat-input-voice-status-dot',
+                                            if (voiceActivity != null)
+                                              ActionMark(
+                                                glyph: voiceActivity,
+                                                running: true,
+                                                size: 14,
+                                              )
+                                            else
+                                              Container(
+                                                key: const ValueKey(
+                                                  'chat-input-voice-status-dot',
+                                                ),
+                                                width: 8,
+                                                height: 8,
+                                                margin: const EdgeInsets.all(3),
+                                                decoration: BoxDecoration(
+                                                  color: colors.workflowRunning,
+                                                  shape: BoxShape.circle,
+                                                ),
                                               ),
-                                              width: 8,
-                                              height: 8,
-                                              decoration: BoxDecoration(
-                                                color: colors.workflowRunning,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
                                             SizedBox(width: spacing.xxs + 2),
                                             Text(
                                               switch (voiceState?.phase) {
@@ -1071,7 +1146,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                             ChatInputAttachmentStrip(
                               attachments: composerAttachments,
                               onRetry: (item) =>
-                                  _preparePhotos([item], retry: true),
+                                  _prepareAttachments([item], retry: true),
                               onReorder: (from, to) {
                                 final photos = [
                                   ...ref.read(composerAttachmentsProvider)
@@ -1135,6 +1210,11 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                                           return;
                                         }
                                         if (isComposerLocked) {
+                                          return;
+                                        }
+                                        await ref.read(speechOutputProvider).stop();
+                                        if (!mounted || !identical(voiceInputController,
+                                            ref.read(voiceInputControllerProvider))) {
                                           return;
                                         }
                                         await voiceInputController.pressStart();
@@ -1206,28 +1286,12 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                                             label: '排到下一轮',
                                           ),
                                       ],
-                                      child: Padding(
+                                      child: SizedBox.square(
                                         key: const ValueKey(
                                             'chat-input-follow-up'),
-                                        padding: EdgeInsets.symmetric(
-                                            horizontal: spacing.xs),
-                                        child: SizedBox(
-                                          height: 44,
-                                          child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text('追加',
-                                                    style: context.uiType(14,
-                                                        color: colors.actionInk,
-                                                        weight:
-                                                            FontWeight.w500)),
-                                                Icon(
-                                                    Icons
-                                                        .keyboard_arrow_down_rounded,
-                                                    size: 16,
-                                                    color: colors.actionInk),
-                                              ]),
-                                        ),
+                                        dimension: 44,
+                                        child: Icon(Icons.add_comment_outlined,
+                                            size: 20, color: colors.actionInk),
                                       ),
                                     ),
                                   )
@@ -1250,6 +1314,18 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                                     },
                                     orElse: () => const SizedBox.shrink(),
                                   ),
+                                if (voiceConfig != null &&
+                                    voiceConfig.isValid &&
+                                    hasVoiceInput &&
+                                    isLocalBackend &&
+                                    isBootstrapReady &&
+                                    !isBackendBusy &&
+                                    !isVoiceSessionActive &&
+                                    !isAwaitingConfirmation &&
+                                    composerPreviewText.isEmpty &&
+                                    composerAttachments.isEmpty)
+                                  VoiceConversationButton(config: voiceConfig)
+                                else
                                 Semantics(
                                   container: true,
                                   button: true,
@@ -1440,7 +1516,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     required BuildContext context,
     required List<ChatAttachment> attachments,
   }) async {
-    if (attachments.isEmpty) {
+    if (!attachments.any((a) => a.kind == ChatAttachmentKind.image)) {
       return false;
     }
 

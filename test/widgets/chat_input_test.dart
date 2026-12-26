@@ -32,6 +32,7 @@ import 'package:ai_chat/services/speech/speech_to_text_service.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_input.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,7 +98,14 @@ void main() {
     expect(boxShadow!.first.blurRadius, greaterThanOrEqualTo(30));
     expect(boxShadow.first.spreadRadius, greaterThan(0));
     expect(boxShadow[1].color.a, greaterThan(boxShadow.first.color.a));
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(gradient.colors.first.a, greaterThan(.9));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-input-dock')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('chat input stays editable but disables send while booting',
@@ -443,7 +451,7 @@ void main() {
     expect(textField.controller?.text, isEmpty);
   });
 
-  testWidgets('chat input shows active recording visuals while listening', (
+  testWidgets('voice input only animates while connecting and finalizing', (
     tester,
   ) async {
     final harness = _VoiceControllerHarness.create();
@@ -473,10 +481,36 @@ void main() {
       ),
     );
 
-    await harness.controller.pressStart();
+    final permission = Completer<bool>();
+    final connection = Completer<void>();
+    final transcript = Completer<void>();
+    harness.audio.permission = permission.future;
+    // Keep the microphone stream open until releaseStop cancels it. An
+    // already-closed stream can resume outside the widget test clock.
+    final frames = StreamController<Uint8List>(onCancel: () async {});
+    harness.audio.audioFrames = frames.stream;
+    harness.speech.connection = connection.future;
+    harness.speech.transcript = transcript.future;
+    final status = find.byKey(const ValueKey('chat-input-voice-status'));
+    final mark = find.descendant(of: status, matching: find.byType(ActionMark));
+
+    final starting = harness.controller.pressStart();
+    await tester.pump();
+    expect(find.text('等待麦克风授权'), findsOneWidget);
+    expect(mark, findsNothing);
+    permission.complete(true);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('正在连接'), findsOneWidget);
+    expect(tester.widget<ActionMark>(mark).running, isTrue);
+
+    connection.complete();
+    await tester.pump();
+    await starting;
     await tester.pump();
 
     expect(find.text('正在聆听'), findsOneWidget);
+    expect(mark, findsNothing);
 
     final colors = Theme.of(
       tester.element(find.byType(ChatInput)),
@@ -486,6 +520,19 @@ void main() {
     );
     final micDecoration = micContainer.decoration! as BoxDecoration;
     expect(micDecoration.color, colors.workflowRunning.withValues(alpha: 0.16));
+
+    final stopping = harness.controller.releaseStop();
+    await tester.pump();
+    expect(find.text('正在整理文字'), findsOneWidget);
+    expect(tester.widget<ActionMark>(mark).glyph, ActionGlyph.writing);
+    expect(harness.speech.finishCallCount, 1);
+    transcript.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(harness.controller.state.isSessionActive, isFalse);
+    await stopping;
+    unawaited(frames.close());
+    expect(status, findsNothing);
   });
 
   testWidgets('chat input keeps second row reserved for context usage info', (
@@ -668,6 +715,13 @@ void main() {
     expect(find.byKey(const ValueKey('chat-input-model-menu')), findsNothing);
     expect(editor.hasFocus, isFalse);
     expect(find.text('AIGoCode'), findsNothing);
+    final groupId = container.read(currentGroupProvider)?.id;
+    container.read(modelPickerRequestProvider(groupId).notifier).state++;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-input-model-menu')), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(container.read(messagesProvider), isEmpty);
   });
 
   testWidgets('chat input model chip updates immediately after selecting model',
@@ -729,6 +783,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('gpt-5.4'), findsOneWidget);
+    expect(find.text('gpt-4o-mini'), findsNothing);
+    container.read(currentSessionRuntimeConfigProvider.notifier).state =
+        SessionRuntimeConfig(
+          groupId: 7,
+          providerId: 'aigocode',
+          modelId: 'retired-model',
+          providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        );
+    await tester.pumpAndSettle();
+    expect(find.text('retired-model · 不可用'), findsOneWidget);
     expect(find.text('gpt-4o-mini'), findsNothing);
   });
 
@@ -1292,6 +1356,8 @@ void main() {
         expect(find.byKey(const ValueKey('chat-input-model-chip')),
             findsOneWidget);
         expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+        expect(find.text('追加'), findsNothing);
+        expect(find.byTooltip('追加要求'), findsOneWidget);
         await tester.tap(followUp);
         await tester.pumpAndSettle();
         expect(find.text('补充本轮'), findsOneWidget);
@@ -1301,9 +1367,84 @@ void main() {
         expect(recorder.sentRequests.single.dispatchMode, mode);
         expect(recorder.sentRequests.single.text, '补充资料');
         expect(scope.read(textControllerProvider).text, isEmpty);
-        expect(find.textContaining(steer ? '补充已提交' : '已排到下一轮'), findsOneWidget);
+        // The recording controller only records inputs. A receipt must be
+        // driven by the queue, not by sendMessageRequest returning.
+        expect(find.byTooltip('撤回追加'), findsNothing);
+        final queue = scope.read(followUpDispatchQueueProvider(1));
+        queue.enqueue(groupId: 1, request: recorder.sentRequests.single);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(steer ? '补充待处理' : '已排到下一轮'),
+            findsOneWidget);
+        expect(find.byTooltip('撤回追加'), findsOneWidget);
+        final claimed =
+            steer ? queue.takeSteerForPlanner(1) : queue.takeNextTurn(1);
+        await tester.pump();
+        final delivering = find.byWidgetPredicate((w) =>
+            w is ActionMark &&
+            w.running &&
+            w.glyph == (steer ? ActionGlyph.write : ActionGlyph.share));
+        expect(delivering, findsOneWidget);
+        expect(find.byTooltip('撤回追加'), findsNothing);
+        expect(find.textContaining(steer ? '正在加入本轮' : '下一轮待发送'),
+            findsOneWidget);
+        queue.acknowledge(claimed);
+        await tester.pumpAndSettle();
+        expect(delivering, findsNothing);
+        expect(find.textContaining(steer ? '已加入本轮' : '下一轮已发送'),
+            findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(queue.entriesForGroup(1), isEmpty);
         expect(followUp, findsNothing);
         expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+      });
+    }
+
+    for (final withdrawn in [false, true]) {
+      testWidgets(
+          'recover ${withdrawn ? "withdrawn" : "failed"} input only in '
+          'its original empty composer', (tester) async {
+        final scope = await pumpInput(tester, phase: ChatSendPhase.executingTool);
+        final queue = scope.read(followUpDispatchQueueProvider(1));
+        final photo = ChatAttachment.image(
+            localId: 'photo',
+            fileName: 'photo.png',
+            mimeType: 'image/png',
+            status: ChatAttachmentStatus.ready);
+        queue.enqueue(
+          groupId: 1,
+          request: SendMessageRequest(text: '  补充内容 ', attachments: [photo]),
+        );
+        await tester.pumpAndSettle();
+        if (withdrawn) {
+          await tester.tap(find.byTooltip('撤回追加'));
+        } else {
+          queue.reject(queue.takeNextTurn(1));
+        }
+        await tester.pumpAndSettle();
+        expect(find.textContaining(withdrawn ? '追加已取消' : '追加发送失败'),
+            findsOneWidget);
+        expect(queue.takeNextTurn(1), isEmpty);
+        final original = scope.read(currentGroupProvider);
+        scope.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: 2, title: 'B');
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('放回输入框'), findsNothing);
+        expect(find.textContaining('补充内容'), findsNothing);
+        scope.read(currentGroupProvider.notifier).state = original;
+        await tester.pumpAndSettle();
+        await tester.enterText(field, '新草稿');
+        await tester.tap(find.byTooltip('放回输入框'));
+        await tester.pumpAndSettle();
+        expect(scope.read(textControllerProvider).text, '新草稿');
+        expect(scope.read(composerAttachmentsProvider), isEmpty);
+        await tester.enterText(field, '');
+        await tester.tap(find.byTooltip('放回输入框'));
+        await tester.pumpAndSettle();
+        expect(scope.read(textControllerProvider).text, '  补充内容 ');
+        expect(scope.read(composerAttachmentsProvider), [photo]);
+        expect(queue.entriesForGroup(1), isEmpty);
+        expect(recorder.sentRequests, isEmpty);
       });
     }
 
@@ -2203,6 +2344,8 @@ class _FakeSpeechToTextService implements SpeechToTextService {
 
   int startCallCount = 0;
   int finishCallCount = 0;
+  Future<void>? connection;
+  Future<void>? transcript;
 
   @override
   Stream<Object> get errors => _errorController.stream;
@@ -2227,6 +2370,7 @@ class _FakeSpeechToTextService implements SpeechToTextService {
   @override
   Future<void> finishSession() async {
     finishCallCount += 1;
+    if (transcript != null) await transcript;
   }
 
   @override
@@ -2235,18 +2379,21 @@ class _FakeSpeechToTextService implements SpeechToTextService {
   @override
   Future<void> startSession() async {
     startCallCount += 1;
+    if (connection != null) await connection;
   }
 }
 
 class _FakeAudioCaptureService implements AudioCaptureService {
+  Future<bool>? permission;
+
   @override
-  Stream<Uint8List> get audioFrames => const Stream<Uint8List>.empty();
+  Stream<Uint8List> audioFrames = const Stream<Uint8List>.empty();
 
   @override
   Future<void> dispose() async {}
 
   @override
-  Future<bool> requestPermission() async => true;
+  Future<bool> requestPermission() => permission ?? Future.value(true);
 
   @override
   Future<void> start({required int sampleRate}) async {}

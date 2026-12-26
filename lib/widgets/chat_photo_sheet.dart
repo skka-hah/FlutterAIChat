@@ -8,6 +8,8 @@ import '../services/attachments/chat_attachment_picker_service.dart';
 import '../services/attachments/image_picker_chat_attachment_picker_service.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
+import '../services/attachments/mobile_input.dart';
+import 'chat_attachment_image_content.dart';
 import 'shared/app_bottom_sheet.dart';
 
 /// Chooses photos without requesting library access for the system picker.
@@ -23,9 +25,13 @@ Future<List<ChatAttachment>> chooseChatPhotos(
       bodyPadding: EdgeInsets.all(context.appThemeSpec.core.spacing.lg),
       body: const _PhotoSheet());
   if (!context.mounted || choice == null) return [];
-  final more = choice.additional
-      ? (choice.camera ? await picker.takePhoto() : await picker.pickImages())
-      : <ChatAttachment>[];
+  final more = choice.method != null
+      ? await MobileInput.read(choice.method!)
+      : choice.additional
+          ? (choice.camera
+              ? await picker.takePhoto()
+              : await picker.pickImages())
+          : <ChatAttachment>[];
   if (choice.assets.isEmpty) return more;
   final files = <XFile>[];
   for (final asset in choice.assets) {
@@ -41,7 +47,11 @@ Future<List<ChatAttachment>> chooseChatPhotos(
 
 class _Choice {
   const _Choice(
-      {this.camera = false, this.assets = const [], this.additional = false});
+      {this.method,
+      this.camera = false,
+      this.assets = const [],
+      this.additional = false});
+  final String? method;
   final bool camera;
   final bool additional;
   final List<AssetEntity> assets;
@@ -102,6 +112,7 @@ class _PhotoSheetState extends State<_PhotoSheet> {
           title:
               Text(label, style: context.uiType(15, weight: FontWeight.w500)),
           onTap: () => finish(_Choice(
+              method: choice.method,
               camera: choice.camera,
               assets: List.of(_picked),
               additional: true)),
@@ -223,6 +234,10 @@ class _PhotoSheetState extends State<_PhotoSheet> {
       ...[
         action('拍照', Icons.photo_camera_outlined, const _Choice(camera: true)),
         action('从相册选择', Icons.photo_library_outlined, const _Choice()),
+        action(
+            '选择文档', Icons.description_outlined, const _Choice(method: 'pick')),
+        action('从剪贴板添加', Icons.content_paste_rounded,
+            const _Choice(method: 'paste')),
       ],
     ]));
   }
@@ -243,10 +258,17 @@ class _RecentThumbState extends State<_RecentThumb> {
       future: _image,
       builder: (_, result) {
         if (result.hasData) {
-          return Image.memory(result.data!, fit: BoxFit.cover);
+          return Image.memory(
+            result.data!,
+            fit: BoxFit.cover,
+            frameBuilder: (_, image, frame, __) =>
+                frame == null ? const ImageLoadingMark() : image,
+            errorBuilder: (_, __, ___) =>
+                const Icon(Icons.broken_image_outlined),
+          );
         }
         return result.connectionState == ConnectionState.done
             ? const Icon(Icons.broken_image_outlined)
-            : const SizedBox.shrink();
+            : const ImageLoadingMark();
       });
 }

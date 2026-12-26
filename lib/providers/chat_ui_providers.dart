@@ -35,6 +35,34 @@ final isLoadingMoreProvider = StateProvider<bool>((ref) => false);
 // 是否有更多消息提供者
 final hasMoreMessagesProvider = StateProvider<bool>((ref) => true);
 
+/// One navigation request. A fresh object also distinguishes repeated jumps
+/// to the same message from an outstanding async lookup.
+class ChatHistoryTarget {
+  const ChatHistoryTarget(this.groupId, this.messageId,
+      {required this.restoring, this.ready = false});
+
+  /// Session that owns the persisted message.
+  final int groupId;
+
+  /// Stable message identity, independent of timeline row indices.
+  final int messageId;
+
+  /// Restorations do not call attention to the row.
+  final bool restoring;
+
+  /// All rows through the requested message are available for layout.
+  final bool ready;
+}
+
+/// Cleared by the timeline when the requested row has been positioned.
+final chatHistoryTargetProvider =
+    StateProvider<ChatHistoryTarget?>((ref) => null);
+
+/// A recovery action asks the active composer to open its normal model picker.
+/// Only the mounted composer for the matching group observes the request.
+final modelPickerRequestProvider =
+    StateProvider.autoDispose.family<int, int?>((ref, groupId) => 0);
+
 // 初始化状态提供者
 final isInitializingProvider = StateProvider<bool>((ref) => true);
 
