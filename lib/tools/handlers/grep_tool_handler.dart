@@ -4,6 +4,7 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/file_tools/file_tool_discovery_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
@@ -19,8 +20,7 @@ class GrepToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english:
               'Use this when you know a symbol, keyword, phrase, or regex pattern but do not yet know which file contains it. Prefer it for content search rather than reading whole files.',
-          chinese:
-              '当你知道某个符号、关键字、短语或正则模式，但还不知道它出现在哪个文件中时使用。优先用于内容搜索，而不是读取完整文件。',
+          chinese: '当你知道某个符号、关键字、短语或正则模式，但还不知道它出现在哪个文件中时使用。优先用于内容搜索，而不是读取完整文件。',
         ),
         isConcurrencySafe: true,
         supportedPlatforms: ['android', 'ios', 'macos', 'windows', 'linux'],
@@ -34,7 +34,8 @@ class GrepToolHandler extends ToolHandler {
               ),
             ),
             'path': ToolArgumentProperty.string(
-              description: 'Optional agent absolute or relative start directory.',
+              description:
+                  'Optional agent absolute or relative start directory.',
               localizedDescription: LocalizedToolText(
                 english: 'Optional agent absolute or relative start directory.',
                 chinese: '可选的 agent 绝对路径或相对起始目录。',
@@ -48,28 +49,28 @@ class GrepToolHandler extends ToolHandler {
               ),
             ),
             'output_mode': ToolArgumentProperty.string(
-              description: 'Output mode: files_with_matches, content, or count.',
+              description:
+                  'Output mode: files_with_matches, content, or count.',
               localizedDescription: LocalizedToolText(
-                english:
-                    'Output mode: files_with_matches, content, or count.',
+                english: 'Output mode: files_with_matches, content, or count.',
                 chinese: '输出模式，可选 files_with_matches、content、count。',
               ),
               enumValues: ['files_with_matches', 'content', 'count'],
             ),
             'head_limit': ToolArgumentProperty.integer(
-              description: 'Maximum number of matches to return in content mode.',
+              description:
+                  'Maximum number of matches to return in content mode.',
               localizedDescription: LocalizedToolText(
-                english:
-                    'Maximum number of matches to return in content mode.',
+                english: 'Maximum number of matches to return in content mode.',
                 chinese: 'content 模式下最多返回多少条命中。',
               ),
             ),
             'multiline': ToolArgumentProperty(
               type: 'boolean',
-              description: 'Whether the pattern may match across multiple lines.',
+              description:
+                  'Whether the pattern may match across multiple lines.',
               localizedDescription: LocalizedToolText(
-                english:
-                    'Whether the pattern may match across multiple lines.',
+                english: 'Whether the pattern may match across multiple lines.',
                 chinese: '是否允许模式跨多行匹配。',
               ),
             ),
@@ -143,27 +144,36 @@ class GrepToolHandler extends ToolHandler {
       );
     }
 
-    final payload = await fileTools.discoveryService.grep(
-      pattern: context.arguments['pattern'] as String,
-      pathValue: context.arguments['path'] as String?,
-      glob: context.arguments['glob'] as String?,
-      cwd: context.cwd,
-      outputMode:
-          context.arguments['output_mode'] as String? ?? 'files_with_matches',
-      headLimit: context.arguments['head_limit'] as int? ?? 20,
-      multiline: context.arguments['multiline'] == true,
-      caseInsensitive: context.arguments['case_insensitive'] == true,
-      lineNumbers: context.arguments['line_numbers'] == true,
-    );
-    return ToolResult(
-      toolName: 'Grep',
-      status: ToolExecutionStatus.success,
-      summary: '已完成文件内容搜索',
-      data: {
-        'pattern': context.arguments['pattern'],
-        ...payload,
-      },
-    );
+    try {
+      final payload = await fileTools.discoveryService.grep(
+        pattern: context.arguments['pattern'] as String,
+        pathValue: context.arguments['path'] as String?,
+        glob: context.arguments['glob'] as String?,
+        cwd: context.cwd,
+        outputMode:
+            context.arguments['output_mode'] as String? ?? 'files_with_matches',
+        headLimit: context.arguments['head_limit'] as int? ?? 20,
+        multiline: context.arguments['multiline'] == true,
+        caseInsensitive: context.arguments['case_insensitive'] == true,
+        lineNumbers: context.arguments['line_numbers'] == true,
+      );
+      return ToolResult(
+        toolName: 'Grep',
+        status: ToolExecutionStatus.success,
+        summary: '已完成文件内容搜索',
+        data: {
+          'pattern': context.arguments['pattern'],
+          ...payload,
+        },
+      );
+    } on FileToolDiscoveryException catch (error) {
+      return ToolResult(
+        toolName: 'Grep',
+        status: ToolExecutionStatus.failure,
+        summary: '无法访问目录',
+        errorMessage: error.code,
+        data: {if (error.agentPath != null) 'path': error.agentPath},
+      );
+    }
   }
-
 }

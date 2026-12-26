@@ -4,6 +4,7 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/file_tools/file_tool_discovery_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
@@ -34,7 +35,8 @@ class GlobToolHandler extends ToolHandler {
               ),
             ),
             'path': ToolArgumentProperty.string(
-              description: 'Optional agent absolute or relative start directory.',
+              description:
+                  'Optional agent absolute or relative start directory.',
               localizedDescription: LocalizedToolText(
                 english: 'Optional agent absolute or relative start directory.',
                 chinese: '可选的 agent 绝对路径或相对起始目录。',
@@ -78,20 +80,33 @@ class GlobToolHandler extends ToolHandler {
       );
     }
 
-    final matches = await fileTools.discoveryService.glob(
-      pattern: context.arguments['pattern'] as String,
-      pathValue: context.arguments['path'] as String?,
-      cwd: context.cwd,
-    );
-    return ToolResult(
-      toolName: 'Glob',
-      status: ToolExecutionStatus.success,
-      summary: '已查找到 ${matches.length} 个文件',
-      data: {
-        'pattern': context.arguments['pattern'],
-        'matches': matches,
-      },
-    );
+    try {
+      final matches = await fileTools.discoveryService.glob(
+        pattern: context.arguments['pattern'] as String,
+        pathValue: context.arguments['path'] as String?,
+        cwd: context.cwd,
+      );
+      return ToolResult(
+        toolName: 'Glob',
+        status: ToolExecutionStatus.success,
+        summary: '已查找到 ${matches.length} 个文件',
+        data: {
+          'pattern': context.arguments['pattern'],
+          'path': fileTools.pathPolicy
+              .normalizeDirectoryPath(context.arguments['path'] as String?,
+                  cwd: context.cwd)
+              .agentPath,
+          'matches': matches,
+        },
+      );
+    } on FileToolDiscoveryException catch (error) {
+      return ToolResult(
+        toolName: 'Glob',
+        status: ToolExecutionStatus.failure,
+        summary: '无法访问目录',
+        errorMessage: error.code,
+        data: {if (error.agentPath != null) 'path': error.agentPath},
+      );
+    }
   }
-
 }

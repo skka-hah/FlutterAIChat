@@ -13,6 +13,8 @@ class ToolResultContextProjector {
 
   final InvokedSkillReminderBuilder _invokedSkillReminderBuilder;
 
+  /// Returns only evidence supported by the tool payload, including when it
+  /// is empty. Callers must not substitute a display summary during replay.
   String? projectToContextText(ToolResult result) {
     // Partial result data must never turn a failed call into evidence of success.
     if (result.status == ToolExecutionStatus.failure) {
@@ -20,7 +22,9 @@ class ToolResultContextProjector {
     }
     final action = result.externalActionOutcome;
     if (action != null) return _projectActionResult(result, action);
-    final projected = switch (result.toolName.trim()) {
+    final name = _text(result.toolName) ?? 'tool';
+    if (result.data.isEmpty) return '$name completed with empty result.';
+    final projected = switch (name) {
       'web_search' || 'image_search' => _projectWebSearch(result),
       'generate_image' => _projectGenerateImage(result),
       'create_artifact__guideline' => _projectArtifactGuideline(result),
@@ -39,8 +43,11 @@ class ToolResultContextProjector {
     if (projected != null && projected.trim().isNotEmpty) {
       return projected.trim();
     }
-    return _projectFallback(result);
+    return '$name returned structured data. Result details unavailable.';
   }
+
+  String? _text(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : null;
 
   // The planner receives only the projected string, never the raw tool data.
   // Preserve the contract as readable text without replaying UI or trace fields.
@@ -63,25 +70,26 @@ class ToolResultContextProjector {
   }
 
   String? _projectGenerateImage(ToolResult result) {
-    final prompt = result.data['prompt']?.toString().trim();
-    final model = result.data['model']?.toString().trim();
+    final prompt = _text(result.data['prompt']);
+    final model = _text(result.data['model']);
     final rawImages = result.data['generatedImages'];
     if (rawImages is! List || rawImages.isEmpty) {
       return null;
     }
 
-    final imageCount = rawImages.length;
-    final ready = rawImages.whereType<Map>().where((image) {
+    final images = rawImages.whereType<Map>().where((image) =>
+        _text(image['localId']) != null &&
+        (image['kind'] == null || image['kind'] == 'image'));
+    final imageCount = images.length;
+    if (imageCount == 0) return null;
+    final ready = images.where((image) {
       final ref = image['providerFileRefJson'];
       final source =
           image['localPath'] ?? (ref is Map ? ref['data_url'] : null);
-      final id = image['localId'];
       return image['kind'] == 'image' &&
           image['status'] == 'ready' &&
-          id is String &&
-          id.trim().isNotEmpty &&
           source is String &&
-          source.isNotEmpty;
+          source.trim().isNotEmpty;
     }).length;
     final noun = imageCount == 1 ? 'image' : 'images';
     final lines = <String>[
@@ -89,22 +97,19 @@ class ToolResultContextProjector {
       if (ready > 0)
         'Ready for inline display in chat: $ready. Rendering is unverified.',
     ];
-    if (model != null && model.isNotEmpty) {
-      lines.add('model: $model');
-    }
-    if (prompt != null && prompt.isNotEmpty) {
-      lines.add('prompt: $prompt');
-    }
+    if (model != null) lines.add('model: $model');
+    if (prompt != null) lines.add('prompt: $prompt');
     return lines.join('\n');
   }
 
   String? _projectWebSearch(ToolResult result) {
-    final query = result.data['query']?.toString().trim();
+    final query = _text(result.data['query']);
+    final name = result.toolName.trim();
+    final lines = <String>[query == null ? name : '$name query: $query'];
     final rawResults = result.data['results'];
     final results = rawResults is List ? rawResults : const [];
     final images = normalizeWebSearchImages(result.data['images']);
-    if (result.toolName == 'image_search') {
-      final lines = ['image_search query: $query'];
+    if (name == 'image_search') {
       if (images.isEmpty) {
         lines.add(
             'No usable photos. Continue without a photo for this subject.');
@@ -112,13 +117,7 @@ class ToolResultContextProjector {
       _appendPhotos(lines, images);
       return lines.join('\n');
     }
-    if (query == null || query.isEmpty) {
-      return null;
-    }
-    final lines = <String>['web_search query: $query'];
-    if (rawResults is List && results.isEmpty && images.isEmpty) {
-      return '${lines.first}\nresults: empty';
-    }
+    if (rawResults is List && results.isEmpty) lines.add('results: empty');
     // Bound combined excerpts as a search can return up to ten long pages.
     // Keep each result's title and URL available for targeted reading.
     final excerptLimit =
@@ -128,22 +127,19 @@ class ToolResultContextProjector {
       if (item is! Map) {
         continue;
       }
-      final map = Map<String, dynamic>.from(item);
-      final title = map['title']?.toString().trim();
-      final url = map['url']?.toString().trim();
-      final snippet = map['snippet']?.toString().trim();
+      final title = _text(item['title']);
+      final url = _text(item['url']);
+      final snippet = _text(item['snippet']);
       final parts = <String>[];
-      if (title != null && title.isNotEmpty) {
-        parts.add(title);
-      }
-      if (url != null && url.isNotEmpty) {
-        parts.add(url);
-      }
+      if (title != null) parts.add(title);
+      if (url != null && url != title) parts.add(url);
       if (parts.isEmpty) {
         continue;
       }
       lines.add('${i + 1}. ${parts.join(' - ')}');
-      if (snippet != null && snippet.isNotEmpty) {
+      final published = _text(item['publishedDate']);
+      if (published != null) lines.add('publishedDate: $published');
+      if (snippet != null) {
         // Limit planner context only. The original ToolResult retains evidence.
         final excerpt = String.fromCharCodes(snippet.runes.take(excerptLimit));
         lines.add(excerpt.length == snippet.length
@@ -151,8 +147,9 @@ class ToolResultContextProjector {
             : 'snippet: $excerpt… [truncated, use fetch_webpage for details]');
       }
     }
+    if (lines.length == 1) lines.add('results: unavailable');
     _appendPhotos(lines, images);
-    return lines.length > 1 ? lines.join('\n') : null;
+    return lines.join('\n');
   }
 
   void _appendPhotos(List<String> lines, List<Map<String, String>> images) {
@@ -171,40 +168,59 @@ class ToolResultContextProjector {
   }
 
   String? _projectFetchWebpage(ToolResult result) {
-    final url = result.data['url']?.toString().trim();
-    final title = result.data['title']?.toString().trim();
-    final processed = result.data['processedContent']?.toString().trim();
+    final url = _text(result.data['url']);
+    final finalUrl = _text(result.data['finalUrl']);
+    final title = _text(result.data['title']);
+    final processed = _text(result.data['processedContent']);
     final chunks = result.data['chunks'];
-    final lines = <String>[];
-    if (url != null && url.isNotEmpty) {
-      lines.add('fetch_webpage url: $url');
-    }
-    if (title != null && title.isNotEmpty) {
-      lines.add('title: $title');
-    }
-    if (processed != null && processed.isNotEmpty) {
-      lines.add(processed);
-    } else if (chunks is List && chunks.isNotEmpty) {
-      final chunk = chunks.first;
-      if (chunk is Map) {
-        final text = chunk['text']?.toString().trim();
-        if (text != null && text.isNotEmpty) {
-          lines.add(text);
+    final content = processed ??
+        (chunks is List
+            ? chunks
+                .whereType<Map>()
+                .map((chunk) => _text(chunk['text']))
+                .whereType<String>()
+                .join('\n')
+            : '');
+    final lines = <String>[
+      if (url != null) 'fetch_webpage url: $url',
+      if (finalUrl != null && finalUrl != url) 'finalUrl: $finalUrl',
+      if (title != null) 'title: $title',
+    ];
+    if (content.isEmpty) {
+      lines.add('content: unavailable');
+    } else {
+      // A side-model fallback may contain the entire page. Bound only the
+      // planner view and keep its truncation separate from input clipping.
+      if (result.data['processedByModel'] == true) {
+        lines.add('model-processed page content:');
+        if (result.data['inputTruncated'] == true) {
+          lines.add('[source text truncated before processing]');
         }
+      } else if (result.data['processedByModel'] == false) {
+        lines.add('readable text:');
+      }
+      // Raw pages may include navigation and repeated page furniture. Avoid
+      // exhausting a turn's context when several pages fall back together.
+      final limit = result.data['processedByModel'] == false ? 3000 : 12000;
+      final excerpt = String.fromCharCodes(content.runes.take(limit));
+      lines.add(excerpt);
+      if (excerpt.length < content.length) {
+        lines.add('[page content truncated]');
       }
     }
     _appendPhotos(lines, normalizeWebSearchImages(result.data['images']));
-    return lines.isEmpty ? null : lines.join('\n');
+    return lines.join('\n');
   }
 
   String? _projectSearchChatHistory(ToolResult result) {
-    final query = result.data['query']?.toString().trim();
+    final query = _text(result.data['query']);
     final rawMatches = result.data['matches'];
     final matches = rawMatches is List ? rawMatches : const [];
     final lines = <String>[];
-    if (query != null && query.isNotEmpty) {
+    if (query != null) {
       lines.add('search_chat_history query: $query');
     }
+    final headerLength = lines.length;
     if (rawMatches is List && matches.isEmpty) {
       lines.add('matches: empty');
     }
@@ -214,27 +230,27 @@ class ToolResultContextProjector {
       if (item is! Map) {
         continue;
       }
-      final map = Map<String, dynamic>.from(item);
-      final text = map['text']?.toString().trim();
-      if (text != null && text.isNotEmpty) {
+      final text = _text(item['text']);
+      if (text != null) {
         lines.add('${i + 1}. $text');
         final source = [
           for (final key in const ['id', 'role', 'timestamp'])
-            if (map[key] != null) '$key: ${map[key]}',
+            if (item[key] is String || item[key] is int) '$key: ${item[key]}',
         ];
         if (source.isNotEmpty) lines.add(source.join(', '));
       }
     }
-    return lines.isEmpty ? null : lines.join('\n');
+    if (lines.length == headerLength) lines.add('matches: unavailable');
+    return lines.join('\n');
   }
 
   String? _projectFileResult(ToolResult result) {
-    final path = result.data['filePath']?.toString().trim() ??
-        result.data['path']?.toString().trim() ??
-        result.data['sourcePath']?.toString().trim();
-    final message = result.data['message']?.toString().trim();
+    final path = _text(result.data['filePath']) ??
+        _text(result.data['path']) ??
+        _text(result.data['sourcePath']);
+    final message = _text(result.data['message']);
     final lines = <String>[];
-    if (path != null && path.isNotEmpty) {
+    if (path != null) {
       lines.add('${result.toolName} path: $path');
     }
     final content = result.data['content'];
@@ -251,7 +267,9 @@ class ToolResultContextProjector {
             'startLine: $start, linesReturned: $count, totalLines: $total');
         if (total == 0) {
           lines.add('empty file');
-        } else if (count > 0 && start - 1 + count < total) {
+        } else if (count == 0 && start > total && total > 0) {
+          lines.add('End of file. Read offset range: 0–${total - 1}.');
+        } else if (count > 0 && start > 0 && start - 1 + count < total) {
           // The Read argument is zero-based. A clipped final line alone
           // doesn't imply another page.
           lines.add('next Read offset: ${start - 1 + count}');
@@ -271,20 +289,44 @@ class ToolResultContextProjector {
         source.trim().isNotEmpty) {
       lines.add('Artifact $artifactId created for inline display in chat. '
           'Rendering is unverified.');
-    } else if (message != null && message.isNotEmpty) {
+    } else if (message != null) {
       lines.add(message);
+    }
+    if (result.toolName == 'Read') {
+      lines.add('content: unavailable');
+    }
+    // FileToolWriteOutcome shares defaults across mutations. Only fields
+    // belonging to this operation are meaningful. Previews stay in the UI.
+    if (result.toolName == 'Write' || result.toolName == 'Edit') {
+      final existed = result.data['filePreviouslyExisted'];
+      if (existed is bool) lines.add('filePreviouslyExisted: $existed');
+      for (final key in [
+        'oldLength',
+        'newLength',
+        if (result.toolName == 'Edit') 'replacementCount'
+      ]) {
+        if (result.data[key] is int) lines.add('$key: ${result.data[key]}');
+      }
+    } else if (result.toolName == 'Delete') {
+      final type = result.data['deletedType'];
+      if (type == 'file' || type == 'directory') {
+        lines.add('deletedType: $type');
+      }
+      for (final key in const ['deletedFileCount', 'deletedDirectoryCount']) {
+        if (result.data[key] is int) lines.add('$key: ${result.data[key]}');
+      }
     }
     return lines.isEmpty ? null : lines.join('\n');
   }
 
   String? _projectDiscoveryResult(ToolResult result) {
     final lines = <String>[];
-    final path = result.data['path']?.toString().trim();
-    final pattern = result.data['pattern']?.toString().trim();
-    if (path != null && path.isNotEmpty) {
+    final path = _text(result.data['path']);
+    final pattern = _text(result.data['pattern']);
+    if (path != null) {
       lines.add('${result.toolName} path: $path');
     }
-    if (pattern != null && pattern.isNotEmpty) {
+    if (pattern != null) {
       lines.add('pattern: $pattern');
     }
 
@@ -298,25 +340,36 @@ class ToolResultContextProjector {
       _ => 'matches',
     };
     final values = result.data[key];
-    final items = switch (values) {
-      List list => list,
-      Map counts => counts.entries.map((e) => '${e.key}: ${e.value}').toList(),
-      _ => null,
-    };
+    final Iterable<Object?>? items;
+    if (key == 'counts') {
+      items = values is Map ? values.entries : null;
+    } else {
+      items = values is List ? values : null;
+    }
+    final headerLength = lines.length;
     if (items != null) {
       // Keep unbounded directory listings and path sets out of the transcript.
       // Content matches already carry a file-tool character and line budget.
-      final limit = mode == 'content' ? items.length : 50;
-      if (items.isEmpty) lines.add('$key: empty');
+      final limit =
+          result.toolName == 'Grep' && mode == 'content' ? items.length : 50;
+      if (items.isEmpty && result.data['truncated'] != true) {
+        lines.add('$key: empty');
+      }
       for (final item in items.take(limit)) {
-        if (item is String) {
+        if (item is String && item.isNotEmpty) {
           lines.add(item);
+        } else if (item is MapEntry &&
+            item.key is String &&
+            item.value is int) {
+          lines.add('${item.key}: ${item.value}');
         } else if (item is Map && item['relativePath'] is String) {
           final type = item['isDirectory'] == true ? 'directory' : 'file';
           lines.add('$type: ${item['relativePath']}');
-        } else if (item is Map && item['filePath'] is String) {
+        } else if (item is Map &&
+            item['filePath'] is String &&
+            item['lineText'] is String) {
           final number = item['lineNumber'];
-          final location = number == null ? '' : ':$number';
+          final location = number is int ? ':$number' : '';
           lines.add('${item['filePath']}$location: ${item['lineText']}');
         }
       }
@@ -324,7 +377,12 @@ class ToolResultContextProjector {
         lines.add('$key truncated: $limit of ${items.length}');
       }
     }
-    return lines.isEmpty ? null : lines.join('\n');
+    if (lines.length == headerLength) lines.add('$key: unavailable');
+    if (result.data['headLimitReached'] == true) {
+      lines.add('head_limit reached. More matches may exist.');
+    }
+    if (result.data['truncated'] == true) lines.add('truncated: true');
+    return lines.join('\n');
   }
 
   String _projectActionResult(ToolResult result, ExternalActionOutcome action) {
@@ -398,22 +456,38 @@ class ToolResultContextProjector {
 
   String _projectFailure(ToolResult result) {
     final error = result.errorMessage?.trim();
+    if (error == 'tool_cancelled') {
+      return '${result.toolName} cancelled: $error';
+    }
+    if (result.isSkipped) {
+      final reason = _text(result.data['reason']);
+      return [
+        '${result.toolName} not executed: $error',
+        if (reason != null) 'reason: $reason',
+      ].join('\n');
+    }
     // File tools report the resolved agent path, and the artifact validator
     // can return a correction the planner needs for a retry.
-    final path = result.data['filePath'];
+    final path = switch (result.toolName) {
+      'LS' || 'Glob' || 'Grep' => _text(result.data['path']),
+      'Read' || 'Write' || 'Edit' || 'Delete' => _text(result.data['filePath']),
+      _ => null,
+    };
     final correction = result.data['message'];
+    final recovery = switch ((result.toolName, error)) {
+      ('Write' || 'Edit', 'stale_file_version' || 'unread_file') =>
+        'Read the current file before retrying the change.',
+      ('Edit', 'old_string_not_found' || 'ambiguous_old_string') =>
+        'Read the current text and select a unique old_string.',
+      _ => null,
+    };
     return [
       '${result.toolName} failed${error == null || error.isEmpty ? '' : ': $error'}',
-      if (path is String && path.isNotEmpty) 'path: $path',
+      if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
+      if (path != null) 'path: $path',
+      if (recovery != null) recovery,
       if (result.toolName == 'create_artifact' && correction is String)
         correction,
     ].join('\n');
-  }
-
-  String? _projectFallback(ToolResult result) {
-    if (result.data.isNotEmpty) {
-      return '${result.toolName} returned structured result';
-    }
-    return null;
   }
 }

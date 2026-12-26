@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../models/llm/base_llm.dart';
@@ -194,7 +195,8 @@ ImageGenerator buildOpenAIImageGenerator({
             continue;
           }
           final fileName = 'generated-image-${i + 1}.png';
-          final localId = 'generated-image-${DateTime.now().microsecondsSinceEpoch}-$i';
+          final localId =
+              'generated-image-${DateTime.now().microsecondsSinceEpoch}-$i';
           final dataUrl = 'data:image/png;base64,${b64.trim()}';
           final metadata = {
             'model': resolvedModel,
@@ -207,11 +209,17 @@ ImageGenerator buildOpenAIImageGenerator({
           try {
             final attachment = storage == null
                 ? ChatAttachment.generatedImage(
-                    localId: localId, fileName: fileName, mimeType: 'image/png',
-                    dataUrl: dataUrl, providerFileRefJson: metadata)
+                    localId: localId,
+                    fileName: fileName,
+                    mimeType: 'image/png',
+                    dataUrl: dataUrl,
+                    providerFileRefJson: metadata)
                 : await storage.persistGeneratedImageDataUrl(
-                    localId: localId, fileName: fileName, mimeType: 'image/png',
-                    dataUrl: dataUrl, providerFileRefJson: metadata);
+                    localId: localId,
+                    fileName: fileName,
+                    mimeType: 'image/png',
+                    dataUrl: dataUrl,
+                    providerFileRefJson: metadata);
             images.add(attachment.toJson());
           } on Exception {
             return const ToolResult(
@@ -333,7 +341,14 @@ ProviderWebSearcher buildTavilyWebSearcher({
       }
 
       final decoded = jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic>) {
+      // A 200 response can still lack a search payload. Do not turn it into
+      // evidence that the search found nothing. Photo lookup is independent.
+      final rawResults =
+          decoded is Map<String, dynamic> ? decoded['results'] : null;
+      final hasResults = rawResults is List &&
+          (rawResults.isEmpty || rawResults.any((item) => item is Map));
+      if (decoded is! Map<String, dynamic> ||
+          (!hasResults && !(includeImages && decoded['images'] is List))) {
         return ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.failure,
@@ -347,7 +362,6 @@ ProviderWebSearcher buildTavilyWebSearcher({
         );
       }
 
-      final rawResults = decoded['results'];
       final results = rawResults is List
           ? rawResults
               .whereType<Map>()
@@ -369,7 +383,7 @@ ProviderWebSearcher buildTavilyWebSearcher({
               ? (decoded['query'] as String).trim()
               : query,
           'provider': 'tavily',
-          'results': results,
+          if (hasResults) 'results': results,
           if (includeImages)
             'images': normalizeWebSearchImages(decoded['images']),
         },
@@ -422,7 +436,9 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 /// - `url`: requested webpage address
 /// - `host`: host extracted from the requested url
 /// - `prompt`: prompt used to process the page
-/// - `processedContent`: side-model output derived from readable text
+/// - `processedContent`: side-model output or the readable text itself
+/// - `processedByModel`: whether the side model supplied this content
+/// - `inputTruncated`: the side model saw only a prefix of the readable text
 /// - `resultPreview`: compact preview derived from processed output
 /// - `rawExcerpt`: truncated readable text kept as evidence
 /// - `finalUrl`: final address used for this fetch
@@ -430,9 +446,9 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 WebpageFetcher buildDefaultWebpageFetcher({
   http.Client? client,
   BaseLLM? sideModelLlm,
+  Duration downloadTimeout = const Duration(seconds: 15),
+  Duration processingTimeout = const Duration(seconds: 20),
 }) {
-  final resolvedClient = client ?? http.Client();
-
   return ({
     required int groupId,
     required String url,
@@ -441,7 +457,15 @@ WebpageFetcher buildDefaultWebpageFetcher({
   }) async {
     try {
       final requestUri = Uri.parse(url);
-      final response = await resolvedClient.get(requestUri);
+      // A stalled page must not pin a whole parallel batch. Give each
+      // request its own transport so cancellation cannot close sibling calls.
+      final transport = client ?? http.Client();
+      final http.Response response;
+      try {
+        response = await transport.get(requestUri).timeout(downloadTimeout);
+      } finally {
+        if (client == null) transport.close();
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final reason = 'http_${response.statusCode}';
         return ToolResult(
@@ -477,15 +501,20 @@ WebpageFetcher buildDefaultWebpageFetcher({
         );
       }
 
+      final modelInput = _truncateForSideModel(content);
       final processedContent = await _processFetchedWebpageContentWithSideModel(
         sideModelLlm: sideModelLlm,
         prompt: prompt,
-        content: content,
+        content: modelInput,
         sideRuntimeConfigOverride: sideRuntimeConfigOverride,
-      );
-      final normalizedProcessedContent = processedContent.trim().isEmpty
-          ? content.trim()
-          : processedContent.trim();
+      ).timeout(processingTimeout, onTimeout: () {
+        Logger.w(_hostToolsTag, 'webpage.processing_timeout');
+        // The downloaded text is still evidence. Keep its real provenance.
+        return null;
+      });
+      final processedByModel = processedContent?.trim().isNotEmpty == true;
+      final normalizedProcessedContent =
+          processedByModel ? processedContent!.trim() : content;
       final extractedTitle = _extractHtmlTitle(body);
       final pageUri = response.request?.url ?? requestUri;
       final images = extractWebpageImages(body, pageUri);
@@ -499,6 +528,9 @@ WebpageFetcher buildDefaultWebpageFetcher({
           'host': requestUri.host,
           'prompt': prompt,
           'processedContent': normalizedProcessedContent,
+          'processedByModel': processedByModel,
+          if (processedByModel && modelInput.length < content.length)
+            'inputTruncated': true,
           'resultPreview': _buildResultPreview(normalizedProcessedContent),
           'rawExcerpt': _buildRawExcerpt(content),
           'finalUrl': pageUri.toString(),
@@ -513,24 +545,26 @@ WebpageFetcher buildDefaultWebpageFetcher({
         },
       );
     } catch (error) {
+      final timedOut = error is TimeoutException;
+      final reason = timedOut ? 'download_timeout' : 'network_error';
       return ToolResult(
         toolName: 'fetch_webpage',
         status: ToolExecutionStatus.failure,
-        summary: '读取失败：network_error',
+        summary: timedOut ? '网页读取超时' : '网络错误，未能读取网页',
         data: {
           'url': url,
           'host': Uri.tryParse(url)?.host ?? '',
           'prompt': prompt,
-          'failureReason': 'network_error',
+          'failureReason': reason,
           'finalUrl': url,
         },
-        errorMessage: 'network_error',
+        errorMessage: reason,
       );
     }
   };
 }
 
-Future<String> _processFetchedWebpageContentWithSideModel({
+Future<String?> _processFetchedWebpageContentWithSideModel({
   required BaseLLM? sideModelLlm,
   required String prompt,
   required String content,
@@ -538,13 +572,13 @@ Future<String> _processFetchedWebpageContentWithSideModel({
 }) async {
   final llm = sideModelLlm;
   if (llm == null) {
-    return content;
+    return null;
   }
   try {
     if (llm is RuntimeConfigurableBaseLlm) {
       return await (llm as RuntimeConfigurableBaseLlm)
           .processWebpageContentWithConfig(
-        webpageContent: _truncateForSideModel(content),
+        webpageContent: content,
         prompt: prompt,
         config: ChatConfig(
           systemPrompt: '',
@@ -553,12 +587,12 @@ Future<String> _processFetchedWebpageContentWithSideModel({
       );
     }
     return await llm.processWebpageContent(
-      webpageContent: _truncateForSideModel(content),
+      webpageContent: content,
       prompt: prompt,
     );
   } catch (error) {
     Logger.w(_hostToolsTag, '网页 side model 处理失败，回退原始正文: $error');
-    return content;
+    return null;
   }
 }
 
@@ -567,7 +601,11 @@ String _truncateForSideModel(String content, {int maxLength = 12000}) {
   if (normalized.length <= maxLength) {
     return normalized;
   }
-  return normalized.substring(0, maxLength);
+  // Do not split a surrogate pair at the UTF-16 budget boundary.
+  final end = (normalized.codeUnitAt(maxLength) & 0xFC00) == 0xDC00
+      ? maxLength - 1
+      : maxLength;
+  return normalized.substring(0, end);
 }
 
 String _buildResultPreview(String content, {int maxLength = 160}) {
@@ -621,9 +659,8 @@ ResultSharer buildDefaultResultSharer({
       final handled = result.status != ShareAdapterStatus.unavailable;
       return ToolResult(
         toolName: 'share_result',
-        status: handled
-            ? ToolExecutionStatus.success
-            : ToolExecutionStatus.failure,
+        status:
+            handled ? ToolExecutionStatus.success : ToolExecutionStatus.failure,
         summary: switch (result.status) {
           ShareAdapterStatus.success => '已发起分享',
           ShareAdapterStatus.dismissed => '已取消分享',

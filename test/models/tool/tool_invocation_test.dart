@@ -36,6 +36,36 @@ void main() {
   });
 
   group('ToolResult', () {
+    test('missing or unsupported status is never success', () {
+      for (final status in [null, 'unfinished', 1]) {
+        final result = ToolResult.fromJson({
+          'toolName': 'create_reminder',
+          if (status != null) 'status': status,
+          'data': {'reminderId': 'unexpected'},
+        });
+        expect(result.status, ToolExecutionStatus.failure);
+        expect(result.externalActionOutcome, ExternalActionOutcome.failed);
+      }
+    });
+
+    test('unexecuted and cancelled calls keep distinct non-success states', () {
+      const skipped = ToolResult(
+        toolName: 'Delete',
+        status: ToolExecutionStatus.failure,
+        errorMessage: 'tool_not_executed',
+      );
+      const cancelled = ToolResult(
+        toolName: 'create_reminder',
+        status: ToolExecutionStatus.failure,
+        errorMessage: 'tool_cancelled',
+      );
+      expect(skipped.statusLabel, '未执行');
+      expect(skipped.shouldShowExceptionCard, isFalse);
+      expect(cancelled.statusLabel, '已取消');
+      expect(cancelled.shouldShowExceptionCard, isFalse);
+      expect(cancelled.externalActionOutcome, ExternalActionOutcome.cancelled);
+    });
+
     test('round-trips richer result payload fields', () {
       const result = ToolResult(
         toolName: 'fetch_webpage',
@@ -67,7 +97,9 @@ void main() {
       expect(decoded.errorMessage, isNull);
     });
 
-    test('serializes policy from toolAccess without duplicating top-level field', () {
+    test(
+        'serializes policy from toolAccess without duplicating top-level field',
+        () {
       const result = ToolResult(
         toolName: 'fetch_webpage',
         status: ToolExecutionStatus.success,
@@ -108,7 +140,8 @@ void main() {
       final json = result.toJson();
 
       expect(json['summary'], '已执行联网搜索');
-      expect((json['data'] as Map<String, dynamic>)['query'], 'OpenAI latest docs');
+      expect((json['data'] as Map<String, dynamic>)['query'],
+          'OpenAI latest docs');
       expect(json.containsKey('toolResultText'), isFalse);
       expect(json.containsKey('contextText'), isFalse);
       expect(json.containsKey('uiSummaryText'), isFalse);

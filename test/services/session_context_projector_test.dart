@@ -78,7 +78,8 @@ void main() {
 
       expect(
         message?.text,
-        '[user tool_result] Read path: agent/my_hobbies.md\n已读取文件：agent/my_hobbies.md',
+        '[user tool_result] Read path: agent/my_hobbies.md\n'
+        '已读取文件：agent/my_hobbies.md\ncontent: unavailable',
       );
       expect(message?.role, MessageRole.user);
     });
@@ -255,7 +256,7 @@ void main() {
     });
 
     test(
-        'falls back to event content when structured tool payload projects to empty text',
+        'empty tool payloads stay empty even if UI event content is available',
         () {
       final projector = SessionContextProjector();
 
@@ -278,7 +279,7 @@ void main() {
 
       expect(
         message?.text,
-        '[user tool_result] Tool finished but only summary is available',
+        '[user tool_result] unknown_tool completed with empty result.',
       );
       expect(message?.role, MessageRole.user);
     });

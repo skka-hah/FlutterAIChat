@@ -12,6 +12,24 @@ void main() {
         data: data,
       ))!;
 
+  test('bounds raw webpage fallback without clipping a focused extraction', () {
+    final body = '${'文' * 2999}🌍尾段';
+    final data = <String, dynamic>{
+      'url': 'https://example.org/page',
+      'processedContent': body,
+      'processedByModel': false,
+    };
+    final fallback = project('fetch_webpage', data);
+    expect(fallback, contains('https://example.org/page'));
+    expect(fallback, contains('🌍\n[page content truncated]'));
+    expect(fallback, isNot(contains('尾段')));
+    expect(data['processedContent'], body);
+    expect(
+      project('fetch_webpage', {...data, 'processedByModel': true}),
+      contains('🌍尾段'),
+    );
+  });
+
   test('Read distinguishes a page, a clipped final line and empty input', () {
     String page(List<String> lines, int start, int total) => project('Read', {
           'filePath': '/notes',
@@ -32,8 +50,38 @@ void main() {
     expect(page(['long...'], 8, 8), isNot(contains('next Read offset')));
     expect(page([], 1, 0), contains('empty file'));
     expect(page([], 9, 8), isNot(contains('empty file')));
+    expect(page([], 9, 8), contains('offset range: 0–7'));
     expect(project('Write', {'filePath': '/notes', 'content': 'private'}),
         isNot(contains('private')));
+  });
+
+  test('file receipts preserve only facts from the relevant operation', () {
+    const data = {
+      'filePath': '/workspaces/book/notes',
+      'filePreviouslyExisted': true,
+      'oldLength': 21,
+      'newLength': 0,
+      'replacementCount': 2,
+      'deletedType': 'directory',
+      'deletedFileCount': 4,
+      'deletedDirectoryCount': 1,
+      'newContentPreview': 'private',
+      'postWriteData': {'debug': 'private'},
+    };
+    final write = project('Write', data);
+    expect(write, contains('filePreviouslyExisted: true'));
+    expect(write, contains('newLength: 0'));
+    expect(write, isNot(contains('replacementCount')));
+    expect(write, isNot(contains('deleted')));
+    expect(write, isNot(contains('private')));
+    final edit = project('Edit', data);
+    expect(edit, contains('replacementCount: 2'));
+    expect(edit, isNot(contains('deleted')));
+    final delete = project('Delete', data);
+    expect(delete, contains('deletedType: directory'));
+    expect(delete, contains('deletedFileCount: 4'));
+    expect(delete, contains('deletedDirectoryCount: 1'));
+    expect(delete, isNot(contains('newLength')));
   });
 
   test('uses actual directory, glob and grep output schemas', () {
@@ -99,6 +147,102 @@ void main() {
         contains('matches: empty'));
     expect(project('web_search', {'query': 'news', 'results': []}),
         contains('results: empty'));
+  });
+
+  test('missing or malformed collections do not imply a negative search', () {
+    expect(project('web_search', {'query': 'symbols'}),
+        contains('results: unavailable'));
+    expect(
+        project('web_search', {
+          'results': [
+            {'title': 'source'}
+          ]
+        }),
+        contains('1. source'));
+    expect(
+        project('search_chat_history', {
+          'matches': [
+            null,
+            {'text': {}}
+          ]
+        }),
+        contains('matches: unavailable'));
+    expect(project('Grep', {'pattern': 'x', 'mode': 'count', 'files': []}),
+        contains('counts: unavailable'));
+    expect(project('LS', {'entries': []}), 'entries: empty');
+    expect(project('Read', {'filePath': '/notes'}),
+        contains('content: unavailable'));
+  });
+
+  test(
+      'webpage keeps the final source and additional chunks without duplicates',
+      () {
+    final data = {
+      'url': 'https://example.org/old',
+      'finalUrl': 'https://example.org/new',
+      'chunks': [
+        {'text': 'A'},
+        null,
+        {'text': 'B'}
+      ],
+    };
+    final chunks = project('fetch_webpage', data);
+    expect(chunks, contains('finalUrl: https://example.org/new'));
+    expect(chunks, contains('A\nB'));
+    expect(project('fetch_webpage', {...data, 'processedContent': 'derived'}),
+        isNot(contains('A\nB')));
+    expect(project('fetch_webpage', {'url': data['url']}),
+        contains('content: unavailable'));
+  });
+
+  test('unknown data and empty payloads never substitute UI summaries', () {
+    String unknown(Map<String, dynamic> data) =>
+        const ToolResultContextProjector().projectToContextText(ToolResult(
+            toolName: 'extension',
+            status: ToolExecutionStatus.success,
+            summary: 'claimed completion',
+            data: data))!;
+    expect(unknown({}), 'extension completed with empty result.');
+    final text = unknown({
+      'message': 'claimed completion',
+      'token': 'private',
+      'eventId': 1,
+      'raw': {'items': List.filled(1000, 'private')},
+    });
+    expect(text, contains('unavailable'));
+    expect(text, isNot(contains('private')));
+    expect(text, isNot(contains('claimed completion')));
+    expect(text, isNot(contains('confirmed')));
+  });
+
+  test('skipped actions and missing receipts remain distinct from failures',
+      () {
+    String failure(String tool, String code, Map<String, dynamic> data) =>
+        const ToolResultContextProjector().projectToContextText(ToolResult(
+            toolName: tool,
+            status: ToolExecutionStatus.failure,
+            errorMessage: code,
+            data: data))!;
+    final skipped = failure('share_result', 'tool_not_executed', {
+      'reason': 'awaiting_confirmation',
+      'shareStatus': 'success',
+    });
+    expect(skipped, contains('not executed: tool_not_executed'));
+    expect(skipped, contains('reason: awaiting_confirmation'));
+    expect(skipped, isNot(contains('failed')));
+    expect(failure('Edit', 'tool_cancelled', const {}),
+        'Edit cancelled: tool_cancelled');
+    expect(
+        failure('create_calendar_event', 'tool_execution_failed',
+            {'outcome': 'unconfirmed', 'eventId': 42}),
+        'create_calendar_event failed: tool_execution_failed\noutcome: unconfirmed');
+    final stale = failure('Edit', 'stale_file_version', {'filePath': '/plan'});
+    expect(stale, contains('Edit failed: stale_file_version\npath: /plan'));
+    expect(stale, contains('Read'));
+    expect(failure('Edit', 'ambiguous_old_string', {}),
+        contains('unique old_string'));
+    expect(failure('extension', 'stale_file_version', {'message': 'private'}),
+        'extension failed: stale_file_version');
   });
 
   test('partial payload never turns a failed call into a successful result',

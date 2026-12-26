@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,6 +63,37 @@ void main() {
         'score': 0.92,
         'publishedDate': '2026-04-12',
       });
+      expect(projector.projectToContextText(result),
+          contains('publishedDate: 2026-04-12'));
+    });
+
+    test('malformed web responses do not turn into negative search results',
+        () async {
+      Future<ToolResult> search(Map<String, dynamic> body,
+              {bool images = false}) =>
+          buildTavilyWebSearcher(
+            client: _FakeHttpClient(responses: {
+              'https://api.tavily.com/search':
+                  http.Response(jsonEncode(body), 200),
+            }),
+          )(query: 'journal', apiKey: 'key', includeImages: images);
+      final missing = await search({'message': 'upstream error'});
+      expect(missing.status, ToolExecutionStatus.failure);
+      expect(missing.errorMessage, 'invalid_response');
+      expect(projector.projectToContextText(missing),
+          'web_search failed: invalid_response');
+      final empty = await search({'results': []});
+      expect(empty.status, ToolExecutionStatus.success);
+      expect(projector.projectToContextText(empty), contains('results: empty'));
+      final photo = await search({
+        'images': [
+          {'url': 'https://example.org/photo.jpg', 'description': 'page'}
+        ],
+      }, images: true);
+      expect(photo.status, ToolExecutionStatus.success);
+      expect(projector.projectToContextText(photo), contains('photoId='));
+      expect(projector.projectToContextText(photo),
+          isNot(contains('results: empty')));
     });
 
     test('web search opts in to described Tavily photos only on request',
@@ -209,6 +241,65 @@ void main() {
         result.data['processedContent'],
         isNot(contains('console.log')),
       );
+    });
+
+    test('long pages distinguish derived results from bounded readable text',
+        () async {
+      const url = 'https://example.org/long';
+      final content = '${'a' * 11999}🌲tail';
+      final llm = _CapturingRuntimeConfigurableLlm();
+      Future<ToolResult> fetch(BaseLLM? model) => buildDefaultWebpageFetcher(
+          client: _FakeHttpClient(responses: {
+            url: http.Response('<p>$content</p>', 200,
+                headers: {'content-type': 'text/html; charset=utf-8'}),
+          }),
+          sideModelLlm: model)(groupId: 1, url: url, prompt: 'Summarize');
+      final raw = await fetch(null);
+      final text = projector.projectToContextText(raw)!;
+      expect(text, contains('readable text'));
+      expect(text, contains('truncated'));
+      expect(text, isNot(contains('tail')));
+      expect(raw.data['processedContent'], content);
+      final summary = projector.projectToContextText(await fetch(llm))!;
+      expect(summary, contains('processed with side runtime'));
+      expect(summary, contains('source text truncated before processing'));
+      expect(summary, isNot(contains('aaaa')));
+    });
+
+    test('a stalled download releases the batch without closing other calls',
+        () async {
+      final client = _StallingPageClient();
+      final fetch = buildDefaultWebpageFetcher(
+        client: client,
+        downloadTimeout: const Duration(milliseconds: 50),
+      );
+      final results = await Future.wait([
+        for (final path in ['slow', 'fast'])
+          fetch(groupId: 1, url: 'https://example.org/$path', prompt: 'read'),
+      ]);
+      expect(results.first.errorMessage, 'download_timeout');
+      expect(results.first.status, ToolExecutionStatus.failure);
+      expect(results.first.data.containsKey('processedContent'), isFalse);
+      expect(results.last.status, ToolExecutionStatus.success);
+      expect(results.last.data['processedContent'], 'ready');
+      expect(client.closed, isFalse);
+      client.close();
+    });
+
+    test(
+        'side processing timeout retains original text with correct provenance',
+        () async {
+      const url = 'https://example.org/readable';
+      final fetch = buildDefaultWebpageFetcher(
+        client: _FakeHttpClient(
+            responses: {url: http.Response('<p>source</p>', 200)}),
+        sideModelLlm: _SlowSideModel(),
+        processingTimeout: const Duration(milliseconds: 10),
+      );
+      final result = await fetch(groupId: 1, url: url, prompt: 'read');
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.data['processedByModel'], isFalse);
+      expect(result.data['processedContent'], 'source');
     });
 
     test('webpage fetcher returns failure for non-200 response', () async {
@@ -744,4 +835,30 @@ class _FakeHttpClient extends http.BaseClient {
       request: request,
     );
   }
+}
+
+class _StallingPageClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path == '/slow') {
+      return Completer<http.StreamedResponse>().future;
+    }
+    return http.StreamedResponse(
+        Stream.value(utf8.encode('<p>ready</p>')), 200);
+  }
+
+  @override
+  void close() => closed = true;
+}
+
+class _SlowSideModel extends _CapturingRuntimeConfigurableLlm {
+  @override
+  Future<String> processWebpageContentWithConfig({
+    required String webpageContent,
+    required String prompt,
+    required ChatConfig config,
+  }) =>
+      Completer<String>().future;
 }
