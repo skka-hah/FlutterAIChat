@@ -14,8 +14,20 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var dshHostChannel: MethodChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            dshHostChannel = MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger, "ai_chat/dsh_android_host"
+            ).also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    AndroidDshHost.handle(applicationContext, call, result)
+                }
+            }
+        }
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -46,6 +58,12 @@ class MainActivity : FlutterActivity() {
 
             result.success(launchResult)
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        dshHostChannel?.setMethodCallHandler(null)
+        dshHostChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun launchReminderIntent(arguments: Map<*, *>): Map<String, String> {

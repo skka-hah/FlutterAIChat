@@ -16,6 +16,9 @@ adb overwrite install (-r -t) only. It does not fall back to uninstall.
 Arguments:
   device_id    Optional Android device serial. If omitted and exactly one
                physical device is connected, that device is used.
+
+Environment:
+  ANDROID_DEBUG_TARGET    Optional Dart entry point for a debug smoke test.
 EOF
 }
 
@@ -81,7 +84,11 @@ main() {
   echo "Using Flutter command: $flutter_cmd"
   echo "Target Android device: $device_id"
   echo "Building latest debug APK..."
-  (cd "$ROOT_DIR" && eval "$flutter_cmd build apk --debug")
+  local -a build_args=(build apk --debug)
+  if [[ -n "${ANDROID_DEBUG_TARGET:-}" ]]; then
+    build_args+=(--target "$ANDROID_DEBUG_TARGET")
+  fi
+  (cd "$ROOT_DIR" && $flutter_cmd "${build_args[@]}")
 
   if [[ ! -f "$APK_PATH" ]]; then
     echo "Expected APK not found: $APK_PATH" >&2

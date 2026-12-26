@@ -95,6 +95,8 @@ flowchart TD
 
 原生调试版可在「设置 → 远端后端 → DSH 调试连接」输入电脑端 `dsh web --no-open` 输出的启动 URL，然后勾选「新对话使用 DSH」。从 DSH 源码启动时，在其仓库运行 `pnpm run dsh web --no-open`。没有手机时，在同一台电脑运行 `flutter run -d macos`，使用 DSH 默认的回环地址即可调试聊天页。手机调试时使用可从手机访问的宿主地址。启动凭证留在当前 App 进程内，重开 App 后重新连接即可访问已有的 DSH 会话。远程会话的消息与运行记录由 DSH 保存。详见 [DSH 远程后端首版计划](./docs/superpowers/plans/2026-11-24-dsh-remote-backend-v1-plan.md)。
 
+带端内载荷的 Android arm64 调试构建会在「设置 → DSH 后端」显示「端内 DSH」。App 启动回环 Gateway，聊天仍通过同一 DSH 后端处理。新对话通过全局开关选择 DSH，已有会话按宿主身份绑定。端内数据存放在 App 私有目录，重启宿主后可继续读取。载荷构建与调试步骤见 [Android 端内 DSH 调试接入计划](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)。
+
 ## 文件沙盒
 
 - Agent 看到的是以 `/` 为根的 file-native 沙盒路径

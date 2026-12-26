@@ -5,6 +5,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val dshAndroidBundle = providers.environmentVariable("DSH_ANDROID_BUNDLE_DIR").orNull?.let { file(it) }
+
 android {
     namespace = "com.example.ai_chat"
     compileSdk = flutter.compileSdkVersion
@@ -40,6 +42,19 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    if (dshAndroidBundle != null) {
+        require(dshAndroidBundle.resolve("assets/dsh-android.zip").isFile &&
+            dshAndroidBundle.resolve("jniLibs/arm64-v8a/libdsh_node.so").isFile) {
+            "DSH_ANDROID_BUNDLE_DIR must contain a staged Android DSH bundle"
+        }
+        sourceSets.getByName("debug") {
+            assets.srcDir(dshAndroidBundle.resolve("assets"))
+            jniLibs.srcDir(dshAndroidBundle.resolve("jniLibs"))
+        }
+        packaging.jniLibs.useLegacyPackaging = true
+        packaging.jniLibs.keepDebugSymbols.add("**/libdsh_node.so")
     }
 }
 
