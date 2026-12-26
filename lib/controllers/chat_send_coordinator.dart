@@ -21,6 +21,7 @@ import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
+import 'package:ai_chat/providers/memory_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -653,6 +654,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       },
       onSuccess: () async {
         await _finalizeTurnOutcome(
+          config: config,
           groupId: currentGroupId,
           turnId: run.turnId!,
           processor: processor,
@@ -822,6 +824,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       userSystemPrompt: prompt ?? '',
       runtimeConfigOverride: runtimeConfigOverride,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      memory: createMemorySession(_ref, sideRuntimeConfigOverride),
       run: run,
       onPlannerRetryScheduled: (progress) {
         if (run.isCancellationRequested) return;
@@ -834,6 +837,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 
   Future<void> _finalizeTurnOutcome({
+    required ChatConfig config,
     required int groupId,
     required int turnId,
     required AgentEventProcessor processor,
@@ -858,6 +862,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
     if (processor.receivedFinalAnswer && turn.status == ChatTurnStatus.completed) {
       _onTurnCompleted?.call(groupId);
+      unawaited(config.memory?.complete());
     }
     if (turn.status == ChatTurnStatus.failed &&
         !processor.receivedFinalAnswer) {
@@ -1682,6 +1687,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
               onError: (error, stack, completion) =>
                   completion.completeError(error, stack),
               onSuccess: () => _finalizeTurnOutcome(
+                  config: config,
                   groupId: groupId, turnId: run.turnId!, processor: processor),
             );
             return _runOutcome(run);

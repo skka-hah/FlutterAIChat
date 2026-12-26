@@ -6,6 +6,7 @@ class UserContextMessageBuilder {
 
   List<ChatMessage> buildMessages({
     required RuntimeUserContextSnapshot snapshot,
+    String? memory,
   }) {
     final sections = <String>[
       'As you answer the user\'s questions, you can use the following context:',
@@ -19,6 +20,7 @@ class UserContextMessageBuilder {
         '# currentDate',
         snapshot.currentDateText.trim(),
       ],
+      if (memory != null && memory.isNotEmpty) ...['', memory],
       for (final section in snapshot.additionalSections)
         if (section.trim().isNotEmpty) ...['', section.trim()],
       '',

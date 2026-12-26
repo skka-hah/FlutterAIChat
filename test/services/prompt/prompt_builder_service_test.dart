@@ -112,7 +112,7 @@ void main() {
       expect(result, contains('type: {{user, feedback, project, reference}}'));
       expect(result, contains('What NOT to save in memory'));
       expect(result, contains('AGENTS.md'));
-      expect(result, contains('MEMORY.md is always loaded'));
+      expect(result, contains('Only relevant notes may appear'));
     });
 
     test('summary prompt stays lightweight and omits the main base block', () {

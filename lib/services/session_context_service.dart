@@ -505,14 +505,16 @@ class SessionContextService {
       historyTurns: completedTurns,
       groupedEvents: groupedHistoryEvents,
     );
-    final userContextMessages = _userContextMessageBuilder.buildMessages(
-      snapshot:
-          await _runtimeUserContextService.buildSnapshot(groupId: groupId),
-    );
     final filteredCurrentTurnTranscript = _filterCurrentTurnTranscript(
       snapshot: snapshot,
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
+    );
+    final userContextMessages = _userContextMessageBuilder.buildMessages(
+      memory:
+          await config.memory?.runtimeContext(filteredCurrentTurnTranscript),
+      snapshot:
+          await _runtimeUserContextService.buildSnapshot(groupId: groupId),
     );
     final currentItems = <ModelContextItem>[
       ..._contextProjector.projectMessagesToContextItems(

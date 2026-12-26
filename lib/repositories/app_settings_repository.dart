@@ -56,6 +56,19 @@ class AppSettingsRepository {
   }) : _localDefaultsLoader =
             localDefaultsLoader ?? const AssetLlmLocalDefaultsLoader().load;
 
+  /// Opt in to sending bounded topic hints and user text for side-model recall.
+  bool get useSavedMemory => _preferences.getBool('memory.recall') ?? false;
+
+  /// Allow the side model to propose durable notes after successful turns.
+  bool get saveMemoryAutomatically =>
+      _preferences.getBool('memory.auto_save') ?? false;
+
+  /// Store independent consent for retrieval and automatic formation.
+  Future<void> saveMemoryAccess({bool? recall, bool? save}) async {
+    if (recall != null) await _preferences.setBool('memory.recall', recall);
+    if (save != null) await _preferences.setBool('memory.auto_save', save);
+  }
+
   /// Returns the locally configured API key used by the Android DSH host.
   String getDshApiKey() => _preferences.getString(_dshApiKeyKey) ?? '';
 

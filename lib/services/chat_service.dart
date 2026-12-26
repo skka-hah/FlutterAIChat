@@ -2,6 +2,7 @@ import '../models/chat_event.dart';
 import '../models/llm/base_llm.dart';
 import '../models/llm/llm_config.dart';
 import '../models/tool/tool_invocation.dart';
+import 'memory/memory_session.dart';
 import 'prompt/prompt_locale.dart';
 import 'tool_call_service.dart';
 import 'agent_run_manager.dart';
@@ -13,6 +14,9 @@ class ChatConfig {
   PromptLocale promptLocale = PromptLocale.english;
   final LLMConfig? runtimeConfigOverride;
   final LLMConfig? sideRuntimeConfigOverride;
+
+  /// Optional side-model memory scope owned by this execution.
+  final MemorySession? memory;
 
   /// Receives planner preview events for this request.
   final PlannerRuntimeStreamListener? onPlannerRuntimeStream;
@@ -29,6 +33,7 @@ class ChatConfig {
     this.promptLocale = PromptLocale.english,
     this.runtimeConfigOverride,
     this.sideRuntimeConfigOverride,
+    this.memory,
     this.onPlannerRuntimeStream,
     this.run,
     this.onPlannerRetryScheduled,
