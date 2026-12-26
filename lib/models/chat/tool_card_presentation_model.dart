@@ -5,6 +5,9 @@ class ToolCardPresentationModel {
   /// Semantic variant that determines the card family and emphasis level.
   final ToolCardPresentationVariant variant;
 
+  /// Registered tool identity for action-specific presentation.
+  final String? toolName;
+
   /// Primary title shown in the rendered card.
   final String title;
 
@@ -24,6 +27,7 @@ class ToolCardPresentationModel {
     required this.variant,
     required this.title,
     required this.summary,
+    this.toolName,
     this.primaryFields = const {},
     this.statusLabel,
     this.isRunning = false,

@@ -53,6 +53,60 @@ void main() {
       expect(projection.activeAskUserQuestionMessage?.id, 1);
     });
 
+    test('replayed outcomes resolve only their own confirmation', () {
+      final confirmation = ChatMessage(
+        id: 1,
+        text: '确认写入',
+        role: MessageRole.assistant,
+        contentType: MessageContentType.actionConfirmation,
+        payloadJson: const {
+          'toolName': 'Write',
+          'providerCallId': 'a',
+          'status': 'awaitingConfirmation',
+          'requiresConfirmation': true,
+        },
+      );
+      ChatMessage result(String call) => ChatMessage(
+        id: 2,
+        text: '未执行',
+        role: MessageRole.assistant,
+        contentType: MessageContentType.toolResult,
+        payloadJson: {
+          'toolName': 'Write',
+          'providerCallId': call,
+          'status': 'failure',
+          'errorMessage': 'tool_not_executed',
+        },
+      );
+      expect(service.build(messages: [confirmation, result('b')])
+          .pendingToolConfirmation, isNotNull);
+      expect(service.build(messages: [confirmation, result('a')])
+          .pendingToolConfirmation, isNull);
+      expect(service.build(messages: [confirmation,
+        ChatMessage(text: '已停止', role: MessageRole.assistant,
+            status: MessageStatus.interrupted),
+      ]).pendingToolConfirmation, isNull);
+    });
+
+    test('cancelled invocations never become successful deliveries', () {
+      final projection = service.build(messages: [
+        ChatMessage(
+          id: 2,
+          text: '已取消工具执行',
+          role: MessageRole.assistant,
+          contentType: MessageContentType.toolInvocation,
+          payloadJson: const {
+            'toolName': 'Write',
+            'status': 'cancelled',
+            'summary': '正在写入',
+          },
+        ),
+      ]);
+      final result = projection.assistantBlocks.single.toolResult!;
+      expect(result.statusLabel, '已取消');
+      expect(result.summary, '已取消工具执行');
+    });
+
     test('returns pending confirmation from projection instead of message scan',
         () {
       final projection = service.build(

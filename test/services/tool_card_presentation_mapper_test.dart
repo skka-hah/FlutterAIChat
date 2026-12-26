@@ -5,6 +5,32 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ToolCardPresentationMapper', () {
+    test('presents tool paths without rewriting content or stored metadata', () {
+      const raw = '/workspaces/ref/notes/a.md';
+      const result = ToolResult(
+        toolName: 'Delete',
+        status: ToolExecutionStatus.success,
+        summary: '已删除路径：$raw',
+        data: {
+          'filePath': raw,
+          'workspaceId': 'ref',
+          'workspaceChangeReminder': 'New files go under /workspaces/ref.',
+          'message': '已删除 $raw',
+          'content': '正文引用 $raw',
+        },
+      );
+      final model = ToolCardPresentationMapper.mapResult(result);
+      expect(model.summary, '已删除路径：notes/a.md');
+      expect(model.primaryFields, {
+        'filePath': 'notes/a.md',
+        'message': '已删除 notes/a.md',
+        'content': '正文引用 $raw',
+      });
+      expect(result.data['filePath'], raw);
+      expect(result.data['workspaceId'], 'ref');
+      expect(result.summary, '已删除路径：$raw');
+    });
+
     test('maps web_search success to inlineStep', () {
       const result = ToolResult(
         toolName: 'web_search',

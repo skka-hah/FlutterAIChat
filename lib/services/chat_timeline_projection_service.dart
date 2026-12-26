@@ -186,6 +186,11 @@ class ChatTimelineProjectionService {
                 'arguments': invocation.arguments,
                 'summary': invocation.summary,
                 'requiresConfirmation': invocation.requiresConfirmation,
+                if (invocation.status == ToolInvocationStatus.cancelled) ...{
+                  'status': ToolExecutionStatus.failure.name,
+                  'errorMessage': 'tool_cancelled',
+                  'summary': message.text,
+                },
               },
             ),
           );
@@ -656,19 +661,9 @@ class ChatTimelineProjectionService {
     }
 
     final merged = <AssistantTurnBlock>[];
-    final seenTurnOrder = <String>[];
-    for (final block in filteredBaseBlocks) {
-      if (!seenTurnOrder.contains(block.turnId)) {
-        seenTurnOrder.add(block.turnId);
-      }
-    }
-    for (final artifactBlock in artifactBlocks) {
-      if (!seenTurnOrder.contains(artifactBlock.turnId)) {
-        seenTurnOrder.add(artifactBlock.turnId);
-      }
-    }
-    for (final turnId in seenTurnOrder) {
-      final turnBlocks = [...?blocksByTurn[turnId]];
+    // The local map already retains first-seen turn order, including
+    // artifact-only turns. Its lists are owned by this merge.
+    for (final turnBlocks in blocksByTurn.values) {
       turnBlocks.sort(_compareTurnBlocks);
       merged.addAll(turnBlocks);
     }
@@ -909,8 +904,25 @@ class ChatTimelineProjectionService {
   ProjectedPendingToolConfirmation? _findPendingConfirmation(
     List<ChatMessage> messages,
   ) {
+    // A recovered chat can contain both the original confirmation and
+    // its later outcome. Never offer to execute that same action again.
+    final resolved = <(String, String)>{};
     for (final message in messages.reversed) {
+      if (message.isUser ||
+          message.status == MessageStatus.interrupted ||
+          message.status == MessageStatus.failed ||
+          message.payloadJson?['isFinalAnswer'] == true) {
+        return null;
+      }
       final contentType = message.contentType;
+      if (contentType == MessageContentType.toolResult) {
+        final payload = message.payloadJson;
+        final call = _readProviderCallId(payload);
+        final step = payload?['stepId'];
+        if (call != null) resolved.add(('call', call));
+        if (step != null) resolved.add(('step', step.toString()));
+        continue;
+      }
       if (contentType != MessageContentType.actionConfirmation &&
           contentType != MessageContentType.toolInvocation) {
         continue;
@@ -927,6 +939,13 @@ class ChatTimelineProjectionService {
         continue;
       }
 
+      final call = _readProviderCallId(payload);
+      final step = payload['stepId'];
+      if (call != null
+          ? resolved.contains(('call', call))
+          : step != null && resolved.contains(('step', step.toString()))) {
+        continue;
+      }
       return ProjectedPendingToolConfirmation(
         message: message,
         invocation: invocation,

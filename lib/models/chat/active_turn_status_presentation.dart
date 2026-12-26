@@ -29,6 +29,7 @@ class ActiveTurnStatusPresentation {
     required this.allowFloating,
     this.sourceMessageId,
     this.toolName,
+    this.startedAt,
   });
 
   /// Coarse lifecycle stage currently visible to the user.
@@ -46,6 +47,9 @@ class ActiveTurnStatusPresentation {
   /// Tool name when the active status is driven by a tool-related phase.
   final String? toolName;
 
+  /// Actual start of the current operation, when known.
+  final DateTime? startedAt;
+
   /// Formal source category that produced this presentation.
   final ActiveTurnStatusSourceKind sourceKind;
 
@@ -61,6 +65,7 @@ class ActiveTurnStatusPresentation {
       turnId == other.turnId &&
       sourceMessageId == other.sourceMessageId &&
       toolName == other.toolName &&
+      startedAt == other.startedAt &&
       sourceKind == other.sourceKind &&
       allowFloating == other.allowFloating;
 
@@ -71,6 +76,7 @@ class ActiveTurnStatusPresentation {
         turnId,
         sourceMessageId,
         toolName,
+        startedAt,
         sourceKind,
         allowFloating,
       );

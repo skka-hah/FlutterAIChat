@@ -23,6 +23,16 @@ String resolveToolDisplayName(String toolName) {
       return '写入文件';
     case 'Edit':
       return '编辑文件';
+    case 'Delete':
+      return '删除文件';
+    case 'skill':
+      return '读取技能';
+    case 'create_artifact__guideline':
+      return '读取创作指南';
+    case 'create_artifact':
+      return '创建作品';
+    case 'ask_user_question':
+      return '询问用户';
     case 'create_reminder':
       return '创建提醒';
     case 'create_calendar_event':

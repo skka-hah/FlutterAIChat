@@ -51,6 +51,69 @@ void main() {
       expect(resolve(StreamingContentBlockType.text)?.text, '正在生成回复');
     });
 
+    test('only live artifact arguments describe the visual being generated',
+        () {
+      final start = DateTime(2026, 6, 8, 12);
+      final update = start.add(const Duration(seconds: 15));
+      ActiveTurnStatusPresentation? resolve({
+        String type = 'html',
+        String tool = 'create_artifact',
+        bool blockDone = false,
+        bool messageDone = false,
+        bool withProjection = true,
+      }) {
+        final preview = RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'answer',
+            createdAt: start.subtract(const Duration(seconds: 2)),
+            updatedAt: update,
+            isCompleted: messageDone,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'visual',
+                blockType: StreamingContentBlockType.toolUse,
+                toolName: tool,
+                toolUseId: 'call-1',
+                text: '{"type":"$type","title":"Overview","source":"',
+                createdAt: start,
+                updatedAt: update,
+                isCompleted: blockDone,
+              ),
+            ],
+          ),
+        ]);
+        return resolver.resolve(
+          projection: withProjection
+              ? ChatTimelineProjectionService()
+                  .build(messages: const [], runtimePreviewState: preview)
+              : ChatTimelineProjection(runtimePreviewState: preview),
+          sendState: const ChatSendState(
+            phase: ChatSendPhase.streamingResponse,
+            isGenerating: true,
+          ),
+        );
+      }
+
+      final html = resolve()!;
+      expect(html.phase, ActiveTurnStatusPhase.streamingResponse);
+      expect(html.sourceKind, ActiveTurnStatusSourceKind.runtimePreview);
+      expect(html.toolName, 'create_artifact');
+      expect(html.text, '正在生成页面');
+      expect(html.startedAt, start);
+      expect(html.allowFloating, isTrue);
+      expect(resolve(type: 'svg')?.text, '正在绘制图形');
+      expect(resolve(withProjection: false)?.text, '正在生成可视化');
+      for (final other in [
+        resolve(tool: 'create_artifact__guideline'),
+        resolve(blockDone: true),
+        resolve(messageDone: true),
+      ]) {
+        expect(other?.text, '正在生成回复');
+        expect(other?.toolName, isNull);
+        expect(other?.startedAt, isNull);
+      }
+    });
+
     test('interrupted drawing stops without masking the next turn', () {
       final projection = ChatTimelineProjectionService().build(messages: [
         ChatMessage(id: 1, role: MessageRole.user, text: '图标'),
@@ -112,9 +175,9 @@ void main() {
       );
       const invocation = ToolInvocation(
         toolName: 'Write',
-        arguments: {'file_path': 'notes.txt'},
+        arguments: {'file_path': '/workspaces/bound/doc/notes.txt'},
         status: ToolInvocationStatus.awaitingConfirmation,
-        summary: '准备写入文件',
+        summary: '准备写入文件 /workspaces/bound/doc/notes.txt',
         requiresConfirmation: true,
       );
       final runningToolEvent = ToolPresentationEvent(
@@ -160,7 +223,8 @@ void main() {
 
       expect(status, isNotNull);
       expect(status?.phase, ActiveTurnStatusPhase.awaitingConfirmation);
-      expect(status?.text, '准备写入文件');
+      expect(status?.text, '准备写入文件 doc/notes.txt');
+      expect(invocation.arguments['file_path'], '/workspaces/bound/doc/notes.txt');
     });
 
     test('image search has consistent status for the turn and message', () {
@@ -311,7 +375,33 @@ void main() {
       expect(status?.text, '请求超时，正在重试 1/5');
     });
 
-    test('parallel active tools degrade to generic running copy', () {
+    test(
+        'parallel reads keep their name and the first active start in this turn',
+        () {
+      final start = DateTime(2026, 6, 8, 12);
+      final status = resolver.resolve(
+        projection: ChatTimelineProjection(toolPresentationEvents: [
+          for (var i = -1; i <= 1; i++)
+            ToolPresentationEvent(
+              toolName: 'fetch_webpage',
+              phase: ToolPresentationEventPhase.running,
+              turnId: i < 0 ? 'previous' : 'current',
+              providerCallId: 'read-$i',
+              sourceContentType: MessageContentType.toolInvocation,
+              timestamp: start.add(Duration(seconds: i)),
+            ),
+        ]),
+        sendState: const ChatSendState(
+          phase: ChatSendPhase.executingTool,
+          isGenerating: true,
+        ),
+      );
+      expect(status?.text, '正在读取网页');
+      expect(status?.toolName, 'fetch_webpage');
+      expect(status?.startedAt, start);
+    });
+
+    test('different parallel tools degrade to generic running copy', () {
       final status = resolver.resolve(
         projection: ChatTimelineProjection(
           toolPresentationEvents: [

@@ -70,6 +70,11 @@ class ToolWorkflowStep {
 
   /// Whether the UI should expose confirmation actions for this step.
   bool get showsConfirmationActions {
+    if (status == ToolWorkflowStepStatus.cancelled ||
+        status == ToolWorkflowStepStatus.failed ||
+        status == ToolWorkflowStepStatus.completed) {
+      return false;
+    }
     if (requiresConfirmation) {
       return true;
     }

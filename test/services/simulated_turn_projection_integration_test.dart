@@ -32,6 +32,7 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_backends/local_agent_session_backend.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -123,7 +124,13 @@ void main() {
               groupId: groupId,
               request: const SendMessageRequest(text: '补充条件'),
             );
+        final queued = container
+            .read(followUpDispatchQueueProvider(groupId))
+            .entriesForGroup(groupId)
+            .single;
+        expect(queued.stage, FollowUpStage.waiting);
         await container.read(chatControllerProvider).sendMessage('初始问题');
+        expect(queued.stage, FollowUpStage.included);
         expect(llm.capturedMessages.single.map((m) => m.text),
             containsAllInOrder(['初始问题', '补充条件']));
         for (final messages in [
@@ -180,6 +187,53 @@ void main() {
       await repository.interruptAbandonedTurns();
       expect((await database.getMessagesByGroup(group)).single.status,
           MessageStatus.interrupted);
+    });
+
+    test('process recovery keeps partial text and prepares a reviewable task '
+        'without replaying tool calls or system reminders', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final recovery = ChatRecoveryRepository(prefs);
+      final database = _createTestDatabaseHelper();
+      final group = await database.insertGroup(ChatGroup(title: 'resume'));
+      final repository = ChatTurnRepository(database);
+      final turn = await repository.createTurn(ChatTurn(
+        groupId: group,
+        status: ChatTurnStatus.running,
+        userInput: '整理行程',
+      ));
+      final events = ChatEventRepository(database);
+      await events.appendUserMessage(
+          turnId: turn, groupId: group, content: '整理行程');
+      await events.appendUserMessage(
+          turnId: turn, groupId: group, content: '内部提醒',
+          kind: ChatEventUserMessageKind.systemReminder);
+      await events.appendUserMessage(
+          turnId: turn, groupId: group, content: '带上地图',
+          kind: ChatEventUserMessageKind.followUp);
+      await database.insertTurnStep(ChatTurnStep(
+        turnId: turn, stepIndex: 0, toolName: 'Write',
+        toolArgsJson: const {'raw': '不应复用'},
+        status: ChatTurnStepStatus.completed,
+      ));
+      recovery.write(group, 'preview', {'turn': turn, 'text': '已规划第一天'});
+      await repository.interruptAbandonedTurns(recovery: recovery);
+      await repository.interruptAbandonedTurns(recovery: recovery);
+      final row = (await database.getMessagesByGroup(group)).single;
+      expect(row.status, MessageStatus.interrupted);
+      expect(row.payloadJson?['processInterrupted'], isTrue);
+      expect(row.text, contains('已规划第一天'));
+      expect(recovery.read(group, 'preview'), isNull);
+      expect(await repository.continuationDraft(group + 1, turn), isNull);
+      final draft = await repository.continuationDraft(group, turn);
+      expect(draft!.text, contains('整理行程'));
+      expect(draft.text, contains('带上地图'));
+      expect(draft.text, contains('Write'));
+      expect(draft.text, isNot(contains('内部提醒')));
+      expect(draft.text, isNot(contains('不应复用')));
+      expect(await database.getTurnsByGroup(group), hasLength(1));
+      expect(await database.getTurnSteps(turn), hasLength(1));
+      expect(await events.listEventsByTurn(turn), hasLength(3));
     });
 
     test(
