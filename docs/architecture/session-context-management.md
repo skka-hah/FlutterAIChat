@@ -234,6 +234,12 @@ UI 约束：
 - composer 小圆环与颜色分级只看 `plannerInputUsageRatio`
 - `totalWindowUsageRatio` 与 `effectiveInputUsageRatio` 只在 bottom sheet 中作为诊断值展示
 
+### 长期记忆与文档输入
+
+`MemorySession` 绑定一次本地执行和其辅助模型。跨对话召回与自动整理由用户分别开启。辅助模型从当前用户消息和主题索引中选出最多两个主题。召回内容只放入运行时上下文，明确标记为待核实线索。自动整理在主任务成功结束后异步执行，单次至多更新或创建一个主题。读写失败、设置关闭、明确忽略、当前轮已操作记忆或包含附件时跳过相关处理。主题内容和索引通过 `MemoryStore` 在记忆目录内管理。
+
+文档附件保存的是可预览的文字节选及截断标记。当前轮的模型输入和历史重放均通过 `DocumentInput.context` 投影这些文字。文档内容标记为外部数据，图片仍交由图片协议处理。未发送的分享和恢复草稿不会进入模型输入。
+
 ## 存储模型
 
 `session_context_snapshots` 字段：
@@ -267,6 +273,7 @@ UI 约束：
 3. 若 completed history 已足够缓解压力，则先滚动 summary 压缩历史
 4. 若压力仍然来自当前 active turn，则把“snapshot 后的 recent completed turns + 当前 turn 到边界 event 为止的 planner-visible 前缀”压成新的 summary
 5. 旧 turn 以 `completed + stopReason=auto_compacted_continue` 收口，并立即创建 summary-only continuation turn 自动续跑
+6. 对应的接续轮在摘要后加入运行时提示，说明摘要尚未交付，应依据最新要求继续完成任务。原始请求超过 1024 个 UTF-16 单元时，提示会保留首尾各 256 个 Unicode 码点并标注中间省略。提示计入输入预算，不写入快照、事件和聊天消息，后续独立提问不会继承。
 
 ## 为什么删除旧 context strategy
 

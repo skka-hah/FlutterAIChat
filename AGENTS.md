@@ -202,6 +202,9 @@ fvm flutter build ios
 - Persist pre-tool assistant text as `assistantPlannerMessage`; do not flatten it into generic summaries.
 - `AskUserQuestion` is an interaction-style tool: persist structured results in `ChatTurnStep.resultJson` and replay them through transcript/context, but do not route it through generic tool execution.
 
+- Keep accepted follow-ups distinct from pending, cancelled and recovered drafts. Recover interrupted work into an editable draft and never replay an external action on startup.
+- Pair each provider call with its own outcome. An unexecuted call closes the transcript without claiming execution. Only a verified, explicitly requested output-only delivery may finish without an extra text round.
+
 ### Session Context and Prompt Assembly
 
 - Planner-visible context is composed from:
@@ -221,6 +224,10 @@ fvm flutter build ios
   - `user context messages`
   - `session context messages`
 - Workspace V1 follows the same rule: current workspace belongs in runtime user context and per-turn runtime reminders, not in persisted summaries or snapshots
+- Keep workspace assignment and IDs internal. Use conversation files for user-facing access, scoped to the owning conversation's persisted attachments and successful file operations. Do not list a shared directory as conversation history. Display relative file labels without changing tool targets, authorization, message bodies or exported contents.
+
+- Keep memory recall and automatic formation independently opt-in. Scope auxiliary requests to the bound side model, omit attachments and tool output, and keep recalled topics out of persisted summaries. Respect memory opt-out and file access settings.
+- Extract document text locally. Present the same bounded excerpt and truncation status in the draft, history and model context. Keep document bytes and paths out of image adapters and never submit shared input automatically.
 
 ### LLM Integration
 
@@ -265,6 +272,7 @@ To add or extend provider support:
 - When adding a new feature, explicitly consider whether logging coverage, automated tests, `README.md`, `AGENTS.md`, and backlog/todo docs also need updates.
 - Use `AppThemeSpec` and `AppComponentTheme` for palette and Material defaults. Reuse the app controls in `lib/widgets/shared/` across features. Keep model, routing, and provider decisions outside shared controls.
 - Use `AppMotion` and `context.motionDuration` for custom UI transitions. Check both built-in palettes and reduced motion when changing shared controls.
+- Follow [the loading motion standard](docs/design/motion-design-system.md) for every visible loading state. Provide sustained local motion tied to the operation, including pauses between updates. Static art, labels, elapsed time and entrance transitions alone are insufficient. Stop on completion, cancellation, failure or user handoff. Honor reduced motion with a readable static status. Verify actual frames across multiple phases.
 - New modal bottom sheet UI should default to the shared `showAppBottomSheet` entry and shared outer shell unless the task explicitly requires a different presentation primitive.
 - Settings-domain pages must preserve the approved layering rules:
   - Level-1 settings page is overview-first and should show as much current state as is practical.
