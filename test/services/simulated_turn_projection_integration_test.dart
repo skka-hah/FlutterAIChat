@@ -10,6 +10,9 @@ import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/stop_verification_result.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
+import 'package:ai_chat/providers/streaming_trace_providers.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
@@ -77,6 +80,73 @@ void main() {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     });
+
+    for (final failed in [false, true]) {
+      test(
+          'a consumed steer survives reload with a single terminal row (failure: $failed)',
+          () async {
+        final database = _createTestDatabaseHelper();
+        final groupId = await database.insertGroup(ChatGroup(title: 'active'));
+        final llm = _QueuedDecisionLLM([
+          ModelTurnDecision(
+            toolCalls: const [],
+            assistantMessage: failed ? '请求失败' : '完成',
+            diagnosticCode:
+                failed ? 'planner_request_failed' : 'planner_action_respond',
+            providerState: const {},
+            isTerminal: true,
+          ),
+        ]);
+        final planner = AgentPlannerService(
+          llm: llm,
+          toolPolicyService: await _createToolPolicyService(),
+          availableTools: const [],
+        );
+        late ProviderContainer container;
+        container = await _createContainer(
+          databaseHelper: database,
+          harnessFactory: (id) => _createHarness(
+            databaseHelper: database,
+            planner: planner,
+            followUps: container.read(followUpDispatchQueueProvider(id)),
+            toolCallService: _QueuedToolCallService(
+              chatStorage: database,
+              definitions: const {},
+              queuedResultsByTool: const {},
+            ),
+          ),
+        );
+        addTearDown(container.dispose);
+        container.read(currentGroupProvider.notifier).state =
+            await database.getGroupById(groupId);
+        container.read(followUpDispatchQueueProvider(groupId)).enqueue(
+              groupId: groupId,
+              request: const SendMessageRequest(text: '补充条件'),
+            );
+        await container.read(chatControllerProvider).sendMessage('初始问题');
+        expect(llm.capturedMessages.single.map((m) => m.text),
+            containsAllInOrder(['初始问题', '补充条件']));
+        for (final messages in [
+          container.read(messagesForGroupProvider(groupId)),
+          await database.getMessagesByGroup(groupId),
+        ]) {
+          expect(messages.where((m) => m.isUser).map((m) => m.text),
+              ['初始问题', '补充条件']);
+          expect(messages.where((m) => m.isAssistant).single.status,
+              failed ? MessageStatus.failed : MessageStatus.completed);
+        }
+        final turns = await database.getTurnsByGroup(groupId);
+        expect(turns.single.status,
+            failed ? ChatTurnStatus.failed : ChatTurnStatus.completed);
+        expect(
+            container
+                .read(streamingTraceRecorderForGroupProvider(groupId))
+                ?.status,
+            failed
+                ? StreamingTraceLifecycleStatus.aborted
+                : StreamingTraceLifecycleStatus.completed);
+      });
+    }
 
     test('startup recovery preserves events and restores only suspended turns',
         () async {
@@ -1977,11 +2047,13 @@ TurnHarness _createHarness({
   required DatabaseHelper databaseHelper,
   required AgentPlannerService planner,
   required ToolCallService toolCallService,
+  FollowUpDispatchQueue? followUps,
   AgentLoopLimits limits = const AgentLoopLimits(maxIterations: 6),
 }) {
   final eventRepository = ChatEventRepository(databaseHelper);
   return TurnHarness(
     plannerService: planner,
+    followUpDispatchQueue: followUps,
     turnRepository: ChatTurnRepository(databaseHelper),
     eventRepository: eventRepository,
     transcriptBuilderService: TranscriptBuilderService(

@@ -352,7 +352,7 @@ class AgentPlannerService {
     final assistantMessage =
         (normalizedDetail != null && normalizedDetail.isNotEmpty)
             ? '当前模型请求失败，已中断本轮流程。\n原因：$normalizedDetail'
-            : '抱歉，我暂时无法规划下一步动作，请直接重试。';
+            : '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。';
     return ModelTurnDecision(
       toolCalls: [],
       assistantMessage: assistantMessage,

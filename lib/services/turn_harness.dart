@@ -489,7 +489,7 @@ class TurnHarness {
           ) ??
           const ModelTurnDecision(
             toolCalls: [],
-            assistantMessage: '抱歉，我暂时无法规划下一步动作，请直接重试。',
+            assistantMessage: '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。',
             diagnosticCode: 'planner_request_failed',
             providerState: {},
             isTerminal: true,
@@ -789,6 +789,9 @@ class TurnHarness {
           content: request.text,
           kind: kind,
           attachments: request.attachments,
+          // Seeded and queued inputs already have timeline rows. Only these
+          // entries first reach the timeline when a planner consumes them.
+          extraPayloadJson: {'dispatchMode': SendMessageDispatchMode.steer.name},
         ));
       }
     }
@@ -1058,6 +1061,8 @@ class TurnHarness {
     final payload = <String, dynamic>{
       'isFinalAnswer': true,
       'logicalId': 'final:$turnId',
+      if (decision.diagnosticCode == 'planner_request_failed')
+        'messageStatus': MessageStatus.failed.name,
       if (_resolveDecisionResponseId(decision) != null)
         'responseId': _resolveDecisionResponseId(decision),
     };

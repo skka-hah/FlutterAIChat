@@ -605,13 +605,16 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           traceRecorder.record(
             turnId: turnId,
             stage: ChatTraceStage.sendDone,
-            status: ChatTraceStatus.success,
-            summary: '发送完成',
+            status: event.isFailedAnswer
+                ? ChatTraceStatus.failure
+                : ChatTraceStatus.success,
+            summary: event.isFailedAnswer ? '模型请求失败' : '发送完成',
             data: {
               'turnRecordId': turnRecordId,
             },
           );
-          if (_onTurnCompleted == null &&
+          if (!event.isFailedAnswer &&
+              _onTurnCompleted == null &&
               _ref.read(currentGroupProvider)?.id == currentGroupId) {
             scheduleAutoSummary();
           }
@@ -835,9 +838,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required int turnId,
     required AgentEventProcessor processor,
   }) async {
-    if (processor.receivedFinalAnswer) {
-      _onTurnCompleted?.call(groupId);
-    }
     if (processor.hasPendingConfirmation) {
       _sendState(groupId).update(
         isGenerating: false,
@@ -856,6 +856,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return;
     }
 
+    if (processor.receivedFinalAnswer && turn.status == ChatTurnStatus.completed) {
+      _onTurnCompleted?.call(groupId);
+    }
     if (turn.status == ChatTurnStatus.failed &&
         !processor.receivedFinalAnswer) {
       await _persistInterruptedPartialContextIfNeeded(

@@ -89,12 +89,17 @@ class TurnProjectionDispatcher {
               'previewText': event.content ?? '',
             },
           );
-          _ref
-              .read(streamingTraceRecorderForGroupProvider(_groupId).notifier)
-              .markCompleted(
-                traceId: finalizedTraceId,
-                takeoverAt: DateTime.now(),
-              );
+          final recorder = _ref.read(
+            streamingTraceRecorderForGroupProvider(_groupId).notifier,
+          );
+          if (event.isFailedAnswer) {
+            recorder.markAborted(traceId: finalizedTraceId);
+          } else {
+            recorder.markCompleted(
+              traceId: finalizedTraceId,
+              takeoverAt: DateTime.now(),
+            );
+          }
         }
       }
       await applyTruthEvent(event);

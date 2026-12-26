@@ -979,7 +979,7 @@ void main() {
 
       expect(decision, isNotNull);
       expect(decision!.toolCalls, isEmpty);
-      expect(decision.assistantMessage, contains('暂时无法规划'));
+      expect(decision.assistantMessage, contains('模型请求失败'));
       expect(decision.diagnosticCode, 'planner_request_failed');
       expect(decision.isTerminal, isTrue);
       expect(llm.nativeAttempts, 1);

@@ -15,6 +15,86 @@ import 'package:path/path.dart' as p;
 void main() {
   final refProvider = Provider<Ref>((ref) => ref);
 
+  test('only consumed steers add new user rows in their owning session',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'steer',
+    );
+    final photo = ChatAttachment.image(
+      localId: 'photo',
+      fileName: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      status: ChatAttachmentStatus.ready,
+    );
+    final inputs = [
+      {'userMessageKind': 'start', 'messageId': 1},
+      {'userMessageKind': 'systemReminder'},
+      {'userMessageKind': 'start', 'dispatchMode': 'steer'},
+      {
+        'userMessageKind': 'followUp',
+        'dispatchMode': 'steer',
+        'attachments': [photo.toJson()]
+      },
+    ];
+    for (final (index, payload) in inputs.indexed) {
+      await processor.handle(ChatEvent(
+        turnId: 12,
+        groupId: 7,
+        sequence: index + 1,
+        eventType: ChatEventType.userMessage,
+        role: MessageRole.user,
+        content: '补充 $index',
+        payloadJson: payload,
+      ));
+    }
+    final messages = container.read(messagesForGroupProvider(7));
+    expect(messages.map((m) => m.text), ['补充 2', '补充 3']);
+    expect(
+        messages.every((m) => m.isUser && m.status == MessageStatus.completed),
+        isTrue);
+    expect(container.read(messagesForGroupProvider(8)), isEmpty);
+    expect(storage.insertedMessages, messages);
+    expect(storage.insertedAttachments.single.messageId, messages.last.id);
+    expect(messages.last.attachments.single.localId, 'photo');
+    expect(messages.last.referenceJson?['attachments'], [photo.toJson()]);
+  });
+
+  test('failure handoff persists one failed row and keeps final identity',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'failure',
+    );
+    await processor.handle(ChatEvent(
+      turnId: 9,
+      groupId: 7,
+      sequence: 2,
+      eventType: ChatEventType.finalAnswer,
+      role: MessageRole.assistant,
+      content: '本次请求未完成',
+      payloadJson: const {'messageStatus': 'failed', 'logicalId': 'final:9'},
+    ));
+    expect(processor.receivedFinalAnswer, isTrue);
+    final message = storage.insertedMessages.single;
+    expect(message.status, MessageStatus.failed);
+    expect(message.payloadJson?['logicalId'], 'final:9');
+    expect(container.read(messagesForGroupProvider(7)).single, message);
+    await processor.dispose();
+  });
+
   test('context compacted event is persisted as a boundary message', () async {
     final storage = _RecordingChatStorage();
     final container = ProviderContainer(

@@ -5,6 +5,7 @@ import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
+import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/adapter_utils.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
@@ -122,6 +123,12 @@ class AgentEventProcessor {
     final dbHelper = _ref.read(databaseProvider);
     switch (event.eventType) {
       case ChatEventType.userMessage:
+        if (event.groupId == _groupId &&
+            event.payloadJson?['dispatchMode'] ==
+                SendMessageDispatchMode.steer.name) {
+          await _insertSteeredInput(dbHelper, event);
+        }
+        return;
       case ChatEventType.assistantTextFinal:
       case ChatEventType.error:
         return;
@@ -331,6 +338,31 @@ class AgentEventProcessor {
     _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 
+  /// A steer can still be a start input if it reached the first planner call.
+  /// The dispatch mode distinguishes it from an already persisted user row.
+  Future<void> _insertSteeredInput(ChatStorage storage, ChatEvent event) async {
+    final raw = event.payloadJson?['attachments'];
+    final attachments = [
+      if (raw is List)
+        for (final item in raw.whereType<Map>())
+          ChatAttachment.fromJson(Map<String, dynamic>.from(item)),
+    ];
+    final message = ChatMessage(
+      text: event.content ?? '',
+      timestamp: event.createdAt,
+      role: MessageRole.user,
+      status: MessageStatus.completed,
+      attachments: attachments,
+      referenceJson: attachments.isEmpty ? null : {'attachments': raw},
+    );
+    final id = await storage.insertMessage(message, _groupId);
+    message.id = id;
+    if (attachments.isNotEmpty) {
+      await storage.insertMessageAttachments(id, attachments);
+    }
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+  }
+
   Future<void> _insertSystemMarker({
     required ChatStorage dbHelper,
     required String text,
@@ -493,7 +525,8 @@ class AgentEventProcessor {
     final message = ChatMessage(
       text: finalText,
       role: MessageRole.assistant,
-      status: MessageStatus.completed,
+      status:
+          event.isFailedAnswer ? MessageStatus.failed : MessageStatus.completed,
       reasoningContent: _resolvedFinalAnswerReasoning(runtimeDraft),
       // Distinguish the genuine terminal answer from intermediate planner
       // messages. `ChatBlockBuilder` reads this to scope the `logicalId`

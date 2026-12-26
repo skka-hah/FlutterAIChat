@@ -260,6 +260,8 @@ void main() {
         userEvents.map((event) => event.userMessageKind?.name),
         ['start', 'start'],
       );
+      expect(userEvents.first.payloadJson?['dispatchMode'], isNull);
+      expect(userEvents.last.payloadJson?['dispatchMode'], 'steer');
       expect(
         planner.capturedPlannerMessages.single
             ?.where((message) => message.role == MessageRole.user)
@@ -351,6 +353,8 @@ void main() {
         userEvents.map((event) => event.userMessageKind?.name),
         ['start', 'followUp'],
       );
+      expect(userEvents.first.payloadJson?['dispatchMode'], isNull);
+      expect(userEvents.last.payloadJson?['dispatchMode'], 'steer');
       expect(planner.planCalls, 2);
       expect(
         planner.capturedPlannerMessages.last
@@ -3134,6 +3138,8 @@ void main() {
             .map((event) => event.content),
         contains('planner_request_failed'),
       );
+      expect(emitted.last.isFailedAnswer, isTrue);
+      expect((await turnRepository.getTurn(7))!.status, ChatTurnStatus.failed);
       expect(
         emitted
             .where((event) => event.eventType == ChatEventType.finalAnswer)

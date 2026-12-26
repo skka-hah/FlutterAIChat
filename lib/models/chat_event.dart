@@ -53,6 +53,12 @@ class ChatEvent {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
+  /// A terminal notice uses the same preview handoff as a successful answer
+  /// but must retain its failure state in history and presentation.
+  bool get isFailedAnswer =>
+      eventType == ChatEventType.finalAnswer &&
+      payloadJson?['messageStatus'] == MessageStatus.failed.name;
+
   ChatEventUserMessageKind? get userMessageKind {
     final raw = payloadJson?['userMessageKind']?.toString();
     if (raw == null || raw.trim().isEmpty) {

@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_item.dart';
@@ -17,6 +18,9 @@ void main() {
     );
     addTearDown(container.dispose);
 
+    // Interactions are dispatched through the selected session's backend.
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 1, title: 'local session');
     const messageId = 77;
     container.read(questionCardDraftsProvider.notifier).selectOption(
           messageId: messageId,
@@ -50,6 +54,7 @@ void main() {
       },
     );
 
+    container.read(messagesForGroupProvider(1).notifier).addMessage(message);
     await coordinator.submitQuestionAnswers(message);
 
     expect(sendCoordinator.submittedMessage, same(message));
