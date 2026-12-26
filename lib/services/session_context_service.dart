@@ -51,6 +51,10 @@ class SessionContextBuildResult {
   final List<ChatMessage> runtimeUserContextMessages;
   final int runtimeUserContextTokens;
   final SessionContextSnapshot? activeSnapshot;
+
+  /// Ephemeral task reminder after an active-turn snapshot. Also included in
+  /// currentTurnMessages for consumers using the message representation.
+  final ChatMessage? continuationReminder;
   final List<SessionContextTurnSegment> recentSegments;
   final List<ChatMessage> currentTurnMessages;
   final SessionPlannerBudgetEvaluation budgetEvaluation;
@@ -64,6 +68,7 @@ class SessionContextBuildResult {
     required this.runtimeUserContextMessages,
     required this.runtimeUserContextTokens,
     required this.activeSnapshot,
+    this.continuationReminder,
     required this.recentSegments,
     required this.currentTurnMessages,
     required this.budgetEvaluation,
@@ -321,6 +326,9 @@ class SessionContextService {
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
     );
+    if (state.continuationReminder case final reminder?) {
+      carriers.add(_chatMessageToSyntheticCarrier(reminder));
+    }
     carriers.addAll(_eventsToCarriers(filteredCurrentTurnTranscript));
     carriers.addAll(_attachmentReminderCarriers(filteredCurrentTurnTranscript));
 
@@ -514,8 +522,30 @@ class SessionContextService {
         filteredCurrentTurnTranscript,
       ),
     ];
-    final normalizedCurrentMessages =
-        _contextProjector.encodeContextItems(currentItems);
+    // A summary can contain a draft answer. Keep its delivery status outside
+    // the stored summary so that later user turns never inherit this request.
+    final previous = allTurns
+        .where((turn) => turn.id != null && turn.id! < currentTurnId)
+        .lastOrNull;
+    final continuing = snapshot?.coveredUntilEventId != null &&
+        previous?.id == snapshot?.coveredUntilTurnId &&
+        previous?.stopReason == 'auto_compacted_continue' &&
+        previous?.userInput == currentTurn?.userInput &&
+        !filteredCurrentTurnTranscript.any(
+          (event) => event.eventType == ChatEventType.userMessage,
+        );
+    final reminder = continuing
+        ? ChatMessage(
+            role: MessageRole.user,
+            status: MessageStatus.completed,
+            text:
+                _continuationText(currentTurn!.userInput, config.promptLocale),
+          )
+        : null;
+    final normalizedCurrentMessages = [
+      if (reminder != null) reminder,
+      ..._contextProjector.encodeContextItems(currentItems),
+    ];
     final resolvedSystemPrompt = _resolveSystemPrompt(config);
     final systemPromptTokens =
         _tokenBudgetService.estimateTextTokens(resolvedSystemPrompt);
@@ -572,11 +602,39 @@ class SessionContextService {
       runtimeUserContextMessages: userContextMessages,
       runtimeUserContextTokens: runtimeUserContextTokens,
       activeSnapshot: activeSummary,
+      continuationReminder: reminder,
       recentSegments: recentSegments,
       currentTurnMessages: normalizedCurrentMessages,
       budgetEvaluation: budget,
       didCompactHistory: didCompactHistory,
     );
+  }
+
+  String _continuationText(String input, PromptLocale locale) {
+    final chinese = locale == PromptLocale.chinese;
+    final request = input.trim();
+    final text = StringBuffer();
+    // Short requests are already carried in the snapshot. For larger inputs
+    // preserve both ends, since the task can precede or follow the material.
+    if (request.length > 1024) {
+      final runes = request.runes;
+      final first = String.fromCharCodes(runes.take(256));
+      final last = String.fromCharCodes(runes.skip(runes.length - 256));
+      text.writeln(chinese
+          ? '原始用户请求的首尾节选（仅供参考，后续要求优先）'
+          : 'Excerpts from the original user request (reference only, later instructions take precedence)');
+      text.writeln(first);
+      text.writeln(chinese ? '…[中间内容已省略]…' : '…[middle omitted]…');
+      text.writeln(last);
+    }
+    text.write(chinese
+        ? '请继续本轮尚未交付的任务。以上是内部进度摘要，用户看不到。结合最新要求和已有结果，'
+            '信息足够时直接用用户要求的语言和形式交付答案，否则只继续未完成的工作。'
+        : 'Continue the unfinished request. The preceding internal summary '
+            'has not been shown to the user. Use the latest instructions and '
+            'results to answer the user directly in the requested language '
+            'and format if ready. Otherwise continue only the remaining work.');
+    return text.toString();
   }
 
   Future<Map<int, List<ChatEvent>>> _loadHistoryEventsByTurn({

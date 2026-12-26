@@ -169,6 +169,52 @@ void main() {
         expect(plan?.continuationSummaryText, summary);
       }
 
+      final input = '整理成通知${'🌱' * 800}不应重放${'🍂' * 800}用简短中文';
+      final source = await turns.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.running,
+        userInput: input,
+      ));
+      final config = ChatConfig(
+        systemPrompt: '',
+        promptLocale: PromptLocale.chinese,
+      );
+      await service.applyActiveTurnCompaction(
+        groupId: groupId,
+        currentTurnId: source,
+        currentTurnTranscript: [
+          ChatEvent(
+            turnId: source,
+            groupId: groupId,
+            sequence: 1,
+            eventType: ChatEventType.userMessage,
+            role: MessageRole.user,
+            content: input,
+          ),
+        ],
+        config: config,
+        boundaryEventId: 1,
+      );
+      await turns.markCompleted(source, stopReason: 'auto_compacted_continue');
+      final continuation = await turns.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.running,
+        userInput: input,
+      ));
+      final state = await service.buildPlannerContextState(
+        groupId: groupId,
+        currentTurnId: continuation,
+        currentTurnTranscript: const [],
+        config: config,
+      );
+      expect(state.activeSnapshot!.summaryText, summary);
+      final reminder = state.continuationReminder!.text;
+      expect(reminder, contains('整理成通知🌱'));
+      expect(reminder, contains('中间内容已省略'));
+      expect(reminder, contains('🍂用简短中文'));
+      expect(reminder, isNot(contains('不应重放')));
+      expect(reminder, isNot(contains('\uFFFD')));
+      expect(reminder.runes.length, lessThan(700));
       await storage.deleteGroup(groupId);
     });
 

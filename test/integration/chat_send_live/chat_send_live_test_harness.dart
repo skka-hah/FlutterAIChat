@@ -388,16 +388,12 @@ class ChatSendLiveTestHarness {
     final turns = await ChatTurnRepository(databaseHelper).getTurnsByGroup(
       groupId,
     );
-    final latestTurn = turns.isEmpty ? null : turns.last;
-    final List<ChatTurnStep> steps = latestTurn == null
-        ? const <ChatTurnStep>[]
-        : await ChatTurnStepRepository(databaseHelper)
-            .listSteps(latestTurn.id!);
-    final List<ChatEvent> events = latestTurn == null
-        ? const <ChatEvent>[]
-        : await ChatEventRepository(databaseHelper).listEventsByTurn(
-            latestTurn.id!,
-          );
+    final (steps, events) = await latestRequestLedger(
+      groupId: groupId,
+      turns: turns,
+      readEvents: ChatEventRepository(databaseHelper).listEventsByTurn,
+      readSteps: ChatTurnStepRepository(databaseHelper).listSteps,
+    );
     return ChatSendLiveStateSnapshot(
       groupId: groupId,
       messages: messages,
@@ -802,4 +798,41 @@ Future<FileToolHostAdapters> _buildTestFileToolHostAdapters(
     discoveryService: discoveryService,
     writeService: writeService,
   );
+}
+
+
+/// Read only adjacent auto-compaction continuations of this request. Keep
+/// original step indices and provider call IDs in chronological turn order.
+Future<(List<ChatTurnStep>, List<ChatEvent>)> latestRequestLedger({
+  required int groupId,
+  required List<ChatTurn> turns,
+  required Future<List<ChatEvent>> Function(int) readEvents,
+  required Future<List<ChatTurnStep>> Function(int) readSteps,
+}) async {
+  final events = <ChatEvent>[];
+  final steps = <ChatTurnStep>[];
+  int? requestId;
+  for (var i = turns.length - 1; i >= 0; i--) {
+    final turn = turns[i];
+    if (turn.groupId != groupId || turn.id == null) break;
+    if (i < turns.length - 1 &&
+        (turn.status != ChatTurnStatus.completed ||
+            turn.stopReason != 'auto_compacted_continue' ||
+            turn.userInput != turns.last.userInput)) {
+      break;
+    }
+    final batch = await readEvents(turn.id!);
+    final inputId = ChatEvent.firstInputMessageId(batch, groupId);
+    if (requestId != null && inputId != null && inputId != requestId) break;
+    requestId ??= inputId;
+    events.insertAll(0, batch);
+    steps.insertAll(0, await readSteps(turn.id!));
+    if (batch.any((event) =>
+        event.eventType == ChatEventType.userMessage &&
+        event.userMessageKind != ChatEventUserMessageKind.followUp &&
+        event.userMessageKind != ChatEventUserMessageKind.systemReminder)) {
+      break;
+    }
+  }
+  return (steps, events);
 }

@@ -169,11 +169,32 @@ void main() {
         plannerService.capturedCarrierTexts.last.join('\n');
     expect(continuationPlannerInput, contains('Current Work'));
     expect(continuationPlannerInput, contains(turn.userInput));
+    expect(continuationPlannerInput, contains('answer the user directly'));
+    expect(
+      continuationPlannerInput.indexOf('answer the user directly'),
+      greaterThan(continuationPlannerInput.indexOf('</conversation-summary>')),
+    );
+    expect(
+      (await snapshotRepository.getLatestByGroup(groupId))!.summaryText,
+      isNot(contains('answer the user directly')),
+    );
     expect(
       continuationPlannerInput,
       isNot(contains('web_search query: Claude latest news 2026')),
     );
 
+    final nextTurnId = await turnRepository.createTurn(ChatTurn(
+      groupId: groupId,
+      status: ChatTurnStatus.running,
+      userInput: turn.userInput,
+    ));
+    final next = await sessionContextService.buildPlannerContextState(
+      groupId: groupId,
+      currentTurnId: nextTurnId,
+      currentTurnTranscript: const [],
+      config: ChatConfig(systemPrompt: ''),
+    );
+    expect(next.continuationReminder, isNull);
     await storage.deleteGroup(groupId);
   });
 }
