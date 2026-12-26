@@ -104,6 +104,7 @@ void main() {
         required int groupId,
         required String query,
         required int maxResults,
+        int? beforeMessageId,
       }) async {
         return const ToolResult(
           toolName: 'search_chat_history',
@@ -4668,6 +4669,7 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
     required int turnId,
     required int groupId,
     required String content,
+    int? continuedFromMessageId,
   }) async {
     return _append(
       turnId: turnId,
@@ -4675,6 +4677,9 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
       eventType: ChatEventType.turnStatus,
       role: MessageRole.system,
       content: content,
+      payloadJson: continuedFromMessageId == null
+          ? null
+          : {'continuedFromMessageId': continuedFromMessageId},
     );
   }
 
@@ -4939,6 +4944,10 @@ class _NoopChatStorage implements ChatStorage {
     int groupId,
   ) async =>
       null;
+
+  @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      const Stream.empty();
 
   @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => const [];

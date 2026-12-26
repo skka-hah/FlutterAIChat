@@ -2,6 +2,7 @@ import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
+import '../../models/chat_event.dart';
 import '../../models/chat_message.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/tool_executor.dart';
@@ -14,6 +15,7 @@ typedef ChatHistorySearcher = Future<ToolResult> Function({
   required int groupId,
   required String query,
   required int maxResults,
+  int? beforeMessageId,
 });
 
 /// Handles the complete runtime behavior for the `search_chat_history` tool.
@@ -96,10 +98,15 @@ class SearchChatHistoryToolHandler extends ToolHandler {
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) {
+    // The current request is already stored. Exclude this turn by row ID so
+    // an identical question from an earlier turn can still be found.
+    final start = ChatEvent.firstInputMessageId(
+        context.currentTurnEvents, context.groupId);
     return _searcher(
       groupId: context.groupId,
       query: context.arguments['query'] as String,
       maxResults: context.arguments['maxResults'] as int,
+      beforeMessageId: start,
     );
   }
 }

@@ -1029,6 +1029,28 @@ class DatabaseHelper implements ChatStorage {
   }
 
   @override
+  Stream<ChatMessage> messagesForSearch(int groupId,
+      {int? beforeMessageId}) async* {
+    final db = await database;
+    final cursor = await db.queryCursor(
+      'messages',
+      columns: const ['id', 'role', 'timestamp', 'text'],
+      where: beforeMessageId == null ? 'group_id = ?' : 'group_id = ? AND id < ?',
+      whereArgs: [groupId, if (beforeMessageId != null) beforeMessageId],
+      orderBy: 'timestamp DESC, id DESC',
+      bufferSize: 32,
+    );
+    try {
+      while (await cursor.moveNext()) {
+        yield ChatMessage.fromMap(cursor.current);
+      }
+    } finally {
+      // The consumer stops as soon as it has enough hits.
+      await cursor.close();
+    }
+  }
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async {
     try {
       final db = await database;

@@ -691,6 +691,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           (input) => {
             'text': input.text,
             'kind': ChatEventUserMessageKind.start.name,
+            'messageId': input.userMessage.id,
             if (input.userMessage.attachments.isNotEmpty)
               'attachments': input.userMessage.attachments
                   .map((attachment) => attachment.toJson())

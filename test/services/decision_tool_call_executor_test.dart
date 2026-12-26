@@ -1117,8 +1117,12 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
     required int turnId,
     required int groupId,
     required String content,
+    int? continuedFromMessageId,
   }) async {
-    return _append(turnId, groupId, ChatEventType.turnStatus, content);
+    return _append(turnId, groupId, ChatEventType.turnStatus, content,
+        payloadJson: continuedFromMessageId == null
+            ? null
+            : {'continuedFromMessageId': continuedFromMessageId});
   }
 
   @override

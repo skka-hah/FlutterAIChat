@@ -118,6 +118,9 @@ class TurnHarness {
           content: seed.text,
           kind: seed.kind,
           attachments: seed.attachments,
+          extraPayloadJson: {
+            if (seed.messageId != null) 'messageId': seed.messageId,
+          },
         );
       }
     } else {
@@ -364,6 +367,7 @@ class TurnHarness {
     required ChatTurn turn,
     required ChatConfig config,
     required int consecutiveFailures,
+    int? continuedFromMessageId,
   }) async* {
     final turnId = turn.id!;
     var failures = consecutiveFailures;
@@ -433,6 +437,8 @@ class TurnHarness {
           turn: compactionRestart.continuationTurn,
           config: config,
           consecutiveFailures: failures,
+          continuedFromMessageId: continuedFromMessageId ??
+              ChatEvent.firstInputMessageId(transcript, currentTurn.groupId),
         );
         break;
       }
@@ -555,7 +561,10 @@ class TurnHarness {
           turnId: turnId,
           groupId: runtimeTurn.groupId,
           content: _decisionStatusContent(decision),
+          continuedFromMessageId: continuedFromMessageId,
         );
+        // Subsequent tool calls and resumed attempts read this status.
+        continuedFromMessageId = null;
 
         DecisionToolExecutionSummary? executionSummary;
         final sharedStepId =
@@ -636,6 +645,7 @@ class TurnHarness {
           turnId: turnId,
           groupId: runtimeTurn.groupId,
           content: _decisionStatusContent(decision),
+          continuedFromMessageId: continuedFromMessageId,
         );
         Logger.i(
           _tag,
@@ -1379,11 +1389,14 @@ class _TurnUserMessageSeed {
   const _TurnUserMessageSeed({
     required this.text,
     required this.kind,
+    this.messageId,
     this.attachments = const <ChatAttachment>[],
   });
 
   final String text;
   final ChatEventUserMessageKind kind;
+  /// Timeline row that starts this input, used as the history search boundary.
+  final int? messageId;
   final List<ChatAttachment> attachments;
 
   factory _TurnUserMessageSeed.fromJson(Map<String, dynamic> json) {
@@ -1406,6 +1419,7 @@ class _TurnUserMessageSeed {
     return _TurnUserMessageSeed(
       text: json['text']?.toString() ?? '',
       kind: kind,
+      messageId: json['messageId'] as int?,
       attachments: attachments,
     );
   }

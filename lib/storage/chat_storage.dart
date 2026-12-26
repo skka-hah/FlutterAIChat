@@ -70,6 +70,11 @@ abstract class ChatStorage {
     List<ChatAttachment> attachments,
   );
   Future<List<ChatAttachment>> getMessageAttachments(int messageId);
+
+  /// Streams one group's text, author, time and ID, newest first. Excludes
+  /// the active turn starting at [beforeMessageId] and never loads attachments.
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId});
+
   Future<List<ChatMessage>> getMessagesByGroup(int groupId);
   Future<List<ChatMessage>> getMessagesByGroupWithPagination({
     required int groupId,

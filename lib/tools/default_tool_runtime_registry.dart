@@ -42,19 +42,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
           settingsRepository: appSettingsRepository,
         ),
       AskUserQuestionToolHandler(),
-      SearchChatHistoryToolHandler(
-        searcher: ({
-          required groupId,
-          required query,
-          required maxResults,
-        }) {
-          return toolExecutor.executeSearchChatHistory(
-            groupId: groupId,
-            query: query,
-            maxResults: maxResults,
-          );
-        },
-      ),
+      SearchChatHistoryToolHandler(searcher: toolExecutor.executeSearchChatHistory),
       WebSearchToolHandler(
         webSearcher: ({
           required query,

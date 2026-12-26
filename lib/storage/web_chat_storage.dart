@@ -617,6 +617,26 @@ class WebChatStorage implements ChatStorage {
   }
 
   @override
+  Stream<ChatMessage> messagesForSearch(int groupId,
+      {int? beforeMessageId}) async* {
+    // Preferences stores all message rows in one JSON array. Decode it once,
+    // without expanding payloads, references or the separate attachment store.
+    final rows = await _groupMessages(groupId);
+    if (beforeMessageId != null) {
+      rows.removeWhere((row) => (row['id'] as int) >= beforeMessageId);
+    }
+    rows.sort((a, b) {
+      final time = (b['timestamp'] as int).compareTo(a['timestamp'] as int);
+      return time != 0 ? time : (b['id'] as int).compareTo(a['id'] as int);
+    });
+    for (final row in rows) {
+      yield ChatMessage.fromMap({
+        for (final key in const ['id', 'role', 'timestamp', 'text']) key: row[key],
+      });
+    }
+  }
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async {
     final decoded = await _getAllMessagesByGroupAscending(groupId);
     if (decoded.length <= 20) {

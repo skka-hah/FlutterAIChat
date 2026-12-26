@@ -914,6 +914,12 @@ class _FakeChatStorage implements ChatStorage {
       null;
 
   @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      Stream.fromIterable((messagesByGroup[groupId] ?? const <ChatMessage>[])
+          .where(
+              (row) => beforeMessageId == null || row.id! < beforeMessageId));
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async {
     if (!_didReadFirstHistory && readFirstHistory != null) {
       _didReadFirstHistory = true;

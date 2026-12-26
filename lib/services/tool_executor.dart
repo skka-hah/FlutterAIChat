@@ -1,4 +1,3 @@
-import '../models/chat_message.dart';
 import '../models/llm/llm_config.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/chat_storage.dart';
@@ -77,11 +76,13 @@ class ToolExecutor {
   final ResultSharer? _resultSharer;
   final ImageGenerator? _imageGenerator;
 
-  /// Searches messages in the current group and returns compact match previews.
+  /// Searches the current group before its active turn. Returns up to ten
+  /// newest matches, each with an ID, author, timestamp and text around the hit.
   Future<ToolResult> executeSearchChatHistory({
     required int groupId,
     required String query,
     int maxResults = 3,
+    int? beforeMessageId,
   }) async {
     final normalizedQuery = query.trim();
     if (normalizedQuery.isEmpty) {
@@ -96,19 +97,32 @@ class ToolExecutor {
       );
     }
 
-    final messages = await _chatStorage.getMessagesByGroup(groupId);
-    final matches = messages
-        .where((message) => _isSearchableMessage(message, normalizedQuery))
-        .take(maxResults)
-        .map(_buildMatchPayload)
-        .toList();
+    // Use the same literal Unicode matching on SQLite and Web. SQLite's
+    // built-in case-insensitive comparison only folds ASCII by default.
+    final pattern = RegExp(RegExp.escape(normalizedQuery),
+        caseSensitive: false, unicode: true);
+    final limit = maxResults.clamp(1, 10);
+    final matches = <Map<String, dynamic>>[];
+    final history = _chatStorage.messagesForSearch(groupId,
+        beforeMessageId: beforeMessageId);
+    await for (final message in history) {
+      final hit = pattern.firstMatch(message.text);
+      if (hit == null) continue;
+      matches.add({
+        'id': message.id,
+        'text': _historyExcerpt(message.text, hit.start, hit.end),
+        'role': message.role.name,
+        'timestamp': message.timestamp.toIso8601String(),
+      });
+      if (matches.length == limit) break;
+    }
 
     return ToolResult(
       toolName: 'search_chat_history',
       status: ToolExecutionStatus.success,
       summary: '已执行：搜索历史记录',
       data: {
-        'query': normalizedQuery,
+        'query': _historyExcerpt(normalizedQuery, 0, normalizedQuery.length),
         'matchCount': matches.length,
         'matches': matches,
       },
@@ -218,25 +232,19 @@ class ToolExecutor {
     );
   }
 
-  bool _isSearchableMessage(ChatMessage message, String query) {
-    return message.text.trim().isNotEmpty && message.text.contains(query);
-  }
-
-  Map<String, dynamic> _buildMatchPayload(ChatMessage message) {
-    return {
-      'id': message.id,
-      'text': _truncatePreview(message.text),
-      'role': message.role.name,
-      'timestamp': message.timestamp.toIso8601String(),
-    };
-  }
-
-  String _truncatePreview(String text) {
-    final normalized = text.trim();
-    if (normalized.length <= 80) {
-      return normalized;
-    }
-    return '${normalized.substring(0, 80)}...';
+  String _historyExcerpt(String text, int hitStart, int hitEnd) {
+    const width = 240;
+    if (text.length <= width) return text.trim();
+    final padding = (width - (hitEnd - hitStart)).clamp(0, width) ~/ 2;
+    var start = (hitStart - padding).clamp(0, text.length - width);
+    var end = start + width;
+    // RegExp offsets are UTF-16. Never cut a supplementary character in half.
+    bool insidePair(int index) =>
+        index < text.length && (text.codeUnitAt(index) & 0xfc00) == 0xdc00;
+    if (insidePair(start)) start++;
+    if (insidePair(end)) end--;
+    final excerpt = text.substring(start, end).trim();
+    return '${start > 0 ? '…' : ''}$excerpt${end < text.length ? '…' : ''}';
   }
 
   /// Normalizes the "adapter not wired yet" case into a stable failure result

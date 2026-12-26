@@ -334,6 +334,7 @@ class ChatEventRepository {
     required int turnId,
     required int groupId,
     required String content,
+    int? continuedFromMessageId,
   }) {
     return _appendEvent(
       turnId: turnId,
@@ -341,6 +342,9 @@ class ChatEventRepository {
       eventType: ChatEventType.turnStatus,
       role: MessageRole.system,
       content: content,
+      payloadJson: continuedFromMessageId == null
+          ? null
+          : {'continuedFromMessageId': continuedFromMessageId},
     );
   }
 

@@ -338,6 +338,10 @@ class _FakeChatStorage implements ChatStorage {
       null;
 
   @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      const Stream.empty();
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => const [];
 
   @override

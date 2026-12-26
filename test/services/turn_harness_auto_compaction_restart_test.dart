@@ -56,6 +56,17 @@ void main() {
         groupId: groupId,
         status: ChatTurnStatus.running,
         userInput: '先联网查 Claude 最新动态，再继续分析',
+        providerStateJson: const {
+          'runtime_context': {
+            'seeded_user_messages': [
+              {
+                'kind': 'start',
+                'text': '先联网查 Claude 最新动态，再继续分析',
+                'messageId': 42,
+              }
+            ],
+          },
+        },
       ),
     );
     final turn = (await turnRepository.getTurn(turnId))!;
@@ -144,6 +155,10 @@ void main() {
     expect(turns.first.status, ChatTurnStatus.completed);
     expect(turns.last.id, isNot(turnId));
     expect(turns.last.status, ChatTurnStatus.completed);
+    final continued = await eventRepository.listEventsByTurn(turns.last.id!);
+    expect(ChatEvent.firstInputMessageId(continued, groupId), 42);
+    expect(continued.where((e) => e.eventType == ChatEventType.userMessage),
+        isEmpty);
     expect(turns.last.finalResponseText, '已基于压缩后的上下文继续完成分析。');
 
     expect(plannerService.seenTurnIds, hasLength(2));
@@ -153,6 +168,7 @@ void main() {
     final continuationPlannerInput =
         plannerService.capturedCarrierTexts.last.join('\n');
     expect(continuationPlannerInput, contains('Current Work'));
+    expect(continuationPlannerInput, contains(turn.userInput));
     expect(
       continuationPlannerInput,
       isNot(contains('web_search query: Claude latest news 2026')),
@@ -223,9 +239,6 @@ class _SequencedPlannerService extends AgentPlannerService {
 
 class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
   final ChatEventRepository eventRepository;
-  static final String _longSnippet =
-      List<String>.filled(500, 'a very long snippet used to force compaction')
-          .join(' ');
 
   _FakeDecisionToolCallExecutor({
     required this.eventRepository,
@@ -251,12 +264,15 @@ class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
         'providerCallId': toolCall.providerCallId,
         'data': {
           'query': 'Claude latest news 2026',
+          // Multiple distinct CJK excerpts exceed the small test budget
+          // even after the projector bounds a single search snippet.
           'results': [
-            {
-              'title': 'Claude latest update',
-              'url': 'https://example.com/claude-latest',
-              'snippet': _longSnippet,
-            },
+            for (var i = 1; i <= 5; i++)
+              {
+                'title': 'Claude latest update $i',
+                'url': 'https://example.com/claude-latest/$i',
+                'snippet': '本次产品变更的详细说明' * 40,
+              },
           ],
         },
       },

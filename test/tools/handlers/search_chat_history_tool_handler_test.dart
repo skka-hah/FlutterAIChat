@@ -6,9 +6,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('SearchChatHistoryToolHandler', () {
-    test('normalizes query and maxResults before executing history search', () async {
+    test('normalizes query and maxResults before executing history search',
+        () async {
       final handler = SearchChatHistoryToolHandler(
-        searcher: ({required groupId, required query, required maxResults}) async => ToolResult(
+        searcher: ({
+          required groupId,
+          required query,
+          required maxResults,
+          beforeMessageId,
+        }) async =>
+            ToolResult(
           toolName: 'search_chat_history',
           status: ToolExecutionStatus.success,
           summary: '已执行：搜索历史记录',

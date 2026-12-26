@@ -139,6 +139,7 @@ Future<ToolResult> _noopSearchHistory({
   required int groupId,
   required String query,
   required int maxResults,
+  int? beforeMessageId,
 }) async {
   return const ToolResult(
     toolName: 'search_chat_history',
