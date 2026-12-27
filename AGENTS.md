@@ -137,6 +137,13 @@ fvm flutter test
   - `bash scripts/android_capture_app_log.sh export <name> [device_id]`
 - Keep detailed logging architecture, log taxonomy, and cleanup policy in `docs/architecture/logging.md`; use this section only as the default repro workflow
 
+### Incremental Local Commits
+
+- When a feature or fix is complete and its required checks pass, create a local commit for that unit before moving on or handing off. Split multi-part tasks into independently reviewable commits as each part is verified. Include relevant tests and docs in the same commit.
+- Check the working tree and index before starting and again before committing. Stage only the files or hunks owned by the task. Review the staged diff and preserve changes staged by the user or another task. If ownership is unclear, leave the affected changes pending and explain why.
+- If required checks are failing or pending, or the user asks to review changes before committing, leave that unit uncommitted and report what remains. Unrelated failures do not block a unit whose own checks passed.
+- Review the staged diff with `git diff --cached --check` and run `python3 scripts/lint_private_paths.py` before committing. In the handoff, list the local commits, verification performed, and any pending validation or uncommitted work. Push only when the user authorizes it.
+
 ### Building
 ```bash
 # Android
