@@ -1,25 +1,40 @@
 # iPhone 离线语音评估
 
-建议保留 iOS 系统朗读，优先试验设备端听写。模型就绪后，离线识别可以避开弱网、连接超时和服务鉴权失败。它仍依赖麦克风、录音权限和音频路由。设备端识别的准确率和稳定性还需要在目标机型上验证。
+iOS 听写和连续语音对话默认使用 Apple 本机识别。用户可以在「设置 → 模型与运行时 → 语音识别」下载中文模型或主动切换阿里云。识别失败时不会自动把录音上传到云端。发送文字给远程聊天模型仍需联网。
 
-## 当前实现与证据
+**本次实测中，阿里云返回的终稿更多，字错率更低，典型首字更快。Apple 启动和收尾更快，主引擎的首字耗时波动也更小。** 本地识别能减少网络依赖，现有数据不足以证明它在日常使用中更稳定。建议保留两个选项。对数字、专名和中英混读，发送前尤其需要核对。
 
-- 朗读使用系统 `AVSpeechSynthesizer`，文本合成在设备上完成。静音开关影响的是播放类别。改用 `playback` 后，用户已在 iPhone 15 Pro Max 上确认静音时可听见朗读。[Apple 语音合成](https://developer.apple.com/documentation/avfoundation/speech-synthesis) · [媒体播放类别](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
-- 听写和连续语音对话使用阿里云 Paraformer 实时识别。冷启动时读取语音配置过早会隐藏两个入口，修复后真机已显示麦克风。开发机通过项目客户端发送一段 16 kHz 单声道合成中文语音，收到了 5 次中间结果和正确的终稿。iOS 模拟器另用同一段合成音频替代麦克风，点击听写后经过实际云端识别，停止后已确认编辑框与草稿都保留终稿。尚未验证真机麦克风的转写结果。
-- 用户开始听写后音频即发送给识别服务。手动听写的文字留在草稿。连续语音对话还会自动提交已确认的文字。将听写改为离线后，使用远程聊天模型生成回答仍需联网。
+## 同机对照
 
-## 选型
+在同一台 iPhone 15 Pro Max 上使用 Release 构建和应用的真实识别服务。每个引擎测 10 段音频各两轮，共 60 次。Apple 主引擎与阿里云逐段交替，第二轮交换先后顺序。Apple 备用引擎另跑两轮。每次新建会话，不对失败样本补测替换。Apple 使用设备端模块，手机联网以便测试云端。未做飞行模式验证。
 
-| 方案 | 适用情形 | 上线前要验证的条件 |
-| --- | --- | --- |
-| Apple SpeechAnalyzer 和 SpeechTranscriber | iOS 26 及以上的首选试验方案，支持临时转写和确认结果 | 检查硬件能力、目标中文区域和模型安装状态。初次下载需要网络，系统管理资源，启动时应重新检查。[Apple 设备支持](https://developer.apple.com/documentation/speech/speechtranscriber) · [模型下载与转写事件](https://developer.apple.com/videos/play/wwdc2025/277/) |
-| Apple SFSpeechRecognizer | 较旧系统，且该设备和语言支持本地识别 | 先检查 `supportsOnDeviceRecognition`，再启用 `requiresOnDeviceRecognition`。缺少能力时禁用离线路径，验证授权和准确率。[Apple 设备端识别条件](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition) |
-| SenseVoiceSmall 与 sherpa-onnx | 需要 iOS 与 Android 共用识别模型时作为对照 | [示例 INT8 权重](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html)约 228 MiB，建议按需下载。分段识别需单独验证停顿、首字延迟和末句保留。官方权重允许商用和转换分发，需标明来源和作者并保留模型名，词表及运行时另核许可。[模型商用说明](https://github.com/QwenAudio/SenseVoice/blob/133580cfcb46b306617d74a9128f58d56a8d56ad/MODEL_LICENSE.md#sensevoicesmall-商用说明) |
-| 现有阿里云识别 | 本地模型不可用、用户明确选用云端，或用作效果基线 | 明示音频上传。在公开分发前移除安装包内的开发密钥，改用后端鉴权和短期凭证。[阿里云密钥防泄漏建议](https://help.aliyun.com/zh/model-studio/api-key-leak-prevention) |
+| 引擎 | 有终稿 | 整句正确 | 全样本字错率 | 仅成功字错率 | 两轮成功且文本一致 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Apple SpeechTranscriber（默认） | 18/20 | 10/20 | 28.68% | 20.00% | 9/9 |
+| 阿里云 paraformer-realtime-v2 | 20/20 | 16/20 | 17.83% | 17.83% | 10/10 |
+| Apple DictationTranscriber（备用） | 16/20 | 10/20 | 32.56% | 16.35% | 8/8 |
 
-## 建议验证顺序
+| 耗时，毫秒，P50 / P95 | 启动到就绪 | 首帧到首次出字 | 末帧到收尾完成 |
+| --- | ---: | ---: | ---: |
+| Apple SpeechTranscriber | 67 / 180 | 1053 / 1077 | 73 / 136 |
+| 阿里云 paraformer-realtime-v2 | 181 / 193 | 611 / 1337 | 306 / 411 |
+| Apple DictationTranscriber | 56 / 166 | 812 / 1422 | 92 / 236 |
 
-1. 先接手动听写。让本地能力检查独立于云端密钥和地址。普通听写和连续对话共用识别服务工厂，复用现有临时文本、终稿、停止和取消接口。按引擎要求协商采样格式。
-2. 下载完成后在飞行模式冷启动，验证断网可用。未安装或不支持时说明原因，用户选择云端后再开始新的录音。离线模式下不自动上传已录音频。
-3. 在代表性机型上用相同语料对照云端，覆盖普通话、口音、中英混说、数字、专名、噪声和长停顿。比较字错率、空结果率、首次出字及停止到定稿的 P95 延迟、耗电和发热，分开记录首次下载、冷启动和热启动。
-4. 验证蓝牙切换、来电、前后台切换、朗读后再次录音和连续多轮。手动听写稳定后再试连续对话。未确认文本不得自动发送，打断后不得串入下一轮，失败时保留可编辑草稿。根据实测结果决定各机型的默认选项。
+- 三种 macOS 普通话合成音色，单段 2.24–3.98 秒，总长 28.88 秒。包括日期、编号、地名、两段中英混读、600 毫秒句中停顿、同一句的干净版和 10 dB 白噪声版。以相同 16 kHz 单声道 PCM 按实际时间每次约 40 毫秒送入。未使用用户录音或聊天记录。
+- 有终稿指无报错且归一后有文本。整句正确按归一文本完全相同统计。字错率为字符编辑距离之和除以参考字符总数。统一大小写、标点、空白、常见中文数字和整点写法，保留编号前导零。错误和空结果按整句删除计算。三组分别为 74、46、84 次编辑，分母均为 258 字。重复一致性只比较两次均成功的样本，重复同一种错误也算一致。
+- 计时只统计有终稿的尝试。首次出字包括中间结果，收尾包括结束会话及接收排队事件。启动不含模型下载和麦克风授权。各列独立取分位数，小样本的 P95 接近最大值。没有测量从手指点击到界面绘制的全程耗时。
+
+## 具体差异
+
+- 订单尾号 0735 被 Apple 主引擎识别成 135，备用引擎两次均无终稿。阿里云保留了前导零。
+- “在 iPhone 上打开蓝牙设置”在两个 Apple 模块上均两次返回 `no_speech`。阿里云有终稿，前半句仍有误。另一条含 Python 和 JSON 的合成语音两家也都识别不佳，需用真人读音复测。
+- 两个主要引擎都保留了 600 毫秒停顿前后的两段话。加入白噪声后，Apple 主引擎错听了“地铁站”，阿里云该句仍正确。单个样本无法说明普遍抗噪效果。
+
+[查看测试步骤与评分方法](../../tool/ios_asr_lab/README.md) · [样本清单](../../tool/ios_asr_lab/observations/manifest.json) · [全部逐条记录](../../tool/ios_asr_lab/observations/trials.jsonl)
+
+## 产品边界与上线前验证
+
+- iOS 26 及以上优先使用已安装的中文 SpeechTranscriber，其次为 DictationTranscriber。旧识别接口只在支持本地识别时启用并强制设备端模式。首次安装模型需要网络。[Apple 本机转写与模型管理](https://developer.apple.com/videos/play/wwdc2025/277/) · [旧接口设备端条件](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)
+- 连续语音在输入区实时显示转写，停顿不提交，用户点发送后等待末句确认。退出可回到草稿。系统朗读沿用媒体播放模式，用户已在该手机确认静音开关打开时仍有声音。[Apple 媒体播放类别](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
+- 当前适合内部试用。上线前需用真人麦克风跨机型测口音、长句、思考停顿、不同噪声及连续多轮，区分首启和热启动。补测飞行模式冷启、弱网、蓝牙切换、来电、后台恢复和耗电发热。旧版 iOS 路径尚缺真机数据。
+- 云端选项会发送音频。公开分发前应把开发密钥移出安装包，改为后端鉴权和短期凭证。[阿里云密钥防泄漏建议](https://help.aliyun.com/zh/model-studio/api-key-leak-prevention)
