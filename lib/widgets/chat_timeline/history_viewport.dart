@@ -74,9 +74,14 @@ class _HistoryLayout extends RenderProxySliver {
   String? _dockedTail;
   double? _lastPixels;
 
+  // Preserve the screen position across layout retries. A sliver may first
+  // need to rewind to find a row that shifted towards the beginning.
+  double? _anchorScreenY;
+
   void update(HistoryViewport next) {
     if (next.groupId != _view.groupId) {
       _anchor = null;
+      _anchorScreenY = null;
       _dockedTail = null;
     }
     _view = next;
@@ -116,6 +121,11 @@ class _HistoryLayout extends RenderProxySliver {
       }
     }
 
+    if (navigate || dock || slot == null) {
+      _anchorScreenY = null;
+    } else {
+      _anchorScreenY ??= anchor!.top - pixels;
+    }
     super.performLayout();
     if (geometry!.scrollOffsetCorrection != null) return;
     final list = _list;
@@ -158,7 +168,7 @@ class _HistoryLayout extends RenderProxySliver {
             ? pixels
             : navigate
                 ? row.top - header
-                : pixels + row.top - anchor!.top;
+                : row.top - _anchorScreenY!;
     if (navigate) _handled = request.request;
 
     // ScrollOffsetCorrection keeps any drag or ballistic activity intact.
@@ -167,6 +177,7 @@ class _HistoryLayout extends RenderProxySliver {
         list.lastChild != null && list.indexOf(list.lastChild!) == keys.length;
     final next = desired.clamp(0.0, measuredEnd ? max : double.infinity);
     _anchor = null;
+    _anchorScreenY = null;
     _dockedTail = null;
     if ((next - pixels).abs() > .5 && (dock || row != null)) {
       geometry = SliverGeometry(scrollOffsetCorrection: next - pixels);

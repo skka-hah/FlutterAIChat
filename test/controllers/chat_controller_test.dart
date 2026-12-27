@@ -314,15 +314,39 @@ void main() {
     final session = container.read(chatSessionCoordinatorProvider);
     await session.selectGroup(group.copyWith(id: id));
     expect(container.read(messagesProvider).length, lessThan(history.length));
-    var loaded = 0;
-    while (loaded < history.length) {
-      final visible = container.read(messagesProvider);
-      expect(visible.length, inInclusiveRange(loaded + 1, history.length));
-      loaded = visible.length;
-      expect(visible.map((m) => m.text), history.skip(history.length - loaded));
-      expect(container.read(hasMoreMessagesProvider), loaded < history.length);
-      if (loaded < history.length) await session.loadMoreMessages();
+    var start = history.length;
+    var end = history.length;
+    while (start > 0) {
+      final visible = container.read(visibleMessagesProvider);
+      final first = history.indexOf(visible.first.text);
+      expect(first, inInclusiveRange(0, start - 1));
+      expect(first + visible.length, inInclusiveRange(start, end));
+      expect(
+          visible.map((m) => m.text), history.skip(first).take(visible.length));
+      end = first + visible.length;
+      start = first;
+      final window = container.read(readingWindowProvider);
+      expect(window?.hasOlder ?? container.read(hasMoreMessagesProvider),
+          start > 0);
+      if (start > 0) await session.loadMoreMessages();
     }
+    // The earliest page can reach the live tail without retaining the whole
+    // conversation or dropping a row as the far end is released.
+    expect(container.read(visibleMessagesProvider).length,
+        lessThan(history.length));
+    while (end < history.length) {
+      await session.loadMoreMessages(newer: true);
+      final visible = container.read(visibleMessagesProvider);
+      final first = history.indexOf(visible.first.text);
+      expect(first, inInclusiveRange(start, end));
+      expect(first + visible.length, greaterThan(end));
+      expect(
+          visible.map((m) => m.text), history.skip(first).take(visible.length));
+      start = first;
+      end = first + visible.length;
+    }
+    expect(container.read(readingWindowProvider), isNull);
+    expect(container.read(messagesProvider).last.text, history.last);
   });
 
   test('loadMoreMessages prepends older page and clears exhausted pagination',
@@ -782,7 +806,7 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMessages() async {}
 
   @override
-  Future<void> loadMoreMessages() async {}
+  Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}

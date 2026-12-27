@@ -72,7 +72,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(currentGroupProvider)?.id, b.id);
     expect(container.read(chatHistoryTargetProvider), isNull);
-    expect(container.read(messagesProvider), hasLength(34));
+    final page = container.read(visibleMessagesProvider);
+    expect(page.map((m) => m.id), contains(hit));
+    expect(page.length, lessThan(34));
+    expect(container.read(readingWindowProvider)?.hasNewer, isTrue);
+    expect(container.read(messagesProvider).last.text, 'More information 16');
     expect(container.read(chatReadingPositionProvider).get(b.id!), hit);
     expect(container.read(scrollControllerProvider).offset, greaterThan(0));
     final locator = container.read(chatHistoryLocatorProvider);
@@ -85,9 +89,16 @@ void main() {
     await tester.pumpAndSettle();
     await container.read(chatControllerProvider).selectGroup(b);
     await tester.pumpAndSettle();
-    expect(container.read(messagesProvider), hasLength(34));
+    expect(container.read(visibleMessagesProvider).map((m) => m.id),
+        page.map((m) => m.id));
     expect(container.read(chatReadingPositionProvider).get(b.id!), hit);
     final scroll = container.read(scrollControllerProvider);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(container.read(readingWindowProvider), isNull);
+    expect(container.read(visibleMessagesProvider).last.text,
+        'More information 16');
+    expect(container.read(chatReadingPositionProvider).get(b.id!), isNotNull);
     scroll.jumpTo(scroll.position.maxScrollExtent);
     await tester.pumpAndSettle();
     expect(container.read(chatReadingPositionProvider).get(b.id!), isNull);

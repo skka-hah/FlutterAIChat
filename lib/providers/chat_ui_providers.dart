@@ -51,7 +51,7 @@ class ChatHistoryTarget {
   /// Restorations do not call attention to the row.
   final bool restoring;
 
-  /// All rows through the requested message are available for layout.
+  /// The page containing the requested row is available for layout.
   final bool ready;
 }
 
@@ -312,6 +312,18 @@ final chatTimelineProjectionProvider = Provider<ChatTimelineProjection>((ref) {
     runtimeDraft: runtimeDraft,
     runtimePreviewState: runtimePreviewState,
   );
+});
+
+/// A detached historical page has no live preview. Keep the real latest
+/// projection available for confirmations, active status and background work.
+final visibleTimelineProjectionProvider =
+    Provider.autoDispose<ChatTimelineProjection>((ref) {
+  final window = ref.watch(readingWindowProvider);
+  if (window == null) return ref.watch(chatTimelineProjectionProvider);
+  return ref.watch(savedTimelineServiceProvider).build(
+        groupId: ref.watch(currentGroupProvider.select((group) => group?.id)),
+        messages: window.messages,
+      );
 });
 
 /// Returns the latest unresolved ask-user-question prompt so the timeline can

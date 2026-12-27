@@ -69,8 +69,9 @@ class ChatController {
     await _sessionCoordinator.loadMessages();
   }
 
-  Future<void> loadMoreMessages() async {
-    await _sessionCoordinator.loadMoreMessages();
+  /// Page towards older history, or back towards the live conversation.
+  Future<void> loadMoreMessages({bool newer = false}) async {
+    await _sessionCoordinator.loadMoreMessages(newer: newer);
   }
 
   Future<void> sendMessage(String text) async {

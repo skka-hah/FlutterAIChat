@@ -309,7 +309,16 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
 });
 
 final chatTimelineProjectionServiceProvider =
-    Provider<ChatTimelineProjectionService>((ref) {
+    Provider<ChatTimelineProjectionService>((ref) => _timelineService(ref,
+        order: ref.watch(chatTimelineOrderAnchorStoreProvider)));
+
+/// Saved pages must never retire ordering anchors belonging to a live response.
+final savedTimelineServiceProvider =
+    Provider.autoDispose<ChatTimelineProjectionService>(
+        (ref) => _timelineService(ref));
+
+ChatTimelineProjectionService _timelineService(Ref ref,
+    {ChatTimelineOrderAnchorStore? order}) {
   final artifactFileStorage = ref.watch(artifactFileStorageServiceProvider);
   return ChatTimelineProjectionService(
     artifactTurnResolver: artifactFileStorage == null
@@ -318,9 +327,9 @@ final chatTimelineProjectionServiceProvider =
     toolBlockProjector: ToolPresentationBlockProjector(
       registry: ref.watch(toolUiRendererRegistryProvider),
     ),
-    orderAnchorStore: ref.watch(chatTimelineOrderAnchorStoreProvider),
+    orderAnchorStore: order,
   );
-});
+}
 
 final chatTimelineOrderAnchorStoreProvider =
     Provider<ChatTimelineOrderAnchorStore>(

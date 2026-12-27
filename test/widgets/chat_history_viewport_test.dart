@@ -62,7 +62,7 @@ class _Pages extends Fake implements ChatController {
   late ProviderContainer scope;
   int calls = 0;
   @override
-  Future<void> loadMoreMessages() async {
+  Future<void> loadMoreMessages({bool newer = false}) async {
     calls++;
     await ready.future;
     scope

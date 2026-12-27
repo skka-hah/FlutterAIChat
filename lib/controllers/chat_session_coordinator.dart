@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -30,7 +31,8 @@ abstract class ChatSessionCoordinator {
 
   Future<void> loadMessages();
 
-  Future<void> loadMoreMessages();
+  /// Fetch another complete page on the requested side of the reading window.
+  Future<void> loadMoreMessages({bool newer = false});
 
   Future<void> selectGroup(ChatGroup group);
 
@@ -55,7 +57,33 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     required ChatBackendRegistry backendRegistry,
     String Function()? defaultBackendId,
   })  : _backendRegistry = backendRegistry,
-        _defaultBackendId = defaultBackendId;
+        _defaultBackendId = defaultBackendId {
+    // A navigation to an already resident message does not issue a new read,
+    // but it still supersedes any page already in flight.
+    _ref.listen(chatHistoryTargetProvider, (_, target) {
+      if (target != null && !target.ready) _cancelPage();
+    });
+    _ref.listen(scrollToLatestRequestProvider, (_, __) => _followLatest());
+    _ref.listen(pendingPinnedUserMessageStableKeyProvider, (_, key) {
+      if (key != null) _followLatest();
+    });
+  }
+
+  void _cancelPage() {
+    if (!_ref.read(isLoadingMoreProvider)) return;
+    _historyVersion++;
+    _ref.read(isLoadingMoreProvider.notifier).state = false;
+  }
+
+  void _followLatest() {
+    _cancelPage();
+    _ref.read(chatHistoryTargetProvider.notifier).state = null;
+    _ref.read(readingWindowProvider.notifier).state = null;
+    final group = _ref.read(currentGroupProvider);
+    if (group?.id != null && group?.backendId == localAgentBackendId) {
+      _ref.read(chatReadingPositionProvider).save(group!.id!, null);
+    }
+  }
 
   @override
   Future<void> loadGroups() async {
@@ -340,35 +368,76 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         for (final message in previous) message.id: message
       };
       final target = _ref.read(chatHistoryTargetProvider);
+      final anchor = target?.groupId == groupId
+          ? target?.messageId
+          : _ref.read(chatReadingPositionProvider).get(groupId);
+      bool stillReading() => target != null
+          ? identical(_ref.read(chatHistoryTargetProvider), target)
+          : _ref.read(chatReadingPositionProvider).get(groupId) == anchor;
+      // Keep the current turn available even when opening a distant hit.
+      // A nearby hit needs just the ordinary latest page.
       final page = dbHelper is LocalChatHistory
-          ? await dbHelper.historyPage(groupId,
-              limit: _pageSize,
-              throughMessageId: target?.groupId == groupId
-                  ? target?.messageId
-                  : _ref.read(chatReadingPositionProvider).get(groupId))
+          ? await dbHelper.historyPage(groupId, limit: _pageSize)
           : null;
-      final messages =
-          page?.messages ?? await dbHelper.getMessagesByGroup(groupId);
       if (!_isSelected(selection, groupId) || history != _historyVersion) {
         return;
       }
-      final hasMore = page?.hasMore ??
-          await dbHelper.getGroupMessageCount(groupId) > messages.length;
+      HistoryWindow? reading;
+      if (dbHelper is LocalChatHistory &&
+          anchor != null &&
+          stillReading() &&
+          page!.hasMore &&
+          !page.messages.any((m) => m.id == anchor)) {
+        reading = await dbHelper.historyWindow(groupId,
+            aroundMessageId: anchor, limit: _pageSize);
+      }
+      if (!_isSelected(selection, groupId) || history != _historyVersion) {
+        return;
+      }
+      // Returning to the latest answer also cancels an implicit restoration,
+      // which has no explicit target while the two reads are in flight.
+      if (reading != null && !stillReading()) reading = null;
+      // A long turn can extend the target window all the way to the live
+      // edge. Do not leave the reader detached when there is no next page.
+      final atTail = reading != null && !reading.hasNewer;
+      final messages = atTail
+          ? reading.messages
+          : page?.messages ?? await dbHelper.getMessagesByGroup(groupId);
+      if (!_isSelected(selection, groupId) || history != _historyVersion) {
+        return;
+      }
+      final hasMore = atTail
+          ? reading.hasOlder
+          : page?.hasMore ??
+              await dbHelper.getGroupMessageCount(groupId) > messages.length;
       if (!_isSelected(selection, groupId) || history != _historyVersion) {
         return;
       }
 
+      final running =
+          _ref.read(agentRunManagerProvider).mainTurnForGroup(groupId) != null;
       final merged = {for (final message in messages) message.id: message};
       final unsaved = <ChatMessage>[];
       for (final message in _ref.read(provider)) {
         if (message.id == null) {
           unsaved.add(message);
-        } else if (!identical(previousById[message.id], message) ||
+        } else if ((running && merged.containsKey(message.id)) ||
+            !identical(previousById[message.id], message) ||
             !previousById.containsKey(message.id)) {
           merged[message.id] = message;
         }
       }
+      final currentTarget = _ref.read(chatHistoryTargetProvider);
+      if (currentTarget != null && !identical(currentTarget, target)) return;
       _ref.read(provider.notifier).setMessages([...merged.values, ...unsaved]);
+      _ref.read(readingWindowProvider.notifier).state = atTail ? null : reading;
+      if (anchor != null &&
+          target == null &&
+          stillReading() &&
+          reading == null &&
+          !merged.containsKey(anchor)) {
+        _ref.read(chatReadingPositionProvider).save(groupId, null);
+      }
       _ref.read(hasMoreMessagesProvider.notifier).state = hasMore;
       Logger.i(_tag, '成功加载 ${messages.length} 条历史消息');
     } catch (e) {
@@ -389,14 +458,16 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   }
 
   @override
-  Future<void> loadMoreMessages() async {
+  Future<void> loadMoreMessages({bool newer = false}) async {
     final currentGroup = _ref.read(currentGroupProvider);
     if (currentGroup?.id == null) return;
     final groupId = currentGroup!.id!;
 
-    if (_isRefreshingHistory ||
-        _ref.read(isLoadingMoreProvider) ||
-        !_ref.read(hasMoreMessagesProvider)) {
+    final window = _ref.read(readingWindowProvider);
+    final canLoad = newer
+        ? window?.hasNewer == true
+        : window?.hasOlder ?? _ref.read<bool>(hasMoreMessagesProvider);
+    if (_isRefreshingHistory || _ref.read(isLoadingMoreProvider) || !canLoad) {
       return;
     }
 
@@ -450,22 +521,19 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         return;
       }
       if (dbHelper is LocalChatHistory) {
-        final before = _ref
-            .read(messagesProvider)
-            .where((message) => message.id != null)
-            .firstOrNull;
-        final page = await dbHelper.historyPage(
-          groupId,
-          before: before,
-          limit: _pageSize,
-        );
-        if (!_isSelected(selection, groupId) || history != _historyVersion) {
+        final visible = _ref.read(visibleMessagesProvider);
+        final page = newer
+            ? await dbHelper.newerHistoryPage(groupId,
+                after: visible.last, limit: _pageSize)
+            : await dbHelper.historyPage(groupId,
+                before: visible.where((m) => m.id != null).firstOrNull,
+                limit: _pageSize);
+        if (!_isSelected(selection, groupId) ||
+            history != _historyVersion ||
+            window != _ref.read(readingWindowProvider)) {
           return;
         }
-        final loaded = _ref.read(messagesProvider).map((m) => m.id).toSet();
-        _ref.read(selectedMessagesNotifierProvider).insertMessages(
-            0, page.messages.where((m) => !loaded.contains(m.id)).toList());
-        _ref.read(hasMoreMessagesProvider.notifier).state = page.hasMore;
+        _mergeHistoryPage(window, page, newer: newer);
         return;
       }
       final totalCount = await dbHelper.getGroupMessageCount(groupId);
@@ -500,6 +568,68 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     }
   }
 
+  // Trim only at whole-turn boundaries. The nearest pages on either side
+  // stay mounted, so adding a page never evicts the reader's current turn.
+  void _mergeHistoryPage(HistoryWindow? window, HistoryPage page,
+      {required bool newer}) {
+    final live = _ref.read(messagesProvider);
+    final previous = window?.messages ?? live;
+    final known = previous.map((m) => m.id).toSet();
+    final incoming = page.messages.where((m) => !known.contains(m.id)).toList();
+    final rows =
+        newer ? [...previous, ...incoming] : [...incoming, ...previous];
+    var hasOlder = newer ? window!.hasOlder : page.hasMore;
+    var hasNewer = newer ? page.hasMore : window != null;
+    // A single long incoming turn can exceed the nominal window size.
+    // Preserve at least one page on the existing side of the boundary.
+    final capacity = math.max(_pageSize * 2, incoming.length + _pageSize);
+    if (rows.length > capacity) {
+      if (newer) {
+        var start = rows.length - capacity;
+        while (start > 0 && !LocalChatHistory.startsTurn(rows[start])) {
+          start--;
+        }
+        if (start > 0) {
+          rows.removeRange(0, start);
+          hasOlder = true;
+        }
+      } else {
+        var end = capacity;
+        while (end < rows.length && !LocalChatHistory.startsTurn(rows[end])) {
+          end++;
+        }
+        if (end < rows.length) {
+          rows.removeRange(end, rows.length);
+          hasNewer = true;
+        }
+      }
+    }
+    final reading = _ref.read(readingWindowProvider.notifier);
+    if (hasNewer) {
+      reading.state = (messages: rows, hasOlder: hasOlder, hasNewer: true);
+      return;
+    }
+
+    // At the tail prefer the live objects. A send may have arrived during I/O.
+    final liveById = {
+      for (final message in live)
+        if (message.id != null) message.id: message
+    };
+    final rowIds = rows.map((m) => m.id).toSet();
+    final last = rows.lastOrNull;
+    _ref.read(selectedMessagesNotifierProvider).setMessages([
+      for (final row in rows) liveById[row.id] ?? row,
+      for (final message in live)
+        if (!rowIds.contains(message.id) &&
+            (message.id == null ||
+                last == null ||
+                compareChatMessagesForTimeline(message, last) > 0))
+          message,
+    ]);
+    reading.state = null;
+    _ref.read(hasMoreMessagesProvider.notifier).state = hasOlder;
+  }
+
   @override
   Future<void> selectGroup(ChatGroup group) async {
     final selection = _showGroup(group);
@@ -520,7 +650,11 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       _ref.read(currentSessionRuntimeConfigProvider.notifier).state = runtime;
       final anchor = _ref.read(chatReadingPositionProvider).get(groupId);
       await loadMessages();
-      if (anchor != null && _isSelected(selection, groupId)) {
+      if (anchor != null &&
+          _isSelected(selection, groupId) &&
+          _ref.read(chatReadingPositionProvider).get(groupId) == anchor &&
+          _ref.read(chatHistoryTargetProvider) == null &&
+          _ref.read(visibleMessagesProvider).any((row) => row.id == anchor)) {
         await _ref
             .read(chatHistoryLocatorProvider)
             .openMessage(group, anchor, restoring: true);

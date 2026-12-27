@@ -2378,7 +2378,7 @@ class _FakeChatSessionCoordinator implements ChatSessionCoordinator {
   }
 
   @override
-  Future<void> loadMoreMessages() async {
+  Future<void> loadMoreMessages({bool newer = false}) async {
     loadMoreMessagesCalls += 1;
   }
 

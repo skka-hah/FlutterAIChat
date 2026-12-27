@@ -172,20 +172,19 @@ void main() {
         );
         expect(older.messages.map((m) => m.id), [oldId, hit]);
         expect(older.hasMore, isFalse);
-        final through = await history.historyPage(
+        final window = await history.historyWindow(
           group,
-          throughMessageId: hit,
+          aroundMessageId: hit,
           limit: 2,
         );
-        expect(
-            through.messages.map((m) => m.id), [oldId, hit, ...recent, newest]);
-        final missing = await history.historyPage(
-          group,
-          throughMessageId: -1,
-          limit: 2,
-        );
-        expect(missing.messages.map((m) => m.id), [...recent, newest]);
-        expect(missing.hasMore, isTrue);
+        expect(window!.messages.map((m) => m.id), [oldId, hit]);
+        expect(window.hasNewer, isTrue);
+        final missing =
+            await history.historyWindow(group, aroundMessageId: -1, limit: 2);
+        expect(missing, isNull);
+        final fallback = await history.historyPage(group, limit: 2);
+        expect(fallback.messages.map((m) => m.id), [...recent, newest]);
+        expect(fallback.hasMore, isTrue);
       });
 
       test(

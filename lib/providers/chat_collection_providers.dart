@@ -3,6 +3,7 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/storage/local_chat_history.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // 消息列表提供者
@@ -16,6 +17,19 @@ final messagesForGroupProvider =
 final messagesProvider = Provider<List<ChatMessage>>((ref) {
   return ref
       .watch(messagesForGroupProvider(ref.watch(currentGroupProvider)?.id));
+});
+
+/// A detached page belongs only to the current reader. The live tail remains
+/// available to execution, pending interactions, notifications and the drawer.
+final readingWindowProvider = StateProvider<HistoryWindow?>((ref) {
+  ref.watch(currentGroupProvider.select((group) => group?.id));
+  return null;
+});
+
+/// Message rows shown in the timeline, in chronological order.
+final visibleMessagesProvider = Provider<List<ChatMessage>>((ref) {
+  return ref.watch(readingWindowProvider)?.messages ??
+      ref.watch(messagesProvider);
 });
 
 final selectedMessagesNotifierProvider = Provider<MessagesNotifier>((ref) {
@@ -106,8 +120,10 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
     state = newList;
   }
 
+  /// Delete the selected pair from the displayed page and any overlapping tail.
   void deleteMessagePair(int index) {
-    final newList = [...state];
+    final window = _ref.read(readingWindowProvider);
+    final newList = [...(window?.messages ?? state)];
     final indexMessage = newList[index];
     ChatMessage? userMessage, aiMessage;
 
@@ -126,7 +142,19 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
     if (userMessage != null && aiMessage != null) {
       newList.remove(aiMessage);
       newList.remove(userMessage);
-      state = newList;
+      if (window == null) {
+        state = newList;
+      } else {
+        _ref.read(readingWindowProvider.notifier).state = newList.isEmpty
+            ? null
+            : (
+                messages: newList,
+                hasOlder: window.hasOlder,
+                hasNewer: window.hasNewer
+              );
+        final deleted = {userMessage.id, aiMessage.id}..remove(null);
+        state = state.where((m) => !deleted.contains(m.id)).toList();
+      }
 
       final dbHelper = _ref.read(databaseProvider);
       if (userMessage.id != null) {

@@ -1007,7 +1007,7 @@ void main() {
 
       final listRect = tester.getRect(find.byType(ChatMessageList));
       final rowRect = tester.getRect(
-        find.byKey(ValueKey('timeline-block-$latestUserStableKey')),
+        find.byKey(const ValueKey('timeline-block-user-id-999')),
       );
       final sliverPadding =
           tester.widget<SliverPadding>(find.byType(SliverPadding));
@@ -1280,6 +1280,33 @@ void main() {
       expect(find.byType(AnimatedSwitcher), findsOneWidget);
     });
 
+    testWidgets('saved questions with equal timestamps retain their own rows',
+        (tester) async {
+      final shared = DateTime(2026, 1, 1);
+      await _pumpMessageList(tester, messages: [
+        for (var i = 1; i <= 2; i++)
+          _buildMessage(
+            id: i,
+            text: 'question $i',
+            role: MessageRole.user,
+            timestamp: shared,
+            contentType: MessageContentType.plainText,
+          ),
+      ]);
+
+      final sliver = tester.widget<SliverList>(find.descendant(
+        of: find.byType(ChatMessageList),
+        matching: find.byType(SliverList),
+      ));
+      for (final row in tester.widgetList<ChatTimelineRow>(
+        find.byType(ChatTimelineRow),
+      )) {
+        final key = ValueKey('timeline-block-${row.item.stableKey}');
+        expect(sliver.delegate.findIndexByKey(key), row.item.userMessage!.id);
+      }
+      expect(find.byType(ChatTimelineRow), findsNWidgets(2));
+    });
+
     testWidgets('ambiguous timeline keys cannot relocate a sliver child',
         (tester) async {
       final shared = DateTime(2026, 1, 1);
@@ -1287,7 +1314,6 @@ void main() {
       await _pumpMessageList(tester, messages: [
         for (var i = 1; i <= 3; i++)
           _buildMessage(
-            id: i,
             text: 'question $i',
             role: MessageRole.user,
             timestamp: i < 3 ? shared : distinct,

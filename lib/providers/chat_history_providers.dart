@@ -56,7 +56,7 @@ class ChatHistoryLocator {
     final target = ChatHistoryTarget(groupId, messageId, restoring: restoring);
     state.state = target;
     bool loaded() => _ref
-        .read(messagesForGroupProvider(groupId))
+        .read(visibleMessagesProvider)
         .any((message) => message.id == messageId);
     try {
       if (!selected) {

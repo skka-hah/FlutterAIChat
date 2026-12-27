@@ -55,6 +55,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       Duration(milliseconds: 180);
   static const double _ghostHeaderHeight = 56;
   Object? _historyLoad;
+  bool _wasReadingHistory = false;
   final _historySliverKey = GlobalKey(debugLabel: 'history-sliver');
   HistoryDestination? _destination;
   List<ChatTimelineItem> _items = const [];
@@ -108,9 +109,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       return;
     }
 
-    if (_shouldLoadOlderHistory(_scrollController)) {
-      _loadOlderHistoryPreservingAnchor();
-    }
+    _pageAtEdge();
 
     _syncScrollToBottomButtonVisibility();
     _scheduleLayoutSync();
@@ -121,7 +120,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       return;
     }
     final distanceToBottom = _scrollController.position.extentAfter;
-    final shouldShow = distanceToBottom > _scrollToBottomVisibilityThreshold;
+    final shouldShow = ref.read(readingWindowProvider) != null ||
+        distanceToBottom > _scrollToBottomVisibilityThreshold;
     final notifier = ref.read(scrollToBottomButtonVisibleProvider.notifier);
     if (notifier.state == shouldShow) {
       return;
@@ -129,17 +129,29 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     notifier.state = shouldShow;
   }
 
-  bool _shouldLoadOlderHistory(ScrollController scrollController) {
-    return _historyLoad == null &&
-        ref.read(chatHistoryTargetProvider) == null &&
-        scrollController.position.extentBefore <= _anchorThreshold &&
-        ref.read(hasMoreMessagesProvider);
+  void _pageAtEdge({double? overscroll}) {
+    if (_historyLoad != null ||
+        !_scrollController.hasClients ||
+        ref.read(chatHistoryTargetProvider) != null) {
+      return;
+    }
+    final window = ref.read(readingWindowProvider);
+    final position = _scrollController.position;
+    if (window != null &&
+        position.extentAfter <= _anchorThreshold &&
+        (overscroll == null || overscroll > 0)) {
+      unawaited(_loadPage(newer: true));
+    } else if (position.extentBefore <= _anchorThreshold &&
+        (overscroll == null || overscroll < 0) &&
+        (window?.hasOlder ?? ref.read<bool>(hasMoreMessagesProvider))) {
+      unawaited(_loadPage(newer: false));
+    }
   }
 
-  Future<void> _loadOlderHistoryPreservingAnchor() async {
+  Future<void> _loadPage({required bool newer}) async {
     final load = _historyLoad = Object();
     try {
-      await ref.read(chatControllerProvider).loadMoreMessages();
+      await ref.read(chatControllerProvider).loadMoreMessages(newer: newer);
       // Until layout consumes the new rows, the previous top edge is stale.
       if (mounted && identical(_historyLoad, load)) {
         await WidgetsBinding.instance.endOfFrame;
@@ -176,7 +188,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     }
     final reading = ref.read(chatReadingPositionProvider);
     final position = _scrollController.position;
-    if (position.extentAfter <= _scrollToBottomVisibilityThreshold) {
+    if (ref.read(readingWindowProvider) == null &&
+        position.extentAfter <= _scrollToBottomVisibilityThreshold) {
       reading.save(group!.id!, null);
       return;
     }
@@ -210,6 +223,13 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       ref.read(chatHistoryTargetProvider.notifier).state = null;
       _saveReadingPosition();
     });
+  }
+
+  void _showLatest() {
+    if (!_scrollController.hasClients) return;
+    _stopScrollActivity();
+    _historyLoad = null;
+    setState(() => _destination = (request: Object(), slot: null));
   }
 
   void _resetInitialHistoryPosition({
@@ -246,7 +266,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         _resetDynamicInsetState();
         _resetInitialHistoryPosition(
           pendingGroupId: next?.id,
-          staleMessages: ref.read(messagesProvider),
+          staleMessages: ref.read(visibleMessagesProvider),
         );
         // A cached session may replace the rows without detaching the list.
         // Stop the old fling before the newly selected history is painted.
@@ -254,17 +274,21 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       }
     });
 
-    ref.listen(scrollToLatestRequestProvider, (_, __) {
-      if (!_scrollController.hasClients) return;
-      _stopScrollActivity();
-      setState(() => _destination = (request: Object(), slot: null));
+    ref.listen(scrollToLatestRequestProvider, (_, __) => _showLatest());
+    ref.listen(pendingPinnedUserMessageStableKeyProvider, (_, key) {
+      // A newly sent question belongs at the live tail. Background updates
+      // alone never pull a reader away from a historical page.
+      if (key != null && _wasReadingHistory) _showLatest();
     });
-    final messages = ref.watch(messagesProvider);
-    final timelineProjection = ref.watch(chatTimelineProjectionProvider);
+    final window = ref.watch(readingWindowProvider);
+    _wasReadingHistory = window != null;
+    final messages = ref.watch(visibleMessagesProvider);
+    final timelineProjection = ref.watch(visibleTimelineProjectionProvider);
     final activeTurnStatus = ref.watch(activeTurnStatusPresentationProvider);
     final shouldFloatActiveStatus =
         ref.watch(activeTurnStatusFloatingVisibilityProvider);
-    final hasMoreMessages = ref.watch(hasMoreMessagesProvider);
+    final hasMoreMessages =
+        window?.hasOlder ?? ref.watch<bool>(hasMoreMessagesProvider);
     final bottomOverlayHeight = ref.watch(chatBottomOverlayHeightProvider);
     final extraBottomInset = ref.watch(chatMessageListExtraBottomInsetProvider);
     final pendingPinnedUserStableKey =
@@ -281,12 +305,12 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final timelineItems = _buildTimelineItems(
       messages,
       timelineProjection.assistantBlocks,
-      activeTurnStatus,
+      window == null ? activeTurnStatus : null,
       hideInlineActiveStatus: shouldFloatActiveStatus,
     );
     final group = ref.watch(currentGroupProvider);
     final interactionGroupId = group?.id;
-    if (interactionGroupId != null) {
+    if (window == null && interactionGroupId != null) {
       for (final interaction in ref.watch(
         chatBackendPendingInteractionsForSessionProvider(interactionGroupId),
       )) {
@@ -300,7 +324,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     }
     final latestUserStableKey =
         timelineItems.lastOrNull?.type == ChatTimelineItemType.userBubble
-            ? timelineItems.last.stableKey
+            ? _buildUserItemKey(timelineItems.last.userMessage!)
             : null;
     final itemCount = timelineItems.length + 1;
     // Maps each child's ValueKey to its index so the SliverList can relocate
@@ -342,7 +366,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
     // The first history page and earlier pages contain existing content.
     // Never remount the old tail in an entrance animation when they arrive.
-    final hasNewItems = previousItems.isNotEmpty &&
+    final hasNewItems = _historyLoad == null &&
+        window == null &&
+        previousItems.isNotEmpty &&
         _hasPositionedInitialHistory &&
         timelineItems.length > previousItems.length &&
         previousItems.last.stableKey != timelineItems.last.stableKey &&
@@ -444,20 +470,26 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         _scheduleLayoutSync(metricsChanged: true);
         return false;
       },
-      child: NotificationListener<ScrollEndNotification>(
+      child: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
-          if (notification.depth == 0) _saveReadingPosition();
+          if (notification.depth != 0) return false;
+          if (notification is ScrollEndNotification) _saveReadingPosition();
+          if (notification is OverscrollNotification) {
+            _pageAtEdge(overscroll: notification.overscroll);
+          }
           return false;
         },
         child: CustomScrollView(
           controller: _scrollController,
-          physics: const ClampingScrollPhysics(),
+          physics: const ClampingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics()),
           slivers: [
             HistoryViewport(
                 groupId: currentGroupId,
                 rowKeys: [for (final item in timelineItems) item.stableKey],
                 destination: _destination,
-                followResizes: sendPhase == ChatSendPhase.idle &&
+                followResizes: window == null &&
+                    sendPhase == ChatSendPhase.idle &&
                     activeTurnStatus == null &&
                     extraBottomInset == 0 &&
                     target == null,
@@ -507,40 +539,50 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
                             onActiveStatusLayoutChanged: _scheduleLayoutSync,
                           ),
                         );
-                        return Align(
-                          key: ValueKey('timeline-block-${item.stableKey}'),
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: kIsWeb ? 860 : 720,
-                            ),
-                            child: Padding(
-                              padding: EdgeInsets.only(bottom: spacing.sm),
-                              child: highlight != null &&
-                                      _messageId(item) == highlight.messageId
-                                  ? TweenAnimationBuilder<Color?>(
-                                      key: ObjectKey(highlight),
-                                      duration: context.motionDuration(context
-                                          .appThemeSpec.core.motion.sweep),
-                                      tween: ColorTween(
-                                        begin: context
-                                            .appThemeSpec.workflowRunning
-                                            .withValues(alpha: .15),
-                                        end: Colors.transparent,
-                                      ),
-                                      onEnd: () {
-                                        if (identical(_highlight, highlight)) {
-                                          _highlight = null;
-                                        }
-                                      },
-                                      builder: (_, color, child) => ColoredBox(
-                                          color: color ?? Colors.transparent,
-                                          child: child),
-                                      child: row)
-                                  : row,
-                            ),
-                          ),
-                        );
+                        // Moving a sliver child also builds a replacement at
+                        // its old index. Only mount selection and WebViews for
+                        // rows the sliver actually lays out, including cache.
+                        return LayoutBuilder(
+                            key: ValueKey('timeline-block-${item.stableKey}'),
+                            builder: (context, constraints) => Align(
+                                  alignment: Alignment.topCenter,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: kIsWeb ? 860 : 720,
+                                    ),
+                                    child: Padding(
+                                      padding:
+                                          EdgeInsets.only(bottom: spacing.sm),
+                                      child: highlight != null &&
+                                              _messageId(item) ==
+                                                  highlight.messageId
+                                          ? TweenAnimationBuilder<Color?>(
+                                              key: ObjectKey(highlight),
+                                              duration: context.motionDuration(
+                                                  context.appThemeSpec.core
+                                                      .motion.sweep),
+                                              tween: ColorTween(
+                                                begin: context.appThemeSpec
+                                                    .workflowRunning
+                                                    .withValues(alpha: .15),
+                                                end: Colors.transparent,
+                                              ),
+                                              onEnd: () {
+                                                if (identical(
+                                                    _highlight, highlight)) {
+                                                  _highlight = null;
+                                                }
+                                              },
+                                              builder: (_, color, child) =>
+                                                  ColoredBox(
+                                                      color: color ??
+                                                          Colors.transparent,
+                                                      child: child),
+                                              child: row)
+                                          : row,
+                                    ),
+                                  ),
+                                ));
                       },
                       findChildIndexCallback: (key) {
                         final keyValue = _stringValueKey(key);
@@ -699,7 +741,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         final hasAssistantOutput = blocks.isNotEmpty;
         items.add(
           ChatTimelineItem(
-            stableKey: _buildUserItemKey(current),
+            stableKey: current.id == null
+                ? _buildUserItemKey(current)
+                : 'user-id-${current.id}',
             type: ChatTimelineItemType.userBubble,
             userMessage: current,
             sourceMessages: segment,
@@ -957,7 +1001,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       return;
     }
     if (action == _MessageAction.delete) {
-      final index = ref.read(messagesProvider).indexOf(message);
+      final index = ref.read(visibleMessagesProvider).indexOf(message);
       if (index >= 0) {
         ref.read(selectedMessagesNotifierProvider).deleteMessagePair(index);
       }

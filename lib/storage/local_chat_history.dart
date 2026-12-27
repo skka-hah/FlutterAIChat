@@ -113,13 +113,11 @@ mixin LocalChatHistory implements ChatStorage {
     int groupId, {
     ChatMessage? before,
     int limit = 20,
-    int? throughMessageId,
   }) async {
     assert(limit > 0);
     final page = await _readPage(
       historyRows(groupId: groupId, before: before),
       limit: limit,
-      throughMessageId: throughMessageId,
     );
     return (
       messages: await _withAttachments(page.messages),
@@ -191,11 +189,8 @@ mixin LocalChatHistory implements ChatStorage {
     required int limit,
     ChatMessage? anchor,
     bool forward = false,
-    int? throughMessageId,
   }) async {
     final rows = <ChatMessage>[if (anchor != null) anchor];
-    int? firstPageEnd;
-    var targetSeen = throughMessageId == null;
     var hasMore = false;
     await for (final row in source) {
       final message = ChatMessage.fromMap(row);
@@ -204,18 +199,10 @@ mixin LocalChatHistory implements ChatStorage {
       // its opening question and its answer, regardless of direction.
       if (rows.length >= limit &&
           (forward ? startsTurn(message) : startsTurn(rows.last))) {
-        firstPageEnd ??= rows.length;
-        if (targetSeen) {
-          hasMore = true;
-          break;
-        }
+        hasMore = true;
+        break;
       }
       rows.add(message);
-      if (message.id == throughMessageId) targetSeen = true;
-    }
-    if (!targetSeen && firstPageEnd != null) {
-      rows.removeRange(firstPageEnd, rows.length);
-      hasMore = true;
     }
     return (
       messages: forward ? rows : rows.reversed.toList(),

@@ -2433,7 +2433,7 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMessages() async {}
 
   @override
-  Future<void> loadMoreMessages() async {}
+  Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}

@@ -938,7 +938,7 @@ class _LoadMoreChatController extends ChatController {
         );
 
   @override
-  Future<void> loadMoreMessages() async {
+  Future<void> loadMoreMessages({bool newer = false}) async {
     loadMoreCalls += 1;
     _ref.read(selectedMessagesNotifierProvider).insertMessages(0, [
       for (var i = 0; i < 10; i++) ...[
@@ -1022,7 +1022,7 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMessages() async {}
 
   @override
-  Future<void> loadMoreMessages() async {}
+  Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}
