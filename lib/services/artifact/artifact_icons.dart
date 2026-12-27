@@ -64,13 +64,14 @@ $lucideLicense*/
     el.setAttribute('data-artifact-icon', '');
     el.appendChild(svg);
   }
-  function scan(root) {
+  function createIcons({root = document} = {}) {
     if (root.matches?.(selector)) render(root);
     root.querySelectorAll(selector).forEach(render);
   }
-  window.artifactRenderIcons = scan;
+  // Authored scripts can refresh a subtree synchronously before measuring it.
+  window.lucide = {createIcons};
   function start() {
-    scan(document);
+    createIcons();
     new MutationObserver(records => {
       for (const change of records) {
         if (change.type === 'attributes') {
@@ -78,7 +79,7 @@ $lucideLicense*/
           continue;
         }
         for (const node of change.addedNodes) {
-          if (node.nodeType === 1 && !(node instanceof SVGElement)) scan(node);
+          if (node.nodeType === 1 && !(node instanceof SVGElement)) createIcons({root: node});
         }
       }
     }).observe(document, {
@@ -93,8 +94,9 @@ $lucideLicense*/
 
   /// The authoring index and host renderer always use the same names.
   static final String guide =
-      'Use icons sparingly. For HTML controls use built-in Lucide icons like '
-      '<i data-lucide="camera"></i> (1em, currentColor, automatic on updates). '
+      'Use icons sparingly. Use only listed Lucide names in plain HTML like '
+      '<i data-lucide="camera">Camera</i> (optional short text fallback for '
+      'unknown names, 1em, currentColor, automatic updates, no script needed). '
       'Keep icons consistent in size. Label icon-only buttons with aria-label. '
       'If no icon fits, use a short text label. Avoid emoji as interface icons '
       'or decoration. Preserve symbols and emoji that are actual content. '

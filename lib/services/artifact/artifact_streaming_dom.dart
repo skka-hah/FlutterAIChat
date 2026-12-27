@@ -166,7 +166,7 @@ const artifactStreamingDom = r'''
       }
       const next = template.content;
       makeInert(next);
-      window.artifactRenderIcons?.(next);
+      window.lucide.createIcons({root: next});
       lastPreview = markup;
       labelLayout.restore(root);
       syncPreview(root, next);

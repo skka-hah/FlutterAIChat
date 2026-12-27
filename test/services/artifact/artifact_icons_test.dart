@@ -130,7 +130,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const glyph = extra.querySelector('svg');
   verify(glyph.getBoundingClientRect().height === 22);
   verify(getComputedStyle(glyph).stroke === 'rgb(11, 22, 33)');
-  window.artifactRenderIcons(root);
+  // Explicit calls run synchronously, before the automatic observer fires.
+  const items = document.createElement('template');
+  items.innerHTML = '<i data-lucide="save"></i><i data-lucide="unknown">操作</i>';
+  const outside = document.createElement('i');
+  outside.dataset.lucide = 'camera';
+  root.appendChild(outside);
+  lucide.createIcons({root: items.content});
+  verify(items.content.querySelector('i[data-lucide=save] svg'));
+  verify(!outside.firstElementChild);
+  root.appendChild(items.content);
+  lucide.createIcons();
+  verify(outside.querySelector('svg'));
+  verify(root.querySelector('i[data-lucide=unknown]').textContent === '操作');
+  verify(root.querySelectorAll('i[data-lucide=save] svg').length === 1);
   verify(extra.firstElementChild === glyph);
   verify(document.getElementById('drawing').outerHTML === drawing);
   root.dataset.passed = 'yes';
