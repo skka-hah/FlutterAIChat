@@ -6,20 +6,21 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
 import '../shared/app_bottom_sheet.dart';
+import '../shared/app_compact_switch.dart';
 import 'settings_row.dart';
 
-/// Shows the chosen recognizer without starting a model or permission check.
+/// Show the audio privacy choice without starting a model or permission check.
 class SpeechRecognitionSettingsRow extends ConsumerWidget {
   const SpeechRecognitionSettingsRow({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final apple = ref.watch(useAppleSpeechProvider);
+    final localOnly = ref.watch(useAppleSpeechProvider);
     return SettingsRow(
       title: '语音识别',
       leading: const Icon(Icons.mic_none_rounded),
       trailing: Text(
-        apple ? 'Apple 设备端' : '阿里云',
+        localOnly ? '仅本机' : '自动',
         style: context.uiType(13, color: context.appThemeSpec.secondaryText),
       ),
       onTap: () => showAppBottomSheet<void>(
@@ -42,25 +43,25 @@ class _SpeechRecognitionSheet extends ConsumerStatefulWidget {
 
 class _SpeechRecognitionSheetState
     extends ConsumerState<_SpeechRecognitionSheet> {
-  bool? _savingApple;
+  bool _saving = false;
   bool _saveFailed = false;
   bool _preparing = false;
   bool _downloadFailed = false;
 
-  Future<void> _select(bool apple) async {
-    if (_savingApple != null || apple == ref.read(useAppleSpeechProvider)) {
+  Future<void> _select(bool localOnly) async {
+    if (_saving || localOnly == ref.read(useAppleSpeechProvider)) {
       return;
     }
     setState(() {
-      _savingApple = apple;
+      _saving = true;
       _saveFailed = false;
     });
     try {
-      await selectAppleSpeech(ref, apple);
+      await selectAppleSpeech(ref, localOnly);
     } catch (_) {
       if (mounted) setState(() => _saveFailed = true);
     } finally {
-      if (mounted) setState(() => _savingApple = null);
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -84,7 +85,7 @@ class _SpeechRecognitionSheetState
 
   @override
   Widget build(BuildContext context) {
-    final apple = ref.watch(useAppleSpeechProvider);
+    final localOnly = ref.watch(useAppleSpeechProvider);
     final local = ref.watch(appleSpeechAvailabilityProvider);
     final cloud = ref.watch(aliyunSpeechConfiguredProvider);
     final spec = context.appThemeSpec;
@@ -98,151 +99,112 @@ class _SpeechRecognitionSheetState
     final downloadable = status == 'downloadable';
     final checkAgain =
         !_preparing && (downloading || status == 'denied' || local.hasError);
+    final configured = !cloud.isLoading && cloud.asData?.value == true;
+    final retryCloud = cloud.hasError && !cloud.isLoading;
     final localNote = switch (status) {
       'checking' => '正在检查中文离线模型…',
-      'ready' => '中文离线识别，音频留在本机。',
+      'ready' => null,
+      'downloadable' when _downloadFailed => '下载失败，请检查网络后重试。',
       'downloadable' =>
-        _downloadFailed ? '下载失败，请检查网络后重试。' : '下载中文模型后即可离线识别，音频留在本机。',
+        localOnly || !configured ? '请先下载中文离线模型。' : '下载中文模型后，断网时可自动切换到本机。',
       'downloading' => '正在下载中文离线模型…',
       'denied' => '请在 iPhone 设置中允许语音识别。',
       'unsupported' => '这台设备暂不支持中文离线识别。',
       _ => '无法检查中文离线模型。',
     };
-    final configured = !cloud.isLoading && cloud.asData?.value == true;
-    final cloudNote = cloud.isLoading
-        ? '正在检查阿里云配置…'
-        : cloud.hasError
-            ? '无法读取阿里云配置。'
-            : configured
-                ? '需要联网，音频会上传至阿里云。'
-                : '音频会上传至阿里云。配置不完整，暂不可用。';
+    final canChange = !_saving && (!localOnly || configured);
+    final note = switch (cloud) {
+      _ when _saving => '正在保存…',
+      _ when cloud.isLoading => '正在检查在线识别…',
+      _ when cloud.hasError => '无法读取在线识别配置，音频不会上传。',
+      _ when !configured => '在线识别暂不可用，音频不会上传。',
+      _ when localOnly => '音频不会上传。关闭后，音频会发送给阿里云。',
+      _ when status == 'ready' => '音频会发送给阿里云。网络不佳时，自动切换到本机识别。',
+      _ => '在线识别时，音频会发送给阿里云。',
+    };
+    final busy =
+        _saving || cloud.isLoading || status == 'checking' || downloading;
+    final muted = context.uiType(13, color: spec.secondaryText);
 
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(gap.sm, 0, gap.sm, gap.lg),
+      padding: EdgeInsets.only(bottom: gap.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _EngineOption(
-            title: 'Apple 设备端识别',
-            description: localNote,
-            selected: apple,
-            busy: status == 'checking' || downloading || _savingApple == true,
-            onTap: _savingApple == null &&
-                    (status == 'ready' || downloadable || downloading)
-                ? () => _select(true)
-                : null,
-          ),
-          if (downloadable || checkAgain)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: downloadable
-                    ? _download
-                    : () => ref.invalidate(appleSpeechAvailabilityProvider),
-                icon: Icon(downloadable
-                    ? Icons.download_rounded
-                    : Icons.refresh_rounded),
-                label: Text(downloadable
-                    ? _downloadFailed
-                        ? '重试下载'
-                        : '下载中文模型'
-                    : '重新检查'),
-              ),
-            ),
-          Divider(color: spec.divider, indent: gap.sm, endIndent: gap.sm),
-          _EngineOption(
-            title: '阿里云识别',
-            description: cloudNote,
-            selected: !apple,
-            busy: cloud.isLoading || _savingApple == false,
-            onTap: configured && _savingApple == null
-                ? () => _select(false)
-                : null,
-          ),
-          if (cloud.hasError && !cloud.isLoading)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: () => ref.invalidate(aliyunSpeechConfiguredProvider),
-                child: const Text('重试读取配置'),
-              ),
-            ),
-          if (_saveFailed)
-            Semantics(
-              liveRegion: true,
-              child: Text('未能保存，请重新选择。',
-                  style: context.uiType(13, color: spec.semantic.state.error)),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EngineOption extends StatelessWidget {
-  const _EngineOption({
-    required this.title,
-    required this.description,
-    required this.selected,
-    required this.busy,
-    required this.onTap,
-  });
-
-  final String title;
-  final String description;
-  final bool selected;
-  final bool busy;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final spec = context.appThemeSpec;
-    final gap = spec.core.spacing;
-    return Semantics(
-      checked: selected,
-      enabled: onTap != null,
-      inMutuallyExclusiveGroup: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(spec.core.radius.md),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: gap.md, horizontal: gap.sm),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: context.uiType(15,
-                            weight: FontWeight.w600,
-                            color: selected || onTap != null
-                                ? spec.primaryText
-                                : spec.secondaryText)),
-                    SizedBox(height: gap.xxs),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(description,
-                          style: context.uiType(13, color: spec.secondaryText)),
-                    ),
-                  ],
+          MergeSemantics(
+            child: InkWell(
+              excludeFromSemantics: true,
+              onTap: canChange ? () => _select(!localOnly) : null,
+              child: SettingsRow(
+                title: '仅在本机识别',
+                trailing: AppCompactSwitch(
+                  value: localOnly,
+                  onChanged: canChange ? _select : null,
                 ),
               ),
-              SizedBox(width: gap.md),
-              if (busy) ...[
-                const ActionMark(glyph: ActionGlyph.process, running: true),
-                SizedBox(width: gap.sm),
-              ],
-              Icon(
-                selected ? Icons.check_circle_rounded : Icons.circle_outlined,
-                color: selected
-                    ? spec.actionInk
-                    : spec.semantic.interaction.border,
-              ),
-            ],
+            ),
           ),
-        ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: gap.lg),
+            child: Semantics(
+              liveRegion: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(note, style: muted)),
+                      if (busy) ...[
+                        SizedBox(width: gap.sm),
+                        const ActionMark(
+                            glyph: ActionGlyph.process, running: true),
+                      ],
+                    ],
+                  ),
+                  if (localNote != null) ...[
+                    SizedBox(height: gap.xs),
+                    Text(localNote, style: muted),
+                  ],
+                  if (_saveFailed)
+                    Text('未能保存，请重试。',
+                        style: context.uiType(13,
+                            color: spec.semantic.state.error)),
+                ],
+              ),
+            ),
+          ),
+          if (downloadable || checkAgain || retryCloud)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: gap.xs),
+              child: Wrap(
+                children: [
+                  if (downloadable || checkAgain)
+                    TextButton(
+                      onPressed: downloadable
+                          ? _download
+                          : () =>
+                              ref.invalidate(appleSpeechAvailabilityProvider),
+                      child: Text(downloadable
+                          ? _downloadFailed
+                              ? '重试下载'
+                              : '下载中文模型'
+                          : '重新检查'),
+                    ),
+                  if (retryCloud)
+                    TextButton(
+                      onPressed: () {
+                        ref.invalidate(aliyunSpeechConfiguredProvider);
+                        if (!localOnly) {
+                          ref.invalidate(resolvedSpeechInputConfigProvider);
+                        }
+                      },
+                      child: const Text('重试读取配置'),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

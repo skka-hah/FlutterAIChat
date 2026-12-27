@@ -93,7 +93,7 @@ String? voiceInputFailureMessage(String? code) => switch (code) {
       'speech_input_incomplete' => '已保留听写草稿，请核对后再发送',
       'apple_downloadable' || 'apple_downloading' => '请在设置的「语音识别」中完成中文语音模型下载',
       'apple_denied' => '请在系统设置中允许语音识别',
-      'apple_unsupported' => '此设备无法离线识别中文，可在设置中选择阿里云',
-      'apple_failed' => '设备端识别中断，请重试或在设置中切换语音识别方式',
+      'apple_unsupported' => '此设备无法离线识别中文，请联网并在设置中允许在线识别',
+      'apple_failed' => '语音识别中断，请检查草稿后重试',
       _ => null,
     };

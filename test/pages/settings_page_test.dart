@@ -101,7 +101,7 @@ void main() {
       useAppleSpeechProvider.overrideWithValue(true),
     ]);
     expect(find.text('语音识别'), findsOneWidget);
-    expect(find.text('Apple 设备端'), findsOneWidget);
+    expect(find.text('仅本机'), findsOneWidget);
   });
 
   testWidgets('settings page keeps decorative hero copy removed',

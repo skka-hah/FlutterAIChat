@@ -225,10 +225,18 @@ class VoiceInputController extends ChangeNotifier {
   void _recordFailure(String stage, Object error) {
     if (_failed) return;
     _failureStage = stage;
-    if (_speechInputConfig?.provider == 'apple' && stage != 'recorder') {
+    final service = _speechToTextService;
+    final onDevice = _speechInputConfig?.provider == 'apple' ||
+        service is RoutedSpeechService && service.isOnDevice;
+    if (error is IncompleteSpeechHandoff) {
+      _deviceNotice = 'speech_input_incomplete';
+    } else if (onDevice && stage != 'recorder') {
       final code = error is PlatformException ? error.code : null;
       _deviceNotice = switch (code) {
-        'downloadable' || 'downloading' || 'denied' || 'unsupported' =>
+        'downloadable' ||
+        'downloading' ||
+        'denied' ||
+        'unsupported' =>
           'apple_$code',
         'no_speech' => 'speech_no_match',
         _ => 'apple_failed',

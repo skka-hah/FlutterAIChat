@@ -1,5 +1,4 @@
 import 'package:ai_chat/providers/speech_recognition_providers.dart';
-import 'package:ai_chat/services/speech/apple_speech_to_text_service.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
@@ -51,7 +50,7 @@ import 'package:ai_chat/services/skills/skill_installer_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/speech/aliyun_realtime_asr_client.dart';
-import 'package:ai_chat/services/speech/aliyun_speech_to_text_service.dart';
+import 'package:ai_chat/services/speech/speech_recognition_factory.dart';
 import 'package:ai_chat/services/speech/speech_to_text_service.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
@@ -155,12 +154,7 @@ final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
 final speechInputConfigProvider =
     FutureProvider<SpeechInputConfig?>((ref) async {
   if (!ref.watch(isBootstrapReadyProvider)) return null;
-  if (ref.watch(useAppleSpeechProvider)) {
-    return const SpeechInputConfig.apple();
-  }
-  final configured =
-      await ref.watch(appSettingsRepositoryProvider).getSpeechInputConfig();
-  return configured?.provider == 'aliyun' ? configured : null;
+  return ref.watch(resolvedSpeechInputConfigProvider.future);
 });
 
 final audioCaptureServiceProvider = Provider<AudioCaptureService?>((ref) {
@@ -237,15 +231,14 @@ final aliyunRealtimeAsrClientProvider = Provider<AliyunRealtimeAsrClient?>(
 final speechToTextServiceProvider = Provider<SpeechToTextService?>((ref) {
   final config = ref.watch(speechInputConfigProvider).valueOrNull;
   if (config == null || !config.isValid) return null;
-  if (config.provider == 'apple') {
-    ref.watch(activeComposerDraftProvider);
-    final service = AppleSpeechToTextService();
-    ref.onDispose(service.close);
-    return service;
-  }
-  final client = ref.watch(aliyunRealtimeAsrClientProvider);
-  if (client == null) return null;
-  final service = AliyunSpeechToTextService(client: client);
+  ref.watch(activeComposerDraftProvider);
+  final supportsApple = ref.watch(appleSpeechSupportedPlatformProvider);
+  final service = createSpeechRecognizer(
+    config,
+    supportsApple: supportsApple,
+    cloudClient:
+        supportsApple ? null : ref.watch(aliyunRealtimeAsrClientProvider),
+  );
   ref.onDispose(service.close);
   return service;
 });

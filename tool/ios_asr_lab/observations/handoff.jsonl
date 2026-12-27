@@ -1,0 +1,5 @@
+{"case":"connect","cloudAttempts":1,"cloudSentMs":0,"cloudEndsMs":[],"injectedAtMs":0,"localAtMs":0,"local":["speech"],"setupMs":153,"firstMs":1237,"finishMs":134,"partialCount":13,"finals":["请帮我整理今天的会议记录。"],"error":null}
+{"case":"send","cloudAttempts":1,"cloudSentMs":1400,"cloudEndsMs":[],"injectedAtMs":1570,"localAtMs":1571,"local":["speech"],"setupMs":168,"firstMs":732,"finishMs":84,"partialCount":15,"finals":["请帮我整理今天的会议记录。"],"error":null}
+{"case":"finish","cloudAttempts":1,"cloudSentMs":2860,"cloudEndsMs":[],"injectedAtMs":3017,"localAtMs":3019,"local":["speech"],"setupMs":174,"firstMs":799,"finishMs":158,"partialCount":18,"finals":["请帮我整理今天的会议记录。"],"error":null}
+{"case":"healthy","cloudAttempts":1,"cloudSentMs":2860,"cloudEndsMs":[2840],"injectedAtMs":null,"localAtMs":null,"local":[],"setupMs":178,"firstMs":747,"finishMs":188,"partialCount":5,"finals":["请帮我整理今天的会议记录。"],"error":null}
+{"case":"afterFinal","cloudAttempts":1,"cloudSentMs":5200,"cloudEndsMs":[2840],"injectedAtMs":5393,"localAtMs":5394,"local":["speech"],"setupMs":190,"firstMs":800,"finishMs":87,"partialCount":18,"finals":["请帮我整理今天的会议记录。","发车之前请提醒我带上雨伞"],"error":null}
