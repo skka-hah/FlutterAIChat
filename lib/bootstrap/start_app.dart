@@ -53,6 +53,7 @@ import 'package:ai_chat/services/workspace/workspace_runtime_service.dart';
 import 'package:ai_chat/services/workspace/workspace_tool_host_adapters.dart';
 import 'package:ai_chat/services/attachments/image_picker_chat_attachment_picker_service.dart';
 import 'package:ai_chat/services/skills/github_skill_fetcher.dart';
+import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
@@ -267,6 +268,9 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       settingsRepository: settingsRepository,
     );
     return TurnHarness(
+      explicitSkillParser: ExplicitSkillInvocationParser(
+        skillRuntimeService: hostServices.skillRuntimeService,
+      ),
       plannerService: AgentPlannerService(
         llm: llm,
         photoResolver: container.read(chatAttachmentHostFileResolverProvider),

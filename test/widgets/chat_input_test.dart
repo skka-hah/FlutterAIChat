@@ -1620,6 +1620,12 @@ void main() {
       find.byKey(const ValueKey('chat-input-field')),
     );
     expect(textField.controller?.text, '/verify ');
+
+    const draft = '/verify\nReview the changes\nKeep the summary short';
+    await tester.enterText(find.byKey(const ValueKey('chat-input-field')), draft);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('chat-input-skill-suggestions')), findsNothing);
+    expect(textField.controller?.text, draft);
   });
 
   testWidgets('chat input shows compact slash command suggestions', (

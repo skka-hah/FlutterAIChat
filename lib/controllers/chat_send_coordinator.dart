@@ -38,7 +38,6 @@ import 'package:ai_chat/services/agent_planner_service.dart'
 import 'package:ai_chat/services/session_runtime_marker_service.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
-import 'package:ai_chat/services/skills/invoked_skill_reminder_builder.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/foundation.dart';
@@ -428,11 +427,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       skillRuntimeService: _ref.read(skillRuntimeServiceProvider),
     );
     final preparedInputs = <_PreparedOutboundUserMessage>[];
-    InvokedSkillContext? explicitInvokedSkill;
     for (final outboundRequest in outboundRequests) {
       final explicitSkill =
           await explicitSkillParser.parse(outboundRequest.text);
-      explicitInvokedSkill ??= explicitSkill.invokedSkill;
       final sanitizedText = explicitSkill.cleanedUserText.trim().isEmpty
           ? outboundRequest.text
           : explicitSkill.cleanedUserText;
@@ -454,6 +451,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           request: outboundRequest,
           text: sanitizedText,
           userMessage: userMessage,
+          invokedSkill: explicitSkill.invokedSkill,
         ),
       );
       if (_ref.read(currentGroupProvider)?.id == currentGroupId) {
@@ -542,7 +540,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         harness: turnHarness,
         runtimeMarkerPreparation: runtimeMarkerPreparation,
         runtimeMarkerService: runtimeMarkerService,
-        explicitInvokedSkill: explicitInvokedSkill,
         scheduleAutoSummary: scheduleAutoSummary,
         run: run,
         runtime: runtime,
@@ -584,7 +581,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required TurnHarness harness,
     required SessionRuntimeMarkerPreparation runtimeMarkerPreparation,
     required SessionRuntimeMarkerService runtimeMarkerService,
-    required InvokedSkillContext? explicitInvokedSkill,
     required VoidCallback scheduleAutoSummary,
     required AgentRun run,
     required SessionRuntimeConfig? runtime,
@@ -602,7 +598,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       providerStateJson: _buildTurnRuntimeContext(
         runtimeMarkerService: runtimeMarkerService,
         runtimeMarkerPreparation: runtimeMarkerPreparation,
-        explicitInvokedSkill: explicitInvokedSkill,
         preparedInputs: preparedInputs,
         traceTurnId: turnId,
       ),
@@ -703,7 +698,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   Map<String, dynamic> _buildTurnRuntimeContext({
     required SessionRuntimeMarkerService runtimeMarkerService,
     required SessionRuntimeMarkerPreparation runtimeMarkerPreparation,
-    required InvokedSkillContext? explicitInvokedSkill,
     required List<_PreparedOutboundUserMessage> preparedInputs,
     required String traceTurnId,
   }) {
@@ -720,6 +714,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
             'text': input.text,
             'kind': ChatEventUserMessageKind.start.name,
             'messageId': input.userMessage.id,
+            if (input.invokedSkill case final skill?)
+              InvokedSkillContext.explicitEventKey: skill.toJson(),
             if (input.userMessage.attachments.isNotEmpty)
               'attachments': input.userMessage.attachments
                   .map((attachment) => attachment.toJson())
@@ -755,16 +751,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         },
       );
     }
-    if (explicitInvokedSkill == null) {
-      return {
-        ...context,
-        SessionRuntimeMarkerService.runtimeContextKey: runtimeContext,
-      };
-    }
-    final reminder =
-        const InvokedSkillReminderBuilder().build(explicitInvokedSkill);
-    runtimeContext['explicit_skill_reminder'] = reminder;
-    runtimeContext['explicit_skill_context'] = explicitInvokedSkill.toJson();
     return {
       ...context,
       SessionRuntimeMarkerService.runtimeContextKey: runtimeContext,
@@ -1970,11 +1956,13 @@ class _PreparedOutboundUserMessage {
     required this.request,
     required this.text,
     required this.userMessage,
+    this.invokedSkill,
   });
 
   final SendMessageRequest request;
   final String text;
   final ChatMessage userMessage;
+  final InvokedSkillContext? invokedSkill;
 }
 
 List<SendMessageRequest> _flattenSendRequests(SendMessageRequest request) {

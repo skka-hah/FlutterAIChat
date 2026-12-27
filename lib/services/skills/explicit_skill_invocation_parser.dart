@@ -1,9 +1,13 @@
 import '../../models/skill/invoked_skill_context.dart';
-import '../../models/skill/skill_descriptor.dart';
+import '../../models/skill/skill_catalog_entry.dart';
+import 'skill_context_formatter.dart';
 import 'skill_runtime_service.dart';
 
 class ExplicitSkillInvocationParseResult {
+  /// The request after consuming a valid, leading slash token.
   final String cleanedUserText;
+
+  /// The skill loaded for this request, if one was explicitly selected.
   final InvokedSkillContext? invokedSkill;
 
   const ExplicitSkillInvocationParseResult({
@@ -14,6 +18,7 @@ class ExplicitSkillInvocationParseResult {
 
 /// Parses explicit user-entered skill tokens like `/verify` from the input box.
 class ExplicitSkillInvocationParser {
+  static final _command = RegExp(r'^/([^\s/\\]+)(?:\s+|$)');
   const ExplicitSkillInvocationParser({
     required SkillRuntimeService skillRuntimeService,
   }) : _skillRuntimeService = skillRuntimeService;
@@ -26,35 +31,26 @@ class ExplicitSkillInvocationParser {
       return ExplicitSkillInvocationParseResult(cleanedUserText: input);
     }
 
-    final match = RegExp(r'^/([^\s]+)(?:\s+(.*))?$').firstMatch(trimmed);
-    if (match == null) {
+    final match = _command.firstMatch(trimmed);
+    final lookup = match?.group(1);
+    if (match == null || lookup == null) {
       return ExplicitSkillInvocationParseResult(cleanedUserText: input);
     }
 
-    final lookup = match.group(1)?.trim() ?? '';
-    if (lookup.isEmpty) {
-      return ExplicitSkillInvocationParseResult(cleanedUserText: input);
-    }
-
-    final descriptor = await _skillRuntimeService.loadSkillById(lookup);
-    if (descriptor == null || !descriptor.isEnabled) {
+    final descriptor = await _skillRuntimeService.loadSkillById(
+      lookup,
+      source: SkillInvocationSource.user,
+    );
+    if (descriptor == null ||
+        !descriptor.allowsInvocation(SkillInvocationSource.user)) {
       return ExplicitSkillInvocationParseResult(cleanedUserText: input);
     }
 
     return ExplicitSkillInvocationParseResult(
-      cleanedUserText: (match.group(2) ?? '').trim(),
-      invokedSkill: _toInvokedContext(descriptor),
-    );
-  }
-
-  InvokedSkillContext _toInvokedContext(SkillDescriptor descriptor) {
-    return InvokedSkillContext(
-      skillId: descriptor.id,
-      name: descriptor.name,
-      qualifiedPath: descriptor.skillRootPath,
-      baseDirectory: descriptor.skillRootPath,
-      instructionBody: descriptor.bodyText,
-      compatibility: descriptor.compatibility,
+      cleanedUserText: trimmed.substring(match.end).trimRight(),
+      invokedSkill: const SkillContextFormatter().prepareInvokedContext(
+        InvokedSkillContext.fromDescriptor(descriptor),
+      ),
     );
   }
 }

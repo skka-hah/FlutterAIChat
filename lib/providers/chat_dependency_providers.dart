@@ -439,7 +439,7 @@ final runtimeUserContextServiceProvider = Provider<RuntimeUserContextService>(
 
 final enabledSkillCatalogProvider =
     FutureProvider<List<SkillCatalogEntry>>((ref) {
-  return ref.read(skillRuntimeServiceProvider).listSkillCatalogEntries();
+  return ref.read(skillRuntimeServiceProvider).listUserInvocableSkills();
 });
 
 final skillStorageServiceProvider = Provider<SkillStorageService>((ref) {

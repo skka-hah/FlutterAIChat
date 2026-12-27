@@ -3,6 +3,7 @@ import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/prompt/prompt_stage.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
+import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
@@ -198,6 +199,15 @@ void main() {
         userInput: '使用 edge-to-edge skill',
       ),
     );
+    await eventRepository.appendUserMessage(
+      turnId: turnId,
+      groupId: groupId,
+      kind: ChatEventUserMessageKind.systemReminder,
+      content: 'User-selected review instructions.',
+      extraPayloadJson: const {
+        'skillActivation': {'skillId': 'manual-review', 'name': 'Manual review'},
+      },
+    );
     await eventRepository.appendToolResult(
       turnId: turnId,
       groupId: groupId,
@@ -231,9 +241,15 @@ void main() {
     );
     final rawJson = skillsSection.rawJson as Map<String, dynamic>;
     final invokedSkills = rawJson['invokedSkills'] as List<dynamic>;
-    final invoked = invokedSkills.single as Map<String, dynamic>;
+    expect(invokedSkills, hasLength(2));
+    final explicit = invokedSkills.first as Map<String, dynamic>;
+    final invoked = invokedSkills.last as Map<String, dynamic>;
 
+    expect(explicit['skillId'], 'manual-review');
+    expect(explicit['source'], 'user');
+    expect(explicit['projected'], isTrue);
     expect(invoked['skillId'], 'edge-to-edge');
+    expect(invoked['source'], 'model');
     expect(invoked['name'], 'edge-to-edge');
     expect(invoked['projected'], isTrue);
     expect(invoked['instructionBodyTruncated'], isTrue);

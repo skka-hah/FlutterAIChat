@@ -13,6 +13,12 @@ class SkillFrontmatterResult {
   /// Optional description of the authoring environment or dependencies.
   final String? compatibility;
 
+  /// Whether the skill may be selected by the model.
+  final bool modelInvocable;
+
+  /// Whether the skill may be explicitly selected by the user.
+  final bool userInvocable;
+
   /// Markdown body content after the frontmatter block.
   final String body;
 
@@ -20,6 +26,8 @@ class SkillFrontmatterResult {
     required this.name,
     required this.description,
     this.compatibility,
+    required this.modelInvocable,
+    required this.userInvocable,
     required this.body,
   });
 }
@@ -92,7 +100,18 @@ class SkillFrontmatterParser {
       compatibility: compatibility is String && compatibility.trim().isNotEmpty
           ? compatibility.trim()
           : null,
+      modelInvocable: !_readFlag(decoded, 'disable-model-invocation', false),
+      userInvocable: _readFlag(decoded, 'user-invocable', true),
       body: body,
     );
+  }
+
+  bool _readFlag(YamlMap input, String key, bool defaultValue) {
+    if (!input.containsKey(key)) return defaultValue;
+    return switch (input[key]?.toString().trim().toLowerCase()) {
+      'true' || 'yes' || 'on' || '1' => true,
+      'false' || 'no' || 'off' || '0' => false,
+      _ => throw SkillFrontmatterFormatException('Invalid boolean for $key.'),
+    };
   }
 }

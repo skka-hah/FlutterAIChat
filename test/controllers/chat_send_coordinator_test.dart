@@ -1126,28 +1126,27 @@ void main() {
           ChatGroup(id: groupId, title: 'group');
 
       await container.read(chatSendCoordinatorProvider).sendMessage(
-            '/verify 请检查这次改动',
+            '/verify\n请检查这次改动\n也检查有关测试',
             scheduleAutoSummary: () {},
             cancelActiveStream:
                 container.read(chatControllerProvider).cancelStreamSubscription,
           );
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
-      expect(harness.recordedTurns.single.userInput, '请检查这次改动');
+      const request = '请检查这次改动\n也检查有关测试';
+      expect(harness.recordedTurns.single.userInput, request);
       final runtimeContext = harness.recordedTurns.single
           .providerStateJson?['runtime_context'] as Map<String, dynamic>?;
-      expect(runtimeContext, isNotNull);
-      expect(
-        runtimeContext?['explicit_skill_reminder'],
-        contains('### Skill: verify'),
-      );
+      final seed = (runtimeContext?['seeded_user_messages'] as List).single as Map;
+      expect(seed['skillActivation'], containsPair('skillId', 'verify'));
+      expect(seed['text'], request);
 
       final userMessages = container
           .read(messagesProvider)
           .where((message) => message.role == MessageRole.user)
           .toList(growable: false);
       expect(userMessages, hasLength(1));
-      expect(userMessages.single.text, '请检查这次改动');
+      expect(userMessages.single.text, request);
     });
 
     test('final answer stays after tool-use blocks in the projected timeline',
@@ -2467,7 +2466,10 @@ class _CatalogSkillRuntimeService extends SkillRuntimeService {
       availableCatalog;
 
   @override
-  Future<SkillDescriptor?> loadSkillById(String skillId) async {
+  Future<SkillDescriptor?> loadSkillById(
+    String skillId, {
+    SkillInvocationSource source = SkillInvocationSource.model,
+  }) async {
     final normalized = skillId.trim().toLowerCase();
     final fixture = skillByLookup[normalized];
     if (fixture == null) {

@@ -19,6 +19,7 @@ import 'package:ai_chat/services/prompt/prompt_stage.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_runtime_marker_service.dart';
+import 'package:ai_chat/services/skills/skill_invocation_guard.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'llm_cache_stats_service.dart';
@@ -497,6 +498,16 @@ class DebugTurnInspectorProjectionService {
     const projector = ToolResultContextProjector();
     final invokedSkills = <Map<String, dynamic>>[];
     for (final event in transcript) {
+      final explicit = SkillInvocationGuard.explicitActivationFor(event);
+      if (explicit != null) {
+        invokedSkills.add({
+          ...explicit,
+          'source': 'user',
+          'status': 'success',
+          'projected': event.content?.trim().isNotEmpty == true,
+        });
+        continue;
+      }
       if (event.eventType != ChatEventType.toolResult) {
         continue;
       }
@@ -514,6 +525,9 @@ class DebugTurnInspectorProjectionService {
       invokedSkills.add({
         'skillId': data['skillId'],
         'name': data['name'],
+        'source': 'model',
+        if (data['duplicateInvocation'] == true)
+          'reloadPerformed': data['reloadPerformed'] == true,
         'status': payload['status'],
         'qualifiedPath': data['qualifiedPath'],
         'baseDirectory': data['baseDirectory'],

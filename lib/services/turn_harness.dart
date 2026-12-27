@@ -17,6 +17,7 @@ import '../models/chat_turn.dart';
 import '../models/interaction/ask_user_question_request.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/interaction/ask_user_question_response.dart';
+import '../models/skill/invoked_skill_context.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_invocation.dart';
 import '../models/tool/tool_result.dart';
@@ -35,6 +36,9 @@ import 'tool_call_service.dart';
 import 'transcript_builder_service.dart';
 import 'session_context_service.dart';
 import 'session_runtime_marker_service.dart';
+import 'skills/explicit_skill_invocation_parser.dart';
+import 'skills/invoked_skill_reminder_builder.dart';
+import 'skills/skill_invocation_guard.dart';
 
 class TurnHarness {
   static const _tag = 'TurnHarness';
@@ -51,6 +55,7 @@ class TurnHarness {
   final SessionContextService? _sessionContextService;
   final ChatStorage _chatStorage;
   final FollowUpDispatchQueue? _followUpDispatchQueue;
+  final ExplicitSkillInvocationParser? _explicitSkillParser;
 
   TurnHarness({
     required AgentPlannerService plannerService,
@@ -63,6 +68,7 @@ class TurnHarness {
     required ChatStorage chatStorage,
     SessionContextService? sessionContextService,
     FollowUpDispatchQueue? followUpDispatchQueue,
+    ExplicitSkillInvocationParser? explicitSkillParser,
     DecisionToolCallExecutor? decisionToolCallExecutor,
     AgentLoopLimits limits = const AgentLoopLimits(),
   })  : _plannerService = plannerService,
@@ -84,6 +90,7 @@ class TurnHarness {
             ),
         _sessionContextService = sessionContextService,
         _followUpDispatchQueue = followUpDispatchQueue,
+        _explicitSkillParser = explicitSkillParser,
         _limits = limits;
 
   Stream<ChatEvent> runTurn({
@@ -105,18 +112,21 @@ class TurnHarness {
       _tag,
       'runTurn start turnId=$turnId groupId=${turn.groupId} iteration=${turn.iterationCount} toolCalls=${turn.toolCallCount} userInput=${_preview(turn.userInput)}',
     );
-    final explicitSkillReminder = _extractExplicitSkillReminderMessage(turn);
-    if (explicitSkillReminder != null) {
-      yield await _eventRepository.appendUserMessage(
-        turnId: turnId,
-        groupId: turn.groupId,
-        content: explicitSkillReminder.text,
-        kind: ChatEventUserMessageKind.systemReminder,
-      );
-    }
     final seededUserMessages = _extractSeededUserMessages(turn);
     if (seededUserMessages.isNotEmpty) {
+      final invoked = <String>{};
       for (final seed in seededUserMessages) {
+        final skill = seed.invokedSkill;
+        if (skill != null &&
+            skill.skillId.isNotEmpty &&
+            invoked.add(skill.skillId)) {
+          yield await _appendExplicitSkill(
+            turnId: turnId,
+            groupId: turn.groupId,
+            skill: skill,
+            sourceMessageId: seed.messageId,
+          );
+        }
         yield await _eventRepository.appendUserMessage(
           turnId: turnId,
           groupId: turn.groupId,
@@ -145,22 +155,23 @@ class TurnHarness {
     );
   }
 
-  ChatMessage? _extractExplicitSkillReminderMessage(ChatTurn? turn) {
-    final runtimeContext =
-        turn?.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
-    if (runtimeContext is! Map) {
-      return null;
-    }
-    final reminder = runtimeContext['explicit_skill_reminder'];
-    if (reminder is! String || reminder.trim().isEmpty) {
-      return null;
-    }
-    return ChatMessage(
-      text: reminder,
-      role: MessageRole.user,
-      status: MessageStatus.completed,
-    );
-  }
+  Future<ChatEvent> _appendExplicitSkill({
+    required int turnId,
+    required int groupId,
+    required InvokedSkillContext skill,
+    int? sourceMessageId,
+  }) =>
+      _eventRepository.appendUserMessage(
+        turnId: turnId,
+        groupId: groupId,
+        kind: ChatEventUserMessageKind.systemReminder,
+        content: const InvokedSkillReminderBuilder().build(skill),
+        extraPayloadJson: {
+          InvokedSkillContext.explicitEventKey:
+              skill.toJson(includeInstructions: false),
+          if (sourceMessageId != null) 'sourceMessageId': sourceMessageId,
+        },
+      );
 
   List<ChatAttachment> _extractUserAttachments(ChatTurn? turn) {
     final runtimeContext =
@@ -967,10 +978,25 @@ class TurnHarness {
       final appendedEvents = <ChatEvent>[];
       for (final pendingEntry in pending) {
         for (final request in _flattenPendingRequests(pendingEntry.request)) {
+          final activation = await _explicitSkillParser?.parse(request.text);
+          final skill = activation?.invokedSkill;
+          if (skill != null &&
+              !const SkillInvocationGuard().wasSkillInvoked(
+                events: [...existingEvents, ...appendedEvents],
+                skillId: skill.skillId,
+                skillName: skill.name,
+              )) {
+            appendedEvents.add(await _appendExplicitSkill(
+              turnId: turnId,
+              groupId: turn.groupId,
+              skill: skill,
+            ));
+          }
+          final cleaned = activation?.cleanedUserText;
           appendedEvents.add(await _eventRepository.appendUserMessage(
             turnId: turnId,
             groupId: turn.groupId,
-            content: request.text,
+            content: cleaned == null || cleaned.isEmpty ? request.text : cleaned,
             kind: kind,
             attachments: request.attachments,
             // Seeded and queued inputs already have timeline rows. Only these
@@ -1517,6 +1543,7 @@ class _TurnUserMessageSeed {
     required this.kind,
     this.messageId,
     this.attachments = const <ChatAttachment>[],
+    this.invokedSkill,
   });
 
   final String text;
@@ -1524,6 +1551,7 @@ class _TurnUserMessageSeed {
   /// Timeline row that starts this input, used as the history search boundary.
   final int? messageId;
   final List<ChatAttachment> attachments;
+  final InvokedSkillContext? invokedSkill;
 
   factory _TurnUserMessageSeed.fromJson(Map<String, dynamic> json) {
     final kindName = json['kind']?.toString().trim();
@@ -1547,6 +1575,9 @@ class _TurnUserMessageSeed {
       kind: kind,
       messageId: json['messageId'] as int?,
       attachments: attachments,
+      invokedSkill: InvokedSkillContext.tryFromJson(
+        json[InvokedSkillContext.explicitEventKey],
+      ),
     );
   }
 }

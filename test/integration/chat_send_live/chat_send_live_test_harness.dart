@@ -36,10 +36,14 @@ import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
+import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
+import 'package:ai_chat/services/skills/skill_runtime_service.dart';
+import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
@@ -98,6 +102,7 @@ class ChatSendLiveTestHarness {
   static Future<ChatSendLiveTestHarness> bootstrap({
     required ChatTurnProviderStyle providerStyle,
     bool enableArtifacts = false,
+    Map<String, String> skillFixtures = const {},
   }) async {
     if (!isHeadlessLiveEnabled(providerStyle)) {
       throw StateError(
@@ -157,6 +162,20 @@ class ChatSendLiveTestHarness {
     );
     final fileToolAdapters =
         await _buildTestFileToolHostAdapters(workspaceRoot);
+    final skillRuntime = skillFixtures.isEmpty
+        ? null
+        : SkillRuntimeService(
+            storageService: SkillStorageService(
+              rootDirectoryProvider: () async => workspaceRoot,
+            ),
+            settingsRepository: settingsRepository,
+          );
+    if (skillRuntime != null) {
+      await fixtureBuilder.populateWorkspace(root: workspaceRoot, files: {
+        for (final entry in skillFixtures.entries)
+          'skills/installed/${entry.key}': entry.value,
+      });
+    }
     final toolExecutor = ToolExecutor(
       chatStorage: databaseHelper,
       webSearcher: ({
@@ -209,7 +228,9 @@ class ChatSendLiveTestHarness {
           );
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
-      appSettingsRepository: enableArtifacts ? settingsRepository : null,
+      skillRuntimeService: skillRuntime,
+      appSettingsRepository:
+          enableArtifacts || skillRuntime != null ? settingsRepository : null,
       // Match the Android catalog used by the planner below, even on a
       // desktop test host. No application is launched during generation.
       applicationPlatformSupported: enableArtifacts,
@@ -251,10 +272,18 @@ class ChatSendLiveTestHarness {
       ),
       summaryService: SessionSummaryService(chatService: chatService),
       chatService: chatService,
+      runtimeUserContextService: skillRuntime == null
+          ? null
+          : RuntimeUserContextService(
+              skillCatalogProvider: skillRuntime.listSkillCatalogEntries,
+            ),
     );
     // Mirror app wiring. Every attempt observes the sending group’s queue.
     TurnHarness createHarness(FollowUpDispatchQueue queue) => TurnHarness(
           followUpDispatchQueue: queue,
+          explicitSkillParser: skillRuntime == null
+              ? null
+              : ExplicitSkillInvocationParser(skillRuntimeService: skillRuntime),
           plannerService: AgentPlannerService(
             llm: llm,
             toolPolicyService: toolPolicyService,
@@ -277,6 +306,8 @@ class ChatSendLiveTestHarness {
       overrides: [
         appSettingsRepositoryProvider.overrideWithValue(settingsRepository),
         databaseProvider.overrideWith((ref) => databaseHelper),
+        if (skillRuntime != null)
+          skillRuntimeServiceProvider.overrideWithValue(skillRuntime),
         if (artifactFiles != null)
           artifactFileStorageServiceProvider.overrideWithValue(artifactFiles),
         traceRecorderProvider.overrideWithValue(traceRecorder),

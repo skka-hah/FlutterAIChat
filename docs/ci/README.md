@@ -73,6 +73,8 @@ bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PR
 
 直接执行单个用例时，按协议设置 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS`、`HEADLESS_LIVE_PROVIDER_ANTHROPIC` 或 `HEADLESS_LIVE_PROVIDER_RESPONSES`，并传入具体测试文件。仅传标签不会授权请求。带场景开关的测试还需相应开关。查看[真实协议覆盖范围](../architecture/provider-adapter-runtime-and-live-matrix.md)，确认实际执行了首轮决策和工具往返。
 
+本地 [Skill 实测](../../test/integration/chat_send_live/chat_send_live_skills_test.dart) 使用独立的测试目录。可指定 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai`，验证自然请求选择 Skill、无关请求直接回答，以及多行显式调用能说明缺少脚本执行能力。
+
 ## 手机小应用与交互图解验收
 
 离线测试覆盖应用注册、会话隔离、额度、创建与重开、授权和迟到回调。实际 WebView 和系统识别能力可在 iOS 模拟器上分别运行以下测试。

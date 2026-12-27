@@ -534,40 +534,13 @@ class ToolResultContextProjector {
           'For the next page, repeat the same catalog_query with offset $offset.',
       ].join('\n');
     }
-    final name = result.data['name']?.toString().trim();
-    final qualifiedPath = result.data['qualifiedPath']?.toString().trim();
-    final baseDirectory = result.data['baseDirectory']?.toString().trim();
-    final instructionBody = result.data['instructionBody']?.toString().trim();
-
-    if (name == null ||
-        name.isEmpty ||
-        qualifiedPath == null ||
-        qualifiedPath.isEmpty ||
-        baseDirectory == null ||
-        baseDirectory.isEmpty ||
-        instructionBody == null ||
-        instructionBody.isEmpty) {
-      return null;
+    if (result.data['duplicateInvocation'] == true &&
+        result.data['reloadPerformed'] == false) {
+      final name = _text(result.data['name']) ?? 'Skill';
+      return '$name was already loaded this turn. Follow the instructions already in context.';
     }
-
-    return _invokedSkillReminderBuilder.build(
-      InvokedSkillContext(
-        skillId: result.data['skillId']?.toString().trim() ?? '',
-        name: name,
-        qualifiedPath: qualifiedPath,
-        baseDirectory: baseDirectory,
-        instructionBody: instructionBody,
-        compatibility: _text(result.data['compatibility']),
-        instructionBodyTruncated:
-            result.data['instructionBodyTruncated'] == true,
-        originalInstructionLength:
-            result.data['originalInstructionLength'] is int
-                ? result.data['originalInstructionLength'] as int
-                : int.tryParse(
-                    result.data['originalInstructionLength']?.toString() ?? '',
-                  ),
-      ),
-    );
+    final invoked = InvokedSkillContext.tryFromJson(result.data);
+    return invoked == null ? null : _invokedSkillReminderBuilder.build(invoked);
   }
 
   String _projectFailure(ToolResult result) {

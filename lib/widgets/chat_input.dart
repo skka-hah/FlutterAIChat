@@ -1140,9 +1140,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
     if (!trimmedLeft.startsWith('/')) {
       return null;
     }
-    final firstLine = trimmedLeft.split('\n').first;
-    final afterSlash = firstLine.substring(1);
-    if (afterSlash.contains(' ')) {
+    final afterSlash = trimmedLeft.substring(1);
+    if (RegExp(r'\s').hasMatch(afterSlash)) {
       return null;
     }
     return afterSlash;

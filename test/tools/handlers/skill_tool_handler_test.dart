@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/skill/duplicate_skill_invocation_mode.dart';
+import 'package:ai_chat/models/skill/invoked_skill_context.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/skills/skill_context_formatter.dart';
@@ -258,6 +259,34 @@ Prefer Android edge-to-edge guidance for this task.
       expect(result.data['skillId'], 'edge-to-edge');
       expect(result.data['duplicateInvocation'], isTrue);
       expect(result.data['reloadPerformed'], isTrue);
+    });
+
+    test('the model reuses a skill activated by the user in this turn',
+        () async {
+      final result = await handler.execute(ToolExecutionContext(
+        groupId: 1,
+        toolName: 'skill',
+        arguments: const {'skill': 'edge-to-edge'},
+        history: const [],
+        now: DateTime(2026, 5, 9),
+        currentTurnEvents: [
+          ChatEvent(
+            turnId: 10,
+            groupId: 1,
+            sequence: 1,
+            eventType: ChatEventType.userMessage,
+            role: MessageRole.user,
+            payloadJson: const {
+              'userMessageKind': 'systemReminder',
+              InvokedSkillContext.explicitEventKey: {'skillId': 'edge-to-edge'},
+            },
+          ),
+        ],
+      ));
+      expect(result.data['reloadPerformed'], isFalse);
+      expect(result.data.containsKey('instructionBody'), isFalse);
+      expect(const ToolResultContextProjector().projectToContextText(result),
+          contains('already loaded this turn'));
     });
 
     test('execute resolves skill by declared skill name', () async {

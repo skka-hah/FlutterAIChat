@@ -187,6 +187,7 @@ To add or extend provider support:
 - Recalled memory records are context clues, not current truth; if a memory names a file path, function, flag, or repo state, verify the current state before acting on it.
 - Workspace is a file container only; do not make it a new session context, transcript, or summary ownership boundary.
 - Agent-visible file paths use a file-native `/` root and may include `/workspaces`, `/skills`, `/memories`; host filesystem paths must remain internal-only.
+- Keep installed Skill packages read-only to agent file tools. Model discovery and explicit invocation must enforce the package's invocation policy and record activation in the owning turn. Loading a Skill grants no additional tool or script execution capability.
 - On each platform, the physical app-private storage root may differ, but it is always mapped behind the same agent path semantics.
 - When generating or modifying code, add concise comments for public interfaces, payload models, schema fields, DTO fields, and externally consumed tool/message payloads.
 - Keep `README.md` focused on the product, setup, and user-visible behaviors. Document implementation and verification under `docs/`. Update the product description when capabilities change. Reuse current screenshots or frames from development recordings, and check them for private data before committing.

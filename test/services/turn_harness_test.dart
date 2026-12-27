@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_chat/models/agent/agent_action.dart';
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
@@ -29,6 +30,7 @@ import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/models/session/session_context_snapshot.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/session_runtime_marker.dart';
+import 'package:ai_chat/models/skill/invoked_skill_context.dart';
 import 'package:ai_chat/models/tool/tool_call.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
@@ -47,6 +49,9 @@ import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
+import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
+import 'package:ai_chat/services/skills/skill_runtime_service.dart';
+import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
@@ -197,6 +202,98 @@ void main() {
         (event) => event.eventType == ChatEventType.finalAnswer,
       );
       expect(finalAnswer.content, '我是你的 AI 助手。');
+    });
+
+    test('explicit skills enter the transcript once before their accepted inputs',
+        () async {
+      final root = await Directory.systemTemp.createTemp('turn-skill-fixture-');
+      addTearDown(() => root.delete(recursive: true));
+      final storage = SkillStorageService(rootDirectoryProvider: () async => root);
+      final parser = ExplicitSkillInvocationParser(
+        skillRuntimeService: SkillRuntimeService(storageService: storage),
+      );
+      for (final id in ['review', 'compare']) {
+        final directory = await storage.skillDirectory(id);
+        await directory.create();
+        await File('${directory.path}/SKILL.md').writeAsString(
+          '---\nname: $id\ndescription: Workflow $id\n---\nInstructions for $id.',
+        );
+      }
+      final parsed = await parser.parse('/review Check the proposed changes');
+      final seededSkill = parsed.invokedSkill!;
+      final followUps = FollowUpDispatchQueue();
+      followUps.enqueue(
+        groupId: 1,
+        request: const SendMessageRequest(
+          text: '/review Look for gaps',
+          additionalStartMessages: [SendMessageRequest(
+            text: '/compare\nCompare with the baseline\nCall out tradeoffs.',
+          )],
+        ),
+      );
+      final eventRepository = _InMemoryChatEventRepository();
+      final turnRepository = _InMemoryChatTurnRepository();
+      final id = await turnRepository.createTurn(ChatTurn(
+        id: 1,
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: parsed.cleanedUserText,
+        providerStateJson: {
+          'runtime_context': {
+            'seeded_user_messages': [{
+              'text': parsed.cleanedUserText,
+              'kind': 'start',
+              'messageId': 6,
+              InvokedSkillContext.explicitEventKey: seededSkill.toJson(),
+            }],
+          },
+        },
+      ));
+      final planner = _RecordingDecisionPlannerService([
+        const ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: 'The review is complete.',
+          diagnosticCode: 'planner_action_respond',
+          providerState: {'response_id': 'resp_review'},
+          isTerminal: true,
+        ),
+      ]);
+      final harness = TurnHarness(
+        plannerService: planner,
+        turnRepository: turnRepository,
+        eventRepository: eventRepository,
+        transcriptBuilderService:
+            TranscriptBuilderService(eventRepository: eventRepository),
+        turnVerifier: _AlwaysStopVerifier(),
+        toolCallService: _FakeToolCallService(
+          executeResult: const ToolPreparationResult.noTool(),
+        ),
+        chatStorage: _NoopChatStorage(),
+        followUpDispatchQueue: followUps,
+        explicitSkillParser: parser,
+      );
+      await harness.runTurn(
+        turn: (await turnRepository.getTurn(id))!,
+        config: ChatConfig(systemPrompt: ''),
+      ).drain<void>();
+
+      final inputs = eventRepository.events.where(
+        (event) => event.eventType == ChatEventType.userMessage,
+      ).toList();
+      expect(inputs.map((event) => event.content), [
+        contains('Instructions for review.'),
+        'Check the proposed changes',
+        'Look for gaps',
+        contains('Instructions for compare.'),
+        'Compare with the baseline\nCall out tradeoffs.',
+      ]);
+      expect(inputs.first.payloadJson?['sourceMessageId'], 6);
+      expect(inputs.first.payloadJson?[InvokedSkillContext.explicitEventKey],
+          containsPair('skillId', 'review'));
+      expect(inputs[3].payloadJson?[InvokedSkillContext.explicitEventKey],
+          containsPair('skillId', 'compare'));
+      expect(planner.capturedPlannerMessages.single?.map((message) => message.text),
+          containsAllInOrder(inputs.map((event) => event.content)));
     });
 
     test('planner boundary drains steer follow-up as additional start input',

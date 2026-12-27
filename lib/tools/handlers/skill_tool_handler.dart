@@ -1,6 +1,5 @@
 import '../../models/chat_message.dart';
 import '../../models/skill/duplicate_skill_invocation_mode.dart';
-import '../../models/skill/skill_descriptor.dart';
 import '../../models/skill/invoked_skill_context.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
@@ -36,11 +35,12 @@ class SkillToolHandler extends ToolHandler {
       'Load a clearly applicable skill before continuing by passing its ID as skill. '
       'If the available list is incomplete, use catalog_query to search the full '
       'catalog. An empty query browses it. Use the returned offset for the next page. '
-      'Search results list metadata only. Load the selected skill before using it.';
+      'Search results list metadata only. Load the selected skill before using it, '
+      'unless that skill was already loaded in the current turn.';
   static const _chineseDescription =
       '任务明显匹配某个技能时，先将技能 ID 作为 skill 参数加载。可用列表不完整时，'
       '通过 catalog_query 查找完整目录，空字符串可浏览，下一页使用结果中的 offset。'
-      '查询只返回元数据，使用前须加载选中的技能。';
+      '查询只返回元数据，使用前须加载选中的技能。本轮已加载的技能无需再次调用。';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -144,11 +144,12 @@ class SkillToolHandler extends ToolHandler {
         errorMessage: 'skill_not_available',
       );
     }
-    if (_invocationGuard.wasSkillInvoked(
+    final duplicate = _invocationGuard.wasSkillInvoked(
       events: context.currentTurnEvents,
       skillId: descriptor.id,
       skillName: descriptor.name,
-    )) {
+    );
+    if (duplicate) {
       final mode =
           await _settingsRepository?.getDuplicateSkillInvocationMode() ??
               DuplicateSkillInvocationMode.reuse;
@@ -165,29 +166,19 @@ class SkillToolHandler extends ToolHandler {
           },
         );
       }
-
-      final reloaded = _buildInvokedContext(descriptor);
-      return ToolResult(
-        toolName: 'skill',
-        status: ToolExecutionStatus.success,
-        summary: 'Skill reloaded: ${descriptor.name}',
-        data: {
-          ...reloaded.toJson(),
-          'duplicateInvocation': true,
-          'reloadPerformed': true,
-        },
-      );
     }
 
-    final invoked = _buildInvokedContext(descriptor);
+    final invoked = _skillContextFormatter.prepareInvokedContext(
+      InvokedSkillContext.fromDescriptor(descriptor),
+    );
 
     return ToolResult(
       toolName: 'skill',
       status: ToolExecutionStatus.success,
-      summary: 'Skill loaded: ${descriptor.name}',
+      summary: 'Skill ${duplicate ? 'reloaded' : 'loaded'}: ${descriptor.name}',
       data: {
         ...invoked.toJson(),
-        'duplicateInvocation': false,
+        'duplicateInvocation': duplicate,
         'reloadPerformed': true,
       },
     );
@@ -214,19 +205,6 @@ class SkillToolHandler extends ToolHandler {
         'totalMatches': matches.length,
         if (end < matches.length) 'nextOffset': end,
       },
-    );
-  }
-
-  InvokedSkillContext _buildInvokedContext(SkillDescriptor descriptor) {
-    return _skillContextFormatter.prepareInvokedContext(
-      InvokedSkillContext(
-        skillId: descriptor.id,
-        name: descriptor.name,
-        qualifiedPath: descriptor.skillRootPath,
-        baseDirectory: descriptor.skillRootPath,
-        instructionBody: descriptor.bodyText,
-        compatibility: descriptor.compatibility,
-      ),
     );
   }
 }

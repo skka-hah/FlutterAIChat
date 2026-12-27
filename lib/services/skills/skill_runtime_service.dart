@@ -30,25 +30,35 @@ class SkillRuntimeService {
     return installed.where((skill) => skill.isEnabled).toList(growable: false);
   }
 
-  Future<List<SkillCatalogEntry>> listSkillCatalogEntries() =>
-      listAvailableSkills();
+  /// Lists the skills the planner is allowed to discover.
+  Future<List<SkillCatalogEntry>> listSkillCatalogEntries() async =>
+      (await listAvailableSkills())
+          .where((skill) => skill.modelInvocable)
+          .toList();
+
+  /// Lists explicit slash commands for the local composer.
+  Future<List<SkillCatalogEntry>> listUserInvocableSkills() async =>
+      (await listAvailableSkills())
+          .where((skill) => skill.userInvocable)
+          .toList();
 
   /// Resolves a stable ID first, then accepts an unambiguous display name.
-  Future<SkillDescriptor?> loadSkillById(String lookup) async {
+  Future<SkillDescriptor?> loadSkillById(
+    String lookup, {
+    SkillInvocationSource source = SkillInvocationSource.model,
+  }) async {
     final key = normalizeSkillId(lookup);
     if (key.isEmpty) return null;
 
     final skills = await listInstalledSkills();
     final exact = skills.where((skill) => skill.id == key).firstOrNull;
-    if (exact != null) {
-      return exact.isEnabled ? _indexService.loadSkill(exact) : null;
-    }
     final aliases =
         skills.where((skill) => normalizeSkillId(skill.name) == key);
-    final match = aliases.firstOrNull;
-    if (match == null || !match.isEnabled || aliases.skip(1).isNotEmpty) {
+    final match = exact ?? (aliases.length == 1 ? aliases.single : null);
+    if (match == null || !match.allowsInvocation(source)) {
       return null;
     }
-    return _indexService.loadSkill(match);
+    final descriptor = await _indexService.loadSkill(match);
+    return descriptor?.allowsInvocation(source) == true ? descriptor : null;
   }
 }

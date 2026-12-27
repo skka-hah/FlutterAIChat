@@ -5,7 +5,6 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/skill/github_skill_source.dart';
 import '../models/skill/skill_catalog_entry.dart';
-import '../models/skill/skill_descriptor.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/attachments/chat_attachment_storage_service.dart';
 import '../services/artifact/artifact_file_storage_service.dart';
@@ -127,8 +126,6 @@ class _WebSkillRuntimeService extends SkillRuntimeService {
   @override
   Future<List<SkillCatalogEntry>> listInstalledSkills() async => const [];
 
-  @override
-  Future<SkillDescriptor?> loadSkillById(String skillId) async => null;
 }
 
 class _WebSkillInstallerService extends SkillInstallerService {

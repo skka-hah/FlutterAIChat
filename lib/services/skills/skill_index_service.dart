@@ -56,6 +56,8 @@ class SkillIndexService {
           name: metadata.name,
           description: metadata.description,
           compatibility: metadata.compatibility,
+          modelInvocable: metadata.modelInvocable,
+          userInvocable: metadata.userInvocable,
           qualifiedPath: '/skills/installed/$folder',
           isEnabled: !disabledSkillIds.contains(id),
         ));
@@ -86,6 +88,8 @@ class SkillIndexService {
         name: parsed.name,
         description: parsed.description,
         compatibility: parsed.compatibility,
+        modelInvocable: parsed.modelInvocable,
+        userInvocable: parsed.userInvocable,
         bodyText: parsed.body,
         skillRootPath: entry.qualifiedPath,
         entryFilePath: '${entry.qualifiedPath}/SKILL.md',

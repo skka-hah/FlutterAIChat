@@ -84,6 +84,8 @@ class SkillContextFormatter {
       'Base directory for this skill: ${context.baseDirectory}',
       if (context.compatibility case final compatibility?)
         'Environment requirements declared by the author: ${_compact(compatibility, 500)}',
+      'Use tools available for this turn. If a required capability is missing, '
+          'follow a supported alternative in the skill or report the missing dependency.',
       '',
       context.instructionBody,
       if (context.instructionBodyTruncated) ...[

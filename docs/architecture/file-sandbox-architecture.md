@@ -20,6 +20,8 @@ Agent 使用独立的文件根 `/`。原生平台由 [RuntimeHostServices](../..
 
 本地目录扫描只解析 Skill 的 frontmatter。模型先收到有预算上限的目录，可通过 `skill` 的 `catalog_query` 查找并分页，再按 ID 加载所选正文。长正文仍可通过 `Read` 分段读取。作者声明的 `compatibility` 随调用返回，实际可用能力由当前会话的工具与权限决定。
 
+Skill 可以声明 `disable-model-invocation: true` 或 `user-invocable: false`，目录与加载遵守同一调用策略。用户可在本地输入开头使用 `/名称`，其后可接多行任务。Skill 激活在本轮 transcript 中保留来源与正文投影，模型和用户入口共享同轮调用记录。加载 Skill 不授予脚本执行或其他工具权限。
+
 ## 工作区与文件工具
 
 [WorkspaceBindingService](../../lib/services/workspace/workspace_binding_service.dart) 将空的 `ChatGroup.workspaceId` 解析为 `.default`。工作区只组织文件。会话、历史、摘要、运行与审批仍按各自的归属管理。当前工作区只进入运行时用户上下文及本轮变更提醒。
