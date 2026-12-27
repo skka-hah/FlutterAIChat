@@ -7,6 +7,7 @@ import '../models/speech/speech_input_config.dart';
 import '../models/speech/speech_input_state.dart';
 import '../services/audio/audio_capture_service.dart';
 import '../services/speech/speech_to_text_service.dart';
+import '../utils/logger.dart';
 
 class VoiceInputController extends ChangeNotifier {
   final TextEditingController textController;
@@ -28,7 +29,12 @@ class VoiceInputController extends ChangeNotifier {
   int _attempt = 0;
   Future<void>? _starting;
   bool _capturing = false;
-  bool _failed = false;
+  bool get _failed => _failureStage != null;
+  int _frames = 0;
+  int _bytes = 0;
+  int _partials = 0;
+  int _peak = 0;
+  String? _failureStage;
   bool _isClosed = false;
   bool _resourcesReleased = false;
 
@@ -87,13 +93,15 @@ class VoiceInputController extends ChangeNotifier {
     }
     if (_state.isSessionActive) return;
     final attempt = ++_attempt;
-    _failed = false;
+    _frames = _bytes = _partials = _peak = 0;
+    _failureStage = null;
+    Logger.i('SpeechInput', 'speech.input.requested');
     final starting = _starting = _startRecording(attempt);
     try {
       await starting;
-    } catch (_) {
+    } catch (error) {
       if (!_isClosed && attempt == _attempt) {
-        _failed = true;
+        _recordFailure(_capturing ? 'recorder' : _state.phase.name, error);
         _starting = null;
         await releaseStop();
       }
@@ -133,6 +141,7 @@ class VoiceInputController extends ChangeNotifier {
     final granted = await _audioCaptureService.requestPermission();
     if (_isClosed || attempt != _attempt) return;
     if (!granted) {
+      Logger.w('SpeechInput', 'speech.input.permission_denied');
       _state = _state.copyWith(
         phase: SpeechInputPhase.error,
         errorMessage: 'microphone_permission_denied',
@@ -157,6 +166,7 @@ class VoiceInputController extends ChangeNotifier {
 
     _partialSubscription = _speechToTextService.partialResults.listen((text) {
       if (_isClosed || attempt != _attempt) return;
+      _partials++;
       _showPreview(_composeDraftText(partialText: text));
     });
     _finalSubscription = _speechToTextService.finalResults.listen((text) {
@@ -167,21 +177,31 @@ class VoiceInputController extends ChangeNotifier {
       _pendingFinalText = _finalizedSegments.join();
       _showPreview(_pendingFinalText);
     });
-    _errorSubscription = _speechToTextService.errors.listen((_) {
-      _interrupt(attempt);
+    _errorSubscription = _speechToTextService.errors.listen((error) {
+      _interrupt(attempt, 'recognition', error);
     });
 
     await _speechToTextService.startSession();
     if (_isClosed || _state.phase != SpeechInputPhase.connecting) return;
     _audioFrameSubscription = _audioCaptureService.audioFrames.listen((frame) {
-      if (_isClosed || attempt != _attempt) return;
+      if (_isClosed || attempt != _attempt || frame.isEmpty) return;
+      _frames++;
+      _bytes += frame.length;
+      // Only keep the peak level of the PCM16 stream. Never log samples.
+      final pcm = ByteData.sublistView(frame);
+      for (var offset = 0; offset + 1 < frame.length; offset += 2) {
+        final level = pcm.getInt16(offset, Endian.little).abs();
+        if (level > _peak) _peak = level;
+      }
+      if (_frames == 1) Logger.i('SpeechInput', 'speech.input.first_frame');
       unawaited(_speechToTextService.sendAudioFrame(frame).catchError(
-            (Object error) => _interrupt(attempt),
+            (Object error) => _interrupt(attempt, 'send', error),
           ));
-    }, onError: (Object error) => _interrupt(attempt));
+    }, onError: (Object error) => _interrupt(attempt, 'recorder', error));
     _capturing = true;
     await _audioCaptureService.start(sampleRate: config.sampleRate);
     if (_isClosed || _state.phase != SpeechInputPhase.connecting) return;
+    Logger.i('SpeechInput', 'speech.input.listening');
     _state = _state.copyWith(
       phase: SpeechInputPhase.listening,
       clearErrorMessage: true,
@@ -189,9 +209,18 @@ class VoiceInputController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _interrupt(int attempt) {
+  void _recordFailure(String stage, Object error) {
+    if (_failed) return;
+    _failureStage = stage;
+    // Raw errors may include provider responses, URLs or credentials.
+    Logger.runtime('SpeechInput', 'speech.input.failed',
+        level: LogLevel.warning,
+        data: {'stage': stage, 'type': error.runtimeType.toString()});
+  }
+
+  void _interrupt(int attempt, String stage, Object error) {
     if (_isClosed || attempt != _attempt) return;
-    _failed = true;
+    _recordFailure(stage, error);
     unawaited(releaseStop());
   }
 
@@ -214,21 +243,22 @@ class VoiceInputController extends ChangeNotifier {
       return;
     }
 
+    final wasListening = _state.isListening;
     _state = _state.copyWith(phase: SpeechInputPhase.finalizing);
     notifyListeners();
     try {
       // A stop during connection must not open the microphone afterwards.
       await _starting;
-    } catch (_) {
-      _failed = true;
+    } catch (error) {
+      _recordFailure(_capturing ? 'recorder' : 'connecting', error);
     }
     if (_isClosed) return;
     if (_capturing) {
       _capturing = false;
       try {
         await _audioCaptureService.stop();
-      } catch (_) {
-        _failed = true;
+      } catch (error) {
+        _recordFailure('recorder', error);
       }
     }
     await _audioFrameSubscription?.cancel();
@@ -236,19 +266,37 @@ class VoiceInputController extends ChangeNotifier {
     if (_isClosed) return;
     try {
       await _speechToTextService.finishSession();
-    } catch (_) {
-      _failed = true;
+    } catch (error) {
+      _recordFailure('finish', error);
     }
     // Flush any confirmed sentence already queued on the service streams.
     await Future<void>.delayed(Duration.zero);
-    if (!_isClosed) _commitFinalTranscript();
+    if (!_isClosed) _commitFinalTranscript(wasListening: wasListening);
   }
 
-  void _commitFinalTranscript() {
+  void _commitFinalTranscript({bool wasListening = false}) {
     _attempt++;
     final unchanged = textController.text == _lastPreview;
     final finalText = unchanged ? _pendingFinalText.trim() : '';
     final needsReview = unchanged && _state.draftText != finalText;
+    final notice = switch (_failureStage) {
+      _ when needsReview => 'speech_input_incomplete',
+      'recorder' => 'speech_capture_failed',
+      'connecting' => 'speech_connection_failed',
+      _ when _failed => 'speech_input_failed',
+      _ when wasListening && unchanged && _state.draftText.isEmpty =>
+        _peak > 0 ? 'speech_no_match' : 'speech_no_audio',
+      _ => null,
+    };
+    Logger.runtime('SpeechInput', 'speech.input.stopped', data: {
+      'frames': _frames,
+      'bytes': _bytes,
+      'peak': _peak,
+      'partials': _partials,
+      'finals': _finalizedSegments.length,
+      'editorChanged': !unchanged,
+      if (notice != null) 'notice': notice,
+    });
     if (unchanged && _state.draftText.isEmpty) {
       textController.value = _original;
     }
@@ -263,12 +311,8 @@ class VoiceInputController extends ChangeNotifier {
       draftText: '',
       committedText: finalText,
       clearDraftRange: true,
-      errorMessage: needsReview
-          ? 'speech_input_incomplete'
-          : _failed
-              ? 'speech_input_failed'
-              : null,
-      clearErrorMessage: !_failed && !needsReview,
+      errorMessage: notice,
+      clearErrorMessage: notice == null,
     );
     notifyListeners();
   }

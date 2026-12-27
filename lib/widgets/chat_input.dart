@@ -204,6 +204,10 @@ class _ChatInputState extends ConsumerState<ChatInput>
         ).syncFromVoiceState();
         final notice = switch (voiceController.state.errorMessage) {
           'microphone_permission_denied' => '未获得麦克风权限，请检查系统设置',
+          'speech_connection_failed' => '连接语音识别服务失败，请检查网络后重试',
+          'speech_capture_failed' => '录音中断，请检查麦克风或耳机后重试',
+          'speech_no_audio' => '没有收到声音，请检查麦克风或耳机后重试',
+          'speech_no_match' => '未识别出文字，请等显示「正在聆听」后再说话',
           'speech_input_failed' => '听写中断，请检查草稿后重试',
           'speech_input_incomplete' => '已保留听写草稿，请核对后再发送',
           _ => null,

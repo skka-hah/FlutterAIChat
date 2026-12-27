@@ -8,6 +8,87 @@ import 'package:record/record.dart';
 
 void main() {
   group('AudioCaptureService contract', () {
+    for (final state in [RecordState.pause, RecordState.stop]) {
+      test('native $state interrupts once even when the PCM stream stays open',
+          () async {
+        final recorder = _Recorder();
+        final capture = RecordAudioCaptureService(recorder: recorder);
+        addTearDown(capture.dispose);
+        final errors = <Object>[];
+        final frames = <Uint8List>[];
+        final sub = capture.audioFrames.listen(frames.add, onError: errors.add);
+        addTearDown(sub.cancel);
+        await capture.start(sampleRate: 16000);
+        recorder.states.add(RecordState.record);
+        recorder.states.add(state);
+        await Future<void>.delayed(Duration.zero);
+        expect(errors.single, isA<StateError>());
+        recorder.states.add(RecordState.stop);
+        recorder.frames.add(Uint8List(16));
+        recorder.frames.addError(StateError('route changed'));
+        await Future<void>.delayed(Duration.zero);
+        expect(errors, hasLength(1));
+        expect(frames, isEmpty);
+        await capture.stop();
+        expect(recorder.states.hasListener, isFalse);
+      });
+    }
+
+    for (final hasFrames in [false, true]) {
+      testWidgets(
+          'times out when PCM ${hasFrames ? "stalls" : "never arrives"}',
+          (tester) async {
+        final recorder = _Recorder();
+        final capture = RecordAudioCaptureService(recorder: recorder);
+        addTearDown(capture.dispose);
+        final errors = <Object>[];
+        final frames = <Uint8List>[];
+        final sub = capture.audioFrames.listen(frames.add, onError: errors.add);
+        addTearDown(sub.cancel);
+        await capture.start(sampleRate: 16000);
+        if (hasFrames) {
+          for (var i = 0; i < 3; i++) {
+            await tester.pump(const Duration(seconds: 4));
+            recorder.frames.add(Uint8List(3200));
+            await tester.pump();
+          }
+          expect(frames, hasLength(3));
+        }
+        await tester.pump(const Duration(seconds: 4));
+        expect(errors, isEmpty);
+        recorder.frames.add(Uint8List(0));
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+            errors.single,
+            isA<StateError>().having(
+                (e) => e.message, 'message', 'audio_capture_no_frames'));
+        await tester.pump(const Duration(seconds: 10));
+        expect(errors, hasLength(1));
+      });
+    }
+
+    test('stop, restart and disposal retire old recorder callbacks', () async {
+      final recorder = _Recorder();
+      final capture = RecordAudioCaptureService(recorder: recorder);
+      final errors = <Object>[];
+      final frames = <Uint8List>[];
+      final sub = capture.audioFrames.listen(frames.add, onError: errors.add);
+      await capture.start(sampleRate: 16000);
+      final old = recorder.frames;
+      recorder.states.add(RecordState.pause);
+      await capture.stop();
+      await capture.start(sampleRate: 16000);
+      expect(old.hasListener, isFalse);
+      recorder.frames.add(Uint8List(2));
+      await Future<void>.delayed(Duration.zero);
+      expect(frames, hasLength(1));
+      await capture.dispose();
+      expect(recorder.states.hasListener, isFalse);
+      expect(recorder.frames.hasListener, isFalse);
+      expect(errors, isEmpty);
+      await sub.cancel();
+    });
+
     test(
         'forwards microphone interruption once and stays quiet on explicit stop',
         () async {
@@ -58,21 +139,29 @@ void main() {
 
 class _Recorder extends Fake implements AudioRecorder {
   late StreamController<Uint8List> frames;
+  final states = StreamController<RecordState>.broadcast();
+
+  @override
+  Stream<RecordState> onStateChanged() => states.stream;
 
   @override
   Future<Stream<Uint8List>> startStream(RecordConfig config) async {
-    frames = StreamController<Uint8List>();
+    frames = StreamController<Uint8List>.broadcast();
     return frames.stream;
   }
 
   @override
   Future<String?> stop() async {
+    states.add(RecordState.stop);
     await frames.close();
     return null;
   }
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    await states.close();
+    await frames.close();
+  }
 }
 
 class _FakeAudioCaptureService implements AudioCaptureService {

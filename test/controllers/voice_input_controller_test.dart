@@ -261,6 +261,39 @@ void main() {
       expect(audio.stopCallCount, 1);
     });
 
+    test('empty dictation distinguishes missing audio from no recognition',
+        () async {
+      final speech = _FakeSpeechToTextService();
+      final audio = _FakeAudioCaptureService(permissionGranted: true);
+      final editor = TextEditingController(text: '保留我的草稿');
+      final controller = _dictation(speech, audio, editor);
+
+      for (final peak in [1024, 0]) {
+        await controller.pressStart();
+        audio.emitFrame(Uint8List.fromList([0, peak >> 8]));
+        await Future<void>.delayed(Duration.zero);
+        await controller.releaseStop();
+        expect(controller.state.errorMessage,
+            peak > 0 ? 'speech_no_match' : 'speech_no_audio');
+        expect(editor.text, '保留我的草稿');
+        expect(controller.state.isSessionActive, isFalse);
+      }
+    });
+
+    test('failed recognition connection never opens the microphone', () async {
+      final speech = _FakeSpeechToTextService()..connecting = Completer<void>();
+      final audio = _FakeAudioCaptureService(permissionGranted: true);
+      final editor = TextEditingController(text: '草稿');
+      final controller = _dictation(speech, audio, editor);
+      final starting = controller.pressStart();
+      await Future<void>.delayed(Duration.zero);
+      speech.connecting!.completeError(TimeoutException('connect'));
+      await starting;
+      expect(controller.state.errorMessage, 'speech_connection_failed');
+      expect(audio.startCallCount, 0);
+      expect(editor.text, '草稿');
+    });
+
     test('keeps earlier finalized speech when later partials arrive', () async {
       final speech = _FakeSpeechToTextService();
       final audio = _FakeAudioCaptureService(permissionGranted: true);
