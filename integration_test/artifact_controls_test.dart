@@ -132,4 +132,33 @@ void main() {
     }
     fail('Expected a syntax diagnostic with only category and position');
   });
+
+  testWidgets('diagnosing an inline runtime error never replays the script',
+      (tester) async {
+    final controller = WebViewController();
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await tester.pumpWidget(MaterialApp(
+      home: WebViewWidget(controller: controller),
+    ));
+    await controller.loadHtmlString(buildFinalArtifactPreviewDocument('''
+      <script>
+        window.runs = (window.runs || 0) + 1;
+        throw new Error('private');
+      </script>
+    '''));
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (await controller.runJavaScriptReturningResult(
+              "document.readyState === 'complete' && !!window.__artifactScriptIssue__") ==
+          true) {
+        break;
+      }
+    }
+    expect(await controller.runJavaScriptReturningResult('window.runs'), 1);
+    expect(
+        await controller.runJavaScriptReturningResult(
+            "window.__artifactScriptIssue__.kind === 'runtime' && "
+            "!JSON.stringify(window.__artifactScriptIssue__).includes('private')"),
+        true);
+  });
 }

@@ -128,11 +128,10 @@ $_buttons {
   appearance: none;
   user-select: none;
   -webkit-user-select: none;
-  /* Let content grow and explicit CSS sizes win over host defaults. */
+  /* WebKit needs auto height for multiline button labels to grow. */
   width: ${touchTarget}px;
-  height: ${touchTarget}px;
+  min-height: ${touchTarget}px;
   min-width: fit-content;
-  min-height: min-content;
   padding: var(--app-artifact-space-1);
   background: var(--app-artifact-control);
   border: 0;

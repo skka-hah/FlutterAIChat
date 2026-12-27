@@ -110,8 +110,10 @@ void main() {
         final controller =
             tester.widget<WebViewWidget>(finder).platform.params.controller;
         for (var i = 0; i < 100; i++) {
+          // A new WKWebView may finish loading before its first layout.
           final ready = await controller.runJavaScriptReturningResult(
-            "document.readyState === 'complete' && !!document.querySelector('input[type=range]')",
+            "document.readyState === 'complete' && window.innerWidth > 0 && "
+            "!!document.querySelector('input[type=range]')",
           );
           if (ready == true) break;
           await tester.pump(const Duration(milliseconds: 100));

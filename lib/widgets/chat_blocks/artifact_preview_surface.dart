@@ -772,8 +772,24 @@ $artifactLabelLayoutScript
         event: 'script_issue', kind, line, column
       }));
     };
+    // WKWebView can mask inline errors as a null error at 0:0. Use the
+    // engine to parse only the active classic script, never run it again.
+    const compileBody = Function;
     window.addEventListener('error', event => {
       if (event instanceof ErrorEvent) {
+        const script = document.currentScript;
+        if (event.isTrusted && !event.error && !event.lineno &&
+            script instanceof HTMLScriptElement && !script.hasAttribute('src')) {
+          try {
+            compileBody(script.textContent);
+          } catch (error) {
+            if (error instanceof SyntaxError) {
+              // JavaScriptCore counts two Function wrapper lines before the body.
+              recordIssue('syntax', Math.max(0, (error.line || 0) - 2), error.column || 0);
+              return;
+            }
+          }
+        }
         recordIssue(event.error instanceof SyntaxError ? 'syntax' : 'runtime',
           event.lineno, event.colno);
       }
