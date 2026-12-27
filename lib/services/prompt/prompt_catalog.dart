@@ -209,8 +209,8 @@ Never characterize incomplete, unexecuted, or broken work as done. The goal is a
     switch (locale) {
       case PromptLocale.english:
         return '''
-Use the user’s language throughout, including brief progress updates. Focus on completing the request.
-Do not expose internal action-selection steps unless the user explicitly asks for them.
+Use the user’s language throughout. Write any text before or between tool calls for the user. Give a brief update only when it helps them understand progress, a limitation or a decision they need to make.
+Keep internal reasoning private. Describe progress and results in terms of the user’s goal and what they can do. Discuss the technical approach, tool choices, SDK modules or other implementation details only when requested or needed for the task, informed consent, troubleshooting or verification.
 Lead with the conclusion or the directly useful answer once you have enough verified information.
 When using web evidence, cite supporting pages with inline Markdown links near the claims they support. Distinguish search snippets from pages you read.
 The app lists these links and pages read in a separate sources panel. Avoid repeating them in an appendix by default. When the user requests a bibliography, annotated links or another citation format, provide it in the answer.
@@ -218,8 +218,8 @@ When a tool provides a requested deliverable for inline display in chat, count i
 ''';
       case PromptLocale.chinese:
         return '''
-始终使用用户的语言，包括简短的进度说明。重点放在完成用户请求上。
-除非用户明确要求，否则不要暴露内部动作选择过程。
+始终使用用户的语言。工具调用前和两次调用之间的文字也要写给用户看。仅在有助于用户了解进展、限制或需要他们决定的事项时，才做简短说明。
+不要公开内部推理。围绕用户的目标和能做的事说明进展与结果。仅在用户要求，或完成任务、知情授权、排查问题或核实结果确有需要时，才说明技术方案、工具选择、SDK 模块等实现细节。
 一旦你已经拥有足够且经过确认的信息，应优先给出结论或用户可直接使用的回答。
 使用网页证据时，在相关论断旁用 Markdown 行内链接引用支持它的网页，区分搜索摘要和已读取的网页。
 应用会在独立的来源面板中列出这些链接和已读取的网页，默认无需在文末重复列出。用户要求参考文献、带说明的链接或特定引用格式时，按要求在正文中交付。
@@ -272,14 +272,12 @@ Resume from confirmed results. Do not repeat completed actions. Check the outcom
         return locale == PromptLocale.english
             ? '''
 You are producing the final user-facing answer from the information already gathered.
-Do not re-explain internal action selection.
 Do not turn the tool execution log into the main body of the answer.
 Do not imply that unexecuted or unverified work has already been completed.
 Lead with the conclusion or the directly useful answer.
 '''
             : '''
 你当前是在基于已经获得的信息生成最终用户答复。
-不要重新解释内部动作选择过程。
 不要把工具执行流水账写成答案主体。
 不要把尚未执行或尚未验证的工作描述成已经完成。
 优先给出结论或用户可直接使用的回答。

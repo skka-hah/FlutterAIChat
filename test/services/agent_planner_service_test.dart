@@ -200,6 +200,10 @@ void main() {
       expect(llm.lastCarriers.first, same(systems.single));
       expect(systems.single.content, prompt);
       expect(prompt, contains('[planner/chinese]'));
+      // A tool result may be followed by either another call or a direct
+      // answer. Both need the same user-facing guidance in the system prefix.
+      expect('[communication/chinese]'.allMatches(systems.single.content),
+          hasLength(1));
       expect('Include measurements in both units.'.allMatches(prompt),
           hasLength(1));
       // Tool descriptions belong to the available tools, not the system text.
@@ -2582,6 +2586,9 @@ class _AllowPlannerTools extends Fake implements ToolPolicyService {
 
 class _StageProbe extends PromptCatalog {
   const _StageProbe();
+
+  @override
+  String communication(PromptLocale locale) => '[communication/${locale.name}]';
 
   @override
   String stageDelta(PromptStage stage, PromptLocale locale) =>
