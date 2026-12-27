@@ -69,6 +69,12 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       }
     } catch (e) {
       Logger.e(_tag, '加载分组失败', e);
+    } finally {
+      // A failed catalog or latest-group lookup can finish before _showGroup.
+      // Once a selection starts it owns the loading flag, including on errors.
+      if (selection == _selectionVersion) {
+        _ref.read(isInitializingProvider.notifier).state = false;
+      }
     }
   }
 

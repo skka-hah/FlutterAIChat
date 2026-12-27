@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../bootstrap/app_bootstrap_state.dart';
 import '../models/chat_group.dart';
 import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
@@ -45,6 +46,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   static const String _debugIdleStatusText = '测试边界状态';
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _didScheduleBootstrapReadyLoad = false;
+  bool _initialHistorySettled = false;
 
   @override
   void initState() {
@@ -99,12 +101,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final chatController = ref.read(chatControllerProvider);
     final scrollController = ref.read(scrollControllerProvider);
 
+    // A selection can supersede the initial catalog read. Wait for its own
+    // history, then keep the timeline mounted through subsequent reloads.
+    if (isBootstrapReady && !_initialHistorySettled) {
+      _initialHistorySettled = !ref.watch(isInitializingProvider);
+    }
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
       Future.microtask(() async {
         if (!mounted) return;
         await ref.read(chatControllerProvider).loadGroups();
         if (!mounted) return;
+        if (!_initialHistorySettled && ref.read(currentGroupProvider) == null) {
+          setState(() => _initialHistorySettled = true);
+        }
         await ref
             .read(taskNotificationsProvider.notifier)
             .listenForTaps(_openNotification);
@@ -151,7 +161,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     Positioned.fill(
                       child: Stack(
                         children: [
-                          if (isBootstrapReady)
+                          if (bootstrapState.phase == AppBootstrapPhase.failed)
+                            const Center(child: Text('会话初始化失败，请重新打开应用'))
+                          else if (isBootstrapReady && _initialHistorySettled)
                             const ChatMessageList()
                           else
                             const ChatMessageListSkeleton(),
