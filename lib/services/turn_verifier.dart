@@ -128,6 +128,3 @@ class TurnVerifier {
     return null;
   }
 }
-
-@Deprecated('Use TurnVerifier instead.')
-class StopVerifierService extends TurnVerifier {}
