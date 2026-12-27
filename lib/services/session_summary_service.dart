@@ -1,4 +1,5 @@
 import '../models/chat_message.dart';
+import '../models/llm/base_llm.dart';
 import 'chat_service.dart';
 import 'session_token_budget_service.dart';
 
@@ -83,21 +84,26 @@ Your entire response must be plain text and follow this structure exactly:
   final SessionSummaryGenerator? _summaryGenerator;
   final SessionTokenBudgetService _tokenBudgetService;
 
+  /// Use the calling session's model binding when one is available.
   Future<SessionSummaryResult> summarize({
     required int groupId,
     required List<ChatMessage> projectedHistory,
+    ChatConfig? config,
   }) async {
     return summarizeHistory(
       previousSummary: null,
       historicalMessages: projectedHistory,
+      config: config,
     );
   }
 
+  /// Roll history into a summary using the caller's per-request configuration.
   Future<SessionSummaryResult> summarizeHistory({
     String? previousSummary,
     required List<ChatMessage> historicalMessages,
+    ChatConfig? config,
   }) async {
-    final generator = _resolveGenerator();
+    final generator = _resolveGenerator(config);
     final summaryPromptMessages = [
         ChatMessage(
           text: summaryInstructionPrompt,
@@ -125,7 +131,7 @@ Your entire response must be plain text and follow this structure exactly:
     );
   }
 
-  SessionSummaryGenerator _resolveGenerator() {
+  SessionSummaryGenerator _resolveGenerator(ChatConfig? config) {
     final summaryGenerator = _summaryGenerator;
     if (summaryGenerator != null) {
       return summaryGenerator;
@@ -134,7 +140,13 @@ Your entire response must be plain text and follow this structure exactly:
     if (chatService == null) {
       throw StateError('SessionSummaryService requires a summary generator');
     }
-    return chatService.llm.summarizeConversation;
+    final llm = chatService.llm;
+    if (config != null && llm is RuntimeConfigurableBaseLlm) {
+      final runtime = llm as RuntimeConfigurableBaseLlm;
+      return (messages) =>
+          runtime.summarizeConversationWithConfig(messages, config: config);
+    }
+    return llm.summarizeConversation;
   }
 
   String _extractSummaryBody(String generated) {

@@ -11,6 +11,7 @@ import '../models/llm/resolved_model_budget.dart';
 import '../models/response/message_content_type.dart';
 import '../models/session/context_compaction_config.dart';
 import '../models/session/session_context_snapshot.dart';
+import '../models/session/session_runtime_config.dart';
 import '../models/tool/tool_result.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/chat_event_repository.dart';
@@ -36,12 +37,32 @@ class SessionContextTurnSegment {
   final List<PlannerContextCarrier> carriers;
   final int estimatedTokens;
 
+  /// Only for summarizing completed turns. Planner replay uses raw snapshots.
+  final ChatEvent? deliveredAnswer;
+
   const SessionContextTurnSegment({
     required this.turnId,
     required this.messages,
     required this.carriers,
     required this.estimatedTokens,
+    this.deliveredAnswer,
   });
+
+  Iterable<ChatMessage> get _summaryMessages sync* {
+    yield* messages;
+    final answer = deliveredAnswer;
+    if (answer == null || answer.payloadJson?['deliveryOnly'] == true) return;
+    final text = answer.content?.trim() ?? '';
+    if (text.isEmpty) return;
+    // Side-model requests flatten assistant messages into user carriers.
+    // Keep authorship explicit in the historical text itself.
+    yield ChatMessage(
+      text: 'Previously delivered assistant answer (for reference only)\n$text',
+      role: MessageRole.assistant,
+      status: MessageStatus.completed,
+      timestamp: answer.createdAt,
+    );
+  }
 }
 
 /// One decision uses one freshly evaluated context. A compaction replaces the
@@ -466,6 +487,7 @@ class SessionContextService {
     final summary = await _summaryService.summarizeHistory(
       previousSummary: state.activeSnapshot?.summaryText,
       historicalMessages: sourceMessages,
+      config: await _summaryConfigFor(groupId, config),
     );
 
     // A continuation has no new user event. Keep a short omitted request in
@@ -754,6 +776,7 @@ class SessionContextService {
       }
       final compactionResult = await _compactHistory(
         groupId: groupId,
+        config: config,
         existingSnapshot: activeSummary,
         historySegments: historySegments,
         initialRecentSegments: recentSegments,
@@ -881,6 +904,9 @@ class SessionContextService {
           messages: messages,
           carriers: carriers,
           estimatedTokens: tokens,
+          deliveredAnswer: events.reversed
+              .where((event) => event.eventType == ChatEventType.finalAnswer)
+              .firstOrNull,
         ),
       );
     }
@@ -1029,7 +1055,7 @@ class SessionContextService {
     required List<ChatEvent> compactedEvents,
   }) {
     return <ChatMessage>[
-      ...recentSegments.expand((segment) => segment.messages),
+      ...recentSegments.expand((segment) => segment._summaryMessages),
       ..._contextProjector.projectEventsToContext(compactedEvents),
     ];
   }
@@ -1102,6 +1128,7 @@ class SessionContextService {
 
   Future<_CompactionResult> _compactHistory({
     required int groupId,
+    required ChatConfig config,
     required SessionContextSnapshot? existingSnapshot,
     required List<SessionContextTurnSegment> historySegments,
     required List<SessionContextTurnSegment> initialRecentSegments,
@@ -1130,6 +1157,7 @@ class SessionContextService {
     if (compactedSegments.isNotEmpty) {
       activeSnapshot = await _rollSummaryForward(
         groupId: groupId,
+        config: config,
         existingSnapshot: existingSnapshot,
         compactedSegments: compactedSegments,
       );
@@ -1179,16 +1207,40 @@ class SessionContextService {
     }
   }
 
+  Future<ChatConfig?> _summaryConfigFor(int groupId, ChatConfig? config) async {
+    // Active runs own their binding even if settings change mid-request.
+    if (config?.sideRuntimeConfigOverride != null ||
+        config?.runtimeConfigOverride != null) {
+      return config;
+    }
+    // Manual compaction and inspectors can lack an execution configuration.
+    // A broken binding must not send history to a different provider.
+    final runtime = await _runtimeConfigRepository?.getByGroup(groupId);
+    if (runtime == null) return config;
+    final resolver = _runtimeConfigResolver;
+    if (runtime.groupId != groupId || resolver == null) {
+      throw StateError('session_summary_binding_unavailable');
+    }
+    return ChatConfig(
+      systemPrompt: '',
+      sideRuntimeConfigOverride:
+          await resolver.resolve(runtime, slot: SessionRuntimeSlot.side),
+    );
+  }
+
   Future<SessionContextSnapshot?> _rollSummaryForward({
     required int groupId,
+    ChatConfig? config,
     required SessionContextSnapshot? existingSnapshot,
     required List<SessionContextTurnSegment> compactedSegments,
   }) async {
     try {
       final summary = await _summaryService.summarizeHistory(
         previousSummary: existingSnapshot?.summaryText,
-        historicalMessages:
-            compactedSegments.expand((segment) => segment.messages).toList(),
+        config: await _summaryConfigFor(groupId, config),
+        historicalMessages: compactedSegments
+            .expand((segment) => segment._summaryMessages)
+            .toList(),
       );
       final snapshot = SessionContextSnapshot(
         groupId: groupId,
