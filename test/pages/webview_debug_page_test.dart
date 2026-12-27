@@ -1,11 +1,76 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_chat/pages/webview_debug_page.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+      'read failure hides private details and retry refreshes empty files',
+      (tester) async {
+    final temp = Directory.systemTemp.createTempSync('webview_debug_retry');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final read = Completer<Directory>();
+    var attempts = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark(),
+      home: WebviewDebugPage(
+        appSupportDirectoryProvider: () =>
+            ++attempts == 1 ? read.future : Future.value(temp),
+        enableLiveClock: false,
+      ),
+    ));
+    expect(find.byType(ActionMark), findsOneWidget);
+    read.completeError(StateError(temp.path));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionMark), findsNothing);
+    expect(find.text('读取文件失败'), findsOneWidget);
+    expect(find.textContaining(temp.path), findsNothing);
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    for (var i = 0; i < 100 && find.text('刷新').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    expect(attempts, 2);
+    expect(find.text('暂无可回放的文件'), findsOneWidget);
+    expect(find.text('刷新'), findsOneWidget);
+    expect(find.byType(ActionMark), findsNothing);
+  });
+
+  testWidgets('diagnostic timer updates only the clock and sleeps when covered',
+      (tester) async {
+    final read = Completer<Directory>();
+    var calls = 0;
+    final page = WebviewDebugPage(
+      appSupportDirectoryProvider: () => read.future,
+      nowProvider: () => DateTime(2026, 1, 1, 12, 13, 14, ++calls),
+    );
+    Future<void> show({required bool visible}) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: TickerMode(enabled: visible, child: page),
+      ));
+    }
+
+    await show(visible: true);
+    final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+    final initialTime =
+        tester.widget<Text>(find.textContaining('12:13:14')).data;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text(initialTime!), findsNothing);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)), same(mark));
+    await show(visible: false);
+    final stoppedAt = calls;
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls, stoppedAt);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test(
     'discoverWebviewDebugArtifactFiles finds workspace-based agent artifacts',
     () async {
@@ -124,6 +189,8 @@ void main() {
       await tester.pump();
     }
     expect(find.byType(ListView), findsOneWidget);
+    expect(find.textContaining('sample-artifact.html'), findsOneWidget);
+    expect(find.textContaining(tempRoot.path), findsNothing);
 
     final clockBanner = find.byKey(const Key('webview-debug-clock-banner'));
     expect(clockBanner, findsOneWidget);

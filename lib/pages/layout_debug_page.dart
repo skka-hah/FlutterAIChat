@@ -1,12 +1,11 @@
 import 'package:ai_chat/debug/layout_debug_cases.dart';
-import 'package:ai_chat/models/debug/layout_debug_block.dart';
-import 'package:ai_chat/models/debug/layout_debug_case.dart';
 import 'package:ai_chat/models/debug/layout_debug_font_option.dart';
-import 'package:ai_chat/theme/app_radius.dart';
-import 'package:ai_chat/theme/app_spacing.dart';
-import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/document_font_preview_scope.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
+import 'package:ai_chat/widgets/debug/debug_picker.dart';
+import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:flutter/material.dart';
 
 /// Stable page for debugging document-style assistant layout cases.
@@ -18,318 +17,129 @@ class LayoutDebugPage extends StatefulWidget {
 }
 
 class _LayoutDebugPageState extends State<LayoutDebugPage> {
-  late LayoutDebugCase _selectedCase;
-  late LayoutDebugFontOption _selectedFont;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedCase = kLayoutDebugCases.first;
-    _selectedFont = kLayoutDebugFontOptions.first;
-  }
+  var _selectedCase = kLayoutDebugCases.first;
+  var _selectedFont = kLayoutDebugFontOptions.first;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final fontPicker = DebugPicker(
+      key: const ValueKey('layout-debug-font-picker'),
+      label: '预览字体',
+      value: _selectedFont,
+      options: {for (final font in kLayoutDebugFontOptions) font: font.label},
+      onChanged: (value) => setState(() => _selectedFont = value),
+    );
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('文档排版调试'),
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 920;
-          if (isWide) {
-            return Row(
-              children: [
-                SizedBox(
-                  width: 280,
-                  child: _buildSidebar(colors, spacing, radius),
-                ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: colors.divider,
-                ),
-                Expanded(
-                  child: _buildPreviewSurface(colors, spacing, radius),
-                ),
-              ],
-            );
-          }
-          return Column(
-            children: [
-              _buildTopPicker(colors, spacing, radius),
-              Expanded(
-                child: _buildPreviewSurface(colors, spacing, radius),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildSidebar(
-    AppThemeSpec colors,
-    AppSpacing spacing,
-    AppRadius radius,
-  ) {
-    return Container(
-      color: colors.settingsPanelBackground,
-      padding: EdgeInsets.all(spacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '固定案例',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-          SizedBox(height: spacing.xs),
-          Text(
-            '选择一组内置样例，直接观察真实回复块的文档排版表现。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.secondaryText,
-                ),
-          ),
-          SizedBox(height: spacing.lg),
-          _buildFontSelector(colors, spacing, radius),
-          SizedBox(height: spacing.lg),
-          Expanded(
-            child: ListView.separated(
-              itemCount: kLayoutDebugCases.length,
-              separatorBuilder: (context, index) =>
-                  SizedBox(height: spacing.xs),
-              itemBuilder: (context, index) {
-                final item = kLayoutDebugCases[index];
-                final isSelected = item.id == _selectedCase.id;
-                return Material(
-                  color: isSelected
-                      ? colors.toolWorkflowSurface
-                      : colors.assistantSurface,
-                  borderRadius: BorderRadius.circular(radius.md),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(radius.md),
-                    onTap: () => _selectCase(item),
-                    child: Padding(
-                      padding: EdgeInsets.all(spacing.md),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.title,
-                            style:
-                                Theme.of(context).textTheme.titleSmall?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                          ),
-                          SizedBox(height: spacing.xxs),
-                          Text(
-                            item.description,
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: colors.secondaryText,
-                                      height: 1.35,
-                                    ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTopPicker(
-    AppThemeSpec colors,
-    AppSpacing spacing,
-    AppRadius radius,
-  ) {
-    return Container(
-      padding: EdgeInsets.fromLTRB(
-        spacing.lg,
-        spacing.md,
-        spacing.lg,
-        spacing.sm,
-      ),
-      decoration: BoxDecoration(
-        color: colors.settingsPanelBackground,
-        border: Border(
-          bottom: BorderSide(color: colors.divider),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '固定案例',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-          SizedBox(height: spacing.xs),
-          DropdownButtonFormField<String>(
-            key: const ValueKey('layout-debug-case-picker'),
-            initialValue: _selectedCase.id,
-            decoration: InputDecoration(
-              filled: true,
-              fillColor: colors.assistantSurface,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(radius.md),
-              ),
-            ),
-            items: [
-              for (final item in kLayoutDebugCases)
-                DropdownMenuItem<String>(
-                  value: item.id,
-                  child: Text(item.title),
-                ),
-            ],
-            onChanged: (value) {
-              if (value == null) {
-                return;
-              }
-              final nextCase = kLayoutDebugCases.firstWhere(
-                (item) => item.id == value,
-              );
-              _selectCase(nextCase);
-            },
-          ),
-          SizedBox(height: spacing.sm),
-          Text(
-            _selectedCase.description,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.secondaryText,
-                ),
-          ),
-          SizedBox(height: spacing.md),
-          _buildFontSelector(colors, spacing, radius),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPreviewSurface(
-    AppThemeSpec colors,
-    AppSpacing spacing,
-    AppRadius radius,
-  ) {
-    return Container(
-      color: colors.chatBackground,
-      child: SafeArea(
+      appBar: AppBar(title: const Text('文档排版调试')),
+      body: SafeArea(
         top: false,
-        child: DocumentFontPreviewScope(
-          config: _selectedFont.previewConfig,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(spacing.lg),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 840),
+        child: LayoutBuilder(builder: (context, constraints) {
+          if (constraints.maxWidth >= 920) {
+            return Row(children: [
+              SizedBox(
+                width: 280,
+                child: ListView(
+                  primary: false,
+                  padding: EdgeInsets.all(gap.lg),
+                  children: [
+                    Text('预览字体', style: context.sectionTitle),
+                    SizedBox(height: gap.xs),
+                    fontPicker,
+                    SizedBox(height: gap.xs),
+                    Text(_selectedFont.note, style: context.captionStyle),
+                    SizedBox(height: gap.lg),
+                    Text('固定案例', style: context.sectionTitle),
+                    for (final item in kLayoutDebugCases) ...[
+                      SizedBox(height: gap.xs),
+                      AppChoiceTile(
+                        title: item.title,
+                        detail: item.description,
+                        selected: item == _selectedCase,
+                        onSelect: () => setState(() => _selectedCase = item),
+                      ),
+                    ]
+                  ],
+                ),
+              ),
+              VerticalDivider(width: 1, thickness: 1, color: spec.divider),
+              Expanded(child: _buildPreview(wide: true)),
+            ]);
+          }
+          final casePicker = DebugPicker(
+            key: const ValueKey('layout-debug-case-picker'),
+            label: '固定案例',
+            value: _selectedCase,
+            options: {for (final item in kLayoutDebugCases) item: item.title},
+            onChanged: (value) => setState(() => _selectedCase = value),
+          );
+          final stackPickers = constraints.maxWidth <
+              MediaQuery.textScalerOf(context).scale(240);
+          return Column(children: [
+            Padding(
+              padding:
+                  EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.xs),
+              child: stackPickers
+                  ? Column(children: [
+                      casePicker,
+                      SizedBox(height: gap.xs),
+                      fontPicker,
+                    ])
+                  : Row(children: [
+                      Expanded(child: casePicker),
+                      SizedBox(width: gap.xs),
+                      Expanded(child: fontPicker),
+                    ]),
+            ),
+            Expanded(child: _buildPreview(wide: false)),
+          ]);
+        }),
+      ),
+    );
+  }
+
+  Widget _buildPreview({required bool wide}) {
+    final gap = context.appThemeSpec.core.spacing;
+    return SingleChildScrollView(
+      // A new document starts at the top. Changing fonts preserves the offset.
+      key: ValueKey(_selectedCase.id),
+      padding: EdgeInsets.all(gap.lg),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!wide) ...[
+                Text(_selectedCase.description, style: context.captionStyle),
+                SizedBox(height: gap.xxs),
+                Text(_selectedFont.note, style: context.captionStyle),
+                SizedBox(height: gap.lg),
+              ],
+              DocumentFontPreviewScope(
+                config: _selectedFont.previewConfig,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     for (final entry
                         in _selectedCase.blocks.asMap().entries) ...[
-                      _buildBlock(entry.value, entry.key),
-                      SizedBox(height: spacing.lg),
+                      AssistantDocBlock(
+                        text: entry.value.markdownText,
+                        label: entry.value.label,
+                        reasoningText: entry.value.reasoningText,
+                        markdownCacheKey: entry.value.markdownCacheKey ??
+                            '${_selectedCase.id}:doc:${entry.key}',
+                      ),
+                      SizedBox(height: gap.lg),
                     ],
                   ],
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildBlock(LayoutDebugBlock block, int index) {
-    switch (block.type) {
-      case LayoutDebugBlockType.assistantDoc:
-        return AssistantDocBlock(
-          text: block.markdownText,
-          label: block.label,
-          reasoningText: block.reasoningText,
-          markdownCacheKey:
-              block.markdownCacheKey ?? '${_selectedCase.id}:doc:$index',
-        );
-    }
-  }
-
-  void _selectCase(LayoutDebugCase nextCase) {
-    if (nextCase.id == _selectedCase.id) {
-      return;
-    }
-    setState(() {
-      _selectedCase = nextCase;
-    });
-  }
-
-  Widget _buildFontSelector(
-    AppThemeSpec colors,
-    AppSpacing spacing,
-    AppRadius radius,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '预览字体',
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-        ),
-        SizedBox(height: spacing.xs),
-        DropdownButtonFormField<String>(
-          key: const ValueKey('layout-debug-font-picker'),
-          initialValue: _selectedFont.id,
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: colors.assistantSurface,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(radius.md),
-            ),
-          ),
-          items: [
-            for (final item in kLayoutDebugFontOptions)
-              DropdownMenuItem<String>(
-                value: item.id,
-                child: Text(item.label),
-              ),
-          ],
-          onChanged: (value) {
-            if (value == null) {
-              return;
-            }
-            final nextFont = kLayoutDebugFontOptions.firstWhere(
-              (item) => item.id == value,
-            );
-            if (nextFont.id == _selectedFont.id) {
-              return;
-            }
-            setState(() {
-              _selectedFont = nextFont;
-            });
-          },
-        ),
-        SizedBox(height: spacing.xs),
-        Text(
-          _selectedFont.note,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colors.secondaryText,
-                height: 1.35,
-              ),
-        ),
-      ],
     );
   }
 }

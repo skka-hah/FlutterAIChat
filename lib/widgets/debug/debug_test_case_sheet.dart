@@ -1,9 +1,13 @@
 import 'package:ai_chat/models/debug/debug_test_case.dart';
-import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/widgets/settings/settings_row.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/app_toolbar_button.dart';
 import 'package:flutter/material.dart';
 
-class DebugTestCaseSheet extends StatelessWidget {
+/// Search sample prompts and insert one into the draft without sending.
+class DebugTestCaseSheet extends StatefulWidget {
   final List<DebugTestCase> cases;
   final ValueChanged<DebugTestCase> onSelected;
   final VoidCallback? onShowIdleStatus;
@@ -18,138 +22,125 @@ class DebugTestCaseSheet extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final groupedCases = _groupCases(cases);
+  State<DebugTestCaseSheet> createState() => _DebugTestCaseSheetState();
+}
 
+class _DebugTestCaseSheetState extends State<DebugTestCaseSheet> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final query = _search.text.trim().toLowerCase();
+    final matches = widget.cases.where((item) =>
+        query.isEmpty ||
+        [
+          item.title,
+          item.summary,
+          item.id,
+          item.prompt,
+          _groupTitle(item.group),
+          ...item.tags
+        ].any((field) => field.toLowerCase().contains(query)));
+    final groups = _groupCases(matches.toList());
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        spacing.lg,
-        spacing.md,
-        spacing.lg,
-        spacing.lg,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: gap.lg),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '测试案例',
-            style: TextStyle(
-              color: colors.primaryText,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          SizedBox(height: spacing.xs),
-          Text(
-            '选择一个案例后会直接填入输入框。',
-            style: TextStyle(
-              color: colors.secondaryText,
-              fontSize: 12.5,
-              height: 1.4,
-            ),
-          ),
-          if (onShowIdleStatus != null || onClearIdleStatus != null) ...[
-            SizedBox(height: spacing.md),
-            Wrap(
-              spacing: spacing.xs,
-              runSpacing: spacing.xs,
-              children: [
-                if (onShowIdleStatus != null)
-                  OutlinedButton(
-                    key: const ValueKey('debug-idle-status-button'),
-                    onPressed: onShowIdleStatus,
-                    child: const Text('显示测试状态'),
-                  ),
-                if (onClearIdleStatus != null)
-                  TextButton(
-                    key: const ValueKey('debug-clear-idle-status-button'),
-                    onPressed: onClearIdleStatus,
-                    child: const Text('清除测试状态'),
-                  ),
-              ],
-            ),
-          ],
-          SizedBox(height: spacing.md),
+          Row(children: [
+            Expanded(
+                child: Semantics(
+                    header: true,
+                    child: Text('测试案例', style: context.sectionTitle))),
+            if (widget.onShowIdleStatus != null)
+              AppToolbarButton(
+                buttonKey: const ValueKey('debug-idle-status-button'),
+                tooltip: '显示测试状态',
+                icon: Icons.visibility_outlined,
+                secondary: true,
+                onPressed: widget.onShowIdleStatus,
+              ),
+            if (widget.onClearIdleStatus != null)
+              AppToolbarButton(
+                buttonKey: const ValueKey('debug-clear-idle-status-button'),
+                tooltip: '清除测试状态',
+                icon: Icons.visibility_off_outlined,
+                secondary: true,
+                onPressed: widget.onClearIdleStatus,
+              ),
+            const AppSheetCloseButton(),
+          ]),
           Expanded(
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: groupedCases.length,
-              separatorBuilder: (_, __) => SizedBox(height: spacing.md),
-              itemBuilder: (context, index) {
-                final entry = groupedCases[index];
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.only(
-                        left: spacing.xs,
-                        bottom: spacing.xs,
-                      ),
-                      child: Text(
-                        _groupTitle(entry.$1),
-                        style: TextStyle(
-                          color: colors.primaryText,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    ...entry.$2.map(
-                      (item) => Padding(
-                        padding: EdgeInsets.only(bottom: spacing.xs),
-                        child: Material(
-                          color: colors.assistantSurface.withValues(alpha: 0.94),
-                          borderRadius: BorderRadius.circular(18),
-                          child: InkWell(
-                            key: ValueKey('debug-test-case-${item.id}'),
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: () => onSelected(item),
-                            child: Padding(
-                              padding: EdgeInsets.all(spacing.md),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.title,
-                                    style: TextStyle(
-                                      color: colors.primaryText,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  SizedBox(height: spacing.xxs + 2),
-                                  Text(
-                                    item.summary,
-                                    style: TextStyle(
-                                      color: colors.secondaryText,
-                                      fontSize: 12.5,
-                                      height: 1.35,
-                                    ),
-                                  ),
-                                  SizedBox(height: spacing.xs),
-                                  Text(
-                                    item.prompt,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: colors.primaryText.withValues(alpha: 0.78),
-                                      fontSize: 12.5,
-                                      height: 1.35,
-                                    ),
-                                  ),
-                                ],
-                              ),
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.only(top: gap.xs, bottom: gap.lg),
+              children: [
+                if (widget.cases.isNotEmpty) ...[
+                  TextField(
+                    controller: _search,
+                    onChanged: (_) => setState(() {}),
+                    style: context.uiType(14),
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: '搜索案例或提示词',
+                      hintMaxLines: 1,
+                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清空搜索',
+                              onPressed: () => setState(_search.clear),
+                              icon: const Icon(Icons.close_rounded, size: 17),
                             ),
-                          ),
-                        ),
-                      ),
                     ),
-                  ],
-                );
-              },
+                  ),
+                  SizedBox(height: gap.xs),
+                ],
+                Text(
+                  widget.cases.isEmpty
+                      ? '暂无可用案例'
+                      : groups.isEmpty
+                          ? '没有匹配的案例'
+                          : '点选后填入草稿，可继续编辑',
+                  style: context.captionStyle,
+                ),
+                for (final (name, cases) in groups) ...[
+                  Padding(
+                    padding:
+                        EdgeInsets.fromLTRB(gap.xs, gap.xl, gap.xs, gap.xs),
+                    child: Semantics(
+                        header: true,
+                        child: Text(
+                          _groupTitle(name),
+                          style: context.uiType(13,
+                              color: spec.secondaryText,
+                              weight: FontWeight.w600),
+                        )),
+                  ),
+                  Material(
+                    color: spec.structuredSurface.withValues(alpha: .65),
+                    borderRadius: BorderRadius.circular(spec.core.radius.lg),
+                    child: Column(children: [
+                      for (final item in cases)
+                        SettingsRow(
+                          key: ValueKey('debug-test-case-${item.id}'),
+                          title: item.title,
+                          subtitle: item.summary,
+                          trailing: const SizedBox.shrink(),
+                          disclosureIcon: Icons.north_west_rounded,
+                          onTap: () => widget.onSelected(item),
+                        ),
+                    ]),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -177,7 +168,8 @@ class DebugTestCaseSheet extends StatelessWidget {
     ];
 
     return orderedGroups
-        .map((group) => (group, List<DebugTestCase>.unmodifiable(buckets[group]!)))
+        .map((group) =>
+            (group, List<DebugTestCase>.unmodifiable(buckets[group]!)))
         .toList(growable: false);
   }
 

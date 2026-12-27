@@ -9,9 +9,17 @@ import 'package:ai_chat/models/debug/llm_cache_stats_bucket.dart';
 import 'package:ai_chat/providers/debug_turn_inspector_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/services/debug/debug_turn_inspector_projection_service.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/debug/debug_picker.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Read-only session diagnostics with per-turn selection and manual refresh.
 class DebugTurnInspectorSheet extends ConsumerStatefulWidget {
   const DebugTurnInspectorSheet({
     super.key,
@@ -32,19 +40,21 @@ class DebugTurnInspectorSheet extends ConsumerStatefulWidget {
       _DebugTurnInspectorSheetState();
 }
 
-class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorSheet>
+class _DebugTurnInspectorSheetState
+    extends ConsumerState<DebugTurnInspectorSheet>
     with SingleTickerProviderStateMixin {
   late DebugTurnInspectorProjection _projection = widget.initialProjection;
   late final TabController _tabController;
   bool _isRefreshing = false;
+  bool _loadFailed = false;
+  int? _retryTurn;
   final Set<String> _expandedMessageIds = <String>{};
 
   @override
   void initState() {
     super.initState();
-    final savedIndex = ref
-        .read(debugTurnInspectorPreferencesProvider)
-        .getLastTabIndex();
+    final savedIndex =
+        ref.read(debugTurnInspectorPreferencesProvider).getLastTabIndex();
     _tabController = TabController(
       length: 4,
       vsync: this,
@@ -71,29 +81,36 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
     );
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh([int? selectedTurn]) async {
     if (_isRefreshing) {
       return;
     }
     setState(() {
       _isRefreshing = true;
+      _loadFailed = false;
     });
     try {
       final refreshed = await _loadProjection(
         groupId: widget.groupId,
-        selectedTurnId: null,
+        selectedTurnId: selectedTurn,
       );
       if (!mounted) {
         return;
       }
-      setState(() {
-        _projection = refreshed;
-      });
+      // Publish the selection and its data together. A failed read must
+      // never show the previous turn under a new heading.
+      if (_projection.selectedTurnId != refreshed.selectedTurnId) {
+        _expandedMessageIds.clear();
+      }
+      _projection = refreshed;
       unawaited(
         ref
             .read(debugTurnInspectorPreferencesProvider)
             .setLastTabIndex(_tabController.index),
       );
+    } catch (_) {
+      _retryTurn = selectedTurn;
+      _loadFailed = true;
     } finally {
       if (mounted) {
         setState(() {
@@ -101,29 +118,6 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
         });
       }
     }
-  }
-
-  void _changeTurn(int? turnId) {
-    if (turnId == null || turnId == _projection.selectedTurnId) {
-      return;
-    }
-    setState(() {
-      _projection = _projection.copyWithSelectedTurn(turnId);
-    });
-    unawaited(_refreshSelectedTurn(turnId));
-  }
-
-  Future<void> _refreshSelectedTurn(int turnId) async {
-    final refreshed = await _loadProjection(
-      groupId: widget.groupId,
-      selectedTurnId: turnId,
-    );
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _projection = refreshed;
-    });
   }
 
   Future<DebugTurnInspectorProjection> _loadProjection({
@@ -159,148 +153,170 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final overview = _projection.activeTurnOverview;
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final code = AppTypography.codeStyle(
+        color: spec.primaryText, fontSize: 13, height: 20 / 13);
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Row(
-            children: [
+          padding: EdgeInsets.symmetric(horizontal: gap.lg),
+          child: Row(children: [
+            Expanded(
+                child: _projection.turnOptions.isEmpty
+                    ? Text('轮次详情', style: context.sectionTitle)
+                    : DebugPicker<int>(
+                        label: '查看轮次',
+                        value: _projection.selectedTurnId,
+                        options: {
+                          for (final turn in _projection.turnOptions)
+                            turn.turnId: '#${turn.turnId} · ${turn.status}',
+                        },
+                        onChanged: _isRefreshing
+                            ? null
+                            : (turnId) {
+                                if (turnId != _projection.selectedTurnId) {
+                                  unawaited(_refresh(turnId));
+                                }
+                              },
+                      )),
+            SizedBox(width: gap.xs),
+            IconButton(
+              tooltip: _isRefreshing ? '读取中' : '刷新',
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              onPressed: _isRefreshing ? null : () => _refresh(),
+              icon: _isRefreshing
+                  ? const ActionMark(glyph: ActionGlyph.process, running: true)
+                  : const Icon(Icons.refresh, size: 18),
+            ),
+            const AppSheetCloseButton(),
+          ]),
+        ),
+        if (_loadFailed)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: gap.lg),
+            child: Row(children: [
               Expanded(
-                child: Text(
-                  'Debug Turn Inspector',
-                  style: theme.textTheme.titleMedium,
-                ),
-              ),
-              IconButton(
-                tooltip: '刷新',
-                onPressed: _isRefreshing ? null : _refresh,
-                icon: _isRefreshing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18),
-              ),
-              if (_projection.turnOptions.isNotEmpty)
-                DropdownButton<int>(
-                  value: _projection.selectedTurnId,
-                  items: _projection.turnOptions
-                      .map(
-                        (turn) => DropdownMenuItem<int>(
-                          value: turn.turnId,
-                          child: Text('#${turn.turnId} ${turn.status}'),
-                        ),
-                      )
-                      .toList(growable: false),
-                  onChanged: _changeTurn,
-                ),
-            ],
+                  child: Semantics(
+                      liveRegion: true,
+                      child: Text('未能读取轮次',
+                          style: context.uiType(13,
+                              color: theme.colorScheme.error)))),
+              TextButton(
+                  onPressed: () => _refresh(_retryTurn),
+                  child: const Text('重试')),
+            ]),
           ),
-        ),
-        TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(text: 'Overview'),
-            Tab(text: 'Timeline'),
-            Tab(text: 'Context'),
-            Tab(text: 'Cache'),
-          ],
-        ),
+        LayoutBuilder(builder: (context, constraints) {
+          final scrollTabs = MediaQuery.textScalerOf(context).scale(14) * 30 >
+              constraints.maxWidth;
+          return TabBar(
+            isScrollable: scrollTabs,
+            tabAlignment: scrollTabs ? TabAlignment.start : TabAlignment.fill,
+            labelPadding: EdgeInsets.symmetric(horizontal: gap.md),
+            labelStyle: context.uiType(14, weight: FontWeight.w600),
+            unselectedLabelStyle: context.uiType(14),
+            indicatorColor: spec.workflowRunning,
+            labelColor: spec.primaryText,
+            unselectedLabelColor: spec.secondaryText,
+            dividerColor: spec.divider,
+            controller: _tabController,
+            tabs: const [
+              Tab(text: 'Overview'),
+              Tab(text: 'Timeline'),
+              Tab(text: 'Context'),
+              Tab(text: 'Cache'),
+            ],
+          );
+        }),
         Expanded(
           child: TabBarView(
             controller: _tabController,
             children: [
-                ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    SelectableText(
-                      const JsonEncoder.withIndent('  ').convert({
-                        'turnId': overview?.turnId,
-                        'groupId': overview?.groupId,
-                        'status': overview?.status.name,
-                        'sendPhase': overview?.sendPhase,
-                        'iterationCount': overview?.iterationCount,
-                        'toolCallCount': overview?.toolCallCount,
-                        'providerStyle': overview?.providerStyle,
-                        'modelName': overview?.modelName,
-                        'diagnosticCode': overview?.diagnosticCode,
-                        'errorMessage': overview?.errorMessage,
-                        'hasRuntimeDraft': overview?.hasRuntimeDraft,
-                        'runtimePreviewMessageCount':
-                            overview?.runtimePreviewMessageCount,
-                        'hasPendingConfirmation':
-                            overview?.hasPendingConfirmation,
-                        'hasActiveQuestion': overview?.hasActiveQuestion,
-                        'durationMs': overview?.durationMs,
-                      }),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'JetBrainsMono',
-                        height: 1.45,
-                      ),
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  SelectableText(
+                    const JsonEncoder.withIndent('  ').convert({
+                      'turnId': overview?.turnId,
+                      'groupId': overview?.groupId,
+                      'status': overview?.status.name,
+                      'sendPhase': overview?.sendPhase,
+                      'iterationCount': overview?.iterationCount,
+                      'toolCallCount': overview?.toolCallCount,
+                      'providerStyle': overview?.providerStyle,
+                      'modelName': overview?.modelName,
+                      'diagnosticCode': overview?.diagnosticCode,
+                      'errorMessage': overview?.errorMessage,
+                      'hasRuntimeDraft': overview?.hasRuntimeDraft,
+                      'runtimePreviewMessageCount':
+                          overview?.runtimePreviewMessageCount,
+                      'hasPendingConfirmation':
+                          overview?.hasPendingConfirmation,
+                      'hasActiveQuestion': overview?.hasActiveQuestion,
+                      'durationMs': overview?.durationMs,
+                    }),
+                    style: code,
+                  ),
+                ],
+              ),
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  SelectableText(
+                    const JsonEncoder.withIndent('  ').convert(
+                      _projection.timelineEntries
+                          .map(
+                            (item) => {
+                              'id': item.id,
+                              'timestamp': item.timestamp.toIso8601String(),
+                              'kind': item.kind,
+                              'title': item.title,
+                              'summary': item.summary,
+                              'source': item.source.name,
+                              'severity': item.severity.name,
+                              'payloadJson': item.payloadJson,
+                            },
+                          )
+                          .toList(growable: false),
                     ),
-                  ],
-                ),
-                ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    SelectableText(
-                      const JsonEncoder.withIndent('  ').convert(
-                        _projection.timelineEntries
-                            .map(
-                              (item) => {
-                                'id': item.id,
-                                'timestamp': item.timestamp.toIso8601String(),
-                                'kind': item.kind,
-                                'title': item.title,
-                                'summary': item.summary,
-                                'source': item.source.name,
-                                'severity': item.severity.name,
-                                'payloadJson': item.payloadJson,
-                              },
-                            )
-                            .toList(growable: false),
-                      ),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'JetBrainsMono',
-                        height: 1.45,
-                      ),
-                    ),
-                  ],
-                ),
-                ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: _projection.contextSections
-                      .map(
-                        (section) => Padding(
-                          padding: const EdgeInsets.only(bottom: 20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                section.title,
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                section.summary,
-                                style: theme.textTheme.bodySmall,
-                              ),
-                              const SizedBox(height: 10),
-                              _buildContextSectionBody(
-                                theme: theme,
-                                section: section,
-                              ),
-                            ],
-                          ),
+                    style: code,
+                  ),
+                ],
+              ),
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: _projection.contextSections
+                    .map(
+                      (section) => Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              section.title,
+                              style: theme.textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              section.summary,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 10),
+                            _buildContextSectionBody(
+                              theme: theme,
+                              section: section,
+                            ),
+                          ],
                         ),
-                      )
-                      .toList(growable: false),
-                ),
-                _buildCacheTab(
-                  theme: theme,
-                  cachePanel: _projection.cachePanel,
-                ),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+              _buildCacheTab(
+                theme: theme,
+                cachePanel: _projection.cachePanel,
+              ),
             ],
           ),
         ),
@@ -408,7 +424,7 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
           theme: theme,
           title: 'Summary',
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildMetricLine(
                 theme: theme,
@@ -449,6 +465,7 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
                   style: theme.textTheme.bodySmall,
                 )
               : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: cachePanel.bucketsByApiStyle
                       .map(
                         (bucket) => Padding(
@@ -485,24 +502,17 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
     required String title,
     required Widget child,
   }) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-        ),
-      ),
+    final gap = context.appThemeSpec.core.spacing;
+    return AppSurface(
+      padding: EdgeInsets.all(gap.md),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
             style: theme.textTheme.titleSmall,
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: gap.xs),
           child,
         ],
       ),
@@ -514,22 +524,18 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
     required String label,
     required String value,
   }) {
+    final gap = context.appThemeSpec.core.spacing;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.only(bottom: gap.xs),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: gap.md,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-          const SizedBox(width: 12),
+          Text(label, style: theme.textTheme.bodySmall),
           Text(
             value,
             style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'JetBrainsMono',
+              fontFamily: AppTypography.codeFontFamily,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -572,8 +578,10 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
   }) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 520) {
+        final fontSize = MediaQuery.textScalerOf(context).scale(12);
+        if (constraints.maxWidth < 520 || fontSize > 18) {
           return _buildCompactRecentRequestsTable(
+            stackMetrics: constraints.maxWidth < fontSize * 24,
             theme: theme,
             requests: requests,
           );
@@ -597,8 +605,7 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
               DataColumn(label: Text('TotalMs')),
             ],
             rows: requests.map((request) {
-              final hitTokens =
-                  (request.cachedInputTokens ?? 0) +
+              final hitTokens = (request.cachedInputTokens ?? 0) +
                   (request.cacheReadInputTokens ?? 0);
               final inputValue =
                   request.inputTokens ?? request.estimatedInputTokens;
@@ -611,7 +618,8 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
                     ),
                   ),
                   DataCell(
-                    Text(request.apiStyle ?? '-', style: theme.textTheme.bodySmall),
+                    Text(request.apiStyle ?? '-',
+                        style: theme.textTheme.bodySmall),
                   ),
                   DataCell(
                     ConstrainedBox(
@@ -632,7 +640,8 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
                   DataCell(
                     Text('$inputValue', style: theme.textTheme.bodySmall),
                   ),
-                  DataCell(Text('$hitTokens', style: theme.textTheme.bodySmall)),
+                  DataCell(
+                      Text('$hitTokens', style: theme.textTheme.bodySmall)),
                   DataCell(
                     Text(
                       '${request.cachedInputTokens ?? '-'}',
@@ -652,7 +661,8 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
                     ),
                   ),
                   DataCell(
-                    Text('${request.totalMs ?? '-'}', style: theme.textTheme.bodySmall),
+                    Text('${request.totalMs ?? '-'}',
+                        style: theme.textTheme.bodySmall),
                   ),
                 ],
               );
@@ -664,101 +674,89 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
   }
 
   Widget _buildCompactRecentRequestsTable({
+    required bool stackMetrics,
     required ThemeData theme,
     required List<LlmCacheRequestRecord> requests,
   }) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final metricStyle = AppTypography.codeStyle(
+      color: spec.primaryText,
+      fontSize: 12,
+      height: 1.5,
+    );
+    Widget metricRow(String time, Map<String, String> metrics,
+        {bool header = false}) {
+      final timeStyle =
+          header ? context.captionStyle : theme.textTheme.bodySmall;
+      if (stackMetrics) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(time, style: timeStyle),
+            Wrap(
+              spacing: gap.md,
+              children: [
+                for (final entry in metrics.entries)
+                  Text('${entry.key} ${entry.value}', style: metricStyle),
+              ],
+            ),
+          ],
+        );
+      }
+      return Row(
+        children: [
+          Expanded(flex: 2, child: Text(time, style: timeStyle)),
+          for (final entry in metrics.entries)
+            Expanded(
+              child: Text(
+                header ? entry.key : entry.value,
+                textAlign: TextAlign.end,
+                style: header ? timeStyle : metricStyle,
+              ),
+            ),
+        ],
+      );
+    }
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLowest,
-            borderRadius: BorderRadius.circular(10),
+        if (!stackMetrics)
+          Padding(
+            padding: EdgeInsets.fromLTRB(gap.sm, 0, gap.sm, gap.xs),
+            child: metricRow('Time', const {'In': '', 'Hit': '', 'Ms': ''},
+                header: true),
           ),
-          child: Row(
-            children: [
-              Expanded(child: Text('Time', style: theme.textTheme.labelSmall)),
-              SizedBox(
-                width: 52,
-                child: Text('In', style: theme.textTheme.labelSmall),
-              ),
-              SizedBox(
-                width: 52,
-                child: Text('Hit', style: theme.textTheme.labelSmall),
-              ),
-              SizedBox(
-                width: 52,
-                child: Text('Ms', style: theme.textTheme.labelSmall),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
         ...requests.map((request) {
-          final hitTokens =
-              (request.cachedInputTokens ?? 0) +
+          final hitTokens = (request.cachedInputTokens ?? 0) +
               (request.cacheReadInputTokens ?? 0);
-          final inputValue = request.inputTokens ?? request.estimatedInputTokens;
+          final inputValue =
+              request.inputTokens ?? request.estimatedInputTokens;
           return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(10),
+            margin: EdgeInsets.only(bottom: gap.sm),
+            padding: EdgeInsets.all(gap.sm),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerLowest,
-              borderRadius: BorderRadius.circular(10),
+              color: spec.structuredSurface,
+              borderRadius: BorderRadius.circular(spec.core.radius.md),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _formatShortTimestamp(request.timestamp),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    SizedBox(
-                      width: 52,
-                      child: Text(
-                        '${inputValue ?? '-'}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: 'JetBrainsMono',
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 52,
-                      child: Text(
-                        '$hitTokens',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: 'JetBrainsMono',
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 52,
-                      child: Text(
-                        '${request.totalMs ?? '-'}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: 'JetBrainsMono',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
+                metricRow(_formatShortTimestamp(request.timestamp), {
+                  'In': '${inputValue ?? '-'}',
+                  'Hit': '$hitTokens',
+                  'Ms': '${request.totalMs ?? '-'}',
+                }),
+                SizedBox(height: gap.xs),
                 Text(
                   '${request.apiStyle ?? '-'} · ${request.modelName ?? '-'}',
                   style: theme.textTheme.bodySmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 4),
+                SizedBox(height: gap.xxs),
                 Text(
                   'strategy=${request.cacheStrategy ?? '-'} cached=${request.cachedInputTokens ?? '-'} read=${request.cacheReadInputTokens ?? '-'} miss=${request.cacheMissInputTokens ?? '-'}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontFamily: 'JetBrainsMono',
-                  ),
+                  style: metricStyle,
                 ),
               ],
             ),
@@ -813,7 +811,8 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
         final isExpanded = _expandedMessageIds.contains(tileKey) || index == 0;
 
         return Container(
-          margin: EdgeInsets.only(bottom: index == messages.length - 1 ? 0 : 12),
+          margin:
+              EdgeInsets.only(bottom: index == messages.length - 1 ? 0 : 12),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest.withValues(
               alpha: 0.35,
@@ -835,7 +834,8 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
                 }
               });
             },
-            tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            tilePadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             title: Text(
               title,
@@ -879,11 +879,13 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
     final detailEntries = <MapEntry<String, dynamic>>[
       if (message['role'] != null) MapEntry('role', message['role']),
       if (message['status'] != null) MapEntry('status', message['status']),
-      if (message['timestamp'] != null) MapEntry('timestamp', message['timestamp']),
+      if (message['timestamp'] != null)
+        MapEntry('timestamp', message['timestamp']),
       if (message['text'] != null) MapEntry('text', message['text']),
       if (message['reasoningContent'] != null)
         MapEntry('reasoningContent', message['reasoningContent']),
-      if (message['payloadJson'] != null) MapEntry('payloadJson', message['payloadJson']),
+      if (message['payloadJson'] != null)
+        MapEntry('payloadJson', message['payloadJson']),
       if (message['referenceJson'] != null)
         MapEntry('referenceJson', message['referenceJson']),
       ...message.entries.where(
@@ -970,7 +972,9 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
 
     return _buildDecodedTextBlock(
       theme: theme,
-      text: value == null ? 'null' : const JsonEncoder.withIndent('  ').convert(value),
+      text: value == null
+          ? 'null'
+          : const JsonEncoder.withIndent('  ').convert(value),
     );
   }
 
@@ -981,7 +985,7 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
     int depth = 0,
   }) {
     final labelStyle = theme.textTheme.labelMedium?.copyWith(
-      fontFamily: 'JetBrainsMono',
+      fontFamily: AppTypography.codeFontFamily,
       color: theme.colorScheme.primary,
     );
 
@@ -1027,7 +1031,7 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
       child: Text(
         _decodeEscapedText(text),
         style: theme.textTheme.bodySmall?.copyWith(
-          fontFamily: 'JetBrainsMono',
+          fontFamily: AppTypography.codeFontFamily,
           height: 1.5,
         ),
       ),
@@ -1043,7 +1047,9 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
       RegExp(r'\\u([0-9a-fA-F]{4})'),
       (match) {
         final codePoint = int.tryParse(match.group(1)!, radix: 16);
-        return codePoint == null ? match.group(0)! : String.fromCharCode(codePoint);
+        return codePoint == null
+            ? match.group(0)!
+            : String.fromCharCode(codePoint);
       },
     );
 
@@ -1058,11 +1064,8 @@ class _DebugTurnInspectorSheetState extends ConsumerState<DebugTurnInspectorShee
   }
 
   String _previewMultiline(String value) {
-    final normalized = value
-        .split('\n')
-        .map((line) => line.trimRight())
-        .join('\n')
-        .trim();
+    final normalized =
+        value.split('\n').map((line) => line.trimRight()).join('\n').trim();
     if (normalized.length <= 180) {
       return normalized;
     }

@@ -5,6 +5,45 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('narrow large-type preview keeps both selectors reachable',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: const LayoutDebugPage(),
+    ));
+    await tester.pumpAndSettle();
+    final font = find.byKey(const ValueKey('layout-debug-font-picker'));
+    final example = find.byKey(const ValueKey('layout-debug-case-picker'));
+    expect(tester.getSize(font).height, greaterThanOrEqualTo(44));
+    final menu = tester.widget<PopupMenuButton<Object>>(find.descendant(
+      of: font,
+      matching:
+          find.byWidgetPredicate((item) => item is PopupMenuButton<Object>),
+    ));
+    expect(menu.popUpAnimationStyle?.duration, Duration.zero);
+    expect(menu.popUpAnimationStyle?.reverseDuration, Duration.zero);
+    expect(tester.getTopLeft(font).dy,
+        greaterThan(tester.getBottomLeft(example).dy));
+    await tester.tap(font);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    final option = find.text('OPPO Sans').last;
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(find.text('OPPO Sans'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('layout debug page shows the first built-in case', (
     tester,
   ) async {
@@ -83,7 +122,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Multilingual Layout Review'), findsOneWidget);
-    expect(find.textContaining('The English section is useful'), findsOneWidget);
+    expect(
+        find.textContaining('The English section is useful'), findsOneWidget);
     expect(find.textContaining('日本語の文章では'), findsOneWidget);
     expect(find.textContaining('هذه الفقرة القصيرة'), findsOneWidget);
   });

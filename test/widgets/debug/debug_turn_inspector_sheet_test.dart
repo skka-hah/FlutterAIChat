@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/debug/debug_cache_panel_projection.dart';
 import 'package:ai_chat/models/debug/debug_turn_inspector_context_section.dart';
@@ -15,6 +19,111 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('large text keeps each cache request metric beside its label',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    SharedPreferences.setMockInitialValues({
+      'debug.turn_inspector.last_tab_index': 3,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: DebugTurnInspectorSheet(
+              groupId: 7,
+              initialProjection: _buildProjection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<TabBar>(find.byType(TabBar)).isScrollable, isTrue);
+    for (var i = 0; i < 12 && find.text('In 100').evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).last, const Offset(0, -400));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('In 100'), findsOneWidget);
+    expect(find.text('Hit 60'), findsOneWidget);
+    expect(find.text('Ms 900'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('turn selection stays consistent through a failed read and retry',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    await tester.binding.setSurfaceSize(const Size(320, 540));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final firstRead = Completer<DebugTurnInspectorProjection>();
+    final turns = [
+      ..._buildProjection().turnOptions,
+      DebugTurnOption(
+        turnId: 2,
+        status: 'awaitingToolConfirmation',
+        updatedAt: DateTime(2026, 5, 5, 12, 1),
+        userInputPreview: 'next',
+      ),
+    ];
+    final current = DebugTurnInspectorProjection(
+      turnOptions: turns,
+      selectedTurnId: 1,
+      activeTurnOverview: null,
+      timelineEntries: const [],
+      contextSections: const [],
+    );
+    final calls = <int?>[];
+    await tester.pumpWidget(ProviderScope(
+      overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
+      child: MaterialApp(
+        theme: AppTheme.dark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+            body: DebugTurnInspectorSheet(
+          groupId: 7,
+          initialProjection: current,
+          projectionLoader: (_, id) async {
+            calls.add(id);
+            return calls.length == 1
+                ? await firstRead.future
+                : current.copyWithSelectedTurn(2);
+          },
+        )),
+      ),
+    ));
+    await tester.tap(find.byTooltip('查看轮次'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('#2').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ActionMark), findsOneWidget);
+    expect(find.textContaining('#1'), findsOneWidget);
+    await tester.tap(find.byTooltip('读取中'));
+    expect(calls, [2]);
+    firstRead.completeError(StateError('fetch failed'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('#1'), findsOneWidget);
+    expect(find.byType(ActionMark), findsNothing);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(calls, [2, 2]);
+    expect(find.textContaining('#2'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('debug inspector restores the last opened tab', (tester) async {
     SharedPreferences.setMockInitialValues({
       'debug.turn_inspector.last_tab_index': 2,
@@ -27,6 +136,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -47,7 +157,10 @@ void main() {
     expect(find.text('Context'), findsOneWidget);
     await tester.tap(find.text('Context'));
     await tester.pumpAndSettle();
-    expect(find.text('core rule line 1\n\nplanner stage line 2\n\nuser prompt line 3'), findsOneWidget);
+    expect(
+        find.text(
+            'core rule line 1\n\nplanner stage line 2\n\nuser prompt line 3'),
+        findsOneWidget);
   });
 
   testWidgets('debug inspector refresh button reloads projection', (
@@ -63,6 +176,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -109,6 +223,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -129,7 +244,8 @@ void main() {
     await tester.tap(find.text('Context'));
     await tester.pumpAndSettle();
     expect(
-      find.text('core rule line 1\n\nplanner stage line 2\n\nuser prompt line 3'),
+      find.text(
+          'core rule line 1\n\nplanner stage line 2\n\nuser prompt line 3'),
       findsOneWidget,
     );
   });
@@ -151,6 +267,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -206,6 +323,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -243,6 +361,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -331,6 +450,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -372,6 +492,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 1800,
@@ -421,6 +542,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(preferences),
         ],
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: SizedBox(
               height: 844,
@@ -499,8 +621,12 @@ DebugTurnInspectorProjection _buildProjection({
             summary: 'system prompt, tools, skills',
             defaultExpanded: false,
             rawJson: {
-              'systemPrompt': 'core rule line 1\\n\\nplanner stage line 2\\n\\nuser prompt line 3',
-              'toolList': ['create_visualization', 'create_visualization__guideline'],
+              'systemPrompt':
+                  'core rule line 1\\n\\nplanner stage line 2\\n\\nuser prompt line 3',
+              'toolList': [
+                'create_visualization',
+                'create_visualization__guideline'
+              ],
               'skillList': ['edge-to-edge', 'artifact-authoring'],
             },
           ),
@@ -509,7 +635,8 @@ DebugTurnInspectorProjection _buildProjection({
             title: 'Resolved System Prompt',
             summary: 'system prompt preview',
             defaultExpanded: true,
-            rawText: 'core rule line 1\\n\\nplanner stage line 2\\n\\nuser prompt line 3',
+            rawText:
+                'core rule line 1\\n\\nplanner stage line 2\\n\\nuser prompt line 3',
           ),
           DebugTurnInspectorContextSection(
             id: 'planner-messages',
