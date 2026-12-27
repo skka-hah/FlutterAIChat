@@ -16,6 +16,10 @@ import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
+import 'package:ai_chat/services/prompt/prompt_catalog.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
+import 'package:ai_chat/services/prompt/prompt_stage.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +48,7 @@ void main() {
       );
       final service = AgentPlannerService(
         llm: llm,
+        promptBuilder: const PromptBuilderService(catalog: _StageProbe()),
         toolPolicyService: policyService,
         availableTools: const [
           ToolDefinition(
@@ -76,7 +81,11 @@ void main() {
         turn: _turn(),
         transcript: [_userEvent()],
         steps: const [],
-        config: ChatConfig(systemPrompt: ''),
+        config: ChatConfig(
+          systemPrompt: '',
+          promptLocale: PromptLocale.chinese,
+          userSystemPrompt: 'Include measurements in both units.',
+        ),
         limits: const AgentLoopLimits(),
         carriers: const [
           SyntheticCarrier.user('继续完成方案'),
@@ -89,12 +98,21 @@ void main() {
         currentTurnRunning: false,
       );
 
-      expect(llm.lastConfig?.systemPrompt, contains('next best action'));
-      expect(llm.lastMessages.first.role, MessageRole.system);
-      expect(llm.lastMessages.first.text, llm.lastConfig!.systemPrompt);
-      expect(llm.lastMessages.first.text, contains('```component'));
-      expect(llm.lastConfig?.systemPrompt, contains('Answer directly'));
-      expect(llm.lastConfig?.systemPrompt, isNot(contains('create_reminder')));
+      final prompt = llm.lastConfig!.systemPrompt;
+      final systems = llm.lastCarriers.whereType<SyntheticCarrier>().where(
+            (item) => item.role == SyntheticRole.system,
+          );
+      expect(systems, hasLength(1));
+      expect(llm.lastCarriers.first, same(systems.single));
+      expect(systems.single.content, prompt);
+      expect(prompt, contains('[planner/chinese]'));
+      expect('Include measurements in both units.'.allMatches(prompt),
+          hasLength(1));
+      // Tool descriptions belong to the available tools, not the system text.
+      final reminder = llm.lastToolOptions!
+          .singleWhere((option) => option.name == 'create_reminder');
+      expect(reminder.description, '当用户明确要求提醒时使用。');
+      expect(prompt, isNot(contains(reminder.description)));
     });
 
     test(
@@ -256,10 +274,12 @@ void main() {
         currentTurnRunning: false,
       );
 
-      expect(
-        llm.lastConfig?.systemPrompt,
-        isNot(contains('# Active skill:')),
+      final configured = const PromptBuilderService().buildSystemPrompt(
+        stage: PromptStage.planner,
       );
+      expect(llm.lastConfig?.systemPrompt, configured);
+      expect(llm.lastCarriers.whereType<SyntheticCarrier>().last.content,
+          'Please help with Android edge-to-edge');
     });
 
     test(
@@ -456,12 +476,20 @@ void main() {
         currentTurnRunning: false,
       );
 
-      expect(llm.lastConfig?.systemPrompt, contains('next best action'));
-      expect(llm.lastConfig?.systemPrompt,
-          isNot(contains('Do not repeat the same tool call')));
-      expect(
-          llm.lastMessages.map((message) => message.text), contains('已读取网页正文'));
-      expect(llm.lastMessages.map((message) => message.text), contains('读取失败'));
+      // Two tool outcomes must remain distinct from the reusable stage rules.
+      final prompt = llm.lastConfig!.systemPrompt;
+      expect(prompt, contains(const PromptCatalog()
+          .stageDelta(PromptStage.planner, PromptLocale.english).trim()));
+      final results = llm.lastCarriers.whereType<SyntheticCarrier>().where(
+            (item) => item.role == SyntheticRole.toolResult,
+          );
+      expect(results.map((item) => (item.toolCallId, item.content)), [
+        ('call_web_1', '已读取网页正文'),
+        ('call_web_2', '读取失败'),
+      ]);
+      for (final result in results) {
+        expect(prompt, isNot(contains(result.content)));
+      }
     });
 
     test('planNextDecision projects ask-user transcript into chat-safe roles',
@@ -2446,6 +2474,14 @@ class _AllowPlannerTools extends Fake implements ToolPolicyService {
   @override
   Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
       ToolAccessSnapshot.autoRun(definition: tool);
+}
+
+class _StageProbe extends PromptCatalog {
+  const _StageProbe();
+
+  @override
+  String stageDelta(PromptStage stage, PromptLocale locale) =>
+      '[${stage.name}/${locale.name}]';
 }
 
 class _NativeDecisionLLM implements BaseLLM {
