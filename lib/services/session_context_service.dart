@@ -1,6 +1,7 @@
 import 'attachments/document_input.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
+import '../models/chat/send_message_request.dart';
 import '../models/chat_message.dart';
 import '../models/chat_turn.dart';
 import '../models/context/model_context_item.dart';
@@ -118,11 +119,23 @@ class ActiveTurnCompactionPlan {
   });
 }
 
+typedef _PreparedCompaction = ({
+  String userInput,
+  String summaryText,
+  List<String> updates,
+});
+
 class ActiveTurnCompactionApplyResult {
+  /// Host-only continuation state, scoped to the immediately preceding snapshot.
+  static const updatesKey = 'compacted_user_updates';
+
   final SessionContextSnapshot snapshot;
   final int coveredUntilTurnId;
   final int coveredUntilEventId;
   final String continuationUserInput;
+
+  /// Bounded user entries already projected in the snapshot, oldest first.
+  final List<String> continuationUpdates;
   final bool didWriteBoundary;
   final ChatEvent? boundaryEvent;
 
@@ -131,6 +144,7 @@ class ActiveTurnCompactionApplyResult {
     required this.coveredUntilTurnId,
     required this.coveredUntilEventId,
     required this.continuationUserInput,
+    required this.continuationUpdates,
     required this.didWriteBoundary,
     this.boundaryEvent,
   });
@@ -414,8 +428,7 @@ class SessionContextService {
     );
   }
 
-  Future<({String userInput, String summaryText})?>
-      _prepareActiveTurnCompaction({
+  Future<_PreparedCompaction?> _prepareActiveTurnCompaction({
     required int groupId,
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
@@ -468,7 +481,81 @@ class SessionContextService {
               'from the latest choices and progress. Avoid repeating completed work.';
       text = '$note\n$request\n\n$text';
     }
-    return (userInput: currentTurn.userInput, summaryText: text);
+
+    // A generated summary may preserve the initial request but drop later
+    // decisions. Record only user input, never tool data or runtime reminders.
+    final updates = <String>[];
+    final runtime = currentTurn
+        .providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
+    if (runtime is Map && currentTurn.groupId == groupId) {
+      final previous = runtime[ActiveTurnCompactionApplyResult.updatesKey];
+      if (previous is Map &&
+          previous['turnId'] == state.activeSnapshot?.coveredUntilTurnId &&
+          state.activeSnapshot?.coveredUntilEventId != null &&
+          previous['entries'] is List) {
+        updates.addAll((previous['entries'] as List).whereType<String>());
+      }
+    }
+    var sawFirstInput = false;
+    for (final event in compactedEvents) {
+      if (event.turnId != currentTurnId || event.groupId != groupId) continue;
+      if (event.eventType == ChatEventType.userMessage) {
+        final kind = event.userMessageKind;
+        if (kind == ChatEventUserMessageKind.start) {
+          // A queued request can have multiple starts. A continuation can
+          // also receive a new steer before it has any other events.
+          if (!sawFirstInput) {
+            sawFirstInput = true;
+            if (event.payloadJson?['dispatchMode'] !=
+                    SendMessageDispatchMode.steer.name &&
+                event.content?.trim() == request) {
+              continue;
+            }
+          }
+        } else if (kind != ChatEventUserMessageKind.followUp) {
+          continue;
+        }
+      } else if (event.eventType != ChatEventType.userInteractionResult) {
+        continue;
+      }
+      // The interaction transcript already pairs question labels with the
+      // submitted answers. Keep that text without any provider IDs.
+      final content = event.content?.trim() ?? '';
+      if (content.isNotEmpty) updates.add(content);
+    }
+    final recent = <String>[];
+    if (updates.isNotEmpty) {
+      final header = config.promptLocale == PromptLocale.chinese
+          ? '本任务的用户补充和已答复选项（按时间顺序，冲突时以较新内容为准）：'
+          : 'User updates and answers for this task, oldest to newest. '
+              'Later updates supersede conflicting earlier ones:';
+      final budget = state.budgetEvaluation;
+      final estimate = _tokenBudgetService.estimateTextTokens;
+      // Reserve the continuation reminder and stay below the next trigger.
+      final room = budget.autoCompactTriggerTokens -
+          budget.fixedPrefixTokens -
+          budget.toolSchemaTokens -
+          estimate(_continuationText(request, config.promptLocale)) -
+          estimate(text) -
+          1;
+      var available = room.clamp(0, 1024) - estimate(header) - 2;
+      for (final update in updates.reversed) {
+        // Only whole entries. If the latest correction cannot fit, do not
+        // resurrect an older choice by skipping over it.
+        if (update.length >= available) break;
+        available -= estimate(update) + 1;
+        if (available < 0) break;
+        recent.add(update);
+      }
+      if (recent.isNotEmpty) {
+        text = '$text\n\n$header\n${recent.reversed.join('\n')}';
+      }
+    }
+    return (
+      userInput: currentTurn.userInput,
+      summaryText: text,
+      updates: List<String>.unmodifiable(recent.reversed),
+    );
   }
 
   Future<ActiveTurnCompactionApplyResult?> applyActiveTurnCompaction({
@@ -498,7 +585,7 @@ class SessionContextService {
     required int groupId,
     required int currentTurnId,
     required int boundaryEventId,
-    required ({String userInput, String summaryText}) prepared,
+    required _PreparedCompaction prepared,
   }) async {
     final snapshot = SessionContextSnapshot(
       groupId: groupId,
@@ -521,6 +608,7 @@ class SessionContextService {
       coveredUntilTurnId: currentTurnId,
       coveredUntilEventId: boundaryEventId,
       continuationUserInput: prepared.userInput,
+      continuationUpdates: prepared.updates,
       didWriteBoundary: true,
       boundaryEvent: boundaryEvent,
     );

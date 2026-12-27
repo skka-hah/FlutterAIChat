@@ -60,6 +60,8 @@ Session 代表“同一个会话容器下的完整连续上下文对话”。
 - `history summary`、`recent working set`、`current turn transcript` 三段必须互斥
 - 若 snapshot 命中了当前 turn 且存在 event 级边界，则当前 turn 只保留边界之后的 transcript 后缀
 - active-turn 自动压缩后，会结束旧 turn 并立即切到一个新的 continuation turn；新的 planner 请求只依赖 `runtime user context + snapshot summary + continuation turn 新增 transcript`。如果活跃轮摘要遗漏了原始短请求（去除首尾空白后不超过 1024 个 UTF-16 单元），快照会将原文作为参考一并保留，并按合并后的内容估算 token。续跑仍以最新选择和已执行的进度为准。
+- 压缩当前任务时，按事件类型收集用户实际提交的补充与问答选择。扣除摘要和续跑提示后，最多保留估算 1024 个 token，从最新一条向前取完整记录，按原顺序写入快照。遇到放不下的记录即停止，防止较早的要求覆盖新修订。工具数据、运行时提示和授权记录不参与此项保护。
+- 接续轮通过已有 `runtime_context` 记录这组修订和上一快照的轮次编号，仅供同任务下一次压缩使用。正常请求仍从快照读取，不额外回放。后续独立提问不会继承该续跑状态。
 
 ### SessionContextProjector
 

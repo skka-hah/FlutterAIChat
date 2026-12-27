@@ -38,8 +38,8 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  test('auto-compacts active turn and continues in a new continuation turn',
-      () async {
+  test('keeps accepted changes across consecutive auto-compactions', () async {
+    const change = '仅保留已正式发布的变化';
     final storage = DatabaseHelper(
       databaseName: 'turn_harness_auto_compaction_restart_test.db',
     );
@@ -63,7 +63,8 @@ void main() {
                 'kind': 'start',
                 'text': '先联网查 Claude 最新动态，再继续分析',
                 'messageId': 42,
-              }
+              },
+              {'kind': 'start', 'text': change, 'messageId': 43},
             ],
           },
         },
@@ -72,33 +73,35 @@ void main() {
     final turn = (await turnRepository.getTurn(turnId))!;
 
     final plannerService = _SequencedPlannerService([
-      const ModelTurnDecision(
-        toolCalls: [
-          ModelToolCall(
-            providerCallId: 'call_web_1',
-            toolName: 'web_search',
-            arguments: {'query': 'Claude latest news 2026'},
-            sequence: 1,
-          ),
-        ],
-        assistantMessage: null,
-        diagnosticCode: 'planner_action_call_tool',
-        providerState: {'response_id': 'resp_1'},
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-        modelName: 'runtime',
-        isTerminal: false,
-      ),
+      for (var i = 1; i <= 2; i++)
+        ModelTurnDecision(
+          toolCalls: [
+            ModelToolCall(
+              providerCallId: 'call_web_$i',
+              toolName: 'web_search',
+              arguments: {'query': 'Claude latest news 2026'},
+              sequence: 1,
+            ),
+          ],
+          assistantMessage: null,
+          diagnosticCode: 'planner_action_call_tool',
+          providerState: {'response_id': 'resp_$i'},
+          providerStyle: ChatTurnProviderStyle.openaiResponses,
+          modelName: 'runtime',
+          isTerminal: false,
+        ),
       const ModelTurnDecision(
         toolCalls: [],
         assistantMessage: '已基于压缩后的上下文继续完成分析。',
         diagnosticCode: 'planner_action_respond',
-        providerState: {'response_id': 'resp_2'},
+        providerState: {'response_id': 'resp_3'},
         providerStyle: ChatTurnProviderStyle.openaiResponses,
         modelName: 'runtime',
         isTerminal: true,
       ),
     ]);
 
+    var summaryCalls = 0;
     final sessionContextService = SessionContextService(
       chatTurnRepository: turnRepository,
       chatEventRepository: eventRepository,
@@ -111,8 +114,10 @@ void main() {
         safetyMarginTokens: 100,
       ),
       summaryService: SessionSummaryService(
-        summaryGenerator: (_) async =>
-            '<summary>Current Work: continue researching Claude updates</summary>',
+        summaryGenerator: (_) async {
+          summaryCalls++;
+          return '<summary>Current Work: continue researching Claude updates</summary>';
+        },
       ),
       chatService: ChatService(llm: _FakeBaseLlm()),
     );
@@ -149,7 +154,8 @@ void main() {
     );
 
     final turns = await turnRepository.getTurnsByGroup(groupId);
-    expect(turns, hasLength(2));
+    expect(turns, hasLength(3));
+    expect(summaryCalls, 2);
     expect(turns.first.id, turnId);
     expect(turns.first.stopReason, 'auto_compacted_continue');
     expect(turns.first.status, ChatTurnStatus.completed);
@@ -161,9 +167,12 @@ void main() {
         isEmpty);
     expect(turns.last.finalResponseText, '已基于压缩后的上下文继续完成分析。');
 
-    expect(plannerService.seenTurnIds, hasLength(2));
+    expect(plannerService.seenTurnIds, hasLength(3));
     expect(plannerService.seenTurnIds.first, turnId);
     expect(plannerService.seenTurnIds.last, isNot(turnId));
+    for (final input in plannerService.capturedCarrierTexts) {
+      expect(change.allMatches(input.join('\n')), hasLength(1));
+    }
 
     final continuationPlannerInput =
         plannerService.capturedCarrierTexts.last.join('\n');
@@ -195,6 +204,22 @@ void main() {
       config: ChatConfig(systemPrompt: ''),
     );
     expect(next.continuationReminder, isNull);
+    final independent = await sessionContextService.planActiveTurnCompaction(
+      groupId: groupId,
+      currentTurnId: nextTurnId,
+      currentTurnTranscript: [
+        ChatEvent(
+          turnId: nextTurnId,
+          groupId: groupId,
+          sequence: 1,
+          eventType: ChatEventType.toolResult,
+          content: 'unrelated data ' * 300,
+        ),
+      ],
+      config: ChatConfig(systemPrompt: ''),
+      boundaryEventId: 1,
+    );
+    expect(independent!.continuationSummaryText, isNot(contains(change)));
     await storage.deleteGroup(groupId);
   });
 }

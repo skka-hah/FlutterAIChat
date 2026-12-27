@@ -926,7 +926,8 @@ class TurnHarness {
         goalSummary: turn.goalSummary,
         providerStyle: turn.providerStyle,
         modelName: turn.modelName,
-        providerStateJson: _buildContinuationProviderState(turn),
+        providerStateJson:
+            _buildContinuationProviderState(turn, compactionResult),
       ),
     );
     config.run?.bindContinuation(previousTurnId: turn.id!, turnId: continuationTurnId);
@@ -941,16 +942,25 @@ class TurnHarness {
     );
   }
 
-  Map<String, dynamic>? _buildContinuationProviderState(ChatTurn turn) {
+  Map<String, dynamic>? _buildContinuationProviderState(
+    ChatTurn turn,
+    ActiveTurnCompactionApplyResult result,
+  ) {
     final runtimeContext =
         turn.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
-    if (runtimeContext is! Map) {
-      return null;
+    final context = runtimeContext is Map
+        ? Map<String, dynamic>.from(runtimeContext)
+        : <String, dynamic>{};
+    // An oversized new correction may have displaced all previous entries.
+    context.remove(ActiveTurnCompactionApplyResult.updatesKey);
+    if (result.continuationUpdates.isNotEmpty) {
+      context[ActiveTurnCompactionApplyResult.updatesKey] = {
+        'turnId': result.coveredUntilTurnId,
+        'entries': result.continuationUpdates,
+      };
     }
-    return {
-      SessionRuntimeMarkerService.runtimeContextKey:
-          Map<String, dynamic>.from(runtimeContext),
-    };
+    if (context.isEmpty) return null;
+    return {SessionRuntimeMarkerService.runtimeContextKey: context};
   }
 
   List<PlannerContextCarrier> _fallbackPlannerCarriers(
@@ -1017,8 +1027,19 @@ class TurnHarness {
   }) async {
     final nextProviderStyle = decision.providerStyle;
     final nextModelName = decision.modelName;
-    final nextProviderState =
-        decision.providerState.isEmpty ? null : decision.providerState;
+    // A provider reply can replace its own state, never the host's record of
+    // accepted user input. Only compaction reads it, not the provider adapter.
+    const runtimeKey = SessionRuntimeMarkerService.runtimeContextKey;
+    const updatesKey = ActiveTurnCompactionApplyResult.updatesKey;
+    final runtime = turn.providerStateJson?[runtimeKey];
+    final nextProviderState = decision.providerState.isEmpty
+        ? null
+        : (Map<String, dynamic>.from(decision.providerState)..remove(runtimeKey));
+    if (nextProviderState != null &&
+        runtime is Map &&
+        runtime[updatesKey] is Map) {
+      nextProviderState[runtimeKey] = {updatesKey: runtime[updatesKey]};
+    }
     final hasChanges = nextProviderStyle != null ||
         nextModelName != null ||
         nextProviderState != null;
