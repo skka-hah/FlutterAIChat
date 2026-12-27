@@ -357,6 +357,11 @@ class AgentEventProcessor {
       timestamp: event.createdAt,
       role: MessageRole.user,
       status: MessageStatus.completed,
+      // Steers keep their own visible bubble without starting a new task.
+      payloadJson: {
+        'agentTurnId': event.turnId,
+        'dispatchMode': SendMessageDispatchMode.steer.name,
+      },
       attachments: attachments,
       referenceJson: attachments.isEmpty ? null : {'attachments': raw},
     );
@@ -392,6 +397,7 @@ class AgentEventProcessor {
     required String fallbackText,
     required Map<String, dynamic>? payloadJson,
   }) async {
+    if (event.groupId != _groupId) return;
     final attachments = _generatedImageAttachmentsFromToolResult(
       payloadJson,
     );
@@ -400,7 +406,8 @@ class AgentEventProcessor {
       role: MessageRole.assistant,
       status: MessageStatus.completed,
       contentType: MessageContentType.toolResult,
-      payloadJson: payloadJson,
+      // Ownership comes from the persisted event, not model/tool arguments.
+      payloadJson: {...?payloadJson, 'agentTurnId': event.turnId},
       attachments: attachments,
     );
     final id = await dbHelper.insertMessage(message, _groupId);

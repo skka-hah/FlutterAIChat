@@ -88,6 +88,7 @@ class ChatTurnRepository {
     }
     final inputs = <String>[];
     var hasStart = false;
+    var hasAmendment = false;
     final attachments = <String, ChatAttachment>{};
     final steps = <ChatTurnStep>[];
     for (final id in await _taskTurnIds(turn)) {
@@ -98,21 +99,30 @@ class ChatTurnRepository {
         if (event.eventType == ChatEventType.assistantQuestionPrompt) {
           question = event.payloadJson;
         } else if (event.eventType == ChatEventType.userInteractionResult) {
-          inputs.addAll(_submittedAnswers(question, event));
+          for (final answer in _submittedAnswers(question, event)) {
+            inputs.add(answer);
+            hasAmendment = true;
+          }
           question = null;
         } else if (event.eventType == ChatEventType.userMessage &&
             event.userMessageKind != ChatEventUserMessageKind.systemReminder) {
           // A steer at the start of a continuation can also be tagged start.
-          if (event.userMessageKind == ChatEventUserMessageKind.start &&
-              event.payloadJson?['dispatchMode'] !=
-                  SendMessageDispatchMode.steer.name) {
-            hasStart = true;
-          }
+          final opening =
+              event.userMessageKind == ChatEventUserMessageKind.start &&
+                  event.payloadJson?['dispatchMode'] !=
+                      SendMessageDispatchMode.steer.name;
           final text = event.content?.trim() ?? '';
           if (text.isNotEmpty) inputs.add(text);
-          for (final item in ChatRecoveryRepository.readPhotos({
+          final files = ChatRecoveryRepository.readPhotos({
             'photos': event.payloadJson?['attachments'],
-          })) {
+          });
+          // An attachment-only correction (or initial prompt) is still a
+          // distinct submission. Counting text fragments loses this fact.
+          if ((hasStart || !opening) && (text.isNotEmpty || files.isNotEmpty)) {
+            hasAmendment = true;
+          }
+          if (opening) hasStart = true;
+          for (final item in files) {
             attachments[item.localId] = item;
           }
         }
@@ -170,7 +180,7 @@ class ChatTurnRepository {
     if (turn.status == ChatTurnStatus.failed &&
         finished.isEmpty &&
         uncertain.isEmpty &&
-        inputs.length <= 1) {
+        !hasAmendment) {
       return null;
     }
     return ChatMessage(

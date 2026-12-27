@@ -34,6 +34,10 @@ class ChatTimelineItem {
   /// All messages from the current segment so tool previews can resolve context.
   final List<ChatMessage> sourceMessages;
 
+  /// Local tool results for this answer, including those before a steer.
+  /// Retain the visible segment separately for editing and row ownership.
+  final List<ChatMessage>? turnResults;
+
   /// Assistant block payload for assistant rows.
   final AssistantTurnBlock? block;
 
@@ -67,6 +71,7 @@ class ChatTimelineItem {
     this.boundaryMessage,
     this.sourceMessage,
     this.sourceMessages = const [],
+    this.turnResults,
     this.block,
     this.process,
     this.processId,

@@ -35,6 +35,24 @@ import '../chat_document_attachment.dart';
 import 'chat_timeline_item.dart';
 import 'process_group.dart';
 
+// The ledger can include prior compacted turns, submitted answers or an
+// unconfirmed action with no successful tool bubble. Check once per mounted
+// failed turn and keep only a boolean. A tap reads the draft afresh.
+final _canContinueProvider = FutureProvider.autoDispose
+    .family<bool, ({int groupId, int turnId})>((ref, task) async {
+  final repository = ref.watch(chatTurnRepositoryProvider);
+  final run = ref.read(agentRunManagerProvider).mainTurnForGroup(task.groupId);
+  // The failed answer can be painted just before markFailed commits.
+  if (run != null && run.turnId == task.turnId) {
+    try {
+      await run.done;
+    } catch (_) {
+      // Stream failures may still have a persisted, reviewable checkpoint.
+    }
+  }
+  return await repository.continuationDraft(task.groupId, task.turnId) != null;
+});
+
 /// Renders a single stable timeline row.
 class ChatTimelineRow extends ConsumerWidget {
   final ChatTimelineItem item;
@@ -233,32 +251,39 @@ class ChatTimelineRow extends ConsumerWidget {
         final actions = MessageDraftActions(context, ref);
         final terminal = !canRevisit && block.payload?['isFinalAnswer'] == true;
         final turnId = block.payload?['agentTurnId'];
+        final group = ref.read(currentGroupProvider);
+        final local = group?.backendId == localAgentBackendId &&
+            group?.id == currentGroupId;
         final references = terminal && !isStreaming
             ? referencesForTurn(
                 answer: block.text ?? '',
-                messages: item.sourceMessages,
+                messages: group == null || local
+                    ? item.turnResults ?? item.sourceMessages
+                    : const [],
                 sourceMessage: sourceMessage,
                 turnId: turnId is int ? turnId : null,
               )
             : null;
         final interruptedTurn = sourceMessage?.payloadJson?['agentTurnId'];
-        final localFailure = sourceMessage?.status == MessageStatus.failed &&
-            ref.watch(currentGroupProvider)?.backendId == localAgentBackendId;
-        final hasPriorResult = localFailure &&
-            item.sourceMessages.any((m) =>
-                m.contentType == MessageContentType.toolResult &&
-                m.payloadJson?['agentTurnId'] == interruptedTurn &&
-                m.payloadJson?['status'] == ToolExecutionStatus.success.name);
+        final localFailure =
+            local && sourceMessage?.status == MessageStatus.failed;
         final interrupted = sourceMessage?.status == MessageStatus.interrupted &&
             sourceMessage?.payloadJson?['processInterrupted'] == true;
+        final task = local &&
+                currentGroupId != null &&
+                interruptedTurn is int &&
+                (localFailure || interrupted)
+            ? (groupId: currentGroupId!, turnId: interruptedTurn)
+            : null;
+        final canContinue = task != null &&
+            ref.watch(_canContinueProvider(task)).valueOrNull == true;
         final finalResponse = FinalResponseBlock(
           onChooseModel: localFailure
               ? () => ref.read(modelPickerRequestProvider(currentGroupId).notifier)
                     .state++
               : null,
-          onContinueInterrupted: interruptedTurn is int &&
-                  (interrupted || hasPriorResult)
-              ? () => actions.continueInterrupted(interruptedTurn)
+          onContinueInterrupted: canContinue
+              ? () => actions.continueInterrupted(task.turnId)
               : null,
           references: references,
           onQuote: terminal ? actions.quote : null,

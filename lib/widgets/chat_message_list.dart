@@ -612,7 +612,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       return [];
     }
 
-    final groupId = ref.read(currentGroupProvider)?.id;
+    final group = ref.read(currentGroupProvider);
+    final groupId = group?.id;
     final sortedMessages = [...messages]..sort(compareChatMessagesForTimeline);
     final effectiveStatus = activeTurnStatus;
     final policy =
@@ -621,6 +622,19 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     // Index once per projection. With long chats a scan per turn would
     // rescan the full block list on every streaming update.
     final byTurn = <String, List<AssistantTurnBlock>>{};
+    // The visible history window is session-scoped. A steer starts a new
+    // bubble segment, but leaves the local agent's turn identity intact.
+    final resultsByTurn = <int, List<ChatMessage>>{};
+    if (groupId != null && group?.backendId == localAgentBackendId) {
+      for (final message in sortedMessages) {
+        if (message.contentType != MessageContentType.toolResult ||
+            !message.isAssistant) {
+          continue;
+        }
+        final id = message.payloadJson?['agentTurnId'];
+        if (id is int) (resultsByTurn[id] ??= []).add(message);
+      }
+    }
     final bySource = <int, List<AssistantTurnBlock>>{};
     final startsMidTurn = !sortedMessages.first.isUser;
     for (final block in projectedAssistantBlocks) {
@@ -707,6 +721,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         items.addAll(
           _buildAssistantItems(
             sourceMessages: segment,
+            resultsByTurn: resultsByTurn,
             blocks: blocks,
             policy: policy,
             activeStatus:
@@ -726,6 +741,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       items.addAll(
         _buildAssistantItems(
           sourceMessages: orphan,
+          resultsByTurn: resultsByTurn,
           blocks: blocksFor(orphan, cursor + 1),
           policy: policy,
           activeStatus:
@@ -745,6 +761,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
   List<ChatTimelineItem> _buildAssistantItems({
     required List<ChatMessage> sourceMessages,
+    required Map<int, List<ChatMessage>> resultsByTurn,
     required List<AssistantTurnBlock> blocks,
     required TurnPresentationPolicy policy,
     required ActiveTurnStatusPresentation? activeStatus,
@@ -792,6 +809,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         sourceMessage:
             block == null ? null : resolveTimelineSource(sourceMessages, block),
         sourceMessages: sourceMessages,
+        turnResults: resultsByTurn[block?.payload?['agentTurnId']],
         block: block,
         process: process,
         processId: processId,

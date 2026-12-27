@@ -386,7 +386,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           'image support validation rejected request: $imageSupportFailure',
         );
         await _appendVisibleSendFailureMessage(
-          groupId: currentGroupId,
+          run: run,
           error: Exception(imageSupportFailure),
         );
         _sendState(currentGroupId).update(
@@ -546,9 +546,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         await _recordRuntimeImageInputSupportSuccessIfNeeded(
             attachments, runtime);
       }
-    } catch (e, stackTrace) {
-      final handledFailure = e is _HandledSendFailure ? e : null;
-      final rawError = handledFailure?.error ?? e;
+    } catch (rawError, stackTrace) {
       Logger.e(_tag, '发送消息过程中出错', rawError);
       Logger.e(_tag, '堆栈跟踪', stackTrace);
       traceRecorder.record(
@@ -560,12 +558,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           'error': rawError.toString(),
         },
       );
-      if (handledFailure == null) {
-        await _appendVisibleSendFailureMessage(
-          groupId: currentGroupId,
-          error: rawError,
-        );
-      }
+      await _appendVisibleSendFailureMessage(
+        run: run,
+        error: rawError,
+      );
       _sendState(currentGroupId).update(
         isGenerating: false,
         phase: ChatSendPhase.idle,
@@ -683,17 +679,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
             'error': error.toString(),
           },
         );
-        _syncAssistantFailureState(
-          groupId: currentGroupId,
-          assistantMessageId: processor.assistantMessageId,
-          rawError: error,
-        );
-        _sendState(currentGroupId).update(
-          isGenerating: false,
-          phase: ChatSendPhase.idle,
-        );
         if (!completion.isCompleted) {
-          completion.completeError(_HandledSendFailure(error), stackTrace);
+          completion.completeError(error, stackTrace);
         }
       },
       onSuccess: () async {
@@ -779,14 +766,33 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 
   Future<void> _appendVisibleSendFailureMessage({
-    required int? groupId,
+    required AgentRun run,
     required Object error,
   }) async {
-    if (groupId == null) {
-      return;
+    final groupId = run.groupId;
+    final turnId = run.turnId;
+    if (turnId != null) {
+      // A transport error can end the stream without yielding a terminal
+      // event. Settle only its own running turn, before exposing recovery.
+      final repository = _ref.read(chatTurnRepositoryProvider);
+      final turn = await repository.getTurn(turnId);
+      if (turn == null || turn.groupId != groupId) return;
+      if (turn.status == ChatTurnStatus.running) {
+        if (run.isCancellationRequested) {
+          await repository.markCancelled(turnId, stopReason: 'cancelled_by_user');
+          await _projectCancelledTurnOutcome(
+              groupId: groupId, assistantMessageId: null);
+          return;
+        }
+        await repository.markFailed(turnId,
+            errorMessage: 'agent_stream_failed');
+      } else if (turn.status != ChatTurnStatus.failed) {
+        return;
+      }
     }
     await _insertAssistantStatusMessage(
       groupId: groupId,
+      turnId: turnId,
       text: _formatSendFailureText(error),
       status: MessageStatus.failed,
     );
@@ -813,7 +819,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     }).listen(
       (_) {},
       onError: (Object error, StackTrace stackTrace) {
-        unawaited(processor.dispose());
         onError(error, stackTrace, completion);
       },
       onDone: () {
@@ -915,10 +920,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         turn: turn,
         assistantMessageId: processor.assistantMessageId,
       );
-      await _upsertAssistantFailureMessage(
+      await _insertAssistantStatusMessage(
         groupId: groupId,
-        assistantMessageId: processor.assistantMessageId,
+        turnId: turnId,
         text: _formatTurnFailureText(turn),
+        status: MessageStatus.failed,
       );
     }
     if (turn.status == ChatTurnStatus.cancelled &&
@@ -1107,30 +1113,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     };
   }
 
-  Future<void> _upsertAssistantFailureMessage({
-    required int groupId,
-    required int? assistantMessageId,
-    required String text,
-  }) async {
-    if (assistantMessageId == null) {
-      await _insertAssistantStatusMessage(
-        groupId: groupId,
-        text: text,
-        status: MessageStatus.failed,
-      );
-      return;
-    }
-
-    if (!_shouldProjectAssistantFailure(assistantMessageId)) {
-      return;
-    }
-    await _updateAssistantStatusMessage(
-      assistantMessageId: assistantMessageId,
-      text: text,
-      status: MessageStatus.failed,
-    );
-  }
-
   Future<void> _upsertAssistantCancelledMessage({
     required int groupId,
     required int? assistantMessageId,
@@ -1155,51 +1137,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       text: text,
       status: MessageStatus.interrupted,
     );
-  }
-
-  void _syncAssistantFailureState({
-    required int groupId,
-    required int? assistantMessageId,
-    required Object rawError,
-  }) {
-    final failureText = _formatSendFailureText(rawError);
-
-    if (assistantMessageId == null) {
-      unawaited(
-        _insertAssistantStatusMessage(
-          groupId: groupId,
-          text: failureText,
-          status: MessageStatus.failed,
-        ),
-      );
-      return;
-    }
-
-    if (!_shouldProjectAssistantFailure(assistantMessageId)) {
-      return;
-    }
-    unawaited(
-      _updateAssistantStatusMessage(
-        assistantMessageId: assistantMessageId,
-        text: failureText,
-        status: MessageStatus.failed,
-      ),
-    );
-  }
-
-  bool _shouldProjectAssistantFailure(int assistantMessageId) {
-    final message = _findMessageById(assistantMessageId);
-    if (message == null) {
-      return true;
-    }
-
-    return switch (message.status) {
-      MessageStatus.initial || MessageStatus.generating => true,
-      MessageStatus.completed ||
-      MessageStatus.interrupted ||
-      MessageStatus.failed =>
-        false,
-    };
   }
 
   bool _hasVisibleInterruptedAssistantText(int? assistantMessageId) {
@@ -1237,6 +1174,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   Future<void> _insertAssistantStatusMessage({
     required int groupId,
+    int? turnId,
     required String text,
     required MessageStatus status,
   }) async {
@@ -1244,6 +1182,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       text: text,
       role: MessageRole.assistant,
       status: status,
+      payloadJson: turnId == null ? null : {'agentTurnId': turnId},
     );
     final messageId = await _ref.read(databaseProvider).insertMessage(
           message,
@@ -1784,9 +1723,13 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           runtime: runtime,
           prompt: prompt,
           scheduleAutoSummary: () {});
-    } catch (_) {
+    } catch (error) {
       pending.endPending(groupId, cancelled: run.isCancellationRequested);
       _sendState(groupId).setPhase(ChatSendPhase.idle);
+      await _appendVisibleSendFailureMessage(
+        run: run,
+        error: error,
+      );
       rethrow;
     }
   }
@@ -1996,15 +1939,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       Logger.e(_tag, '加载分组失败', e);
     }
   }
-}
-
-class _HandledSendFailure implements Exception {
-  final Object error;
-
-  const _HandledSendFailure(this.error);
-
-  @override
-  String toString() => error.toString();
 }
 
 class _PreparedOutboundUserMessage {
