@@ -13,6 +13,7 @@ enum ActionGlyph {
   process,
   thinking,
   writing,
+  playback,
   webSearch,
   webpage,
   imageSearch,

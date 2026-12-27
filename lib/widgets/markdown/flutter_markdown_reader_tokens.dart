@@ -8,7 +8,13 @@ import 'package:flutter/material.dart';
 /// keep long-form assistant answers readable while preserving the compact chat
 /// density expected on phones.
 class FlutterMarkdownReaderTokens {
-  /// Builds the document-first styles used by completed assistant answers.
+  /// Shared document metrics for streamed and persisted answers.
+  static const double codeSize = 13;
+  static const double codeHeight = 20 / codeSize;
+  static const double tableSize = 14;
+  static const double tableHeight = 21 / tableSize;
+
+  /// Build document styles in logical pixels before accessibility scaling.
   static MarkdownReaderStyles build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.extension<AppThemeSpec>()!;
@@ -26,35 +32,35 @@ class FlutterMarkdownReaderTokens {
       body: AppTypography.documentStyle(
         context: context,
         color: bodyColor,
-        fontSize: 15,
-        height: 1.52,
+        fontSize: 16,
+        height: 25 / 16,
       ),
       secondaryBody: AppTypography.documentStyle(
         context: context,
         color: secondaryColor,
-        fontSize: 13,
-        height: 1.5,
+        fontSize: 15,
+        height: 23 / 15,
       ),
       h1: AppTypography.documentStyle(
         context: context,
         color: bodyColor,
-        fontSize: 21,
-        height: 1.18,
-        fontWeight: FontWeight.w500,
+        fontSize: 22,
+        height: 30 / 22,
+        fontWeight: FontWeight.w600,
       ),
       h2: AppTypography.documentStyle(
         context: context,
         color: bodyColor,
-        fontSize: 18,
-        height: 1.2,
-        fontWeight: FontWeight.w500,
+        fontSize: 19,
+        height: 27 / 19,
+        fontWeight: FontWeight.w600,
       ),
       h3: AppTypography.documentStyle(
         context: context,
         color: bodyColor,
-        fontSize: 16,
-        height: 1.22,
-        fontWeight: FontWeight.w500,
+        fontSize: 17,
+        height: 25 / 17,
+        fontWeight: FontWeight.w600,
       ),
       quoteBackgroundColor: quoteBackgroundColor,
       quoteBorderColor: quoteBorderColor,

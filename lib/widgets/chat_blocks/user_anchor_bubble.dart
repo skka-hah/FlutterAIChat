@@ -29,14 +29,14 @@ class UserAnchorBubble extends StatelessWidget {
               horizontal: spacing.lg, vertical: spacing.sm),
           decoration: BoxDecoration(
             color: colors.userBubbleSurface,
-            borderRadius: BorderRadius.circular(radius.lg),
+            borderRadius: BorderRadius.circular(radius.lg + spacing.xxs),
           ),
           child: Text(text,
               style: AppTypography.documentStyle(
                   context: context,
                   color: colors.primaryText,
                   fontSize: 15,
-                  height: 1.48)),
+                  height: 23 / 15)),
         ),
       );
     });

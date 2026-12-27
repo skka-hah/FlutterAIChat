@@ -7,6 +7,7 @@ import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/shared/site_icon.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -91,6 +92,16 @@ void main() {
     expect(find.byType(AppBottomSheetScaffold), findsNothing);
     expect(find.text('网页 0'), findsNothing);
     expect(find.byIcon(Icons.public_rounded), findsNothing);
+    for (final action in [
+      AppChatIcon.copy,
+      AppChatIcon.read,
+      AppChatIcon.quote
+    ]) {
+      final icon = find.byIcon(action.icon);
+      expect(tester.widget<Icon>(icon).size, action.size);
+      expect(tester.getSize(find.byTooltip(action.label)).shortestSide,
+          greaterThanOrEqualTo(44));
+    }
     expect(find.byTooltip('查看来源（4 个）'), findsOneWidget);
     expect(find.textContaining('来源'), findsNothing);
     expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
@@ -100,7 +111,10 @@ void main() {
     expect(loadedIcons, findsNothing);
     expect(tester.widgetList<SiteIcon>(find.byType(SiteIcon)).first.iconUri,
         Uri.https('docs.example.org', '/logo.png'));
-    expect(find.text('D'), findsOneWidget);
+    expect(find.text('D'), findsNothing);
+    expect(find.byIcon(Icons.article_outlined), findsNWidgets(2));
+    expect(
+        find.descendant(of: button, matching: find.text('4')), findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(launched, isEmpty);
@@ -115,6 +129,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(launched, ['https://developer.example.org/2']);
     expect(find.byType(AppBottomSheetScaffold), findsNothing);
+  });
+
+  testWidgets(
+      'wide screens place sources at the right and Escape restores focus',
+      (tester) async {
+    await pumpAnswer(tester);
+    tester.view.physicalSize = const Size(1200, 720);
+    await tester.pumpAndSettle();
+    final before = tester.getRect(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    final panel = find.byKey(const ValueKey('answer-sources-side-panel'));
+    expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    expect(tester.getRect(panel).left, greaterThan(800));
+    expect(find.text('来源（4）'), findsOneWidget);
+    expect(find.text('网页 2').hitTestable(), findsOneWidget);
+    expect(tester.getRect(button), before);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(tester.getRect(button), before);
+    final trigger =
+        find.ancestor(of: button, matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(trigger).focusNode!.hasFocus, isTrue);
   });
 
   testWidgets('source launch failures are visible', (tester) async {
@@ -189,6 +229,7 @@ void main() {
     await tester.tap(find.byTooltip('复制全文'));
     await tester.pumpAndSettle();
     expect(copied, answer);
+    expect(find.byIcon(AppChatIcon.copied.icon), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
   });
 

@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../services/site_icon_loader.dart';
-import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 
 /// A cached, first-party website icon with an immediate local alternative.
@@ -23,7 +22,7 @@ class SiteIcon extends StatelessWidget {
   /// Diameter in logical pixels.
   final double size;
 
-  /// Background of the local monogram.
+  /// Optional tint for a page without a usable site icon.
   final Color? tone;
 
   /// Optional icon declared by a page on this host.
@@ -32,31 +31,40 @@ class SiteIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
-    final name = host.replaceFirst(RegExp(r'^www\.'), '');
-    final monogram = ColoredBox(
-      color: Color.lerp(
-          tone ?? spec.semantic.chart.series1, spec.primaryText, .25)!,
-      child: Center(
-        child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-            textScaler: TextScaler.noScaling,
-            style: context.uiType(size * .52,
-                weight: FontWeight.w700, color: spec.semantic.text.inverse)),
+    final placeholder = ColoredBox(
+      color: tone == null
+          ? spec.structuredSurface
+          : Color.alphaBlend(tone!.withValues(alpha: .16), spec.paper),
+      child: Icon(
+        Icons.article_outlined,
+        size: size * .74,
+        color: Color.lerp(tone ?? spec.secondaryText, spec.primaryText, .42),
       ),
     );
-    final provider = _SiteImage.forHost(host, iconUri);
+    // A page may declare an unsupported format such as SVG. Try its own
+    // favicon before keeping the local document mark.
+    final root = siteIconUri(host);
+    Widget render(Uri? preferred) {
+      final provider = _SiteImage.forHost(host, preferred);
+      final canTryRoot = preferred != null &&
+          root != null &&
+          preferred != root &&
+          provider?.key.url != root.toString();
+      if (provider == null) return canTryRoot ? render(null) : placeholder;
+      return Image(
+        image: provider,
+        fit: BoxFit.contain,
+        frameBuilder: (_, child, frame, __) =>
+            frame == null ? placeholder : child,
+        errorBuilder: (_, __, ___) => canTryRoot ? render(null) : placeholder,
+      );
+    }
+
     return ExcludeSemantics(
       child: ClipOval(
         child: SizedBox.square(
           dimension: size,
-          child: provider == null
-              ? monogram
-              : Image(
-                  image: provider,
-                  fit: BoxFit.contain,
-                  frameBuilder: (_, child, frame, __) =>
-                      frame == null ? monogram : child,
-                  errorBuilder: (_, __, ___) => monogram,
-                ),
+          child: render(iconUri),
         ),
       ),
     );

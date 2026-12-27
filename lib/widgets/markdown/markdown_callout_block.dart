@@ -77,8 +77,8 @@ class MarkdownCalloutBlock extends StatelessWidget {
                         style: AppTypography.documentStyle(
                           context: context,
                           color: tone.titleColor,
-                          fontSize: 12.8,
-                          height: 1.2,
+                          fontSize: 14,
+                          height: 1.5,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -92,8 +92,8 @@ class MarkdownCalloutBlock extends StatelessWidget {
                 style: AppTypography.documentStyle(
                   context: context,
                   color: tone.bodyColor,
-                  fontSize: 13,
-                  height: 1.5,
+                  fontSize: 15,
+                  height: 23 / 15,
                 ),
                 child: child,
               ),

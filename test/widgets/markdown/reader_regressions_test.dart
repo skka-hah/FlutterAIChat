@@ -103,6 +103,12 @@ final n = 10;
       expect(tester.getSize(canvas).width, tester.getSize(panel).width);
       final code = tester.widget<HighlightView>(find.byType(HighlightView));
       expect(code.textStyle?.fontFamily, AppTypography.codeFontFamily);
+      expect(code.textStyle?.fontSize, 13);
+      expect(code.textStyle?.height, 20 / 13);
+      for (final tooltip in ['复制代码', '关闭自动换行']) {
+        expect(tester.getSize(find.byTooltip(tooltip)).shortestSide,
+            greaterThanOrEqualTo(44));
+      }
       final ink = code.textStyle!.color!.computeLuminance();
       final paper = spec.markdown.codeBlockBackground.computeLuminance();
       final contrast = ink > paper
@@ -135,6 +141,25 @@ final n = 10;
         .getSpanForPosition(const TextPosition(offset: 0))!
         .style!;
   }
+
+  testWidgets('headings retain their hierarchy and tables use readable cells',
+      (tester) async {
+    await tester.pumpWidget(_document(const FlutterMarkdownImpl(data: '''
+## **Title**
+
+| Name | Age |
+| --- | --- |
+| Alice | 30 |
+''')));
+    expect(firstCharacterStyle(tester, 'Title').fontSize, 19);
+    expect(tester.getSize(find.byType(Table)).width,
+        closeTo(tester.getSize(find.byType(FlutterMarkdownImpl)).width, 4));
+    for (final cell in ['Name', 'Alice']) {
+      final style = firstCharacterStyle(tester, cell);
+      expect(style.fontSize, 14);
+      expect(style.height, 21 / 14);
+    }
+  });
 
   testWidgets('the active reader keeps list text at paragraph size',
       (tester) async {

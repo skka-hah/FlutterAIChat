@@ -19,9 +19,13 @@ final voiceConversationActiveProvider = StateProvider.autoDispose<bool>((ref) {
   return false;
 });
 
+/// Platform adapter. Initializing it alone never starts audio playback.
+final speechEngineProvider =
+    Provider<SpeechEngine>((_) => PlatformSpeechEngine());
+
 /// Playback is shared by answer controls and the hands-free session.
 final speechOutputProvider = ChangeNotifierProvider<SpeechOutput>((ref) {
-  final output = SpeechOutput(PlatformSpeechEngine());
+  final output = SpeechOutput(ref.watch(speechEngineProvider));
   ref.listen(currentGroupProvider.select((group) => group?.id), (_, __) {
     unawaited(output.stop());
   });

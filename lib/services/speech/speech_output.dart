@@ -139,8 +139,9 @@ class SpeechOutput extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _stopping = Future.value();
   bool _disposed = false;
 
-  /// True while this particular surface owns playback.
-  bool isSpeaking(Object owner) => identical(_owner, owner);
+  /// Value-based answer IDs survive eviction and remount of a history row.
+  /// Each playback attempt still has its own cancellation token.
+  bool isSpeaking(Object owner) => _owner == owner;
 
   /// Returns false when interrupted. Long replies use bounded Unicode chunks.
   Future<bool> play(Object owner, String text) async {

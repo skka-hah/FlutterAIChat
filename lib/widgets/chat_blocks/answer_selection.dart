@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/cupertino.dart'
     show CupertinoColors, CupertinoTextSelectionToolbarButton;
 import 'package:flutter/material.dart';
@@ -179,9 +180,8 @@ Future<String?> pickAnswerExcerpt(BuildContext context, String text) {
         onQuote: (excerpt) => Navigator.pop(sheetContext, excerpt),
         footer: (_, quote) => Align(
           alignment: Alignment.centerRight,
-          child: AnswerActionButton(
-            tooltip: '引用追问',
-            icon: Icons.format_quote_rounded,
+          child: AnswerActionButton.action(
+            action: AppChatIcon.quote,
             onPressed: quote,
           ),
         ),

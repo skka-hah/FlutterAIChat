@@ -24,8 +24,11 @@ void main() {
         ),
       ));
 
-      for (final label in ['解释概念', '润色文字', '比较选项', '制定计划']) {
+      for (final label in ['解释', '润色', '比较', '计划']) {
         final chip = find.text(label);
+        final button =
+            find.ancestor(of: chip, matching: find.byType(TextButton));
+        expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
         await tester.ensureVisible(chip);
         await tester.tap(chip);
         await tester.pump();

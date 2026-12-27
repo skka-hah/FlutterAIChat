@@ -14,6 +14,7 @@ import 'package:ai_chat/widgets/chat_blocks/reasoning_section.dart';
 import 'package:ai_chat/widgets/chat_timeline/stable_markdown_block.dart';
 import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -297,20 +298,18 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                 child: Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    AnswerActionButton(
-                      tooltip: _isCopied ? '已复制全文' : '复制全文',
-                      icon: Icons.copy_outlined,
-                      copied: _isCopied,
+                    AnswerActionButton.action(
+                      action: _isCopied ? AppChatIcon.copied : AppChatIcon.copy,
                       onPressed: _copyAnswerBody,
                     ),
                     if (widget.components && widget.onEditPrompt == null)
                       ReadAnswerButton(
+                        answerId: widget.markdownCacheKey,
                         text: () => _readableText,
                       ),
                     if (widget.onQuote != null)
-                      AnswerActionButton(
-                        tooltip: '引用追问',
-                        icon: Icons.format_quote_rounded,
+                      AnswerActionButton.action(
+                        action: AppChatIcon.quote,
                         onPressed: hasSelection ? quoteSelection : _pickExcerpt,
                       ),
                     if (references != null && references.sources.isNotEmpty)

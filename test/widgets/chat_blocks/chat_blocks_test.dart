@@ -312,8 +312,8 @@ void main() {
       final markdown = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
       final styleSheet = markdown.styleSheet!;
 
-      expect(styleSheet.p!.fontSize, 15);
-      expect(styleSheet.p!.height, 1.52);
+      expect(styleSheet.p!.fontSize, 16);
+      expect(styleSheet.p!.height, 25 / 16);
       expect(styleSheet.p!.fontFamily, 'AnthropicSans');
       expect(styleSheet.p!.fontWeight, FontWeight.w400);
       expect(
@@ -322,19 +322,22 @@ void main() {
           const ['NotoSansCJKSC', 'Noto Sans SC', 'PingFang SC'],
         ),
       );
-      expect(styleSheet.strong!.fontWeight, FontWeight.w500);
-      expect(styleSheet.h1!.fontSize, 21);
-      expect(styleSheet.h1!.fontWeight, FontWeight.w500);
-      expect(styleSheet.h2!.fontSize, 18);
-      expect(styleSheet.h2!.fontWeight, FontWeight.w500);
-      expect(styleSheet.h3!.fontSize, 16);
+      expect(styleSheet.strong!.fontWeight, FontWeight.w600);
+      expect(styleSheet.h1!.fontSize, 22);
+      expect(styleSheet.h1!.fontWeight, FontWeight.w600);
+      expect(styleSheet.h2!.fontSize, 19);
+      expect(styleSheet.h2!.fontWeight, FontWeight.w600);
+      expect(styleSheet.h3!.fontSize, 17);
+      expect(styleSheet.h1!.height, 30 / 22);
+      expect(styleSheet.h2!.height, 27 / 19);
+      expect(styleSheet.h3!.height, 25 / 17);
       expect(styleSheet.blockSpacing, 10);
       expect(
           styleSheet.h2Padding!.top, greaterThan(styleSheet.h2Padding!.bottom));
       expect(
           styleSheet.h3Padding!.top, greaterThan(styleSheet.h3Padding!.bottom));
       expect(styleSheet.listIndent, lessThanOrEqualTo(17));
-      expect(styleSheet.listBullet!.height, 1.46);
+      expect(styleSheet.listBullet!.height, 23 / 15);
     });
 
     testWidgets('markdown blockquote reads as a quiet side note', (
@@ -356,8 +359,8 @@ void main() {
       final decoration = styleSheet.blockquoteDecoration! as BoxDecoration;
       final border = decoration.border! as Border;
 
-      expect(styleSheet.blockquote!.fontSize, 13);
-      expect(styleSheet.blockquote!.height, 1.5);
+      expect(styleSheet.blockquote!.fontSize, 15);
+      expect(styleSheet.blockquote!.height, 23 / 15);
       expect(
           styleSheet.blockquotePadding, const EdgeInsets.fromLTRB(13, 8, 9, 8));
       expect(decoration.borderRadius, BorderRadius.circular(8));

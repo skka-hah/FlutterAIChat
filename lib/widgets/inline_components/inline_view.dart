@@ -5,6 +5,7 @@ import 'package:ai_chat/models/inline_components/inline_document.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/shared/app_choice_group.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
@@ -76,10 +77,9 @@ class _InlineViewState extends State<InlineView> {
         content,
         Align(
           alignment: Alignment.centerRight,
-          child: AnswerActionButton(
+          child: AnswerActionButton.action(
             tooltip: copied ? '已复制当前结果' : '复制当前结果',
-            icon: Icons.copy_outlined,
-            copied: copied,
+            action: copied ? AppChatIcon.copied : AppChatIcon.copy,
             onPressed: () => _copyResult(result),
           ),
         ),

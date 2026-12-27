@@ -54,6 +54,14 @@ class _ActionArt {
               phase == null ? 0.0 : .5 + .5 * math.cos(angle - i * 1.25);
           _dot(5.0 + 7 * i, 12 - 3 * pulse * pulse, 2.25);
         }
+      case ActionGlyph.playback:
+        for (var i = 0; i < 5; i++) {
+          final offset = 3.0 + i * 4.5;
+          final height = phase == null
+              ? (i.isOdd ? 9.0 : 4.6)
+              : 5.7 + 3.4 * math.sin(2 * angle + 2.4 * i);
+          _line(offset, 12 - height, offset, 12 + height, 1, 2.45);
+        }
       case ActionGlyph.webSearch:
         final x = 10 + 1.3 * swing;
         final y = 10 - lift;
