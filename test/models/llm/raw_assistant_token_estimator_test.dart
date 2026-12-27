@@ -54,6 +54,97 @@ void main() {
     expect(both, greaterThan(estimateParts(answer, '')));
   });
 
+  test('Responses 回放中多条消息、多个正文块和工具参数都占用预算', () {
+    final repeated = answer * 400;
+    const args = '{"query":"morning departures"}';
+    final output = [
+      {
+        'type': 'message',
+        'content': [
+          {'type': 'output_text', 'text': repeated},
+          {'type': 'output_text', 'text': answer},
+        ],
+      },
+      {'type': 'function_call', 'name': 'search', 'arguments': args},
+      {
+        'type': 'message',
+        'content': [
+          {'type': 'output_text', 'text': reasoning},
+        ],
+      },
+    ];
+    expect(
+      estimator.estimate({'output': output}),
+      estimate({'content': '$repeated$answer$args$reasoning'}),
+    );
+  });
+
+  test('Responses 不回放的推理摘要、元数据和无效项不占预算', () {
+    expect(
+      estimator.estimate({
+        'output': [
+          null,
+          {
+            'type': 'reasoning',
+            'summary': [
+              {'type': 'summary_text', 'text': reasoning},
+            ],
+          },
+          {
+            'type': 'message',
+            'content': [
+              {'type': 'other', 'text': reasoning},
+              {'type': 'output_text', 'text': answer, 'annotations': reasoning},
+            ],
+          },
+          {'type': 'other', 'arguments': reasoning},
+        ],
+      }),
+      estimate({'content': answer}),
+    );
+  });
+
+  test('Anthropic 回放的思考块和嵌套工具输入都占用预算', () {
+    final text = {'type': 'text', 'text': answer};
+    final thinking = {'type': 'thinking', 'thinking': reasoning};
+    final tool = {
+      'type': 'tool_use',
+      'input': {
+        'filters': [
+          {'description': answer * 400},
+        ],
+      },
+    };
+    final withThinking = estimate({
+      'content': [text, thinking]
+    });
+    expect(
+        withThinking,
+        greaterThan(estimate({
+          'content': [text]
+        })));
+    expect(
+      estimate({
+        'content': [text, thinking, tool]
+      }),
+      greaterThan(withThinking + estimate({'content': answer * 390})),
+    );
+  });
+
+  test('Chat Completions 的分块内容和推理别名也计入回放估算', () {
+    for (final field in ['reasoning', 'thinking']) {
+      expect(
+        estimate({
+          'content': [
+            {'type': 'text', 'content': answer},
+          ],
+          field: reasoning,
+        }),
+        estimate({'content': answer, 'reasoning_content': reasoning}),
+      );
+    }
+  });
+
   test('未知字段不影响正文估算', () {
     expect(
       estimate({'content': answer, 'future_provider_field': reasoning}),

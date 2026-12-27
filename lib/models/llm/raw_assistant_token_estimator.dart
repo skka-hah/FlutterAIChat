@@ -1,41 +1,62 @@
-/// Estimates token count from a provider's raw assistant message JSON.
-///
-/// Intentionally tolerant: only sums characters from fields that all three
-/// supported providers (OpenAI/DeepSeek/Anthropic) commonly use. Unknown
-/// fields are ignored — a future provider field costs at most a small token
-/// undercount, never a crash.
+import 'dart:convert';
+
+/// Estimates the size of replayed assistant content and tool arguments.
+/// Ignore unknown metadata and fields that adapters omit during replay.
 class RawAssistantTokenEstimator {
   const RawAssistantTokenEstimator();
 
   int estimate(Map<String, dynamic> rawJson) {
-    var chars = 0;
-
-    final content = rawJson['content'];
-    if (content is String) {
-      chars += content.length;
-    } else if (content is List) {
-      for (final part in content) {
-        if (part is Map) {
-          final text = part['text'];
-          if (text is String) chars += text.length;
-        }
-      }
-    }
-
-    final reasoning = rawJson['reasoning_content'];
-    if (reasoning is String) chars += reasoning.length;
+    var chars = _contentChars(rawJson['content']) +
+        _length(rawJson['reasoning_content']) +
+        _length(rawJson['reasoning']) +
+        _length(rawJson['thinking']);
 
     final toolCalls = rawJson['tool_calls'];
     if (toolCalls is List) {
-      for (final tc in toolCalls) {
-        if (tc is! Map) continue;
-        final fn = tc['function'];
-        if (fn is! Map) continue;
-        final args = fn['arguments'];
-        if (args is String) chars += args.length;
+      for (final call in toolCalls.whereType<Map>()) {
+        final function = call['function'];
+        if (function is Map) chars += _length(function['arguments']);
+      }
+    }
+
+    // Responses replays output_text and function calls, not reasoning summaries.
+    final output = rawJson['output'];
+    if (output is List) {
+      for (final item in output.whereType<Map>()) {
+        switch (item['type']) {
+          case 'message':
+            chars += _contentChars(item['content'], outputTextOnly: true);
+          case 'function_call':
+            chars += _length(item['arguments']);
+        }
       }
     }
 
     return chars ~/ 4;
   }
+
+  int _contentChars(Object? content, {bool outputTextOnly = false}) {
+    if (content is! List) return outputTextOnly ? 0 : _length(content);
+    var chars = 0;
+    for (final part in content.whereType<Map>()) {
+      if (outputTextOnly) {
+        if (part['type'] == 'output_text') chars += _length(part['text']);
+        continue;
+      }
+      // Anthropic replays complete blocks, including structured tool inputs.
+      chars += _length(part['text'] ?? part['content']);
+      switch (part['type']) {
+        case 'tool_use':
+          final input = part['input'];
+          if (input is Map) chars += jsonEncode(input).length;
+        case 'thinking':
+          chars += _length(part['thinking']) + _length(part['signature']);
+        case 'redacted_thinking':
+          chars += _length(part['data']);
+      }
+    }
+    return chars;
+  }
+
+  int _length(Object? text) => text is String ? text.length : 0;
 }
