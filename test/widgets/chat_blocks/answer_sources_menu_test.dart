@@ -6,6 +6,7 @@ import 'package:ai_chat/widgets/chat_blocks/answer_sources_menu.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/site_icon.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +16,9 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const text = '正文。\n\n## Sources\n\n- [文档](https://docs.example.org/0)';
   final button = find.byTooltip(RegExp(r'^查看来源'));
+
+  final loadedIcons = find.byWidgetPredicate(
+      (widget) => widget is RawImage && widget.image != null);
 
   Future<void> pumpAnswer(WidgetTester tester,
       {int count = 4, double scale = 1, bool streaming = false}) async {
@@ -50,6 +54,9 @@ void main() {
                       uri: Uri.https(
                           '${hosts[i % hosts.length]}.example.org', '/$i'),
                       title: i == 3 ? 'docs.example.org' : '网页 $i',
+                      iconUri: i == 3
+                          ? Uri.https('docs.example.org', '/logo.png')
+                          : null,
                       cited: i != 2,
                       retrieved: i < 3 && i > 0,
                     ),
@@ -84,11 +91,14 @@ void main() {
     expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
     expect(find.descendant(of: button, matching: find.byType(ClipOval)),
         findsNWidgets(2));
-    expect(find.byType(Image), findsNothing);
+    expect(loadedIcons, findsNothing);
+    expect(tester.widgetList<SiteIcon>(find.byType(SiteIcon)).first.iconUri,
+        Uri.https('docs.example.org', '/logo.png'));
+    expect(find.text('D'), findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(launched, isEmpty);
-    expect(find.byType(Image), findsNothing);
+    expect(loadedIcons, findsNothing);
     expect(find.byType(AppBottomSheetScaffold), findsOneWidget);
     expect(find.text('来源（4）'), findsOneWidget);
     expect(find.text('docs.example.org/3'), findsOneWidget);
@@ -149,7 +159,8 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('only cached favicons replace the site initials', (tester) async {
+  testWidgets('a cached root icon is reused across the menu and same-host rows',
+      (tester) async {
     const key = NetworkImage('https://docs.example.org/favicon.ico');
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder);
@@ -162,10 +173,10 @@ void main() {
             SynchronousFuture(ImageInfo(image: image))));
     addTearDown(() => imageCache.evict(key));
     await pumpAnswer(tester);
-    expect(find.byType(Image), findsOneWidget);
+    expect(loadedIcons, findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
-    expect(find.byType(Image), findsNWidgets(3));
+    expect(loadedIcons, findsNWidgets(3));
     expect(tester.takeException(), isNull);
   });
 

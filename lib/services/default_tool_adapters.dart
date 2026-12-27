@@ -438,6 +438,7 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 /// - `url`: requested webpage address
 /// - `host`: host extracted from the requested url
 /// - `title`: readable HTML title, when available
+/// - `iconUrl`: optional same-origin icon declared by the final HTML document
 /// - `prompt`: prompt used to process the page
 /// - `processedContent`: side-model output or the readable text itself
 /// - `processedByModel`: whether the side model supplied this content
@@ -464,8 +465,10 @@ WebpageFetcher buildDefaultWebpageFetcher({
       // request its own transport so cancellation cannot close sibling calls.
       final transport = client ?? http.Client();
       final http.Response response;
+      final Uri pageUri;
       try {
-        response = await transport.get(requestUri).timeout(downloadTimeout);
+        (response, pageUri) =
+            await _downloadPage(transport, requestUri).timeout(downloadTimeout);
       } finally {
         if (client == null) transport.close();
       }
@@ -487,7 +490,8 @@ WebpageFetcher buildDefaultWebpageFetcher({
       }
 
       final body = decodeWebpageBody(response);
-      final (:title, :content) = extractWebpageText(body);
+      final (:title, :content, :iconUri) =
+          extractWebpageText(body, pageUri: pageUri);
       if (content.isEmpty) {
         return ToolResult(
           toolName: 'fetch_webpage',
@@ -518,7 +522,6 @@ WebpageFetcher buildDefaultWebpageFetcher({
       final processedByModel = processedContent?.trim().isNotEmpty == true;
       final normalizedProcessedContent =
           processedByModel ? processedContent!.trim() : content;
-      final pageUri = response.request?.url ?? requestUri;
       final images = extractWebpageImages(body, pageUri);
 
       return ToolResult(
@@ -537,6 +540,7 @@ WebpageFetcher buildDefaultWebpageFetcher({
               _pageExcerpt(normalizedProcessedContent, maxLength: 160),
           'rawExcerpt': _pageExcerpt(content, maxLength: 320),
           'finalUrl': pageUri.toString(),
+          if (iconUri != null) 'iconUrl': iconUri.toString(),
           if (images.isNotEmpty) 'images': images,
           'message': _buildFetchWebpageContextText(
             url: url,
@@ -564,6 +568,36 @@ WebpageFetcher buildDefaultWebpageFetcher({
       );
     }
   };
+}
+
+// IOClient can expose a relative last Location, losing the preceding origin.
+// Resolve redirects one at a time there. Browsers handle their own redirects.
+Future<(http.Response, Uri)> _downloadPage(http.Client client, Uri uri) async {
+  for (var hop = 0;; hop++) {
+    final request = http.Request('GET', uri)
+      ..followRedirects = !const bool.fromEnvironment('dart.library.io');
+    final stream = await client.send(request);
+    final location = stream.headers['location'];
+    if (!request.followRedirects &&
+        const {301, 302, 303, 307, 308}.contains(stream.statusCode) &&
+        location != null &&
+        hop < request.maxRedirects) {
+      await stream.stream.drain<void>();
+      uri = uri.resolve(location);
+      if (!const {'http', 'https'}.contains(uri.scheme) ||
+          uri.userInfo.isNotEmpty ||
+          uri.host.isEmpty) {
+        throw const FormatException('Invalid webpage redirect');
+      }
+      continue;
+    }
+    // Response.fromStream drops the final response URL, so read it first.
+    final pageUri = switch (stream) {
+      http.BaseResponseWithUrl(:final url) => uri.resolveUri(url),
+      _ => stream.request?.url ?? uri,
+    };
+    return (await http.Response.fromStream(stream), pageUri);
+  }
 }
 
 Future<String?> _processFetchedWebpageContentWithSideModel({

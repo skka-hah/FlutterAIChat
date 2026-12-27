@@ -8,6 +8,7 @@ import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../../tools/core/tool_display_names.dart';
 import '../shared/app_bottom_sheet.dart';
+import '../shared/site_icon.dart';
 import 'research_tool_card_shell.dart';
 
 /// Count only the returned candidates, without requesting their thumbnails.
@@ -125,6 +126,7 @@ class _SearchResultItem extends StatelessWidget {
     final snippet = (item['snippet'] ?? '').toString().trim();
     final url = (item['url'] ?? '').toString().trim();
 
+    final destination = Uri.tryParse(url);
     return InkWell(
       onTap: url.isEmpty ? null : () => _openUrl(url),
       borderRadius: BorderRadius.circular(radius.md),
@@ -140,7 +142,14 @@ class _SearchResultItem extends StatelessWidget {
           children: [
             Row(
               children: [
-                _FaviconBadge(host: host),
+                SiteIcon(
+                  host: destination != null &&
+                          {'http', 'https'}.contains(destination.scheme) &&
+                          destination.userInfo.isEmpty
+                      ? destination.host
+                      : '',
+                  size: 18,
+                ),
                 SizedBox(width: spacing.xs),
                 Expanded(
                   child: Text(
@@ -202,68 +211,5 @@ class _SearchResultItem extends StatelessWidget {
       return;
     }
     await launchUrl(uri, mode: LaunchMode.platformDefault);
-  }
-}
-
-class _FaviconBadge extends StatefulWidget {
-  const _FaviconBadge({
-    required this.host,
-  });
-
-  final String host;
-
-  @override
-  State<_FaviconBadge> createState() => _FaviconBadgeState();
-}
-
-class _FaviconBadgeState extends State<_FaviconBadge> {
-  static final Map<String, ImageProvider> _providerCache =
-      <String, ImageProvider>{};
-  static final Set<String> _failedHosts = <String>{};
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final host = widget.host.trim();
-    final fallback = Container(
-      width: 18,
-      height: 18,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: colors.chatBackground.withValues(alpha: 0.48),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        host.isEmpty ? '?' : host.characters.first.toUpperCase(),
-        style: TextStyle(
-          color: colors.secondaryText,
-          fontSize: 9,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-
-    if (host.isEmpty || host == '未知来源' || _failedHosts.contains(host)) {
-      return fallback;
-    }
-
-    final provider = _providerCache.putIfAbsent(
-      host,
-      () => NetworkImage('https://$host/favicon.ico'),
-    );
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(5),
-      child: Image(
-        image: provider,
-        width: 18,
-        height: 18,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          _failedHosts.add(host);
-          return fallback;
-        },
-      ),
-    );
   }
 }

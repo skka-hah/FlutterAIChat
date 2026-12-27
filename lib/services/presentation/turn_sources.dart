@@ -13,10 +13,14 @@ class AnswerSource {
     required this.title,
     required this.cited,
     required this.retrieved,
+    this.iconUri,
   });
 
-  /// Original destination, including the cited fragment when available.
+  /// Linked page or known final origin, retaining the first cited fragment.
   final Uri uri;
+
+  /// Explicit same-origin icon from a page read in this turn, if available.
+  final Uri? iconUri;
 
   /// Readable page title, link label or host, in that order.
   final String title;
@@ -57,6 +61,8 @@ AnswerReferences referencesForTurn({
   final pages = <Uri, Uri>{};
   final titles = <Uri, String>{};
   final redirects = <Uri, Uri>{};
+  final pageIcons = <Uri, Uri>{};
+  final siteIcons = <String, Uri>{};
   for (final message in messages) {
     final payload = message.payloadJson;
     if (!message.isAssistant ||
@@ -93,6 +99,15 @@ AnswerReferences referencesForTurn({
     final key = _key(page);
     if (requested != null) redirects[_key(requested)] = key;
     pages.putIfAbsent(key, () => page);
+    final icon = sameOriginWebpageIcon(page, data['iconUrl']);
+    if (icon != null) {
+      pageIcons[key] = icon;
+      if (key.path == '/' && !key.hasQuery) {
+        siteIcons[key.origin] = icon;
+      } else {
+        siteIcons.putIfAbsent(key.origin, () => icon);
+      }
+    }
     final title = readableWebpageTitle(data['title']);
     if (title != null) titles[key] = title;
   }
@@ -102,7 +117,15 @@ AnswerReferences referencesForTurn({
   for (final (uri, label) in projection.links) {
     final requested = _key(uri);
     final key = redirects[requested] ?? requested;
-    citations.putIfAbsent(key, () => uri);
+    citations.putIfAbsent(key, () {
+      // A redirect to another origin should display the site we read,
+      // without using its icon to represent the original redirector.
+      if (requested.origin == key.origin) return uri;
+      final target = pages[key]!;
+      return uri.hasFragment && !target.hasFragment
+          ? target.replace(fragment: uri.fragment)
+          : target;
+    });
     if (titles.containsKey(key)) continue;
     final title = titles[requested] ?? readableWebpageTitle(label);
     // A later bibliography can supply the full name behind an inline [1].
@@ -117,6 +140,7 @@ AnswerReferences referencesForTurn({
     final uri = citations[key] ?? pages[key]!;
     sources.add(AnswerSource(
       uri: uri,
+      iconUri: pageIcons[key] ?? siteIcons[key.origin],
       title: titles[key] ?? uri.host,
       cited: citations.containsKey(key),
       retrieved: pages.containsKey(key),

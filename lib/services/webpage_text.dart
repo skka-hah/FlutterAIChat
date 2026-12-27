@@ -7,6 +7,8 @@ import 'package:html/parser.dart' as html;
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import 'web_search_images.dart';
+
 // Windows-1252 remaps Latin-1's C1 block. Keep the undefined positions so a
 // single byte has the same index in both directions.
 const _windowsC1 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
@@ -95,7 +97,11 @@ Encoding? _htmlEncoding(Uint8List bytes) {
 
 /// Uses HTML text nodes so numeric and named character references are
 /// interpreted once and markup inside script strings cannot supply a title.
-({String? title, String content}) extractWebpageText(String source) {
+/// The icon is metadata only. No image is fetched while reading a page.
+({String? title, String content, Uri? iconUri}) extractWebpageText(
+  String source, {
+  required Uri pageUri,
+}) {
   final document = html.parse(source);
   final title =
       readableWebpageTitle(document.querySelector('head title')?.text);
@@ -110,7 +116,77 @@ Encoding? _htmlEncoding(Uint8List bytes) {
       .replaceAll(RegExp(r'[ \t\u00a0]+'), ' ')
       .replaceAll(RegExp(r'\n\s+'), '\n')
       .trim();
-  return (title: title, content: content);
+  return (
+    title: title,
+    content: content,
+    iconUri: _documentIcon(document, pageUri)
+  );
+}
+
+// Only use an icon declared by this page. Prefer an explicit PNG or WebP
+// (including Apple touch icons) over formats with less mobile codec support.
+Uri? _documentIcon(Document document, Uri page) {
+  final head = document.head;
+  if (head == null) return null;
+  final href = head.querySelector('base[href]')?.attributes['href'];
+  final base =
+      href == null || href.length > 2048 ? null : Uri.tryParse(href.trim());
+  final address = base == null ? page : page.resolveUri(base);
+  Uri? fallback;
+  for (final link in head.querySelectorAll('link[rel][href]').take(64)) {
+    final attrs = link.attributes;
+    final rel = attrs['rel']!.toLowerCase().split(RegExp(r'\s+'));
+    if (!rel.any(const {
+      'icon',
+      'apple-touch-icon',
+      'apple-touch-icon-precomposed'
+    }.contains)) {
+      continue;
+    }
+    final type = attrs['type']?.split(';').first.trim().toLowerCase();
+    if (type != null &&
+        type.isNotEmpty &&
+        (!type.startsWith('image/') || type.contains('svg'))) {
+      continue;
+    }
+    final raw = attrs['href']!.trim();
+    if (raw.isEmpty || raw.length > 512 || raw.startsWith('#')) continue;
+    final target = Uri.tryParse(raw);
+    if (target == null) continue;
+    final icon =
+        sameOriginWebpageIcon(page, address.resolveUri(target).toString());
+    if (icon == null) continue;
+    if (type == 'image/png' ||
+        type == 'image/webp' ||
+        RegExp(r'\.(png|webp)$', caseSensitive: false).hasMatch(icon.path)) {
+      return icon;
+    }
+    fallback ??= icon;
+  }
+  return fallback;
+}
+
+/// Validate both fresh declarations and values restored from a tool result.
+/// The source list must never use an icon URL to contact a different origin.
+Uri? sameOriginWebpageIcon(Uri page, Object? value) {
+  if (value is! String ||
+      value.length > 512 ||
+      page.scheme != 'https' ||
+      page.hasPort ||
+      page.userInfo.isNotEmpty) {
+    return null;
+  }
+  final icon = Uri.tryParse(value)?.removeFragment();
+  if (icon == null ||
+      !isPublicImageUrl(icon.toString()) ||
+      icon.host != page.host ||
+      icon.path.isEmpty ||
+      icon.path == '/' ||
+      icon == page.removeFragment() ||
+      RegExp(r'\.svgz?$', caseSensitive: false).hasMatch(icon.path)) {
+    return null;
+  }
+  return icon;
 }
 
 /// A display title for a retrieved page. An unreadable title falls back to

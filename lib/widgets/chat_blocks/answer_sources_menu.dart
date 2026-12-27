@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,6 +6,9 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../shared/app_press_feedback.dart';
+import '../shared/site_icon.dart';
+
+typedef _Site = ({Color tone, Uri? iconUri});
 
 /// Opens a sheet for the links cited and pages read for a finished answer.
 class AnswerSourcesMenu extends StatelessWidget {
@@ -28,17 +30,20 @@ class AnswerSourcesMenu extends StatelessWidget {
       chart.series4,
       chart.series5,
     ];
-    final colors = <String, Color>{};
+    final sites = <String, _Site>{};
     for (final source in sources) {
-      colors.putIfAbsent(
-          source.host, () => palette[colors.length % palette.length]);
+      final site = sites[source.host];
+      sites[source.host] = (
+        tone: site?.tone ?? palette[sites.length % palette.length],
+        iconUri: site?.iconUri ?? source.iconUri,
+      );
     }
     // Leave room for copy, read aloud and quote on compact phones.
-    final hosts = colors.keys.take(screen.width < 360 ? 2 : 3).toList();
+    final hosts = sites.keys.take(screen.width < 360 ? 2 : 3).toList();
     return AppPressFeedback(
       child: IconButton(
         tooltip: '查看来源（${sources.length} 个）',
-        onPressed: () => _showSources(context, colors),
+        onPressed: () => _showSources(context, sites),
         style: IconButton.styleFrom(
           minimumSize: const Size.square(44),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -58,7 +63,11 @@ class AnswerSourcesMenu extends StatelessWidget {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(1),
-                    child: _SiteIcon(hosts[i], colors[hosts[i]]!, size: 22),
+                    child: SiteIcon(
+                        host: hosts[i],
+                        tone: sites[hosts[i]]!.tone,
+                        iconUri: sites[hosts[i]]!.iconUri,
+                        size: 22),
                   ),
                 ),
               ),
@@ -69,7 +78,7 @@ class AnswerSourcesMenu extends StatelessWidget {
   }
 
   Future<void> _showSources(
-      BuildContext context, Map<String, Color> colors) async {
+      BuildContext context, Map<String, _Site> sites) async {
     final gap = context.appThemeSpec.core.spacing;
     final uri = await showAppBottomSheet<Uri>(
       context: context,
@@ -86,7 +95,7 @@ class AnswerSourcesMenu extends StatelessWidget {
             child: Padding(
               padding:
                   EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.md),
-              child: _SourceRow(source, colors[source.host]!),
+              child: _SourceRow(source, sites[source.host]!),
             ),
           );
         },
@@ -107,9 +116,9 @@ class AnswerSourcesMenu extends StatelessWidget {
 }
 
 class _SourceRow extends StatelessWidget {
-  const _SourceRow(this.source, this.tone);
+  const _SourceRow(this.source, this.site);
   final AnswerSource source;
-  final Color tone;
+  final _Site site;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +127,8 @@ class _SourceRow extends StatelessWidget {
     final hasTitle = source.title != source.host;
     final status = source.retrieved ? (source.cited ? '已读并引用' : '已读取') : '仅引用';
     return Row(children: [
-      _SiteIcon(source.host, tone, size: 28),
+      SiteIcon(
+          host: source.host, tone: site.tone, iconUri: site.iconUri, size: 28),
       SizedBox(width: gap.sm),
       Expanded(
         child: Column(
@@ -143,57 +153,4 @@ class _SourceRow extends StatelessWidget {
       Icon(Icons.open_in_new_rounded, size: 15, color: spec.secondaryText),
     ]);
   }
-}
-
-class _SiteIcon extends StatelessWidget {
-  const _SiteIcon(this.host, this.tone, {required this.size});
-  final String host;
-  final Color tone;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final spec = context.appThemeSpec;
-    final name = host.replaceFirst(RegExp(r'^www\.'), '');
-    final monogram = ColoredBox(
-      color: Color.lerp(tone, spec.primaryText, .25)!,
-      child: Center(
-        child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-            textScaler: TextScaler.noScaling,
-            style: context.uiType(size * .52,
-                weight: FontWeight.w700, color: spec.semantic.text.inverse)),
-      ),
-    );
-    final key = NetworkImage('https://$host/favicon.ico');
-    return ExcludeSemantics(
-      child: ClipOval(
-        child: SizedBox.square(
-          dimension: size,
-          child: !imageCache.containsKey(key)
-              ? monogram
-              : Image(
-                  image: _CachedFavicon(key),
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => monogram,
-                ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Reuse favicons already loaded by search. Even if the cache is evicted
-/// between build and resolution, a generated link must not trigger a request.
-class _CachedFavicon extends ImageProvider<NetworkImage> {
-  const _CachedFavicon(this.key);
-  final NetworkImage key;
-
-  @override
-  Future<NetworkImage> obtainKey(ImageConfiguration configuration) =>
-      SynchronousFuture(key);
-
-  @override
-  ImageStreamCompleter loadImage(
-          NetworkImage key, ImageDecoderCallback decode) =>
-      throw StateError('Favicon was evicted');
 }

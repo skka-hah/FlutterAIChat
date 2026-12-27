@@ -87,6 +87,45 @@ Sources:
     expect(page.cited && page.retrieved, isTrue);
   });
 
+  test('prefers page then homepage icons for the same origin and turn', () {
+    const a = 'https://a.example.org';
+    const b = 'https://b.example.org';
+    const c = 'https://c.example.org';
+    ChatMessage page(String url, String icon, {int turn = 5}) => tool(
+        'fetch_webpage',
+        {
+          'url': url,
+          'iconUrl': icon,
+          'processedContent': '正文',
+        },
+        turn: turn);
+    final projection = referencesForTurn(
+      turnId: 5,
+      answer: '[甲]($a/other) [乙]($b/unread) [丙]($c/story) [丁]($a/docs)',
+      messages: [
+        page('$a/docs', '$a/docs.png'),
+        page(a, '$a/apple.png'),
+        page('$b/read', '$b/assets/site.webp'),
+        page('$c/story', '$a/foreign.png'),
+        page(c, '$c/other-turn.ico', turn: 4),
+        tool('web_search', {
+          'results': [
+            {'url': '$c/story', 'iconUrl': '$c/result.png'}
+          ],
+        }),
+      ],
+    );
+    expect(projection.sources.map((s) => s.iconUri?.toString()), [
+      '$a/apple.png',
+      '$b/assets/site.webp',
+      null,
+      '$a/docs.png',
+      '$a/apple.png',
+      '$b/assets/site.webp',
+    ]);
+    expect(projection.sources.first.retrieved, isFalse);
+  });
+
   test('numbered links keep the first anchor and use the bibliography name',
       () {
     const answer = '结论 [1](https://mine.example/#a)\n'
