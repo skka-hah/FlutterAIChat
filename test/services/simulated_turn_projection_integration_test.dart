@@ -155,6 +155,110 @@ void main() {
       });
     }
 
+    for (final promote in [false, true]) {
+      test('steer interrupts only the live preview, keeping other queued input '
+          '(promote: $promote)', () async {
+        final database = _createTestDatabaseHelper();
+        final groupId = await database.insertGroup(ChatGroup(title: 'active'));
+        final streaming = Completer<void>();
+        final replanning = Completer<void>();
+        final finish = Completer<void>();
+        final llm = _QueuedDecisionLLM([
+          for (final answer in ['未完成的文本', '调整后的回答', '另一个回答'])
+            ModelTurnDecision(
+              toolCalls: const [],
+              assistantMessage: answer,
+              providerState: const {},
+              isTerminal: true,
+            ),
+        ]);
+        llm.beforeReply = (config) async {
+          if (llm.capturedMessages.length == 1) {
+            config.onPlannerRuntimeStream!(const StreamingMessageStartEvent(
+              messageId: 'partial',
+            ));
+            streaming.complete();
+            await config.run!.plannerRequest!.cancellationRequested;
+          } else if (llm.capturedMessages.length == 2) {
+            replanning.complete();
+            await finish.future;
+          }
+        };
+        late ProviderContainer container;
+        final planner = AgentPlannerService(
+          llm: llm,
+          toolPolicyService: await _createToolPolicyService(),
+          onPlannerRuntimeStream: (event) {
+            unawaited(container
+                .read(turnProjectionDispatcherProvider(groupId))
+                .dispatchPreviewEvent(event,
+                    runId: event.runtimeMetadata!['streamRunId'] as int));
+          },
+        );
+        container = await _createContainer(
+          databaseHelper: database,
+          harnessFactory: (id) => _createHarness(
+            databaseHelper: database,
+            planner: planner,
+            followUps: container.read(followUpDispatchQueueProvider(id)),
+            toolCallService: _QueuedToolCallService(
+              chatStorage: database,
+              definitions: const {},
+              queuedResultsByTool: const {},
+            ),
+          ),
+        );
+        addTearDown(container.dispose);
+        container.read(currentGroupProvider.notifier).state =
+            await database.getGroupById(groupId);
+        final controller = container.read(chatControllerProvider);
+        final queue = container.read(followUpDispatchQueueProvider(groupId));
+        final manager = container.read(agentRunManagerProvider);
+        final active = controller.sendMessage('初始问题');
+        await streaming.future.timeout(const Duration(seconds: 3));
+        final run = manager.mainTurnForGroup(groupId)!;
+        final first = run.plannerRequest!;
+        await controller.sendMessageRequest(const SendMessageRequest(
+          text: '下轮问题',
+          dispatchMode: SendMessageDispatchMode.queue,
+        ));
+        expect(first.isCancellationRequested, isFalse);
+        expect(container.read(runtimeStreamingPreviewStateProvider).isEmpty,
+            isFalse);
+        await controller.sendMessageRequest(SendMessageRequest(
+          text: '调整问题',
+          dispatchMode: promote
+              ? SendMessageDispatchMode.queue
+              : SendMessageDispatchMode.steer,
+        ));
+        final entries = queue.entriesForGroup(groupId);
+        if (promote) {
+          expect(first.isCancellationRequested, isFalse);
+          expect(queue.promote(entries.last), isTrue);
+        }
+        await replanning.future.timeout(const Duration(seconds: 3));
+        expect(first.isCancellationRequested, isTrue);
+        expect(manager.mainTurnForGroup(groupId), same(run));
+        expect(run.isCancellationRequested, isFalse);
+        expect(run.plannerRequest!.isCancellationRequested, isFalse);
+        expect(entries.first.stage, FollowUpStage.queued);
+        expect(entries.last.stage, FollowUpStage.included);
+        expect(container.read(runtimeStreamingPreviewStateProvider).isEmpty,
+            isTrue);
+        final messages = llm.capturedMessages[1].map((m) => m.text);
+        expect(messages, containsAllInOrder(['初始问题', '调整问题']));
+        expect(messages, isNot(contains('下轮问题')));
+        expect(messages, isNot(contains('未完成的文本')));
+        finish.complete();
+        await active;
+        expect(entries.first.stage, FollowUpStage.sent);
+        expect(await database.getTurnsByGroup(groupId), hasLength(2));
+        expect(
+            (await database.getMessagesByGroup(groupId)).map((m) => m.text),
+            ['初始问题', '调整问题', '调整后的回答', '下轮问题', '另一个回答']);
+      });
+    }
+
     test('startup recovery preserves events and restores only suspended turns',
         () async {
       final database = _createTestDatabaseHelper();
@@ -2402,6 +2506,7 @@ class _QueuedDecisionLLM extends BaseLLM {
 
   final Queue<ModelTurnDecision> _decisions;
   final List<List<ChatMessage>> capturedMessages = [];
+  Future<void> Function(ChatConfig config)? beforeReply;
 
   @override
   Map<String, dynamic> get config => const {};
@@ -2435,6 +2540,7 @@ class _QueuedDecisionLLM extends BaseLLM {
             role: MessageRole.assistant,
           ),
     ]));
+    await beforeReply?.call(config);
     if (_decisions.isEmpty) {
       throw StateError('No queued decisions left');
     }

@@ -1702,6 +1702,8 @@ void main() {
         'queue follow-up does not cancel the active turn or persist immediately',
         () async {
       final databaseHelper = _createTestDatabaseHelper();
+      final focus = _SubmissionFocusNode();
+      addTearDown(focus.dispose);
       final afterEventsGate = Completer<void>();
       final harness = _FakeTurnHarness(
         databaseHelper: databaseHelper,
@@ -1720,6 +1722,7 @@ void main() {
       final container = await _createContainer(
         databaseHelper: databaseHelper,
         harness: harness,
+        focusNode: focus,
       );
       addTearDown(container.dispose);
 
@@ -1750,6 +1753,7 @@ void main() {
       final queue = container.read(followUpDispatchQueueProvider(groupId));
       final entry = queue.entriesForGroup(groupId).single;
       expect(entry.stage, FollowUpStage.queued);
+      expect(focus.dismissals, 1);
       final persistedWhileRunning =
           await databaseHelper.getMessagesByGroup(groupId);
       expect(
@@ -1765,6 +1769,7 @@ void main() {
       afterEventsGate.complete();
       await firstSend.timeout(const Duration(seconds: 1));
       expect(entry.stage, FollowUpStage.sent);
+      expect(focus.dismissals, 1);
       expect(harness.recordedTurns.map((turn) => turn.userInput),
           ['第一问', '第二问排队']);
       expect(queue.takeNextTurn(groupId), isEmpty);

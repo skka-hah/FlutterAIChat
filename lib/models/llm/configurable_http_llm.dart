@@ -383,6 +383,13 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         requestOptions: requestOptions,
       );
       final payload = _requestSpecToJsonMap(requestSpec);
+      final run = config.run;
+      final planner = run?.plannerRequest;
+      final cancellation =
+          planner?.cancellationRequested ?? run?.cancellationRequested;
+      bool isCancelled() =>
+          planner?.isCancellationRequested == true ||
+          run?.isCancellationRequested == true;
       if (adapter.capabilities.supportsPlannerStreaming) {
         final streamedResult = await _planTurnDecisionStreaming(
           runtimeConfig: runtimeConfig,
@@ -391,9 +398,11 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           traceContext: traceContext,
           onRetryScheduled: onRetryScheduled,
           onRuntimeStream: config.onPlannerRuntimeStream,
-          cancellation: config.run?.cancellationRequested,
-          isCancelled: () => config.run?.isCancellationRequested == true,
+          cancellation: cancellation,
+          isCancelled: isCancelled,
         );
+        // The iterator may have accumulated an incomplete text or tool call.
+        if (isCancelled()) return null;
         final streamedDecision = streamedResult.decision;
         if (streamedDecision == null) {
           Logger.w(
@@ -412,14 +421,15 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       final execution = await _performRetriableMainFlowRequest(
         label: 'native_planner',
         onRetryScheduled: onRetryScheduled,
-        cancellation: config.run?.cancellationRequested,
-        isCancelled: () => config.run?.isCancellationRequested == true,
+        cancellation: cancellation,
+        isCancelled: isCancelled,
         operation: () => _runtimeRegistry.runtimeFor(apiStyle).execute(
               requestSpec: requestSpec,
               runtimeConfig: runtimeConfig!,
               timeout: _plannerRequestTimeout,
             ),
       );
+      if (isCancelled()) return null;
       final decoded = execution.rawResponseJson;
       Logger.i(_tag, 'native planner 响应体: ${jsonEncode(decoded)}');
       if (decoded.isEmpty) {

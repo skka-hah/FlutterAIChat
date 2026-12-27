@@ -10,6 +10,32 @@ enum AgentRunOutcome { completed, suspended, cancelled }
 /// Executes one attempt and returns after its event processing has settled.
 typedef AgentRunExecutor = Future<AgentRunOutcome> Function(AgentRun run);
 
+/// Cancellation for a single planner request. A steer can abandon an
+/// unfinished response without releasing this group's run or stopping tools.
+class PlannerRequest {
+  PlannerRequest._();
+
+  final _cancellation = Completer<void>();
+  bool _streamFinished = false;
+
+  /// Completes on either an explicit stop or a steer before the stream ends.
+  Future<void> get cancellationRequested => _cancellation.future;
+  bool get isCancellationRequested => _cancellation.isCompleted;
+
+  /// Once the provider has finished, preserve the complete decision and let
+  /// the harness handle a late steer at its normal transcript boundary.
+  void finishStream() => _streamFinished = true;
+
+  /// Called only for new current-turn input while this request is active.
+  void interrupt() {
+    if (!_streamFinished) _cancel();
+  }
+
+  void _cancel() {
+    if (!isCancellationRequested) _cancellation.complete();
+  }
+}
+
 /// Identity and cooperative cancellation signal for one execution attempt.
 class AgentRun {
   final int runId;
@@ -18,6 +44,7 @@ class AgentRun {
   AgentRun? _previousSuspension;
   final _completion = Completer<AgentRunOutcome>();
   final _cancellation = Completer<void>();
+  PlannerRequest? _plannerRequest;
   int? _turnId;
   AgentRunPhase _phase = AgentRunPhase.queued;
 
@@ -33,6 +60,20 @@ class AgentRun {
   /// Completes only when this attempt receives a cancellation request.
   Future<void> get cancellationRequested => _cancellation.future;
   bool get isCancellationRequested => _cancellation.isCompleted;
+
+  /// The request in progress, if this execution is currently planning.
+  PlannerRequest? get plannerRequest => _plannerRequest;
+
+  /// Each planner round gets a fresh, independently cancellable stream.
+  PlannerRequest beginPlannerRequest() {
+    if (_plannerRequest != null || _phase != AgentRunPhase.running) {
+      throw StateError('Cannot begin another planner request for run $runId');
+    }
+    return _plannerRequest = PlannerRequest._();
+  }
+
+  /// Detach before persisting a decision or executing any tools.
+  void endPlannerRequest() => _plannerRequest = null;
 
   /// Binds the persisted turn created by this attempt. Cancellation can arrive
   /// while that write is in flight, so the executor can still bind it for cleanup.
@@ -129,6 +170,7 @@ class AgentRunManager {
     }
 
     run._cancellation.complete();
+    run.plannerRequest?._cancel();
     if (_ready.remove(run)) {
       final previous = run._previousSuspension;
       run._previousSuspension = null;

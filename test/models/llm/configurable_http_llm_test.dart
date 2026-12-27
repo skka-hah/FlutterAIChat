@@ -28,10 +28,12 @@ import 'package:ai_chat/models/llm/runtime/protocol_execution_runtime.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_request_spec.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_runtime_registry.dart';
 import 'package:ai_chat/models/llm/streaming_decision_accumulator.dart';
+import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/utils/logger.dart';
@@ -101,6 +103,56 @@ void main() {
   });
 
   group('ConfigurableHttpLLM.planTurnDecision', () {
+    test('steer cancels a stalled stream without accepting its partial answer',
+        () async {
+      final events = StreamController<StreamingMessageEvent>();
+      addTearDown(events.close);
+      final runtime = _CountingRuntime(
+        streamResult: ProtocolStreamExecutionResult(events: events.stream),
+      );
+      final llm = await _buildLlm(
+        baseUrl: 'https://planner.example/v1/chat/completions',
+        runtimeRegistry: ProtocolRuntimeRegistry(
+          runtimes: {
+            ApiStyle.chatCompletions: runtime,
+            ApiStyle.responses: _CountingRuntime(),
+            ApiStyle.anthropicMessages: _CountingRuntime(),
+          },
+        ),
+      );
+      final run = AgentRunManager().start(
+        groupId: 7,
+        execute: (run) async {
+          final planner = run.beginPlannerRequest();
+          final decision = await llm.planTurnDecision(
+            carriers: const [SyntheticCarrier.user('继续')],
+            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            currentTurnRunning: true,
+            config: ChatConfig(
+              systemPrompt: '',
+              run: run,
+              onPlannerRuntimeStream: (_) => planner.interrupt(),
+            ),
+            availableTools: const [],
+          );
+          expect(decision, isNull);
+          expect(events.hasListener, isFalse);
+          expect(run.isCancellationRequested, isFalse);
+          run.endPlannerRequest();
+          return AgentRunOutcome.completed;
+        },
+      )!;
+      events.add(const StreamingContentBlockDeltaEvent(
+        messageId: 'old',
+        contentBlockId: 'old-text',
+        deltaType: StreamingContentDeltaType.text,
+        value: '草稿内容',
+      ));
+      expect(await run.done.timeout(const Duration(seconds: 3)),
+          AgentRunOutcome.completed);
+      expect(runtime.streamExecuteCalls, 1);
+    });
+
     test('rejects empty API key before sending planner request', () async {
       final client = _RecordingHttpClient(
         handler: (request) => http.Response('{}', 200),

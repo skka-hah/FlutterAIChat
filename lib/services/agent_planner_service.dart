@@ -121,10 +121,15 @@ class AgentPlannerService {
       ),
     );
     var hasRecordedFirstChunk = false;
+    final planner = config.run?.plannerRequest;
     final plannerRuntimeStreamListener =
-        (_onPlannerRuntimeStream == null && _onPlannerRequestTrace == null)
+        (_onPlannerRuntimeStream == null &&
+                _onPlannerRequestTrace == null &&
+                planner == null)
             ? null
             : (StreamingMessageEvent event) {
+                if (planner?.isCancellationRequested == true) return;
+                if (event is StreamingMessageStopEvent) planner?.finishStream();
                 if (!hasRecordedFirstChunk) {
                   hasRecordedFirstChunk = true;
                   _emitPlannerRequestTrace(
@@ -212,6 +217,7 @@ class AgentPlannerService {
           timestamp: DateTime.now(),
         ),
       );
+      if (planner?.isCancellationRequested == true) return null;
       Logger.w(
         _tag,
         'native planner returned null, terminating turn with planner_request_failed',

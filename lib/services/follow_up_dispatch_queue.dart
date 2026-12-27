@@ -21,16 +21,19 @@ enum FollowUpStage {
 
 /// One submission, including the acknowledgement shown by its own composer.
 class PendingFollowUpRequest {
-  PendingFollowUpRequest._(this.groupId, this.request, this.runtime)
-      : _stage = request.dispatchMode == SendMessageDispatchMode.steer
+  PendingFollowUpRequest._(this.groupId, SendMessageRequest request, this.runtime)
+      : _request = request,
+        _stage = request.dispatchMode == SendMessageDispatchMode.steer
             ? FollowUpStage.waiting
             : FollowUpStage.queued;
 
   /// Null only until a new conversation is saved.
   final int? groupId;
 
-  /// Original content, including attachments and the user's delivery choice.
-  final SendMessageRequest request;
+  SendMessageRequest _request;
+
+  /// Original content, including attachments and the latest delivery choice.
+  SendMessageRequest get request => _request;
 
   /// Model and prompt to use if this becomes a new turn.
   final FollowUpRuntime? runtime;
@@ -43,6 +46,9 @@ class PendingFollowUpRequest {
   /// Withdrawals must happen before the planner or send coordinator claims it.
   bool get canWithdraw =>
       stage == FollowUpStage.waiting || stage == FollowUpStage.queued;
+
+  /// Only pending next-turn input can be redirected to this turn.
+  bool get canPromote => stage == FollowUpStage.queued;
 }
 
 /// In-memory pending input and receipts. Only the owning execution writes
@@ -84,6 +90,24 @@ class FollowUpDispatchQueue extends ChangeNotifier {
     if (!entry.canWithdraw || !_entries.contains(entry)) return;
     entry._stage = FollowUpStage.cancelled;
     notifyListeners();
+  }
+
+  /// Redirect one unclaimed item in place. Keep its identity for withdrawal,
+  /// its place in the queue, and its captured settings for a late delivery.
+  bool promote(PendingFollowUpRequest entry) {
+    if (!entry.canPromote || !_entries.contains(entry)) return false;
+    final request = entry.request;
+    entry._request = SendMessageRequest(
+      text: request.text,
+      attachments: request.attachments,
+      allowUnsupportedImageInputAttempt:
+          request.allowUnsupportedImageInputAttempt,
+      dispatchMode: SendMessageDispatchMode.steer,
+      additionalStartMessages: request.additionalStartMessages,
+    );
+    entry._stage = FollowUpStage.waiting;
+    notifyListeners();
+    return true;
   }
 
   /// Drop a receipt without touching input that is still being delivered.

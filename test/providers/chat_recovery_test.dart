@@ -119,6 +119,63 @@ void main() {
     expect(scope.read(textControllerProvider).text, '等待首轮保存');
   });
 
+  test('a fresh install queues by default and remembers the chosen mode',
+      () async {
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+    await scope
+        .read(followUpModeProvider.notifier)
+        .setMode(SendMessageDispatchMode.steer);
+    restart(other);
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.steer);
+    await scope
+        .read(followUpModeProvider.notifier)
+        .setMode(SendMessageDispatchMode.queue);
+    restart(first);
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+  });
+
+  test('promote only a pending item of this queue, preserving draft and files',
+      () {
+    final queue = scope.read(followUpDispatchQueueProvider(1));
+    scope.read(textControllerProvider).text = '下一份草稿';
+    final photo = ChatAttachment.image(
+      localId: 'a',
+      fileName: 'p.png',
+      mimeType: 'image/png',
+      status: ChatAttachmentStatus.ready,
+    );
+    queue.enqueue(
+      groupId: 1,
+      runtime: (runtime: null, prompt: 'A'),
+      request: SendMessageRequest(
+        text: '加入当前回答',
+        attachments: [photo],
+        allowUnsupportedImageInputAttempt: true,
+        dispatchMode: SendMessageDispatchMode.queue,
+        additionalStartMessages: const [SendMessageRequest(text: '另一个条件')],
+      ),
+    );
+    final item = queue.entriesForGroup(1).single;
+    expect(item.canPromote, isTrue);
+    expect(scope.read(followUpDispatchQueueProvider(2)).promote(item), isFalse);
+    expect(queue.promote(item), isTrue);
+    expect(queue.promote(item), isFalse);
+    expect(item.stage, FollowUpStage.waiting);
+    expect(item.request.dispatchMode, SendMessageDispatchMode.steer);
+    expect(item.request.attachments.single, same(photo));
+    expect(item.request.allowUnsupportedImageInputAttempt, isTrue);
+    expect(item.request.additionalStartMessages.single.text, '另一个条件');
+    expect(item.runtime?.prompt, 'A');
+    expect(queue.takeSteerForPlanner(1).single, same(item));
+    expect(queue.promote(item), isFalse);
+    queue.withdraw(item);
+    expect(item.stage, FollowUpStage.adding);
+    queue.acknowledge([item]);
+    expect(queue.promote(item), isFalse);
+    expect(scope.read(textControllerProvider).text, '下一份草稿');
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+  });
+
   test('restart restores only unacknowledged input and never dispatches it',
       () {
     final queue = scope.read(followUpDispatchQueueProvider(1));

@@ -595,6 +595,14 @@ class AgentEventProcessor {
       return;
     }
 
+    if (state.isEmpty) {
+      // A steer supersedes unfinished text within the same run. A next reply
+      // must never inherit that text as its final answer or recovery draft.
+      _latestRuntimePreviewResponseText = null;
+      _responseOwnedByRuntimePreview = false;
+      _lastPreviewCheckpoint = null;
+      return;
+    }
     final responseText = _resolvePairedRuntimePreviewResponseText(state);
     if (responseText == null) {
       return;

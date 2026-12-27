@@ -28,6 +28,7 @@ export 'chat_dependency_providers.dart';
 export 'chat_interaction_providers.dart';
 export 'chat_send_state_providers.dart';
 export 'chat_ui_providers.dart';
+export 'follow_up_mode_provider.dart' show followUpModeProvider;
 
 final chatSendCoordinatorProvider = Provider<ChatSendCoordinator>((ref) {
   return DefaultChatSendCoordinator(

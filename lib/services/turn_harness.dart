@@ -462,6 +462,7 @@ class TurnHarness {
         break;
       }
 
+      if (config.run?.isCancellationRequested == true) return;
       final insertedFollowUps =
           await _consumeSteerFollowUpsBeforePlanner(currentTurn);
       for (final event in insertedFollowUps) {
@@ -521,18 +522,52 @@ class TurnHarness {
         );
       }
       if (config.run?.isCancellationRequested == true) return;
-      final decision = await _plannerService.planNextDecision(
-            turn: currentTurn,
-            transcript: transcript,
-            steps: steps,
-            config: config,
-            limits: _limits,
-            carriers: carriers,
-            historyReminder: prepared?.historyReminder,
-            activeApiStyle: currentTurn.providerStyle ??
-                ChatTurnProviderStyle.openaiChatCompletions,
-            currentTurnRunning: true,
-          ) ??
+      // Input can arrive during context preparation. Only interrupt a live
+      // planner request, never a tool execution or a suspended checkpoint.
+      if (_hasWaitingSteer(currentTurn.groupId)) continue;
+      final run = config.run;
+      final planner = run?.beginPlannerRequest();
+      final canReplan = maxIterations == null ||
+          currentTurn.iterationCount + 1 < maxIterations;
+      void onInput() {
+        if (canReplan && _hasWaitingSteer(currentTurn.groupId)) {
+          planner?.interrupt();
+        }
+      }
+
+      final ModelTurnDecision? result;
+      _followUpDispatchQueue?.addListener(onInput);
+      try {
+        result = await _plannerService.planNextDecision(
+          turn: currentTurn,
+          transcript: transcript,
+          steps: steps,
+          config: config,
+          limits: _limits,
+          carriers: carriers,
+          historyReminder: prepared?.historyReminder,
+          activeApiStyle: currentTurn.providerStyle ??
+              ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: true,
+        );
+      } finally {
+        _followUpDispatchQueue?.removeListener(onInput);
+        run?.endPlannerRequest();
+      }
+      if (run?.isCancellationRequested == true) return;
+      if (planner?.isCancellationRequested == true) {
+        Logger.trace(_tag, 'planner.steered', data: {
+          'turnId': turnId,
+          'groupId': currentTurn.groupId,
+          'iteration': currentTurn.iterationCount,
+        });
+        // No complete provider decision exists to replay. Leave accepted tool
+        // results intact, and claim the new input only at the next boundary.
+        await config.onPlannerInterrupted?.call();
+        await _turnRepository.incrementIteration(turnId);
+        continue;
+      }
+      final decision = result ??
           const ModelTurnDecision(
             toolCalls: [],
             assistantMessage: '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。',
@@ -540,7 +575,6 @@ class TurnHarness {
             providerState: {},
             isTerminal: true,
           );
-      if (config.run?.isCancellationRequested == true) return;
       Logger.trace(
         _tag,
         'planner.done',

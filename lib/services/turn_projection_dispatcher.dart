@@ -154,6 +154,22 @@ class TurnProjectionDispatcher {
     );
   }
 
+  /// A steer replaces just the unfinished preview. Keep the execution trace
+  /// open for the next planner request and retain already committed messages.
+  Future<void> discardPlannerPreview(int runId) {
+    return _enqueue(() {
+      final groupId = _groupId;
+      if (groupId == null ||
+          _ref.read(agentRunManagerProvider).mainTurnForGroup(groupId)?.runId !=
+              runId) {
+        return;
+      }
+      _ref
+          .read(runtimeStreamingPreviewForGroupProvider(groupId).notifier)
+          .clear();
+    });
+  }
+
   Future<void> clearRuntimePreview({int? turnId}) {
     return _enqueue(() {
       final snapshot =

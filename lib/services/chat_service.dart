@@ -21,6 +21,9 @@ class ChatConfig {
   /// Receives planner preview events for this request.
   final PlannerRuntimeStreamListener? onPlannerRuntimeStream;
 
+  /// Clears a superseded in-flight preview before a steer is accepted.
+  final Future<void> Function()? onPlannerInterrupted;
+
   /// Active execution that owns this planner request.
   final AgentRun? run;
 
@@ -35,6 +38,7 @@ class ChatConfig {
     this.sideRuntimeConfigOverride,
     this.memory,
     this.onPlannerRuntimeStream,
+    this.onPlannerInterrupted,
     this.run,
     this.onPlannerRetryScheduled,
   });

@@ -4,6 +4,30 @@ import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a finished stream ignores late steering but still honors stop',
+      () async {
+    final manager = AgentRunManager();
+    final started = Completer<PlannerRequest>();
+    final run = manager.start(
+      groupId: 1,
+      execute: (run) async {
+        final planner = run.beginPlannerRequest();
+        planner.finishStream();
+        started.complete(planner);
+        await planner.cancellationRequested;
+        run.endPlannerRequest();
+        return AgentRunOutcome.completed;
+      },
+    )!;
+    final request = await started.future;
+    request.interrupt();
+    expect(request.isCancellationRequested, isFalse);
+    expect(manager.cancel(run.runId), isTrue);
+    expect(request.isCancellationRequested, isTrue);
+    expect(await run.done, AgentRunOutcome.cancelled);
+    expect(run.plannerRequest, isNull);
+  });
+
   test('reserves synchronously and runs different groups in FIFO order',
       () async {
     final manager = AgentRunManager();

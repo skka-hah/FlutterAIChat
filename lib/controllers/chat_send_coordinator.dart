@@ -277,6 +277,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           _sendState(groupId).setPhase(ChatSendPhase.preparing);
           await _executeSend(request,
               run: run,
+              isQueuedFollowUp: batch.isNotEmpty,
               onTurnStarted: () => pending.acknowledge(batch),
               runtime: runtime,
               prompt: prompt,
@@ -335,6 +336,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   Future<void> _executeSend(
     SendMessageRequest request, {
     required AgentRun run,
+    required bool isQueuedFollowUp,
     required VoidCallback onTurnStarted,
     required SessionRuntimeConfig? runtime,
     required String? prompt,
@@ -396,7 +398,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         return;
       }
     }
-    if (_ref.read(currentGroupProvider)?.id == currentGroupId) {
+    // A queued send can start minutes after submission, while the user is
+    // typing a new draft. It must not dismiss that draft's keyboard.
+    if (!isQueuedFollowUp &&
+        _ref.read(currentGroupProvider)?.id == currentGroupId) {
       _ref.read(focusNodeProvider).unfocus();
     }
     Logger.d(
@@ -812,6 +817,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     final completion = Completer<void>();
     final subscription = stream.asyncMap((event) async {
       if (!run.isCancellationRequested ||
+          event.eventType == ChatEventType.userMessage ||
           event.eventType == ChatEventType.toolResult ||
           event.eventType == ChatEventType.toolError) {
         await processor.handle(event);
@@ -876,6 +882,17 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       memory: createMemorySession(_ref, sideRuntimeConfigOverride,
           groupId: run.groupId),
       run: run,
+      onPlannerInterrupted: () async {
+        await _ref
+            .read(turnProjectionDispatcherProvider(run.groupId))
+            .discardPlannerPreview(run.runId);
+        _ref.read(chatRecoveryRepositoryProvider).write(
+              run.groupId,
+              'preview',
+              null,
+            );
+        _sendState(run.groupId).setStatusText(null);
+      },
       onPlannerRetryScheduled: (progress) {
         if (run.isCancellationRequested) return;
         final reason = progress.error is TimeoutException ? '请求超时' : '请求失败';
