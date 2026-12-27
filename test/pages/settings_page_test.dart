@@ -629,6 +629,60 @@ void main() {
     expect(find.text('测试当前模型'), findsNothing);
   });
 
+  testWidgets('permission groups expose every tool in place on narrow screens',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final repository = await _buildRepository();
+    const longName =
+        'zz_very_long_tool_name_that_must_remain_fully_identifiable';
+    for (final name in ['a', 'b', 'c', longName]) {
+      await repository.addTrustedToolName(name);
+      await repository.addBlockedToolName('blocked_$name');
+    }
+    await _pumpSettingsPage(tester, repository: repository);
+    final trusted = find.text('长期授权工具');
+    final blocked = find.text('已阻止工具');
+    expect(find.text(longName), findsNothing);
+    expect(find.text('blocked_$longName'), findsNothing);
+    expect(find.text('4 项'), findsNWidgets(2));
+
+    await tester.ensureVisible(trusted);
+    await tester.tap(trusted);
+    await _settle(tester);
+    expect(find.text(longName), findsOneWidget);
+    expect(find.text('blocked_$longName'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    final remove = find.byKey(const ValueKey('remove-trusted-$longName'));
+    await tester.ensureVisible(remove);
+    expect(tester.getSize(remove).shortestSide, greaterThanOrEqualTo(44));
+    expect(find.byTooltip('撤销 $longName 的长期授权'), findsOneWidget);
+    await tester.tap(remove);
+    await _settle(tester);
+    expect(await repository.getTrustedToolNames(), {'a', 'b', 'c'});
+    expect(await repository.getBlockedToolNames(), hasLength(4));
+    expect(
+        tester
+            .widget<SettingsRow>(
+                find.ancestor(of: trusted, matching: find.byType(SettingsRow)))
+            .onTap,
+        isNull);
+
+    await tester.ensureVisible(blocked);
+    await tester.tap(blocked);
+    await _settle(tester);
+    expect(find.byTooltip('解除对 blocked_$longName 的阻止'), findsOneWidget);
+    await tester.tap(blocked);
+    await _settle(tester);
+    expect(find.text('blocked_$longName'), findsNothing);
+    expect(await repository.getBlockedToolNames(), hasLength(4));
+  });
+
   testWidgets('settings page removes trusted and blocked tools inline', (
     tester,
   ) async {

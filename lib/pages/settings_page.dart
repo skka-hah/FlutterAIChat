@@ -920,6 +920,7 @@ class _PermissionOverviewBlock extends StatelessWidget {
           toolNames: trustedToolNames,
           tone: SettingsValueBadgeTone.active,
           removeKeyBuilder: (toolName) => ValueKey('remove-trusted-$toolName'),
+          removeTooltip: (name) => '撤销 $name 的长期授权',
           onRemove: onRemoveTrusted,
         ),
         _PermissionBucket(
@@ -928,6 +929,7 @@ class _PermissionOverviewBlock extends StatelessWidget {
           toolNames: blockedToolNames,
           tone: SettingsValueBadgeTone.warning,
           removeKeyBuilder: (toolName) => ValueKey('remove-blocked-$toolName'),
+          removeTooltip: (name) => '解除对 $name 的阻止',
           onRemove: onRemoveBlocked,
         ),
       ],
@@ -935,13 +937,14 @@ class _PermissionOverviewBlock extends StatelessWidget {
   }
 }
 
-class _PermissionBucket extends StatelessWidget {
+class _PermissionBucket extends StatefulWidget {
   const _PermissionBucket({
     required this.title,
     required this.icon,
     required this.toolNames,
     required this.tone,
     required this.removeKeyBuilder,
+    required this.removeTooltip,
     required this.onRemove,
   });
 
@@ -950,146 +953,138 @@ class _PermissionBucket extends StatelessWidget {
   final List<String> toolNames;
   final SettingsValueBadgeTone tone;
   final Key Function(String toolName) removeKeyBuilder;
+  final String Function(String toolName) removeTooltip;
   final Future<void> Function(String toolName) onRemove;
+
+  @override
+  State<_PermissionBucket> createState() => _PermissionBucketState();
+}
+
+class _PermissionBucketState extends State<_PermissionBucket> {
+  static const _previewCount = 3;
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SettingsRow(
-          leading: Icon(icon),
-          title: title,
-          trailing: _StaticValue(label: '${toolNames.length} 项'),
-        ),
-        if (toolNames.isNotEmpty)
-          Padding(
-            padding: EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.md),
+    final motion = Theme.of(context).extension<AppMotion>()!;
+    final names = widget.toolNames;
+    final canExpand = names.length > _previewCount;
+    final duration = context.motionDuration(motion.quick);
+    final chips = names.isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.xs),
             child: Wrap(
-              spacing: spacing.sm,
-              runSpacing: spacing.sm,
+              spacing: spacing.xs,
               children: [
-                for (final name in toolNames.take(3))
+                for (final name
+                    in _expanded ? names : names.take(_previewCount))
                   _SettingsToolChip(
                     label: name,
-                    tone: tone,
-                    removeKey: removeKeyBuilder(name),
-                    onRemove: () => onRemove(name),
+                    tone: widget.tone,
+                    removeKey: widget.removeKeyBuilder(name),
+                    tooltip: widget.removeTooltip(name),
+                    onRemove: () => widget.onRemove(name),
                   ),
               ],
             ),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          expanded: canExpand ? _expanded : null,
+          child: SettingsRow(
+            leading: Icon(widget.icon),
+            title: widget.title,
+            trailing: _StaticValue(label: '${names.length} 项'),
+            onTap:
+                canExpand ? () => setState(() => _expanded = !_expanded) : null,
+            disclosureIcon: _expanded
+                ? Icons.keyboard_arrow_up_rounded
+                : Icons.keyboard_arrow_down_rounded,
+          ),
+        ),
+        if (duration == Duration.zero)
+          chips
+        else
+          AnimatedSize(
+            alignment: Alignment.topLeft,
+            curve: motion.easeOut,
+            duration: duration,
+            child: chips,
           ),
       ],
     );
   }
 }
 
-class _SettingsToolChip extends StatefulWidget {
+class _SettingsToolChip extends StatelessWidget {
   const _SettingsToolChip({
     required this.label,
     required this.removeKey,
     required this.onRemove,
-    this.tone = SettingsValueBadgeTone.neutral,
+    required this.tone,
+    required this.tooltip,
   });
 
   final String label;
   final Key removeKey;
   final VoidCallback onRemove;
   final SettingsValueBadgeTone tone;
-
-  @override
-  State<_SettingsToolChip> createState() => _SettingsToolChipState();
-}
-
-class _SettingsToolChipState extends State<_SettingsToolChip> {
-  bool _pressed = false;
+  final String tooltip;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
+    final color = tone == SettingsValueBadgeTone.warning
+        ? colors.workflowWarning
+        : colors.workflowRunning;
 
-    return AnimatedScale(
-      scale: _pressed ? 0.985 : 1,
-      duration: context.motionDuration(motion.instant),
-      curve: motion.easeOut,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: _backgroundColor(colors),
-          borderRadius: BorderRadius.circular(radius.pill),
-        ),
-        child: Padding(
-          padding: EdgeInsets.only(
-            left: spacing.sm,
-            top: spacing.xxs + 1,
-            bottom: spacing.xxs + 1,
-            right: spacing.xxs + 1,
+    // Keep the visual pill compact without reducing its removal target.
+    return Stack(
+      children: [
+        Positioned.fill(
+          top: spacing.xxs,
+          bottom: spacing.xxs,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: .1),
+              borderRadius: BorderRadius.circular(radius.lg),
+            ),
           ),
+        ),
+        Padding(
+          padding: EdgeInsets.only(left: spacing.md),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                widget.label,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: _foregroundColor(colors),
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              SizedBox(width: spacing.xxs),
-              InkWell(
-                key: widget.removeKey,
-                borderRadius: BorderRadius.circular(radius.pill),
-                onTap: widget.onRemove,
-                onHighlightChanged: (value) {
-                  if (_pressed != value) {
-                    setState(() {
-                      _pressed = value;
-                    });
-                  }
-                },
+              Flexible(
                 child: Padding(
-                  padding: EdgeInsets.all(spacing.xxs + 1),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 14,
-                    color: _foregroundColor(colors),
-                  ),
+                  padding: EdgeInsets.symmetric(vertical: spacing.xs),
+                  child: Text(label,
+                      style: context.uiType(12, weight: FontWeight.w500)),
                 ),
+              ),
+              IconButton(
+                key: removeKey,
+                tooltip: tooltip,
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(44),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: Icon(Icons.close_rounded, size: 16, color: color),
+                onPressed: onRemove,
               ),
             ],
           ),
         ),
-      ),
+      ],
     );
-  }
-
-  Color _backgroundColor(AppThemeSpec colors) {
-    switch (widget.tone) {
-      case SettingsValueBadgeTone.neutral:
-        return colors.assistantSurface.withValues(alpha: 0.92);
-      case SettingsValueBadgeTone.active:
-        return colors.workflowRunning.withValues(alpha: 0.12);
-      case SettingsValueBadgeTone.success:
-        return colors.workflowSuccess.withValues(alpha: 0.12);
-      case SettingsValueBadgeTone.warning:
-        return colors.workflowWarning.withValues(alpha: 0.14);
-    }
-  }
-
-  Color _foregroundColor(AppThemeSpec colors) {
-    switch (widget.tone) {
-      case SettingsValueBadgeTone.neutral:
-        return colors.primaryText;
-      case SettingsValueBadgeTone.active:
-        return colors.workflowRunning;
-      case SettingsValueBadgeTone.success:
-        return colors.workflowSuccess;
-      case SettingsValueBadgeTone.warning:
-        return colors.workflowWarning;
-    }
   }
 }
 

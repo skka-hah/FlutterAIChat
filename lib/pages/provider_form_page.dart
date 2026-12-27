@@ -12,6 +12,7 @@ import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/shared/app_fields.dart';
 import '../widgets/settings/settings_group_section.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
+import '../widgets/shared/app_choice_tile.dart';
 
 class ProviderFormPage extends StatefulWidget {
   final LlmProviderConfig? initialProvider;
@@ -176,7 +177,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       context: context,
       mode: AppBottomSheetMode.adaptive,
       title: '选择 API Style',
-      subtitle: '最终会根据你选择的风格，把 Base URL 规范成对应的 endpoint。',
+      subtitle: '切换后会自动更新 Base URL 的接口路径。',
       bodyPadding: EdgeInsets.fromLTRB(
         spacing.lg,
         spacing.sm,
@@ -210,7 +211,6 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       context: context,
       mode: AppBottomSheetMode.adaptive,
       title: '选择 Side Model',
-      subtitle: '默认留空时，辅助模型会跟随当前主模型。',
       bodyPadding: EdgeInsets.fromLTRB(
         spacing.lg,
         spacing.sm,
@@ -972,34 +972,24 @@ class _ApiStyleSelectionSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
     const styles = <ApiStyle>[
       ApiStyle.responses,
       ApiStyle.chatCompletions,
       ApiStyle.anthropicMessages,
     ];
 
-    return ListView.builder(
+    return ListView.separated(
       shrinkWrap: true,
       itemCount: styles.length,
+      separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
       itemBuilder: (context, index) {
         final style = styles[index];
-        final selected = style == selectedStyle;
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: selected
-              ? Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: colors.workflowRunning,
-                    shape: BoxShape.circle,
-                  ),
-                )
-              : const SizedBox(width: 8, height: 8),
-          title: Text(style.displayTitle),
-          subtitle: Text(style.protocolStyle),
-          onTap: () => Navigator.of(context).pop(style),
+        return AppChoiceTile(
+          title: style.displayTitle,
+          detail: style.protocolStyle,
+          selected: style == selectedStyle,
+          onSelect: () => Navigator.of(context).pop(style),
         );
       },
     );
@@ -1017,46 +1007,27 @@ class _SideModelSelectionSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    return ListView(
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    return ListView.separated(
       shrinkWrap: true,
-      children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: (selectedModelId == null || selectedModelId!.isEmpty)
-              ? Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: colors.workflowRunning,
-                    shape: BoxShape.circle,
-                  ),
-                )
-              : const SizedBox(width: 8, height: 8),
-          title: const Text('与主模型一致'),
-          subtitle: const Text('默认缺省'),
-          onTap: () => Navigator.of(context).pop(''),
-        ),
-        ...models.map((model) {
-          final selected = model.id == selectedModelId;
-          return ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: selected
-                ? Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: colors.workflowRunning,
-                      shape: BoxShape.circle,
-                    ),
-                  )
-                : const SizedBox(width: 8, height: 8),
-            title: Text(model.displayName),
-            subtitle: Text(model.id),
-            onTap: () => Navigator.of(context).pop(model.id),
+      itemCount: models.length + 1,
+      separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return AppChoiceTile(
+            title: '与主模型一致',
+            selected: selectedModelId == null || selectedModelId!.isEmpty,
+            onSelect: () => Navigator.of(context).pop(''),
           );
-        }),
-      ],
+        }
+        final model = models[index - 1];
+        return AppChoiceTile(
+          title: model.displayName,
+          detail: model.id == model.displayName ? null : model.id,
+          selected: model.id == selectedModelId,
+          onSelect: () => Navigator.of(context).pop(model.id),
+        );
+      },
     );
   }
 }

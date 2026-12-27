@@ -7,6 +7,7 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -595,12 +596,67 @@ void main() {
     expect(find.text('OpenAI Responses'), findsWidgets);
     expect(find.text('OpenAI Chat Completions'), findsOneWidget);
     expect(find.text('Anthropic Messages'), findsOneWidget);
+    final choices = find.byType(AppChoiceTile);
+    expect(choices, findsNWidgets(3));
+    expect(tester.getSemantics(choices.first),
+        containsSemantics(isSelected: true));
     expect(find.text('responses'), findsOneWidget);
     expect(find.text('chat_completions'), findsOneWidget);
     expect(find.text('anthropic_messages'), findsOneWidget);
     expect(find.text('Responses API'), findsNothing);
     expect(find.text('Chat Completions'), findsNothing);
     expect(find.text('适合 OpenAI Responses 兼容接口。'), findsNothing);
+  });
+
+  testWidgets('side model marks the current choice without repeating its id',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        initialProvider: const LlmProviderConfig(
+          id: 'example',
+          name: '示例',
+          apiKey: 'test-key',
+          baseUrl: 'https://api.example.com/v1/responses',
+          models: [
+            LlmProviderModel(id: 'fallback-id', name: ''),
+            LlmProviderModel(id: 'separate-id', name: '辅助模型'),
+          ],
+          sideModelId: 'fallback-id',
+        ),
+        repository: await _createRepository(),
+        discoveryService: _FakeDiscoveryService(),
+        testService: _FakeModelTestService(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('provider-form-side-model-select'));
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    final choices = find.byType(AppChoiceTile);
+    expect(choices, findsNWidgets(3));
+    expect(find.descendant(of: choices, matching: find.text('fallback-id')),
+        findsOneWidget);
+    expect(find.descendant(of: choices, matching: find.text('separate-id')),
+        findsOneWidget);
+    expect(find.text('默认缺省'), findsNothing);
+    expect(tester.getSemantics(choices.at(1)),
+        containsSemantics(isSelected: true));
+    await tester.tap(choices.at(2));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: field, matching: find.text('辅助模型')),
+        findsOneWidget);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(choices.at(2)),
+        containsSemantics(isSelected: true));
+    await tester.tap(choices.first);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: field, matching: find.text('与主模型一致')),
+        findsOneWidget);
   });
 
   testWidgets('manual api style selection rewrites base url before save',
