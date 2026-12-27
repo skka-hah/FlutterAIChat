@@ -138,7 +138,15 @@ void main() {
         ),
       ),
     ));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    // Upload progress replaces decoder feedback, even after the first frame.
+    final transfer = find.byType(ActionMark);
+    expect(transfer, findsOneWidget);
+    expect(tester.widget<ActionMark>(transfer).glyph, ActionGlyph.process);
+    expect(tester.widget<ActionMark>(transfer).running, isTrue);
+    expect(find.bySemanticsLabel('正在准备图片'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(ImageLoadingMark), findsNothing);
   });
 
