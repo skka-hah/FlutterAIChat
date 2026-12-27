@@ -2,7 +2,9 @@
 
 一个基于 Flutter 的 AI Chat 应用原型，聚焦多会话聊天、流式回复、工具调用、结构化交互，以及面向长对话与多步任务的 Agent 体验。
 
-示例 APK 位于 [FlutterAIChat-public-release.apk](./FlutterAIChat-public-release.apk)。
+**Android 下载** · [正式版本](https://github.com/skka-hah/FlutterAIChat/releases) · [分支验收包](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+event%3Apush+is%3Asuccess) · [签名与校验说明](./docs/ci/README.md#android-交付)
+
+正式版本由维护者审核后发布。临时体验请登录 GitHub，选择目标分支上通过检查的提交，在 Artifacts 下载带 `preview` 的压缩包。验收包保留 14 天，应用名带 `(CI)`。
 
 适合关注这些方向的读者快速了解：
 
@@ -12,7 +14,6 @@
 
 ## Screenshots
 
-- 可直接下载示例安装包：[FlutterAIChat-public-release.apk](./FlutterAIChat-public-release.apk)
 - 当前界面示例覆盖了联网搜索、工具工作流和 artifact 可视化回答
 
 | 联网搜索与答案整理 | 工具卡片与结构化工作流 | Artifact 可视化回答 |

@@ -43,6 +43,15 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
+
+# Distribute Android builds outside Git. Keep signing material private.
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+/android/key.properties
 
 # FVM Version Cache
 .fvm/

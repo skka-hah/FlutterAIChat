@@ -17,19 +17,21 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Read repository Flutter version
         id: sdk
         run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ steps.sdk.outputs.version }}
           channel: stable
           cache: true
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
@@ -57,3 +59,94 @@ jobs:
           python3 scripts/ci/check_history.py build/ci/tests.json --checks \
             paths=${{ steps.paths.outcome }} lockfile=${{ steps.lockfile.outcome }} \
             analyze=${{ steps.analyze.outcome }} android=${{ steps.android.outcome }}
+      - name: Build isolated Android preview
+        id: preview
+        if: github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          ORG_GRADLE_PROJECT_androidDelivery: preview
+        run: |
+          # Flutter regenerates the registrant without dev-only plugins.
+          flutter build apk --release
+          git diff --exit-code -- pubspec.lock
+          python3 scripts/ci/package_android.py preview
+      - name: Upload APK and checksum
+        id: upload
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.preview.outputs.name }}
+          path: |
+            ${{ steps.preview.outputs.apk }}
+            ${{ steps.preview.outputs.apk }}.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Link the verified preview
+        if: steps.upload.outcome == 'success'
+        env:
+          LINK: ${{ steps.upload.outputs.artifact-url }}
+          DIGEST: ${{ steps.preview.outputs.sha256 }}
+        run: |
+          echo "### [Android preview · $GITHUB_SHA]($LINK)" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK SHA-256 \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and check unsigned tag candidate
+        id: unsigned
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          ORG_GRADLE_PROJECT_androidDelivery: unsigned
+        run: |
+          flutter build apk --release
+          git diff --exit-code -- pubspec.lock
+          python3 scripts/ci/package_android.py unsigned
+      - name: Transfer checked APK to the signing job
+        if: steps.unsigned.outcome == 'success'
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: android-release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.verify.outputs.candidate }}
+          path: build/app/outputs/flutter-apk
+          merge-multiple: true
+      - name: Verify the tag still refers to this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+      - name: Sign and verify the tagged APK
+        id: package
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: python3 scripts/ci/package_android.py release
+      - name: Prepare a draft for human review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.package.outputs.apk }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
+            --verify-tag --draft --generate-notes --title "Flutter AI Chat $GITHUB_REF_NAME"
