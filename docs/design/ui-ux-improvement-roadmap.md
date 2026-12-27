@@ -1,5 +1,7 @@
 # UI/UX 改进路线图
 
+> 本文保留早期路线和探索记录。当前控件、阅读排版、操作分工和验收依据见[聊天界面与交互规范](chat-interaction-standard.md)。动效以[动效设计系统](motion-design-system.md)为准。
+
 ## 概述
 
 本文档记录 FlutterAIChat 项目的 UI/UX 改进计划，基于对现有设计系统的分析，提出系统化的优化方案。

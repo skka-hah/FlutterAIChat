@@ -150,6 +150,68 @@ void main() {
       },
     );
 
+    testWidgets('a titled sheet exposes one accessible close action',
+        (tester) async {
+      await tester.pumpWidget(
+        const _Harness(
+          mode: AppBottomSheetMode.adaptive,
+          body: SizedBox(height: 110),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final close = find.byTooltip('关闭');
+      expect(close, findsOneWidget);
+      expect(tester.getSize(close).shortestSide, greaterThanOrEqualTo(44));
+      final route = ModalRoute.of(tester.element(close))!;
+      expect(route.barrierColor!.a, closeTo(.21, .01));
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    });
+
+    testWidgets('a custom header owns its close action', (tester) async {
+      await tester.pumpWidget(
+        const _Harness(
+          mode: AppBottomSheetMode.adaptive,
+          title: null,
+          subtitle: null,
+          body: Row(children: [Text('附件'), AppSheetCloseButton()]),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('关闭'), findsOneWidget);
+    });
+
+    testWidgets('keyboard and large text preserve both header and content',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 620);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        const _Harness(
+          mode: AppBottomSheetMode.adaptive,
+          title: '这个对话有比较长的标题',
+          subtitle: '对话中的文字很长时，仍然可以查看提示和操作内容。',
+          body: SingleChildScrollView(child: Text('继续编辑')),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('关闭').hitTestable(), findsOneWidget);
+      expect(find.text('继续编辑').hitTestable(), findsOneWidget);
+      expect(
+          tester.getBottomLeft(find.text('继续编辑')).dy, lessThanOrEqualTo(320));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('tapping barrier dismisses sheet', (tester) async {
       await tester.pumpWidget(
         const _Harness(

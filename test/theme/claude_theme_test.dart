@@ -11,8 +11,11 @@ void main() {
     expect(theme.brightness, Brightness.light);
     expect(theme.core.typography.documentFontFamily, 'SourceSerif4');
     expect(theme.core.typography.uiFontFamily, 'AnthropicSans');
-    expect(theme.chatBackground, const Color(0xFFF9F8F5));
-    expect(theme.assistantSurface, const Color(0xFFF9F8F5));
+    expect(theme.chatBackground, const Color(0xFFFCFBF9));
+    expect(theme.assistantSurface, const Color(0xFFFCFBF9));
+    expect(theme.paper, Colors.white);
+    expect(theme.userBubbleSurface, const Color(0xFFF0EFEB));
+    expect(theme.workflowRunning, const Color(0xFFB75132));
     expect(theme.toolWorkflowSurface, const Color(0xFFF1EFEA));
   });
 

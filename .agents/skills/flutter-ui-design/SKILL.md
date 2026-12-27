@@ -5,6 +5,10 @@ description: 在为本项目新建页面/组件、重做视觉风格、或用户
 
 # Flutter UI Design
 
+## 项目评审依据
+
+先核对[聊天界面与交互规范](../../../docs/design/chat-interaction-standard.md)。按钮形状、图标、导航材质、草稿与队列、语音和待处理面板按该规范分工。聊天操作使用 `AppChatIcon`，命中区与视觉大小分别检查。底部菜单禁止只排等权文本和分隔线。使用动作分组、选中状态、内容预览或直接控件呈现行为，并核对关闭与返回的焦点。
+
 ## 你的默认倾向是问题本身
 
 无引导时你会收敛到高概率的"安全"设计：灰白卡片、均匀的 16px 间距、默认 Material 控件观感、没有动效、所有元素同等强调。这不是错误，但它是"AI 味"——可预测、无记忆点。本 skill 的目的就是把输出推离这个分布中心。
@@ -27,19 +31,19 @@ description: 在为本项目新建页面/组件、重做视觉风格、或用户
 ### 排版（最高杠杆）
 
 - 一律走 `AppTypography` 工厂：`documentStyle`（阅读正文）、`uiStyle`（界面控件）、`codeStyle`（代码/数据）。三族字体（AnthropicSans / NotoSansCJKSC / JetBrainsMono）已打包，不要引入新字体或 google_fonts。
-- 层级靠**尺寸跳跃 + 字重 + 颜色**三者配合，不要只差 2px。标题与正文的字号比要敢于拉开（如 1.5–2 倍），次要信息用 `semantic.text` 里的弱化色而不是缩小字号。
+- 阅读排版遵循共享正文与标题规格。用段距、字号和字重区分层级，次要信息用 `semantic.text` 里的弱化色而不是缩小字号。
 - 等宽字体（JetBrainsMono）是风格资产：数字、ID、快捷键、状态值用它能立刻产生"工具感"。
 
 ### 颜色
 
-- 只从 `context.appThemeSpec` 的 semantic token 取色（surfaces / text / state / interaction），新颜色先进 `AppThemeSpec` 再使用。两个主题（claude / olivePaper）都要给值。
+- 只从 `context.appThemeSpec` 的 semantic token 取色（surfaces / text / state / interaction），新颜色先进 `AppThemeSpec` 再使用。覆盖主题目录的所有配色，预览和布局可扩展到第三套及更多。
 - 配色策略：一个主导面 + 少量锐利点缀，优于把强调色均匀涂在十个地方。胆怯的"每处都加一点点色"比纯灰更平庸。
-- 暖纸底色是项目身份，新表面要和它协调（同温），不要引入冷灰白卡片打破整体温度。
+- 默认 Claude 主题保留微暖阅读底和清晰的实底浮层。其他主题使用相同组件语义与各自色值。
 
 ### 空间与构图
 
 - 间距/圆角只用 `AppSpacing`（xxs–xl）和 `AppRadius`（sm/md/lg/pill）。节奏要有对比：组内紧、组间松，全部 `lg` 等距是没有节奏。
-- 不是所有内容都要装进卡片。留白、分组标题、一条 hairline 往往比再套一层 Container + 边框更高级。先删层级，再加装饰。
+- 不是所有内容都要装进卡片。通过分组、操作形状和选中反馈建立层次。分隔线只能辅助，不能承担全部层次。
 - 敢于不对称：一个放大的关键元素 + 退后的次要元素，比均匀网格更有构图感。
 
 ### 动效

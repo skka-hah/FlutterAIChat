@@ -31,10 +31,10 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
   factory AppThemeSpec.claude() {
     // Warm neutral canvas, lifted paper, and a restrained terracotta accent.
     const surfaces = AppSurfaceSemanticTokens(
-      pageBackground: Color(0xFFF9F8F5),
-      panelBackground: Color(0xFFFFFEFC),
-      readingSurface: Color(0xFFF9F8F5),
-      userBubbleSurface: Color(0xFFEFEDE7),
+      pageBackground: Color(0xFFFCFBF9),
+      panelBackground: Color(0xFFFFFFFF),
+      readingSurface: Color(0xFFFCFBF9),
+      userBubbleSurface: Color(0xFFF0EFEB),
       toolInlineSurface: Color(0xFFF1EFEA),
       toolResultSurface: Color(0xFFEAE8E2),
       dangerSurface: Color(0xFFFCF0ED),

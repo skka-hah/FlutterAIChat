@@ -63,11 +63,11 @@ void main() {
     final spec = AppTheme.light().extension<AppThemeSpec>();
 
     expect(theme.colorScheme.brightness, Brightness.light);
-    expect(theme.scaffoldBackgroundColor, const Color(0xFFF9F8F5));
+    expect(theme.scaffoldBackgroundColor, const Color(0xFFFCFBF9));
     expect(spec, isNotNull);
     expect(spec!.id, 'claude');
-    expect(spec.chatBackground, const Color(0xFFF9F8F5));
-    expect(spec.settingsPanelBackground, const Color(0xFFFFFEFC));
+    expect(spec.chatBackground, const Color(0xFFFCFBF9));
+    expect(spec.settingsPanelBackground, const Color(0xFFFFFFFF));
     expect(spec.toolWorkflowSurface, const Color(0xFFF1EFEA));
     expect(
       theme.inputDecorationTheme.hintStyle?.color,
@@ -78,8 +78,8 @@ void main() {
   test('claude theme exposes the semantic tokens that drive the UI', () {
     final spec = AppThemeSpec.claude();
 
-    expect(spec.semantic.surfaces.pageBackground, const Color(0xFFF9F8F5));
-    expect(spec.semantic.surfaces.readingSurface, const Color(0xFFF9F8F5));
+    expect(spec.semantic.surfaces.pageBackground, const Color(0xFFFCFBF9));
+    expect(spec.semantic.surfaces.readingSurface, const Color(0xFFFCFBF9));
     expect(spec.semantic.surfaces.toolResultSurface, const Color(0xFFEAE8E2));
     expect(spec.semantic.text.primary, const Color(0xFF22221F));
     expect(spec.semantic.text.secondary, const Color(0xFF585752));

@@ -1,5 +1,7 @@
 # Flutter Chat UI Prompts
 
+Use the [chat UI and interaction standard](chat-interaction-standard.md) for control variants, semantic icons, materials, type, states and release checks. Apply it to each screen and the complete conversation workflow.
+
 ## Product Aesthetic
 
 The chat experience should feel immersive, calm, and premium.
@@ -33,13 +35,17 @@ Target impression:
 - In tight spaces such as the composer, answer footer and mobile toolbars, use a single familiar icon per action. Avoid placing a label beside an icon that already conveys the same meaning.
 - Use a short text action when the symbol alone would be ambiguous. Pair an icon and a visible label only when both are necessary to explain the action or prevent a costly mistake.
 - Give icon buttons an accessible action name, a long-press or hover tooltip and a comfortable hit area. Show a clear pressed state and distinguish changes of state by shape as well as color.
-- Keep details in the opened surface. The composer uses a microphone for dictation, a waveform for continuous conversation and a square for stop. An answer uses a group of site icons to open a bottom sheet containing the full list of sources.
+- Use `AppChatIcon` for shared actions and maintain a minimum 44 × 44 target. One microphone becomes a live meter during dictation. Editing stops capture. Playback belongs to the answer footer.
+- Use a send arrow for a valid draft, including during generation. With an empty draft a cancellable answer exposes a stop square in the same slot. Do not label that button with a delivery mode. The latest three queued previews sit above the composer, one line each. Earlier entries expand in place.
+- One group of site icons opens all referenced and successfully read pages. A separate question badge counts pending decisions. Show only the current item and position when expanded.
 - Check compact layouts at narrow phone widths and large text sizes. Preserve the tap targets, spacing and the readability of adjacent content.
 
 ## Chat-Page Rules
 
 - The chat page is a reading surface first and an interaction surface second. Both must feel deliberate.
-- The top bar should provide orientation and access, but it must not dominate the page.
+- The model selector is centered between the menu and new conversation controls. Native Liquid Glass belongs to floating navigation on supported iOS versions. Leave body text and settings on readable surfaces.
+- When editing, reserve the full top line for text and put actions below it. An unfocused empty composer returns to one line.
+- Menus, drawers and sheets must not rely on equal text rows with separators or whitespace alone. Use explicit action groups, differentiated selected states and meaningful control silhouettes. An icon repeated next to every label does not establish hierarchy.
 - Message rhythm matters: group related content cleanly, avoid noisy separators, and preserve vertical breathing room.
 - User and assistant messages should be visually distinguishable without creating a childish “two toy bubbles” effect.
 - User messages should feel like question anchors, not oversized chat balloons.
