@@ -150,7 +150,8 @@ Labs 的新建偏好和连接令牌沿用进程内语义。冷启动不自动连
 ### 5.1 Standard 的能力上限
 
 - 保留联网、按需听写和通知、用户主动选图、拍照、文档、保存、分享，以及交由系统界面确认的日历等能力。按平台核准最终清单。拒绝某项授权时仅停用相应能力。
-- Android Standard 优先使用系统选图。单独关闭依赖广泛读取的最近照片枚举，不整体关闭附件面板。移除不需要的 `READ_MEDIA_IMAGES`、`READ_MEDIA_VISUAL_USER_SELECTED` 和插件合入的旧存储读取权限，验证保存图片、相机、粘贴、文件选择和系统分享。保留 iOS 必需的用途说明。此调整会改变 Standard 近照入口，需在验收时确认。[Google Play 照片访问规则](https://support.google.com/googleplay/android-developer/answer/16935362)
+- Android 两版共用附件面板和图片读取权限。打开时只查询授权状态，点击「开启照片预览」才申请权限。完整或部分授权后只查询系统允许访问的最近 24 张图片，拒绝后仍可系统选图或拍照。共用清单声明 `READ_MEDIA_IMAGES` 和 `READ_MEDIA_VISUAL_USER_SELECTED`，旧版 `READ_EXTERNAL_STORAGE` 限 API 32 及以下。保留 iOS 必需的用途说明。
+- 送审前按[Google Play 照片访问规则](https://support.google.com/googleplay/android-developer/answer/16935362?hl=zh-Hans)评估核心用途和系统选择器的局限。用户主动授权和自定义预览本身不能证明广泛读取的必要性。
 - 维持 [HTML 小应用](2026-12-27-html-applications.md) 的七类模块上限。工具目录、指南、历史打开、SDK 注入和执行端都受同一限制。原生执行前后复核前台实例、原会话、用户同意和禁用项。`chat.attach` 只追加可编辑草稿。两个产品的 `window.artifact` 均不可获取 Shell、任意宿主通道或手机操控授权。
 - Standard 禁止 DSH 客户端、宿主和下载入口、Linux 根文件系统、通用命令执行桥、跨应用读屏及操控服务。无障碍自动化、悬浮窗、录屏服务、全盘访问、安装其他应用等不进入第一期任一产品。后续如需新增，只能在 Labs 逐项评审。普通无障碍语义和朗读继续保留。
 

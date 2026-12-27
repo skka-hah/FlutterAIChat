@@ -8,7 +8,6 @@ import 'dsh/dsh_settings.dart';
 
 /// The only production composition that imports the optional DSH client.
 List<Override> labsOverrides() => [
-      isLabsProductProvider.overrideWithValue(true),
       productSettingsProvider
           .overrideWithValue((context) => const DshSettings()),
       additionalBackendIdsProvider.overrideWithValue(const {dshBackendId}),

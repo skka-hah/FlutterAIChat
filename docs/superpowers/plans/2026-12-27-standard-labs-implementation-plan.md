@@ -85,8 +85,8 @@ APP_PACKAGE=com.skka.ai_chat.labs \
 - [x] 核验 `lib/repositories/llm_local_defaults.dart` 和设置回退。无私有文件时可首启、添加提供方、设置模型。原有选择不覆盖。保留测试脚本的独立凭据注入。
 - [ ] 在真机逐项验收无凭据的搜索、图片生成和语音引擎提示，以及 iOS 本机选择、云端实际使用与隐私告知。
 - [x] 调试路由只在 Debug 装配。同步检查 `lib/main.dart`、`lib/widgets/chat_drawer.dart`、`lib/pages/chat_page.dart`，防止入口失效或通过 URI 直达。使用 `test/main_initial_route_test.dart` 验证实际路由集合，覆盖路径、片段和未知路由。
-- [x] Android Standard 在 `chat_photo_sheet.dart` 单独拆出“最近照片”条件，使用系统选图。检查 `photo_manager` 合并权限及 `chat_attachment_gallery_save_service.dart` 的字节图片和 iOS 保存路径。Android 在支持的系统上使用原生仅写入路径。
-- [ ] 在真机验证不授权读取相册也能拍照、选图、分享和保存。
+- [x] Standard 和 Labs 共用 `chat_photo_sheet.dart` 的最近照片预览和系统选图。点击开启预览才申请图片读取权限，部分授权时只预览已授权图片。检查 `photo_manager` 合并权限及 `chat_attachment_gallery_save_service.dart` 的字节图片和 iOS 保存路径。Android 在支持的系统上使用原生仅写入路径。
+- [ ] 在真机分别验证照片的完整授权、部分授权和撤销，拒绝后仍能拍照、选图、分享和保存。
 - [x] 检查 `ApplicationCapabilities`、`ApplicationSession`、`ApplicationPage` 和会话文件入口。旧应用、篡改声明、脚本伪造方法、后台页面及迟到回调都不能进入 Labs 执行器。普通用户主动使用的 OCR、扫码、分享和草稿回填保持可用。
 
 验收复用 `test/repositories/llm_local_defaults_test.dart`、`test/repositories/app_settings_repository_test.dart`、`test/services/attachments/chat_attachment_gallery_save_service_test.dart`、`test/services/application/` 和 `integration_test/application_runtime_test.dart`。系统授权与真实 WebView 行为需要设备验证。

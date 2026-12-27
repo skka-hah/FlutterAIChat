@@ -2,9 +2,22 @@
 
 对应[实施计划](2026-12-27-standard-labs-implementation-plan.md)与[产品隔离设计](../specs/2026-12-27-standard-labs-architecture.md)。复跑步骤见[本地回归](../../ci/README.md#本地复核)、[Android 隔离验收](../../ci/README.md#android-隔离验收)和[iOS、Web 检查](../../ci/README.md#ios-和-web-隔离验收)。
 
-## 验收范围
+## 换用 `com.skka` 后的补充验收
 
-> 本文记录切换到 `com.skka` 前的构建，摘要、安装身份、权限和覆盖升级结论只适用于当时的版本。当前规则见[产品架构](../specs/2026-12-27-standard-labs-architecture.md)和[交付检查](../../ci/README.md#android-隔离验收)。
+两个 Android 产品均在附件面板提供可选的最近照片预览。用 Android 15 arm64 专用模拟器并装 Standard 和 Labs 调试包。系统分配了不同的 UID。放入两张测试图，未配置模型或发送消息。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 首次打开 Standard 附件面板，点击「开启照片预览」后拒绝 | 打开面板时无权限弹窗。拒绝后仍能打开系统选图器查看两张图片，取消不添加附件 |
+| 再次打开面板，仅授权一张 | 应用只显示这一张，可选中并加入草稿。系统的完整图片读取授权保持关闭 |
+| 首次打开 Labs，再允许访问所有图片 | Labs 未继承 Standard 的授权。授权后显示两张，Standard 重新启动后仍只能预览一张 |
+| 在系统撤销 Standard 的授权后重开 | Standard 不再展示照片，系统选图入口仍在。Labs 的完整授权未受影响 |
+
+两个 Debug APK 的 SHA-256 前缀分别为 `d2b258ae33b5` 和 `9372d726434a`。结果限上述模拟器与构建，仍需真机复核。当前规则见[产品架构](../specs/2026-12-27-standard-labs-architecture.md)和[交付检查](../../ci/README.md#android-隔离验收)。
+
+## 更名前的验收范围
+
+> 以下各节记录更名前的构建，摘要、安装身份、权限和覆盖升级结论只适用于当时的版本。
 
 Android 两个入口、两个包、同一套公共 App Agent。Standard 使用原应用身份。Labs 独立安装，保留远端 DSH 和可选的 Android arm64 调试宿主。Linux、跨应用操作和 Labs 独立发布留在后续阶段。
 

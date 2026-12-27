@@ -30,7 +30,7 @@ Flutter AI Chat 不是一个只负责“发请求拿文本”的聊天壳。
 
 Standard 的 `lib/main.dart` 和 Labs 的 `lib/main_labs.dart` 复用 `lib/bootstrap/start_app.dart`。启动容器决定可用实现，持久化会话决定后端归属，执行时重新检查可用性与授权。详见[会话后端边界](chat-session-backend-boundary.md)。
 
-Android 使用 `standard` 和 `labs` 两套源码集、Manifest 与应用身份。公共 Activity 依赖产品注册入口，只有 Labs 编译 DSH 宿主与通道。Android Standard 使用系统选图，无需读取整个相册。HTML 小应用由当前页面按声明、策略和用户确认调用有限模块，两种产品均不向脚本暴露 DSH。
+Android 使用 `standard` 和 `labs` 两套源码集与应用身份。公共 Activity 依赖产品注册入口，只有 Labs 编译 DSH 宿主与通道。公共 Manifest 声明图片读取权限。两版均支持系统选图和用户授权后的最近照片预览。HTML 小应用由当前页面按声明、策略和用户确认调用有限模块，两种产品均不向脚本暴露 DSH。
 
 ## 总体分层
 

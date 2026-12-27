@@ -162,8 +162,10 @@ flowchart TD
 
 | Android 产品 | 安装身份 | 可用能力 |
 | --- | --- | --- |
-| Standard | `com.skka.ai_chat` | 本地 App Agent，可使用 DeepSeek 等模型。使用系统选图，不申请读取整个相册。 |
+| Standard | `com.skka.ai_chat` | 本地 App Agent，可使用 DeepSeek 等模型。 |
 | Labs | `com.skka.ai_chat.labs` | 同一套 App Agent，另有远端 DSH 和可选的 Android arm64 端内宿主。 |
+
+两版都支持拍照和系统选图。在附件面板点击「开启照片预览」后，系统会请求相册权限。允许访问部分照片时只展示授权范围内的最近照片，拒绝后仍能使用系统选图。两版当前都没有无障碍控制服务、悬浮窗或全盘访问权限。
 
 两版可以并装，数据和授权各自独立。Android 预览包使用 `com.skka.ai_chat.ci`。换用 `com.skka` 前缀后，Android 会将新包作为独立应用安装。原安装中的会话、密钥、授权和端内宿主数据不会自动迁移，请保留原应用。后续同包名、同签名升级时，Standard 保留已有外部会话的绑定，提示当前版本不可用，可以另开本地对话。
 

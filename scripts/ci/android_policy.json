@@ -8,8 +8,10 @@
     "preview": {"variant": "standardRelease", "label": "Flutter AI Chat (CI)", "suffix": ".ci", "signing": "debug"},
     "release": {"variant": "standardRelease", "label": "ai_chat", "signing": "pinned"}
   },
-  "permissions": ["RECORD_AUDIO", "POST_NOTIFICATIONS", "INTERNET", "ACCESS_NETWORK_STATE"],
-  "labsPermissions": ["READ_MEDIA_IMAGES", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE"],
+  "permissions": [
+    "RECORD_AUDIO", "POST_NOTIFICATIONS", "INTERNET", "ACCESS_NETWORK_STATE",
+    "READ_MEDIA_IMAGES", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE"
+  ],
   "components": {
     "activity": {
       "com.skka.ai_chat.MainActivity": {"exported": true},

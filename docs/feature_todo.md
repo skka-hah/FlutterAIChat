@@ -6,7 +6,7 @@
 
 ### Standard 与 Labs 双产品
 
-- Android 已分开入口、包名、权限与交付检查。继续用真机验证升级、分享、通知、授权拒绝和端内会话恢复。后续按[实施计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)推进 Labs 的端内 DSH、Linux 计算任务和设备操作。
+- Android 已分开入口、包名与交付检查，两版共用相册权限。继续用真机验证同包名升级、分享、通知、照片权限变更和端内会话恢复。送审前核实照片读取是否满足目标商店的用途要求。后续按[实施计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)推进 Labs 的端内 DSH、Linux 计算任务和设备操作。
 
 ### 整体重新梳理下切换group时的操作，明确切换group的行为，然后同时梳理清楚哪些组件属于一个session，为后续多消息并行做准备
 

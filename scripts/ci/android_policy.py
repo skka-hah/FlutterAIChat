@@ -112,6 +112,9 @@ def check_manifest(elements, product, expected_version, *, config_split=False):
             permission = attrs['name']
             if permission == 'android.permission.READ_EXTERNAL_STORAGE' and attrs.get('maxSdkVersion') != '32':
                 raise ValueError('Legacy media access must stop at API 32')
+            if permission in {'android.permission.READ_MEDIA_IMAGES',
+                              'android.permission.READ_MEDIA_VISUAL_USER_SELECTED'} and 'maxSdkVersion' in attrs:
+                raise ValueError('Unexpected SDK limit on photo access')
             permissions.add(permission)
         if tag == 'permission' and (attrs['name'] != dynamic or attrs.get('protectionLevel') != '2'):
             raise ValueError('Unexpected custom permission')
@@ -139,8 +142,7 @@ def check_manifest(elements, product, expected_version, *, config_split=False):
         raise ValueError('Unexpected split identifier on base APK')
     if apps[0].get('label') != product.rules['label']:
         raise ValueError('Wrong product label')
-    allowed = POLICY['permissions'] + (POLICY['labsPermissions'] if product.labs else [])
-    expected = {'android.permission.' + permission for permission in allowed} | {dynamic}
+    expected = {'android.permission.' + permission for permission in POLICY['permissions']} | {dynamic}
     if permissions != expected:
         raise ValueError(f'Permission difference: {sorted(permissions ^ expected)}')
     expected = {(tag, key) for tag, values in POLICY['components'].items() for key in values}

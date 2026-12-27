@@ -1,10 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-import '../bootstrap/product_composition.dart';
 import '../models/chat/chat_attachment.dart';
 import '../services/attachments/chat_attachment_picker_service.dart';
 import '../services/attachments/image_picker_chat_attachment_picker_service.dart';
@@ -35,12 +33,6 @@ Future<({List<ChatAttachment> items, ComposerAction? action})>
   if (!native && !allowStop && alternate == null && picker != null) {
     return (items: await picker.pickImages(), action: null);
   }
-  // Android Standard can open all four system actions without asking for
-  // library access. Even a permission-state query belongs to the preview.
-  final recentPhotos = native &&
-      (defaultTargetPlatform == TargetPlatform.iOS ||
-          ProviderScope.containerOf(context, listen: false)
-              .read(isLabsProductProvider));
   final choice = await showAppBottomSheet<_Choice>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
@@ -51,7 +43,6 @@ Future<({List<ChatAttachment> items, ComposerAction? action})>
           context.appThemeSpec.core.spacing.lg),
       body: _PhotoSheet(
           native: native,
-          recentPhotos: recentPhotos,
           canAttach: picker != null,
           allowStop: allowStop,
           alternate: alternate));
@@ -101,12 +92,10 @@ class _Choice {
 class _PhotoSheet extends StatefulWidget {
   const _PhotoSheet(
       {required this.native,
-      required this.recentPhotos,
       required this.canAttach,
       required this.allowStop,
       required this.alternate});
   final bool native;
-  final bool recentPhotos;
   final bool canAttach;
   final bool allowStop;
   final ComposerAction? alternate;
@@ -125,10 +114,11 @@ class _PhotoSheetState extends State<_PhotoSheet> {
   @override
   void initState() {
     super.initState();
-    if (widget.recentPhotos) _load(false);
+    if (widget.native) _load(false);
   }
 
   Future<void> _load(bool request) async {
+    if (request && _busy) return;
     if (request) setState(() => _busy = true);
     try {
       final state = request
@@ -210,7 +200,7 @@ class _PhotoSheetState extends State<_PhotoSheet> {
             ]),
             if (widget.canAttach) SizedBox(height: gap.lg),
           ],
-          if (widget.recentPhotos) ...[
+          if (widget.native) ...[
             if (photos != null && photos.isNotEmpty)
               SizedBox(
                   height: 110,
@@ -273,8 +263,6 @@ class _PhotoSheetState extends State<_PhotoSheet> {
                 photos?.isNotEmpty == true ||
                 (photos == null && !_denied))
               SizedBox(height: gap.sm),
-          ],
-          if (widget.native) ...[
             AppActionGroup(children: [
               action('拍照', Icons.photo_camera_outlined,
                   const _Choice(camera: true)),

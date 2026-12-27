@@ -20,8 +20,11 @@ def manifest(product):
         ('application', {'label': product.rules['label'], 'debuggable': '4294967295' if product.debug else '0'}),
         ('uses-permission', {'name': product.package + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'}),
     ]
-    for permission in POLICY['permissions'] + (POLICY['labsPermissions'] if product.labs else []):
-        values.append(('uses-permission', {'name': 'android.permission.' + permission, 'maxSdkVersion': '32'}))
+    for permission in POLICY['permissions']:
+        attrs = {'name': 'android.permission.' + permission}
+        if permission == 'READ_EXTERNAL_STORAGE':
+            attrs['maxSdkVersion'] = '32'
+        values.append(('uses-permission', attrs))
     for tag, components in POLICY['components'].items():
         for component, rules in components.items():
             attrs = {'name': component, 'exported': '4294967295' if rules.get('exported') else '0'}
@@ -132,10 +135,29 @@ class AndroidPolicyTests(unittest.TestCase):
                 with self.subTest(channel=channel, key=key), self.assertRaises(ValueError):
                     check_manifest(elements, product, ('2.0.3', '17'))
 
+    def test_both_products_support_photo_access_with_legacy_storage_capped(self):
+        for channel in ('standardRelease', 'labsRelease'):
+            product = Product(channel)
+            for name in ('READ_MEDIA_IMAGES', 'READ_MEDIA_VISUAL_USER_SELECTED', 'READ_EXTERNAL_STORAGE'):
+                with self.subTest(channel=channel, name=name):
+                    items = manifest(product)
+                    entry = next(item for item in items if item[1].get('name') == 'android.permission.' + name)
+                    with self.assertRaisesRegex(ValueError, 'Permission difference'):
+                        check_manifest([item for item in items if item != entry], product, ('2.0.3', '17'))
+                    if name == 'READ_EXTERNAL_STORAGE':
+                        del entry[1]['maxSdkVersion']
+                    else:
+                        entry[1]['maxSdkVersion'] = '32'
+                    with self.assertRaisesRegex(ValueError, 'Legacy media|SDK limit'):
+                        check_manifest(items, product, ('2.0.3', '17'))
+
     def test_each_extra_grant_export_or_foreign_authority_is_blocked(self):
         product = Product('standardRelease')
-        for extra in [('uses-permission', {'name': 'android.permission.READ_MEDIA_IMAGES'}),
+        for extra in [('uses-permission', {'name': 'android.permission.MANAGE_EXTERNAL_STORAGE'}),
+                      ('uses-permission', {'name': 'android.permission.READ_MEDIA_VIDEO'}),
                       ('uses-permission-sdk-23', {'name': 'android.permission.SYSTEM_ALERT_WINDOW'}),
+                      ('service', {'name': 'example.DeviceControl', 'exported': '0',
+                                   'permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE'}),
                       ('service', {'name': 'example.Unapproved', 'exported': '4294967295'})]:
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 check_manifest(manifest(product) + [extra], product, ('2.0.3', '17'))

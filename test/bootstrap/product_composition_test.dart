@@ -26,7 +26,6 @@ void main() {
         },
         child: Builder(builder: (context) {
           ui = ProviderScope.containerOf(context, listen: false);
-          expect(ui.read(isLabsProductProvider), labs);
           expect(ui.read(productSettingsProvider) != null, labs);
           return const SizedBox();
         }),

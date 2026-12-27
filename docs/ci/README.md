@@ -100,6 +100,8 @@ ORG_GRADLE_PROJECT_androidDelivery=unsigned \
 python3 -B scripts/ci/audit_android.py standardRelease
 ```
 
+两个 Android 产品共用图片读取权限。审计要求 `READ_MEDIA_IMAGES`、`READ_MEDIA_VISUAL_USER_SELECTED` 和仅到 API 32 的 `READ_EXTERNAL_STORAGE`，禁止额外组件、视频读取、全盘访问及无障碍控制服务。Google Play 对 `READ_MEDIA_IMAGES` 有[单独的审核要求](https://support.google.com/googleplay/android-developer/answer/16935362?hl=zh-Hans)。送审前要说明系统选图为何无法满足核心功能。若仅提供自定义预览且无法证明必要性，需调整送审构建的权限、入口和对应检查。
+
 常规验证不设置 `DSH_ANDROID_BUNDLE_DIR`。在有真实载荷的受控环境额外运行下面两行，紧接着在同一输出目录重建 Standard 和无载荷 Labs，确认没有残留。标准包即使继承不存在的载荷路径也应能独立构建。
 
 ```bash
