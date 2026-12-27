@@ -17,6 +17,33 @@ typedef HistoryHit = ({
 /// The two local stores can scan text without loading attachment contents and
 /// can page by the oldest persisted row instead of a changing UI row count.
 mixin LocalChatHistory implements ChatStorage {
+  /// Exclude reasoning, references and attachment data from both searches.
+  static const searchColumns = [
+    'id',
+    'group_id',
+    'role',
+    'status',
+    'content_type',
+    'text',
+    'timestamp',
+    'payload_json',
+  ];
+
+  /// A completed planner note is not a delivered answer, and a failed
+  /// terminal message can carry the same final-answer marker as a success.
+  static ChatMessage? searchBody(Map<String, dynamic> row) {
+    if (row['content_type'] != 'plainText') return null;
+    final assistant = row['role'] == MessageRole.assistant.name;
+    if (!assistant && row['role'] != MessageRole.user.name) return null;
+    if (assistant && row['status'] != MessageStatus.completed.name) return null;
+    final message = ChatMessage.fromMap({
+      for (final key in searchColumns) key: row[key],
+    });
+    if (assistant && message.payloadJson?['isFinalAnswer'] != true) return null;
+    // Payloads identify the record but are never part of a search result.
+    return message..payloadJson = null;
+  }
+
   /// Newest first. A null group requests only searchable columns across groups.
   Stream<Map<String, dynamic>> historyRows({int? groupId, ChatMessage? before});
 
@@ -105,13 +132,8 @@ mixin LocalChatHistory implements ChatStorage {
       final text = row['text'] as String;
       final match = pattern.firstMatch(text);
       if (match == null) continue;
-      final message = ChatMessage.fromMap(row);
-      if (!message.isUser &&
-          !(message.isAssistant &&
-              message.status == MessageStatus.completed &&
-              message.payloadJson?['isFinalAnswer'] == true)) {
-        continue;
-      }
+      final message = searchBody(row);
+      if (message == null) continue;
       final start = (match.start - 10).clamp(0, text.length);
       final end = (match.end + 60).clamp(0, text.length);
       bool splitPair(int index) =>

@@ -649,7 +649,7 @@ class WebChatStorage with LocalChatHistory {
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     // Preferences stores all message rows in one JSON array. Decode it once,
-    // without expanding payloads, references or the separate attachment store.
+    // without expanding references or the separate attachment store.
     final rows = await _groupMessages(groupId);
     if (beforeMessageId != null) {
       rows.removeWhere((row) => (row['id'] as int) >= beforeMessageId);
@@ -659,9 +659,8 @@ class WebChatStorage with LocalChatHistory {
       return time != 0 ? time : (b['id'] as int).compareTo(a['id'] as int);
     });
     for (final row in rows) {
-      yield ChatMessage.fromMap({
-        for (final key in const ['id', 'role', 'timestamp', 'text']) key: row[key],
-      });
+      final message = LocalChatHistory.searchBody(row);
+      if (message != null) yield message;
     }
   }
 

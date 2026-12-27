@@ -155,7 +155,7 @@ flowchart TD
 | `create_artifact__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
 | `create_artifact` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
-| `search_chat_history` | Context | 按关键词检索当前会话已保存的消息，返回命中处附近的文字和来源。排除当前提问、同轮补充和压缩后的续轮 |
+| `search_chat_history` | Context | 按关键词检索当前会话的用户正文和成功交付的最终回答，返回命中片段和来源。排除工具过程、系统消息和失败草稿。排除当前提问、同轮补充和压缩后的续轮 |
 | `web_search` | Web | 搜索网页与摘要，普通检索不请求图片描述 |
 | `image_search` | Web | 按画面主体查找现有照片，复用 Tavily 搜索配置，按需获取最多三张带说明的候选图 |
 | `fetch_webpage` | Web | 读取并处理指定网页，同时提取有说明的页面图片 |

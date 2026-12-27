@@ -86,6 +86,63 @@ void main() {
             isEmpty);
       });
 
+      test('tool and drawer return only user text and delivered answers',
+          () async {
+        final time = DateTime(2026);
+        Future<int> add(
+          String text, {
+          MessageRole role = MessageRole.assistant,
+          MessageContentType type = MessageContentType.plainText,
+          MessageStatus status = MessageStatus.completed,
+          bool terminal = false,
+        }) =>
+            storage.insertMessage(
+              ChatMessage(
+                role: role,
+                text: text,
+                timestamp: time,
+                contentType: type,
+                status: status,
+                payloadJson: {
+                  'agentTurnId': 1,
+                  if (terminal) 'isFinalAnswer': true,
+                },
+              ),
+              group,
+            );
+        final question = await add('帮我确认活动地点', role: MessageRole.user);
+        final answer = await add('活动地点在北门', terminal: true);
+        await add('已在检索活动地点');
+        await add('活动地点', role: MessageRole.system);
+        for (final type in MessageContentType.values) {
+          if (type != MessageContentType.plainText) {
+            await add('活动地点', type: type);
+          }
+        }
+        for (final status in MessageStatus.values) {
+          if (status != MessageStatus.completed) {
+            await add('活动地点', status: status, terminal: true);
+          }
+        }
+        final result = await executor.executeSearchChatHistory(
+            groupId: group, query: '活动地点', maxResults: 2);
+        final ids = (result.data['matches'] as List).map((m) => m['id']);
+        expect(ids, [answer, question]);
+        final history = storage as LocalChatHistory;
+        final hits =
+            await history.searchBodies(await storage.getAllGroups(), '活动地点');
+        expect(hits.map((m) => m.messageId), [answer, question]);
+        final messages = await storage.messagesForSearch(group).toList();
+        expect(messages.map((m) => m.id), [answer, question]);
+        expect(messages.every((m) => m.payloadJson == null), isTrue);
+        // Search filtering never deletes or hides the original tool timeline.
+        final page = await history.historyPage(group);
+        expect(
+            page.messages
+                .any((m) => m.contentType == MessageContentType.toolResult),
+            isTrue);
+      });
+
       test(
           'history cursor keeps turns whole across equal timestamps and new rows',
           () async {
@@ -124,6 +181,8 @@ void main() {
             ChatMessage(
               text: '${"🐬" * 300}《$term》总计 120 元${"🐬" * 300}',
               role: MessageRole.assistant,
+              status: MessageStatus.completed,
+              payloadJson: const {'isFinalAnswer': true},
               timestamp: DateTime(2025),
               reasoningContent: 'private',
               referenceJson: const {
@@ -139,6 +198,8 @@ void main() {
               ChatMessage(
                 text: 'Later reply $i',
                 role: MessageRole.assistant,
+                status: MessageStatus.completed,
+                payloadJson: const {'isFinalAnswer': true},
                 timestamp: DateTime(2026, 1, 1, 0, i),
               ),
               group);
@@ -169,12 +230,19 @@ void main() {
           () async {
         final timestamp = DateTime(2026);
         const question = '之前定了什么目标？';
-        Future<int> write(String text, MessageRole role) =>
+        Future<int> write(String text, MessageRole role,
+                {bool terminal = false}) =>
             storage.insertMessage(
-                ChatMessage(text: text, role: role, timestamp: timestamp),
+                ChatMessage(
+                    text: text,
+                    role: role,
+                    timestamp: timestamp,
+                    status: MessageStatus.completed,
+                    payloadJson: terminal ? {'isFinalAnswer': true} : null),
                 group);
         final prior = await write(question, MessageRole.user);
-        final answer = await write('目标是 10%', MessageRole.assistant);
+        final answer =
+            await write('目标是 10%', MessageRole.assistant, terminal: true);
         final current = await write(question, MessageRole.user);
         final second = await write('找目标', MessageRole.user);
         await write('正在检索目标', MessageRole.assistant);

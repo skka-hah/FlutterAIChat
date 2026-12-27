@@ -1053,10 +1053,7 @@ class DatabaseHelper with LocalChatHistory {
     final db = await database;
     final cursor = await db.queryCursor(
       'messages',
-      columns: groupId == null
-          ? const ['id', 'group_id', 'role', 'status', 'content_type',
-              'text', 'timestamp', 'payload_json']
-          : null,
+      columns: groupId == null ? LocalChatHistory.searchColumns : null,
       where: groupId == null
           ? "content_type = 'plainText' AND role IN ('user', 'assistant')"
           : before == null
@@ -1088,15 +1085,18 @@ class DatabaseHelper with LocalChatHistory {
     final db = await database;
     final cursor = await db.queryCursor(
       'messages',
-      columns: const ['id', 'role', 'timestamp', 'text'],
-      where: beforeMessageId == null ? 'group_id = ?' : 'group_id = ? AND id < ?',
+      columns: LocalChatHistory.searchColumns,
+      where: "group_id = ? AND content_type = 'plainText' "
+          "AND role IN ('user', 'assistant')"
+          "${beforeMessageId == null ? '' : ' AND id < ?'}",
       whereArgs: [groupId, if (beforeMessageId != null) beforeMessageId],
       orderBy: 'timestamp DESC, id DESC',
       bufferSize: 32,
     );
     try {
       while (await cursor.moveNext()) {
-        yield ChatMessage.fromMap(cursor.current);
+        final message = LocalChatHistory.searchBody(cursor.current);
+        if (message != null) yield message;
       }
     } finally {
       // The consumer stops as soon as it has enough hits.
