@@ -46,7 +46,7 @@ class ActionMark extends StatelessWidget {
     this.color,
   });
 
-  /// The same illustration is used throughout the operation.
+  /// Operation whose active or resting illustration to draw.
   final ActionGlyph glyph;
 
   /// Only actively executing operations should move.
@@ -65,10 +65,12 @@ class ActionMark extends StatelessWidget {
     final ink = color ??
         (running ? spec?.workflowRunning : spec?.secondaryText) ??
         theme.colorScheme.onSurfaceVariant;
-    final duration = running
-        ? context
-            .motionDuration((spec?.core.motion ?? AppMotion.base()).ambient)
-        : Duration.zero;
+    final motion = spec?.core.motion ?? AppMotion.base();
+    final period = switch (glyph) {
+      ActionGlyph.process || ActionGlyph.writing => motion.sweep,
+      _ => motion.ambient,
+    };
+    final duration = running ? context.motionDuration(period) : Duration.zero;
     return SizedBox.square(
       dimension: size,
       child: duration == Duration.zero

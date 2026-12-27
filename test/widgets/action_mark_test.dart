@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:flutter/material.dart';
@@ -19,7 +20,11 @@ void main() {
   }
 
   Widget catalog(
-          {required bool running, bool reduced = false, ThemeData? theme}) =>
+          {required bool running,
+          bool reduced = false,
+          ThemeData? theme,
+          List<ActionGlyph> glyphs = ActionGlyph.values,
+          int size = edge}) =>
       MaterialApp(
         theme: theme,
         home: MediaQuery(
@@ -30,9 +35,9 @@ void main() {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final glyph in ActionGlyph.values)
+                  for (final glyph in glyphs)
                     ActionMark(
-                        glyph: glyph, running: running, size: edge.toDouble()),
+                        glyph: glyph, running: running, size: size.toDouble()),
                 ],
               ),
             ),
@@ -52,15 +57,58 @@ void main() {
     }))!;
   }
 
-  Future<List<Uint8List>> frames(WidgetTester tester) async {
+  Future<List<Uint8List>> frames(WidgetTester tester, {int size = edge}) async {
     final data = await frame(tester);
-    const stride = edge * edge * 4;
+    final stride = size * size * 4;
     return [
-      for (final glyph in ActionGlyph.values)
-        Uint8List.sublistView(
-            data, glyph.index * stride, (glyph.index + 1) * stride)
+      for (var start = 0; start < data.length; start += stride)
+        Uint8List.sublistView(data, start, start + stride)
     ];
   }
+
+  testWidgets('compact loading marks move visibly and repeat at their own pace',
+      (tester) async {
+    const glyphs = [
+      ActionGlyph.process,
+      ActionGlyph.writing,
+      ActionGlyph.thinking,
+      ActionGlyph.history,
+    ];
+    const size = 16;
+    for (final spec in AppThemeSpec.builtInThemes()) {
+      await tester.pumpWidget(catalog(
+          running: true,
+          theme: AppTheme.fromSpec(spec),
+          glyphs: glyphs,
+          size: size));
+      await tester.pump();
+      final start = await frames(tester, size: size);
+      final motion = spec.core.motion;
+      final sample = motion.sweep ~/ 4;
+      await tester.pump(sample);
+      final next = await frames(tester, size: size);
+      await tester.pump(motion.sweep - sample);
+      final sweep = await frames(tester, size: size);
+      await tester.pump(motion.ambient - motion.sweep);
+      final ambient = await frames(tester, size: size);
+      for (var i = 0; i < glyphs.length; i++) {
+        // Compare coverage, independent of theme ink. Ignore changes confined
+        // to anti-aliased edges that would read as stationary on a phone.
+        var changed = 0;
+        for (var a = 3; a < start[i].length; a += 4) {
+          if ((next[i][a] - start[i][a]).abs() >= 96) changed++;
+        }
+        final name = '${spec.id} ${glyphs[i].name}';
+        expect(changed, greaterThanOrEqualTo(8), reason: name);
+        final fast = glyphs[i] == ActionGlyph.process ||
+            glyphs[i] == ActionGlyph.writing;
+        expect((fast ? sweep : ambient)[i], orderedEquals(start[i]),
+            reason: name);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.binding.transientCallbackCount, 0);
+    }
+  });
 
   testWidgets('each action moves and returns to its own resting artwork',
       (tester) async {

@@ -42,18 +42,9 @@ class _ActionArt {
       case ActionGlyph.process:
         _process();
       case ActionGlyph.thinking:
-        _turn(12, 12, swing * .26);
-        for (var i = 0; i < 10; i++) {
-          final pulse = phase == null ? 0 : math.cos(angle - i * math.pi / 5);
-          _line(12, 8.6, 12, 3 - pulse * 1.25, .85 + .15 * pulse, 2.3);
-          _turn(12, 12, math.pi / 5);
-        }
+        _thinking();
       case ActionGlyph.writing:
-        for (var i = 0; i < 3; i++) {
-          final pulse =
-              phase == null ? 0.0 : .5 + .5 * math.cos(angle - i * 1.25);
-          _dot(5.0 + 7 * i, 12 - 3 * pulse * pulse, 2.25);
-        }
+        _writing();
       case ActionGlyph.playback:
         for (var i = 0; i < 5; i++) {
           final offset = 3.0 + i * 4.5;
@@ -81,17 +72,7 @@ class _ActionArt {
       case ActionGlyph.imageGeneration:
         _picture(glyph == ActionGlyph.imageSearch);
       case ActionGlyph.history:
-        final rect = Rect.fromCircle(center: const Offset(12, 12), radius: 9);
-        canvas.drawArc(rect, -math.pi * .92, math.pi * 1.78, false, _stroke());
-        canvas.drawPath(
-            Path()
-              ..moveTo(3, 4)
-              ..lineTo(3, 10)
-              ..lineTo(8.5, 10),
-            _stroke());
-        _line(12, 12, 15.5, 14);
-        _turn(12, 12, angle);
-        _line(12, 12, 12, 7.5);
+        _history();
       case ActionGlyph.folder:
         final top = 10 + 2.5 * lift;
         canvas.drawPath(
@@ -226,6 +207,11 @@ class _ActionArt {
   }
 
   void _process() {
+    // At rest this identifies an execution record in the timeline.
+    if (phase != null) {
+      _inkLoop();
+      return;
+    }
     canvas.drawPath(
         Path()
           ..moveTo(16, 5)
@@ -236,12 +222,93 @@ class _ActionArt {
           ..lineTo(16, 19),
         _stroke(.72));
     _line(8, 12, 11, 12, .72);
-    const nodes = [Offset(5, 12), Offset(19, 5), Offset(19, 19)];
-    for (var i = 0; i < nodes.length; i++) {
-      final pulse = phase == null ? 0.0 : math.cos(angle - i * 2 * math.pi / 3);
-      canvas.drawCircle(
-          nodes[i], 2.65 + pulse * .48, _stroke(.76 + .24 * pulse));
+    for (final node in const [Offset(5, 12), Offset(19, 5), Offset(19, 19)]) {
+      canvas.drawCircle(node, 2.65, _stroke(.76));
     }
+  }
+
+  // The tip and tail follow the same path a fraction of a beat apart. The
+  // stroke stretches on the fast turn, then gathers behind the tip.
+  void _inkLoop() {
+    double position(double t) => t - .6 * math.sin(t);
+    final head = position(angle);
+    final sweep = head - position(angle - 3.35);
+    canvas.translate(12, 12);
+    canvas.rotate(head - .8);
+    final brush = Path()
+      ..addArc(const Rect.fromLTWH(-10, -10, 20, 20), -sweep, sweep)
+      ..arcTo(const Rect.fromLTWH(6, -2, 4, 4), 0, math.pi, false);
+    // Taper the inside edge, retaining a round, legible tip at 16 px.
+    for (var i = 1; i <= 20; i++) {
+      final t = i / 20;
+      final p = Offset.fromDirection(-sweep * t, 6 + 3.6 * t * t);
+      brush.lineTo(p.dx, p.dy);
+    }
+    canvas.drawPath(brush..close(), _stroke()..style = PaintingStyle.fill);
+    final drop = Offset.fromDirection(position(angle + .57) - head + .39, 8);
+    _dot(drop.dx, drop.dy, 1.5 + .4 * lift);
+  }
+
+  void _thinking() {
+    // Let the petals unfurl in succession while the whole flower rocks back.
+    canvas.translate(12, 12);
+    canvas.rotate(.38 * swing - .11 * math.sin(2 * angle));
+    final root = 2.6 + .7 * lift;
+    final bend = .8 + 1.2 * swing;
+    final petal = Path();
+    for (var i = 0; i < 8; i++) {
+      final wave = phase == null ? 0.0 : math.cos(angle - i * math.pi / 4);
+      final reach = phase == null ? 10.0 : 7.8 + 2 * lift + 1.55 * wave;
+      final width = 1.55 + .25 * wave;
+      petal
+        ..reset()
+        ..moveTo(0, -root)
+        ..cubicTo(-width, -root, bend - width * 1.55, -reach, bend, -reach)
+        ..cubicTo(bend + width * 1.55, -reach, width, -root, 0, -root);
+      canvas.drawPath(petal, _stroke()..style = PaintingStyle.fill);
+      canvas.rotate(math.pi / 4);
+    }
+  }
+
+  void _writing() {
+    for (var i = 0; i < 3; i++) {
+      final x = 5.0 + 7 * i;
+      if (phase == null) {
+        _dot(x, 12, 2.25);
+        continue;
+      }
+      // Compress at contact and stretch on takeoff. Each dot lands before
+      // the ripple starts over, keeping the baseline and text stationary.
+      final t = (phase! - .225 * i) % 1;
+      final flight = (t / .48).clamp(0.0, 1.0);
+      final height = 4 * flight * (1 - flight);
+      final contact = ((t - .48) / .14).clamp(0.0, 1.0);
+      final stretch = math.sin(2 * math.pi * flight);
+      final squash =
+          .22 * math.sin(math.pi * contact) - .12 * stretch * stretch;
+      canvas.drawOval(
+          Rect.fromCenter(
+              center: Offset(x, 13.7 - 6 * height + 2 * squash),
+              width: 4.7 * (1 + squash),
+              height: 4.7 / (1 + squash)),
+          _stroke()..style = PaintingStyle.fill);
+    }
+  }
+
+  void _history() {
+    // Rewind the outer arrow. The hands stay apart even at the smallest size.
+    _line(12, 12, 15.3, 14);
+    _line(12, 12, 12 - 2 * lift, 7.8 + .5 * lift);
+    _turn(12, 12, .24 - angle - .64 * swing);
+    const rect = Rect.fromLTWH(3, 3, 18, 18);
+    final arc = 1.75 - .32 * lift;
+    canvas.drawArc(rect, -math.pi, math.pi * arc, false, _stroke());
+    canvas.drawPath(
+        Path()
+          ..moveTo(1.65, 8.65)
+          ..lineTo(3, 12.35)
+          ..lineTo(5.85, 9),
+        _stroke());
   }
 
   void _lens(double x, double y, double r) {
