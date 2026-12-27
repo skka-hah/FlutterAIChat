@@ -15,6 +15,7 @@ import 'context_window/context_window_usage_indicator.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_choice_tile.dart';
+import 'shared/model_search_field.dart';
 
 /// The same selector serves both direct navigation and model recovery actions.
 class ChatTopModelPicker extends ConsumerStatefulWidget {
@@ -136,6 +137,7 @@ class _ModelSheet extends ConsumerStatefulWidget {
 class _ModelSheetState extends ConsumerState<_ModelSheet> {
   late LlmProviderConfig _provider = widget.selection.provider!;
   bool _choosingProvider = false;
+  String _query = '';
 
   @override
   Widget build(BuildContext context) {
@@ -146,8 +148,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final usage = ref.watch(contextWindowSnapshotProvider).asData?.value;
     final canSwitch = selection.providers.length > 1;
     final showModels = !_choosingProvider;
-    final items =
-        showModels ? _provider.models.length : selection.providers.length;
+    final searchable =
+        showModels && _provider.models.length >= modelSearchThreshold;
+    final models =
+        _provider.models.where((model) => matchesModel(model, _query)).toList();
+    final items = showModels ? models.length : selection.providers.length;
     final names = <String>{};
     final ambiguous = <String>{
       for (final model in _provider.models)
@@ -168,8 +173,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               borderRadius: radius,
               child: InkWell(
                 borderRadius: radius,
-                onTap: () =>
-                    setState(() => _choosingProvider = !_choosingProvider),
+                onTap: () => setState(() {
+                  _query = '';
+                  _choosingProvider = !_choosingProvider;
+                }),
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 44),
                   padding: EdgeInsets.symmetric(horizontal: gap.md),
@@ -217,18 +224,28 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           children: [
             Row(children: [
               Expanded(
-                  child: Semantics(
-                      header: true,
-                      child: Text(showModels ? '选择模型' : '选择提供方',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(17, weight: FontWeight.w600)))),
+                  child: searchable
+                      ? ModelSearchField(
+                          onChanged: (text) => setState(() => _query = text),
+                        )
+                      : Semantics(
+                          header: true,
+                          child: Text(showModels ? '选择模型' : '选择提供方',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.uiType(17,
+                                  weight: FontWeight.w600)))),
               const AppSheetCloseButton(),
             ]),
+            if (searchable) SizedBox(height: gap.xs),
             if (!scrollControls) controls,
             Flexible(
+              // Keep long catalogs stable while narrowing down the results.
+              fit: searchable && _provider.models.length >= 12
+                  ? FlexFit.tight
+                  : FlexFit.loose,
               child: ListView.builder(
-                key: ValueKey((_provider.id, _choosingProvider)),
+                key: ValueKey((_provider.id, _choosingProvider, _query)),
                 primary: false,
                 shrinkWrap: true,
                 padding: EdgeInsets.only(top: gap.xs, bottom: gap.lg),
@@ -240,13 +257,17 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                         children: [
                           if (scrollControls) controls,
                           if (items == 0)
-                            Text('这个提供方尚未配置模型。', style: context.captionStyle),
+                            Text(
+                                _query.trim().isEmpty
+                                    ? '这个提供方尚未配置模型。'
+                                    : '没有匹配的模型',
+                                style: context.captionStyle),
                         ]);
                   }
                   final index = slot - 1;
                   final provider =
                       showModels ? _provider : selection.providers[index];
-                  final model = showModels ? provider.models[index] : null;
+                  final model = showModels ? models[index] : null;
                   final selected = model == null
                       ? provider.id == _provider.id
                       : provider.id == selection.provider?.id &&

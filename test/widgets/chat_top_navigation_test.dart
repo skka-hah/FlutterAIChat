@@ -12,6 +12,7 @@ import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
+import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -170,6 +171,26 @@ void main() {
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     expect(tester.getRect(close), origin);
     expect(tester.getRect(provider), position);
+    final filter = find.descendant(
+        of: find.byType(ModelSearchField), matching: find.byType(TextField));
+    await tester.enterText(filter, 'ID29');
+    await tester.pumpAndSettle();
+    expect(find.text('模型 29').hitTestable(), findsOneWidget);
+    expect(find.text('模型 28'), findsNothing);
+    expect(tester.getRect(close), origin);
+    await tester.enterText(filter, '找不到');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的模型'), findsOneWidget);
+    await _tap(tester, find.byTooltip('清除搜索'));
+    expect(find.text('模型 1').hitTestable(), findsOneWidget);
+    await tester.enterText(filter, '模型 29');
+    await tester.pumpAndSettle();
+    expect(
+        find
+            .descendant(
+                of: find.byType(AppChoiceTile), matching: find.text('模型 29'))
+            .hitTestable(),
+        findsOneWidget);
     await _tap(tester, provider);
     await _tap(tester, find.text('OpenAI'));
     expect(find.text('gpt-4.1').hitTestable(), findsOneWidget);
