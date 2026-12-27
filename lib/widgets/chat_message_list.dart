@@ -179,7 +179,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   void _saveReadingPosition() {
     final group = ref.read(currentGroupProvider);
     if (group?.id == null ||
-        group?.backendId != localAgentBackendId ||
+        group?.isLocal != true ||
         !_scrollController.hasClients ||
         !_hasPositionedInitialHistory ||
         _historyLoad != null ||
@@ -406,7 +406,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       _resetInitialHistoryPosition();
       _resetDynamicInsetState();
       AppSettingsRepository? repository;
-      if (group == null || group.backendId == localAgentBackendId) {
+      if (group == null || group.isLocal) {
         try {
           repository = ref.read(appSettingsRepositoryProvider);
         } on UnimplementedError {
@@ -663,7 +663,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     // The visible history window is session-scoped. A steer starts a new
     // bubble segment, but leaves the local agent's turn identity intact.
     final resultsByTurn = <int, List<ChatMessage>>{};
-    if (groupId != null && group?.backendId == localAgentBackendId) {
+    if (groupId != null && group?.isLocal == true) {
       for (final message in sortedMessages) {
         if (message.contentType != MessageContentType.toolResult ||
             !message.isAssistant) {

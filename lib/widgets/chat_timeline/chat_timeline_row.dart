@@ -3,7 +3,6 @@ import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
@@ -245,7 +244,7 @@ class ChatTimelineRow extends ConsumerWidget {
         final terminal = !canRevisit && block.payload?['isFinalAnswer'] == true;
         final turnId = block.payload?['agentTurnId'];
         final group = ref.read(currentGroupProvider);
-        final local = group?.backendId == localAgentBackendId &&
+        final local = group?.isLocal == true &&
             group?.id == currentGroupId;
         final references = terminal && !isStreaming
             ? referencesForTurn(

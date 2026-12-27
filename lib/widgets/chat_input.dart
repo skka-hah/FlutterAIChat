@@ -96,7 +96,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
     }
     final draft = ref.read(textControllerProvider);
     try {
-      if (!ref.read(chatBackendCapabilitiesProvider).canAttachFiles) {
+      if (!ref.read(chatBackendCapabilitiesProvider).canAttachFiles ||
+          !_isLocalBackend(ref.read(currentGroupProvider))) {
         if (await MobileInput.hasShared && mounted) {
           throw const FormatException('当前会话不支持附件，请切换到本地会话接收分享');
         }
@@ -268,8 +269,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     }
   }
 
-  bool _isLocalBackend(ChatGroup? group) =>
-      group == null || group.backendId == localAgentBackendId;
+  bool _isLocalBackend(ChatGroup? group) => group == null || group.isLocal;
 
   void _removeSlashSuggestionsOverlay() {
     _slashSuggestionsOverlayEntry?.remove();
@@ -385,11 +385,11 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final backendId = ref.watch(
-      currentGroupProvider.select((group) => group?.backendId),
-    );
-    final isLocalBackend =
-        backendId == null || backendId == localAgentBackendId;
+    final group = ref.watch(currentGroupProvider);
+    final isLocalBackend = _isLocalBackend(group);
+    final backendReady = group == null ||
+        ref.watch(sessionAvailabilityProvider(group)) ==
+            ChatBackendAvailability.ready;
     final backendCapabilities = ref.watch(chatBackendCapabilitiesProvider);
     final skillCatalog =
         isLocalBackend ? ref.watch(enabledSkillCatalogProvider) : null;
@@ -412,8 +412,10 @@ class _ChatInputState extends ConsumerState<ChatInput>
             ref.watch(activePendingToolConfirmationProvider) != null ||
             ref.watch(activeChatBackendPendingInteractionProvider) != null;
     final isBackendBusy = sendPhase != ChatSendPhase.idle;
-    final isCancellablePhase =
-        backendCapabilities.canStop && isBackendBusy && !isAwaitingConfirmation;
+    final isCancellablePhase = backendReady &&
+        backendCapabilities.canStop &&
+        isBackendBusy &&
+        !isAwaitingConfirmation;
     final isBootstrapReady = bootstrapState.isReady;
     final startupProbe = ref.read(bootstrapStartupProbeProvider);
     final composerPreviewText = composerDocumentController.exportPlainText();
@@ -435,6 +437,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
             : SendMessageDispatchMode.queue;
     final showStop = !hasDraft && isCancellablePhase;
     final canSend = isBootstrapReady &&
+        backendReady &&
         hasDraft &&
         !isAwaitingConfirmation &&
         (!isBackendBusy || canFollowUp) &&
@@ -525,7 +528,11 @@ class _ChatInputState extends ConsumerState<ChatInput>
               ref.read(currentGroupProvider)?.id == sendingGroup!.id) &&
           identical(ref.read(textControllerProvider), textController);
       bool canSubmit() {
-        if (!ownsDraft() ||
+        if (!ownsDraft()) return false;
+        final current = ref.read(currentGroupProvider);
+        if ((current != null &&
+                ref.read(sessionAvailabilityProvider(current)) !=
+                    ChatBackendAvailability.ready) ||
             !ref.read(appBootstrapStateProvider).isReady ||
             (ref.read(voiceInputControllerProvider)?.state.isSessionActive ??
                 false) ||
@@ -564,8 +571,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
         }
       }
       if (!context.mounted || !canSubmit()) return;
-      final isRemote =
-          sendingGroup != null && sendingGroup.backendId != localAgentBackendId;
+      final isRemote = !_isLocalBackend(sendingGroup);
       final pendingText = composerDocumentController.exportPlainText();
       final pendingAttachments = List<ChatAttachment>.from(composerAttachments);
       final messenger = ScaffoldMessenger.of(context);
@@ -701,8 +707,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
       await voiceInputController.pressStart();
     }
 
-    final canAttach =
-        attachmentPicker != null && backendCapabilities.canAttachFiles;
+    final canAttach = backendReady &&
+        attachmentPicker != null &&
+        backendCapabilities.canAttachFiles;
     final moreActions = hasDraft && (isCancellablePhase || canFollowUp);
     final expanded = focusNode.hasFocus ||
         isVoiceSessionActive ||
@@ -1164,8 +1171,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     required bool isVoiceSessionActive,
     AsyncValue<List<SkillCatalogEntry>>? skillCatalog,
   }) {
-    final backendId = ref.read(currentGroupProvider)?.backendId;
-    if (backendId != null && backendId != localAgentBackendId) {
+    if (!_isLocalBackend(ref.read(currentGroupProvider))) {
       return const [];
     }
     final AsyncValue<List<SkillCatalogEntry>> resolvedSkillCatalog =

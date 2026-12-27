@@ -22,7 +22,8 @@ class ChatTurnRepository {
     final checkpoints = <ChatTurn>[];
     for (final group in await _storage.getAllGroups()) {
       final groupId = group.id;
-      if (groupId == null) continue;
+      // External history, checkpoints and previews belong to their host.
+      if (groupId == null || !group.isLocal) continue;
       final turns = await _storage.getTurnsByGroup(groupId);
       final waiting = turns.where((turn) =>
           turn.id != null &&

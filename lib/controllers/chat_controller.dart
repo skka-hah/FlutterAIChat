@@ -60,6 +60,17 @@ class ChatController {
     await _sessionCoordinator.createNewGroup();
   }
 
+  /// Starts a separate, empty local conversation without changing the default.
+  Future<void> createLocalGroup() => _sessionCoordinator.selectGroup(
+        ChatGroup(title: '新对话 ${_ref.read(groupsProvider).length + 1}'),
+      );
+
+  bool _available(ChatGroup group) =>
+      _backendRegistry.availability(group) == ChatBackendAvailability.ready;
+
+  bool _canControl(ChatGroup? group) =>
+      group == null || group.isLocal || (group.id != null && _available(group));
+
   Future<void> deleteGroup(int id) async {
     _summaryController.cancelAutoSummaryTimer(groupId: id);
     await _sessionCoordinator.deleteGroup(id);
@@ -82,23 +93,38 @@ class ChatController {
 
   Future<void> sendMessageRequest(SendMessageRequest request) async {
     final initialGroup = _ref.read(currentGroupProvider);
-    final isRemote =
-        initialGroup != null && initialGroup.backendId != localAgentBackendId;
+    final isRemote = initialGroup != null && !initialGroup.isLocal;
+    if (initialGroup != null && !_available(initialGroup)) {
+      throw StateError('当前会话不可用');
+    }
     Logger.i(
       'ChatController',
       'sendMessageRequest called',
     );
     try {
       var group = initialGroup;
-      if (group != null &&
-          group.id == null &&
-          group.backendId != localAgentBackendId) {
-        if (request.text.trim().isEmpty) return;
+      if (group != null && group.id == null && !group.isLocal) {
+        final backend = _backendRegistry.resolve(group.backendId);
+        if (request.attachments.isNotEmpty &&
+            !backend
+                .capabilitiesFor(ChatBackendSession(
+                  appSessionId: 0,
+                  backendId: group.backendId,
+                ))
+                .canAttachFiles) {
+          throw StateError('当前会话不支持附件');
+        }
+        if (request.text.trim().isEmpty && request.attachments.isEmpty) return;
         final coordinator = _sessionCoordinator;
         if (coordinator is! DefaultChatSessionCoordinator) {
           throw StateError('当前后端无法保存会话');
         }
         group = await coordinator.persistExternalDraft(group, request.text);
+        if (group.id == null ||
+            !_available(group) ||
+            !identical(backend, _backendRegistry.lookup(group.backendId))) {
+          throw StateError('原连接已断开');
+        }
       }
       if (group?.id == null) {
         await _sendCoordinator.sendMessageRequest(
@@ -108,7 +134,12 @@ class ChatController {
         );
       } else {
         final session = chatBackendSessionFor(group!);
-        await _backendRegistry.resolve(session.backendId).sendMessage(
+        final backend = _backendRegistry.resolve(session.backendId);
+        if (request.attachments.isNotEmpty &&
+            !backend.capabilitiesFor(session).canAttachFiles) {
+          throw StateError('当前会话不支持附件');
+        }
+        await backend.sendMessage(
           session,
           request,
           RiverpodChatBackendPresentationSink(_ref, session),
@@ -165,6 +196,7 @@ class ChatController {
 
   void cancelStreamSubscription() {
     final group = _ref.read(currentGroupProvider);
+    if (!_canControl(group)) return;
     if (group?.id != null) {
       final session = chatBackendSessionFor(group!);
       final backend = _backendRegistry.lookup(session.backendId);
@@ -229,6 +261,7 @@ class ChatController {
     Map<String, Object?> payload = const {},
   }) async {
     final group = _ref.read(currentGroupProvider);
+    if (!_canControl(group)) return;
     if (group?.id == null) {
       switch (action) {
         case 'confirm_tool':
@@ -304,7 +337,12 @@ class ChatController {
     final group = _ref.read(currentGroupProvider);
     if (group?.id == null ||
         group!.backendId != interaction.reference.backendId ||
-        group.id != interaction.reference.appSessionId) {
+        group.id != interaction.reference.appSessionId ||
+        !_available(group) ||
+        !_ref
+            .read(chatBackendPendingInteractionsForSessionProvider(group.id!))
+            .any((pending) =>
+                identical(pending.reference, interaction.reference))) {
       return;
     }
     final session = chatBackendSessionFor(group);
@@ -332,7 +370,7 @@ class ChatController {
   Future<ManualSessionCompactionResult> compactCurrentSession() async {
     final currentGroup = _ref.read(currentGroupProvider);
     final groupId = currentGroup?.id;
-    if (groupId == null) {
+    if (groupId == null || currentGroup?.isLocal != true) {
       throw StateError('current_group_missing');
     }
 

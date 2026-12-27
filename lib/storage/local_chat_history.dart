@@ -248,8 +248,7 @@ mixin LocalChatHistory implements ChatStorage {
   }) async {
     final local = {
       for (final group in groups)
-        if (group.id != null && group.backendId == localAgentBackendId)
-          group.id: group,
+        if (group.id != null && group.isLocal) group.id: group,
     };
     final term = query.trim();
     if (local.isEmpty || term.isEmpty) return [];

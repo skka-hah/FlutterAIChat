@@ -5,7 +5,8 @@ import 'dart:math';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
 
-import '../chat_backend_contract.dart';
+import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
+import 'package:ai_chat/services/chat_backends/chat_backend_registry.dart';
 import 'dsh_projection.dart';
 import 'gateway_transport.dart';
 
@@ -13,6 +14,7 @@ import 'gateway_transport.dart';
 final class DshSessionBackend
     implements
         ChatSessionBackend,
+        HostedChatBackend,
         ChatBackendSessionCreator,
         ChatBackendSessionObserver {
   DshSessionBackend(
@@ -36,6 +38,33 @@ final class DshSessionBackend
   String get backendId => id;
 
   @override
+  String get hostIdentity => _hostIdentity;
+
+  @override
+  ChatBackendAvailability checkBinding(String binding) {
+    final pair = _parseBinding(binding);
+    if (pair == null) return ChatBackendAvailability.invalid;
+    if (_closed || pair.first != _hostIdentity) {
+      return ChatBackendAvailability.disconnected;
+    }
+    return ChatBackendAvailability.ready;
+  }
+
+  List<String>? _parseBinding(String binding) {
+    try {
+      final value = jsonDecode(binding);
+      if (value is List &&
+          value.length == 2 &&
+          value.every((part) => part is String && part.isNotEmpty)) {
+        return value.cast<String>();
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  @override
   ChatBackendCapabilities capabilitiesFor(ChatBackendSession session) =>
       const ChatBackendCapabilities(
         canStop: true,
@@ -57,21 +86,12 @@ final class DshSessionBackend
 
   String _sessionId(ChatBackendSession session) {
     final binding = session.backendSessionId;
-    final Object? value;
-    try {
-      value = binding == null ? null : jsonDecode(binding);
-    } on FormatException {
-      throw DshTransportFailure.invalidProtocol;
-    }
-    if (session.backendId != id ||
-        value is! List ||
-        value.length != 2 ||
-        value.first != _hostIdentity ||
-        value.last is! String ||
-        (value.last as String).isEmpty) {
+    final pair = binding == null ? null : _parseBinding(binding);
+    if (pair == null) throw DshTransportFailure.invalidProtocol;
+    if (_closed || session.backendId != id || pair.first != _hostIdentity) {
       throw StateError('DSH session belongs to a different host');
     }
-    return value.last as String;
+    return pair.last;
   }
 
   DshJson _address(String sessionId) => {
@@ -79,8 +99,13 @@ final class DshSessionBackend
         'sessionId': sessionId,
       };
 
-  Future<DshJson> _call(String method, DshJson request) =>
-      _transport.call('session/$method', {'request': request});
+  Future<DshJson> _call(String method, DshJson request) async {
+    if (_closed) throw DshTransportFailure.closed;
+    final response =
+        await _transport.call('session/$method', {'request': request});
+    if (_closed) throw DshTransportFailure.closed;
+    return response;
+  }
 
   @override
   Future<ChatBackendHistoryPage> loadHistory(
@@ -298,6 +323,7 @@ final class DshSessionBackend
     final observed = _sessions[sessionId]!;
     final ready = _ready;
     if (ready != null) await ready.future.timeout(const Duration(seconds: 15));
+    if (!_isObserved(observed)) throw DshTransportFailure.closed;
     final requestId = observed.requests.putIfAbsent(text, _newRequestId);
     final receipt = await _call('prompt', {
       'sessionId': sessionId,
@@ -345,6 +371,7 @@ final class DshSessionBackend
   }
 
   void _reopenEvents() {
+    if (_closed) return;
     _events = null;
     _eventClientId = null;
     _pending.clear();
@@ -356,6 +383,7 @@ final class DshSessionBackend
   }
 
   void _eventFrame(DshJson frame) {
+    if (_closed) return;
     final eventId = frame['eventId'];
     if (frame['type'] == 'ready' && frame['clientId'] is String) {
       _eventClientId = frame['clientId'] as String;
@@ -466,6 +494,7 @@ final class DshSessionBackend
     final sessionId = _sessionId(session);
     final entry = _pending[interaction.interactionId];
     if (entry == null ||
+        !identical(entry.presentation.reference, interaction) ||
         entry.sessionId != sessionId ||
         interaction.appSessionId != session.appSessionId ||
         interaction.backendId != id ||
@@ -519,12 +548,15 @@ final class DshSessionBackend
 
   /// Releases the shared connection and all per-session subscriptions.
   Future<void> close() async {
+    if (_closed) return;
     _closed = true;
+    _ready?.complete();
+    _ready = null;
     _eventRetry?.cancel();
-    await _events?.cancel();
     final sessions = _sessions.values.toList();
     _sessions.clear();
     _pending.clear();
+    await _events?.cancel();
     for (final session in sessions) {
       session.reconnect?.cancel();
       await session.subscription?.cancel();

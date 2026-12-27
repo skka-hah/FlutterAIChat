@@ -12,8 +12,19 @@ class ChatGroup {
   final String? systemPrompt;
   final bool isSummarized;
   final String? workspaceId;
+
+  /// Stable owner of this conversation, including unavailable backends.
   final String backendId;
+
+  /// Opaque session binding issued by the owning backend.
   final String? backendSessionId;
+
+  /// Pins an unsent draft to its original host. Never written to storage.
+  final String? draftHostIdentity;
+
+  /// Only unbound local records may use local history, recovery and tools.
+  bool get isLocal =>
+      backendId == localAgentBackendId && backendSessionId == null;
 
   ChatGroup({
     this.id,
@@ -25,6 +36,7 @@ class ChatGroup {
     this.workspaceId,
     this.backendId = localAgentBackendId,
     this.backendSessionId,
+    this.draftHostIdentity,
   })  : createdAt = createdAt ?? DateTime.now(),
         lastMessageAt = lastMessageAt ?? DateTime.now();
 
@@ -43,6 +55,8 @@ class ChatGroup {
   }
 
   factory ChatGroup.fromMap(Map<String, dynamic> map) {
+    final backend = map['backend_id'] as String?;
+    final binding = map['backend_session_id'] as String?;
     return ChatGroup(
       id: map['id'] as int?,
       title: map['title'] as String,
@@ -52,10 +66,12 @@ class ChatGroup {
       systemPrompt: map['system_prompt'] as String?,
       isSummarized: map['is_summarized'] == 1,
       workspaceId: map['workspace_id'] as String?,
-      backendId: (map['backend_id'] as String?)?.trim().isNotEmpty == true
-          ? (map['backend_id'] as String).trim()
-          : localAgentBackendId,
-      backendSessionId: map['backend_session_id'] as String?,
+      // A missing owner with an external binding is invalid. Never silently
+      // reinterpret that record (or an unknown backend) as a local session.
+      backendId: (backend == null || backend.trim().isEmpty) && binding == null
+          ? localAgentBackendId
+          : backend ?? '',
+      backendSessionId: binding,
     );
   }
 
@@ -84,6 +100,7 @@ class ChatGroup {
       backendSessionId: identical(backendSessionId, _unsetWorkspaceId)
           ? this.backendSessionId
           : backendSessionId as String?,
+      draftHostIdentity: (id ?? this.id) == null ? draftHostIdentity : null,
     );
   }
 }

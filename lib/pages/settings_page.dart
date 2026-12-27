@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../bootstrap/product_composition.dart';
 import '../constants/route_constant.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
@@ -18,7 +19,6 @@ import '../widgets/settings/chat_preferences_panel.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
 import '../widgets/settings/settings_theme_selector.dart';
-import '../providers/dsh_connection_providers.dart';
 import '../services/llm_model_test_service.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
@@ -27,7 +27,6 @@ import '../theme/app_theme_controller.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/shared/app_fields.dart';
 import '../widgets/settings/settings_row.dart';
 import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
@@ -39,97 +38,6 @@ class SettingsPage extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
-}
-
-class _DshConnectionForm extends StatefulWidget {
-  const _DshConnectionForm();
-
-  @override
-  State<_DshConnectionForm> createState() => _DshConnectionFormState();
-}
-
-class _DshConnectionFormState extends State<_DshConnectionForm> {
-  final _launchUrl = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _launchUrl.dispose();
-    super.dispose();
-  }
-
-  void _apply() {
-    try {
-      final config = DshDebugConnection.fromLaunchUrl(_launchUrl.text);
-      Navigator.of(context).pop(config);
-    } on FormatException {
-      setState(() => _error = '请输入含启动令牌的 DSH 地址');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppTextInputField(
-          label: 'DSH 启动地址',
-          hintText: '粘贴含令牌的启动地址',
-          controller: _launchUrl,
-          obscureText: true,
-          textInputAction: TextInputAction.done,
-          onFieldSubmitted: (_) => _apply(),
-          errorText: _error,
-        ),
-        SizedBox(height: spacing.sm),
-        FilledButton(onPressed: _apply, child: const Text('应用')),
-      ],
-    );
-  }
-}
-
-class _DshAndroidKeyForm extends StatefulWidget {
-  const _DshAndroidKeyForm({required this.initialValue});
-
-  final String initialValue;
-
-  @override
-  State<_DshAndroidKeyForm> createState() => _DshAndroidKeyFormState();
-}
-
-class _DshAndroidKeyFormState extends State<_DshAndroidKeyForm> {
-  late final _apiKey = TextEditingController(text: widget.initialValue);
-
-  @override
-  void dispose() {
-    _apiKey.dispose();
-    super.dispose();
-  }
-
-  void _apply() => Navigator.of(context).pop(_apiKey.text);
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppTextInputField(
-          label: 'DeepSeek API Key',
-          hintText: '留空使用端内已有凭据',
-          controller: _apiKey,
-          obscureText: true,
-          textInputAction: TextInputAction.done,
-          onFieldSubmitted: (_) => _apply(),
-        ),
-        SizedBox(height: spacing.sm),
-        FilledButton(onPressed: _apply, child: const Text('保存')),
-      ],
-    );
-  }
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
@@ -148,98 +56,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   String? _chatCompletionsAdapterType;
   LlmProviderConfig? _currentProvider;
   LlmProviderModel? _currentModel;
-  bool _changingAndroidDshHost = false;
-
-  Future<void> _configureAndroidDshApiKey() async {
-    final repository = ref.read(appSettingsRepositoryProvider);
-    final value = await showAppBottomSheet<String>(
-      context: context,
-      mode: AppBottomSheetMode.adaptive,
-      title: 'DeepSeek API Key',
-      body: _DshAndroidKeyForm(initialValue: repository.getDshApiKey()),
-    );
-    if (!mounted || value == null) return;
-    await repository.setDshApiKey(value);
-    ref.read(dshApiKeyProvider.notifier).state = value.trim();
-  }
-
-  Future<void> _configureDsh() async {
-    final result = await showAppBottomSheet<DshDebugConnection>(
-      context: context,
-      mode: AppBottomSheetMode.adaptive,
-      title: 'DSH 调试连接',
-      body: const _DshConnectionForm(),
-    );
-    if (!mounted || result == null) return;
-    if (ref.read(dshDebugConnectionProvider)?.isEmbedded != true) {
-      await _applyDshConnection(result);
-      return;
-    }
-    setState(() => _changingAndroidDshHost = true);
-    try {
-      await stopAndroidDshHost();
-      if (mounted) await _applyDshConnection(result);
-    } on Exception {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('端内 DSH 停止失败')),
-      );
-    } finally {
-      if (mounted) setState(() => _changingAndroidDshHost = false);
-    }
-  }
-
-  Future<void> _applyDshConnection(
-    DshDebugConnection? result, {
-    bool awaitHistoryRefresh = true,
-  }) async {
-    if (result != null &&
-        result.matches(ref.read(dshDebugConnectionProvider))) {
-      ref.invalidate(dshConnectionVerificationProvider);
-      return;
-    }
-    ref.read(dshDebugConnectionProvider.notifier).state = result;
-    final group = ref.read(currentGroupProvider);
-    if (group?.backendId == dshBackendId && group?.id != null) {
-      final refresh = ref.read(chatControllerProvider).loadMessages();
-      if (awaitHistoryRefresh) await refresh;
-    }
-  }
-
-  Future<void> _toggleAndroidDshHost() async {
-    if (_changingAndroidDshHost) return;
-    final stop = ref.read(dshDebugConnectionProvider)?.isEmbedded == true;
-    setState(() => _changingAndroidDshHost = true);
-    try {
-      if (stop) {
-        await stopAndroidDshHost();
-        if (mounted) await _applyDshConnection(null);
-      } else {
-        final result = await startAndroidDshHost(
-          ref.read(dshApiKeyProvider),
-        );
-        if (mounted) {
-          await _applyDshConnection(result, awaitHistoryRefresh: false);
-        }
-      }
-    } on Exception {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(stop ? '端内 DSH 停止失败' : '端内 DSH 启动失败')),
-      );
-    } finally {
-      if (mounted) setState(() => _changingAndroidDshHost = false);
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-  }
 
   Future<void> _loadSettings() async {
     final repository = ref.read(appSettingsRepositoryProvider);
-    ref.read(dshApiKeyProvider.notifier).state = repository.getDshApiKey();
     final providers = await repository.getProviders();
     final selection = await repository.getSelectionState();
     final toolExecutionModeName = await repository.getToolExecutionModeName();
@@ -555,16 +374,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final enabledSkillCount = _skills.where((skill) => skill.isEnabled).length;
     final showCompatibilityAdapter =
         (_chatCompletionsAdapterType ?? 'sdk').toLowerCase() != 'sdk';
-    final sendInProgress = ref.watch(sendPhaseProvider) != ChatSendPhase.idle;
-    final lockBackend = sendInProgress || _changingAndroidDshHost;
-    final dshConnection = dshDebugConnectionSupported
-        ? ref.watch(dshDebugConnectionProvider)
-        : null;
-    final dshVerification = dshConnection == null
-        ? null
-        : ref.watch(dshConnectionVerificationProvider);
-    final androidDshAvailable = dshDebugConnectionSupported &&
-        ref.watch(dshAndroidHostAvailableProvider).valueOrNull == true;
+    final productSettings = ref.watch(productSettingsProvider);
     // Reuse the leading icon slot so busy labels keep their full width.
     const working = ActionMark(glyph: ActionGlyph.process, running: true);
 
@@ -596,6 +406,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               child: Column(
                 children: [
                   const ChatPreferencesPanel(),
+                  if (productSettings != null) ...[
+                    SizedBox(height: spacing.xl),
+                    Builder(builder: productSettings),
+                  ],
                   SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
                     title: '模型与运行时',
@@ -760,80 +574,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         }),
                     ],
                   ),
-                  SizedBox(height: spacing.xl),
-                  if (dshDebugConnectionSupported)
-                    SettingsSummaryGroup(
-                      title: androidDshAvailable ? 'DSH 后端' : '远端后端',
-                      children: [
-                        if (sendInProgress)
-                          Padding(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: spacing.lg, vertical: spacing.xs),
-                            child: Text('当前任务结束后可更换连接。',
-                                style: context.captionStyle),
-                          ),
-                        if (androidDshAvailable)
-                          SettingsRow(
-                            title: 'DeepSeek API Key',
-                            leading: const Icon(Icons.key_outlined),
-                            subtitle: ref.watch(dshApiKeyProvider).isEmpty
-                                ? '未设置'
-                                : dshConnection?.isEmbedded == true
-                                    ? '已设置，重启后生效'
-                                    : '已设置',
-                            onTap:
-                                lockBackend ? null : _configureAndroidDshApiKey,
-                            trailing: const _StaticValue(label: '配置'),
-                          ),
-                        if (androidDshAvailable)
-                          SettingsRow(
-                            title: '端内 DSH',
-                            leading: _changingAndroidDshHost
-                                ? working
-                                : const Icon(Icons.smartphone_outlined),
-                            onTap: lockBackend ? null : _toggleAndroidDshHost,
-                            trailing: _StaticValue(
-                              label: _changingAndroidDshHost
-                                  ? '处理中'
-                                  : dshConnection?.isEmbedded == true
-                                      ? '点击停止'
-                                      : '点击启动',
-                            ),
-                          ),
-                        SettingsRow(
-                          title: 'DSH 调试连接',
-                          leading: dshVerification?.isLoading == true
-                              ? working
-                              : const Icon(Icons.link),
-                          onTap: lockBackend ? null : _configureDsh,
-                          subtitle: dshConnection?.isEmbedded == true
-                              ? '当前使用端内宿主'
-                              : dshConnection?.origin.host,
-                          trailing: _StaticValue(
-                            label: dshVerification?.when(
-                                  data: (_) => '已验证',
-                                  error: (_, __) => '已配置 · 验证失败',
-                                  loading: () => '已配置 · 验证中',
-                                  skipLoadingOnReload: false,
-                                  skipLoadingOnRefresh: false,
-                                ) ??
-                                '未配置',
-                          ),
-                        ),
-                        if (dshConnection != null)
-                          SettingsRow.toggle(
-                            title: '新对话使用 DSH',
-                            leading: const Icon(Icons.chat_bubble_outline),
-                            trailing: AppCompactSwitch(
-                              value: ref.watch(dshDefaultForNewChatsProvider),
-                              onChanged: (value) => ref
-                                  .read(dshDefaultForNewChatsProvider.notifier)
-                                  .state = value,
-                            ),
-                          ),
-                      ],
-                    ),
-                  if (dshDebugConnectionSupported) SizedBox(height: spacing.xl),
                 ],
               ),
             ),

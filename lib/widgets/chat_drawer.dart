@@ -8,7 +8,6 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/chat_group.dart';
 import '../models/chat_message.dart';
 import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
@@ -53,7 +52,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   Widget build(BuildContext context) {
     final groups = ref.watch(groupsProvider);
     final currentGroup = ref.watch(currentGroupProvider);
-    final isLocalBackend = currentGroup?.backendId == localAgentBackendId;
+    final isLocalBackend = currentGroup?.isLocal == true;
     final currentRuntime = ref.watch(currentSessionRuntimeConfigProvider);
 
     final chatController = ref.read(chatControllerProvider);
@@ -218,7 +217,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                   final adjustedIndex = showDraftGroup ? index - 1 : index;
                   final group = visibleGroups[adjustedIndex];
                   final isSelected = currentGroup?.id == group.id;
-                  final isExternal = group.backendId != localAgentBackendId;
+                  final isExternal = !group.isLocal;
 
                   return _DrawerGroupTile(
                     key: ValueKey('drawer-chat-${group.id}'),

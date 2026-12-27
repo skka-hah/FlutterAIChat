@@ -110,6 +110,7 @@ class DefaultChatSummaryController implements ChatSummaryController {
     required SessionRuntimeConfig? runtime,
     required String? prompt,
   }) async {
+    if (!group.isLocal) return null;
     final groupId = group.id!;
     if (!_activeSummaries.add(groupId)) return null;
 

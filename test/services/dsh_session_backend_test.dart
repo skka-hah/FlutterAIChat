@@ -5,11 +5,53 @@ import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
-import 'package:ai_chat/services/chat_backends/dsh/dsh_session_backend.dart';
-import 'package:ai_chat/services/chat_backends/dsh/gateway_transport.dart';
+import 'package:ai_chat/labs/dsh/dsh_session_backend.dart';
+import 'package:ai_chat/labs/dsh/gateway_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a retired approval cannot authorize a reused event ID', () async {
+    final session = _session(1, 'a');
+    final view = _Presentation();
+    Future<DshSessionBackend> connect(_Transport transport) async {
+      final backend =
+          DshSessionBackend(transport: transport, hostIdentity: 'host');
+      backend.observeSession(session, view);
+      transport.events
+        ..add({'type': 'ready', 'clientId': 'same-client'})
+        ..add(_approval('same-id', 'a'));
+      await Future<void>.delayed(Duration.zero);
+      return backend;
+    }
+
+    final old = await connect(_Transport());
+    final retired = view.pending.single.reference;
+    await old.close();
+    final transport = _Transport();
+    final active = await connect(transport);
+    addTearDown(active.close);
+    final current = view.pending.single.reference;
+    for (final reference in [retired, current, current]) {
+      await active.resolveInteraction(session, reference,
+          action: 'allow-once', presentation: view);
+      if (identical(reference, retired)) expect(transport.replies, isEmpty);
+    }
+    expect(transport.replies, hasLength(1));
+  });
+
+  test('closing while waiting for events never sends a prompt', () async {
+    final transport = _Transport();
+    final backend =
+        DshSessionBackend(transport: transport, hostIdentity: 'host');
+    final send = backend.sendMessage(_session(1, 'a'),
+        const SendMessageRequest(text: 'pending'), _Presentation(),
+        onTurnCompleted: () {});
+    final closed = expectLater(send, throwsA(DshTransportFailure.closed));
+    await backend.close();
+    await closed;
+    expect(transport.calls, isEmpty);
+  });
+
   testWidgets('routes live output and interaction replies to their own session',
       (tester) async {
     final transport = _Transport();

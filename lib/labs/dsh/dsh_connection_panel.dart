@@ -1,0 +1,338 @@
+part of 'dsh_settings.dart';
+
+enum _Editor { remote, apiKey }
+
+/// Connection, credential entry and verification share one sheet. The editor
+/// owns only its draft and leaves both the connection and preference untouched
+/// until the user explicitly submits it.
+class _ManagementSheet extends ConsumerStatefulWidget {
+  const _ManagementSheet();
+
+  @override
+  ConsumerState<_ManagementSheet> createState() => _ManagementSheetState();
+}
+
+class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
+  _Editor? _editor;
+
+  void _edit(_Editor? editor) => setState(() => _editor = editor);
+
+  @override
+  Widget build(BuildContext context) {
+    final status = ref.watch(_statusProvider);
+    final actions = ref.read(dshSettingsControllerProvider.notifier);
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final motion = spec.core.motion;
+    final active = status.connection;
+    final canChoose = status.verified && !status.action.pending;
+    final editor = _editor;
+    final editing = editor != null && active == null;
+    final content = editing
+        ? _CredentialForm(
+            editor: editor,
+            initial:
+                editor == _Editor.remote ? '' : ref.read(dshApiKeyProvider),
+            onCancel: () => _edit(null),
+            onConnect: (connection) {
+              _edit(null);
+              actions.connect(connection);
+            },
+            onSaveKey: (value) {
+              _edit(null);
+              actions.saveKey(value);
+            },
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (active == null)
+                ..._availableHosts(status, actions)
+              else
+                _activeHost(status, actions, active),
+              SizedBox(height: gap.xs),
+              SettingsRow.toggle(
+                title: '新对话使用 DSH',
+                subtitle: status.verified ? '断开连接后自动关闭' : '验证通过后可开启',
+                trailing: AppCompactSwitch(
+                  key: const ValueKey('dsh-new-chat-switch'),
+                  value: status.verified &&
+                      ref.watch(dshDefaultForNewChatsProvider),
+                  onChanged: canChoose ? actions.useForNewChats : null,
+                ),
+              ),
+              if (active != null) _disconnect(status, actions),
+            ],
+          );
+    // Back and the shell close control leave editing before closing the
+    // management view. Keep the credential field stable as the keyboard opens.
+    final duration = context.motionDuration(motion.quick);
+    return PopScope<void>(
+      canPop: !editing,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && editing) _edit(null);
+      },
+      child: SingleChildScrollView(
+        key: ValueKey(editor),
+        padding: EdgeInsets.fromLTRB(gap.lg, gap.xs, gap.lg, gap.xl),
+        child: editing || duration == Duration.zero
+            ? content
+            : AnimatedSize(
+                alignment: Alignment.topCenter,
+                duration: duration,
+                curve: motion.easeOut,
+                child: content,
+              ),
+      ),
+    );
+  }
+
+  List<Widget> _availableHosts(_Status status, DshSettingsController actions) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final available = !status.action.pending;
+    final keyMessage = status.action == DshSettingsAction.saving ||
+        status.action == DshSettingsAction.saveFailed;
+    return [
+      _Group(
+        color: spec.workflowRunning.withValues(alpha: .07),
+        children: [
+          SettingsRow(
+            title: 'DSH 调试连接',
+            subtitle: '对话存于远端',
+            leading: const Icon(Icons.link_rounded),
+            trailing: const SizedBox.shrink(),
+            onTap: available ? () => _edit(_Editor.remote) : null,
+          ),
+        ],
+      ),
+      SizedBox(height: gap.xs),
+      _Group(
+        children: [
+          SettingsRow(
+            title: '端内 DSH',
+            subtitle: status.hostIssue ??
+                (keyMessage ? null : status.actionMessage) ??
+                '使用云端模型时，内容会发给服务商',
+            leading: status.host.isLoading ||
+                    status.action == DshSettingsAction.starting
+                ? _working
+                : const Icon(Icons.smartphone_rounded),
+            trailing: status.hostIssue == null
+                ? TextButton(
+                    key: const ValueKey('dsh-embedded-start'),
+                    onPressed: available ? actions.start : null,
+                    style: TextButton.styleFrom(
+                      foregroundColor: spec.workflowRunning,
+                      backgroundColor: spec.paper,
+                    ),
+                    child: const Text('启动'),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (status.hostIssue == null)
+            SettingsRow(
+              title: 'DeepSeek API Key',
+              subtitle: keyMessage ? status.actionMessage : null,
+              leading: status.action == DshSettingsAction.saving
+                  ? _working
+                  : const Icon(Icons.key_rounded),
+              trailing: Text(
+                  ref.watch(dshApiKeyProvider).isEmpty ? '未设置' : '已设置',
+                  style: context.captionStyle),
+              onTap: available ? () => _edit(_Editor.apiKey) : null,
+            ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _activeHost(_Status status, DshSettingsController actions,
+      DshDebugConnection connection) {
+    final spec = context.appThemeSpec;
+    final color = status.verifying
+        ? spec.workflowRunning
+        : status.verified
+            ? spec.workflowSuccess
+            : spec.semantic.state.error;
+    return Semantics(
+      liveRegion: true,
+      child: _Group(
+        color: color.withValues(alpha: .08),
+        children: [
+          SettingsRow(
+            title: status.verificationLabel,
+            subtitle: status.embedded ? '端内 DSH' : connection.origin.toString(),
+            leading:
+                status.verifying && status.action != DshSettingsAction.stopping
+                    ? _working
+                    : Icon(
+                        status.verified
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.error_outline_rounded,
+                        color: color),
+            trailing: status.verification?.hasError == true && !status.verifying
+                ? TextButton(
+                    onPressed: status.action.pending ? null : actions.retry,
+                    child: const Text('重试'),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _disconnect(_Status status, DshSettingsController actions) {
+    final spec = context.appThemeSpec;
+    final busy = ref.watch(dshHostBusyProvider);
+    final stopping = status.action == DshSettingsAction.stopping;
+    return SettingsRow(
+      title: status.embedded ? '端内服务' : '远端连接',
+      subtitle:
+          busy ? '请先结束 DSH 任务并处理待办。' : status.actionMessage ?? '原对话需重连此宿主才能继续。',
+      leading: stopping ? _working : null,
+      trailing: TextButton(
+        key: const ValueKey('dsh-disconnect'),
+        onPressed: busy || status.action.pending ? null : actions.disconnect,
+        style: TextButton.styleFrom(foregroundColor: spec.semantic.state.error),
+        child: Text(status.embedded ? '停止' : '断开'),
+      ),
+    );
+  }
+}
+
+class _Group extends StatelessWidget {
+  const _Group({this.color, required this.children});
+
+  final Color? color;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    return Material(
+      color: color ?? spec.structuredSurface.withValues(alpha: .68),
+      borderRadius: BorderRadius.circular(spec.core.radius.lg),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: spec.core.spacing.xxs),
+        child: Column(children: children),
+      ),
+    );
+  }
+}
+
+class _CredentialForm extends StatefulWidget {
+  const _CredentialForm({
+    required this.editor,
+    required this.initial,
+    required this.onCancel,
+    required this.onConnect,
+    required this.onSaveKey,
+  });
+
+  final _Editor editor;
+  final String initial;
+  final VoidCallback onCancel;
+  final ValueChanged<DshDebugConnection> onConnect;
+  final ValueChanged<String> onSaveKey;
+
+  @override
+  State<_CredentialForm> createState() => _CredentialFormState();
+}
+
+class _CredentialFormState extends State<_CredentialForm> {
+  late final _input = TextEditingController(text: widget.initial);
+  final _focus = FocusNode();
+  String? _error;
+  String? _origin;
+  bool get _remote => widget.editor == _Editor.remote;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.requestFocus();
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  // Never render the launch URL or its parse exception. Only the normalized
+  // origin of a successfully parsed address is safe to show for confirmation.
+  void _preview(String value) {
+    String? origin;
+    try {
+      origin = DshDebugConnection.fromLaunchUrl(value).origin.toString();
+    } on FormatException {
+      // An incomplete draft only becomes an error on submit.
+    }
+    if (origin == _origin && _error == null) return;
+    setState(() {
+      _origin = origin;
+      _error = null;
+    });
+  }
+
+  void _apply() {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    if (!_remote) {
+      widget.onSaveKey(_input.text.trim());
+      return;
+    }
+    try {
+      widget.onConnect(DshDebugConnection.fromLaunchUrl(_input.text));
+    } on FormatException {
+      setState(() => _error = '请输入含启动令牌的 DSH 地址');
+      _focus.requestFocus();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppTextInputField(
+          label: _remote ? 'DSH 启动地址' : 'DeepSeek API Key',
+          hintText: _remote ? '粘贴含令牌的启动地址' : '输入密钥',
+          controller: _input,
+          focusNode: _focus,
+          obscureText: true,
+          onChanged: _remote ? _preview : null,
+          textInputAction: TextInputAction.done,
+          onFieldSubmitted: (_) => _apply(),
+          errorText: _error,
+        ),
+        SizedBox(height: gap.sm),
+        if (_origin != null)
+          Padding(
+            padding: EdgeInsets.only(bottom: gap.xs),
+            child: Text(_origin!,
+                style: context.uiType(14, weight: FontWeight.w600)),
+          ),
+        Text(
+          _remote ? '仅连接可信宿主，对话将保存在远端。' : '仅用于端内 DSH。留空使用宿主已有凭据。',
+          style: context.captionStyle,
+        ),
+        SizedBox(height: gap.lg),
+        Row(
+          children: [
+            Expanded(
+                child: TextButton(
+                    onPressed: widget.onCancel, child: const Text('取消'))),
+            SizedBox(width: gap.xs),
+            Expanded(
+                child: FilledButton(
+                    onPressed: _apply, child: Text(_remote ? '应用' : '保存'))),
+          ],
+        ),
+      ],
+    );
+  }
+}

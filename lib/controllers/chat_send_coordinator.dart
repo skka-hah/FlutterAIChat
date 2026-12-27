@@ -184,6 +184,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           title: '新对话', systemPrompt: _ref.read(systemPromptProvider));
       _ref.read(currentGroupProvider.notifier).state = group;
     }
+    if (!group.isLocal) throw StateError('当前会话不属于本地 Agent');
     if (_flattenSendRequests(request).every(
       (input) => input.text.trim().isEmpty && input.attachments.isEmpty,
     )) {
@@ -1464,7 +1465,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   @override
   Future<void> cancelToolInvocation(ChatMessage message) async {
-    if (message.id == null) {
+    if (message.id == null || _ref.read(currentGroupProvider)?.isLocal != true) {
       return;
     }
 
@@ -1556,6 +1557,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     final currentGroup = _ref.read(currentGroupProvider);
     if (effectiveMessage.id == null ||
         payload == null ||
+        currentGroup?.isLocal != true ||
         currentGroup?.id == null) {
       return;
     }
@@ -1604,7 +1606,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }) async {
     final payload = message.payloadJson;
     final currentGroup = _ref.read(currentGroupProvider);
-    if (message.id == null || payload == null || currentGroup?.id == null) {
+    if (message.id == null ||
+        payload == null ||
+        currentGroup?.isLocal != true ||
+        currentGroup?.id == null) {
       return;
     }
     final turnId = payload['agentTurnId'] as int?;

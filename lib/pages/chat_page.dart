@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bootstrap/app_bootstrap_state.dart';
-import '../models/chat_group.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
 import '../providers/chat_providers.dart';
@@ -61,11 +62,16 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   Future<void> _openNotification(int groupId) async {
     if (!mounted) return;
     final group = await ref.read(databaseProvider).getGroupById(groupId);
-    if (!mounted || group == null || group.backendId != localAgentBackendId) {
+    if (!mounted || group == null) return;
+    // Only local tasks generate notifications. A stale reference may open an
+    // unavailable catalog entry for explanation, never an external connection.
+    if (!group.isLocal &&
+        ref.read(sessionAvailabilityProvider(group)) ==
+            ChatBackendAvailability.ready) {
       return;
     }
     Navigator.of(context).popUntil((route) => route.isFirst);
-    ref.read(chatReadingPositionProvider).save(groupId, null);
+    if (group.isLocal) ref.read(chatReadingPositionProvider).save(groupId, null);
     await ref.read(chatControllerProvider).selectGroup(group);
     if (mounted && ref.read(currentGroupProvider)?.id == groupId) {
       ref.read(scrollToLatestRequestProvider.notifier).state++;
@@ -79,8 +85,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final isLoadingMore = ref.watch(isLoadingMoreProvider);
     final wide = MediaQuery.sizeOf(context).width >= 1040;
     final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
-    final selectedGroupId =
-        ref.watch(currentGroupProvider.select((group) => group?.id));
+    final selectedGroup = ref.watch(currentGroupProvider);
+    final selectedGroupId = selectedGroup?.id;
+    final unavailable = selectedGroup == null
+        ? null
+        : ref.watch(sessionAvailabilityProvider(selectedGroup)).unavailableReason;
+    final unavailableWithoutHistory = unavailable != null &&
+        ref.watch(messagesProvider.select((messages) => messages.isEmpty));
     final backendSessionError = selectedGroupId == null
         ? null
         : ref.watch(chatBackendSessionErrorProvider(selectedGroupId));
@@ -170,6 +181,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               if (bootstrapState.phase ==
                                   AppBootstrapPhase.failed)
                                 const Center(child: Text('会话初始化失败，请重新打开应用'))
+                              else if (unavailableWithoutHistory)
+                                Center(
+                                  child: _UnavailableSession(
+                                    reason: unavailable,
+                                    onNew: chatController.createLocalGroup,
+                                  ),
+                                )
                               else if (isBootstrapReady &&
                                   _initialHistorySettled)
                                 ChatHistorySwipe(
@@ -239,8 +257,16 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                               child: Column(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  if (backendSessionError !=
-                                                      null)
+                                                  if (unavailable != null &&
+                                                      !unavailableWithoutHistory)
+                                                    _UnavailableSession(
+                                                      reason: unavailable,
+                                                      onNew: chatController
+                                                          .createLocalGroup,
+                                                    )
+                                                  else if (unavailable == null &&
+                                                      backendSessionError !=
+                                                          null)
                                                     TextButton.icon(
                                                       onPressed: chatController
                                                           .loadMessages,
@@ -661,6 +687,38 @@ class _MeasuredBottomOverlayHostState
   }
 }
 
+/// Preserve the old conversation and draft. Starting over is an explicit action.
+class _UnavailableSession extends StatelessWidget {
+  const _UnavailableSession({required this.reason, required this.onNew});
+  final String reason;
+  final VoidCallback onNew;
+
+  @override
+  Widget build(BuildContext context) {
+    final spacing = context.appThemeSpec.core.spacing;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: spacing.md),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: spacing.xs,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(reason,
+                style: context.uiType(14), textAlign: TextAlign.center),
+          ),
+          TextButton(
+            onPressed: onNew,
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            child: const Text('新建本地对话'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ScrollToBottomButton extends ConsumerWidget {
   const _ScrollToBottomButton({required this.onPressed});
 
@@ -671,7 +729,7 @@ class _ScrollToBottomButton extends ConsumerWidget {
     final group = ref.watch(currentGroupProvider);
     final id = group?.id;
     final hasResult = id != null &&
-        group?.backendId == localAgentBackendId &&
+        group?.isLocal == true &&
         ref
             .watch(chatReadingPositionProvider)
             .hasNewResult(id, ref.watch(messagesProvider));

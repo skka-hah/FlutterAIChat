@@ -21,6 +21,16 @@ import 'package:ai_chat/storage/local_chat_history.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// A draft and a saved session show the same reason when sending is blocked.
+extension ChatBackendUnavailableReason on ChatBackendAvailability {
+  String? get unavailableReason => switch (this) {
+        ChatBackendAvailability.ready => null,
+        ChatBackendAvailability.disconnected => '请在设置中重新连接此会话的原宿主',
+        ChatBackendAvailability.unsupported => '此版本无法使用该会话的后端',
+        ChatBackendAvailability.invalid => '此会话的后端信息无效',
+      };
+}
+
 abstract class ChatSessionCoordinator {
   Future<void> loadGroups();
 
@@ -48,7 +58,8 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   final ChatBackendRegistry _backendRegistry;
   final String Function()? _defaultBackendId;
   final Map<ChatGroup, Future<ChatGroup>> _externalDrafts = {};
-  final Map<ChatGroup, String> _createdExternalSessionIds = {};
+  // Keep an allocated binding for a retry, without retaining abandoned drafts.
+  final _createdExternalSessionIds = Expando<String>();
   int _selectionVersion = 0;
   int _historyVersion = 0;
   bool _isRefreshingHistory = false;
@@ -81,7 +92,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     _ref.read(chatHistoryTargetProvider.notifier).state = null;
     _ref.read(readingWindowProvider.notifier).state = null;
     final group = _ref.read(currentGroupProvider);
-    if (group?.id != null && group?.backendId == localAgentBackendId) {
+    if (group?.id != null && group?.isLocal == true) {
       _ref.read(chatReadingPositionProvider).save(group!.id!, null);
     }
   }
@@ -107,21 +118,18 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     }
   }
 
-  // The most recent conversation may have been archived. Never switch to
-  // it automatically, but keep explicit search and notification jumps valid.
+  // Inactive conversations remain discoverable through the catalog. Opening
+  // one explicitly must not silently change the destination of a draft.
   Future<ChatGroup?> _latestVisibleGroup() async {
     final db = _ref.read(databaseProvider);
     final latest = await db.getLatestGroup();
-    if (latest == null ||
-        _ref.read(chatListPlacementProvider)[latest.id] !=
-            ChatPlacement.archived) {
-      return latest;
-    }
+    bool canRestore(ChatGroup group) =>
+        _ref.read(chatListPlacementProvider)[group.id] !=
+            ChatPlacement.archived &&
+        _backendRegistry.availability(group) == ChatBackendAvailability.ready;
+    if (latest == null || canRestore(latest)) return latest;
     final groups = await db.getAllGroups();
-    final placements = _ref.read(chatListPlacementProvider);
-    return groups
-        .where((g) => placements[g.id] != ChatPlacement.archived)
-        .firstOrNull;
+    return groups.where(canRestore).firstOrNull;
   }
 
   @override
@@ -134,10 +142,8 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final pendingDraft = _ref
           .read(chatRecoveryRepositoryProvider)
           .read(SessionRuntimeConfigService.draftGroupId, 'draft');
-      if (pendingDraft != null &&
-          (_defaultBackendId?.call() ?? localAgentBackendId) ==
-              localAgentBackendId) {
-        await createNewGroup();
+      if (pendingDraft != null) {
+        await _createDraft(localAgentBackendId);
       } else if (latestGroup != null) {
         final now = DateTime.now();
         final lastMessageTime = latestGroup.lastMessageAt;
@@ -160,21 +166,32 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   }
 
   @override
-  Future<void> createNewGroup() async {
+  Future<void> createNewGroup() =>
+      _createDraft(_defaultBackendId?.call() ?? localAgentBackendId);
+
+  Future<void> _createDraft(String backendId) {
     final groups = _ref.read(groupsProvider);
-    final backendId = _defaultBackendId?.call() ?? localAgentBackendId;
+    final previous = _ref.read(currentGroupProvider);
     final newGroup = ChatGroup(
       title: '新对话 ${groups.length + 1}',
-      systemPrompt: _ref.read(systemPromptProvider),
+      systemPrompt: (previous == null || previous.isLocal) &&
+              backendId == localAgentBackendId
+          ? _ref.read(systemPromptProvider)
+          : null,
       backendId: backendId,
+      draftHostIdentity: _backendRegistry.hostIdentity(backendId),
     );
+    return selectGroup(newGroup);
+  }
+
+  Future<void> _selectDraft(ChatGroup newGroup) async {
     final currentRuntime = _ref.read(currentSessionRuntimeConfigProvider);
     final selection = _showGroup(newGroup);
     try {
-      if (backendId != localAgentBackendId) return;
+      if (!newGroup.isLocal) return;
       final draftRuntime = await _ref
           .read(sessionRuntimeConfigServiceProvider)
-          .createDraftRuntime(currentRuntime: currentRuntime);
+          .createDraftRuntimeIfConfigured(currentRuntime: currentRuntime);
       if (_isSelected(selection, newGroup.id)) {
         _ref.read(currentSessionRuntimeConfigProvider.notifier).state =
             draftRuntime;
@@ -195,6 +212,9 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
 
   Future<ChatGroup> _persistExternalDraft(ChatGroup draft, String title) async {
     try {
+      if (draft.id != null || draft.isLocal || !_available(draft)) {
+        throw StateError('当前会话不可用');
+      }
       final backend = _backendRegistry.resolve(draft.backendId);
       if (backend is! ChatBackendSessionCreator) {
         throw StateError('当前后端不支持创建会话');
@@ -202,11 +222,17 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final creator = backend as ChatBackendSessionCreator;
       final backendSessionId =
           _createdExternalSessionIds[draft] ??= await creator.createSession();
+      if (!identical(backend, _backendRegistry.lookup(draft.backendId)) ||
+          !_available(draft)) {
+        throw StateError('原连接已断开');
+      }
       final group =
           draft.copyWith(title: title, backendSessionId: backendSessionId);
+      if (!_available(group)) throw StateError('无法验证会话归属');
       final id = await _ref.read(databaseProvider).insertGroup(group);
       final persisted = group.copyWith(id: id);
-      _createdExternalSessionIds.remove(draft);
+      _ref.read(composerDraftStoreProvider).bindExternalDraft(draft, id);
+      _createdExternalSessionIds[draft] = null;
       _ref.read(groupsProvider.notifier).addGroup(persisted);
       if (identical(_ref.read(currentGroupProvider), draft)) {
         _ref.read(currentGroupProvider.notifier).state = persisted;
@@ -239,6 +265,16 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       selection == _selectionVersion &&
       _ref.read(currentGroupProvider)?.id == groupId;
 
+  bool _available(ChatGroup group) {
+    final reason = _backendRegistry.availability(group).unavailableReason;
+    if (reason == null) return true;
+    if (group.id != null) {
+      _ref.read(chatBackendSessionErrorProvider(group.id!).notifier).state =
+          reason;
+    }
+    return false;
+  }
+
   @override
   Future<void> deleteGroup(int id) async {
     try {
@@ -256,9 +292,12 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         }
       }
       final group = await dbHelper.getGroupById(id);
-      if (group != null && group.backendId != localAgentBackendId) {
+      if (group != null && !group.isLocal) {
         final session = chatBackendSessionFor(group);
-        final backend = _backendRegistry.lookup(session.backendId);
+        final backend = _backendRegistry.availability(group) ==
+                ChatBackendAvailability.ready
+            ? _backendRegistry.lookup(session.backendId)
+            : null;
         _ref
             .read(chatBackendPresentationGenerationProvider(id).notifier)
             .state++;
@@ -338,20 +377,16 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     final history = ++_historyVersion;
     _isRefreshingHistory = true;
     _ref.read(isLoadingMoreProvider.notifier).state = false;
+    final group = _ref.read(currentGroupProvider)!;
+    ChatSessionBackend? loadingBackend;
 
     try {
       Logger.d(_tag, '开始加载历史消息...');
-      final dbHelper = _ref.read(databaseProvider);
-      final provider = messagesForGroupProvider(groupId);
-      final group = _ref.read(currentGroupProvider)!;
-      if (group.backendId != localAgentBackendId) {
+      if (!_available(group)) return;
+      if (!group.isLocal) {
         final session = chatBackendSessionFor(group);
-        final backend = _backendRegistry.lookup(session.backendId);
-        if (backend == null) {
-          _ref.read(chatBackendSessionErrorProvider(groupId).notifier).state =
-              '后端未连接';
-          return;
-        }
+        final backend = _backendRegistry.resolve(session.backendId);
+        loadingBackend = backend;
         final presentation = RiverpodChatBackendPresentationSink(_ref, session);
         if (backend is ChatBackendSessionObserver) {
           _ref.read(hasMoreMessagesProvider.notifier).state =
@@ -366,12 +401,16 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
           session,
           limit: _pageSize,
         );
-        if (!_isSelected(selection, groupId) || history != _historyVersion) {
+        if (!_isSelected(selection, groupId) ||
+            history != _historyVersion ||
+            !identical(backend, _backendRegistry.lookup(group.backendId))) {
           return;
         }
         presentation.replaceHistory(page);
         return;
       }
+      final dbHelper = _ref.read(databaseProvider);
+      final provider = messagesForGroupProvider(groupId);
       final previous = _ref.read(provider);
       final previousById = {
         for (final message in previous) message.id: message
@@ -450,13 +489,13 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       _ref.read(hasMoreMessagesProvider.notifier).state = hasMore;
       Logger.i(_tag, '成功加载 ${messages.length} 条历史消息');
     } catch (e) {
-      if (_ref.read(currentGroupProvider)?.backendId != localAgentBackendId &&
-          _isSelected(selection, groupId) &&
-          history == _historyVersion) {
+      if (group.isLocal) {
+        Logger.e(_tag, '加载历史消息失败', e);
+      } else if (_isSelected(selection, groupId) &&
+          history == _historyVersion &&
+          identical(loadingBackend, _backendRegistry.lookup(group.backendId))) {
         _ref.read(chatBackendSessionErrorProvider(groupId).notifier).state =
             '无法加载远端会话';
-      } else {
-        Logger.e(_tag, '加载历史消息失败', e);
       }
     } finally {
       if (_isSelected(selection, groupId) && history == _historyVersion) {
@@ -469,8 +508,8 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   @override
   Future<void> loadMoreMessages({bool newer = false}) async {
     final currentGroup = _ref.read(currentGroupProvider);
-    if (currentGroup?.id == null) return;
-    final groupId = currentGroup!.id!;
+    if (currentGroup?.id == null || !_available(currentGroup!)) return;
+    final groupId = currentGroup.id!;
 
     final window = _ref.read(readingWindowProvider);
     final canLoad = newer
@@ -485,10 +524,8 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     _ref.read(isLoadingMoreProvider.notifier).state = true;
 
     try {
-      final dbHelper = _ref.read(databaseProvider);
-      final currentCount = _ref.read(messagesProvider).length;
       final group = currentGroup;
-      if (group.backendId != localAgentBackendId) {
+      if (!group.isLocal) {
         final session = chatBackendSessionFor(group);
         final cursorProvider = chatBackendHistoryCursorProvider(groupId);
         final cursor = _ref.read(cursorProvider);
@@ -512,6 +549,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         );
         if (!_isSelected(selection, groupId) ||
             history != _historyVersion ||
+            !identical(backend, _backendRegistry.lookup(group.backendId)) ||
             _ref.read(cursorProvider) != cursor) {
           return;
         }
@@ -529,6 +567,8 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         _ref.read(hasMoreMessagesProvider.notifier).state = page.hasMore;
         return;
       }
+      final dbHelper = _ref.read(databaseProvider);
+      final currentCount = _ref.read(messagesProvider).length;
       if (dbHelper is LocalChatHistory) {
         final visible = _ref.read(visibleMessagesProvider);
         final page = newer
@@ -641,14 +681,11 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
 
   @override
   Future<void> selectGroup(ChatGroup group) async {
+    if (group.id == null) return _selectDraft(group);
     final selection = _showGroup(group);
-    final groupId = group.id;
-    if (groupId == null) {
-      _ref.read(isInitializingProvider.notifier).state = false;
-      return;
-    }
+    final groupId = group.id!;
     try {
-      if (group.backendId != localAgentBackendId) {
+      if (!group.isLocal) {
         await loadMessages();
         return;
       }
@@ -679,7 +716,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   @override
   Future<void> updateCurrentGroupWorkspace(String? workspaceId) async {
     final currentGroup = _ref.read(currentGroupProvider);
-    if (currentGroup == null) {
+    if (currentGroup == null || !currentGroup.isLocal) {
       return;
     }
 

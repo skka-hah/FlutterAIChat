@@ -6,7 +6,6 @@ import 'package:path/path.dart' as p;
 import '../models/artifact/artifact_turn_projection.dart';
 import '../models/artifact/artifact_type.dart';
 import '../models/chat/chat_attachment.dart';
-import '../models/chat_group.dart';
 import '../models/chat_message.dart';
 import '../models/response/message_content_type.dart';
 import '../models/tool/tool_result.dart';
@@ -126,7 +125,7 @@ Future<List<ConversationFile>> loadConversationFiles(
   bool Function()? cancelled,
 }) async {
   final group = await history.getGroupById(groupId);
-  if (group?.backendId != localAgentBackendId) return const [];
+  if (group?.isLocal != true) return const [];
   final operations = <ChatMessage>[];
   final owners = <int, ({bool uploaded, DateTime time})>{};
   await for (final row in history.historyRows(groupId: groupId)) {

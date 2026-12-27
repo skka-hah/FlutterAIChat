@@ -1,7 +1,7 @@
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
-import 'package:ai_chat/services/chat_backends/dsh/dsh_projection.dart';
+import 'package:ai_chat/labs/dsh/dsh_projection.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 typedef _Json = Map<String, dynamic>;

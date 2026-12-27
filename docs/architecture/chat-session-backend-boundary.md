@@ -2,9 +2,14 @@
 
 ## 目标与范围
 
-一个 Flutter 应用可以同时运行不同 Agent 后端拥有的会话。每个会话在创建时绑定一个 backend，执行期间归属不变。当前已接通本地 Agent；后端契约允许后续注册 DSH 实现。本阶段不包含 DSH 协议接入、会话转后端或跨后端迁移。
+每个会话在创建时绑定一个执行后端，执行期间归属不变。Standard 只提供本地 Agent。Labs 可连 DSH，允许两类会话并存。模型供应商和执行后端独立选择，使用 DeepSeek 模型不启用 DSH。
 
-本地 Agent 的功能完整性优先于抽象统一。它继续拥有自己的 `ChatTurn`、`ChatTurnStep`、`ChatEvent`、`TurnHarness`、`AgentRunManager`、工具策略、运行恢复和 SQLite transcript。其他 backend 不需要伪造这些本地对象。
+## 产品装配
+
+- `lib/main.dart` 直接调用 `startApp`。`lib/main_labs.dart` 传入 `labsOverrides()`。两者由 `AppBootstrapScope` 在第一次创建容器时完成装配。首帧、异步初始化、设置和控制器共享同一容器。
+- 公共代码提供可选的 `productSettingsProvider`、扩展 ID 集合、按 ID 解析的 `additionalBackendProvider` 和新建默认值。DSH 凭据、协议、连接、历史投影和设置只允许在 `lib/labs/`。Standard 依赖闭包由 `tool/check_product_imports.dart` 检查。
+- 注册表在容器内保持稳定，按命令读取最新连接。界面订阅 `sessionAvailabilityProvider`。可用、未连接、当前产品不支持和绑定无效分别处理。只有可用状态才可下发命令。授权仍由当前执行单独校验。
+- Labs 通过只读请求验证连接。切换或断开宿主时重置新建偏好、待决项、流式预览和历史游标，废弃原连接的展示代次。旧审批即使具有相同事件 ID 也不能确认新请求。
 
 ## 分层
 
@@ -13,7 +18,7 @@ flowchart TD
     UI[聊天 UI] --> Commands[ChatController 会话命令]
     Commands --> Registry[ChatBackendRegistry]
     Registry --> Local[LocalAgentSessionBackend]
-    Registry --> Other[其他 SessionBackend 实现]
+    Registry --> Other[Labs DshSessionBackend]
     Local --> Harness[TurnHarness / AgentRunManager]
     Local --> LocalStore[本地 turn / event / message 存储]
     Other --> OwnedRuntime[backend 自有运行时与历史]
@@ -34,10 +39,12 @@ flowchart TD
 - backend ID 在会话生命周期内固定。当前没有更改 backend ID 的 UI 或迁移 API。
 - 本地 Agent 的消息、turn、step、event 和恢复点由本地存储管理。
 - 其他 backend 的 transcript 与运行状态由 backend 自己持有。应用侧通用 timeline message 是展示投影，不代表其他 backend 必须写入本地 transcript 表。
+- 只有缺少外部引用的旧本地记录才允许补全默认后端。未知 ID 保留原值，缺失 ID 却有外部引用、标为本地却有外部引用或宿主绑定损坏时拒绝执行。不可用记录允许查看状态并另开本地对话，禁止自动改绑、回放或把外部请求交给本地 Agent。
+- DSH 绑定保存宿主标识与会话 ID。端内标识不含临时端口，远端使用 origin。连接令牌仅保留在进程中。两种产品的数据库、附件、偏好、记忆和小应用存储依靠不同 Android 应用身份隔离，升级不会把旧记录复制给 Labs。
 
 ## 行为与能力
 
-`ChatBackendCapabilities` 描述停止、Steer、Queue、工具确认、结构化回答、分页、附件和流式 preview 能力。输入区、确认入口和分页操作按当前会话能力启用。未持久化草稿默认拥有本地 Agent 的完整能力，保持现有新会话体验。
+`ChatBackendCapabilities` 描述停止、Steer、Queue、工具确认、结构化回答、分页、附件和流式 preview 能力。输入区、确认入口和分页操作按当前会话能力启用。本地草稿保留本地能力。外部草稿固定创建时的宿主身份，落库前后都要检查连接归属。
 
 本地 backend adapter 将 send、stop、工具确认/取消、AskUserQuestion 回答、history 分页和会话删除转交现有本地实现。对本地 turn、工具检查点、Steer / Queue、运行池以及 preview final takeover 的既有语义不做数据格式替换。
 

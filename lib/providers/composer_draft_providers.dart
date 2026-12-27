@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/controllers/composer_document_controller.dart';
 import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
@@ -102,9 +104,14 @@ class ComposerDraft {
 
   /// A deleted draft must reject late send failures even if its ID is reused.
   void _dispose() {
+    if (_disposed) return;
     _disposed = true;
-    text.dispose();
-    document.dispose();
+    // A focus change may resolve the replacement draft inside this editor's
+    // notification. Retire it now, then dispose after both listener stacks exit.
+    scheduleMicrotask(() {
+      text.dispose();
+      document.dispose();
+    });
   }
 }
 
@@ -141,34 +148,38 @@ class ComposerDraftStore {
   ComposerDraftStore(this._recovery);
   final ChatRecoveryRepository _recovery;
   final _groups = <int, ComposerDraft>{};
-  DateTime? _newGroupCreatedAt;
+  ChatGroup? _newGroupOwner;
   ComposerDraft? _newGroup;
 
   ComposerDraft _resolve(ChatGroup? group) {
     final id = group?.id;
-    final createdAt = group?.createdAt;
     if (id == null) {
-      if (_newGroupCreatedAt != createdAt) {
-        if (_newGroupCreatedAt != null && _newGroup != null) {
+      if (_newGroupOwner?.createdAt != group?.createdAt ||
+          _newGroupOwner?.backendId != group?.backendId ||
+          _newGroupOwner?.draftHostIdentity != group?.draftHostIdentity) {
+        if (_newGroupOwner?.isLocal == true && _newGroup != null) {
           _recovery.write(
               SessionRuntimeConfigService.draftGroupId, 'draft', null);
         }
         _newGroup?._dispose();
         _newGroup = null;
-        _newGroupCreatedAt = createdAt;
+        _newGroupOwner = group;
       }
       return _newGroup ??= ComposerDraft._(
         _recovery,
-        group?.backendId == localAgentBackendId
+        group?.isLocal == true
             ? SessionRuntimeConfigService.draftGroupId
             : null,
       );
     }
     return _groups.putIfAbsent(id, () {
+      // External editors survive navigation in memory only. Never take local
+      // recovery data or an unsaved draft based on an analogous timestamp.
+      if (!group!.isLocal) return ComposerDraft._(_recovery, null);
       final draft = _newGroup;
       if (draft != null &&
-          createdAt != null &&
-          createdAt == _newGroupCreatedAt &&
+          _newGroupOwner?.isLocal == true &&
+          group.createdAt == _newGroupOwner?.createdAt &&
           _recovery.read(id, 'draft') == null) {
         _newGroup = null;
         draft._promote(id);
@@ -176,6 +187,17 @@ class ComposerDraftStore {
       }
       return ComposerDraft._(_recovery, id);
     });
+  }
+
+  /// The backend allocated the ID for this exact draft, even if the user
+  /// navigated away during creation. Never promote an unrelated editor.
+  void bindExternalDraft(ChatGroup draft, int id) {
+    if (draft.isLocal || !identical(draft, _newGroupOwner)) return;
+    final editor = _newGroup;
+    if (editor == null) return;
+    _groups[id] = editor;
+    _newGroup = null;
+    _newGroupOwner = null;
   }
 
   /// Release a deleted session, including any unsent attachments.

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/chat_group.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../pages/model_management_page.dart';
 import '../providers/chat_model_selection_provider.dart';
@@ -91,7 +90,7 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
   @override
   Widget build(BuildContext context) {
     final group = ref.watch(currentGroupProvider);
-    final remote = group != null && group.backendId != localAgentBackendId;
+    final remote = group != null && !group.isLocal;
     final current = ref.watch(chatModelSelectionProvider);
     ref.listen(modelPickerRequestProvider(group?.id), (_, __) {
       if (!remote) unawaited(_open());

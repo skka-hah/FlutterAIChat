@@ -9,7 +9,7 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 
-import '../chat_backend_contract.dart';
+import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
 
 /// One session's durable journal and transient assistant preview.
 class DshProjection {

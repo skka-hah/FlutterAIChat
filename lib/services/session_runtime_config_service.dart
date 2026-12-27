@@ -17,7 +17,17 @@ class SessionRuntimeConfigService {
   final AppSettingsRepository? _settingsRepository;
   final SessionRuntimeConfigRepository? _runtimeConfigRepository;
 
+  /// Callers about to execute a turn require a configured model.
   Future<SessionRuntimeConfig> createDraftRuntime({
+    SessionRuntimeConfig? currentRuntime,
+  }) async {
+    return await createDraftRuntimeIfConfigured(
+            currentRuntime: currentRuntime) ??
+        (throw StateError('请先在设置中配置提供方和模型'));
+  }
+
+  /// A fresh installation can open an editable draft before choosing a model.
+  Future<SessionRuntimeConfig?> createDraftRuntimeIfConfigured({
     SessionRuntimeConfig? currentRuntime,
   }) async {
     final settingsRepository = _settingsRepository;
@@ -25,9 +35,7 @@ class SessionRuntimeConfigService {
       throw StateError('app_settings_repository_unavailable');
     }
     final providers = await settingsRepository.getProviders();
-    if (providers.isEmpty) {
-      throw Exception('请先在设置中新增提供方');
-    }
+    if (providers.isEmpty) return null;
     final inherited = _resolveRuntimeIfValid(
       providers: providers,
       runtime: currentRuntime,
@@ -38,7 +46,9 @@ class SessionRuntimeConfigService {
       selectedProviderId: selection.selectedProviderId,
       selectedModelId: selection.selectedModelId,
     );
-    final resolved = inherited ?? selected ?? _resolveFirstAvailableRuntime(providers);
+    final resolved =
+        inherited ?? selected ?? _resolveFirstAvailableRuntime(providers);
+    if (resolved == null) return null;
     final provider = resolved.$1;
     final model = resolved.$2;
     final sideModel = _resolveExplicitSideModel(provider);
@@ -142,13 +152,11 @@ class SessionRuntimeConfigService {
     return null;
   }
 
-  (LlmProviderConfig, LlmProviderModel) _resolveFirstAvailableRuntime(
+  (LlmProviderConfig, LlmProviderModel)? _resolveFirstAvailableRuntime(
     List<LlmProviderConfig> providers,
   ) {
     final provider = providers.first;
-    if (provider.models.isEmpty) {
-      throw Exception('请先在设置中为当前提供方配置模型');
-    }
+    if (provider.models.isEmpty) return null;
     return (provider, provider.models.first);
   }
 

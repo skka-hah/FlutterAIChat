@@ -11,7 +11,9 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/follow_up_mode_provider.dart';
 import 'package:ai_chat/widgets/settings/settings_theme_selector.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/providers/dsh_connection_providers.dart';
+import 'package:ai_chat/labs/dsh/dsh_connection_providers.dart';
+import 'package:ai_chat/labs/labs_product.dart';
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
@@ -23,6 +25,7 @@ import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -145,6 +148,8 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
+    expect(find.text('Agent 后端'), findsNothing);
+    expect(find.byKey(const ValueKey('agent-backend-settings')), findsNothing);
     expect(find.text('模型与运行时'), findsOneWidget);
     expect(find.text('工具与安全'), findsOneWidget);
     expect(find.text('扩展能力'), findsOneWidget);
@@ -399,35 +404,75 @@ void main() {
       tester,
       repository: await _buildRepository(),
       overrides: [
-        dshAndroidHostAvailableProvider.overrideWith((ref) async => true),
+        ...labsOverrides(),
+        sharedPreferencesProvider.overrideWithValue(
+          await SharedPreferences.getInstance(),
+        ),
+        dshAndroidHostStatusProvider
+            .overrideWith((ref) async => DshHostStatus.ready),
         dshConnectionVerificationProvider
             .overrideWith((ref) => verified.future),
       ],
     );
-    await tester.ensureVisible(find.text('点击启动'));
-    await tester.tap(find.text('点击启动'));
+    final summary = find.byKey(const ValueKey('agent-backend-settings'));
+    await Scrollable.ensureVisible(tester.element(summary), alignment: .45);
+    await _settle(tester);
+    await tester.tap(summary);
+    await _settle(tester);
+    final startButton = find.byKey(const ValueKey('dsh-embedded-start'));
+    await tester.ensureVisible(startButton);
+    await tester.tap(startButton);
     await tester.pump();
     final mark = find.byType(ActionMark);
-    void expectRunning(String title, String label) {
+    final toggle = find.byKey(const ValueKey('dsh-new-chat-switch'));
+    Future<Uint8List> frame() async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const ValueKey('dsh-settings-progress')),
+      );
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final pixels = await image.toByteData();
+        image.dispose();
+        return pixels!.buffer.asUint8List();
+      }))!;
+    }
+
+    Future<void> expectRunning(String title) async {
       final row = find.ancestor(of: mark, matching: find.byType(SettingsRow));
       expect(tester.widget<ActionMark>(mark).running, isTrue);
       expect(tester.widget<SettingsRow>(row).title, title);
-      expect(
-          find.descendant(of: row, matching: find.text(label)), findsOneWidget);
+      expect(tester.widget<AppCompactSwitch>(toggle).onChanged, isNull);
+      await tester.ensureVisible(mark);
+      await tester.pump(const Duration(milliseconds: 320));
+      final first = await frame();
+      await tester.pump(const Duration(milliseconds: 360));
+      final next = await frame();
+      expect(next, isNot(orderedEquals(first)));
+      await tester.pump(const Duration(milliseconds: 530));
+      expect(await frame(), isNot(orderedEquals(next)));
     }
 
-    expectRunning('端内 DSH', '处理中');
+    expect(tester.widget<TextButton>(startButton).onPressed, isNull);
+    await expectRunning('端内 DSH');
 
     start.complete();
     await _settle(tester);
-    expect(find.text('处理中'), findsNothing);
-    expectRunning('DSH 调试连接', '已配置 · 验证中');
+    expect(find.text('正在启动端内 DSH'), findsNothing);
+    await expectRunning('正在验证');
 
     verified.complete();
     await _settle(tester);
     expect(mark, findsNothing);
     expect(find.text('已验证'), findsOneWidget);
-  }, skip: !dshDebugConnectionSupported);
+    expect(tester.widget<AppCompactSwitch>(toggle).onChanged, isNotNull);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await _settle(tester);
+    await tester.tap(find.byTooltip('关闭'));
+    await _settle(tester);
+    expect(find.text('DSH'), findsOneWidget);
+    expect(find.text('端内 DSH · 已验证'), findsOneWidget);
+  });
 
   testWidgets(
       'settings page renders execution mode action without badge styling',

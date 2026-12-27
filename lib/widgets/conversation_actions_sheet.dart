@@ -22,7 +22,7 @@ Future<void> showConversationActions(
 ) async {
   final id = group.id;
   if (id == null) return;
-  final external = group.backendId != localAgentBackendId;
+  final external = !group.isLocal;
   final action = await showAppBottomSheet<_Action>(
     context: context,
     mode: AppBottomSheetMode.adaptive,
@@ -94,7 +94,7 @@ class _ConversationActions extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final id = group.id!;
     final placement = ref.watch(chatListPlacementProvider.select((s) => s[id]));
-    final external = group.backendId != localAgentBackendId;
+    final external = !group.isLocal;
     final showMemory = !external && ref.watch(canPauseMemoryProvider);
     final paused = showMemory && ref.watch(memoryPausedProvider(id));
     final colors = context.appThemeSpec;

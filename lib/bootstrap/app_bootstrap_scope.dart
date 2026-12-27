@@ -12,10 +12,14 @@ class AppBootstrapScope<TRuntime> extends StatefulWidget {
     required this.initializeRuntime,
     required this.child,
     this.startupProbe,
+    this.overrides = const [],
   });
 
   final Future<TRuntime> Function(ProviderContainer container)
       initializeRuntime;
+
+  /// Installed once in the container shared by startup and the widget tree.
+  final List<Override> overrides;
   final Widget child;
   final BootstrapStartupProbe? startupProbe;
 
@@ -39,6 +43,7 @@ class _AppBootstrapScopeState<TRuntime>
     _startupProbe = widget.startupProbe ?? BootstrapStartupProbe();
     _container = ProviderContainer(
       overrides: [
+        ...widget.overrides,
         bootstrapStartupProbeProvider.overrideWithValue(_startupProbe),
       ],
     );

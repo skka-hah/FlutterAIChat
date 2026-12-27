@@ -49,7 +49,7 @@ class ChatHistoryLocator {
   Future<bool> openMessage(ChatGroup group, int messageId,
       {bool restoring = false}) async {
     final groupId = group.id;
-    if (groupId == null || group.backendId != localAgentBackendId) return false;
+    if (groupId == null || !group.isLocal) return false;
     final selected = _ref.read(currentGroupProvider)?.id == groupId;
     final state = _ref.read(chatHistoryTargetProvider.notifier);
     if (restoring && (!selected || state.state != null)) return false;

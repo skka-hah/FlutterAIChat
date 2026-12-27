@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/chat_group.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../repositories/app_settings_repository.dart';
@@ -38,8 +37,8 @@ class ChatModelSelection {
 final chatModelSelectionProvider =
     FutureProvider.autoDispose<ChatModelSelection?>((ref) async {
   final owner =
-      ref.watch(currentGroupProvider.select((g) => (g?.id, g?.backendId)));
-  if (owner.$2 != null && owner.$2 != localAgentBackendId) return null;
+      ref.watch(currentGroupProvider.select((g) => (g?.id, g?.isLocal)));
+  if (owner.$2 == false) return null;
   final runtime = ref.watch(currentSessionRuntimeConfigProvider);
   final AppSettingsRepository repository;
   try {

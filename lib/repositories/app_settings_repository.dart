@@ -39,7 +39,6 @@ class AppSettingsRepository {
   static const String _legacyApiKeyKey = 'llm.api_key';
   static const String _legacyBaseUrlKey = 'llm.base_url';
   static const String _legacyModelKey = 'llm.model';
-  static const String _dshApiKeyKey = 'dsh.api_key';
   static const String _defaultProviderId = 'default-provider';
   static const String _defaultModelName = 'default-model';
 
@@ -82,19 +81,6 @@ class AppSettingsRepository {
       if (recall != null) _preferences.setBool('memory.recall', recall),
       if (save != null) _preferences.setBool('memory.auto_save', save),
     ]);
-  }
-
-  /// Returns the locally configured API key used by the Android DSH host.
-  String getDshApiKey() => _preferences.getString(_dshApiKeyKey) ?? '';
-
-  /// Saves or clears the locally configured Android DSH API key.
-  Future<void> setDshApiKey(String apiKey) async {
-    final value = apiKey.trim();
-    if (value.isEmpty) {
-      await _preferences.remove(_dshApiKeyKey);
-    } else {
-      await _preferences.setString(_dshApiKeyKey, value);
-    }
   }
 
   Future<LlmLocalDefaults?> _getLocalDefaults() {

@@ -1,12 +1,14 @@
 import 'dart:async';
 
-import 'package:ai_chat/main.dart' as app;
+import 'package:ai_chat/labs/dsh/dsh_connection_providers.dart';
+import 'package:ai_chat/main_labs.dart' as app;
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/pages/chat_page.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
-import 'package:ai_chat/providers/dsh_connection_providers.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,34 +24,52 @@ void main() {
         tester, () => find.byType(ChatPage).evaluate().isNotEmpty, 'chat page');
     final chat = tester.element(find.byType(ChatPage));
     final container = ProviderScope.containerOf(chat, listen: false);
+    await _until(
+        tester,
+        () =>
+            container.read(isBootstrapReadyProvider) &&
+            !container.read(isInitializingProvider),
+        'initialized chat');
     unawaited(Navigator.of(chat).push<void>(
       MaterialPageRoute(builder: (_) => const SettingsPage()),
     ));
-    await _until(tester, () => find.text('DSH 调试连接').evaluate().isNotEmpty,
-        'DSH settings');
-    final settings = find.text('DSH 调试连接');
-    await tester.ensureVisible(settings);
-    await tester.pumpAndSettle();
-    await tester.tap(settings);
-    await tester.pumpAndSettle();
-    await _until(tester, () => find.byType(TextField).evaluate().isNotEmpty,
-        'launch URL field');
-    await tester.enterText(find.byType(TextField).last, launchUrl);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('应用'));
-    await tester.tap(find.text('应用'));
+    Future<void> tapVisible(Finder target, String stage) async {
+      await _until(tester, () => target.evaluate().isNotEmpty, stage);
+      await Scrollable.ensureVisible(tester.element(target), alignment: .45);
+      await tester.pump();
+      await _until(
+          tester, () => target.hitTestable().evaluate().isNotEmpty, stage);
+      await tester.tap(target);
+      await tester.pump();
+    }
+
+    final summary = find.byKey(const ValueKey('agent-backend-settings'));
+    await tapVisible(summary, 'Labs overview');
+    final sheet = find.byKey(const ValueKey('app-bottom-sheet'));
+    await tapVisible(find.text('DSH 调试连接'), 'DSH settings');
+    final input = find.descendant(of: sheet, matching: find.byType(TextField));
+    await _until(tester, () => input.evaluate().isNotEmpty, 'launch URL field');
+    expect(sheet, findsOneWidget);
+    expect(tester.widget<TextField>(input).obscureText, isTrue);
+    await tester.enterText(input, launchUrl);
+    await tester.pump();
+    expect(container.read(dshDebugConnectionProvider), isNull);
+    await tapVisible(
+        find.widgetWithText(FilledButton, '应用'), 'apply connection');
     await _until(
-        tester, () => find.text('应用').evaluate().isEmpty, 'saved connection');
-    await _until(tester, () => find.text('已验证').evaluate().isNotEmpty,
+        tester,
+        () =>
+            input.evaluate().isEmpty &&
+            container.read(dshVerifiedProvider) &&
+            find.text('已验证').evaluate().isNotEmpty,
         'verified connection');
-    final defaultRow = find.byKey(
-      const ValueKey('settings-row-shell-新对话使用 DSH'),
-    );
-    await tester.ensureVisible(defaultRow);
-    await tester.pumpAndSettle();
-    await tester.tap(
-        find.descendant(of: defaultRow, matching: find.byType(InkWell)).last);
+    expect(container.read(dshDebugConnectionProvider)?.isEmbedded, isFalse);
+    expect(container.read(dshDefaultForNewChatsProvider), isFalse);
+    await tapVisible(find.byKey(const ValueKey('dsh-new-chat-switch')),
+        'enable new DSH chats');
     expect(container.read(dshDefaultForNewChatsProvider), isTrue);
+    await tester.tap(find.byType(AppSheetCloseButton));
+    await _until(tester, () => sheet.evaluate().isEmpty, 'close host settings');
     Navigator.of(tester.element(find.byType(SettingsPage))).pop();
     await _until(tester, () => find.byType(SettingsPage).evaluate().isEmpty,
         'chat returned');
@@ -62,13 +82,19 @@ void main() {
           tester,
           () => container.read(sendPhaseProvider) == ChatSendPhase.idle,
           'idle composer');
-      await tester.pumpAndSettle();
       await tester.enterText(field, input);
       await tester.pump();
       expect(
           container.read(composerDocumentControllerProvider).exportPlainText(),
           input);
-      await tester.tap(find.byKey(const ValueKey('chat-input-send-button')));
+      final button = find.byKey(const ValueKey('chat-input-send-button'));
+      await _until(
+          tester,
+          () =>
+              button.hitTestable().evaluate().isNotEmpty &&
+              tester.widget<FilledButton>(button).onPressed != null,
+          'enabled send');
+      await tester.tap(button);
       await _until(tester, () {
         final group = container.read(currentGroupProvider);
         if (group?.backendId != 'dsh' || group?.id == null) return false;
@@ -86,9 +112,25 @@ void main() {
               .any((message) => message.text.contains(marker));
         }, marker);
 
-    try {
-      await tester.tap(find.byTooltip('新建对话'));
+    Future<void> openDecision() async {
+      final decision = find.byKey(const ValueKey('pending-decision-button'));
+      await _until(tester, () => decision.hitTestable().evaluate().isNotEmpty,
+          'pending decision');
+      await tester.tap(decision);
       await tester.pump();
+    }
+
+    try {
+      final newChat = find.byKey(const ValueKey('header-new-chat-button'));
+      await _until(tester, () => newChat.hitTestable().evaluate().isNotEmpty,
+          'new chat');
+      await tester.tap(newChat);
+      await _until(tester, () {
+        final current = container.read(currentGroupProvider);
+        return current?.backendId == dshBackendId &&
+            current?.id == null &&
+            !container.read(isInitializingProvider);
+      }, 'DSH draft');
       await send('DSH fixture text');
       await message('Fixture reply. Complete.');
 
@@ -101,6 +143,8 @@ void main() {
             container.read(runtimeStreamingPreviewForGroupProvider(groupId));
         return preview.messages.any((message) => message.blocks.isNotEmpty);
       }, 'partial streaming reply');
+      // The composer rejects immediate second taps on the send/stop control.
+      await tester.pump(kDoubleTapTimeout);
       await tester.tap(stop);
       await message('Stop fixture prefix.');
       expect(
@@ -112,23 +156,23 @@ void main() {
 
       await _until(tester, () => stop.evaluate().isEmpty, 'stopped turn');
       await send('DSH fixture question');
+      await openDecision();
       final question = find.byType(AskUserQuestionCard);
       await _until(
-          tester, () => question.evaluate().isNotEmpty, 'timeline question');
-      await _until(tester, () => find.text('Blue').evaluate().isNotEmpty,
-          'question card');
-      await tester.tap(find.text('Blue').last);
-      await tester.pump();
-      await tester.tap(find.text('提交并继续'));
+          tester, () => question.evaluate().isNotEmpty, 'pending question');
+      await tapVisible(
+          find.descendant(of: question, matching: find.text('Blue')),
+          'question choice');
+      await tapVisible(find.text('提交并继续'), 'submit answer');
       await _until(tester, () => find.text('提交并继续').evaluate().isEmpty,
           'answered question');
       await message('Result: {"answers":[{"id":"color","selected":["Blue"]}]}');
       await _until(tester, () => stop.evaluate().isEmpty, 'answered turn done');
 
       await send('DSH fixture approval');
+      await openDecision();
       final reject = find.text('拒绝');
-      await _until(tester, () => reject.evaluate().isNotEmpty, 'approval card');
-      await tester.tap(reject);
+      await tapVisible(reject, 'approval card');
       await _until(
           tester, () => reject.evaluate().isEmpty, 'approval decision');
       await message('Result: rejected');

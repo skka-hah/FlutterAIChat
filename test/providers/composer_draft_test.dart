@@ -83,6 +83,30 @@ void main() {
     expect(container.read(composerAttachmentsProvider), isEmpty);
   });
 
+  test('a replacement draft can resolve inside a text selection notification',
+      () async {
+    select(ChatGroup(title: 'local'));
+    final original = container.read(activeComposerDraftProvider);
+    original.text.text = 'draft';
+    final submission = original.beginSubmission();
+    TextEditingController? replacement;
+    original.text.addListener(() {
+      // Focus changes can force Riverpod to resolve the new editor while the
+      // original is still delivering its selection to the input widget.
+      replacement = container.read(textControllerProvider);
+    });
+    select(ChatGroup(
+        title: 'external', backendId: 'hosted', draftHostIdentity: 'A'));
+    original.text.selection = const TextSelection.collapsed(offset: 2);
+    expect(replacement, isNotNull);
+    expect(replacement, isNot(same(original.text)));
+    expect(submission.isLatest, isFalse);
+    await Future<void>.value();
+    expect(() => original.text.addListener(() {}), throwsFlutterError);
+    expect(() => original.document.addListener(() {}), throwsFlutterError);
+    expect(replacement!.text, isEmpty);
+  });
+
   test('a later submission or a deleted conversation rejects late failures',
       () {
     select(group);

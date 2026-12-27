@@ -7,7 +7,6 @@ import 'package:ai_chat/controllers/chat_summary_controller.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_backend_providers.dart';
-import 'package:ai_chat/providers/dsh_connection_providers.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_contract.dart';
 import 'package:ai_chat/services/chat_backends/chat_backend_registry.dart';
 import 'package:ai_chat/services/chat_backends/local_agent_session_backend.dart';
@@ -39,34 +38,41 @@ final chatSendCoordinatorProvider = Provider<ChatSendCoordinator>((ref) {
   );
 });
 
-/// Runtime backend implementations available to sessions in this app process.
+/// Extensions are installed at bootstrap. Standard has no external dependencies.
+final additionalBackendIdsProvider = Provider<Set<String>>((ref) => const {});
+
+/// UI subscribes to changes while long-lived controllers read the latest instance.
+final additionalBackendProvider =
+    Provider.family<ChatSessionBackend?, String>((ref, id) => null);
+
+/// One registry per app container, including during host switches.
 final chatSessionBackendRegistryProvider = Provider<ChatBackendRegistry>((ref) {
   return ChatBackendRegistry([
     LocalAgentSessionBackend(
       ref,
       sendCoordinatorReader: () => ref.read(chatSendCoordinatorProvider),
     ),
-  ], resolveAdditional: (id) {
-    return id == dshBackendId ? ref.read(dshSessionBackendProvider) : null;
-  });
+  ],
+      additionalIds: ref.watch(additionalBackendIdsProvider),
+      resolveAdditional: (id) => ref.read(additionalBackendProvider(id)));
 });
 
-/// The backend assigned to newly created drafts in this app process.
-final defaultChatBackendIdProvider = Provider<String>((ref) {
-  if (dshDebugConnectionSupported &&
-      ref.watch(dshDebugConnectionProvider) != null &&
-      ref.watch(dshDefaultForNewChatsProvider)) {
-    return dshBackendId;
-  }
-  return localAgentBackendId;
+/// Only newly created drafts consult this preference.
+final defaultChatBackendIdProvider =
+    Provider<String>((ref) => localAgentBackendId);
+
+/// Updates the selected conversation when its host changes or disconnects.
+final sessionAvailabilityProvider = Provider.autoDispose
+    .family<ChatBackendAvailability, ChatGroup>((ref, group) {
+  if (!group.isLocal) ref.watch(additionalBackendProvider(group.backendId));
+  return ref.watch(chatSessionBackendRegistryProvider).availability(group);
 });
 
 /// Capabilities of the currently selected session's fixed backend.
 final chatBackendCapabilitiesProvider =
     Provider<ChatBackendCapabilities>((ref) {
   final group = ref.watch(currentGroupProvider);
-  if (group == null ||
-      (group.id == null && group.backendId == localAgentBackendId)) {
+  if (group == null || (group.id == null && group.isLocal)) {
     return const ChatBackendCapabilities(
       canStop: true,
       canQueueInput: true,
@@ -78,9 +84,12 @@ final chatBackendCapabilitiesProvider =
       hasStreamingPreview: true,
     );
   }
-  final backend = group.backendId == dshBackendId
-      ? ref.watch(dshSessionBackendProvider)
-      : ref.watch(chatSessionBackendRegistryProvider).lookup(group.backendId);
+  if (ref.watch(sessionAvailabilityProvider(group)) !=
+      ChatBackendAvailability.ready) {
+    return const ChatBackendCapabilities();
+  }
+  final backend =
+      ref.watch(chatSessionBackendRegistryProvider).lookup(group.backendId);
   if (backend == null) return const ChatBackendCapabilities();
   final session = group.id == null
       ? ChatBackendSession(appSessionId: 0, backendId: group.backendId)
@@ -113,8 +122,14 @@ final chatInteractionCoordinatorProvider =
     ref,
     submitQuestionToBackend: (message, response) async {
       final group = ref.read(currentGroupProvider);
-      if (group?.id == null) return;
-      final session = chatBackendSessionFor(group!);
+      if (group == null ||
+          group.id == null ||
+          !group.isLocal ||
+          ref.read(chatSessionBackendRegistryProvider).availability(group) !=
+              ChatBackendAvailability.ready) {
+        throw StateError('chat_backend_unavailable');
+      }
+      final session = chatBackendSessionFor(group);
       final payload = message.payloadJson ?? const <String, dynamic>{};
       final interaction = ChatBackendInteractionReference(
         backendId: session.backendId,

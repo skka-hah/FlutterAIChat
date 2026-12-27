@@ -7,7 +7,6 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat/send_message_request.dart';
-import '../models/chat_group.dart';
 import '../providers/chat_providers.dart';
 import '../services/follow_up_dispatch_queue.dart';
 import '../theme/app_control_style.dart';
@@ -22,7 +21,7 @@ bool deferIfTurnStopping(BuildContext context, WidgetRef ref,
     {bool hasDraft = false}) {
   final group = ref.read(currentGroupProvider);
   final id = group?.id;
-  if (id == null || group?.backendId != localAgentBackendId) return false;
+  if (id == null || group?.isLocal != true) return false;
   final run = ref.read(agentRunManagerProvider).mainTurnForGroup(id);
   if (run?.isCancellationRequested != true) return false;
   ScaffoldMessenger.of(context)
@@ -40,7 +39,7 @@ class ChatFollowUpStrip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final group = ref.watch(currentGroupProvider);
-    if (group == null || group.backendId != localAgentBackendId) {
+    if (group == null || !group.isLocal) {
       return const SizedBox.shrink();
     }
     final id = group.id;
@@ -186,7 +185,7 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
     if (!mounted) return false;
     final group = ref.read(currentGroupProvider);
     if (group == null ||
-        group.backendId != localAgentBackendId ||
+        !group.isLocal ||
         group.id != entry.groupId) {
       return false;
     }
