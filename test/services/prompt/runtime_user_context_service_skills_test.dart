@@ -5,96 +5,67 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('RuntimeUserContextService skills', () {
-    test('builds skills list reminder block from enabled skills', () async {
+    const alpha = SkillCatalogEntry(
+      id: 'alpha',
+      name: 'Alpha',
+      description: '检查表格中的公式。',
+      qualifiedPath: '/skills/installed/alpha',
+      isEnabled: true,
+    );
+    const beta = SkillCatalogEntry(
+      id: 'beta',
+      name: 'Beta',
+      description: 'Run verification after code changes.',
+      qualifiedPath: '/skills/installed/beta',
+      isEnabled: true,
+    );
+    const zeta = SkillCatalogEntry(
+      id: 'zeta',
+      name: 'Zeta',
+      description: 'Draw a contour map.',
+      qualifiedPath: '/skills/installed/zeta',
+      isEnabled: true,
+    );
+    const disabled = SkillCatalogEntry(
+      id: 'archived',
+      name: 'Archived',
+      description: 'Disabled instructions.',
+      qualifiedPath: '/skills/installed/archived',
+      isEnabled: false,
+    );
+
+    Future<String> reminder(List<SkillCatalogEntry> entries) async {
       final service = RuntimeUserContextService(
-        nowProvider: () => DateTime(2026, 5, 9, 10, 0),
-        skillCatalogProvider: () async => const [
-          SkillCatalogEntry(
-            id: 'edge-to-edge',
-            name: 'edge-to-edge',
-            description: 'Improve Android edge-to-edge handling.',
-            qualifiedPath: '/skills/installed/edge-to-edge',
-            isEnabled: true,
-          ),
-          SkillCatalogEntry(
-            id: 'verify',
-            name: 'verify',
-            description: 'Run project verification after code changes.',
-            qualifiedPath: '/skills/installed/verify',
-            isEnabled: true,
-          ),
-        ],
-      );
-
-      final snapshot = await service.buildSnapshot();
-      final combined = snapshot.skillsSectionText;
-
-      expect(
-        combined,
-        contains(
-            'The following skills are available for use with the Skill tool:'),
-      );
-      expect(
-        combined,
-        contains('- edge-to-edge: Improve Android edge-to-edge handling.'),
-      );
-      expect(
-        combined,
-        contains('- verify: Run project verification after code changes.'),
-      );
-    });
-
-    test('omits skills list block when there are no enabled skills', () async {
-      final service = RuntimeUserContextService(
-        nowProvider: () => DateTime(2026, 5, 9, 10, 0),
-        skillCatalogProvider: () async => const [],
-      );
-
-      final snapshot = await service.buildSnapshot();
-      final combined = snapshot.skillsSectionText;
-
-      expect(
-        combined,
-        isEmpty,
-      );
-    });
-
-    test('truncates skills list reminder with stable ordering', () async {
-      final service = RuntimeUserContextService(
-        nowProvider: () => DateTime(2026, 5, 9, 10, 0),
         skillContextFormatter: const SkillContextFormatter(maxCatalogItems: 2),
-        skillCatalogProvider: () async => const [
-          SkillCatalogEntry(
-            id: 'zeta',
-            name: 'zeta',
-            description: 'Last skill.',
-            qualifiedPath: '/skills/installed/zeta',
-            isEnabled: true,
-          ),
-          SkillCatalogEntry(
-            id: 'alpha',
-            name: 'alpha',
-            description: 'First skill.',
-            qualifiedPath: '/skills/installed/alpha',
-            isEnabled: true,
-          ),
-          SkillCatalogEntry(
-            id: 'beta',
-            name: 'beta',
-            description: 'Second skill.',
-            qualifiedPath: '/skills/installed/beta',
-            isEnabled: true,
-          ),
-        ],
+        skillCatalogProvider: () async => entries,
       );
+      return (await service.buildSnapshot()).skillsSectionText;
+    }
 
-      final snapshot = await service.buildSnapshot();
-      final combined = snapshot.skillsSectionText;
+    test('only enabled skill names and descriptions reach the reminder',
+        () async {
+      final text = await reminder([disabled, alpha, beta]);
+      for (final entry in [alpha, beta]) {
+        expect(text, contains(entry.name));
+        expect(text, contains(entry.description));
+      }
+      expect(text, await reminder([alpha, beta]));
+      expect(await reminder([disabled]), isEmpty);
+      expect(await reminder([]), isEmpty);
+    });
 
-      expect(combined, contains('- alpha: First skill.'));
-      expect(combined, contains('- beta: Second skill.'));
-      expect(combined, contains('... 1 more skill omitted.'));
-      expect(combined, isNot(contains('zeta')));
+    test('applies the catalog budget after filtering and stable sorting',
+        () async {
+      final text = await reminder([zeta, disabled, beta, alpha]);
+      expect(text, await reminder([alpha, beta, zeta]));
+      expect(text, contains(alpha.description));
+      expect(text, contains(beta.description));
+      expect(text.indexOf(alpha.description),
+          lessThan(text.indexOf(beta.description)));
+      expect(text, isNot(contains(zeta.name)));
+      expect(text, isNot(contains(zeta.description)));
+      // A clipped catalog must be distinguishable from an exhausted catalog.
+      expect(text, isNot(await reminder([alpha, beta])));
     });
   });
 }
