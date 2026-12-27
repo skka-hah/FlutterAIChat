@@ -28,7 +28,7 @@
 - 多图在消息中成组排版，点开后可翻页、缩放。长按或右键点击生成图，或在全屏预览中点右上角的「…」，即可保存、分享或查看生成详情。生图使用独立的模型配置。原生端由 `ChatAttachmentStorageService` 在工具返回前保存生成图，事件和消息只记录附件信息。发送请求时 `ChatAttachmentHostFileResolver` 临时读取工作区用户图片，按草稿顺序交给协议适配器。
 - 流式回复体验：支持流式生成、手动中断、生成中自动跟随与历史回看
 - 回答正文可直接显示原生图表、指标、进度、时间轴和流程图。模型可以把 Markdown、滑块、分段选择和标签页组合起来，读数在设备上联动。「复制当前结果」导出当前组件可见的选项和读数。「复制全文」与引用使用可读文字，和历史回放一样采用初始值。
-- 长对话上下文管理：不是简单拼接全部历史，而是按上下文预算保留近期内容并压缩较早历史
+- 长对话按预算保留连续的近期原文。较早的内容可由摘要覆盖，必要时模型可从本对话开头或指定轮次之前回查问答。
 - 长期记忆默认关闭。自动召回和自动整理分别授权，辅助模型只选择少量相关主题。暂停本对话的自动记忆后，已发出的请求无法撤回，仍在等待的结果会被丢弃。恢复后从下一次执行生效。
 - 对话过程可在设置中或长按过程标题切换。智能模式预览最近三步，回答完成后自动收起。详细模式默认展开，方便排查工具调用。两种模式都能点击标题单独展开或收起。
 - 工具调用工作流：支持搜索、网页读取、文件类工具和结果展示，并可在执行前确认高风险操作
@@ -135,6 +135,8 @@ flowchart TD
 
 多会话运行由 [AgentRunManager](./lib/services/agent_run_manager.dart) 调度，默认执行额度为两个。在聊天抽屉切换会话时，生成与工具执行继续推进。等待确认或回答的 turn 保留会话占用并释放执行额度，恢复时获得新的 `runId`。启动时恢复审批和回答入口，并将上次进程遗留的运行标记为中断。详见[实施计划](./docs/superpowers/plans/2026-11-22-concurrent-agent-runtime-implementation-plan.md)。
 
+进程中断后，可以从原会话生成可编辑的接续草稿，核对已提交的补充、追问答复、附件及步骤状态。即使中间有过自动压缩，也会沿同一任务的明确关联回查。草稿由用户确认发送，重启不会自动重做操作。
+
 每次运行独立创建 Harness、模型客户端与工具编排。跟进请求、文件读取记录、流式诊断和摘要计时器归属于各自会话。数据库、全局设置和实际文件写入在资源层协调。
 
 聊天命令按会话固定的 backend ID 路由。本地 Agent 继续使用自己的 `TurnHarness`、运行池与 turn/event transcript；其他 backend 通过统一的 history、presentation 和 interaction 契约接入，不需要伪造本地 turn。既有会话升级后默认使用本地 Agent，当前不支持会话间迁移。详见[会话后端边界](./docs/architecture/chat-session-backend-boundary.md)和[双 Agent 后端改造计划](./docs/superpowers/plans/2026-11-22-dual-agent-backend-implementation-plan.md)。
@@ -162,7 +164,7 @@ flowchart TD
 | `create_artifact__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
 | `create_artifact` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
-| `search_chat_history` | Context | 按关键词检索当前会话的用户正文和成功交付的最终回答，返回命中片段和来源。排除工具过程、系统消息和失败草稿。排除当前提问、同轮补充和压缩后的续轮 |
+| `search_chat_history` | Context | 在本对话中按关键词检索，或按时间回查最早及指定轮次之前的已完成问答。时间回查每次最多三组首问和最终回答的节选，可能省略轮内修订。排除当前任务、工具过程和失败草稿 |
 | `web_search` | Web | 搜索网页与摘要，普通检索不请求图片描述 |
 | `image_search` | Web | 按画面主体查找现有照片，复用 Tavily 搜索配置，按需获取最多三张带说明的候选图 |
 | `fetch_webpage` | Web | 读取并处理指定网页，同时提取有说明的页面图片 |
@@ -284,6 +286,7 @@ bash scripts/android_install_debug.sh "$device"
 - planner streaming 已统一收敛到 preview-event 主链路：provider runtime / stream adapter 直接产出 `StreamingMessageEvent`，再由 accumulator 组装最终 `ModelTurnDecision`
 - `StreamingMessageEvent` 同时作为运行中 preview 的唯一正式出口，供 runtime preview projector / timeline projection 消费
 - 运行中 assistant 正文 / thinking / tool_use / artifact 现在统一由 `runtimeStreamingPreviewState` 投影到 timeline；旧的 generating assistant message 只保留最小兼容兜底，不再作为常规正文流式显示主路径
+- 流式更新复用同一次消息列表投影和已完成的 Markdown 段落。正文进入视口再记首次可见时间。交互组件保留本地输入，摘录和复制始终使用完整回答。
 - 时间线投影完成后，`TurnPresentationPolicy` 按原顺序归组相邻的思考和工具步骤。显示偏好与单次展开状态由 Riverpod 管理，保留原始消息、工具记录和模型上下文。
 - `finalAnswer` 只负责最终 truth takeover：在落盘 completed assistant message 前清空对应 runtime preview，避免运行中 preview 与最终回答双轨并存
 - provider adapter / runtime / live capability matrix 的详细边界见 [docs/architecture/provider-adapter-runtime-and-live-matrix.md](./docs/architecture/provider-adapter-runtime-and-live-matrix.md)
