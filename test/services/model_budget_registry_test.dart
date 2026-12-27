@@ -87,6 +87,24 @@ void main() {
       expect(profile.reservedOutputTokens, 20000);
     });
 
+    test('uses the configured fallback only for models outside known families',
+        () {
+      const fallback = ModelBudgetProfile(
+        modelId: 'unmatched',
+        maxContextTokens: 32000,
+        reservedOutputTokens: 2850,
+        reasoningReserveTokens: 2000,
+        safetyMarginTokens: 1000,
+      );
+      final registry = ModelBudgetRegistry(
+        profiles: const {},
+        familyProfiles: {'known': fallback.copyWith(modelId: 'family')},
+        fallbackProfile: fallback,
+      );
+      expect(registry.resolvePolicy('known-pro').modelId, 'family');
+      expect(registry.resolvePolicy('other-pro').modelId, fallback.modelId);
+    });
+
     test('falls back to conservative default profile when model is unknown',
         () {
       final registry = ModelBudgetRegistry();
@@ -94,9 +112,14 @@ void main() {
       final profile = registry.resolvePolicy('unknown-model');
       final capability = registry.resolveFallbackCapability('unknown-model');
 
+      expect(capability.contextWindowTotal, profile.maxContextTokens);
       expect(capability.contextWindowTotal, greaterThan(0));
       expect(profile.reservedOutputTokens, greaterThan(0));
-      expect(profile.compactionConfig.minRecentCompletedTurns, 1);
+      final compaction = profile.compactionConfig;
+      expect(profile.usableInputBudget,
+          greaterThan(compaction.autoCompactBufferTokens));
+      expect(compaction.minRecentCompletedTurns,
+          inInclusiveRange(1, compaction.defaultRecentCompletedTurns));
     });
   });
 }

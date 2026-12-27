@@ -28,9 +28,11 @@ import 'package:ai_chat/models/llm/runtime/protocol_execution_runtime.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_request_spec.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_runtime_registry.dart';
 import 'package:ai_chat/models/llm/streaming_decision_accumulator.dart';
+import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2812,39 +2814,59 @@ void main() {
   });
 
   group('request budget', () {
+    const small = ModelBudgetProfile(
+      modelId: 'small',
+      maxContextTokens: 64000,
+      reservedOutputTokens: 3600,
+      reasoningReserveTokens: 2048,
+      safetyMarginTokens: 1024,
+    );
+    final large = small.copyWith(modelId: 'large', reservedOutputTokens: 8900);
+    final registry = ModelBudgetRegistry(
+      profiles: const {},
+      familyProfiles: {'small': small, 'large': large},
+    );
+
     test('planner output follows family policy before provider caps', () async {
-      for (final (model, expected) in [
-        ('deepseek-chat', 16000),
-        ('gpt-5', 12000),
+      for (final (model, policy) in [
+        ('small-chat', small),
+        ('large-chat', large),
       ]) {
         final llm = await _buildLlm(
           baseUrl: 'https://gateway.example/v1/chat/completions',
           modelId: model,
+          modelBudgetRegistry: registry,
+          capabilityOverride: const ModelCapabilityOverride(
+            contextWindowTotal: 64000,
+          ),
         );
         final options = await llm.debugRequestOptionsForTest(
           purpose: LlmRequestPurpose.planner,
         );
-        expect(options.maxOutputTokens, expected, reason: model);
+        expect(options.maxOutputTokens, policy.reservedOutputTokens,
+            reason: model);
       }
     });
 
     test('caps planner maxOutputTokens by resolved capability maxOutputTokens',
         () async {
-      final llm = await _buildLlm(
-        baseUrl: 'https://api.openai.com/v1/responses',
-        modelId: 'gpt-5',
-        capabilityOverride: const ModelCapabilityOverride(
-          contextWindowTotal: 1000000,
-          maxInputTokens: 256000,
-          maxOutputTokens: 4096,
-        ),
-      );
-
-      final options = await llm.debugRequestOptionsForTest(
-        purpose: LlmRequestPurpose.planner,
-      );
-
-      expect(options.maxOutputTokens, 4096);
+      final requested = small.reservedOutputTokens;
+      for (final (cap, expected) in [
+        (requested - 1, requested - 1),
+        (requested, requested),
+        (requested + 1, requested),
+      ]) {
+        final llm = await _buildLlm(
+          baseUrl: 'https://gateway.example/v1/responses',
+          modelId: 'small-chat',
+          modelBudgetRegistry: registry,
+          capabilityOverride: ModelCapabilityOverride(maxOutputTokens: cap),
+        );
+        final options = await llm.debugRequestOptionsForTest(
+          purpose: LlmRequestPurpose.planner,
+        );
+        expect(options.maxOutputTokens, expected, reason: 'cap=$cap');
+      }
     });
 
     test('getModelName prefers runtime config override',
@@ -2882,6 +2904,7 @@ Future<ConfigurableHttpLLM> _buildLlm({
   String apiKey = 'test-key',
   String modelId = 'gpt-5.4',
   ModelCapabilityOverride? capabilityOverride,
+  ModelBudgetRegistry? modelBudgetRegistry,
   void Function(
     String tag,
     String message, {
@@ -2916,6 +2939,7 @@ Future<ConfigurableHttpLLM> _buildLlm({
   );
   return ConfigurableHttpLLM(
     settingsRepository: repository,
+    modelBudgetRegistry: modelBudgetRegistry,
     httpClient: httpClient,
     runtimeRegistry: runtimeRegistry,
     adapters: adapters,

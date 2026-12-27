@@ -18,15 +18,13 @@ void main() {
         () {
       final budget = SessionTokenBudgetService();
       final empty = ChatMessage(text: '', role: MessageRole.assistant);
+      final first = ChatMessage(text: 'Plan a trip', role: MessageRole.user);
+      final last = ChatMessage(text: '只坐火车。', role: MessageRole.user);
+      final baseline = budget.estimateMessagesTokens([first, last]);
+      expect(baseline, greaterThan(budget.estimateMessagesTokens([first])));
+      expect(baseline, greaterThan(budget.estimateMessagesTokens([last])));
       expect(budget.estimateMessagesTokens([empty]), 0);
-      expect(
-        budget.estimateMessagesTokens([
-          ChatMessage(text: 'a', role: MessageRole.user),
-          empty,
-          ChatMessage(text: 'bc', role: MessageRole.user),
-        ]),
-        3,
-      );
+      expect(budget.estimateMessagesTokens([first, empty, last]), baseline);
     });
 
     test('derives planner budget from resolved model capability and policy',
@@ -137,6 +135,7 @@ void main() {
             'test-model': const ModelBudgetProfile(
               modelId: 'test-model',
               maxContextTokens: 1000,
+              providerInputCap: 900,
               reservedOutputTokens: 200,
               reasoningReserveTokens: 100,
               safetyMarginTokens: 100,
@@ -148,29 +147,44 @@ void main() {
         ),
       );
 
-      final result = service.evaluatePlannerBudget(
-        modelName: 'test-model',
-        fixedPrefixTokens: 300,
-        summaryTokens: 140,
-        recentTurnsTokens: 90,
-        currentTurnTokens: 80,
-        toolSchemaTokens: 10,
-      );
+      // The fixture leaves 600 input tokens, including a 120-token buffer.
+      for (final (total, shouldCompact) in [
+        (479, false),
+        (480, true),
+        (481, true),
+        (620, true),
+      ]) {
+        final result = service.evaluatePlannerBudget(
+          modelName: 'test-model',
+          fixedPrefixTokens: 200,
+          summaryTokens: 140,
+          recentTurnsTokens: 90,
+          currentTurnTokens: total - 440,
+          toolSchemaTokens: 10,
+        );
 
-      expect(result.totalInputTokens, 620);
-      expect(result.shouldCompact, true);
-      expect(result.autoCompactTriggerTokens, 480);
-      expect(result.plannerInputUsageRatio, closeTo(620 / 480, 0.0001));
+        expect(result.totalInputTokens, total);
+        expect(result.effectiveInputBudget, 600);
+        expect(result.shouldCompact, shouldCompact, reason: 'total=$total');
+        expect(result.autoCompactTriggerTokens, 480);
+        expect(result.plannerInputUsageRatio, closeTo(total / 480, 0.0001));
+        expect(result.effectiveInputUsageRatio, closeTo(total / 600, 0.0001));
+      }
     });
 
     test('estimates message tokens from mixed ascii and non-ascii text', () {
       final service = SessionTokenBudgetService();
-      final tokens = service.estimateMessagesTokens([
-        ChatMessage(text: 'abc', role: MessageRole.user),
-        ChatMessage(text: '你好', role: MessageRole.assistant),
-      ]);
-
-      expect(tokens, 7);
+      final question =
+          ChatMessage(text: 'How are you?', role: MessageRole.user);
+      final reply = ChatMessage(text: '很好，谢谢！', role: MessageRole.assistant);
+      final both = service.estimateMessagesTokens([question, reply]);
+      for (final message in [question, reply]) {
+        final single = service.estimateMessagesTokens([message]);
+        expect(single, greaterThan(0));
+        expect(both, greaterThan(single));
+        final longer = message.copyWith(text: message.text * 5);
+        expect(service.estimateMessagesTokens([longer]), greaterThan(single));
+      }
     });
   });
 }

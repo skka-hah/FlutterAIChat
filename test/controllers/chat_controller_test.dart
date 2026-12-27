@@ -211,7 +211,7 @@ void main() {
       await SharedPreferences.getInstance(),
       localDefaultsLoader: () async => const LlmLocalDefaults(
         defaultProviderId: 'openai',
-        defaultModelId: 'gpt-4.1',
+        defaultModelId: 'current-default',
         providers: [
           LlmProviderConfig(
             id: 'openai',
@@ -219,6 +219,7 @@ void main() {
             apiKey: 'test-key',
             baseUrl: 'https://api.openai.com/v1',
             models: [
+              LlmProviderModel(id: 'current-default', name: 'Default'),
               LlmProviderModel(id: 'gpt-4.1', name: 'GPT-4.1'),
             ],
           ),
@@ -251,6 +252,7 @@ void main() {
     expect(runtime!.groupId, 9);
     expect(runtime.providerId, 'openai');
     expect(runtime.modelId, 'gpt-4.1');
+    expect(runtime.providerStyle, ChatTurnProviderStyle.openaiChatCompletions);
   });
 
   test('startup reopens recent history and leaves stale days in a new draft',
@@ -293,10 +295,11 @@ void main() {
     final group = ChatGroup(title: 'paged');
     final id = await storage.insertGroup(group);
     final time = DateTime(2026, 1, 1);
-    for (var i = 1; i <= 27; i++) {
+    final history = List.generate(137, (i) => 'message $i');
+    for (final (i, text) in history.indexed) {
       await storage.insertMessage(
         ChatMessage(
-          text: 'message $i',
+          text: text,
           role: MessageRole.user,
           status: MessageStatus.completed,
           timestamp: time.add(Duration(seconds: i)),
@@ -310,16 +313,16 @@ void main() {
     addTearDown(container.dispose);
     final session = container.read(chatSessionCoordinatorProvider);
     await session.selectGroup(group.copyWith(id: id));
-    final firstPage = container.read(messagesProvider);
-    expect(firstPage, hasLength(20));
-    expect(firstPage.first.text, 'message 8');
-    expect(firstPage.last.text, 'message 27');
-    expect(container.read(hasMoreMessagesProvider), isTrue);
-
-    await session.loadMoreMessages();
-    expect(container.read(messagesProvider).map((m) => m.text),
-        [for (var i = 1; i <= 27; i++) 'message $i']);
-    expect(container.read(hasMoreMessagesProvider), isFalse);
+    expect(container.read(messagesProvider).length, lessThan(history.length));
+    var loaded = 0;
+    while (loaded < history.length) {
+      final visible = container.read(messagesProvider);
+      expect(visible.length, inInclusiveRange(loaded + 1, history.length));
+      loaded = visible.length;
+      expect(visible.map((m) => m.text), history.skip(history.length - loaded));
+      expect(container.read(hasMoreMessagesProvider), loaded < history.length);
+      if (loaded < history.length) await session.loadMoreMessages();
+    }
   });
 
   test('loadMoreMessages prepends older page and clears exhausted pagination',
