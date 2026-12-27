@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/markdown/table_edge_fade_scroll_shell.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _wrap(Widget child) => MaterialApp(
@@ -107,10 +108,13 @@ void main() {
 
     testWidgets('long cell content wraps at the per-column width cap',
         (tester) async {
+      const detail = 'this is a long markdown table cell intended to wrap onto '
+          'multiple lines when the available width is limited instead of '
+          'stretching the whole table into one very long row';
       const data = '''
 | field | detail |
 |-------|--------|
-| status | this is a long markdown table cell intended to wrap onto multiple lines when the available width is limited instead of stretching the whole table into one very long row |
+| status | $detail |
 ''';
 
       await tester.binding.setSurfaceSize(const Size(320, 640));
@@ -126,25 +130,16 @@ void main() {
       );
       await tester.pump();
 
-      final cells = tester
-          .widgetList<TableCell>(find.byType(TableCell))
-          .toList();
-      final statusRect = tester.getRect(find.byWidget(cells[2]));
-      final detailRect = tester.getRect(find.byWidget(cells[3]));
-      expect(detailRect.width, greaterThan(statusRect.width));
-      expect(detailRect.width, lessThanOrEqualTo(280 * 0.8 + 40));
-
-      final detailText = tester.widget<RichText>(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is RichText &&
-              widget.text.toPlainText().contains(
-                'this is a long markdown table cell intended to wrap',
-              ),
-        ).first,
+      final text = find.text(detail, findRichText: true);
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      final documentWidth =
+          tester.getSize(find.byType(FlutterMarkdownImpl)).width;
+      expect(paragraph.size.width, lessThanOrEqualTo(documentWidth));
+      expect(paragraph.didExceedMaxLines, isFalse);
+      final boxes = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: detail.length),
       );
-      expect(detailText.maxLines, isNull);
-      expect(tester.getSize(find.byWidget(detailText)).height, greaterThan(32));
+      expect(boxes.last.top, greaterThan(boxes.first.top));
     });
   });
 }

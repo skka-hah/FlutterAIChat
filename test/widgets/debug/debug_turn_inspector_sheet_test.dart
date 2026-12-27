@@ -172,27 +172,26 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Planner Messages').first);
     await tester.pumpAndSettle();
-    expect(find.text('Message 1'), findsOneWidget);
-    expect(find.text('Message 2'), findsOneWidget);
-    expect(find.text('payloadJson'), findsNothing);
+    final second = find.text('Message 2');
+    final firstDetails = find.text('system');
+    final secondDetails = find.text('alpha\nbeta');
+    expect(firstDetails, findsOneWidget);
+    expect(secondDetails, findsNothing);
 
-    final message2Tile = find.byKey(
-      const PageStorageKey<String>('debug-message-102-1'),
-    );
-    await tester.ensureVisible(message2Tile);
-    final message2TapTarget = find.descendant(
-      of: message2Tile,
-      matching: find.byType(ListTile),
-    );
-    await tester.tapAt(tester.getTopLeft(message2TapTarget) + const Offset(24, 24));
+    await tester.ensureVisible(second);
+    await tester.tap(second);
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const PageStorageKey<String>('debug-message-102-1')), findsOneWidget);
+    expect(firstDetails, findsOneWidget);
+    expect(secondDetails, findsOneWidget);
 
-    await tester.tapAt(tester.getTopLeft(message2TapTarget) + const Offset(24, 24));
+    await tester.ensureVisible(second);
+    await tester.tap(second);
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const PageStorageKey<String>('debug-message-102-1')), findsOneWidget);
+    expect(firstDetails, findsOneWidget);
+    expect(secondDetails, findsNothing);
+    expect(second, findsOneWidget);
   });
 
   testWidgets('context shows static prompt inputs section', (tester) async {

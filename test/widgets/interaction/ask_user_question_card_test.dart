@@ -196,18 +196,25 @@ void main() {
       ),
     );
 
-    expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-      isNull,
-    );
+    final next = find.text('下一题');
+    expect(tester.getSemantics(next),
+        containsSemantics(hasEnabledState: true, isEnabled: false));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Which storage layer should we use?'), findsOneWidget);
+    expect(find.text('Do we need offline mode?'), findsNothing);
 
     await tester.tap(find.text('SQLite'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
+    expect(tester.getSemantics(next), containsSemantics(hasTapAction: true));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Do we need offline mode?'), findsOneWidget);
+    final draft = container.read(questionCardDraftsProvider)[430];
+    expect(draft?.currentQuestionIndex, 1);
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-      isNotNull,
-    );
+        draft?.selectedOptionLabelsByQuestionId['storage_layer'], ['SQLite']);
   });
 
   testWidgets('last question shows submit action instead of next action', (
