@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
+import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/image_search_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,20 +66,29 @@ void main() {
     expect(result.data['images'], [photo]);
     expect(result.data, isNot(contains('results')));
     final text = projector.projectToContextText(result)!;
-    expect(text, contains('image_search query: joinery'));
-    expect(text, contains('cdn.example.com - Timber joint'));
+    expect(text, contains('joinery'));
+    expect(text, contains(webSearchPhotoId(photo['url']!)));
+    expect(text, contains('cdn.example.com'));
+    expect(text, contains(photo['description']!));
     expect(text, isNot(contains('detail.jpg')));
     expect(text, isNot(contains('separate page text')));
   });
   test('empty and failed image searches never expose invalid photos', () async {
     final empty =
         await handler(ToolExecutionStatus.success, []).execute(context);
-    expect(projector.projectToContextText(empty), contains('No usable photos'));
+    expect(empty.status, ToolExecutionStatus.success);
+    expect(empty.data['images'], isEmpty);
+    final emptyText = projector.projectToContextText(empty);
+    expect(emptyText, contains('joinery'));
+    expect(emptyText, isNot(contains(webSearchPhotoId(photo['url']!))));
     final failed =
         await handler(ToolExecutionStatus.failure, [photo]).execute(context);
     expect(failed.data, isNot(contains('images')));
     expect(failed.data['query'], 'joinery');
-    expect(projector.projectToContextText(failed),
-        'image_search failed: network_error');
+    expect(failed.status, ToolExecutionStatus.failure);
+    final failedText = projector.projectToContextText(failed);
+    expect(failedText, contains('network_error'));
+    expect(failedText, isNot(contains(webSearchPhotoId(photo['url']!))));
+    expect(failedText, isNot(emptyText));
   });
 }

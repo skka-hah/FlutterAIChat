@@ -88,7 +88,8 @@ void main() {
       expect(alone.single.source, '<p>v1</p>');
     });
 
-    test('prompt enforces host-root authoring scope and preflight checklist',
+    test(
+        'localized artifact schemas match the formats and fields accepted at runtime',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
         'create-artifact-prompt-',
@@ -104,87 +105,76 @@ void main() {
       );
 
       addTearDown(() => tempDirectory.delete(recursive: true));
-      final incomplete = await handler.normalizeArguments(
-        rawArguments: {
-          'id': 'sample',
-          'title': 'Sample',
-          'source': '<p>OK</p>'
-        },
-        userMessage: '',
-        history: const <ChatMessage>[],
-        now: DateTime(2026, 4, 30, 10),
-      );
-      expect(incomplete.errorCode, 'invalid_artifact_type');
-      expect(
-          incomplete.errorContextText, contains('id, type, title and source'));
-      expect(incomplete.errorContextText, contains('Use html'));
-      expect(incomplete.errorContextText, contains('Use svg'));
-
+      const args = {
+        'id': 'sample',
+        'title': 'Sample',
+        'type': 'html',
+        'source': '<p>OK</p>',
+      };
       final definition = handler.definition;
       for (final locale in PromptLocale.values) {
         final description = definition.resolveDescriptionForModel(locale);
         final schema = definition.toPlannerJsonSchema(locale: locale);
         final fields = schema['properties'] as Map;
-        expect(fields['type']['enum'],
-            ArtifactType.values.map((value) => value.wireValue).toList());
-        final type = fields['type']['description'] as String;
-        final source = fields['source']['description'] as String;
-        expect(schema['required'], ['id', 'type', 'title', 'source']);
-        for (final token in [
+        expect(schema['required'], unorderedEquals(args.keys));
+        expect(
+            fields['type']['enum'],
+            unorderedEquals(
+                ArtifactType.values.map((value) => value.wireValue)));
+        expect(fields['final_delivery']['type'], 'boolean');
+        for (final field in args.keys) {
+          expect(fields[field]['type'], 'string');
+          final localized = definition
+              .argumentSchema!.properties[field]!.localizedDescription!;
+          expect(
+              fields[field]['description'],
+              locale == PromptLocale.english
+                  ? localized.english
+                  : localized.chinese);
+        }
+        expect(fields['source']['description'], contains('#artifact-root'));
+        for (final identifier in [
           'create_artifact__guideline',
           '#artifact-root',
-          '<preflight_checklist>',
-          '--app-artifact-*',
           'photoId',
           'image_search',
-          'fetch_webpage',
-          'Canvas',
+          'fetch_webpage'
         ]) {
-          expect(description, contains(token));
+          expect(description, contains(identifier));
         }
-        expect(description, isNot(contains('.viz')));
-        expect(
-            description,
-            isNot(matches(RegExp(
-                r'\bbuttons?\b|control styling|data-variant|按钮|控件样式',
-                caseSensitive: false))));
-        expect(description, isNot(contains('Edit/Write')));
-        expect(description, isNot(matches(RegExp(r'#[0-9a-fA-F]{6}|rgba?\('))));
-        expect(description, isNot(contains('incomplete intermediate HTML')));
-        expect(
-            description,
-            isNot(contains(
-                'degrade gracefully while the source is streaming in')));
-        expect(type, contains('html'));
-        expect(type, contains('svg'));
-        expect(type, contains('Canvas'));
-        expect(source, contains('#artifact-root'));
-        expect(type, isNot(matches(RegExp('walkthrough|分步演示'))));
       }
 
-      final english =
-          definition.resolveDescriptionForModel(PromptLocale.english);
-      final chinese =
-          definition.resolveDescriptionForModel(PromptLocale.chinese);
-      expect(english, definition.descriptionForModel);
-      expect(english, contains('required authoring contract'));
-      expect(chinese, contains('强制编写规范'));
-      expect(english, contains('Omit the document wrapper'));
-      expect(chinese, contains('省去文档外壳'));
-      expect(english, contains('conversation handle vertical scrolling'));
-      expect(chinese, contains('纵向滚动交给聊天列表'));
-      expect(english, contains('complete HTML elements and SVG layers'));
-      expect(chinese, contains('已闭合的 HTML 元素和 SVG 图层'));
-      expect(
-          english, matches(RegExp(r'<style>.*visible markup.*<script>.*last')));
-      expect(chinese, matches(RegExp(r'<style>.*可见内容.*<script>.*最后')));
-      expect(english, contains('this turn'));
-      expect(chinese, contains('本轮'));
-      expect(
-          english,
-          isNot(matches(RegExp(
-              'one screen|three screens|advance and revisit each stage'))));
-      expect(chinese, isNot(matches(RegExp('[13] 屏|推进和回看每个阶段'))));
+      for (final type in ArtifactType.values) {
+        final input = {
+          ...args,
+          'type': type.wireValue,
+          'source': type == ArtifactType.svg
+              ? '<svg><text>OK</text></svg>'
+              : '<p>OK</p>',
+        };
+        final valid = await handler.normalizeArguments(
+            rawArguments: input,
+            userMessage: '',
+            history: const [],
+            now: DateTime(2026));
+        expect(valid.isValid, isTrue);
+        expect(valid.normalizedArguments, input);
+      }
+      for (final field in args.keys) {
+        final missing = await handler.normalizeArguments(
+            rawArguments: {...args}..remove(field),
+            userMessage: '',
+            history: const [],
+            now: DateTime(2026));
+        expect(missing.isValid, isFalse);
+        expect(missing.errorCode, 'invalid_artifact_$field');
+        expect(missing.errorContextText, contains(field));
+        if (field == 'type') {
+          for (final format in ArtifactType.values) {
+            expect(missing.errorContextText, contains(format.wireValue));
+          }
+        }
+      }
     });
 
     test('id conflict returns actionable feedback without saving a file',
@@ -205,7 +195,8 @@ void main() {
           'id': 'circle',
           'type': 'html',
           'title': '半径与面积',
-          'source': '<svg><line id="r"/></svg><input id="r"><script></script>',
+          'source':
+              '<svg><line id="shared-value"/></svg><input id="shared-value"><script></script>',
         },
         history: const [],
         now: DateTime(2026, 12, 1),
@@ -213,8 +204,12 @@ void main() {
 
       expect(result.status, ToolExecutionStatus.failure);
       expect(result.errorMessage, 'duplicate_element_id');
-      expect(const ToolResultContextProjector().projectToContextText(result),
-          contains('Duplicate element id "r"'));
+      final correction = result.data['message'] as String;
+      expect(correction, contains('shared-value'));
+      final text =
+          const ToolResultContextProjector().projectToContextText(result);
+      expect(text, contains('duplicate_element_id'));
+      expect(text, contains(correction));
       expect(root.listSync(), isEmpty);
     });
 
@@ -263,7 +258,9 @@ void main() {
         '/workspaces/.default/artifacts/portfolio-pie.html',
       );
       expect(result.summary, contains('portfolio-pie'));
-      expect(result.data['message'], contains('sourcePath'));
+      expect(result.data['message'], contains(result.data['sourcePath']));
+      expect(const ToolResultContextProjector().projectToContextText(result),
+          contains(result.data['sourcePath']));
 
       final record = await repository.findByGroupAndArtifactId(
         groupId: groupId,

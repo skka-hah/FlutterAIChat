@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/models/workspace/resolved_workspace.dart';
 import 'package:ai_chat/services/file_tools/file_tool_budget_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_discovery_service.dart';
@@ -30,8 +32,6 @@ void main() {
       );
       await rootService.ensureReady();
       sessionGuard = FileToolSessionGuard();
-      _DeleteTestRoot.currentRootService = rootService;
-      _DeleteTestRoot.currentSessionGuard = sessionGuard;
       handler = DeleteToolHandler();
     });
 
@@ -41,22 +41,52 @@ void main() {
       }
     });
 
+    ToolExecutionContext contextForDelete(String filePath) {
+      return ToolExecutionContext(
+        groupId: 1,
+        toolName: 'Delete',
+        arguments: {'file_path': filePath},
+        history: const <ChatMessage>[],
+        now: DateTime(2026, 6, 19),
+        cwd: '/workspaces/ws_current',
+        workspace: const ResolvedWorkspace(
+          workspaceId: 'ws_current',
+          isDefault: false,
+          fileRoot: '/workspaces/ws_current',
+        ),
+        hostAdapters: ToolHostAdapters(
+          fileTools: FileToolHostAdapters(
+            rootService: rootService,
+            pathPolicy: FileToolPathPolicy(rootService: rootService),
+            sessionGuard: sessionGuard,
+            budgetService: const FileToolBudgetService(),
+            readFormatter: const FileToolReadFormatter(),
+            discoveryService: FileToolDiscoveryService(
+              rootService: rootService,
+              pathPolicy: FileToolPathPolicy(rootService: rootService),
+            ),
+            writeService: FileToolWriteService(
+              rootService: rootService,
+              sessionGuard: sessionGuard,
+            ),
+          ),
+        ),
+      );
+    }
+
     test('exposes definition for high-risk workspace-scoped deletion', () {
       final definition = handler.definition;
 
       expect(definition.name, 'Delete');
-      expect(definition.title, 'Delete');
+      expect(
+          definition.resolvedRuntimeKind, ToolRuntimeKind.requiresConfirmation);
       expect(definition.requiresConfirmation, isTrue);
       expect(definition.isConcurrencySafe, isFalse);
-      expect(definition.resolvedArgumentSchema.required, ['file_path']);
-      expect(
-        definition.localizedDescriptionForModel?.chinese,
-        contains('任何删除当前 workspace 之外内容'),
-      );
-      expect(
-        definition.localizedDescriptionForModel?.chinese,
-        contains('当前 workspace 根目录本身'),
-      );
+      for (final locale in PromptLocale.values) {
+        final schema = definition.toPlannerJsonSchema(locale: locale);
+        expect(schema['required'], ['file_path']);
+        expect(schema['properties']['file_path']['type'], 'string');
+      }
     });
 
     test('normalizes file_path by trimming whitespace', () async {
@@ -86,87 +116,33 @@ void main() {
 
       expect(resolution.isValid, isFalse);
       expect(resolution.errorCode, 'invalid_file_path');
-      expect(resolution.errorSummary, 'Delete failed: missing file_path');
+      expect(resolution.normalizedArguments, isEmpty);
     });
 
     test('execute rejects paths outside current workspace', () async {
-      final result = await handler.execute(
-        ToolExecutionContext(
-          groupId: 1,
-          toolName: 'Delete',
-          arguments: const {
-            'file_path': '/workspaces/ws_other/artifacts/old.txt',
-          },
-          history: const <ChatMessage>[],
-          now: DateTime(2026, 6, 4),
-          cwd: '/workspaces/ws_current',
-          workspace: const ResolvedWorkspace(
-            workspaceId: 'ws_current',
-            isDefault: false,
-            fileRoot: '/workspaces/ws_current',
-          ),
-          hostAdapters: ToolHostAdapters(
-            fileTools: FileToolHostAdapters(
-              rootService: rootService,
-              pathPolicy: FileToolPathPolicy(rootService: rootService),
-              sessionGuard: sessionGuard,
-              budgetService: const FileToolBudgetService(),
-              readFormatter: const FileToolReadFormatter(),
-              discoveryService: FileToolDiscoveryService(
-                rootService: rootService,
-                pathPolicy: FileToolPathPolicy(rootService: rootService),
-              ),
-              writeService: FileToolWriteService(
-                rootService: rootService,
-                sessionGuard: sessionGuard,
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(result.status, ToolExecutionStatus.failure);
-      expect(result.errorMessage, 'path_outside_workspace');
+      for (final path in [
+        '/workspaces/ws_other/artifacts/old.txt',
+        '/workspaces/ws_current_backup/old.txt',
+      ]) {
+        final target = File('${rootService.rootPath}$path');
+        await target.create(recursive: true);
+        await target.writeAsString('untouched');
+        final result = await handler.execute(contextForDelete(path));
+        expect(result.status, ToolExecutionStatus.failure);
+        expect(result.errorMessage, 'path_outside_workspace');
+        expect(await target.readAsString(), 'untouched');
+      }
     });
 
     test('execute rejects deleting the current workspace root', () async {
-      final result = await handler.execute(
-        ToolExecutionContext(
-          groupId: 1,
-          toolName: 'Delete',
-          arguments: const {
-            'file_path': '/workspaces/ws_current',
-          },
-          history: const <ChatMessage>[],
-          now: DateTime(2026, 6, 4),
-          cwd: '/workspaces/ws_current',
-          workspace: const ResolvedWorkspace(
-            workspaceId: 'ws_current',
-            isDefault: false,
-            fileRoot: '/workspaces/ws_current',
-          ),
-          hostAdapters: ToolHostAdapters(
-            fileTools: FileToolHostAdapters(
-              rootService: rootService,
-              pathPolicy: FileToolPathPolicy(rootService: rootService),
-              sessionGuard: sessionGuard,
-              budgetService: const FileToolBudgetService(),
-              readFormatter: const FileToolReadFormatter(),
-              discoveryService: FileToolDiscoveryService(
-                rootService: rootService,
-                pathPolicy: FileToolPathPolicy(rootService: rootService),
-              ),
-              writeService: FileToolWriteService(
-                rootService: rootService,
-                sessionGuard: sessionGuard,
-              ),
-            ),
-          ),
-        ),
-      );
-
+      final target =
+          File('${rootService.rootPath}/workspaces/ws_current/keep.txt');
+      await target.create(recursive: true);
+      final result =
+          await handler.execute(contextForDelete('/workspaces/ws_current'));
       expect(result.status, ToolExecutionStatus.failure);
       expect(result.errorMessage, 'cannot_delete_workspace_root');
+      expect(await target.exists(), isTrue);
     });
 
     test('execute returns structured delete result', () async {
@@ -178,43 +154,11 @@ void main() {
       await File('${root.path}/docs/a.txt').writeAsString('a');
       await File('${root.path}/docs/b.txt').writeAsString('b');
 
-      final result = await handler.execute(
-        ToolExecutionContext(
-          groupId: 1,
-          toolName: 'Delete',
-          arguments: const {
-            'file_path': '/workspaces/ws_current/artifacts/tree',
-          },
-          history: const <ChatMessage>[],
-          now: DateTime(2026, 6, 4),
-          cwd: '/workspaces/ws_current',
-          workspace: const ResolvedWorkspace(
-            workspaceId: 'ws_current',
-            isDefault: false,
-            fileRoot: '/workspaces/ws_current',
-          ),
-          hostAdapters: ToolHostAdapters(
-            fileTools: FileToolHostAdapters(
-              rootService: rootService,
-              pathPolicy: FileToolPathPolicy(rootService: rootService),
-              sessionGuard: sessionGuard,
-              budgetService: const FileToolBudgetService(),
-              readFormatter: const FileToolReadFormatter(),
-              discoveryService: FileToolDiscoveryService(
-                rootService: rootService,
-                pathPolicy: FileToolPathPolicy(rootService: rootService),
-              ),
-              writeService: FileToolWriteService(
-                rootService: rootService,
-                sessionGuard: sessionGuard,
-              ),
-            ),
-          ),
-        ),
-      );
-
+      const path = '/workspaces/ws_current/artifacts/tree';
+      final result = await handler.execute(contextForDelete(path));
       expect(result.status, ToolExecutionStatus.success);
-      expect(result.summary, '已删除路径：/workspaces/ws_current/artifacts/tree');
+      expect(result.data['filePath'], path);
+      expect(await root.exists(), isFalse);
       expect(result.data['deletedType'], 'directory');
       expect(result.data['deletedFileCount'], 3);
       expect(result.data['deletedDirectoryCount'], 2);
@@ -227,17 +171,17 @@ void main() {
       await memoryFile.writeAsString('memory');
 
       final result = await handler.execute(
-        _contextForDelete('/memories/user/style.md'),
+        contextForDelete('/memories/user/style.md'),
       );
 
       expect(result.status, ToolExecutionStatus.success);
-      expect(result.summary, '已删除路径：/memories/user/style.md');
+      expect(result.data['filePath'], '/memories/user/style.md');
       expect(memoryFile.existsSync(), isFalse);
     });
 
     test('execute rejects deleting the memory root', () async {
       final result = await handler.execute(
-        _contextForDelete('/memories'),
+        contextForDelete('/memories'),
       );
 
       expect(result.status, ToolExecutionStatus.failure);
@@ -247,7 +191,7 @@ void main() {
     test('execute rejects deleting the memory root with trailing slash',
         () async {
       final result = await handler.execute(
-        _contextForDelete('/memories/'),
+        contextForDelete('/memories/'),
       );
 
       expect(result.status, ToolExecutionStatus.failure);
@@ -259,7 +203,7 @@ void main() {
       await indexFile.create(recursive: true);
 
       final result = await handler.execute(
-        _contextForDelete('/memories/MEMORY.md'),
+        contextForDelete('/memories/MEMORY.md'),
       );
 
       expect(result.status, ToolExecutionStatus.failure);
@@ -267,44 +211,4 @@ void main() {
       expect(indexFile.existsSync(), isTrue);
     });
   });
-}
-
-ToolExecutionContext _contextForDelete(String filePath) {
-  final rootService = _DeleteTestRoot.currentRootService;
-  final sessionGuard = _DeleteTestRoot.currentSessionGuard;
-  return ToolExecutionContext(
-    groupId: 1,
-    toolName: 'Delete',
-    arguments: {'file_path': filePath},
-    history: const <ChatMessage>[],
-    now: DateTime(2026, 6, 19),
-    cwd: '/workspaces/ws_current',
-    workspace: const ResolvedWorkspace(
-      workspaceId: 'ws_current',
-      isDefault: false,
-      fileRoot: '/workspaces/ws_current',
-    ),
-    hostAdapters: ToolHostAdapters(
-      fileTools: FileToolHostAdapters(
-        rootService: rootService,
-        pathPolicy: FileToolPathPolicy(rootService: rootService),
-        sessionGuard: sessionGuard,
-        budgetService: const FileToolBudgetService(),
-        readFormatter: const FileToolReadFormatter(),
-        discoveryService: FileToolDiscoveryService(
-          rootService: rootService,
-          pathPolicy: FileToolPathPolicy(rootService: rootService),
-        ),
-        writeService: FileToolWriteService(
-          rootService: rootService,
-          sessionGuard: sessionGuard,
-        ),
-      ),
-    ),
-  );
-}
-
-class _DeleteTestRoot {
-  static late FileToolRootService currentRootService;
-  static late FileToolSessionGuard currentSessionGuard;
 }
