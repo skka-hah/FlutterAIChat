@@ -36,7 +36,7 @@
 
 ## 本地复核
 
-在仓库根目录使用 `.fvmrc` 指定的 SDK。如果本机版本不同，用 `fvm flutter` 和 `fvm dart` 执行对应命令。Android 构建需要 JDK 17 和 Android SDK。设置 `ANDROID_HOME`，并确保 SDK 中已安装 Build Tools 和含 `apkanalyzer` 的 Command-line Tools，供 Flutter 复核 AAB 符号文件。依赖下载可能需要联网，测试本身不需要提供方密钥。真实提供方契约测试继续按 [AGENTS.md](../../AGENTS.md) 单独运行。
+在仓库根目录使用 `.fvmrc` 指定的 SDK。如果本机版本不同，用 `fvm flutter` 和 `fvm dart` 执行对应命令。Android 构建需要 JDK 17 和 Android SDK。设置 `ANDROID_HOME`，并确保 SDK 中已安装 Build Tools 36.0.0 和含 `apkanalyzer` 的 Command-line Tools，供 Flutter 复核 AAB 符号文件。依赖下载可能需要联网，测试本身不需要提供方密钥。真实提供方契约测试继续按 [AGENTS.md](../../AGENTS.md) 单独运行。
 
 ```bash
 set -e
@@ -81,6 +81,8 @@ python3 scripts/ci/check_history.py build/ci/tests.json --checks \
 - 重命名、拆分或合并测试时先复核断言，再更新对应项。新增故障沿用原有四类。调整审计基线时同步核对表格与 [校验脚本](../../scripts/ci/check_history.py) 中的最低条数。
 
 ## Android 隔离验收
+
+APK、AAB、预览和签名作业按 [android_policy.json](../../scripts/ci/android_policy.json) 固定使用 Build Tools 36.0.0。可用 `sdkmanager "build-tools;36.0.0"` 并行安装该版本。更新前用实际调试包和签名校验测试核对 `aapt`、`aapt2` 与 `apksigner` 的输出格式。缺少指定工具时直接报错，运行器新增版本不改变审计结果。
 
 入口、包名和允许的调试测试见 [android_targets.json](../../scripts/android_targets.json)。[成品策略](../../scripts/ci/android_policy.json)限定渠道、签名类型、权限、组件、插件、原生库和资源。检查器核对实际编译依赖、编译后的 Manifest、全部 DEX、Flutter 快照与资源、JNI 和 Release 映射。AAB 还会通过当前 Android Gradle 插件自带的 bundletool 生成通用包及拆分包，核对各模块与拆分。构建后立即检查，下一次构建可能覆盖同路径文件或依赖报告。
 

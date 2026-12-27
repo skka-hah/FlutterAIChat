@@ -25,10 +25,14 @@ def digest(path):
 
 
 def build_tools():
-    """Use the newest stable installed SDK tools on this runner."""
-    sdk = Path(os.environ['ANDROID_HOME']) / 'build-tools'
-    return max((d for d in sdk.iterdir() if re.fullmatch(r'\d+\.\d+\.\d+', d.name)),
-               key=lambda d: tuple(map(int, d.name.split('.'))))
+    """Use the reviewed aapt and apksigner versions for every delivery channel."""
+    version = POLICY['buildTools']
+    tools = Path(os.environ['ANDROID_HOME']) / 'build-tools' / version
+    for name in ('aapt', 'aapt2', 'apksigner'):
+        executable = tools / name
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            raise ValueError(f'Missing {name}. Install Android SDK build-tools;{version}')
+    return tools
 
 
 def check_certificate(report, fingerprint):
