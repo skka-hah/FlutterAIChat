@@ -5,6 +5,8 @@
 ## 按影响范围选择证据
 
 - 新页面与组件。检查主次、控件角色与点击范围，核对紧凑布局、长内容、中文混排、空态、禁用、错误、重试、权限和键盘。菜单要能区分当前对象、动作、选项和后果。保留安静的阅读空间，不为增加装饰强行改版。
+- 长目录与批量探测。用 30 项真实长度的样本记录同一屏宽下首屏可辨认、可点的条数和找到末项所需的操作。390 × 844、默认字号、单行名称的模型探测面板以约 10 项为参考。不要靠缩小触区或截掉关键差异达标。复核同名不同 ID、重复返回、跨筛选勾选、全选结果、取消后原目录与未保存编辑、零结果清空恢复，以及键盘弹出和收起时的焦点与文本。
+- 异步操作。加载指示只在请求实际进行时出现，结束后不留占位。翻页、收起再打开不得重复提交同一授权。检查失败后原处重试、返回旧会话和请求替换。涉及删除时，在确认前说明作用范围，执行时再次核对对象。
 - 涉及聊天。按[聊天交互](chat-interaction-standard.md)末尾清单走受影响的完整流程，关注历史、草稿、滚动、异步任务的归属，以及切换会话后的旧回调。界面状态与实际执行一致。
 - 共用控件与主题。覆盖 320、390、430 及宽屏，默认与双倍字号、Claude 与 Olive Paper、减少动态效果。主题目录逻辑还要验证额外测试主题。窄屏检查单手可达和安全区，桌面检查限宽、侧栏、键盘与悬停。
 - 交互变化。检查正常、按下或拖动、完成或撤销、快速重复操作。对照[动效与加载](motion-design-system.md)检查真实帧、结束后停动与读屏。键盘、焦点、权限、原生材质和媒体行为按平台复核。
@@ -19,3 +21,5 @@
 - 图标与外壳见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)。
 - 输入、键盘逐帧位置、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
 - 动效与设置见 [action_mark_test.dart](../../../../test/widgets/action_mark_test.dart)、[settings_page_test.dart](../../../../test/pages/settings_page_test.dart)。
+- 模型目录与选择见 [provider_form_page_test.dart](../../../../test/pages/provider_form_page_test.dart)、[model_search_field_test.dart](../../../../test/widgets/shared/model_search_field_test.dart)、[chat_top_navigation_test.dart](../../../../test/widgets/chat_top_navigation_test.dart)。
+- 消息删除与分页见 [chat_message_actions_test.dart](../../../../test/widgets/chat_message_actions_test.dart)、[chat_page_test.dart](../../../../test/pages/chat_page_test.dart)。
