@@ -1301,10 +1301,9 @@ void main() {
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
 
-      unawaited(
-        container.read(chatControllerProvider).sendMessage('立即显示这条消息'),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final sent =
+          container.read(chatControllerProvider).sendMessage('立即显示这条消息');
+      await orchestrator.firstRunStarted.future;
 
       expect(
         container.read(sendPhaseProvider),
@@ -1321,7 +1320,7 @@ void main() {
       );
 
       runTurnGate.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await sent;
       expect(container.read(sendPhaseProvider), ChatSendPhase.idle);
       expect(container.read(chatSendStateProvider).phase, ChatSendPhase.idle);
       expect(container.read(chatSendStateProvider).isGenerating, isFalse);
@@ -2101,6 +2100,9 @@ class _FakeTurnHarness extends TurnHarness {
   final List<int> resumedTurnIds = [];
   final List<int> resumedQuestionTurnIds = [];
   final List<bool> resumedTrustFlags = [];
+  // The test controls both sides of the preparation boundary, even on a
+  // slow runner. Await the send before disposing its provider container.
+  final firstRunStarted = Completer<void>();
   final Completer<void>? runTurnGate;
   final Completer<void>? resumeQuestionGate;
   final Object? runTurnError;
@@ -2135,6 +2137,7 @@ class _FakeTurnHarness extends TurnHarness {
     required ChatConfig config,
   }) async* {
     recordedTurns.add(turn);
+    if (!firstRunStarted.isCompleted) firstRunStarted.complete();
     final gate = runTurnGate;
     if (gate != null) {
       await gate.future;

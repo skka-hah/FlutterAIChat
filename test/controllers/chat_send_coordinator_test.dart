@@ -2288,13 +2288,20 @@ Future<void> _waitForSendPhase(
   ProviderContainer container,
   ChatSendPhase phase,
 ) async {
-  for (var attempt = 0; attempt < 50; attempt += 1) {
-    if (container.read(sendPhaseProvider) == phase) {
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+  // Observe the actual transition. Slow database writes can outlast a fixed
+  // polling window, and a fast transition can disappear between polls.
+  final reached = Completer<void>();
+  final subscription = container.listen(sendPhaseProvider, (_, next) {
+    if (next == phase && !reached.isCompleted) reached.complete();
+  }, fireImmediately: true);
+  try {
+    await reached.future.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => fail('Timed out waiting for send phase $phase'),
+    );
+  } finally {
+    subscription.close();
   }
-  fail('Timed out waiting for send phase $phase');
 }
 
 class _FakeTurnHarness extends TurnHarness {
