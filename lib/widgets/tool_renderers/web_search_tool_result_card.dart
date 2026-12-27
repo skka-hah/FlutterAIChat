@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/webpage_text.dart';
 import '../../theme/app_spacing.dart';
+import '../../theme/app_theme_context.dart';
 import '../../tools/core/tool_display_names.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../chat_blocks/web_source_tile.dart';
@@ -39,6 +40,10 @@ class WebSearchToolResultCard extends StatelessWidget {
       );
     }
     final results = _normalizeResults(data['results']);
+    final outcomes = data['queryOutcomes'];
+    final partial = result.status == ToolExecutionStatus.success &&
+        outcomes is List &&
+        outcomes.whereType<Map>().any((item) => item['status'] == 'failure');
 
     return ResearchToolCardShell(
       toolName: result.toolName,
@@ -47,9 +52,11 @@ class WebSearchToolResultCard extends StatelessWidget {
         query: query,
         resultsCount: results.length,
       ),
-      statusLabel: result.statusLabel,
-      statusColor: resultStatusColor(context, result),
-      compactSuccess: result.status == ToolExecutionStatus.success,
+      statusLabel: partial ? '部分失败' : result.statusLabel,
+      statusColor: partial
+          ? context.appThemeSpec.workflowWarning
+          : resultStatusColor(context, result),
+      compactSuccess: !partial && result.status == ToolExecutionStatus.success,
       detailHint: results.isEmpty ? null : '查看搜索结果',
       onTap: results.isEmpty
           ? null

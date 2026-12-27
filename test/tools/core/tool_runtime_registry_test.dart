@@ -116,15 +116,22 @@ void main() {
         expect(definition.resolveDescriptionForModel(PromptLocale.chinese),
             isNot(definition.descriptionForModel));
         for (final schema in [en, zh]) {
-          expect(schema['required'], unorderedEquals(entry.value.keys),
+          // web_search accepts either one query or an independent query list.
+          final required =
+              entry.key == 'web_search' ? const <String>[] : entry.value.keys;
+          expect(schema['required'], unorderedEquals(required),
               reason: entry.key);
+          if (entry.key == 'web_search') {
+            expect(schema['properties']['queries']['type'], 'array');
+            expect(schema['properties']['queries']['items']['type'], 'string');
+          }
           for (final field in entry.value.keys) {
             expect(schema['properties'][field]['type'], 'string',
                 reason: '${entry.key}.$field');
           }
         }
 
-        Future<ToolArgumentResolution> normalize(Map<String, String> args) =>
+        Future<ToolArgumentResolution> normalize(Map<String, dynamic> args) =>
             handler.normalizeArguments(
                 rawArguments: args,
                 userMessage: '',
@@ -132,6 +139,14 @@ void main() {
                 now: DateTime(2026));
         expect((await normalize(entry.value)).isValid, isTrue,
             reason: entry.key);
+        if (entry.key == 'web_search') {
+          expect(
+              (await normalize({
+                'queries': ['store', 'museum']
+              }))
+                  .isValid,
+              isTrue);
+        }
         for (final field in entry.value.keys) {
           final localized = definition
               .argumentSchema!.properties[field]!.localizedDescription!;

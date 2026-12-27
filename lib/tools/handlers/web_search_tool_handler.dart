@@ -7,6 +7,8 @@ import '../../services/tool_executor.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
+import 'web_research_argument.dart';
+import 'web_search_batch.dart';
 
 /// Handles the complete runtime behavior for the `web_search` tool.
 class WebSearchToolHandler extends ToolHandler {
@@ -14,10 +16,12 @@ class WebSearchToolHandler extends ToolHandler {
     required WebSearcher webSearcher,
     String Function()? currentMonthYearProvider,
   })  : _webSearcher = webSearcher,
+        _batch = WebSearchBatch(webSearcher),
         _currentMonthYearProvider =
             currentMonthYearProvider ?? _defaultCurrentMonthYearProvider;
 
   final WebSearcher _webSearcher;
+  final WebSearchBatch _batch;
   final String Function() _currentMonthYearProvider;
 
   @override
@@ -33,8 +37,10 @@ class WebSearchToolHandler extends ToolHandler {
         ),
         isConcurrencySafe: true,
         parameters: const {
-          'query': 'string',
+          'query': 'string?',
+          'queries': 'string[]?',
           'maxResults': 'int?',
+          'extendedResearch': 'bool?',
         },
         argumentSchema: const ToolArgumentSchema(
           properties: {
@@ -47,17 +53,35 @@ class WebSearchToolHandler extends ToolHandler {
                 chinese: '短而具体的联网搜索词，应尽量聚焦实体、主题和限定词。',
               ),
             ),
-            'maxResults': ToolArgumentProperty.integer(
+            'queries': ToolArgumentProperty(
+              type: 'array',
               description:
-                  'Maximum number of search results to return; usually 3 to 5 is enough.',
+                  'Instead of query, supply 1–${WebSearchBatch.maxQueries} independent search queries to run together.',
               localizedDescription: LocalizedToolText(
                 english:
-                    'Maximum number of search results to return; usually 3 to 5 is enough.',
-                chinese: '最多返回多少条搜索结果，通常 3 到 5 条即可。',
+                    'Instead of query, supply 1–${WebSearchBatch.maxQueries} independent search queries to run together.',
+                chinese:
+                    '并行搜索 1 至 ${WebSearchBatch.maxQueries} 个彼此独立的查询词，与 query 二选一。',
+              ),
+              items: ToolArgumentProperty.string(
+                description: 'One focused query.',
+                localizedDescription: LocalizedToolText(
+                  english: 'One focused query.',
+                  chinese: '一个聚焦的查询词。',
+                ),
               ),
             ),
+            'maxResults': ToolArgumentProperty.integer(
+              description:
+                  'Total results shared across all queries (1–10, default 5).',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Total results shared across all queries (1–10, default 5).',
+                chinese: '整批查询共享的结果条数上限，1 至 10 条，默认 5 条。',
+              ),
+            ),
+            'extendedResearch': extendedResearchArgument,
           },
-          required: ['query'],
         ),
       );
 
@@ -69,10 +93,31 @@ class WebSearchToolHandler extends ToolHandler {
     required DateTime now,
   }) async {
     final query = rawArguments['query'];
-    if (query is! String || query.trim().isEmpty) {
+    final queries = rawArguments['queries'];
+    if (rawArguments.containsKey('queries')) {
+      if (rawArguments.containsKey('query') ||
+          queries is! List ||
+          queries.isEmpty ||
+          queries.length > WebSearchBatch.maxQueries ||
+          queries.any((item) => item is! String || item.trim().isEmpty)) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_queries',
+          errorSummary: '请提供单个查询词，或提供 1 至 ${WebSearchBatch.maxQueries} 个有效查询词',
+          errorContextText:
+              'Provide either query or queries (1–${WebSearchBatch.maxQueries} nonempty strings).',
+        );
+      }
+    } else if (query is! String || query.trim().isEmpty) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_query',
         errorSummary: '联网搜索失败：缺少有效查询词',
+      );
+    }
+    if (rawArguments.containsKey('extendedResearch') &&
+        rawArguments['extendedResearch'] is! bool) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_extended_research',
+        errorSummary: '联网搜索失败：extendedResearch 必须为布尔值',
       );
     }
 
@@ -81,13 +126,24 @@ class WebSearchToolHandler extends ToolHandler {
     final normalizedMaxResults =
         maxResults is num ? maxResults.toInt().clamp(1, 10) : 5;
     return ToolArgumentResolution.valid({
-      'query': query.trim(),
+      if (queries is List)
+        'queries': queries.cast<String>().map((q) => q.trim()).toSet().toList()
+      else
+        'query': (query as String).trim(),
       'maxResults': normalizedMaxResults,
+      if (rawArguments['extendedResearch'] == true) 'extendedResearch': true,
     });
   }
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) {
+    final queries = context.arguments['queries'];
+    if (queries is List) {
+      return _batch.run(
+        queries.cast<String>(),
+        maxResults: context.arguments['maxResults'] as int,
+      );
+    }
     return _webSearcher(
       query: context.arguments['query'] as String,
       maxResults: context.arguments['maxResults'] as int?,
@@ -100,7 +156,7 @@ class WebSearchToolHandler extends ToolHandler {
     return '''
 Allows the model to search the web and use the results to inform responses.
 Provides up-to-date information for current events, recent changes, and external references beyond the model's knowledge cutoff.
-Start with focused queries for the user's actual question. Batch independent lookups together. Results share a limited excerpt budget, so requesting more results leaves less detail per source.
+Use query for a single focused search or queries to run independent searches together. The batch shares a deduplicated result list and a limited excerpt budget.
 Cite titles, snippets and URLs directly for claims they support. Read a page when the user asks or when you need specific evidence beyond the snippet.
 For visual references use image_search, if available. Independent fact and photo searches can run in parallel.
 If the user already provided a URL, prefer fetch_webpage. If the question only depends on current chat context, prefer search_chat_history.
@@ -115,7 +171,7 @@ IMPORTANT - Use the correct year in search queries:
     final currentMonthYear = _currentMonthYearProvider();
     return '''
 当用户需要联网获取最新信息、当前事件、近期变化、外部参考资料或超出模型知识截止时间的信息时使用。
-围绕用户的实际问题精准检索，彼此独立的查询可同批发出。结果共享摘要篇幅，条目越多，每条可见的细节越少。
+围绕用户的实际问题精准检索。单个查询用 query，彼此独立的查询用 queries 同批发出。整批结果按网址去重，共享摘要篇幅。
 搜索结果会返回标题、摘要与 URL，可直接引用其中有依据的内容。用户要求读原文，或需要摘要以外的具体证据时，再读取网页。
 需要图像素材时可使用 image_search（如可用），彼此独立的资料和图片检索可以并行。
 如果用户已经提供 URL，应优先使用 fetch_webpage；如果问题只依赖当前聊天上下文，应优先使用 search_chat_history。

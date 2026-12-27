@@ -24,7 +24,10 @@ class WebSearchToolWorkflowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final step = steps.isEmpty ? null : steps.last;
     final details = step?.details ?? const <String, dynamic>{};
-    final query = (details['query'] ?? '').toString().trim();
+    final queries = details['queries'];
+    final query = queries is List
+        ? queries.whereType<String>().map((q) => q.trim()).toSet().join(' · ')
+        : (details['query'] ?? '').toString().trim();
     final toolName = step?.toolName.trim() ?? 'web_search';
     final images = toolName == 'image_search';
 

@@ -305,10 +305,10 @@ void main() {
 
   test('inline artifact availability requires a saved source and identity', () {
     final data = {'artifactId': 'diagram', 'sourcePath': 'diagram.html'};
-    expect(
-        project('create_visualization', data), contains('inline display in chat'));
-    expect(
-        project('create_visualization', data), contains('Rendering is unverified'));
+    expect(project('create_visualization', data),
+        contains('inline display in chat'));
+    expect(project('create_visualization', data),
+        contains('Rendering is unverified'));
     expect(project('create_visualization', {'artifactId': 'diagram'}),
         isNot(contains('inline display')));
     expect(
@@ -318,6 +318,43 @@ void main() {
           ]
         }),
         isNot(contains('inline display')));
+  });
+
+  test(
+      'merged sources preserve attribution, empty responses and failed queries',
+      () {
+    const failures = [
+      {'query': 'closed', 'status': 'failure', 'reason': 'search_timeout'}
+    ];
+    final view = project('web_search', {
+      'query': 'combined display text',
+      'queryOutcomes': [
+        ...failures,
+        {'query': 'route', 'status': 'success', 'resultCount': 1},
+        {'query': 'detour', 'status': 'success', 'resultCount': 0},
+        {'query': 'schedule', 'status': 'success', 'resultCount': 1},
+      ],
+      'results': [
+        {
+          'url': 'https://example.org/route',
+          'queryIndices': [1, 3],
+          'snippet': 'Open on Sunday'
+        }
+      ]
+    });
+    expect(view, contains('Q1 [failed: search_timeout] closed'));
+    expect(view, contains('Q3 [empty] detour'));
+    expect(view, contains('[Q2, Q4] https://example.org/route'));
+    expect(view, contains('Open on Sunday'));
+    expect(view, isNot(contains('combined display text')));
+    final failed = const ToolResultContextProjector().projectToContextText(
+        const ToolResult(
+            toolName: 'web_search',
+            status: ToolExecutionStatus.failure,
+            errorMessage: 'search_failed',
+            data: {'queryOutcomes': failures}));
+    expect(failed, contains('Q1 [failed: search_timeout] closed'));
+    expect(failed, isNot(contains('results: empty')));
   });
 
   test('web_search preserves sources and limits only long planner excerpts',

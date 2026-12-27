@@ -95,6 +95,59 @@ void main() {
   });
 
   group('web_search tool cards', () {
+    testWidgets('a partial batch keeps successful sources accessible',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<void> show(Widget card) => tester.pumpWidget(MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(body: card),
+          ));
+      await show(const WebSearchToolWorkflowCard(steps: [
+        ToolWorkflowStep(
+          stepId: 'search',
+          turnId: 'turn',
+          toolName: 'web_search',
+          title: '联网搜索',
+          summary: '联网搜索',
+          status: ToolWorkflowStepStatus.running,
+          requiresConfirmation: false,
+          details: {
+            'queries': ['展览', '开放时间']
+          },
+        ),
+      ]));
+      expect(find.text('展览 · 开放时间'), findsOneWidget);
+      expect(
+          tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+      await show(const WebSearchToolResultCard(
+        result: ToolResult(
+          toolName: 'web_search',
+          status: ToolExecutionStatus.success,
+          data: {
+            'query': '展览 · 开放时间',
+            'queryOutcomes': [
+              {'query': '展览', 'status': 'failure', 'reason': 'search_timeout'},
+              {'query': '开放时间', 'status': 'success', 'resultCount': 1},
+            ],
+            'results': [
+              {'title': '开放公告', 'url': 'https://example.org/hours'},
+            ],
+          },
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(
+          tester.widget<ActionMark>(find.byType(ActionMark)).running, isFalse);
+      expect(find.text('部分失败'), findsOneWidget);
+      expect(find.text('完成'), findsNothing);
+      await tester.tap(find.byTooltip('查看搜索结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('开放公告'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('large text keeps the source action and its status usable',
         (tester) async {
       tester.view.physicalSize = const Size(320, 740);

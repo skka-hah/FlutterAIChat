@@ -133,10 +133,34 @@ class ToolResultContextProjector {
     return lines.join('\n');
   }
 
+  // Show per-query coverage before the shared result list. A failed lookup
+  // must not be mistaken for a search that found nothing.
+  List<String> _queryOutcomes(ToolResult result) {
+    final outcomes = result.data['queryOutcomes'];
+    if (result.toolName != 'web_search' || outcomes is! List) return const [];
+    final lines = <String>[];
+    for (final (index, outcome) in outcomes.indexed) {
+      if (outcome is! Map) continue;
+      final query = _text(outcome['query']);
+      if (query == null) continue;
+      final status = outcome['status'] == 'failure'
+          ? 'failed: ${_text(outcome['reason']) ?? 'unknown'}'
+          : outcome['resultCount'] == 0
+              ? 'empty'
+              : 'success';
+      lines.add('Q${index + 1} [$status] $query');
+    }
+    return lines;
+  }
+
   String? _projectWebSearch(ToolResult result) {
     final query = _text(result.data['query']);
     final name = result.toolName.trim();
-    final lines = <String>[query == null ? name : '$name query: $query'];
+    final outcomes = _queryOutcomes(result);
+    final lines = <String>[
+      query == null || outcomes.isNotEmpty ? name : '$name query: $query',
+      ...outcomes,
+    ];
     final rawResults = result.data['results'];
     final results = rawResults is List ? rawResults : const [];
     final images = normalizeWebSearchImages(result.data['images']);
@@ -164,7 +188,12 @@ class ToolResultContextProjector {
       if (parts.isEmpty) {
         continue;
       }
-      lines.add('${i + 1}. ${parts.join(' - ')}');
+      final indices = item['queryIndices'];
+      final matches = indices is List && outcomes.isNotEmpty
+          ? indices.whereType<int>().map((n) => 'Q${n + 1}').join(', ')
+          : '';
+      final labels = matches.isEmpty ? '' : ' [$matches]';
+      lines.add('${i + 1}.$labels ${parts.join(' - ')}');
       final published = _text(item['publishedDate']);
       if (published != null) lines.add('publishedDate: $published');
       final snippet = _text(item['snippet']);
@@ -549,6 +578,7 @@ class ToolResultContextProjector {
     };
     return [
       '${result.toolName} failed${error == null || error.isEmpty ? '' : ': $error'}',
+      ..._queryOutcomes(result),
       if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
