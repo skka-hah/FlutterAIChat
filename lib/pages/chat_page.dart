@@ -15,12 +15,14 @@ import '../widgets/chat_message_list_skeleton.dart';
 import '../widgets/chat_input.dart';
 import '../widgets/interaction/pending_decisions.dart';
 import '../widgets/chat_drawer.dart';
+import '../widgets/chat_drawer_gestures.dart';
+import '../widgets/chat_top_bar_button.dart';
 import '../widgets/chat_top_navigation.dart';
 import '../widgets/debug/debug_test_case_sheet.dart';
 import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
-import '../widgets/shared/app_toolbar_button.dart';
+import '../widgets/shared/app_chat_icons.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
@@ -44,10 +46,17 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _initialHistorySettled = false;
   bool _sidebarOpen = true;
 
+  final _controlsOpacity = ValueNotifier<double>(1);
+  late final _controls =
+      Animation<double>.fromValueListenable(_controlsOpacity);
+
   @override
-  void initState() {
-    super.initState();
+  void dispose() {
+    _controlsOpacity.dispose();
+    super.dispose();
   }
+
+  void _openHistory() => _scaffoldKey.currentState?.openDrawer();
 
   Future<void> _openNotification(int groupId) async {
     if (!mounted) return;
@@ -130,7 +139,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ),
       child: Scaffold(
         key: _scaffoldKey,
-        drawer: wide ? null : const ChatDrawer(),
+        drawerEdgeDragWidth: 40,
+        drawer: wide
+            ? null
+            : ChatDrawerPresence(
+                controlsOpacity: _controlsOpacity, child: const ChatDrawer()),
         onDrawerChanged: (opened) {
           if (opened) FocusManager.instance.primaryFocus?.unfocus();
         },
@@ -159,7 +172,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 const Center(child: Text('会话初始化失败，请重新打开应用'))
                               else if (isBootstrapReady &&
                                   _initialHistorySettled)
-                                const ChatMessageList()
+                                ChatHistorySwipe(
+                                  onOpen: wide ? null : _openHistory,
+                                  child: const ChatMessageList(),
+                                )
                               else
                                 const ChatMessageListSkeleton(),
                               if (isLoadingMore)
@@ -195,8 +211,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         ),
                         Align(
                           alignment: Alignment.bottomCenter,
-                          child: SizedBox(
-                            width: double.infinity,
+                          child: FadeTransition(
+                            key: const ValueKey('chat-dock-visibility'),
+                            opacity: _controls,
                             child: Stack(
                               clipBehavior: Clip.none,
                               children: [
@@ -371,34 +388,38 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     right: 0,
                     child: SafeArea(
                       bottom: false,
-                      child: ChatTopNavigation(
-                        scrollController: scrollController,
-                        onMenuPressed: () {
-                          if (wide) {
-                            setState(() => _sidebarOpen = !_sidebarOpen);
-                          } else {
-                            _scaffoldKey.currentState?.openDrawer();
-                          }
-                        },
-                        onNewChatPressed:
-                            ref.read(chatControllerProvider).createNewGroup,
-                        onDebugCasesPressed: kDebugMode
-                            ? () => _showDebugTestCases(context)
-                            : null,
-                        onDebugInspectorPressed: kDebugMode
-                            ? () => _showDebugTurnInspector(context)
-                            : null,
-                        onDebugInspectorLongPressed: kDebugMode
-                            ? () => ref
-                                .read(streamingTraceOverlayControllerProvider
-                                    .notifier)
-                                .show(
-                                  anchorId: 'debug-turn-inspector-button',
-                                  hasActiveTrace: ref.read(
-                                          streamingTraceSnapshotProvider) !=
-                                      null,
-                                )
-                            : null,
+                      child: FadeTransition(
+                        key: const ValueKey('chat-navigation-visibility'),
+                        opacity: _controls,
+                        child: ChatTopNavigation(
+                          scrollController: scrollController,
+                          onMenuPressed: () {
+                            if (wide) {
+                              setState(() => _sidebarOpen = !_sidebarOpen);
+                            } else {
+                              _openHistory();
+                            }
+                          },
+                          onNewChatPressed:
+                              ref.read(chatControllerProvider).createNewGroup,
+                          onDebugCasesPressed: kDebugMode
+                              ? () => _showDebugTestCases(context)
+                              : null,
+                          onDebugInspectorPressed: kDebugMode
+                              ? () => _showDebugTurnInspector(context)
+                              : null,
+                          onDebugInspectorLongPressed: kDebugMode
+                              ? () => ref
+                                  .read(streamingTraceOverlayControllerProvider
+                                      .notifier)
+                                  .show(
+                                    anchorId: 'debug-turn-inspector-button',
+                                    hasActiveTrace: ref.read(
+                                            streamingTraceSnapshotProvider) !=
+                                        null,
+                                  )
+                              : null,
+                        ),
                       ),
                     ),
                   ),
@@ -416,7 +437,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         ),
                       ),
                     ),
-                  const PendingDecisionPanel(),
+                  FadeTransition(
+                    opacity: _controls,
+                    child: const PendingDecisionPanel(),
+                  ),
                 ],
               )),
         ]),
@@ -658,18 +682,13 @@ class _ScrollToBottomButton extends ConsumerWidget {
       backgroundColor: colors.workflowRunning,
       alignment: const AlignmentDirectional(0.78, -0.78),
       smallSize: 9,
-      child: Material(
-        key: const ValueKey('scroll-to-bottom-button-shell'),
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        color: colors.paper,
-        elevation: 2,
-        child: AppToolbarButton(
-          buttonKey: const ValueKey('scroll-to-bottom-button'),
-          tooltip: hasResult ? '查看新回答' : '滑动到底部',
-          onPressed: onPressed,
-          icon: Icons.keyboard_arrow_down_rounded,
-        ),
+      child: ChatTopBarButton(
+        shellKey: const ValueKey('scroll-to-bottom-button-shell'),
+        buttonKey: const ValueKey('scroll-to-bottom-button'),
+        tooltip: hasResult ? '查看新回答' : AppChatIcon.latest.label,
+        action: AppChatIcon.latest,
+        nativeGlass: ref.watch(chatNavigationGlassProvider).valueOrNull == true,
+        onPressed: onPressed,
       ),
     );
   }

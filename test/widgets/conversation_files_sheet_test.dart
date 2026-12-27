@@ -76,7 +76,7 @@ void main() {
       (tester) async {
     await openDrawer(tester);
     expect(container.exists(conversationFilesProvider(group.id!)), isFalse);
-    await tester.tap(find.text('对话文件'));
+    await tester.tap(find.byTooltip('对话文件'));
     await tester.pumpAndSettle();
     expect(drawer.currentState!.isDrawerOpen, isFalse);
     expect(find.text('这段对话里还没有文件'), findsOneWidget);
@@ -138,7 +138,7 @@ void main() {
       fileToolRootServiceProvider.overrideWithValue(root),
       appSettingsRepositoryProvider.overrideWithValue(settings),
     ]);
-    await tester.tap(find.text('对话文件'));
+    await tester.tap(find.byTooltip('对话文件'));
     await tester.pumpAndSettle();
     expect(find.textContaining('应用  ·'), findsOneWidget);
     expect(platform.controllers, isEmpty);
@@ -173,11 +173,11 @@ void main() {
   testWidgets('a draft and an external conversation have no local file menu',
       (tester) async {
     await openDrawer(tester, selected: ChatGroup(title: '草稿'));
-    expect(find.text('对话文件'), findsNothing);
+    expect(find.byTooltip('对话文件'), findsNothing);
     container.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 123, title: '远程对话', backendId: 'remote');
     await tester.pumpAndSettle();
-    expect(find.text('对话文件'), findsNothing);
+    expect(find.byTooltip('对话文件'), findsNothing);
   });
 
   testWidgets(
@@ -187,7 +187,7 @@ void main() {
     await openDrawer(tester, overrides: [
       conversationFilesProvider(group.id!).overrideWith((_) => wait.future),
     ]);
-    await tester.tap(find.text('对话文件'));
+    await tester.tap(find.byTooltip('对话文件'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
     expect(find.text('正在整理文件'), findsOneWidget);
@@ -216,7 +216,7 @@ void main() {
       ]);
     });
     await openDrawer(tester, dark: true, reduce: true);
-    await tester.tap(find.text('对话文件'));
+    await tester.tap(find.byTooltip('对话文件'));
     await tester.pumpAndSettle();
     expect(find.textContaining('文字节选'), findsOneWidget);
     expect(find.byTooltip('文件操作'), findsNothing);

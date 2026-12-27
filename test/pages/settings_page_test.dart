@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
+import 'package:ai_chat/constants/route_constant.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
@@ -99,6 +100,27 @@ void main() {
       find.byKey(const ValueKey('settings-floating-header')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('debug tools live in settings and wait for an idle chat',
+      (tester) async {
+    await _pumpSettingsPage(tester, repository: await _buildRepository());
+    final route = find.text('调试中心');
+    await tester.ensureVisible(route);
+    await _settle(tester);
+    final scope = ProviderScope.containerOf(tester.element(route));
+    final state = scope.read(selectedChatSendNotifierProvider);
+    state.setPhase(ChatSendPhase.streamingResponse);
+    await _settle(tester);
+    expect(find.text('回答结束后可用'), findsOneWidget);
+    await tester.tap(route);
+    await _settle(tester);
+    expect(find.text('debug destination'), findsNothing);
+    state.setPhase(ChatSendPhase.idle);
+    await _settle(tester);
+    await tester.tap(route);
+    await _settle(tester);
+    expect(find.text('debug destination'), findsOneWidget);
   });
 
   testWidgets('settings page renders grouped overview with current values', (
@@ -758,6 +780,10 @@ Future<void> _pumpSettingsPage(
       child: MaterialApp(
         theme: AppTheme.light(),
         home: const SettingsPage(),
+        routes: {
+          RouteConstant.debugHubPage: (_) =>
+              const Scaffold(body: Text('debug destination')),
+        },
       ),
     ),
   );

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
@@ -9,6 +10,20 @@ import 'chat_top_chrome_motion.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
+
+/// One capability check for all floating navigation in this app instance.
+/// Standalone Flutter hosts and older systems use the same Flutter fallback.
+final chatNavigationGlassProvider = FutureProvider<bool>((ref) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return false;
+  try {
+    const channel = MethodChannel('ai_chat/navigation');
+    return await channel.invokeMethod<bool>('supportsGlass') == true;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+});
 
 /// Chat navigation control with a fixed hit target and scroll-linked elevation.
 class ChatTopBarButton extends StatelessWidget {

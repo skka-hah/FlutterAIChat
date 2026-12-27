@@ -1,6 +1,5 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../theme/app_theme_context.dart';
 import 'chat_top_bar_button.dart';
@@ -10,7 +9,7 @@ import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 
 /// Floating controls keep the selected model centered independently of side actions.
-class ChatTopNavigation extends StatefulWidget {
+class ChatTopNavigation extends ConsumerStatefulWidget {
   const ChatTopNavigation({
     super.key,
     required this.scrollController,
@@ -29,30 +28,10 @@ class ChatTopNavigation extends StatefulWidget {
   final VoidCallback? onDebugInspectorLongPressed;
 
   @override
-  State<ChatTopNavigation> createState() => _ChatTopNavigationState();
+  ConsumerState<ChatTopNavigation> createState() => _ChatTopNavigationState();
 }
 
-class _ChatTopNavigationState extends State<ChatTopNavigation> {
-  bool _nativeGlass = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-      _checkGlass();
-    }
-  }
-
-  Future<void> _checkGlass() async {
-    try {
-      const channel = MethodChannel('ai_chat/navigation');
-      final supported = await channel.invokeMethod<bool>('supportsGlass');
-      if (mounted && supported == true) setState(() => _nativeGlass = true);
-    } on MissingPluginException {
-      // Non-runner hosts (including widget tests) use the Flutter controls.
-    }
-  }
-
+class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
   bool get _hasDebugActions =>
       widget.onDebugCasesPressed != null ||
       widget.onDebugInspectorPressed != null;
@@ -101,6 +80,8 @@ class _ChatTopNavigationState extends State<ChatTopNavigation> {
 
   @override
   Widget build(BuildContext context) {
+    final nativeGlass =
+        ref.watch(chatNavigationGlassProvider).valueOrNull == true;
     final gap = context.appThemeSpec.core.spacing;
     const transitionDistance = 40.0;
     Widget? settledHeader;
@@ -113,7 +94,7 @@ class _ChatTopNavigationState extends State<ChatTopNavigation> {
           final inlineDebug = _hasDebugActions && constraints.maxWidth >= 660;
           return AnimatedBuilder(
             animation: widget.scrollController,
-            child: Center(child: ChatTopModelPicker(nativeGlass: _nativeGlass)),
+            child: Center(child: ChatTopModelPicker(nativeGlass: nativeGlass)),
             builder: (context, picker) {
               final controller = widget.scrollController;
               final offset = controller.hasClients ? controller.offset : 0.0;
@@ -131,7 +112,7 @@ class _ChatTopNavigationState extends State<ChatTopNavigation> {
                     shellKey: const ValueKey('header-menu-button-shell'),
                     buttonKey: const ValueKey('header-menu-button'),
                     action: AppChatIcon.menu,
-                    nativeGlass: _nativeGlass,
+                    nativeGlass: nativeGlass,
                     tooltip: AppChatIcon.menu.label,
                     onPressed: widget.onMenuPressed,
                     onLongPress: _hasDebugActions && !inlineDebug
@@ -156,7 +137,7 @@ class _ChatTopNavigationState extends State<ChatTopNavigation> {
                     shellKey: const ValueKey('header-new-chat-button-shell'),
                     buttonKey: const ValueKey('header-new-chat-button'),
                     action: AppChatIcon.newChat,
-                    nativeGlass: _nativeGlass,
+                    nativeGlass: nativeGlass,
                     tooltip: AppChatIcon.newChat.label,
                     onPressed: widget.onNewChatPressed,
                     motion: motion,

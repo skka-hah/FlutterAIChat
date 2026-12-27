@@ -5,7 +5,6 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,6 +20,8 @@ import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
 import 'conversation_actions_sheet.dart';
 import 'conversation_files_sheet.dart';
+import 'shared/app_chat_icons.dart';
+import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
 
 /// Conversation titles and matching local user or final-answer excerpts.
@@ -54,8 +55,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     final currentGroup = ref.watch(currentGroupProvider);
     final isLocalBackend = currentGroup?.backendId == localAgentBackendId;
     final currentRuntime = ref.watch(currentSessionRuntimeConfigProvider);
-    final sendPhase = ref.watch(sendPhaseProvider);
-    final isSendInFlight = sendPhase != ChatSendPhase.idle;
 
     final chatController = ref.read(chatControllerProvider);
 
@@ -87,11 +86,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     });
     final width = MediaQuery.sizeOf(context).width;
     final compact = MediaQuery.textScalerOf(context).scale(14) > 19;
-    void newConversation() {
-      _close();
-      chatController.createNewGroup();
-    }
-
     void files() {
       _close();
       showConversationFiles(context, currentGroup!.id!);
@@ -102,40 +96,15 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(
-                spacing.xl, spacing.sm, spacing.md, spacing.sm),
-            child: Row(
-              children: [
-                Expanded(
-                    child: Text('对话',
-                        style: context.uiType(22, weight: FontWeight.w600))),
-                if (compact)
-                  AppToolbarButton(
-                    icon: CupertinoIcons.square_pencil,
-                    tooltip: '新建对话',
-                    onPressed: newConversation,
-                    secondary: true,
-                  )
-                else
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: colors.workflowRunning,
-                      backgroundColor:
-                          colors.workflowRunning.withValues(alpha: .1),
-                      shape: const StadiumBorder(),
-                      minimumSize: const Size(0, 44),
-                      padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-                    ),
-                    onPressed: newConversation,
-                    child: const Text('新建对话'),
-                  ),
-                if (!widget.persistent)
-                  AppToolbarButton(
-                    icon: Icons.close_rounded,
-                    tooltip: '收起侧栏',
-                    secondary: true,
-                    onPressed: _close,
-                  ),
-              ],
+                spacing.xl, spacing.md, spacing.md, spacing.md),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                header: true,
+                onDismiss: widget.persistent ? null : _close,
+                child: Text('对话',
+                    style: context.uiType(22, weight: FontWeight.w600)),
+              ),
             ),
           ),
           Expanded(
@@ -331,62 +300,21 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(
-                spacing.md, spacing.xs, spacing.md, spacing.md),
-            child: Material(
-              color: colors.paper,
-              surfaceTintColor: Colors.transparent,
-              elevation: 3,
-              shadowColor: colors.core.elevation.shadowColor,
-              borderRadius: BorderRadius.circular(radius.lg + spacing.xxs),
-              child: Padding(
-                padding: EdgeInsets.all(spacing.xxs),
-                child: Row(children: [
-                  Expanded(
-                      child: TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: colors.primaryText,
-                      backgroundColor: colors.structuredSurface,
-                      minimumSize: const Size(0, 46),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(radius.lg)),
-                    ),
-                    onPressed: () {
-                      _close();
-                      Navigator.pushNamed(context, RouteConstant.settingsPage);
-                    },
-                    child: const Text('设置'),
-                  )),
-                  if (isLocalBackend && currentGroup?.id != null)
-                    if (compact)
-                      AppToolbarButton(
-                        icon: Icons.folder_open_outlined,
-                        tooltip: '对话文件',
-                        secondary: true,
-                        onPressed: files,
-                      )
-                    else
-                      Expanded(
-                          child: TextButton(
-                        style: TextButton.styleFrom(
-                            foregroundColor: colors.primaryText),
-                        onPressed: files,
-                        child: const Text('对话文件'),
-                      )),
-                  AppToolbarButton(
-                    icon: Icons.bug_report_outlined,
-                    secondary: true,
-                    tooltip: '调试中心',
-                    onPressed: isSendInFlight
-                        ? null
-                        : () {
-                            _close();
-                            Navigator.pushNamed(
-                                context, RouteConstant.debugHubPage);
-                          },
-                  ),
-                ]),
+                spacing.md, spacing.xxs, spacing.md, spacing.xs),
+            child: Row(children: [
+              _DrawerShortcut(
+                action: AppChatIcon.settings,
+                onPressed: () {
+                  _close();
+                  Navigator.pushNamed(context, RouteConstant.settingsPage);
+                },
               ),
-            ),
+              if (isLocalBackend && currentGroup?.id != null)
+                _DrawerShortcut(
+                  action: AppChatIcon.conversationFiles,
+                  onPressed: files,
+                ),
+            ]),
           ),
         ],
       ),
@@ -438,6 +366,30 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
       return 'GPT';
     }
     return null;
+  }
+}
+
+class _DrawerShortcut extends StatelessWidget {
+  const _DrawerShortcut({required this.action, required this.onPressed});
+
+  final AppChatIcon action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPressFeedback(
+      enabled: !MediaQuery.disableAnimationsOf(context),
+      child: IconButton(
+        tooltip: action.label,
+        icon: Icon(action.icon, size: action.size),
+        color: context.appThemeSpec.primaryText,
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(AppToolbarButton.extent),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: onPressed,
+      ),
+    );
   }
 }
 

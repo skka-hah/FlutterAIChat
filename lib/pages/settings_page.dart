@@ -1,8 +1,10 @@
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../constants/route_constant.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
@@ -740,6 +742,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           },
                         ),
                       ),
+                      if (kDebugMode)
+                        Consumer(builder: (context, ref, _) {
+                          final idle =
+                              ref.watch(sendPhaseProvider) == ChatSendPhase.idle;
+                          return SettingsRow(
+                            title: '调试中心',
+                            leading: const Icon(Icons.bug_report_outlined),
+                            trailing: idle
+                                ? const SizedBox.shrink()
+                                : const Text('回答结束后可用'),
+                            onTap: idle
+                                ? () => Navigator.pushNamed(
+                                    context, RouteConstant.debugHubPage)
+                                : null,
+                          );
+                        }),
                     ],
                   ),
                   SizedBox(height: spacing.xl),

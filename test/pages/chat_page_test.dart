@@ -16,6 +16,7 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/chat_top_bar_button.dart';
+import 'package:ai_chat/widgets/chat_drawer_gestures.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
@@ -27,6 +28,92 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('swiping left opens history without losing the current draft',
+      (tester) async {
+    final scope = _createChatPageTestContainer();
+    addTearDown(scope.dispose);
+    _seedShortChatHistory(scope);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('chat-input-field'));
+    await tester.enterText(input, '留在这里');
+    await tester.pumpAndSettle();
+    final drawer = find.byType(Drawer);
+    void expectControls(double opacity) {
+      for (final key in ['chat-dock-visibility', 'chat-navigation-visibility']) {
+        final transition = tester.widget<FadeTransition>(find.byKey(ValueKey(key)));
+        expect(transition.opacity.value, opacity);
+      }
+    }
+
+    const middle = Offset(260, 374);
+    await tester.dragFrom(middle, const Offset(-12, 180));
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    await tester.dragFrom(middle, const Offset(-150, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(drawer, findsOneWidget);
+    expectControls(0);
+    await tester.pumpAndSettle();
+    expectControls(0);
+    await tester.tapAt(const Offset(380, 260));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expectControls(0);
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expectControls(1);
+    expect(scope.read(textControllerProvider).text, '留在这里');
+
+    // The scaffold's edge recognizer also hides controls on a partial drag
+    // which has not reached the onDrawerChanged threshold.
+    final drag = await tester.startGesture(const Offset(7, 325));
+    await drag.moveBy(const Offset(26, 0));
+    await tester.pump();
+    await drag.moveBy(const Offset(55, 0));
+    await tester.pump();
+    expect(drawer, findsOneWidget);
+    expectControls(0);
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expectControls(1);
+    await tester.tap(find.byKey(const ValueKey('header-menu-button')));
+    await tester.pumpAndSettle();
+    expectControls(0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('inner horizontal scrollers keep ownership of history swipes',
+      (tester) async {
+    var opens = 0;
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ChatHistorySwipe(
+        onOpen: () => opens++,
+        child: SingleChildScrollView(
+          controller: scroll,
+          scrollDirection: Axis.horizontal,
+          child: const SizedBox(width: 2200, height: 600),
+        ),
+      ),
+    ));
+    await tester.dragFrom(const Offset(300, 125), const Offset(-170, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(50));
+    expect(opens, 0);
+  });
+
   testWidgets(
       'chat page uses floating controls instead of a traditional AppBar', (
     tester,

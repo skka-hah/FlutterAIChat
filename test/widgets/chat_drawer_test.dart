@@ -1,4 +1,3 @@
-import 'package:ai_chat/constants/route_constant.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -6,13 +5,13 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
-import 'package:ai_chat/pages/debug_hub_page.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -218,7 +217,7 @@ void main() {
       await tester.pump();
 
       expect(find.text(bound.title), findsOneWidget);
-      expect(find.text('新建对话'), findsOneWidget);
+      expect(find.byTooltip('对话文件'), findsOneWidget);
       expect(find.text('工作区'), findsNothing);
       expect(find.textContaining(storageId), findsNothing);
       expect(find.byTooltip(storageId), findsNothing);
@@ -351,48 +350,81 @@ void main() {
     expect(find.text('GPT'), findsOneWidget);
   });
 
-  testWidgets('chat drawer opens layout debug page from debug entry', (
-    tester,
-  ) async {
-    final container = ProviderContainer(
-      overrides: [
-        chatSessionCoordinatorProvider
-            .overrideWith((ref) => _StubSessionCoordinator()),
-        chatSendCoordinatorProvider
-            .overrideWith((ref) => _StubSendCoordinator()),
-        chatSummaryControllerProvider.overrideWith(
-          (ref) => _StubSummaryController(),
-        ),
-        chatPreferencesControllerProvider.overrideWith(
-          (ref) => _StubPreferencesController(),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
+  for (final persistent in [false, true]) {
+    testWidgets(
+        'drawer keeps only the two leading shortcuts and header (persistent: $persistent)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(persistent ? 1200 : 320, 780);
+      addTearDown(tester.view.reset);
+      final scope = ProviderContainer();
+      addTearDown(scope.dispose);
+      final current = ChatGroup(id: 1, title: '正在阅读的对话');
+      scope.read(groupsProvider.notifier).setGroups([current]);
+      scope.read(currentGroupProvider.notifier).state = current;
+      final scaffold = GlobalKey<ScaffoldState>();
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
         child: MaterialApp(
-          theme: AppTheme.light(),
-          routes: {
-            RouteConstant.debugHubPage: (context) => const DebugHubPage(),
-          },
-          home: const Scaffold(
-            body: ChatDrawer(),
+          theme: persistent ? AppTheme.dark() : AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(persistent ? 1 : 2),
+              disableAnimations: !persistent,
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            key: scaffold,
+            drawer: persistent ? null : const ChatDrawer(),
+            body: persistent
+                ? const SizedBox(
+                    width: 310, child: ChatDrawer(persistent: true))
+                : const SizedBox.shrink(),
           ),
         ),
-      ),
-    );
+      ));
+      if (!persistent) scaffold.currentState!.openDrawer();
+      await tester.pumpAndSettle();
 
-    expect(find.byTooltip('调试中心'), findsOneWidget);
+      final heading = find.text('对话');
+      expect(tester.getSemantics(heading),
+          containsSemantics(isHeader: true, hasDismissAction: !persistent));
+      expect(find.text('新建对话'), findsNothing);
+      expect(find.byTooltip('新建对话'), findsNothing);
+      expect(find.byTooltip('收起侧栏'), findsNothing);
+      expect(find.byTooltip('调试中心'), findsNothing);
+      expect(find.byKey(const ValueKey('chat-drawer-search')), findsOneWidget);
 
-    await tester.tap(find.byTooltip('调试中心'));
-    await tester.pumpAndSettle();
+      Rect shortcut(AppChatIcon action) {
+        final button = find.byTooltip(action.label);
+        expect(find.text(action.label), findsNothing);
+        expect(tester.getSemantics(button),
+            containsSemantics(isButton: true, hasTapAction: true));
+        final glyph =
+            find.descendant(of: button, matching: find.byIcon(action.icon));
+        expect(tester.widget<Icon>(glyph).size, action.size);
+        final bounds = tester.getRect(button);
+        expect(bounds.shortestSide, greaterThanOrEqualTo(44));
+        expect(bounds.width, lessThanOrEqualTo(52));
+        return bounds;
+      }
 
-    expect(find.byType(DebugHubPage), findsOneWidget);
-    expect(find.text('调试中心'), findsOneWidget);
-  });
+      final settings = shortcut(AppChatIcon.settings);
+      final files = shortcut(AppChatIcon.conversationFiles);
+      expect(settings.left, lessThanOrEqualTo(tester.getTopLeft(heading).dx));
+      expect(settings.center.dy, files.center.dy);
+      expect(settings.right, lessThanOrEqualTo(files.left));
+      expect(files.right, lessThan(130));
+      expect(tester.takeException(), isNull);
+
+      if (!persistent) {
+        tester.semantics.dismiss(find.semantics.byLabel('对话'));
+        await tester.pumpAndSettle();
+        expect(scaffold.currentState!.isDrawerOpen, isFalse);
+      }
+    });
+  }
 }
 
 class _StubSendCoordinator implements ChatSendCoordinator {
