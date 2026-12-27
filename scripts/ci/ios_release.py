@@ -12,6 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = 'config/local_defaults.example.json'
+FONT_LICENSE = 'fonts/AIChatWelcomeSerif-OFL.txt'
 INPUTS = ('pubspec.yaml', 'pubspec.lock', 'ios/Podfile.lock')
 PLUGINS = {
     'flutter_tts': 'FlutterTtsPlugin',
@@ -40,7 +41,7 @@ def stage_sources(source, stage):
     """Keep private defaults, signing files, generated plugins and caches out of reach."""
     paths = subprocess.check_output([
         'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-        '.fvmrc', *INPUTS, EXAMPLE, 'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf',
+        '.fvmrc', *INPUTS, EXAMPLE, 'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', FONT_LICENSE,
         'scripts/apple_debug_assets.sh', 'ios/Podfile', 'ios/Flutter/AppFrameworkInfo.plist',
         'ios/Flutter/Debug.xcconfig', 'ios/Flutter/Release.xcconfig',
         'ios/Runner.xcodeproj/project.pbxproj',
@@ -160,6 +161,9 @@ def verify_resources(stage, app):
     require((assets / EXAMPLE).read_bytes() == (stage / EXAMPLE).read_bytes()
             and list((assets / 'config').iterdir()) == [assets / EXAMPLE],
             'Unexpected iOS defaults')
+    require((assets / FONT_LICENSE).is_file()
+            and (assets / FONT_LICENSE).read_bytes() == (stage / FONT_LICENSE).read_bytes(),
+            'Missing or changed iOS font license')
     manifest = json.loads((assets / 'AssetManifest.json').read_text())
     require(manifest.get(EXAMPLE) == [EXAMPLE] and all(
         key == EXAMPLE or key.startswith(('fonts/', 'packages/')) for key in manifest

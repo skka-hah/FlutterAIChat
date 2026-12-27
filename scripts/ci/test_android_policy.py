@@ -68,7 +68,7 @@ def artifact(product, *, bundle=False):
         types.append('Ljava/lang/ProcessBuilder;')
         strings.extend(['ai_chat/dsh_android_host', 'libdsh_node.so', 'dsh-android.zip', 'DSH_HOME'])
     files = {FLUTTER + 'AssetManifest.bin': b'example', FLUTTER + 'config/local_defaults.example.json': b'cases',
-             'classes.dex': dex(types, strings)}
+             FLUTTER + 'fonts/AIChatWelcomeSerif-OFL.txt': b'cases', 'classes.dex': dex(types, strings)}
     files.update({'lib/arm64-v8a/' + lib: b'library' for lib in POLICY['libraries']})
     snapshot = b'dsh_session_backend' if product.labs else b'DeepSeek provider'
     if product.debug:
@@ -197,6 +197,8 @@ class AndroidPolicyTests(unittest.TestCase):
         for name, data in [
             ('classes2.dex', dex(['Lother/Renamed;', 'Ljava/lang/ProcessBuilder;'], [])),
             ('classes3.dex', dex(['Lother/NewName;'], ['ai_chat/dsh_android_host'])),
+            (FLUTTER + 'fonts/AIChatWelcomeSerif-OFL.txt', b'changed'),
+            (FLUTTER + 'fonts/unlisted.txt', b'private'),
             ('classes4.dex', b'truncated'), ('assets/private.jks', b'placeholder'),
             (FLUTTER + 'config/local_defaults.json', b'placeholder'),
             (FLUTTER + 'config/local_defaults.example.json', b'replaced sample'),

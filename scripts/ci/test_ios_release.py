@@ -27,9 +27,9 @@ class IosReleaseTests(unittest.TestCase):
         return target
 
     def test_stage_excludes_private_and_previous_products_and_rejects_symlinks(self):
-        public = ('lib/main.dart', ios.EXAMPLE, 'ios/Runner/Info.plist',
+        public = ('lib/main.dart', ios.EXAMPLE, ios.FONT_LICENSE, 'ios/Runner/Info.plist',
                   'ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json')
-        private = ('config/local_defaults.json', 'web/config/local_defaults.json',
+        private = ('fonts/unlisted.txt', 'config/local_defaults.json', 'web/config/local_defaults.json',
                    'assets/debug/test_cases.json', 'ios/Runner/key.p12', 'ios/Flutter/Generated.xcconfig',
                    'ios/Runner/GeneratedPluginRegistrant.m', 'lib/labs/test.dart',
                    'lib/main_labs.dart', 'build/ios/iphoneos/Runner.app/Runner')
@@ -91,6 +91,8 @@ class IosReleaseTests(unittest.TestCase):
     def test_artifact_rejects_debug_credentials_plugins_and_embedded_entry_points(self):
         app = self.stage / 'Runner.app'
         assets = app / 'Frameworks/App.framework/flutter_assets'
+        self.write(self.stage, ios.FONT_LICENSE)
+        self.write(assets, ios.FONT_LICENSE)
         self.write(self.stage, ios.EXAMPLE)
         self.write(assets, ios.EXAMPLE)
         self.write(assets, 'AssetManifest.json', json.dumps({ios.EXAMPLE: [ios.EXAMPLE]}))
@@ -104,6 +106,10 @@ class IosReleaseTests(unittest.TestCase):
             path.unlink()
             if path.parent != app:
                 path.parent.rmdir()
+        self.write(assets, ios.FONT_LICENSE, 'changed')
+        with self.assertRaisesRegex(ValueError, 'font license'):
+            ios.verify_resources(self.stage, app)
+        self.write(assets, ios.FONT_LICENSE)
         original = runner.read_text()
         for token in ('IntegrationTestPlugin', 'ai_chat/dsh_android_host', '/debugHubPage'):
             runner.write_text(original + token)

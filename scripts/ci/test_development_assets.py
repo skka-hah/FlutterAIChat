@@ -17,7 +17,7 @@ class DevelopmentAssetTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.build = self.root / 'build'
-        for name in ('ios', 'scripts', 'assets/debug', 'config', 'web/config', 'lib'):
+        for name in ('ios', 'scripts', 'assets/debug', 'config', 'web/config', 'lib', 'fonts'):
             (self.root / name).mkdir(parents=True)
         (self.root / 'config/local_defaults.json').write_text('test-only')
         (self.root / 'assets/debug/test_cases.json').write_text('public cases')
@@ -42,7 +42,8 @@ class DevelopmentAssetTests(unittest.TestCase):
         # Run an offline stand-in for Flutter in an unrelated, temporary Git repository.
         script = self.root / 'scripts/build_web_release.sh'
         shutil.copyfile(SCRIPTS / script.name, script)
-        for item in ('pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
+        for item in ('fonts/AIChatWelcomeSerif-OFL.txt', 'fonts/unlisted.txt',
+                     'pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
                      'web/config/local_defaults.json', 'web/index.html', 'lib/main.dart',
                      'lib/main_labs.dart', 'web/private.jks'):
             (self.root / item).write_text('fixture')
@@ -55,11 +56,15 @@ case "$1" in
   pub) test "$*" = 'pub get --enforce-lockfile' ;;
   build)
     test "$*" = 'build web --release --no-pub -t lib/main.dart'
-    for private in web/config config/local_defaults.json web/private.jks assets/debug lib/main_labs.dart; do
+    for private in web/config config/local_defaults.json web/private.jks assets/debug lib/main_labs.dart fonts/unlisted.txt; do
       test ! -e "$private"
     done
     test -f lib/main.dart
-    mkdir -p build/web/assets/config
+    mkdir -p build/web/assets/config build/web/assets/fonts
+    cp fonts/AIChatWelcomeSerif-OFL.txt build/web/assets/fonts/
+    if test "$WEB_MARKER" = 'changed-license'; then
+      echo changed > build/web/assets/fonts/AIChatWelcomeSerif-OFL.txt
+    fi
     cp config/local_defaults.example.json build/web/assets/config/
     cp web/index.html build/web/
     echo "$WEB_MARKER" > build/web/main.dart.js
@@ -68,7 +73,7 @@ case "$1" in
 esac
 """)
         flutter.chmod(0o755)
-        for marker in ('public', 'config/local_defaults.json', 'assets/debug/test_cases.json'):
+        for marker in ('public', 'changed-license', 'config/local_defaults.json', 'assets/debug/test_cases.json'):
             env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'], WEB_MARKER=marker)
             result = subprocess.run(['bash', script], env=env, cwd=self.root, capture_output=True)
             self.assertEqual(result.returncode == 0, marker == 'public')

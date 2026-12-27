@@ -264,9 +264,9 @@ def check_contents(archive, product, *, bundle=False):
         check_payload(read, (HERE.parent / 'dsh_android/node.sha256').read_text())
     if FLUTTER + 'AssetManifest.bin' not in names:
         raise ValueError('Missing Flutter assets')
-    sample = 'config/local_defaults.example.json'
-    if FLUTTER + sample not in names or read(FLUTTER + sample) != Path(sample).read_bytes():
-        raise ValueError('Packaged example configuration differs from tracked sample')
+    for asset in ('config/local_defaults.example.json', 'fonts/AIChatWelcomeSerif-OFL.txt'):
+        if FLUTTER + asset not in names or read(FLUTTER + asset) != Path(asset).read_bytes():
+            raise ValueError(f'Missing or changed Flutter asset {asset}')
     if 'CI' in os.environ and FLUTTER + 'config/local_defaults.json' in names:
         raise ValueError('Local defaults must not enter CI builds')
     if product.debug and read(FLUTTER + 'assets/debug/test_cases.json') != Path('assets/debug/test_cases.json').read_bytes():

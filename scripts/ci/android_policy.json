@@ -62,7 +62,8 @@
   "flutterAssets": [
     "AssetManifest.bin", "AssetManifest.json", "FontManifest.json", "NativeAssetsManifest.json",
     "NOTICES.Z", "shaders/ink_sparkle.frag", "config/local_defaults.example.json",
-    "fonts/*.ttf", "fonts/*.otf", "packages/cupertino_icons/assets/CupertinoIcons.ttf",
+    "fonts/*.ttf", "fonts/*.otf", "fonts/AIChatWelcomeSerif-OFL.txt",
+    "packages/cupertino_icons/assets/CupertinoIcons.ttf",
     "packages/flutter_math_fork/lib/katex_fonts/fonts/*.ttf",
     "packages/record_web/assets/js/record.fixwebmduration.js",
     "packages/record_web/assets/js/record.worklet.js"

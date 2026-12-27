@@ -17,7 +17,7 @@ stage = Path(sys.argv[1])
 sources = subprocess.check_output([
     'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
     '.fvmrc', 'pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
-    'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf',
+    'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', 'fonts/AIChatWelcomeSerif-OFL.txt',
     'web/index.html', 'web/manifest.json', 'web/favicon.png', 'web/icons/*.png',
 ])
 for raw in sources.split(b'\0'):
@@ -50,6 +50,10 @@ import sys
 
 root = Path(sys.argv[1])
 example = 'assets/config/local_defaults.example.json'
+font_license = Path('fonts/AIChatWelcomeSerif-OFL.txt')
+packaged_license = root / 'assets' / font_license
+if not packaged_license.is_file() or packaged_license.read_bytes() != font_license.read_bytes():
+    raise SystemExit('Missing or changed Web font license')
 for required in ('index.html', 'main.dart.js', example):
     if not (root / required).is_file():
         raise SystemExit(f'Missing Web release output {required}')
