@@ -11,7 +11,7 @@ Use this skill to review proposed or completed Flutter chat UI work before treat
 
 This skill is not for inventing a new direction from scratch. It is for identifying what still feels visually weak, inconsistent, awkward, or insufficiently polished after changes have already been proposed or implemented.
 
-Use `docs/design/flutter-chat-ui-prompts.md` as the project-specific design baseline while reviewing.
+Review against the [chat interaction standard](../../../docs/design/chat-interaction-standard.md) and [design prompts](../../../docs/design/flutter-chat-ui-prompts.md). Check both static frames and transitions.
 
 ## Review Dimensions
 
@@ -43,7 +43,11 @@ Evaluate the UI across these dimensions:
 
 Review these chat-specific concerns every time:
 
-- Input area feels like a primary interaction surface
+- Verify a five-message queue with and without a draft. The newest three previews occupy separate lines above the editor. Expand, promote or withdraw one, and check that unsent text remains intact.
+- Check the full-width editor, one microphone, focus handoff, inline playback and the arrow/stop switch. Leaving audio must keep the original response running.
+- Reject menus made solely of equal text rows and dividers. Verify action grouping, selection, target, consequence, keyboard access and feedback.
+- Show only the current decision and position out of the total. Verify switching, collapsing and returning without unintentional approval.
+- Compare the same interactions across registered palettes, large type, reduced motion and narrow to wide screens.
 - Compact actions avoid redundant icon and label pairs. Icon buttons have accessible names, tooltips and adequate tap areas on narrow screens.
 - Top bar supports orientation without overpowering the screen
 - User and assistant messages are distinct but coherent

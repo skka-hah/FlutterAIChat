@@ -11,14 +11,14 @@ Use this skill to set design direction before editing Flutter chat UI code.
 
 This skill is for product-level Flutter chat work, not generic web design and not superficial recoloring. Its job is to diagnose what feels weak, name a clear visual direction, and translate that direction into Flutter-native guidance the implementation can follow.
 
-Use the repository prompts at `docs/design/flutter-chat-ui-prompts.md` as the local source of truth for aesthetic direction.
+Start with the [chat interaction standard](../../../docs/design/chat-interaction-standard.md) and the [design prompts](../../../docs/design/flutter-chat-ui-prompts.md). Keep the same component roles across themes and platforms.
 
 ## Design North Star
 
 Treat the desired chat experience as:
 
 - document-first rather than widget-first
-- light-theme-led, with dark mode as a secondary adaptation
+- led by warm-white Claude and Olive Paper, both light palettes, with new palettes added through the theme catalog
 - professional, quiet, and information-dense
 - readable for long sessions before it is decorative
 - AI-native through structure and clarity, not gradient cosplay
@@ -59,7 +59,7 @@ If the request is vague, still diagnose first rather than producing generic “m
 ### Top Bar
 
 - Keep the top bar useful but visually subordinate to the conversation.
-- Use it for orientation, group title, and lightweight controls.
+- Center the model between the menu and new conversation. Keep the native glass treatment on supported iOS navigation controls.
 - Avoid turning it into the loudest region on the screen.
 - Floating header buttons may be used, but the center reading lane should stay visually open.
 
@@ -74,7 +74,7 @@ If the request is vague, still diagnose first rather than producing generic “m
 
 ### Input Area
 
-- Treat the input bar as a primary interaction surface.
+- Reserve full-width text above a single row of actions while editing. Collapse an empty, unfocused composer for reading. Show the latest three queue entries directly above it.
 - It should feel anchored, confident, and pleasant to return to repeatedly.
 - Improve comfort through restraint, alignment, and calm tonal separation.
 - Secondary controls should support the composer, not compete with it.

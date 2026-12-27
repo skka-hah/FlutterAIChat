@@ -15,7 +15,7 @@ Preferred product personality:
 Target impression:
 - a mature AI tool people can stay in for long sessions
 - visually intentional on phone first, but still composed on desktop and web
-- light-theme-led, with dark mode as a secondary adaptation
+- led by warm-white Claude and Olive Paper, both light palettes, with new palettes added through the theme catalog
 - more like a document reader than a stack of chat widgets
 
 ## Visual Principles
@@ -74,7 +74,7 @@ Target impression:
 - Avoid tiny label-heavy interfaces.
 - Long-form assistant content should feel comfortable to scan, not cramped.
 - Current default production direction: `Anthropic Sans` for UI and Latin content, `Noto Sans SC` for packaged Chinese document reading.
-- Use lighter heading weight and stable paragraph rhythm to approximate premium mobile reading rather than presentation-slide typography.
+- Use the shared reader tokens for streaming and saved answers. Body text starts at 16/25 and semibold headings at 22/30, 19/27 and 17/25. Honor text scaling.
 
 ### Spacing
 
@@ -123,7 +123,7 @@ Use this before asking for implementation:
 
 ### 2. Generate A Directional Redesign
 
-> Redesign this Flutter chat page in an immersive dark style that feels calm, refined, and premium. Keep the interface product-grade and restrained. Prioritize hierarchy, spacing, tonal layering, and input-bar quality over decorative effects. Avoid default Material energy, loud gradients, and gimmicky AI styling.
+> Redesign this Flutter chat page with a warm-white reading surface and shadcn/ui control roles. Show how the same conversation transitions between reading, composing, queueing and answering a question. Check both built-in palettes, with an extensible theme catalog.
 
 ### 3. Focus On The Input Area
 
