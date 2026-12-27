@@ -283,6 +283,8 @@ UI 约束：
 5. 旧 turn 以 `completed + stopReason=auto_compacted_continue` 收口，并立即创建 summary-only continuation turn 自动续跑
 6. 对应的接续轮在摘要后加入运行时提示，说明摘要尚未交付，应依据最新要求继续完成任务。原始请求超过 1024 个 UTF-16 单元时，提示会保留首尾各 256 个 Unicode 码点并标注中间省略。提示计入输入预算，不写入快照、事件和聊天消息，后续独立提问不会继承。
 
+如果历史摘要失败，且原本选中的上下文仍低于有效输入上限，本次决策使用原窗口继续，快照边界保持不变。输入已达到上限时，当前轮压缩仍需覆盖快照后全部尚未压缩的历史，不能跳过旧轮次推进边界。
+
 ## 为什么删除旧 context strategy
 
 旧的 `context_strategies.dart` / `MessageContextStrategy` 只适用于“从单一历史消息列表中裁剪消息”的旧模型。

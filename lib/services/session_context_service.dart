@@ -89,6 +89,9 @@ class SessionContextBuildResult {
   final SessionPlannerBudgetEvaluation budgetEvaluation;
   final bool didCompactHistory;
 
+  /// A failed optional summary can wait while the selected input still fits.
+  final bool deferActiveCompaction;
+
   const SessionContextBuildResult({
     required this.modelName,
     required this.resolvedBudget,
@@ -102,6 +105,7 @@ class SessionContextBuildResult {
     required this.currentTurnMessages,
     required this.budgetEvaluation,
     required this.didCompactHistory,
+    this.deferActiveCompaction = false,
   });
 
   List<ChatMessage> get plannerMessages => [
@@ -464,7 +468,7 @@ class SessionContextService {
           currentTurnTranscript: currentTurnTranscript,
           config: config,
         );
-    if (!state.budgetEvaluation.shouldCompact) {
+    if (!state.budgetEvaluation.shouldCompact || state.deferActiveCompaction) {
       return null;
     }
 
@@ -757,6 +761,7 @@ class SessionContextService {
       compactionConfig: compactionConfig,
     );
     var didCompactHistory = false;
+    var deferActiveCompaction = false;
 
     var budget = _tokenBudgetService.evaluatePlannerBudgetForResolvedBudget(
       resolvedBudget: resolvedBudget,
@@ -785,9 +790,19 @@ class SessionContextService {
         currentTurnTokens: currentTurnTokens,
         compactionConfig: compactionConfig,
       );
-      activeSummary = compactionResult.snapshot;
-      recentSegments = compactionResult.recentSegments;
-      didCompactHistory = compactionResult.didCompactHistory;
+      if (compactionResult != null) {
+        activeSummary = compactionResult.snapshot;
+        recentSegments = compactionResult.recentSegments;
+        didCompactHistory = compactionResult.didCompactHistory;
+      } else if (budget.totalInputTokens < budget.effectiveInputBudget) {
+        // Keep the original window. Do not retry a failed optional summary
+        // immediately with even more data or advance the snapshot boundary.
+        deferActiveCompaction = true;
+      } else {
+        // Active compaction is necessary. Include the full uncovered prefix
+        // so that persisting a new boundary cannot skip unprocessed history.
+        recentSegments = historySegments;
+      }
       // Summarization may outlive consent or the selected notes. Revalidate
       // cached selections without another side request or history query.
       if (config.memory != null) {
@@ -817,6 +832,7 @@ class SessionContextService {
       currentTurnMessages: normalizedCurrentMessages,
       budgetEvaluation: budget,
       didCompactHistory: didCompactHistory,
+      deferActiveCompaction: deferActiveCompaction,
     );
   }
 
@@ -1126,7 +1142,7 @@ class SessionContextService {
     return selected.toList(growable: false);
   }
 
-  Future<_CompactionResult> _compactHistory({
+  Future<_CompactionResult?> _compactHistory({
     required int groupId,
     required ChatConfig config,
     required SessionContextSnapshot? existingSnapshot,
@@ -1166,11 +1182,7 @@ class SessionContextService {
           _tag,
           'summary compaction skipped because summary generation failed',
         );
-        return _CompactionResult(
-          snapshot: existingSnapshot,
-          recentSegments: historySegments.toList(growable: false),
-          didCompactHistory: false,
-        );
+        return null;
       }
       await _persistContextCompactedBoundary(
         groupId: groupId,

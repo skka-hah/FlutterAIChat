@@ -248,6 +248,48 @@ void main() {
         containsAllInOrder([contains('updated digest'), 'keep', 'current']));
   });
 
+  test(
+      'a failed history summary inside the input budget is not retried as an active summary',
+      () async {
+    await add('outside the normal window ' * 1000);
+    final history = 'history ' * 4000;
+    await add(history);
+    await add('keep');
+    final current = await add('continue', status: ChatTurnStatus.running);
+    duringSummary = () async => throw StateError('summary offline');
+
+    final result = await prepare(current);
+    expect(summaries, hasLength(1));
+    expect(result.compaction, isNull);
+    expect(texts(result),
+        containsAllInOrder([history.trim(), 'keep', 'continue']));
+    expect(texts(result).join(), isNot(contains('outside the normal window')));
+    expect(await snapshots.getLatestByGroup(groupId), isNull);
+    expect(turns.reads, 1);
+  });
+
+  test(
+      'a required active summary after a failed history pass still covers the entire prefix',
+      () async {
+    await add('earlier constraint');
+    final history = 'history ' * 4000;
+    await add(history);
+    await add('keep');
+    final input = 'x' * 3000;
+    final current = await add(input, status: ChatTurnStatus.running);
+    duringSummary = () async {
+      if (summaries.length == 1) throw StateError('history unavailable');
+    };
+
+    final result = await prepare(current);
+    expect(summaries, hasLength(2));
+    expect(summaries.last.skip(1),
+        ['earlier constraint', history.trim(), 'keep', input]);
+    expect(result.carriers, isEmpty);
+    expect(result.compaction?.coveredUntilTurnId, current);
+    expect(turns.reads, 1);
+  });
+
   for (final change in ['pause', 'delete', 'unchanged']) {
     test('memory during history summarization: $change', () async {
       final store = await _memoryStore();
