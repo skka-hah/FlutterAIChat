@@ -96,8 +96,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 45));
       expect(sent, isEmpty);
       speech.emitFinal('第二句');
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(const Duration(milliseconds: 45));
+      await engine.nextPlayback.future.timeout(const Duration(seconds: 3));
       expect(sent, ['第一句第二句']);
       expect(conversation.phase, VoiceConversationPhase.speaking);
       expect(engine.spoken, ['完成 来源']);
@@ -106,9 +105,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(opened, 2);
       expect(conversation.phase, VoiceConversationPhase.listening);
+      engine.nextPlayback = Completer<void>();
       speech.emitFinal('再来一次');
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(const Duration(milliseconds: 45));
+      await engine.nextPlayback.future.timeout(const Duration(seconds: 3));
       expect(conversation.phase, VoiceConversationPhase.speaking);
       await conversation.interrupt();
       expect(opened, 3);
@@ -649,11 +648,13 @@ class _Engine implements SpeechEngine {
   final spoken = <String>[];
   int stopped = 0;
   late Completer<void> current;
+  var nextPlayback = Completer<void>();
 
   @override
   Future<void> speak(String text) {
     spoken.add(text);
     current = Completer<void>();
+    if (!nextPlayback.isCompleted) nextPlayback.complete();
     return current.future;
   }
 

@@ -5,7 +5,7 @@
 ## 当前实现与证据
 
 - 朗读使用系统 `AVSpeechSynthesizer`，文本合成在设备上完成。静音开关影响的是播放类别。改用 `playback` 后，用户已在 iPhone 15 Pro Max 上确认静音时可听见朗读。[Apple 语音合成](https://developer.apple.com/documentation/avfoundation/speech-synthesis) · [媒体播放类别](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
-- 听写和连续语音对话使用阿里云 Paraformer 实时识别。冷启动时读取语音配置过早会隐藏两个入口，修复后真机已显示麦克风。开发机通过项目客户端发送一段 16 kHz 单声道合成中文语音，收到了 5 次中间结果和正确的终稿。这次验证只覆盖云端链路。
+- 听写和连续语音对话使用阿里云 Paraformer 实时识别。冷启动时读取语音配置过早会隐藏两个入口，修复后真机已显示麦克风。开发机通过项目客户端发送一段 16 kHz 单声道合成中文语音，收到了 5 次中间结果和正确的终稿。iOS 模拟器另用同一段合成音频替代麦克风，点击听写后经过实际云端识别，停止后已确认编辑框与草稿都保留终稿。尚未验证真机麦克风的转写结果。
 - 用户开始听写后音频即发送给识别服务。手动听写的文字留在草稿。连续语音对话还会自动提交已确认的文字。将听写改为离线后，使用远程聊天模型生成回答仍需联网。
 
 ## 选型

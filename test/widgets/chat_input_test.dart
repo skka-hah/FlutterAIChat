@@ -225,6 +225,10 @@ void main() {
   testWidgets(
       'startup exposes dictation and hands-free controls without recording',
       (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     SharedPreferences.setMockInitialValues({});
     final repository = AppSettingsRepository(
       await SharedPreferences.getInstance(),
@@ -241,10 +245,15 @@ void main() {
     );
     final speech = _FakeSpeechToTextService();
     final frames = StreamController<Uint8List>(onCancel: () async {});
-    addTearDown(frames.close);
+    addTearDown(() => unawaited(frames.close()));
     final audio = _FakeAudioCaptureService()..audioFrames = frames.stream;
+    var contextTaps = 0;
     final scope = ProviderContainer(overrides: [
       appSettingsRepositoryProvider.overrideWithValue(repository),
+      chatAttachmentPickerServiceProvider.overrideWithValue(
+          _FakeAttachmentPickerService(attachments: [])),
+      contextWindowSnapshotProvider
+          .overrideWith((_) async => _contextSnapshot(.54)),
       speechToTextServiceProvider.overrideWithValue(speech),
       audioCaptureServiceProvider.overrideWithValue(audio),
     ]);
@@ -254,7 +263,11 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
       container: scope,
       child: MaterialApp(
-          theme: AppTheme.light(), home: const Scaffold(body: ChatInput())),
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ChatInput(onContextWindowPressed: () => contextTaps++),
+        ),
+      ),
     ));
     await tester.pumpAndSettle();
     expect(find.byTooltip('开始听写'), findsNothing);
@@ -265,11 +278,45 @@ void main() {
     expect(find.byTooltip('开始听写'), findsOneWidget);
     expect(find.byTooltip('连续语音对话'), findsOneWidget);
     expect(speech.startCallCount, 0);
+    expect(find.text('听写'), findsNothing);
+    expect(find.text('语音对话'), findsNothing);
+    expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
+    final handsFree = find.byIcon(Icons.graphic_eq_rounded);
+    expect(handsFree, findsOneWidget);
+    final wave = tester.widget<Icon>(handsFree);
+    expect(wave.color,
+        AppTheme.light().extension<AppThemeSpec>()!.semantic.text.inverse);
+    expect(tester.getSize(find.byTooltip('连续语音对话')).width,
+        greaterThanOrEqualTo(44));
+    final model = find.byKey(const ValueKey('chat-input-model-chip'));
+    final mic = find.byKey(const ValueKey('chat-input-voice-button'));
+    expect(tester.getRect(model).right, lessThan(tester.getRect(mic).left));
+    expect(tester.getRect(mic).height, greaterThanOrEqualTo(44));
+    expect(tester.getCenter(find.text('54%')).dy,
+        lessThan(tester.getRect(mic).top));
+    await tester.tap(find.text('54%'));
+    await tester.pumpAndSettle();
+    expect(contextTaps, 1);
+
+    tester.view.physicalSize = const Size(320, 640);
+    await tester.pumpAndSettle();
+    expect(find.text('对话'), findsNothing);
+    expect(tester.getRect(model).width, greaterThan(90));
+    expect(tester.takeException(), isNull);
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(model).width, greaterThanOrEqualTo(44));
+    expect(tester.takeException(), isNull);
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('开始听写'));
     await tester.pumpAndSettle();
     expect(speech.startCallCount, 1);
     expect(find.byTooltip('停止听写'), findsOneWidget);
+    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
     expect(find.byTooltip('连续语音对话'), findsNothing);
     speech.emitFinal('测试听写');
     await tester.pump();

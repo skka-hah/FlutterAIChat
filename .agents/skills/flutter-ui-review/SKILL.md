@@ -44,6 +44,7 @@ Evaluate the UI across these dimensions:
 Review these chat-specific concerns every time:
 
 - Input area feels like a primary interaction surface
+- Compact actions avoid redundant icon and label pairs. Icon buttons have accessible names, tooltips and adequate tap areas on narrow screens.
 - Top bar supports orientation without overpowering the screen
 - User and assistant messages are distinct but coherent
 - User messages read like anchors or prompts, not default bubble widgets

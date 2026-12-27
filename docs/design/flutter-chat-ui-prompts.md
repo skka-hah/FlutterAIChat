@@ -28,6 +28,14 @@ Target impression:
 - Prefer semantic surfaces over wireframe borders. If a region can be separated by tone, do not default to outlining it.
 - Floating controls may use subtle blur and lift, but should remain visually quiet and never dominate the reading area.
 
+## Compact Actions
+
+- In tight spaces such as the composer, answer footer and mobile toolbars, use a single familiar icon per action. Avoid placing a label beside an icon that already conveys the same meaning.
+- Use a short text action when the symbol alone would be ambiguous. Pair an icon and a visible label only when both are necessary to explain the action or prevent a costly mistake.
+- Give icon buttons an accessible action name, a long-press or hover tooltip and a comfortable hit area. Show a clear pressed state and distinguish changes of state by shape as well as color.
+- Keep details in the opened surface. The composer uses a microphone for dictation, a waveform for continuous conversation and a square for stop. An answer uses a group of site icons to open a bottom sheet containing the full list of sources.
+- Check compact layouts at narrow phone widths and large text sizes. Preserve the tap targets, spacing and the readability of adjacent content.
+
 ## Chat-Page Rules
 
 - The chat page is a reading surface first and an interaction surface second. Both must feel deliberate.

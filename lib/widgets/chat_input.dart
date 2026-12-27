@@ -23,6 +23,7 @@ import 'chat_follow_up_strip.dart';
 import 'chat_input_attachment_strip.dart';
 import 'chat_photo_sheet.dart';
 import 'voice_conversation_sheet.dart';
+import 'composer_voice_button.dart';
 import '../providers/speech_output_provider.dart';
 import '../services/attachments/mobile_input.dart';
 import '../models/speech/speech_input_state.dart';
@@ -873,11 +874,35 @@ class _ChatInputState extends ConsumerState<ChatInput>
       if (mounted && isLocalBackend) unawaited(openModelPicker());
     });
 
+    Future<void> toggleDictation() async {
+      if (voiceInputController == null) return;
+      if (voiceInputController.state.isSessionActive) {
+        await voiceInputController.releaseStop();
+        return;
+      }
+      await ref.read(speechOutputProvider).stop();
+      if (!mounted ||
+          !identical(voiceInputController, ref.read(voiceInputControllerProvider))) {
+        return;
+      }
+      await voiceInputController.pressStart();
+    }
+
     final modelChipLabel = !isLocalBackend
         ? backendId.toUpperCase()
         : settingsRepository == null
             ? '未配置模型'
             : (_selectedModelChipLabel ?? '未配置模型');
+    final usage = contextWindowSnapshot?.asData?.value;
+    final usageIndicator = usage == null
+        ? null
+        : Padding(
+            padding: EdgeInsets.only(right: spacing.xxs + 2),
+            child: ContextWindowUsageIndicator(
+              snapshot: usage,
+              onTap: widget.onContextWindowPressed ?? () {},
+            ),
+          );
     final modelPicker = Padding(
       padding: EdgeInsets.only(right: spacing.xxs + 2),
       child: KeyedSubtree(
@@ -1135,6 +1160,11 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                           height: 1.34,
                                         ),
                                         decoration: InputDecoration(
+                                          suffixIcon: hasVoiceInput
+                                              ? usageIndicator
+                                              : null,
+                                          suffixIconConstraints:
+                                              const BoxConstraints(minHeight: 36),
                                           hintText: '继续追问，或补充你的要求',
                                           hintStyle: AppTypography.uiStyle(
                                             color:
@@ -1230,67 +1260,6 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                       ),
                                     ),
                                   ),
-                                if (hasVoiceInput)
-                                  Padding(
-                                    padding:
-                                        EdgeInsets.only(right: spacing.xxs + 2),
-                                    child: GestureDetector(
-                                      key: const ValueKey(
-                                          'chat-input-voice-button'),
-                                      onTap: () async {
-                                        if (isVoiceSessionActive) {
-                                          await voiceInputController
-                                              .releaseStop();
-                                          return;
-                                        }
-                                        if (isComposerLocked) {
-                                          return;
-                                        }
-                                        await ref.read(speechOutputProvider).stop();
-                                        if (!mounted || !identical(voiceInputController,
-                                            ref.read(voiceInputControllerProvider))) {
-                                          return;
-                                        }
-                                        await voiceInputController.pressStart();
-                                      },
-                                      child: AppPressFeedback(
-                                        enabled: !isComposerLocked ||
-                                            isVoiceSessionActive,
-                                        child: Container(
-                                          key: const ValueKey(
-                                              'chat-input-voice-button-shell'),
-                                          width: 40,
-                                          height: 40,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: isVoiceListening
-                                                ? colors.workflowRunning
-                                                    .withValues(alpha: 0.16)
-                                                : colors
-                                                    .settingsPanelBackground,
-                                            border: Border.all(
-                                              color: isVoiceListening
-                                                  ? colors.workflowRunning
-                                                      .withValues(alpha: 0.48)
-                                                  : colors.divider,
-                                            ),
-                                          ),
-                                          child: Tooltip(
-                                            message: isVoiceSessionActive
-                                                ? '停止听写'
-                                                : '开始听写',
-                                            child: Icon(
-                                              Icons.mic_none_rounded,
-                                              size: 18,
-                                              color: isVoiceListening
-                                                  ? colors.workflowRunning
-                                                  : colors.secondaryText,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                 Expanded(
                                   child: Align(
                                     alignment: Alignment.centerLeft,
@@ -1334,25 +1303,24 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                       ),
                                     ),
                                   )
-                                else if (contextWindowSnapshot != null)
-                                  contextWindowSnapshot.maybeWhen(
-                                    data: (snapshot) {
-                                      if (snapshot == null) {
-                                        return const SizedBox.shrink();
-                                      }
-                                      return Padding(
-                                        padding: EdgeInsets.only(
-                                            right: spacing.xxs + 2),
-                                        child: ContextWindowUsageIndicator(
-                                          snapshot: snapshot,
-                                          onTap:
-                                              widget.onContextWindowPressed ??
-                                                  () {},
-                                        ),
-                                      );
-                                    },
-                                    orElse: () => const SizedBox.shrink(),
+                                else if (!hasVoiceInput && usageIndicator != null)
+                                  usageIndicator,
+                                if (voiceInputController != null) ...[
+                                  ComposerVoiceButton(
+                                    key: const ValueKey('chat-input-voice-button'),
+                                    surfaceKey: const ValueKey(
+                                        'chat-input-voice-button-shell'),
+                                    tooltip: isVoiceSessionActive
+                                        ? '停止听写'
+                                        : '开始听写',
+                                    icon: isVoiceSessionActive
+                                        ? Icons.stop_rounded
+                                        : Icons.mic_rounded,
+                                    active: isVoiceListening,
+                                    onPressed: toggleDictation,
                                   ),
+                                  SizedBox(width: spacing.xxs + 2),
+                                ],
                                 if (voiceConfig != null &&
                                     voiceConfig.isValid &&
                                     hasVoiceInput &&

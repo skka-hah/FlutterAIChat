@@ -13,6 +13,7 @@ import '../services/agent_run_manager.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'animations/action_mark.dart';
+import 'composer_voice_button.dart';
 import 'inline_components/component_markdown.dart';
 import 'shared/app_bottom_sheet.dart';
 
@@ -24,23 +25,23 @@ class VoiceConversationButton extends StatelessWidget {
   final SpeechInputConfig config;
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-        dimension: 40,
-        child: IconButton.filled(
-          tooltip: '连续语音对话',
-          icon: const Icon(Icons.graphic_eq_rounded, size: 20),
-          onPressed: () {
-            FocusScope.of(context).unfocus();
-            showAppBottomSheet<void>(
-              context: context,
-              title: '连续语音对话',
-              subtitle: '开始后，音频会交给语音服务识别。停顿后自动发送，回答读完会继续收音。可随时暂停。',
-              mode: AppBottomSheetMode.adaptive,
-              body: _Conversation(config),
-            );
-          },
-        ),
-      );
+  Widget build(BuildContext context) {
+    return ComposerVoiceButton(
+      tooltip: '连续语音对话',
+      icon: Icons.graphic_eq_rounded,
+      primary: true,
+      onPressed: () {
+        FocusScope.of(context).unfocus();
+        showAppBottomSheet<void>(
+          context: context,
+          title: '连续语音对话',
+          subtitle: '开始后，音频会交给阿里云识别。停顿后自动发送，回答读完会继续收音。可随时暂停。',
+          mode: AppBottomSheetMode.adaptive,
+          body: _Conversation(config),
+        );
+      },
+    );
+  }
 }
 
 class _Conversation extends ConsumerStatefulWidget {

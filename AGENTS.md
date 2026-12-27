@@ -281,6 +281,7 @@ To add or extend provider support:
 - New or updated spec/design/plan docs under `docs/superpowers/` must be written in Chinese.
 - When adding a new feature, explicitly consider whether logging coverage, automated tests, `README.md`, `AGENTS.md`, and backlog/todo docs also need updates.
 - Use `AppThemeSpec` and `AppComponentTheme` for palette and Material defaults. Reuse the app controls in `lib/widgets/shared/` across features. Keep model, routing, and provider decisions outside shared controls.
+- Follow the [compact action guidelines](docs/design/flutter-chat-ui-prompts.md#compact-actions). In limited space prefer one recognizable icon with a tooltip and accessible name. Avoid a redundant side-by-side label. Use both only when necessary for comprehension or safety.
 - Use `AppMotion` and `context.motionDuration` for custom UI transitions. Check both built-in palettes and reduced motion when changing shared controls.
 - Follow [the loading motion standard](docs/design/motion-design-system.md) for every visible loading state. Provide sustained local motion tied to the operation, including pauses between updates. Static art, labels, elapsed time and entrance transitions alone are insufficient. Stop on completion, cancellation, failure or user handoff. Honor reduced motion with a readable static status. Verify actual frames across multiple phases.
 - New modal bottom sheet UI should default to the shared `showAppBottomSheet` entry and shared outer shell unless the task explicitly requires a different presentation primitive.
