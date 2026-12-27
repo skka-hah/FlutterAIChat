@@ -148,6 +148,8 @@ fvm flutter test
 - Review the staged diff with `git diff --cached --check` and run `python3 scripts/lint_private_paths.py` before committing. In the handoff, list the local commits, verification performed, and any pending validation or uncommitted work. Push only when the user authorizes it.
 
 ### Building
+
+- Keep APKs, app bundles and signing material out of Git. Use the [Android delivery workflow](docs/ci/README.md#android-交付) for isolated previews and signed release drafts.
 ```bash
 # Android
 # If active flutter == 3.35.7

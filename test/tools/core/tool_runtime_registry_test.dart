@@ -152,20 +152,40 @@ void main() {
         final schema = handler.definition.toPlannerJsonSchema(locale: locale);
         expect(schema['required'], isEmpty);
         expect(schema['properties']['query']['type'], 'string');
+        expect(schema['properties']['maxResults']['type'], 'integer');
         expect(schema['properties']['range']['enum'], contains('earliest'));
       }
 
-      for (final (args, valid) in const [
-        ({'range': 'earliest'}, true),
-        ({'query': 'venue'}, true),
-        ({'query': 'venue', 'range': 'earliest'}, false),
-        (<String, String>{}, false),
-      ]) {
-        final resolution = await handler.normalizeArguments(
+      Future<ToolArgumentResolution> normalize(Map<String, dynamic> args) =>
+          handler.normalizeArguments(
             rawArguments: args,
             userMessage: '',
             history: const [],
-            now: DateTime(2026));
+            now: DateTime(2026),
+          );
+      for (final query in ['venue', '收据编号']) {
+        final result =
+            await normalize({'query': '  $query  ', 'maxResults': 2});
+        expect(result.isValid, isTrue);
+        expect(result.normalizedArguments['query'], query);
+        expect(result.normalizedArguments['maxResults'], 2);
+      }
+      for (final args in <Map<String, dynamic>>[
+        {},
+        {'query': '   '},
+        {'query': 42},
+      ]) {
+        final result = await normalize(args);
+        expect(result.isValid, isFalse);
+        expect(result.errorCode, 'invalid_query');
+      }
+      for (final (args, valid) in const [
+        ({'range': 'earliest'}, true),
+        ({'range': 'earlier', 'beforeTurnId': 2}, true),
+        ({'query': 'venue', 'range': 'earliest'}, false),
+        ({'range': 'earlier'}, false),
+      ]) {
+        final resolution = await normalize(args);
         expect(resolution.isValid, valid, reason: args.toString());
       }
     });
