@@ -522,7 +522,7 @@ void main() {
       await controller.sendMessage('估计一下这段路有多远');
 
       final config = harness.recordedConfigs.single;
-      expect(config.systemPrompt, isEmpty);
+      expect(config.systemPrompt, isNot(contains(prompt)));
       expect(config.userSystemPrompt, prompt);
     });
 

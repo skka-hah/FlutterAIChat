@@ -169,14 +169,23 @@ void main() {
         plannerService.capturedCarrierTexts.last.join('\n');
     expect(continuationPlannerInput, contains('Current Work'));
     expect(continuationPlannerInput, contains(turn.userInput));
-    expect(continuationPlannerInput, contains('answer the user directly'));
-    expect(
-      continuationPlannerInput.indexOf('answer the user directly'),
-      greaterThan(continuationPlannerInput.indexOf('</conversation-summary>')),
+    // Match the reminder for this continuation, regardless of locale or copy.
+    final state = await sessionContextService.buildPlannerContextState(
+      groupId: groupId,
+      currentTurnId: turns.last.id!,
+      currentTurnTranscript: const [],
+      config: ChatConfig(systemPrompt: '你是一个助手'),
     );
+    final reminder = state.continuationReminder!.text;
+    expect(reminder.trim(), isNotEmpty);
+    final items = plannerService.capturedCarrierTexts.last;
+    final summaryIndex = items.indexWhere((text) => text.contains('Current Work'));
+    expect(summaryIndex, isNonNegative);
+    expect(items.where((text) => text == reminder), hasLength(1));
+    expect(items.indexOf(reminder), greaterThan(summaryIndex));
     expect(
       (await snapshotRepository.getLatestByGroup(groupId))!.summaryText,
-      isNot(contains('answer the user directly')),
+      isNot(contains(reminder)),
     );
     expect(
       continuationPlannerInput,
