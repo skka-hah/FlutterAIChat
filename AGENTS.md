@@ -189,7 +189,7 @@ To add or extend provider support:
 - Agent-visible file paths use a file-native `/` root and may include `/workspaces`, `/skills`, `/memories`; host filesystem paths must remain internal-only.
 - On each platform, the physical app-private storage root may differ, but it is always mapped behind the same agent path semantics.
 - When generating or modifying code, add concise comments for public interfaces, payload models, schema fields, DTO fields, and externally consumed tool/message payloads.
-- When architecture changes, update `README.md` to reflect the current structure rather than the historical structure.
+- Keep `README.md` focused on the product, setup, and user-visible behaviors. Document implementation and verification under `docs/`. Update the product description when capabilities change. Reuse current screenshots or frames from development recordings, and check them for private data before committing.
 - When project requirements, implementation rules, or team conventions change, update `AGENTS.md`.
 - Once spec/design/plan documentation is written, implementation may begin immediately unless the user explicitly asks for a pause.
 - Until the current feature set is ready and merged into `main`, use `codex/concurrent-agent-runtime` as the shared integration branch. Keep working in the current workspace unless the user requests a different branch or worktree. After integration, resume using `main` by default.
