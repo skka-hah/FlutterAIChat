@@ -467,7 +467,8 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 /// Builds the default webpage fetch adapter used by the mobile tool pipeline.
 ///
 /// Return readable text directly when it fits in the planner's page excerpt.
-/// Longer pages can use [sideModelLlm] for a focused extraction.
+/// Longer pages use [sideModelLlm] only for an explicit extraction request.
+/// An empty prompt requests the standard bounded readable excerpt.
 ///
 /// Returned payload fields:
 /// - `url`: requested webpage address
@@ -550,7 +551,8 @@ WebpageFetcher buildDefaultWebpageFetcher({
       final processing = Stopwatch()..start();
       String? processedContent;
       var inputTruncated = false;
-      if (!fits && sideModelLlm != null) {
+      final directRead = fits || prompt.trim().isEmpty;
+      if (!directRead && sideModelLlm != null) {
         final modelInput = _truncatePageText(content, maxLength: 12000);
         inputTruncated = modelInput.length < content.length;
         processedContent = await _processFetchedWebpageContentWithSideModel(
@@ -569,8 +571,9 @@ WebpageFetcher buildDefaultWebpageFetcher({
           processedByModel ? extraction : content;
       Logger.trace(_hostToolsTag, 'webpage.content', data: {
         'groupId': groupId,
-        'mode':
-            fits ? 'direct' : (processedByModel ? 'side_model' : 'fallback'),
+        'mode': directRead
+            ? 'direct'
+            : (processedByModel ? 'side_model' : 'fallback'),
         'sourceCodeUnits': content.length,
         'processingMs': processing.elapsedMilliseconds,
       });

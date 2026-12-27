@@ -400,6 +400,24 @@ void main() {
       expect(text, isNot(contains('[page content truncated]')));
     });
 
+    test('a direct long read stays bounded without asking the side model',
+        () async {
+      const url = 'https://example.org/document';
+      final content = 'source' * 2100;
+      final model = _CapturingRuntimeConfigurableLlm();
+      final fetch = buildDefaultWebpageFetcher(
+          client: _FakeHttpClient(
+              responses: {url: http.Response('<p>$content</p>', 200)}),
+          sideModelLlm: model);
+      final page = await fetch(groupId: 1, url: url, prompt: '');
+      expect(model.capturedPage, isNull);
+      expect(page.data['processedByModel'], isFalse);
+      final text = projector.projectToContextText(page)!;
+      expect(text, contains('source' * 500));
+      expect(text, isNot(contains('source' * 501)));
+      expect(text, contains('[page content truncated]'));
+    });
+
     test('long pages distinguish derived results from bounded readable text',
         () async {
       const url = 'https://example.org/long';

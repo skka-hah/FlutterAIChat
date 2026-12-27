@@ -52,7 +52,7 @@ void main() {
         ]) {
           expect(fields, isNot(contains(privateField)));
         }
-        expect(schema['required'], unorderedEquals(['url', 'prompt']));
+        expect(schema['required'], unorderedEquals(['url']));
         expect(fields['url']['format'], 'uri');
         expect(fields['prompt']['type'], 'string');
         expect(fields['extendedResearch']['type'], 'boolean');
@@ -85,6 +85,24 @@ void main() {
         expect(args.normalizedArguments,
             {...base, if (value) 'extendedResearch': true});
       }
+    });
+
+    test('a URL alone requests direct text without an extraction instruction',
+        () async {
+      final args = await handler.normalizeArguments(
+          rawArguments: const {'url': url},
+          userMessage: 'Read this page.',
+          history: const [],
+          now: now);
+      expect(args.isValid, isTrue);
+      await handler.execute(ToolExecutionContext(
+          groupId: 17,
+          toolName: 'fetch_webpage',
+          arguments: args.normalizedArguments,
+          history: const [],
+          now: now,
+          sideRuntimeConfigOverride: side));
+      expect(calls.removeLast(), (17, url, '', side));
     });
 
     test('rejects blank arguments before invoking the fetcher', () async {

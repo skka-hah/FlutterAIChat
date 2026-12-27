@@ -93,10 +93,7 @@ void main() {
 
       const samples = {
         'web_search': {'query': 'program notes'},
-        'fetch_webpage': {
-          'url': 'https://example.org',
-          'prompt': 'Compare dates.'
-        },
+        'fetch_webpage': {'url': 'https://example.org'},
         'Write': {'file_path': 'dates.txt', 'content': 'Tuesday'},
         'create_reminder': {'title': 'Call', 'dueAt': '2027-05-04T09:00:00'},
         'create_calendar_event': {
