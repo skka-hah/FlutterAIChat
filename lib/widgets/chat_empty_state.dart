@@ -3,6 +3,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
 
+import 'animations/welcome_art.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_surface.dart';
 
@@ -15,7 +16,7 @@ const _starters = [
 ];
 
 /// Calm empty state shown before the conversation begins.
-class ChatEmptyState extends StatelessWidget {
+class ChatEmptyState extends StatefulWidget {
   /// Insets occupied by floating controls above and below the reading area.
   final EdgeInsets insets;
 
@@ -37,100 +38,153 @@ class ChatEmptyState extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
+  State<ChatEmptyState> createState() => _ChatEmptyStateState();
+}
 
-    final onSelect = onSuggestionSelected;
-    // A single removal also clears accessibility focus and hit testing. Keeping
-    // the title on its own would move it into the space the buttons occupied.
-    if (!showModelSetupCallout && onSelect == null) {
+class _ChatEmptyStateState extends State<ChatEmptyState> {
+  // Capture local time once. Typing, rebuilding or passing noon should not
+  // replace a scene while the user is thinking about the first message.
+  final _scene = WelcomeScene.at(DateTime.now());
+  bool _skipEntrance = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _skipEntrance = true;
+  }
+
+  @override
+  void didUpdateWidget(ChatEmptyState oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onSuggestionSelected == null ||
+        oldWidget.onSuggestionSelected == null ||
+        widget.showModelSetupCallout ||
+        oldWidget.showModelSetupCallout) {
+      _skipEntrance = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.showModelSetupCallout && widget.onSuggestionSelected == null) {
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: insets,
-      child: Align(
-        alignment: const Alignment(0, -.10),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: SingleChildScrollView(
-            primary: false,
-            padding: EdgeInsets.symmetric(
-              horizontal: spacing.lg,
-              vertical: spacing.md,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (showModelSetupCallout)
-                  AppSurface(
-                    child: Padding(
-                      padding: EdgeInsets.all(spacing.xl),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '先配置 API Key 与模型',
-                            style: Theme.of(context)
-                                .textTheme
-                                .headlineSmall
-                                ?.copyWith(
-                                  color: colors.primaryText,
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.12,
-                                ),
-                          ),
-                          SizedBox(height: spacing.sm),
-                          Text(
-                            '选择服务商并添加模型，就可以开始对话。',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(
-                                  color: colors.secondaryText,
-                                  height: 1.55,
-                                ),
-                          ),
-                          SizedBox(height: spacing.lg),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton(
-                                  onPressed: onConfigureModel,
-                                  child: const Text('去配置模型'),
-                                ),
+      padding: widget.insets,
+      child: LayoutBuilder(builder: _welcome),
+    );
+  }
+
+  Widget _welcome(BuildContext context, BoxConstraints available) {
+    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
+
+    final onSelect = widget.onSuggestionSelected;
+    // Give the greeting and shortcuts priority when the keyboard takes space.
+    final room = available.maxHeight >=
+        WelcomeArt.extent.height +
+            spacing.xs +
+            2 * spacing.md +
+            spacing.xl +
+            48 +
+            MediaQuery.textScalerOf(context).scale(23) * 1.22;
+    return Align(
+      alignment: const Alignment(0, -.10),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: SingleChildScrollView(
+          primary: false,
+          padding: EdgeInsets.symmetric(
+            horizontal: spacing.lg,
+            vertical: spacing.md,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.showModelSetupCallout)
+                AppSurface(
+                  child: Padding(
+                    padding: EdgeInsets.all(spacing.xl),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '先配置 API Key 与模型',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(
+                                color: colors.primaryText,
+                                fontWeight: FontWeight.w600,
+                                height: 1.12,
                               ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else ...[
-                  Text(
-                    '今天想聊点什么？',
-                    textAlign: TextAlign.center,
-                    style: context.uiType(23, weight: FontWeight.w600),
-                  ),
-                  SizedBox(height: spacing.xl),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: spacing.xs,
-                    runSpacing: spacing.xxs,
-                    children: [
-                      for (final starter in _starters)
-                        _SuggestionChip(
-                          label: starter.label,
-                          onTap: () => onSelect!(starter.prompt),
                         ),
-                    ],
+                        SizedBox(height: spacing.sm),
+                        Text(
+                          '选择服务商并添加模型，就可以开始对话。',
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: colors.secondaryText,
+                                    height: 1.55,
+                                  ),
+                        ),
+                        SizedBox(height: spacing.lg),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: widget.onConfigureModel,
+                                child: const Text('去配置模型'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
+                )
+              else ...[
+                if (room) ...[
+                  _illustration(context, colors),
+                  SizedBox(height: spacing.xs),
                 ],
+                Text(
+                  '今天想聊点什么？',
+                  textAlign: TextAlign.center,
+                  style: context.uiType(23, weight: FontWeight.w600),
+                ),
+                SizedBox(height: spacing.xl),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: spacing.xs,
+                  runSpacing: spacing.xxs,
+                  children: [
+                    for (final starter in _starters)
+                      _SuggestionChip(
+                        label: starter.label,
+                        onTap: () => onSelect!(starter.prompt),
+                      ),
+                  ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _illustration(BuildContext context, AppThemeSpec colors) {
+    final duration = context.motionDuration(colors.core.motion.sweep);
+    if (_skipEntrance || duration == Duration.zero) {
+      return WelcomeArt(scene: _scene, progress: 1);
+    }
+    return TweenAnimationBuilder<double>(
+      duration: duration,
+      tween: Tween(begin: 0, end: 1),
+      onEnd: () => _skipEntrance = true,
+      builder: (_, progress, child) =>
+          WelcomeArt(scene: _scene, progress: progress),
     );
   }
 }

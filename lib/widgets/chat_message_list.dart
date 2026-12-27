@@ -423,6 +423,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       final starters = ListenableBuilder(
         listenable: Listenable.merge([textController, document]),
         builder: (context, _) => ChatEmptyState(
+          key: ObjectKey(textController),
           insets: welcomeInsets,
           onSuggestionSelected: draft.hasDraft
               ? null
