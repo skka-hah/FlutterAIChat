@@ -57,8 +57,8 @@ void main() {
       await _pumpMessageList(tester, messages: const []);
 
       expect(find.text('今天想聊点什么？'), findsOneWidget);
-      expect(find.text('解释概念'), findsOneWidget);
-      expect(find.text('比较选项'), findsOneWidget);
+      expect(find.text('解释'), findsOneWidget);
+      expect(find.text('比较'), findsOneWidget);
       expect(find.text('纯文本直答'), findsNothing);
       expect(find.text('单工具自动执行'), findsNothing);
     });
@@ -81,7 +81,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('去配置模型'), findsOneWidget);
-      expect(find.text('制定计划'), findsNothing);
+      expect(find.text('计划'), findsNothing);
       expect(find.text('今天想聊点什么？'), findsNothing);
     });
 
@@ -117,7 +117,7 @@ void main() {
 
       expect(find.text('今天想聊点什么？'), findsOneWidget);
       expect(find.text('去配置模型'), findsNothing);
-      expect(find.text('制定计划'), findsOneWidget);
+      expect(find.text('计划'), findsOneWidget);
     });
 
     testWidgets(
@@ -135,7 +135,7 @@ void main() {
         focusNode: focusNode,
       );
 
-      await tester.tap(find.text('解释概念'));
+      await tester.tap(find.text('解释'));
       await tester.pump();
 
       expect(textController.text, '用一个生活中的例子帮我理解');
@@ -143,7 +143,8 @@ void main() {
         textController.selection,
         TextSelection.collapsed(offset: textController.text.length),
       );
-      expect(find.text('解释概念'), findsNothing);
+      expect(find.text('解释'), findsNothing);
+      expect(find.text('今天想聊点什么？'), findsNothing);
       final container = ProviderScope.containerOf(
         tester.element(find.byType(ChatMessageList)),
         listen: false,
@@ -159,10 +160,10 @@ void main() {
       final text = TextEditingController(text: '我的草稿');
       addTearDown(text.dispose);
       await _pumpMessageList(tester, messages: const [], textController: text);
-      expect(find.text('制定计划'), findsNothing);
+      expect(find.text('计划'), findsNothing);
       text.clear();
       await tester.pump();
-      expect(find.text('制定计划'), findsOneWidget);
+      expect(find.text('计划'), findsOneWidget);
 
       const draft = TextEditingValue(
         text: '手写内容',
@@ -170,10 +171,10 @@ void main() {
         composing: TextRange(start: 0, end: 2),
       );
       text.value = draft;
-      await tester.tap(find.text('制定计划'));
+      await tester.tap(find.text('计划'));
       await tester.pump();
       expect(text.value, draft);
-      expect(find.text('制定计划'), findsNothing);
+      expect(find.text('计划'), findsNothing);
     });
 
     testWidgets('empty state respects voice, command and attachment drafts',
@@ -186,14 +187,14 @@ void main() {
       final document = container.read(composerDocumentControllerProvider);
       document.startSpeechNode();
       await tester.pump();
-      expect(find.text('润色文字'), findsNothing);
+      expect(find.text('润色'), findsNothing);
       document.clearSpeechNode();
       document.insertCommand('/compact');
       await tester.pump();
-      expect(find.text('润色文字'), findsNothing);
+      expect(find.text('润色'), findsNothing);
       document.removeCommand('/compact');
       await tester.pump();
-      expect(find.text('润色文字'), findsOneWidget);
+      expect(find.text('润色'), findsOneWidget);
 
       final photos = container.read(composerAttachmentsProvider.notifier);
       photos.state = [
@@ -204,14 +205,14 @@ void main() {
           status: ChatAttachmentStatus.selected,
         ),
       ];
-      await tester.tap(find.text('润色文字'));
+      await tester.tap(find.text('润色'));
       await tester.pump();
-      expect(find.text('润色文字'), findsNothing);
+      expect(find.text('润色'), findsNothing);
       expect(photos.state.single.localId, 'draft');
       expect(container.read(textControllerProvider).text, isEmpty);
       photos.state = [];
       await tester.pump();
-      expect(find.text('润色文字'), findsOneWidget);
+      expect(find.text('润色'), findsOneWidget);
     });
 
     testWidgets('plain assistant text stays visible in the timeline', (

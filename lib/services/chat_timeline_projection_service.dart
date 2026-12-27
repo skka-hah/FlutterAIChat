@@ -915,26 +915,24 @@ class ChatTimelineProjectionService {
   }
 
   ChatMessage? _findActiveAskUserQuestion(List<ChatMessage> messages) {
-    final resolvedTurnIds = <int>{};
-
-    for (final message in messages) {
-      if (message.contentType != MessageContentType.askUserQuestionResult) {
-        continue;
-      }
-      final turnId = message.payloadJson?['agentTurnId'];
-      if (turnId is int) {
-        resolvedTurnIds.add(turnId);
-      }
-    }
-
+    // A single turn can ask again after the first form has been resolved.
+    // Only a later answer can close a prompt. The local runtime accepts
+    // submissions for the latest suspended request, never older history.
     for (final message in messages.reversed) {
+      if (message.isUser ||
+          message.status == MessageStatus.interrupted ||
+          message.status == MessageStatus.failed ||
+          message.payloadJson?['isFinalAnswer'] == true ||
+          message.contentType == MessageContentType.askUserQuestionResult) {
+        return null;
+      }
       if (message.contentType != MessageContentType.askUserQuestionPrompt) {
         continue;
       }
       final payload = message.payloadJson;
       final turnId = payload?['agentTurnId'];
       final status = payload?['status'];
-      if (turnId is! int || resolvedTurnIds.contains(turnId)) {
+      if (turnId is! int) {
         continue;
       }
       if (status is String &&

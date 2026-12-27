@@ -46,8 +46,8 @@ void main() {
     );
 
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
-    expect(find.text('继续当前回合所需信息'), findsOneWidget);
-    expect(find.text('问题 1 / 1'), findsOneWidget);
+    expect(find.text('Storage'), findsOneWidget);
+    expect(find.text('Local relational store'), findsOneWidget);
     await tester.tap(find.text('SQLite'));
     await tester.pump();
 
@@ -76,7 +76,7 @@ void main() {
                       'header': 'Storage',
                       'question': 'Which storage layer should we use?',
                       'multiSelect': false,
-                      'options': [],
+                      'options': [{'label': 'SQLite', 'description': ''}],
                     },
                   ],
                   'agentTurnId': 42,
@@ -88,13 +88,13 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Other'));
+    await tester.tap(find.text('其他'));
     await tester.pump();
 
     expect(find.byType(TextField), findsOneWidget);
   });
 
-  testWidgets('multi-question card shows progress and next action', (
+  testWidgets('multi-question form shows only the current item and next action', (
     tester,
   ) async {
     final container = ProviderContainer();
@@ -140,7 +140,8 @@ void main() {
       ),
     );
 
-    expect(find.text('问题 1 / 2'), findsOneWidget);
+    expect(find.text('Storage'), findsOneWidget);
+    expect(find.text('Offline'), findsNothing);
     expect(find.text('下一题'), findsOneWidget);
     expect(find.text('提交并继续'), findsNothing);
     expect(find.text('跳过'), findsOneWidget);
@@ -264,7 +265,8 @@ void main() {
       ),
     );
 
-    expect(find.text('问题 2 / 2'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(find.text('Storage'), findsNothing);
     expect(find.text('提交并继续'), findsOneWidget);
     expect(find.text('下一题'), findsNothing);
   });
@@ -312,7 +314,8 @@ void main() {
     await tester.tap(find.text('跳过'));
     await tester.pump();
 
-    expect(find.text('问题 2 / 2'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(find.text('Storage'), findsNothing);
     expect(find.text('Do we need offline mode?'), findsOneWidget);
   });
 

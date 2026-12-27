@@ -53,6 +53,50 @@ void main() {
       expect(projection.activeAskUserQuestionMessage?.id, 1);
     });
 
+    test('answering a form does not hide a later question in the same turn', () {
+      ChatMessage question(int id) => ChatMessage(
+            id: id,
+            role: MessageRole.assistant,
+            text: 'Which option?',
+            contentType: MessageContentType.askUserQuestionPrompt,
+            payloadJson: {
+              'agentTurnId': 41,
+              'stepId': id,
+              'questions': [
+                {'id': 'option', 'question': 'Which option?'},
+              ],
+            },
+          );
+      final result = ChatMessage(
+        id: 2,
+        role: MessageRole.assistant,
+        text: 'First',
+        contentType: MessageContentType.askUserQuestionResult,
+        payloadJson: const {
+          'agentTurnId': 41,
+          'submittedAnswers': {
+            'answersByQuestionId': {'option': 'First'},
+          },
+        },
+      );
+      final first = [question(1), result];
+      expect(service.build(messages: first).activeAskUserQuestionMessage, isNull);
+      final second = [...first, question(3)];
+      expect(service.build(messages: second).activeAskUserQuestionMessage?.id, 3);
+      expect(
+        service.build(messages: [
+          ...second,
+          ChatMessage(
+            id: 4,
+            text: '已停止',
+            role: MessageRole.assistant,
+            status: MessageStatus.interrupted,
+          ),
+        ]).activeAskUserQuestionMessage,
+        isNull,
+      );
+    });
+
     test('replayed outcomes resolve only their own confirmation', () {
       final confirmation = ChatMessage(
         id: 1,

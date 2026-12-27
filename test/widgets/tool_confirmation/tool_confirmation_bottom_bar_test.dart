@@ -30,7 +30,7 @@ void main() {
       ));
       expect(find.text('notes/old/draft.md'), findsOneWidget);
       expect(find.textContaining('/workspaces/'), findsNothing);
-      await tester.tap(find.text('继续'));
+      await tester.tap(find.text('仅本次允许'));
       expect(approved, target);
     });
 
@@ -52,12 +52,12 @@ void main() {
       expect(
           find.text('Confirmation requested by the backend'), findsOneWidget);
       expect(find.text('仅本次允许'), findsOneWidget);
-      expect(find.text('继续，以后不再确认'), findsNothing);
+      expect(find.textContaining('始终允许'), findsNothing);
       await tester.tap(find.text('拒绝'));
       expect(rejected, isTrue);
     });
 
-    testWidgets('renders invocation summary and three actions', (tester) async {
+    testWidgets('renders invocation summary and omits unavailable persistent trust', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
@@ -83,9 +83,9 @@ void main() {
       expect(find.text('写入文件'), findsOneWidget);
       expect(find.text('准备写入 draft.md'), findsOneWidget);
       expect(find.text('draft.md'), findsNothing);
-      expect(find.text('继续'), findsOneWidget);
-      expect(find.text('取消'), findsOneWidget);
-      expect(find.text('继续，以后不再确认'), findsOneWidget);
+      expect(find.text('仅本次允许'), findsOneWidget);
+      expect(find.text('拒绝'), findsOneWidget);
+      expect(find.textContaining('始终允许'), findsNothing);
     });
 
     testWidgets('invokes callbacks from all action buttons', (tester) async {
@@ -118,11 +118,11 @@ void main() {
         ),
       );
 
-      await tester.tap(find.text('继续'));
+      await tester.tap(find.text('仅本次允许'));
       await tester.pump();
-      await tester.tap(find.text('取消'));
+      await tester.tap(find.text('拒绝'));
       await tester.pump();
-      await tester.tap(find.text('继续，以后不再确认'));
+      await tester.tap(find.textContaining('始终允许'));
       await tester.pump();
 
       expect(continued, isTrue);

@@ -52,14 +52,17 @@ class QuestionCardDraftsNotifier
         ..clear()
         ..add(label);
     }
+    final answers = {...current.selectedOptionLabelsByQuestionId};
+    // Only setSkipped may create an empty answer. Clearing a set of
+    // selections leaves the question unanswered, even after navigating away.
+    if (currentSelections.isEmpty) {
+      answers.remove(questionId);
+    } else {
+      answers[questionId] = currentSelections;
+    }
     state = {
       ...state,
-      messageId: current.copyWith(
-        selectedOptionLabelsByQuestionId: {
-          ...current.selectedOptionLabelsByQuestionId,
-          questionId: currentSelections,
-        },
-      ),
+      messageId: current.copyWith(selectedOptionLabelsByQuestionId: answers),
     };
   }
 

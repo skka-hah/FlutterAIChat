@@ -22,7 +22,6 @@ import 'package:ai_chat/widgets/chat_blocks/tool_inline_step_row.dart';
 import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:ai_chat/widgets/chat_blocks/user_anchor_bubble.dart';
 import 'package:ai_chat/widgets/chat_message_image_attachments.dart';
-import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_result_card.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_timeline_card.dart';
 import 'package:ai_chat/widgets/chat_timeline/artifact_keep_alive.dart';
@@ -119,10 +118,6 @@ class ChatTimelineRow extends ConsumerWidget {
                     toolUiRegistry: registry);
           },
         ),
-      ChatTimelineItemType.backendQuestion => AskUserQuestionCard.backend(
-          key: ValueKey(item.backendQuestion!.reference.presentationKey),
-          interaction: item.backendQuestion!,
-        ),
     };
 
     // Only animate if explicitly requested (for new messages)
@@ -210,8 +205,6 @@ class ChatTimelineRow extends ConsumerWidget {
   Widget _buildAssistantBlock(BuildContext context, WidgetRef ref) {
     final block = item.block!;
     final sourceMessage = item.sourceMessage;
-    final activeAskUserQuestion =
-        ref.watch(activeAskUserQuestionMessageProvider);
     final toolUiRegistry = ref.watch(toolUiRendererRegistryProvider);
     final motion = Theme.of(context).extension<AppMotion>()!;
 
@@ -305,11 +298,11 @@ class ChatTimelineRow extends ConsumerWidget {
       case AssistantTurnBlockType.structuredOutput:
         if (sourceMessage?.contentType ==
             MessageContentType.askUserQuestionPrompt) {
-          final isActivePrompt = activeAskUserQuestion?.id != null &&
-              activeAskUserQuestion!.id == sourceMessage?.id;
-          blockWidget = isActivePrompt
-              ? AskUserQuestionCard(message: sourceMessage!)
-              : AskUserQuestionTimelineCard(message: sourceMessage!);
+          // The live form belongs to the decision panel. A preliminary
+          // prompt can arrive before persistence assigns the answer draft ID.
+          blockWidget = sourceMessage!.id != null
+              ? const SizedBox.shrink()
+              : AskUserQuestionTimelineCard(message: sourceMessage);
           break;
         }
         if (sourceMessage?.contentType ==

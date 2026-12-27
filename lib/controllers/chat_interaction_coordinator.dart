@@ -41,19 +41,15 @@ class DefaultChatInteractionCoordinator implements ChatInteractionCoordinator {
     final selectedByQuestionId = <String, List<String>>{};
     final freeTextByQuestionId = <String, String>{};
     for (final question in request.questions) {
-      final hasDraftEntry =
-          draft.selectedOptionLabelsByQuestionId.containsKey(question.id);
+      if (!isQuestionAnswered(draft: draft, question: question)) return;
       final selected = List<String>.from(
-        draft.selectedOptionLabelsByQuestionId[question.id] ?? const [],
+        draft.selectedOptionLabelsByQuestionId[question.id]!,
       );
-      if (!hasDraftEntry) {
-        continue;
-      }
       selectedByQuestionId[question.id] = selected;
       final answer = resolveAnswerText(draft: draft, question: question);
       answersByQuestionId[question.id] = answer;
       final otherText = draft.otherTextByQuestionId[question.id]?.trim() ?? '';
-      if (otherText.isNotEmpty) {
+      if (selected.contains('Other') && otherText.isNotEmpty) {
         freeTextByQuestionId[question.id] = otherText;
       }
     }

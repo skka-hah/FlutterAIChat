@@ -12,6 +12,7 @@ import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
@@ -289,7 +290,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         ref.watch(activeTurnStatusFloatingVisibilityProvider);
     final hasMoreMessages =
         window?.hasOlder ?? ref.watch<bool>(hasMoreMessagesProvider);
-    final bottomOverlayHeight = ref.watch(chatBottomOverlayHeightProvider);
+    final bottomOverlayHeight = ref.watch(pendingDecisionExpandedProvider)
+        ? ref.watch(pendingDecisionHeightProvider)
+        : ref.watch(chatBottomOverlayHeightProvider);
     final extraBottomInset = ref.watch(chatMessageListExtraBottomInsetProvider);
     final pendingPinnedUserStableKey =
         ref.watch(pendingPinnedUserMessageStableKeyProvider);
@@ -309,19 +312,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       hideInlineActiveStatus: shouldFloatActiveStatus,
     );
     final group = ref.watch(currentGroupProvider);
-    final interactionGroupId = group?.id;
-    if (window == null && interactionGroupId != null) {
-      for (final interaction in ref.watch(
-        chatBackendPendingInteractionsForSessionProvider(interactionGroupId),
-      )) {
-        if (interaction.questions.isEmpty) continue;
-        timelineItems.add(ChatTimelineItem(
-          stableKey: 'question:${interaction.reference.presentationKey}',
-          type: ChatTimelineItemType.backendQuestion,
-          backendQuestion: interaction,
-        ));
-      }
-    }
     final latestUserStableKey =
         timelineItems.lastOrNull?.type == ChatTimelineItemType.userBubble
             ? _buildUserItemKey(timelineItems.last.userMessage!)
@@ -427,9 +417,14 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       final document = ref.watch(composerDocumentControllerProvider);
       ref.watch(composerAttachmentsProvider.select((photos) => photos.isEmpty));
       final draft = MessageDraftActions(context, ref);
+      final welcomeInsets = EdgeInsets.only(
+        top: topPinnedTargetInset,
+        bottom: minBottomInset,
+      );
       final starters = ListenableBuilder(
         listenable: Listenable.merge([textController, document]),
         builder: (context, _) => ChatEmptyState(
+          insets: welcomeInsets,
           onSuggestionSelected: draft.hasDraft
               ? null
               : (prompt) {
@@ -452,6 +447,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         builder: (context, snapshot) {
           if (snapshot.data?.requiresSetup != true) return starters;
           return ChatEmptyState(
+            insets: welcomeInsets,
             showModelSetupCallout: true,
             onConfigureModel: () {
               Navigator.of(context).push(

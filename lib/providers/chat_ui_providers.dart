@@ -59,8 +59,8 @@ class ChatHistoryTarget {
 final chatHistoryTargetProvider =
     StateProvider<ChatHistoryTarget?>((ref) => null);
 
-/// A recovery action asks the active composer to open its normal model picker.
-/// Only the mounted composer for the matching group observes the request.
+/// A recovery action opens the same top picker as tapping the current model.
+/// Only the visible conversation observes its own request.
 final modelPickerRequestProvider =
     StateProvider.autoDispose.family<int, int?>((ref, groupId) => 0);
 
@@ -326,16 +326,13 @@ final visibleTimelineProjectionProvider =
       );
 });
 
-/// Returns the latest unresolved ask-user-question prompt so the timeline can
-/// render it as the active interactive card while older/resolved prompts stay
-/// compact.
+/// Latest unresolved question for the independent decision panel.
 final activeAskUserQuestionMessageProvider = Provider<ChatMessage?>((ref) {
   return ref.watch(chatTimelineProjectionProvider
       .select((projection) => projection.activeAskUserQuestionMessage));
 });
 
-/// Returns the latest unresolved tool confirmation so the page can render a
-/// single bottom confirmation bar outside the timeline cards.
+/// Live authorization request for the same panel, independent of history paging.
 final activePendingToolConfirmationProvider =
     Provider<PendingToolConfirmation?>((ref) {
   final projected = ref.watch(chatTimelineProjectionProvider

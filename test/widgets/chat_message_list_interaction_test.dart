@@ -9,13 +9,14 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
+import 'package:ai_chat/widgets/interaction/pending_decisions.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_timeline_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('external question uses the shared timeline card', (tester) async {
+  testWidgets('external question uses the shared decision panel', (tester) async {
     const reference = ChatBackendInteractionReference(
       backendId: 'dsh',
       executionId: 'session-a',
@@ -52,15 +53,19 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
 
+    expect(find.byType(AskUserQuestionCard), findsNothing);
+    await tester.tap(find.byType(PendingDecisionButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.text('Details from DSH'), findsOneWidget);
     expect(find.text('取消问答'), findsOneWidget);
-    expect(find.text('Other'), findsNothing);
+    expect(find.text('其他'), findsNothing);
     expect(find.text('跳过'), findsNothing);
     await tester.tap(find.text('Blue'));
     await tester.pump();
@@ -69,7 +74,7 @@ void main() {
   });
 
   testWidgets(
-      'active ask user question prompt renders full card in message list',
+      'active question is answered outside the message list',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -124,11 +129,15 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
 
+    expect(find.byType(AskUserQuestionCard), findsNothing);
+    await tester.tap(find.byType(PendingDecisionButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.byType(AskUserQuestionTimelineCard), findsNothing);
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
@@ -817,25 +826,28 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
+    expect(find.byType(AskUserQuestionCard), findsNothing);
+    await tester.tap(find.byType(PendingDecisionButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.byType(AskUserQuestionTimelineCard), findsNothing);
-    final outerOffsetBefore = scrollController.offset;
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(scrollController.offset, greaterThanOrEqualTo(outerOffsetBefore));
+    expect(find.descendant(
+      of: find.byType(ChatMessageList),
+      matching: find.byType(AskUserQuestionCard),
+    ), findsNothing);
+    expect(find.byType(CustomScrollView), findsOneWidget);
   });
 
   testWidgets(
-      'dragging inside active ask user question moves the outer timeline',
+      'dragging history beside the active decision panel scrolls only the timeline',
       (tester) async {
     final scrollController = ScrollController();
     final container = ProviderContainer(
@@ -868,6 +880,13 @@ void main() {
     );
 
     container.read(selectedMessagesNotifierProvider).setMessages([
+      for (var i = 1; i < 40; i++)
+        ChatMessage(
+          id: i,
+          text: 'Earlier message $i',
+          role: MessageRole.user,
+          status: MessageStatus.completed,
+        ),
       ChatMessage(
         id: 2001,
         text: 'Long list question',
@@ -896,21 +915,52 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.byType(AskUserQuestionCard), findsOneWidget);
-    final outerOffsetBefore = scrollController.offset;
-    await tester.drag(find.text('Option 3'), const Offset(0, -400));
+    expect(find.byType(AskUserQuestionCard), findsNothing);
+    await tester.tap(find.byType(PendingDecisionButton));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(AskUserQuestionCard), findsOneWidget);
+    final panel = find.byKey(const ValueKey('pending-decision-panel'));
+    final panelScroll = tester.state<ScrollableState>(
+      find.descendant(of: panel, matching: find.byType(Scrollable)),
+    ).position;
+    scrollController.jumpTo(0);
+    await tester.pump();
+    final outerOffsetBefore = scrollController.offset;
+    await tester.dragFrom(const Offset(50, 110), const Offset(0, -90));
+    await tester.pump();
     expect(scrollController.offset, greaterThan(outerOffsetBefore));
+    expect(panelScroll.pixels, 0);
+
+    scrollController.jumpTo(0);
+    await tester.pump();
+    await tester.drag(find.text('Option 3'), const Offset(0, -150));
+    await tester.pump();
+    expect(scrollController.offset, 0);
+    expect(panelScroll.pixels, greaterThan(0));
   });
+}
+
+class _DecisionHost extends StatelessWidget {
+  const _DecisionHost();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Stack(children: [
+        Positioned.fill(child: ChatMessageList()),
+        Align(alignment: Alignment.bottomRight, child: PendingDecisionButton()),
+        PendingDecisionPanel(),
+      ]),
+    );
+  }
 }
 
 class _NoopChatInteractionCoordinator implements ChatInteractionCoordinator {

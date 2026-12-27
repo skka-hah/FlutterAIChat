@@ -41,7 +41,7 @@ flowchart TD
 
 本地 backend adapter 将 send、stop、工具确认/取消、AskUserQuestion 回答、history 分页和会话删除转交现有本地实现。对本地 turn、工具检查点、Steer / Queue、运行池以及 preview final takeover 的既有语义不做数据格式替换。
 
-其他 backend 可采用不同执行状态和交互类型，通过 opaque execution/interaction reference 与通用 presentation model 暴露给 UI。通用交互组件只适用于 backend 没有专用的共享交互卡片时；本地工具审批和 AskUserQuestion 仍使用现有投影和卡片。
+其他 backend 可采用不同执行状态和交互类型，通过 opaque execution/interaction reference 与通用 presentation model 暴露给 UI。待处理面板按会话汇总后端请求和本地投影，按题目与审批计数。每页使用对应的交互组件，提交仍绑定原请求，面板收起不改变执行状态。
 
 ## 回归要求
 

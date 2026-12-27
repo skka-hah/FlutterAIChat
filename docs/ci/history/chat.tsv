@@ -13,7 +13,7 @@ c92767f	跨页从轮次中间开始时消息与展示块错配	test/widgets/chat
 721edef,b9b297e,2c2c452,ca9c423	用户上滑阅读历史时被流式更新强行拉回底部	test/widgets/chat_message_list_interaction_test.dart	scroll offset change away from latest anchor does not trigger forced re-follow	离开最新锚点后滚动位置不被强制追随
 4101848	流式输出结束时将正在浏览的用户拉回最终答案	test/widgets/chat_message_list_interaction_test.dart	stream completion does not snap back to final answer while user is browsing earlier runtime preview content	移交完成后保留此前预览区域的阅读位置
 cccf3da	离开最新回复后无法从输入框上方返回底部	test/pages/chat_page_test.dart	chat page shows a scroll-to-bottom button above the composer when not at the latest message	滚离末尾后显示回到底部按钮并校验其位置
-e42fbed,90d2ec7	提问卡内部列表吞掉时间线的滚动手势	test/widgets/chat_message_list_interaction_test.dart	dragging inside active ask user question moves the outer timeline	从卡片内部拖动会移动外层时间线
+e42fbed,90d2ec7	提问卡内部列表吞掉时间线的滚动手势	test/widgets/chat_message_list_interaction_test.dart	dragging history beside the active decision panel scrolls only the timeline	原时间线内答题卡已移除，展开面板后历史与长选项可分别滚动且互不吞手势
 0b4d9ad,5a5e835,2272918,6de105b	消息列表及输入区错误嵌套 Expanded 触发布局异常	test/pages/chat_page_test.dart	chat page overlays input on top of the message list viewport	构建聊天页并检查输入区与列表视口的位置关系
 ce0617c	重复稳定键导致滚动列表复用错误行	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering ambiguous timeline keys cannot relocate a sliver child	冲突键不参与重定位，唯一键仍可定位到正确槽位
 e8f5eea,9c171b7,b73ebbb	新增回复时所有历史行一起重播入场动画	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering appending a reply animates only the new timeline row	追加消息后仅新增行启动动画

@@ -64,6 +64,55 @@ void main() {
     );
   });
 
+  test('only explicitly selected answers leave the draft', () async {
+    final send = _RecordingChatSendCoordinator();
+    final container = ProviderContainer(overrides: [
+      chatSendCoordinatorProvider.overrideWithValue(send),
+    ]);
+    addTearDown(container.dispose);
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 1, title: 'local');
+    final prompt = ChatMessage(
+      id: 70,
+      text: 'Pick any',
+      role: MessageRole.assistant,
+      payloadJson: const {
+        'agentTurnId': 42,
+        'questions': [
+          {
+            'id': 'a',
+            'question': 'Pick any',
+            'multiSelect': true,
+            'options': [
+              {'label': 'One'},
+            ],
+          },
+        ],
+      },
+    );
+    container.read(messagesForGroupProvider(1).notifier).addMessage(prompt);
+    final coordinator = container.read(chatInteractionCoordinatorProvider);
+    final drafts = container.read(questionCardDraftsProvider.notifier);
+    void toggle(String label) => drafts.selectOption(
+          messageId: 70,
+          questionId: 'a',
+          label: label,
+          multiSelect: true,
+        );
+
+    toggle('Other');
+    drafts.setOtherText(messageId: 70, questionId: 'a', value: 'discarded');
+    toggle('Other');
+    await coordinator.submitQuestionAnswers(prompt);
+    expect(send.submittedMessage, isNull);
+    expect(container.read(questionCardDraftsProvider)[70], isNotNull);
+
+    toggle('One');
+    await coordinator.submitQuestionAnswers(prompt);
+    expect(send.submittedResponse?.answersByQuestionId, {'a': 'One'});
+    expect(send.submittedResponse?.freeTextAnswersByQuestionId, isEmpty);
+  });
+
   test('cancelQuestionPrompt clears local draft state', () async {
     final container = ProviderContainer();
     addTearDown(container.dispose);

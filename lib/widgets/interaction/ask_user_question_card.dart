@@ -4,14 +4,12 @@ import 'package:ai_chat/models/interaction/ask_user_question_option.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/theme/app_radius.dart';
-import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'question_status_label.dart';
-
-/// Shared timeline card for local and external structured questions.
+/// One structured decision, with a request-scoped answer draft.
 class AskUserQuestionCard extends ConsumerStatefulWidget {
   const AskUserQuestionCard({
     super.key,
@@ -53,7 +51,8 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
     if (questions.isEmpty) return const SizedBox.shrink();
     final otherOption = interaction == null ? 'Other' : _externalOther;
     final allowSkip = interaction == null;
-    final draft = ref.watch(questionCardDraftsProvider)[messageId] ??
+    final draft = ref.watch(
+            questionCardDraftsProvider.select((values) => values[messageId])) ??
         const QuestionCardDraft();
     final questionIndex = draft.currentQuestionIndex.clamp(
       0,
@@ -77,216 +76,183 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
     final hasOther = allowCustom && selected.contains(otherOption);
     final colors =
         Theme.of(context).extension<AppThemeSpec>() ?? AppThemeSpec.light();
-    final spacing =
-        Theme.of(context).extension<AppSpacing>() ?? AppSpacing.base();
-    final radius = Theme.of(context).extension<AppRadius>() ?? AppRadius.base();
-    final canSubmit = questions.every(
-      (item) => isQuestionAnswered(
-        draft: draft,
-        question: item,
-        otherOptionKey: otherOption,
-        allowSkip: allowSkip,
-      ),
-    );
-    return Container(
-      margin: EdgeInsets.symmetric(vertical: spacing.xs - 2),
-      padding: EdgeInsets.all(spacing.lg),
-      decoration: BoxDecoration(
-        color: colors.structuredSurface.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(radius.md + 2),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const QuestionStatusLabel('继续当前回合所需信息'),
+    final spacing = colors.core.spacing;
+    final last = questionIndex == questions.length - 1;
+    final header = question.header.trim();
+    final firstIncomplete = questions.indexWhere((item) => !isQuestionAnswered(
+          draft: draft,
+          question: item,
+          otherOptionKey: otherOption,
+          allowSkip: allowSkip,
+        ));
+    final canSubmit = firstIncomplete < 0;
+    void advance() {
+      ref.read(questionCardDraftsProvider.notifier).setCurrentQuestionIndex(
+            messageId: messageId,
+            index: last ? firstIncomplete : questionIndex + 1,
+          );
+    }
+
+    Future<void> submit() async {
+      if (_submitting) return;
+      if (interaction != null) {
+        await _submitBackend(interaction, 'answer', draft);
+        return;
+      }
+      setState(() => _submitting = true);
+      try {
+        await ref
+            .read(chatInteractionCoordinatorProvider)
+            .submitQuestionAnswers(message!);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法提交回答，请重试')),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _submitting = false);
+      }
+    }
+
+    final showText = allowCustom && (hasOther || question.options.isEmpty);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if ((header.isNotEmpty && header != question.question) ||
+            question.multiSelect)
+          Padding(
+            padding: EdgeInsets.only(bottom: spacing.xxs),
+            child: Text(
+                [
+                  if (header.isNotEmpty && header != question.question) header,
+                  if (question.multiSelect) '可多选',
+                ].join(' · '),
+                style: TextStyle(color: colors.secondaryText, fontSize: 13)),
+          ),
+        Semantics(
+          header: true,
+          child: Text(question.question,
+              style: TextStyle(
+                fontSize: 19,
+                height: 1.42,
+                fontWeight: FontWeight.w600,
+                color: colors.primaryText,
+              )),
+        ),
+        if (detail != null && detail.trim().isNotEmpty) ...[
           SizedBox(height: spacing.xs),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  question.header.isEmpty ? 'Question' : question.header,
-                  style: TextStyle(
-                    color: colors.primaryText,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    height: 1.24,
-                  ),
-                ),
-              ),
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: spacing.xs,
-                  vertical: spacing.xxs,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.workflowRunning.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(radius.pill),
-                ),
-                child: Text(
-                  '问题 ${questionIndex + 1} / ${questions.length}',
-                  style: TextStyle(
-                    color: colors.workflowRunning,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
+          Text(detail,
+              style: TextStyle(
+                  fontSize: 14, height: 1.5, color: colors.secondaryText)),
+        ],
+        SizedBox(height: spacing.lg),
+        for (final option in question.options)
+          _QuestionOptionTile(
+            label: option.label,
+            description: option.description,
+            selected: selected.contains(option.label),
+            isRecommended: option.isRecommended,
+            onTap: () {
+              ref.read(questionCardDraftsProvider.notifier).selectOption(
+                    messageId: messageId,
+                    questionId: question.id,
+                    label: option.label,
+                    multiSelect: question.multiSelect,
+                  );
+            },
           ),
-          if (detail != null && detail.trim().isNotEmpty) ...[
-            SizedBox(height: spacing.xs),
-            Text(detail, style: TextStyle(color: colors.secondaryText)),
-          ],
-          SizedBox(height: spacing.sm),
-          Text(
-            question.question,
-            style: TextStyle(
-              color: colors.primaryText,
-              fontSize: 14,
-              height: 1.45,
-            ),
+        if (allowCustom && question.options.isNotEmpty)
+          _QuestionOptionTile(
+            label: '其他',
+            description: '',
+            selected: hasOther,
+            isRecommended: false,
+            onTap: () {
+              ref.read(questionCardDraftsProvider.notifier).selectOption(
+                    messageId: messageId,
+                    questionId: question.id,
+                    label: otherOption,
+                    multiSelect: question.multiSelect,
+                  );
+            },
           ),
-          SizedBox(height: spacing.sm),
-          if (isSkipped) ...[
-            Container(
-              width: double.infinity,
-              margin: EdgeInsets.only(bottom: spacing.sm),
-              padding: EdgeInsets.symmetric(
-                horizontal: spacing.sm,
-                vertical: spacing.xs,
-              ),
-              decoration: BoxDecoration(
-                color: colors.chatBackground.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(radius.md),
-              ),
-              child: Text(
-                '此题将以空答案跳过，提交后会继续当前回合。',
-                style: TextStyle(
-                  color: colors.secondaryText,
-                  fontSize: 12,
-                  height: 1.4,
-                ),
-              ),
-            ),
-          ],
-          ...question.options.map(
-            (option) => _QuestionOptionTile(
-              label: option.label,
-              description: option.description,
-              selected: selected.contains(option.label),
-              isRecommended: option.isRecommended,
-              onTap: () {
-                ref.read(questionCardDraftsProvider.notifier).selectOption(
-                      messageId: messageId,
-                      questionId: question.id,
-                      label: option.label,
-                      multiSelect: question.multiSelect,
-                    );
-              },
-            ),
+        if (showText)
+          TextFormField(
+            key: ValueKey((messageId, question.id)),
+            initialValue: draft.otherTextByQuestionId[question.id],
+            minLines: 1,
+            maxLines: 4,
+            enabled: !_submitting,
+            onChanged: (value) {
+              final notifier = ref.read(questionCardDraftsProvider.notifier);
+              if (!hasOther && question.options.isEmpty) {
+                notifier.selectOption(
+                  messageId: messageId,
+                  questionId: question.id,
+                  label: otherOption,
+                  multiSelect: false,
+                );
+              }
+              notifier.setOtherText(
+                messageId: messageId,
+                questionId: question.id,
+                value: value,
+              );
+            },
+            decoration: const InputDecoration(hintText: '输入你的回答'),
           ),
-          if (allowCustom)
-            _QuestionOptionTile(
-              label: 'Other',
-              description: '',
-              selected: hasOther,
-              isRecommended: false,
-              onTap: () {
-                ref.read(questionCardDraftsProvider.notifier).selectOption(
-                      messageId: messageId,
-                      questionId: question.id,
-                      label: otherOption,
-                      multiSelect: question.multiSelect,
-                    );
-              },
-            ),
-          if (hasOther) ...[
-            SizedBox(height: spacing.xs),
-            TextFormField(
-              key: ValueKey((messageId, question.id)),
-              initialValue: draft.otherTextByQuestionId[question.id],
-              onChanged: (value) {
-                ref.read(questionCardDraftsProvider.notifier).setOtherText(
-                      messageId: messageId,
-                      questionId: question.id,
-                      value: value,
-                    );
-              },
-              decoration: const InputDecoration(
-                hintText: 'Tell us more',
-              ),
-            ),
-          ],
-          SizedBox(height: spacing.md),
-          Text(
-            '提交后将继续当前回合，而不是开启新对话。',
-            style: TextStyle(
-              color: colors.secondaryText,
-              fontSize: 11.5,
-              height: 1.4,
-            ),
-          ),
-          SizedBox(height: spacing.sm),
-          Row(
-            children: [
-              if (questions.length > 1)
-                TextButton(
-                  onPressed: questionIndex == 0 || _submitting
+        SizedBox(height: spacing.sm),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            if (message != null)
+              Flexible(
+                child: TextButton(
+                  onPressed: _submitting
                       ? null
                       : () => ref
-                          .read(questionCardDraftsProvider.notifier)
-                          .setCurrentQuestionIndex(
-                            messageId: messageId,
-                            index: questionIndex - 1,
-                          ),
-                  child: const Text('上一题'),
+                          .read(chatInteractionCoordinatorProvider)
+                          .skipCurrentQuestion(message),
+                  child: Text(isSkipped ? '已跳过' : '跳过'),
                 ),
-              if (message != null)
-                TextButton(
-                  onPressed: () => ref
-                      .read(chatInteractionCoordinatorProvider)
-                      .skipCurrentQuestion(message),
-                  child: const Text('跳过'),
-                ),
-              if (interaction?.actions.contains('cancel') == true)
-                TextButton(
+              ),
+            if (interaction?.actions.contains('cancel') == true)
+              Flexible(
+                child: TextButton(
                   onPressed: _submitting
                       ? null
                       : () => _submitBackend(interaction!, 'cancel'),
                   child: const Text('取消问答'),
                 ),
-              const Spacer(),
-              FilledButton(
-                onPressed: _submitting
-                    ? null
-                    : questionIndex < questions.length - 1
-                        ? isCurrentQuestionAnswered
-                            ? () => ref
-                                .read(questionCardDraftsProvider.notifier)
-                                .setCurrentQuestionIndex(
-                                    messageId: messageId,
-                                    index: questionIndex + 1)
-                            : null
-                        : canSubmit
-                            ? () {
-                                if (interaction == null) {
-                                  ref
-                                      .read(chatInteractionCoordinatorProvider)
-                                      .submitQuestionAnswers(message!);
-                                } else {
-                                  _submitBackend(interaction, 'answer', draft);
-                                }
-                              }
-                            : null,
-                child: Text(
-                  questionIndex >= questions.length - 1 ? '提交并继续' : '下一题',
-                ),
               ),
-            ],
-          ),
-        ],
-      ),
+            if (message == null &&
+                interaction?.actions.contains('cancel') != true)
+              const SizedBox.shrink(),
+            Flexible(
+              flex: 2,
+              child: FilledButton(
+                onPressed: _submitting || !isCurrentQuestionAnswered
+                    ? null
+                    : last && canSubmit
+                        ? submit
+                        : advance,
+                child: _submitting
+                    ? const Row(mainAxisSize: MainAxisSize.min, children: [
+                        ActionMark(glyph: ActionGlyph.process, running: true),
+                        Flexible(child: Text('提交中')),
+                      ])
+                    : Text(!last
+                        ? '下一题'
+                        : isCurrentQuestionAnswered && !canSubmit
+                            ? '继续补充'
+                            : '提交并继续'),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -295,6 +261,7 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
     String action, [
     QuestionCardDraft? draft,
   ]) async {
+    if (_submitting) return;
     setState(() => _submitting = true);
     try {
       await ref.read(chatControllerProvider).resolveBackendPendingInteraction(
@@ -366,104 +333,67 @@ class _QuestionOptionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors =
+    final spec =
         Theme.of(context).extension<AppThemeSpec>() ?? AppThemeSpec.light();
-    final spacing =
-        Theme.of(context).extension<AppSpacing>() ?? AppSpacing.base();
-    final radius = Theme.of(context).extension<AppRadius>() ?? AppRadius.base();
-
+    final gap = spec.core.spacing;
+    final radius = BorderRadius.circular(spec.core.radius.lg);
+    final tint = spec.workflowWarning;
     return Padding(
-      padding: EdgeInsets.only(bottom: spacing.xs),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(radius.md),
-        child: Ink(
-          padding: EdgeInsets.all(spacing.sm),
-          decoration: BoxDecoration(
-            color: selected
-                ? colors.assistantSurface.withValues(alpha: 0.92)
-                : colors.chatBackground.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(radius.md),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 18,
-                height: 18,
-                margin: EdgeInsets.only(top: 1, right: spacing.sm),
-                decoration: BoxDecoration(
-                  color: selected ? colors.workflowRunning : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: selected
-                        ? colors.workflowRunning
-                        : colors.divider.withValues(alpha: 0.9),
+      padding: EdgeInsets.only(bottom: gap.xs),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: Material(
+          animationDuration: context.motionDuration(spec.core.motion.quick),
+          color: selected
+              ? Color.alphaBlend(tint.withValues(alpha: .12), spec.paper)
+              : spec.structuredSurface,
+          borderRadius: radius,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 46),
+              padding:
+                  EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.md),
+              child: Row(children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                          spacing: gap.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(label,
+                                style: TextStyle(
+                                  color: selected ? tint : spec.primaryText,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.45,
+                                )),
+                            if (isRecommended)
+                              Text('推荐',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: spec.workflowSuccess)),
+                          ]),
+                      if (description.isNotEmpty) ...[
+                        SizedBox(height: gap.xxs),
+                        Text(description,
+                            style: TextStyle(
+                              color: spec.secondaryText,
+                              fontSize: 13,
+                              height: 1.45,
+                            )),
+                      ],
+                    ],
                   ),
                 ),
-                child: selected
-                    ? Icon(
-                        Icons.check,
-                        size: 12,
-                        color: colors.semantic.text.inverse,
-                      )
-                    : null,
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              color: colors.primaryText,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (isRecommended) ...[
-                          SizedBox(width: spacing.xs),
-                          Container(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: spacing.xs,
-                              vertical: spacing.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.workflowSuccess
-                                  .withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(radius.pill),
-                            ),
-                            child: Text(
-                              'Recommended',
-                              style: TextStyle(
-                                color: colors.workflowSuccess,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (description.isNotEmpty) ...[
-                      SizedBox(height: spacing.xxs),
-                      Text(
-                        description,
-                        style: TextStyle(
-                          color: colors.secondaryText,
-                          fontSize: 11.5,
-                          height: 1.38,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+                if (selected) Icon(Icons.check_rounded, color: tint, size: 18),
+              ]),
+            ),
           ),
         ),
       ),

@@ -244,7 +244,7 @@ autoCompactTriggerTokens =
 
 UI 约束：
 
-- composer 小圆环与颜色分级只看 `plannerInputUsageRatio`
+- 顶部模型面板内的用量环与颜色分级只看 `plannerInputUsageRatio`
 - `totalWindowUsageRatio` 与 `effectiveInputUsageRatio` 只在 bottom sheet 中作为诊断值展示
 
 ### 长期记忆与文档输入
