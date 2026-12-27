@@ -82,7 +82,7 @@ class SpeechInputState {
   }
 }
 
-/// Shared actionable feedback for dictation and conversation.
+/// Actionable feedback for the inline microphone.
 String? voiceInputFailureMessage(String? code) => switch (code) {
       'microphone_permission_denied' => '未获得麦克风权限，请检查系统设置',
       'speech_connection_failed' => '连接语音识别服务失败，请检查网络后重试',

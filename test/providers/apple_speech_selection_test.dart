@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/speech/speech_input_config.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/speech_recognition_providers.dart';
-import 'package:ai_chat/providers/speech_output_provider.dart';
+import 'package:ai_chat/providers/chat_ui_providers.dart';
+import 'package:ai_chat/services/audio/audio_capture_service.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/speech/aliyun_speech_to_text_service.dart';
@@ -24,6 +27,7 @@ void main() {
   Future<ProviderContainer> create({
     bool ios = true,
     bool? localOnly,
+    AudioCaptureService? recorder,
     SpeechInputConfig? configured = cloud,
     Future<LlmLocalDefaults?> Function()? load,
   }) async {
@@ -38,6 +42,8 @@ void main() {
                 : LlmLocalDefaults(speechInput: configured));
     final container = ProviderContainer(overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
+      if (recorder != null)
+        audioCaptureServiceProvider.overrideWithValue(recorder),
       appSettingsRepositoryProvider.overrideWithValue(repo),
       appleSpeechSupportedPlatformProvider.overrideWithValue(ios),
     ]);
@@ -120,14 +126,17 @@ void main() {
     });
   }
 
-  test('cloud credentials never override local and a switch ends voice mode',
+  test(
+      'changing recognition preference invalidates any pending microphone request',
       () async {
-    final container = await create(localOnly: true);
+    final recorder = _PermissionGate();
+    final container = await create(localOnly: true, recorder: recorder);
     expect((await container.read(speechInputConfigProvider.future))?.provider,
         'apple');
-    final selected =
-        container.listen(voiceConversationActiveProvider, (_, __) {});
-    container.read(voiceConversationActiveProvider.notifier).state = true;
+    final selected = container.listen(voiceInputControllerProvider, (_, __) {});
+    final oldController = selected.read()!;
+    final starting = oldController.pressStart();
+    expect(oldController.state.isSessionActive, isTrue);
     expect(container.read(aliyunRealtimeAsrClientProvider), isNull);
     await container
         .read(sharedPreferencesProvider)
@@ -136,7 +145,13 @@ void main() {
     expect(await container.read(speechInputConfigProvider.future), same(cloud));
     expect(container.read(speechToTextServiceProvider),
         isA<CloudFirstSpeechToTextService>());
-    expect(selected.read(), isFalse);
+    final replacement = selected.read()!;
+    expect(replacement, isNot(same(oldController)));
+    recorder.permission.complete(true);
+    await starting;
+    expect(replacement.state.isSessionActive, isFalse);
+    await expectLater(oldController.pressStart(), throwsStateError);
+    expect(recorder.starts, 0);
   });
 
   test('non-iOS keeps existing cloud rules', () async {
@@ -147,4 +162,15 @@ void main() {
     expect(withKey.read(speechToTextServiceProvider),
         isA<AliyunSpeechToTextService>());
   });
+}
+
+class _PermissionGate extends Fake implements AudioCaptureService {
+  final permission = Completer<bool>();
+  int starts = 0;
+
+  @override
+  Future<bool> requestPermission() => permission.future;
+
+  @override
+  Future<void> start({required int sampleRate}) async => starts++;
 }

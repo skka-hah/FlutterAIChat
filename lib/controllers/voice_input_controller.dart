@@ -31,6 +31,7 @@ class VoiceInputController extends ChangeNotifier {
   int _attempt = 0;
   Future<void>? _starting;
   bool _capturing = false;
+  bool _editing = false;
   bool get _failed => _failureStage != null;
   int _frames = 0;
   int _bytes = 0;
@@ -59,15 +60,12 @@ class VoiceInputController extends ChangeNotifier {
 
   SpeechInputState get state => _state;
 
-  /// Recognition segments confirmed by the provider, excluding live drafts.
-  String get confirmedTranscript => _pendingFinalText.trim();
-
   /// Restore this edit if the owning conversation changes during recognition.
   TextEditingValue? get inputBeforeRecording {
     if (_speechInsertionSelection == null || !_state.isSessionActive) {
       return null;
     }
-    return textController.text == _lastPreview
+    return !_editing && textController.text == _lastPreview
         ? _original
         : textController.value;
   }
@@ -102,6 +100,7 @@ class VoiceInputController extends ChangeNotifier {
     if (_state.isSessionActive) return;
     final attempt = ++_attempt;
     _frames = _bytes = _partials = _peak = 0;
+    _editing = false;
     _failureStage = null;
     _deviceNotice = null;
     _level.value = 0;
@@ -256,10 +255,17 @@ class VoiceInputController extends ChangeNotifier {
 
   void _showPreview(String text) {
     // Ignore callbacks after another action has replaced this draft.
-    if (textController.text != _lastPreview) return;
+    if (_editing || textController.text != _lastPreview) return;
     _state = _state.copyWith(draftText: text);
     _applySpeechTextToComposer(text);
     notifyListeners();
+  }
+
+  /// Hand the visible draft and caret to the editor immediately. A final
+  /// transcript delivered while audio drains must not replace a manual edit.
+  Future<void> stopForEditing() {
+    _editing = true;
+    return releaseStop();
   }
 
   Future<void> releaseStop() async {
@@ -307,7 +313,7 @@ class VoiceInputController extends ChangeNotifier {
   void _commitFinalTranscript({bool wasListening = false}) {
     _attempt++;
     _level.value = 0;
-    final unchanged = textController.text == _lastPreview;
+    final unchanged = !_editing && textController.text == _lastPreview;
     final finalText = unchanged ? _pendingFinalText.trim() : '';
     final needsReview = unchanged && _state.draftText != finalText;
     final notice = switch (_failureStage) {

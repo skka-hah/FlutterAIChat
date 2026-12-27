@@ -1,6 +1,6 @@
 # iPhone 离线语音评估
 
-iOS 听写和连续语音对话默认自动识别。优先使用阿里云，云端配置不可用时直接在本机识别。收音过程中用户始终看到「正在聆听」，无需切换引擎。自动识别会将音频发给阿里云。在「设置 → 模型与运行时 → 语音识别」可下载中文模型或开启「仅在本机识别」。已保存的仅本机偏好继续生效。发送给远程聊天模型的文字仍需联网。
+iOS 的单一麦克风入口默认自动识别。优先使用阿里云，云端配置不可用时直接在本机识别。收音时显示波形和转写文字，识别服务在内部切换。自动识别会将音频发给阿里云。在「设置 → 对话 → 语音识别」可下载中文模型或开启「仅在本机识别」。已保存的仅本机偏好继续生效。发送给远程聊天模型的文字仍需联网。
 
 **本次实测中，阿里云返回的终稿更多，字错率更低，典型首字更快。Apple 启动和收尾更快，主引擎的首字耗时波动也更小。** 本地识别能减少网络依赖，现有数据不足以证明它在日常使用中更稳定。自动识别利用两者的长处。对数字、专名和中英混读，发送前尤其需要核对。
 
@@ -56,6 +56,6 @@ iOS 听写和连续语音对话默认自动识别。优先使用阿里云，云�
 ## 产品边界与上线前验证
 
 - iOS 26 及以上优先使用已安装的中文 SpeechTranscriber，其次为 DictationTranscriber。旧识别接口只在支持本地识别时启用并强制设备端模式。首次安装模型需要网络。[Apple 本机转写与模型管理](https://developer.apple.com/videos/play/wwdc2025/277/) · [旧接口设备端条件](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)
-- 连续语音在输入区实时显示转写，停顿不提交，用户点发送后等待末句确认。退出可回到草稿。系统朗读沿用媒体播放模式，用户已在该手机确认静音开关打开时仍有声音。[Apple 媒体播放类别](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
+- 输入区实时显示转写，停顿不提交，点发送后等待末句确认。点转写可停止收音并编辑。系统朗读沿用媒体播放模式，用户已在该手机确认静音开关打开时仍有声音。[Apple 媒体播放类别](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
 - 当前适合内部试用。上线前需用真人麦克风跨机型测口音、长句、思考停顿、不同噪声及连续多轮，区分首启和热启动。补测飞行模式冷启、弱网、蓝牙切换、来电、后台恢复和耗电发热。旧版 iOS 路径尚缺真机数据。
 - 默认的自动识别会将音频发送到阿里云。公开分发前应把开发密钥移出安装包，改为后端鉴权和短期凭证。[阿里云密钥防泄漏建议](https://help.aliyun.com/zh/model-studio/api-key-leak-prevention)

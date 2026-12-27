@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ai_chat/controllers/voice_conversation_controller.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
 import 'package:ai_chat/models/speech/speech_input_state.dart';
@@ -9,7 +8,6 @@ import 'package:ai_chat/services/audio/audio_capture_service.dart';
 import 'package:ai_chat/services/speech/aliyun_realtime_asr_client.dart';
 import 'package:ai_chat/services/speech/aliyun_speech_to_text_service.dart';
 import 'package:ai_chat/services/speech/cloud_first_speech_to_text_service.dart';
-import 'package:ai_chat/services/speech/speech_output.dart';
 import 'package:ai_chat/services/speech/speech_to_text_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -22,13 +20,11 @@ void main() {
   late _Device device;
   late VoiceInputController input;
   late CloudFirstSpeechToTextService recognizer;
-  late List<String> sent;
 
   setUp(() {
     mic = _Mic();
     cloud = _Cloud();
     device = _Device();
-    sent = [];
     recognizer = CloudFirstSpeechToTextService(
       createCloud: () => AliyunSpeechToTextService(client: cloud),
       createLocal: () => device,
@@ -49,36 +45,14 @@ void main() {
     );
   });
 
-  void useDictation() {
-    addTearDown(() async {
-      await input.close();
-      input.textController.dispose();
-      input.dispose();
-    });
-  }
-
-  VoiceConversationController conversation() {
-    final output = SpeechOutput(PlatformSpeechEngine());
-    final voice = VoiceConversationController(
-      capture: () => input,
-      send: (text) async {
-        sent.add(text);
-        return null;
-      },
-      cancelTurn: () {},
-      output: output,
-    );
-    addTearDown(() async {
-      await voice.pause();
-      voice.dispose();
-      output.dispose();
-    });
-    return voice;
-  }
+  tearDown(() async {
+    await input.close();
+    input.textController.dispose();
+    input.dispose();
+  });
 
   test('a stalled connection switches silently until the next recording',
       () async {
-    useDictation();
     final lateStart = cloud.startGate = Completer<void>();
     device.lastSentence = '离线。';
     await input.pressStart();
@@ -107,7 +81,6 @@ void main() {
 
   test('a finish timeout replays only the unconfirmed part of a frame',
       () async {
-    useDictation();
     final lateFinish = cloud.finishGate = Completer<void>();
     device.lastSentence = '后半句。';
     await input.pressStart();
@@ -125,7 +98,6 @@ void main() {
 
   test('no empty replay if the last cloud final preceded a lost finish ACK',
       () async {
-    useDictation();
     cloud.failFinish = true;
     await input.pressStart();
     mic.emit(1);
@@ -140,7 +112,6 @@ void main() {
 
   test('competing write and socket failures replay the failed frame once',
       () async {
-    useDictation();
     device.lastSentence = '一整句。';
     await input.pressStart();
     mic.emit(2);
@@ -159,7 +130,6 @@ void main() {
   test(
       'closing while local startup is pending cancels replay and future frames',
       () async {
-    useDictation();
     final gate = device.startGate = Completer<void>();
     await input.pressStart();
     mic.emit(2);
@@ -178,7 +148,6 @@ void main() {
 
   test('an overlong unconfirmed suffix is bounded and requires review',
       () async {
-    useDictation();
     await recognizer.startSession();
     for (int i = 0; i < 61; i++) {
       await recognizer.sendAudioFrame(Uint8List(32000)..fillRange(0, 32000, i));
@@ -191,18 +160,17 @@ void main() {
     expect(device.audio.last, 60);
   });
 
-  test('submit during a handoff waits for the missing suffix and new audio',
+  test('stopping during a handoff waits for the missing suffix and new audio',
       () async {
-    final voice = conversation();
     final gate = device.startGate = Completer<void>();
     addTearDown(() {
       if (!gate.isCompleted) gate.complete();
     });
     device.lastSentence = '去公园。';
-    final phases = <VoiceConversationPhase>[];
-    await voice.start();
-    voice.addListener(() => phases.add(voice.phase));
-    expect(voice.phase, VoiceConversationPhase.listening);
+    final phases = <SpeechInputPhase>[];
+    await input.pressStart();
+    input.addListener(() => phases.add(input.state.phase));
+    expect(input.state.phase, SpeechInputPhase.listening);
     mic.emit(1);
     mic.emit(2);
     await pumpEventQueue();
@@ -213,24 +181,24 @@ void main() {
     await pumpEventQueue();
     cloud.results.add(const AliyunAsrEvent.partial('去公'));
     await pumpEventQueue();
-    expect(voice.pendingText, '明天，去公');
+    expect(input.textController.text, '明天，去公');
     cloud.disconnect();
     await pumpEventQueue();
-    expect(phases, everyElement(VoiceConversationPhase.listening));
-    expect(voice.phase, VoiceConversationPhase.listening);
-    expect(voice.pendingText, '明天，去公');
-    expect(voice.notice, isNull);
-    expect(sent, isEmpty);
+    expect(phases, everyElement(SpeechInputPhase.listening));
+    expect(input.state.phase, SpeechInputPhase.listening);
+    expect(input.textController.text, '明天，去公');
+    expect(input.state.errorMessage, isNull);
+    expect(input.state.committedText, isEmpty);
     mic.emit(3);
     await pumpEventQueue();
-    final submit = voice.submit();
+    final stop = input.releaseStop();
     await pumpEventQueue();
-    expect(voice.phase, VoiceConversationPhase.finalizing);
-    expect(sent, isEmpty);
+    expect(input.state.phase, SpeechInputPhase.finalizing);
+    expect(input.state.committedText, isEmpty);
     gate.complete();
-    await submit;
-    expect(sent, ['明天，去公园。']);
-    expect(voice.pendingText, isEmpty);
+    await stop;
+    expect(input.state.committedText, '明天，去公园。');
+    expect(input.textController.text, '明天，去公园。');
     expect(mic.starts, 1);
     expect(mic.stops, 1);
     expect(cloud.audio, [..._pcm(1), ..._pcm(2)]);
@@ -240,7 +208,6 @@ void main() {
   test(
       'missing offline model after failed cloud setup gives actionable feedback',
       () async {
-    useDictation();
     input.textController.text = '保留已有草稿';
     cloud.offline = true;
     device.startFailure = PlatformException(code: 'downloadable');
@@ -254,29 +221,28 @@ void main() {
 
   test('an unknown cloud boundary requires review even with a local final',
       () async {
-    final voice = conversation();
     device.lastSentence = '再补充一句。';
-    await voice.start();
+    await input.pressStart();
     mic.emit(1);
     await pumpEventQueue();
     cloud.results.add(const AliyunAsrEvent.finalResult('第一句。'));
     await pumpEventQueue();
     cloud.disconnect();
     await pumpEventQueue();
-    expect(voice.phase, VoiceConversationPhase.listening);
-    expect(voice.notice, isNull);
-    expect(voice.pendingText, '第一句。');
+    expect(input.state.phase, SpeechInputPhase.listening);
+    expect(input.state.errorMessage, isNull);
+    expect(input.textController.text, '第一句。');
     mic.emit(2);
     await pumpEventQueue();
-    await voice.submit();
+    await input.releaseStop();
     expect(device.audio, _pcm(2));
-    expect(voice.pendingText, '第一句。再补充一句。');
-    expect(voice.phase, VoiceConversationPhase.ready);
-    expect(voice.needsReview, isTrue);
-    expect(voice.canSubmit, isFalse);
-    expect(voice.notice, contains('核对'));
-    await voice.submit();
-    expect(sent, isEmpty);
+    expect(input.textController.text, '第一句。再补充一句。');
+    expect(input.state.phase, SpeechInputPhase.error);
+    expect(input.state.errorMessage, 'speech_input_incomplete');
+    expect(voiceInputFailureMessage(input.state.errorMessage), contains('核对'));
+    await input.releaseStop();
+    expect(mic.stops, 1);
+    expect(input.textController.text, '第一句。再补充一句。');
   });
 }
 

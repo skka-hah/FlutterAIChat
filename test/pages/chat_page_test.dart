@@ -20,6 +20,7 @@ import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
+import 'package:ai_chat/widgets/interaction/pending_decisions.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,8 +60,8 @@ void main() {
     await tester.pump();
 
     expect(find.byType(AppBar), findsNothing);
-    expect(find.byIcon(Icons.menu), findsOneWidget);
-    expect(find.byIcon(Icons.add), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-menu-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsOneWidget);
     expect(find.text('AI Chat'), findsNothing);
     expect(
       find.byKey(const ValueKey('header-menu-button-shell')),
@@ -847,7 +848,7 @@ void main() {
     );
   });
 
-  testWidgets('chat page renders active ask-user-question in timeline',
+  testWidgets('chat page opens active question outside timeline from composer',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -906,6 +907,9 @@ void main() {
     );
     await tester.pump();
 
+    expect(find.byType(AskUserQuestionCard), findsNothing);
+    await tester.tap(find.byType(PendingDecisionButton));
+    await tester.pump();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
   });
@@ -986,7 +990,7 @@ void main() {
   });
 
   testWidgets(
-      'chat page renders bottom confirmation bar for active tool confirmation',
+      'chat page opens tool confirmation from composer',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -1033,6 +1037,9 @@ void main() {
     );
     await tester.pump();
 
+    expect(find.byType(ToolConfirmationBottomBar), findsNothing);
+    await tester.tap(find.byType(PendingDecisionButton));
+    await tester.pump();
     expect(find.byType(ToolConfirmationBottomBar), findsOneWidget);
     expect(
         find.descendant(

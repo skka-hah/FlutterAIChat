@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,17 +13,14 @@ import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
 import '../widgets/chat_input.dart';
-import '../widgets/chat_backend_interaction_bottom_bar.dart';
+import '../widgets/interaction/pending_decisions.dart';
 import '../widgets/chat_drawer.dart';
-import '../widgets/chat_top_bar_button.dart';
-import '../widgets/chat_top_chrome_motion.dart';
+import '../widgets/chat_top_navigation.dart';
 import '../widgets/debug/debug_test_case_sheet.dart';
 import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
-import '../widgets/context_window/context_window_bottom_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_toolbar_button.dart';
-import '../widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
@@ -47,6 +42,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _didScheduleBootstrapReadyLoad = false;
   bool _initialHistorySettled = false;
+  bool _sidebarOpen = true;
 
   @override
   void initState() {
@@ -72,11 +68,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final bootstrapState = ref.watch(appBootstrapStateProvider);
     final isBootstrapReady = bootstrapState.isReady;
     final isLoadingMore = ref.watch(isLoadingMoreProvider);
-    final pendingConfirmation =
-        ref.watch(activePendingToolConfirmationProvider);
-    final pendingBackendInteraction =
-        ref.watch(activeChatBackendPendingInteractionProvider);
-    final backendCapabilities = ref.watch(chatBackendCapabilitiesProvider);
+    final wide = MediaQuery.sizeOf(context).width >= 1040;
+    final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
     final selectedGroupId =
         ref.watch(currentGroupProvider.select((group) => group?.id));
     final backendSessionError = selectedGroupId == null
@@ -137,286 +130,296 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ),
       child: Scaffold(
         key: _scaffoldKey,
-        drawer: const ChatDrawer(),
-        body: GestureDetector(
-          onHorizontalDragEnd: (details) {
-            if (details.primaryVelocity! > 0) {
-              _scaffoldKey.currentState?.openDrawer();
-            }
-          },
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.chatBackground,
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: Stack(
-                        children: [
-                          if (bootstrapState.phase == AppBootstrapPhase.failed)
-                            const Center(child: Text('会话初始化失败，请重新打开应用'))
-                          else if (isBootstrapReady && _initialHistorySettled)
-                            const ChatMessageList()
-                          else
-                            const ChatMessageListSkeleton(),
-                          if (isLoadingMore)
-                            Positioned(
-                              top: MediaQuery.of(context).padding.top,
-                              left: spacing.lg,
-                              right: spacing.lg,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
-                                child: LinearProgressIndicator(
-                                  minHeight: 3,
-                                  backgroundColor: Colors.transparent,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    Theme.of(context).colorScheme.primary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (traceSnapshot != null)
-                            Positioned.fill(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.translucent,
-                                onTap: () => ref
-                                    .read(
-                                      streamingTraceOverlayControllerProvider
-                                          .notifier,
-                                    )
-                                    .close(),
-                              ),
-                            ),
-                        ],
+        drawer: wide ? null : const ChatDrawer(),
+        onDrawerChanged: (opened) {
+          if (opened) FocusManager.instance.primaryFocus?.unfocus();
+        },
+        body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (wide && _sidebarOpen)
+            const SizedBox(width: 310, child: ChatDrawer(persistent: true)),
+          Expanded(
+              key: const ValueKey('chat-content'),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.chatBackground,
                       ),
                     ),
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: _floatingBottomControlsReservedTop,
-                              ),
-                              child: _MeasuredBottomOverlayHost(
-                                child: Stack(
-                                  children: [
-                                    const Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: _BottomOverlayVeil(),
+                  ),
+                  Positioned.fill(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Stack(
+                            children: [
+                              if (bootstrapState.phase ==
+                                  AppBootstrapPhase.failed)
+                                const Center(child: Text('会话初始化失败，请重新打开应用'))
+                              else if (isBootstrapReady &&
+                                  _initialHistorySettled)
+                                const ChatMessageList()
+                              else
+                                const ChatMessageListSkeleton(),
+                              if (isLoadingMore)
+                                Positioned(
+                                  top: MediaQuery.of(context).padding.top,
+                                  left: spacing.lg,
+                                  right: spacing.lg,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: LinearProgressIndicator(
+                                      minHeight: 3,
+                                      backgroundColor: Colors.transparent,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Theme.of(context).colorScheme.primary,
                                       ),
                                     ),
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: _bottomOverlayVeilHeadroom,
-                                      ),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (backendSessionError != null)
-                                            TextButton.icon(
-                                              onPressed:
-                                                  chatController.loadMessages,
-                                              icon: const Icon(Icons.refresh),
-                                              label: Text(backendSessionError),
-                                            ),
-                                          if (pendingBackendInteraction != null)
-                                            ChatBackendInteractionBottomBar(
-                                              interaction:
-                                                  pendingBackendInteraction,
-                                              onAction: (action, payload) =>
-                                                  chatController
-                                                      .resolveBackendPendingInteraction(
-                                                pendingBackendInteraction,
-                                                action: action,
-                                                payload: payload,
-                                              ),
-                                            ),
-                                          if (pendingConfirmation != null &&
-                                              backendCapabilities
-                                                  .canConfirmTools)
-                                            ToolConfirmationBottomBar(
-                                              message:
-                                                  pendingConfirmation.message,
-                                              invocation: pendingConfirmation
-                                                  .invocation,
-                                              onContinue: () => chatController
-                                                  .confirmToolInvocation(
-                                                pendingConfirmation.message,
-                                              ),
-                                              onCancel: () => chatController
-                                                  .cancelToolInvocation(
-                                                pendingConfirmation.message,
-                                              ),
-                                              onContinueAndTrust: () =>
-                                                  chatController
-                                                      .confirmToolInvocation(
-                                                pendingConfirmation.message,
-                                                trustTool: true,
-                                              ),
-                                            ),
-                                          ChatInput(
-                                            onContextWindowPressed: () {
-                                              unawaited(
-                                                _showContextWindowSheet(
-                                                  context,
-                                                ),
-                                              );
-                                            },
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                            if ((activeTurnStatus != null &&
-                                    activeTurnStatus.allowFloating &&
-                                    shouldShowFloatingActiveStatus) ||
-                                shouldShowScrollToBottomButton)
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                top: _floatingBottomControlsOverlap,
-                                child: Padding(
-                                  key: const ValueKey(
-                                    'chat-bottom-floating-controls-row',
-                                  ),
-                                  padding: EdgeInsets.fromLTRB(
-                                    spacing.md,
-                                    0,
-                                    spacing.md,
-                                    spacing.xs,
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      if (activeTurnStatus != null &&
-                                          activeTurnStatus.allowFloating &&
-                                          shouldShowFloatingActiveStatus)
-                                        Expanded(
-                                          child: IgnorePointer(
-                                            child: Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                  maxWidth: 320,
-                                                ),
-                                                child: Transform.translate(
-                                                  offset: const Offset(0, -2),
-                                                  child: KeyedSubtree(
-                                                    key: const ValueKey(
-                                                      'floating-turn-status-bar',
-                                                    ),
-                                                    child: UnifiedTurnStatusBar(
-                                                      status: activeTurnStatus,
-                                                      variant:
-                                                          UnifiedTurnStatusBarVariant
-                                                              .floating,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
+                              if (traceSnapshot != null)
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () => ref
+                                        .read(
+                                          streamingTraceOverlayControllerProvider
+                                              .notifier,
                                         )
-                                      else
-                                        const Spacer(),
-                                      if (shouldShowScrollToBottomButton)
-                                        _ScrollToBottomButton(
-                                          onPressed: () {
-                                            if (!scrollController.hasClients) {
-                                              return;
-                                            }
-                                            ref
-                                                .read(scrollToLatestRequestProvider.notifier)
-                                                .state++;
-                                            if (selectedGroupId != null) {
-                                              ref
-                                                  .read(chatReadingPositionProvider)
-                                                  .save(selectedGroupId, null);
-                                            }
-                                          },
-                                        ),
-                                    ],
+                                        .close(),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: _floatingBottomControlsReservedTop,
+                                  ),
+                                  child: _MeasuredBottomOverlayHost(
+                                    child: SizedBox(
+                                        width: double.infinity,
+                                        child: Stack(
+                                          alignment: Alignment.bottomCenter,
+                                          children: [
+                                            const Positioned.fill(
+                                              child: IgnorePointer(
+                                                child: _BottomOverlayVeil(),
+                                              ),
+                                            ),
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: _bottomOverlayVeilHeadroom,
+                                              ),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (backendSessionError !=
+                                                      null)
+                                                    TextButton.icon(
+                                                      onPressed: chatController
+                                                          .loadMessages,
+                                                      icon: const Icon(
+                                                          Icons.refresh),
+                                                      label: Text(
+                                                          backendSessionError),
+                                                    ),
+                                                  Flexible(
+                                                      child: Visibility(
+                                                    visible: !showingDecisions,
+                                                    maintainSize: true,
+                                                    maintainState: true,
+                                                    maintainAnimation: true,
+                                                    child: ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                              maxWidth: kIsWeb
+                                                                  ? 860
+                                                                  : 720),
+                                                      child: const ChatInput(),
+                                                    ),
+                                                  )),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        )),
+                                  ),
+                                ),
+                                if (!showingDecisions &&
+                                    ((activeTurnStatus != null &&
+                                            activeTurnStatus.allowFloating &&
+                                            shouldShowFloatingActiveStatus) ||
+                                        shouldShowScrollToBottomButton))
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    top: _floatingBottomControlsOverlap,
+                                    child: Center(
+                                        child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: kIsWeb ? 860 : 720),
+                                            child: Padding(
+                                              key: const ValueKey(
+                                                'chat-bottom-floating-controls-row',
+                                              ),
+                                              padding: EdgeInsets.fromLTRB(
+                                                spacing.md,
+                                                0,
+                                                spacing.md,
+                                                spacing.xs,
+                                              ),
+                                              child: Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                children: [
+                                                  if (activeTurnStatus !=
+                                                          null &&
+                                                      activeTurnStatus
+                                                          .allowFloating &&
+                                                      shouldShowFloatingActiveStatus)
+                                                    Expanded(
+                                                      child: IgnorePointer(
+                                                        child: Align(
+                                                          alignment: Alignment
+                                                              .centerLeft,
+                                                          child: ConstrainedBox(
+                                                            constraints:
+                                                                const BoxConstraints(
+                                                              maxWidth: 320,
+                                                            ),
+                                                            child: Transform
+                                                                .translate(
+                                                              offset:
+                                                                  const Offset(
+                                                                      0, -2),
+                                                              child:
+                                                                  KeyedSubtree(
+                                                                key:
+                                                                    const ValueKey(
+                                                                  'floating-turn-status-bar',
+                                                                ),
+                                                                child:
+                                                                    UnifiedTurnStatusBar(
+                                                                  status:
+                                                                      activeTurnStatus,
+                                                                  variant:
+                                                                      UnifiedTurnStatusBarVariant
+                                                                          .floating,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    )
+                                                  else
+                                                    const Spacer(),
+                                                  if (shouldShowScrollToBottomButton)
+                                                    _ScrollToBottomButton(
+                                                      onPressed: () {
+                                                        if (!scrollController
+                                                            .hasClients) {
+                                                          return;
+                                                        }
+                                                        ref
+                                                            .read(
+                                                                scrollToLatestRequestProvider
+                                                                    .notifier)
+                                                            .state++;
+                                                        if (selectedGroupId !=
+                                                            null) {
+                                                          ref
+                                                              .read(
+                                                                  chatReadingPositionProvider)
+                                                              .save(
+                                                                  selectedGroupId,
+                                                                  null);
+                                                        }
+                                                      },
+                                                    ),
+                                                ],
+                                              ),
+                                            ))),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: _TopOverlayVeil(),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(
+                      bottom: false,
+                      child: ChatTopNavigation(
+                        scrollController: scrollController,
+                        onMenuPressed: () {
+                          if (wide) {
+                            setState(() => _sidebarOpen = !_sidebarOpen);
+                          } else {
+                            _scaffoldKey.currentState?.openDrawer();
+                          }
+                        },
+                        onNewChatPressed:
+                            ref.read(chatControllerProvider).createNewGroup,
+                        onDebugCasesPressed: kDebugMode
+                            ? () => _showDebugTestCases(context)
+                            : null,
+                        onDebugInspectorPressed: kDebugMode
+                            ? () => _showDebugTurnInspector(context)
+                            : null,
+                        onDebugInspectorLongPressed: kDebugMode
+                            ? () => ref
+                                .read(streamingTraceOverlayControllerProvider
+                                    .notifier)
+                                .show(
+                                  anchorId: 'debug-turn-inspector-button',
+                                  hasActiveTrace: ref.read(
+                                          streamingTraceSnapshotProvider) !=
+                                      null,
+                                )
+                            : null,
+                      ),
+                    ),
+                  ),
+                  if (traceSnapshot != null)
+                    Positioned(
+                      top: 44,
+                      right: spacing.lg,
+                      child: SafeArea(
+                        bottom: false,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: StreamingTraceOverlayCard(
+                            snapshot: traceSnapshot,
+                          ),
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: _TopOverlayVeil(),
-                ),
-              ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: SafeArea(
-                  bottom: false,
-                  child: _GhostHeader(
-                    scrollController: scrollController,
-                    onMenuPressed: () =>
-                        _scaffoldKey.currentState?.openDrawer(),
-                    onNewChatPressed:
-                        ref.read(chatControllerProvider).createNewGroup,
-                    onDebugCasesPressed:
-                        kDebugMode ? () => _showDebugTestCases(context) : null,
-                    onDebugInspectorPressed: kDebugMode
-                        ? () => _showDebugTurnInspector(context)
-                        : null,
-                    onDebugInspectorLongPressed: kDebugMode
-                        ? () => ref
-                            .read(streamingTraceOverlayControllerProvider
-                                .notifier)
-                            .show(
-                              anchorId: 'debug-turn-inspector-button',
-                              hasActiveTrace:
-                                  ref.read(streamingTraceSnapshotProvider) !=
-                                      null,
-                            )
-                        : null,
-                  ),
-                ),
-              ),
-              if (traceSnapshot != null)
-                Positioned(
-                  top: 44,
-                  right: spacing.lg,
-                  child: SafeArea(
-                    bottom: false,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: StreamingTraceOverlayCard(
-                        snapshot: traceSnapshot,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+                  const PendingDecisionPanel(),
+                ],
+              )),
+        ]),
       ),
     );
   }
@@ -459,19 +462,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           focusNode.requestFocus();
         },
       ),
-    );
-  }
-
-  Future<void> _showContextWindowSheet(BuildContext context) async {
-    final snapshot = await ref.read(contextWindowSnapshotProvider.future);
-    if (!context.mounted || snapshot == null) {
-      return;
-    }
-
-    await showAppBottomSheet<void>(
-      context: context,
-      mode: AppBottomSheetMode.fixed80,
-      body: ContextWindowBottomSheet(snapshot: snapshot),
     );
   }
 
@@ -576,111 +566,6 @@ class _BottomOverlayVeil extends StatelessWidget {
         ),
       ),
       child: const SizedBox.expand(),
-    );
-  }
-}
-
-class _GhostHeader extends StatelessWidget {
-  final ScrollController scrollController;
-  final VoidCallback onMenuPressed;
-  final VoidCallback onNewChatPressed;
-  final VoidCallback? onDebugCasesPressed;
-  final VoidCallback? onDebugInspectorPressed;
-  final VoidCallback? onDebugInspectorLongPressed;
-
-  const _GhostHeader({
-    required this.scrollController,
-    required this.onMenuPressed,
-    required this.onNewChatPressed,
-    required this.onDebugCasesPressed,
-    required this.onDebugInspectorPressed,
-    required this.onDebugInspectorLongPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    // Cache only for this configuration. A new theme or set of
-    // actions rebuilds the header, but scrolling past the transition does not.
-    const transitionDistance = 40.0;
-    Widget? settledHeader;
-    return AnimatedBuilder(
-      animation: scrollController,
-      builder: (context, child) {
-        final offset =
-            scrollController.hasClients ? scrollController.offset : 0.0;
-        if (offset >= transitionDistance && settledHeader != null) {
-          return settledHeader!;
-        }
-        final motion = ChatTopChromeMotion.fromScrollOffset(
-          offset: offset,
-          transitionDistance: transitionDistance,
-        );
-
-        final header = Padding(
-          padding: EdgeInsets.fromLTRB(
-            spacing.lg,
-            spacing.xxs,
-            spacing.lg,
-            0,
-          ),
-          child: SizedBox(
-            key: const ValueKey('ghost-header'),
-            height: 56,
-            child: Row(
-              key: const ValueKey('ghost-header-motion-host'),
-              children: [
-                ChatTopBarButton(
-                  shellKey: const ValueKey('header-menu-button-shell'),
-                  buttonKey: const ValueKey('header-menu-button'),
-                  icon: Icons.menu,
-                  tooltip: '会话列表',
-                  onPressed: onMenuPressed,
-                  motion: motion,
-                ),
-                const Spacer(),
-                ChatTopBarButton(
-                  shellKey: const ValueKey('header-new-chat-button-shell'),
-                  buttonKey: const ValueKey('header-new-chat-button'),
-                  icon: Icons.add,
-                  tooltip: '新建对话',
-                  onPressed: onNewChatPressed,
-                  motion: motion,
-                ),
-                if (onDebugCasesPressed != null ||
-                    onDebugInspectorPressed != null)
-                  SizedBox(
-                      height: 18, child: VerticalDivider(width: spacing.sm)),
-                if (onDebugCasesPressed != null)
-                  ChatTopBarButton(
-                    shellKey: const ValueKey('header-debug-cases-button-shell'),
-                    buttonKey: const ValueKey('debug-test-cases-button'),
-                    icon: Icons.science_outlined,
-                    secondary: true,
-                    tooltip: '测试案例',
-                    onPressed: onDebugCasesPressed,
-                    motion: motion,
-                  ),
-                if (onDebugInspectorPressed != null)
-                  ChatTopBarButton(
-                    shellKey:
-                        const ValueKey('header-debug-inspector-button-shell'),
-                    buttonKey: const ValueKey('debug-turn-inspector-button'),
-                    icon: Icons.bug_report_outlined,
-                    secondary: true,
-                    tooltip: '调试检查器',
-                    onPressed: onDebugInspectorPressed,
-                    onLongPress: onDebugInspectorLongPressed,
-                    motion: motion,
-                  ),
-              ],
-            ),
-          ),
-        );
-        if (offset >= transitionDistance) settledHeader = header;
-        return header;
-      },
     );
   }
 }
