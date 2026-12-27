@@ -292,7 +292,7 @@ void main() {
     );
   });
 
-  test('default runtime registry exposes create_artifact guideline when wired',
+  test('default runtime registry exposes create_visualization guideline when wired',
       () {
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
@@ -305,7 +305,7 @@ void main() {
 
     expect(
       definitions.map((item) => item.name),
-      contains('create_artifact__guideline'),
+      contains('create_visualization__guideline'),
     );
   });
 }

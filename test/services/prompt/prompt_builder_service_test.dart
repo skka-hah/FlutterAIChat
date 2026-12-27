@@ -82,7 +82,7 @@ void main() {
           expect(prompt, contains('${kind.name}(${kind.signature})'));
         }
         for (final identifier in [
-          'create_artifact__guideline',
+          'create_visualization__guideline',
           'image_search',
           'fetch_webpage',
           'photoId'

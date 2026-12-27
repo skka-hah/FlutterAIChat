@@ -36,7 +36,7 @@ class CreateArtifactToolHandler extends ToolHandler {
 
   @override
   ToolDefinition get definition => const ToolDefinition(
-        name: 'create_artifact',
+        name: 'create_visualization',
         title: 'Create Artifact',
         localizedTitle: LocalizedToolText(
           english: 'Create Artifact',
@@ -103,33 +103,33 @@ class CreateArtifactToolHandler extends ToolHandler {
     if (id is! String || !RegExp(r'^[a-z0-9-]{1,40}$').hasMatch(id.trim())) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_artifact_id',
-        errorSummary: 'create_artifact failed: invalid id',
+        errorSummary: 'create_visualization failed: invalid id',
         errorContextText:
-            'Retry create_artifact with id, type, title and source. Invalid id. $_idRule',
+            'Retry create_visualization with id, type, title and source. Invalid id. $_idRule',
       );
     }
     if (type is! String || !_sourceTypes.contains(type)) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_artifact_type',
-        errorSummary: 'create_artifact failed: invalid type',
+        errorSummary: 'create_visualization failed: invalid type',
         errorContextText:
-            'Retry create_artifact with id, type, title and source. Invalid type. $_typeRule',
+            'Retry create_visualization with id, type, title and source. Invalid type. $_typeRule',
       );
     }
     if (title is! String || title.trim().isEmpty) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_artifact_title',
-        errorSummary: 'create_artifact failed: invalid title',
+        errorSummary: 'create_visualization failed: invalid title',
         errorContextText:
-            'Retry create_artifact with id, type, title and source. Invalid title. Provide a nonempty title.',
+            'Retry create_visualization with id, type, title and source. Invalid title. Provide a nonempty title.',
       );
     }
     if (source is! String || source.trim().isEmpty) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_artifact_source',
-        errorSummary: 'create_artifact failed: invalid source',
+        errorSummary: 'create_visualization failed: invalid source',
         errorContextText:
-            'Retry create_artifact with id, type, title and source. Invalid source. Provide a nonempty source fragment.',
+            'Retry create_visualization with id, type, title and source. Invalid source. Provide a nonempty source fragment.',
       );
     }
 
@@ -155,7 +155,7 @@ class CreateArtifactToolHandler extends ToolHandler {
     final sanitized = _sanitizer.sanitize(resolved);
     if (!sanitized.isValid) {
       return ToolResult(
-        toolName: 'create_artifact',
+        toolName: 'create_visualization',
         status: ToolExecutionStatus.failure,
         summary: '创建 artifact 失败',
         data: {
@@ -196,7 +196,7 @@ class CreateArtifactToolHandler extends ToolHandler {
     );
 
     return ToolResult(
-      toolName: 'create_artifact',
+      toolName: 'create_visualization',
       status: ToolExecutionStatus.success,
       summary: '已创建 artifact：$artifactId',
       data: {
@@ -214,7 +214,7 @@ const String _englishArtifactDescription = '''
 Publish a self-contained SVG or HTML visual inline in the reply when the native components lack the required drawing, layout or interaction capabilities. Match the user's language and purpose. Make the explanation visible at first glance.
 
 <authoring_protocol>
-- Read `create_artifact__guideline` and gather any needed material before creating a new visual. Treat the latest guideline result as the required authoring contract.
+- Read `create_visualization__guideline` and gather any needed material before creating a new visual. Treat the latest guideline result as the required authoring contract.
 - Emit id, type, title, then source. Write only the fragment inside the host-provided `#artifact-root`. Omit the document wrapper, site chrome and repeated title.
 </authoring_protocol>
 
@@ -233,7 +233,7 @@ const String _chineseArtifactDescription = '''
 当原生组件缺少所需的绘图、排版或交互能力时，在回复中嵌入自包含的 SVG 或 HTML。沿用用户的语言，围绕用户的目的安排画面，让人一眼看懂重点。
 
 <authoring_protocol>
-- 首次创建前，先读取 `create_artifact__guideline` 并收集所需素材。将最近一次结果作为本次调用的强制编写规范。
+- 首次创建前，先读取 `create_visualization__guideline` 并收集所需素材。将最近一次结果作为本次调用的强制编写规范。
 - 依次输出 id、type、title、source。只编写放入宿主 `#artifact-root` 的片段，省去文档外壳、站点外框和重复标题。
 </authoring_protocol>
 

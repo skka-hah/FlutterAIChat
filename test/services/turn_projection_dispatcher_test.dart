@@ -307,7 +307,7 @@ void main() {
                   eventType: type,
                   createdAt: start.add(Duration(milliseconds: ms)),
                   payloadJson: {
-                    'toolName': 'create_artifact',
+                    'toolName': 'create_visualization',
                     'stepId': id,
                     'status': 'success',
                     if (data != null) 'data': data

@@ -27,7 +27,7 @@ class ToolResultContextProjector {
     final projected = switch (name) {
       'web_search' || 'image_search' => _projectWebSearch(result),
       'generate_image' => _projectGenerateImage(result),
-      'create_artifact__guideline' => _projectArtifactGuideline(result),
+      'create_visualization__guideline' => _projectArtifactGuideline(result),
       'search_chat_history' => _projectSearchChatHistory(result),
       'fetch_webpage' => _projectFetchWebpage(result),
       'LS' || 'Glob' || 'Grep' => _projectDiscoveryResult(result),
@@ -35,7 +35,7 @@ class ToolResultContextProjector {
       'Write' ||
       'Edit' ||
       'Delete' ||
-      'create_artifact' =>
+      'create_visualization' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
       _ => null,
@@ -303,7 +303,7 @@ class ToolResultContextProjector {
     }
     final artifactId = result.data['artifactId'];
     final source = result.data['sourcePath'];
-    if (result.toolName == 'create_artifact' &&
+    if (result.toolName == 'create_visualization' &&
         artifactId is String &&
         artifactId.trim().isNotEmpty &&
         source is String &&
@@ -507,7 +507,7 @@ class ToolResultContextProjector {
       if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
-      if (result.toolName == 'create_artifact' && correction is String)
+      if (result.toolName == 'create_visualization' && correction is String)
         correction,
     ].join('\n');
   }

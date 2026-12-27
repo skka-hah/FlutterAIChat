@@ -22,7 +22,7 @@ const _deliveryRule =
 class TurnDelivery {
   /// Tools that can publish the entire answer directly in the timeline.
   static bool supportsTool(String name) =>
-      name == 'create_artifact' || name == 'generate_image';
+      name == 'create_visualization' || name == 'generate_image';
 
   static bool requested(List<ModelToolCall> calls) =>
       calls.isNotEmpty &&
@@ -56,7 +56,7 @@ class TurnDelivery {
       if (index < 0) return false;
       final call = unmatched.removeAt(index);
       if (!hasDisplayableResult(result)) return false;
-      if (call.toolName == 'create_artifact' &&
+      if (call.toolName == 'create_visualization' &&
           result.data['artifactId'] != call.arguments['id']) {
         return false;
       }
@@ -69,7 +69,7 @@ class TurnDelivery {
   static bool hasDisplayableResult(ToolResult result) {
     if (result.status != ToolExecutionStatus.success) return false;
     final data = result.data;
-    if (result.toolName == 'create_artifact') {
+    if (result.toolName == 'create_visualization') {
       return _present(data['sourcePath']) &&
           _present(data['artifactId']) &&
           data['bytes'] is int &&

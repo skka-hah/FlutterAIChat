@@ -55,7 +55,7 @@ void main() {
             group);
         final result = await handler.execute(ToolExecutionContext(
             groupId: group,
-            toolName: 'create_artifact',
+            toolName: 'create_visualization',
             arguments: {
               'id': 'plan',
               'type': 'html',
@@ -134,7 +134,7 @@ void main() {
         }
         expect(fields['source']['description'], contains('#artifact-root'));
         for (final identifier in [
-          'create_artifact__guideline',
+          'create_visualization__guideline',
           '#artifact-root',
           'photoId',
           'image_search',
@@ -190,7 +190,7 @@ void main() {
 
       final result = await handler.execute(ToolExecutionContext(
         groupId: 1,
-        toolName: 'create_artifact',
+        toolName: 'create_visualization',
         arguments: const {
           'id': 'circle',
           'type': 'html',
@@ -245,7 +245,7 @@ void main() {
       final result = await handler.execute(
         ToolExecutionContext(
           groupId: groupId,
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           arguments: resolution.normalizedArguments,
           history: const <ChatMessage>[],
           now: DateTime(2026, 4, 30, 10),

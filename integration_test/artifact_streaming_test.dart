@@ -61,7 +61,7 @@ void main() {
           type: ArtifactType.html,
           isRuntimePreview: runtime,
           sourcePath: runtime
-              ? 'runtime://create_artifact/call_track'
+              ? 'runtime://create_visualization/call_track'
               : '/workspaces/.default/artifacts/track.html',
           source: source,
           createdAt: created,

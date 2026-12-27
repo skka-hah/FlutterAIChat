@@ -15,21 +15,21 @@ void main() {
 
       expect(
         renderer.visibilityForPhase(
-          'create_artifact__guideline',
+          'create_visualization__guideline',
           ToolPresentationEventPhase.proposed,
         ),
         ToolPhaseVisibility.hidden,
       );
       expect(
         renderer.visibilityForPhase(
-          'create_artifact__guideline',
+          'create_visualization__guideline',
           ToolPresentationEventPhase.running,
         ),
         ToolPhaseVisibility.hidden,
       );
       expect(
         renderer.visibilityForPhase(
-          'create_artifact__guideline',
+          'create_visualization__guideline',
           ToolPresentationEventPhase.result,
         ),
         ToolPhaseVisibility.visible,
@@ -46,7 +46,7 @@ void main() {
                 builder: (context) => renderer.buildResult(
                       context,
                       result: const ToolResult(
-                        toolName: 'create_artifact__guideline',
+                        toolName: 'create_visualization__guideline',
                         status: ToolExecutionStatus.failure,
                       ),
                       sourceMessage: null,
@@ -69,7 +69,7 @@ void main() {
                   renderer.buildResult(
                     context,
                     result: const ToolResult(
-                      toolName: 'create_artifact__guideline',
+                      toolName: 'create_visualization__guideline',
                       status: ToolExecutionStatus.success,
                       summary: '已返回 artifact guideline',
                     ),

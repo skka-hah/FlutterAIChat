@@ -116,7 +116,7 @@ void main() {
       expect(RuntimeArtifactPreviewParser.htmlPreviewBoundary(raw), raw.length);
     });
 
-    test('parses partial create_artifact arguments into runtime preview', () {
+    test('parses partial create_visualization arguments into runtime preview', () {
       final preview = parser.parse(
         message: RuntimeStreamingPreviewMessage(
           messageId: 'message_1',
@@ -128,7 +128,7 @@ void main() {
           contentBlockId: 'message_1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           createdAt: DateTime(2026, 5, 5, 10, 0, 0),
           updatedAt: DateTime(2026, 5, 5, 10, 0, 1),
           text:

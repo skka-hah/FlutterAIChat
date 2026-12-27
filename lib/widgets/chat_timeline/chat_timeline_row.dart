@@ -80,7 +80,7 @@ class ChatTimelineRow extends ConsumerWidget {
     final status = item.activeStatus;
     return status != null &&
         item.block?.artifactProjection?.isRuntimePreview == true &&
-        status.toolName == 'create_artifact' &&
+        status.toolName == 'create_visualization' &&
         (status.phase == ActiveTurnStatusPhase.streamingResponse ||
             status.phase == ActiveTurnStatusPhase.executingTool);
   }

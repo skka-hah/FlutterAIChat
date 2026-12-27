@@ -13,7 +13,7 @@ import 'compact_tool_row_renderer.dart';
 class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
   const CreateArtifactGuidelineToolUiRenderer();
 
-  static const String _toolName = 'create_artifact__guideline';
+  static const String _toolName = 'create_visualization__guideline';
 
   @override
   Widget? buildResult(

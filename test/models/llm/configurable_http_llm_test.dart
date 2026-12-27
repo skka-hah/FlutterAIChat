@@ -528,7 +528,7 @@ void main() {
               'event: content_block_delta\n'
               'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"先分析"}}\n\n'
               'event: content_block_start\n'
-              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_artifact"}}\n\n'
+              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_visualization"}}\n\n'
               'event: content_block_delta\n'
               'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"id\\":\\"china-food-ranking\\",\\"type\\":\\"html\\",\\"title\\":\\"中国美食排行\\",\\"source\\":\\"<div>ok</div>\\"}"}}\n\n'
               'event: content_block_delta\n'
@@ -556,7 +556,7 @@ void main() {
         config: ChatConfig(systemPrompt: ''),
         availableTools: const [
           PlannerToolOption(
-            name: 'create_artifact',
+            name: 'create_visualization',
             description: '创建 artifact',
             inputSchema: {
               'type': 'object',
@@ -594,7 +594,7 @@ void main() {
             await Future<void>.delayed(const Duration(milliseconds: 10));
             yield utf8.encode(
               'event: content_block_start\n'
-              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_artifact"}}\n\n',
+              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_visualization"}}\n\n',
             );
             yield utf8.encode(
               'event: content_block_delta\n'
@@ -626,7 +626,7 @@ void main() {
         config: ChatConfig(systemPrompt: ''),
         availableTools: const [
           PlannerToolOption(
-            name: 'create_artifact',
+            name: 'create_visualization',
             description: '创建 artifact',
             inputSchema: {
               'type': 'object',
@@ -644,7 +644,7 @@ void main() {
 
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
-      expect(decision.toolCalls.single.toolName, 'create_artifact');
+      expect(decision.toolCalls.single.toolName, 'create_visualization');
     });
 
     test('anthropic streaming planner assembles terminal assistant decision',

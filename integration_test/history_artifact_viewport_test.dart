@@ -52,7 +52,7 @@ List<ChatMessage> _history() => [
             status: MessageStatus.completed,
             contentType: MessageContentType.toolResult,
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'providerCallId': 'plan-1',
               'status': 'success',
               'data': {

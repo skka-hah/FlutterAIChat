@@ -190,7 +190,7 @@ void main() {
           contentBlockId: 'preview_1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
       );
       notifier.publish(
@@ -230,7 +230,7 @@ void main() {
         contentBlockId: 'm:tool:c',
         blockType: StreamingContentBlockType.toolUse,
         toolUseId: 'c',
-        toolName: 'create_artifact',
+        toolName: 'create_visualization',
       ));
       Future<void> append(String value) async {
         notifier.publish(StreamingContentBlockDeltaEvent(
@@ -347,7 +347,7 @@ void main() {
           contentBlockId: 'preview_2:tool:call_2',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_2',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
       );
       notifier.publish(
@@ -413,7 +413,7 @@ void main() {
           contentBlockId: 'preview_tool_trace_1:tool:call_tool_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_tool_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           runtimeMetadata: {
             'streamTraceId': 'trace_tool_1',
             'streamTurnId': 'turn_tool_1',
@@ -462,7 +462,7 @@ void main() {
                   entry.stage == StreamingTraceStage.toolCallStreamStarted ||
                   entry.stage == StreamingTraceStage.toolCallStreamCompleted,
             )
-            .every((entry) => entry.details['toolName'] == 'create_artifact'),
+            .every((entry) => entry.details['toolName'] == 'create_visualization'),
         isTrue,
       );
     });

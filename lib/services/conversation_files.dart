@@ -132,7 +132,7 @@ Future<List<ConversationFile>> loadConversationFiles(
       switch (payload?['toolName']) {
         case 'generate_image':
           owners[id] = (uploaded: false, time: message.timestamp);
-        case 'create_artifact' || 'Write' || 'Edit' || 'Delete':
+        case 'create_visualization' || 'Write' || 'Edit' || 'Delete':
           operations.add(message);
       }
     }
@@ -144,7 +144,7 @@ Future<List<ConversationFile>> loadConversationFiles(
   for (final message in operations.reversed) {
     final result = ToolResult.fromJson(message.payloadJson!);
     final data = result.data;
-    final visual = result.toolName == 'create_artifact';
+    final visual = result.toolName == 'create_visualization';
     final path = data[visual ? 'sourcePath' : 'filePath'];
     if (path is! String || !_isFilePath(path)) continue;
     if (result.toolName == 'Delete') {

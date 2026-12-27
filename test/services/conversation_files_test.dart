@@ -147,7 +147,7 @@ void main() {
       test('replays edits, recursive deletes and recreation in write order',
           () async {
         const path = '$base/draft/figure.svg';
-        await result('create_artifact', {
+        await result('create_visualization', {
           'artifactId': 'figure',
           'title': '图示.svg',
           'type': 'svg',
@@ -184,7 +184,7 @@ void main() {
               title: '趋势',
               type: ArtifactType.html,
               source: '<p>$version</p>');
-          await result('create_artifact', output.toJson(), call: version);
+          await result('create_visualization', output.toJson(), call: version);
         }
         final files = await loadConversationFiles(history, chat);
         expect(files, hasLength(2));

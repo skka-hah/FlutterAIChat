@@ -155,7 +155,7 @@ void main() {
           contentBlockId: 'm1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_artifact_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
         const StreamingContentBlockDeltaEvent(
           messageId: 'm1',
@@ -170,7 +170,7 @@ void main() {
       expect(snapshot.blocks, hasLength(1));
       expect(snapshot.blocks.single.type, StreamingContentBlockType.toolUse);
       expect(snapshot.blocks.single.toolUseId, 'call_artifact_1');
-      expect(snapshot.blocks.single.toolName, 'create_artifact');
+      expect(snapshot.blocks.single.toolName, 'create_visualization');
       expect(snapshot.blocks.single.text, contains('<div>Hello'));
       expect(snapshot.blocks.single.isStopped, isFalse);
     });
@@ -187,7 +187,7 @@ void main() {
           contentBlockId: 'm1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_artifact_2',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
         const StreamingContentBlockDeltaEvent(
           messageId: 'm1',
@@ -204,7 +204,7 @@ void main() {
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
       expect(decision.toolCalls.single.providerCallId, 'call_artifact_2');
-      expect(decision.toolCalls.single.toolName, 'create_artifact');
+      expect(decision.toolCalls.single.toolName, 'create_visualization');
       expect(
         decision.toolCalls.single.arguments['source'],
         '<div>Hello</div>',
@@ -265,7 +265,7 @@ void main() {
     });
 
     test(
-        'drops invalid create_artifact arguments with trailing garbage but preserves reasoning',
+        'drops invalid create_visualization arguments with trailing garbage but preserves reasoning',
         () {
       final accumulator = StreamingDecisionAccumulator();
 
@@ -287,7 +287,7 @@ void main() {
           contentBlockId: 'm1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_artifact_bad_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
         const StreamingContentBlockDeltaEvent(
           messageId: 'm1',

@@ -96,7 +96,7 @@ class ArtifactTurnResolver {
         continue;
       }
 
-      if (result.toolName == 'create_artifact') {
+      if (result.toolName == 'create_visualization') {
         final sourcePath = (result.data['sourcePath'] ?? '').toString().trim();
         final artifactId = (result.data['artifactId'] ?? '').toString().trim();
         final title = (result.data['title'] ?? artifactId).toString().trim();

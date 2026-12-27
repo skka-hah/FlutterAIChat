@@ -672,7 +672,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       Logger.temp(
         _tag,
         'planner stream $phase',
-        reason: 'diagnose create_artifact timeout on device',
+        reason: 'diagnose create_visualization timeout on device',
         data: {
           'chunkCount': chunkCount,
           'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
@@ -690,7 +690,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     Logger.temp(
       _tag,
       'planner stream start',
-      reason: 'diagnose create_artifact timeout on device',
+      reason: 'diagnose create_visualization timeout on device',
       data: {
         'idleTimeoutMs': _plannerStreamIdleTimeout.inMilliseconds,
         'overallTimeoutMs': _plannerStreamOverallTimeout.inMilliseconds,
@@ -706,7 +706,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
             _tag,
             'planner stream idle timeout',
             level: LogLevel.warning,
-            reason: 'diagnose create_artifact timeout on device',
+            reason: 'diagnose create_visualization timeout on device',
             data: {
               'chunkCount': chunkCount,
               'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
@@ -738,7 +738,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
             Logger.temp(
               _tag,
               'planner stream first chunk',
-              reason: 'diagnose create_artifact timeout on device',
+              reason: 'diagnose create_visualization timeout on device',
               data: {
                 'elapsedMs':
                     DateTime.now().difference(startedAt).inMilliseconds,
@@ -765,7 +765,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           _tag,
           'planner stream overall timeout',
           level: LogLevel.warning,
-          reason: 'diagnose create_artifact timeout on device',
+          reason: 'diagnose create_visualization timeout on device',
           data: {
             'chunkCount': chunkCount,
             'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,

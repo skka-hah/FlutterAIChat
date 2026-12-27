@@ -351,7 +351,7 @@ void main() {
       final blocks = projector.project(events: [
         for (final status in ['success', 'failure'])
           ToolPresentationEvent(
-            toolName: 'create_artifact',
+            toolName: 'create_visualization',
             phase: ToolPresentationEventPhase.result,
             turnId: 'output',
             stepId: status,

@@ -68,7 +68,7 @@ void main() {
         details: const {
           'requestId': 'planner_42_1',
           'phase': 'tool_call',
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
         },
       );
       recorder.recordStage(
@@ -79,7 +79,7 @@ void main() {
         details: const {
           'requestId': 'planner_42_1',
           'phase': 'tool_call',
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
         },
       );
       recorder.recordStage(
@@ -90,7 +90,7 @@ void main() {
         details: const {
           'requestId': 'planner_42_1',
           'phase': 'tool_call',
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
         },
       );
 
@@ -98,7 +98,7 @@ void main() {
       expect(snapshot?.entries.length, 3);
       expect(snapshot?.entries.first.details['requestId'], 'planner_42_1');
       expect(snapshot?.entries.first.details['phase'], 'tool_call');
-      expect(snapshot?.entries.first.details['toolName'], 'create_artifact');
+      expect(snapshot?.entries.first.details['toolName'], 'create_visualization');
       expect(
         snapshot?.entries.last.stage,
         StreamingTraceStage.modelRequestCompleted,

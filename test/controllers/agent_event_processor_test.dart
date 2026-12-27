@@ -201,7 +201,7 @@ void main() {
         role: MessageRole.assistant,
         content: '正在执行工具',
         payloadJson: const {
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
           'providerCallId': 'call_1',
         },
       ),

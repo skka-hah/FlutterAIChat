@@ -100,7 +100,7 @@ void main() {
                 contentBlockId: 'message_1:tool:call_artifact_1',
                 blockType: StreamingContentBlockType.toolUse,
                 toolUseId: 'call_artifact_1',
-                toolName: 'create_artifact',
+                toolName: 'create_visualization',
                 text: '{"source":"<div>hello</div>"}',
                 createdAt: DateTime(2026, 5, 5, 18, 0, 0),
                 updatedAt: DateTime(2026, 5, 5, 18, 0, 1),

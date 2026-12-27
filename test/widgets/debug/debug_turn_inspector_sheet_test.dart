@@ -500,7 +500,7 @@ DebugTurnInspectorProjection _buildProjection({
             defaultExpanded: false,
             rawJson: {
               'systemPrompt': 'core rule line 1\\n\\nplanner stage line 2\\n\\nuser prompt line 3',
-              'toolList': ['create_artifact', 'create_artifact__guideline'],
+              'toolList': ['create_visualization', 'create_visualization__guideline'],
               'skillList': ['edge-to-edge', 'artifact-authoring'],
             },
           ),

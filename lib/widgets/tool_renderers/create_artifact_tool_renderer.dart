@@ -33,18 +33,18 @@ class CreateArtifactToolUiRenderer extends ToolUiRenderer {
   }
 
   @override
-  bool supportsResult(String toolName) => toolName.trim() == 'create_artifact';
+  bool supportsResult(String toolName) => toolName.trim() == 'create_visualization';
 
   @override
   bool supportsWorkflowStep(String toolName) =>
-      toolName.trim() == 'create_artifact';
+      toolName.trim() == 'create_visualization';
 
   @override
   ToolPhaseVisibility visibilityForPhase(
     String toolName,
     ToolPresentationEventPhase phase,
   ) {
-    if (toolName.trim() == 'create_artifact') {
+    if (toolName.trim() == 'create_visualization') {
       return ToolPhaseVisibility.hidden;
     }
     return ToolPhaseVisibility.visible;

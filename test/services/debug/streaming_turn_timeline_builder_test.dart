@@ -210,7 +210,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 100)),
             elapsedMsFromStart: 100,
             title: 'modelRequestStarted',
-            details: const {'phase': 'tool_call', 'toolName': 'create_artifact'},
+            details: const {'phase': 'tool_call', 'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e2',
@@ -219,7 +219,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 2400)),
             elapsedMsFromStart: 2400,
             title: 'modelFirstChunk',
-            details: const {'phase': 'tool_call', 'toolName': 'create_artifact'},
+            details: const {'phase': 'tool_call', 'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e3',
@@ -228,7 +228,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 2500)),
             elapsedMsFromStart: 2500,
             title: 'toolCallStarted',
-            details: const {'toolName': 'create_artifact'},
+            details: const {'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e4',
@@ -237,7 +237,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 5000)),
             elapsedMsFromStart: 5000,
             title: 'toolCallCompleted',
-            details: const {'toolName': 'create_artifact'},
+            details: const {'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e5',
@@ -246,7 +246,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 5200)),
             elapsedMsFromStart: 5200,
             title: 'modelRequestCompleted',
-            details: const {'phase': 'tool_call', 'toolName': 'create_artifact'},
+            details: const {'phase': 'tool_call', 'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e6',
@@ -452,7 +452,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 1000)),
             elapsedMsFromStart: 1000,
             title: 'toolCallStreamStarted',
-            details: const {'toolName': 'create_artifact'},
+            details: const {'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e2',
@@ -461,7 +461,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 1305)),
             elapsedMsFromStart: 1305,
             title: 'toolCallStreamCompleted',
-            details: const {'toolName': 'create_artifact'},
+            details: const {'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e3',
@@ -470,7 +470,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 1310)),
             elapsedMsFromStart: 1310,
             title: 'toolCallStarted',
-            details: const {'toolName': 'create_artifact'},
+            details: const {'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e4',
@@ -479,7 +479,7 @@ void main() {
             timestamp: startedAt.add(const Duration(milliseconds: 3000)),
             elapsedMsFromStart: 3000,
             title: 'toolCallCompleted',
-            details: const {'toolName': 'create_artifact'},
+            details: const {'toolName': 'create_visualization'},
           ),
           StreamingTraceEntry(
             eventId: 'e5',
@@ -506,7 +506,7 @@ void main() {
 
       expect(
         timeline.segments.map((segment) => segment.title).toList(),
-        ['等待模型响应', '调用 create_artifact', '步骤间等待', '回复已生成'],
+        ['等待模型响应', '调用 create_visualization', '步骤间等待', '回复已生成'],
       );
       expect(
         timeline.segments.map((segment) => segment.durationMs).toList(),

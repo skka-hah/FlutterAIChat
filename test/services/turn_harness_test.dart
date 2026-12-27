@@ -974,7 +974,7 @@ void main() {
             assistantMessage: null,
             toolCalls: [ModelToolCall(
               providerCallId: 'visual',
-              toolName: 'create_artifact',
+              toolName: 'create_visualization',
               arguments: {'id': 'chart', if (optedIn) 'final_delivery': true},
               sequence: 1,
             )],
@@ -998,14 +998,14 @@ void main() {
           toolCallService: _FakeToolCallService(
             executeResult: const ToolPreparationResult(
               toolInvocation: ToolInvocation(
-                toolName: 'create_artifact',
+                toolName: 'create_visualization',
                 arguments: {'id': 'chart'},
                 status: ToolInvocationStatus.running,
                 summary: '绘制图表',
                 requiresConfirmation: false,
               ),
               toolResult: ToolResult(
-                toolName: 'create_artifact',
+                toolName: 'create_visualization',
                 status: ToolExecutionStatus.success,
                 data: {'artifactId': 'chart', 'sourcePath': '/workspaces/w/chart.html', 'bytes': 900},
               ),

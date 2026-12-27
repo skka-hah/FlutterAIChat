@@ -20,7 +20,7 @@ class ArtifactGuidelineContractBuilder {
 
     return ArtifactGuidelineContract(
       usage:
-          'Plan what the reader needs to see. Use drawings for relationships and real photos for appearance. If seeing the subjects would help the reader recognize or choose them, gather representative photos with image_search before writing, unless you already have suitable references. Skip photos that add no information. Return only the content of #artifact-root for the next create_artifact call. The host supplies the title, surrounding page and styles below. The visual is part of the answer. By default, present the complete explanation in the reading flow, accessible without any action.',
+          'Plan what the reader needs to see. Use drawings for relationships and real photos for appearance. If seeing the subjects would help the reader recognize or choose them, gather representative photos with image_search before writing, unless you already have suitable references. Skip photos that add no information. Return only the content of #artifact-root for the next create_visualization call. The host supplies the title, surrounding page and styles below. The visual is part of the answer. By default, present the complete explanation in the reading flow, accessible without any action.',
       hostMarkupContract: '''
 <!-- Provided by the app. Reference the variables, do not copy this wrapper. -->
 <html>

@@ -103,7 +103,7 @@ void main() {
             body: ArtifactPreviewSurface(
               artifactId: 'artifact-1',
               source: null,
-              sourcePath: 'runtime://create_artifact/tool_1',
+              sourcePath: 'runtime://create_visualization/tool_1',
               isRuntimePreview: true,
             ),
           ),

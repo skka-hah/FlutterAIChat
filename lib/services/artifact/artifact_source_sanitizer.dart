@@ -77,7 +77,7 @@ class ArtifactSourceSanitizer {
           return ArtifactSanitizationResult.invalid(
             'unclosed_external_script',
             correction: 'Remove the external script. HTML script elements '
-                'need an explicit </script> closing tag. Retry create_artifact.',
+                'need an explicit </script> closing tag. Retry create_visualization.',
           );
         }
         edits.replace(node, '', end: end);
@@ -113,9 +113,9 @@ class ArtifactSourceSanitizer {
         'duplicate_element_id',
         correction: id == 'artifact-root'
             ? 'The host already provides #artifact-root. Remove the duplicate '
-                'id from your fragment and retry create_artifact.'
+                'id from your fragment and retry create_visualization.'
             : 'Duplicate element id$label in HTML or SVG. Give each element '
-                'a unique id, update the references and retry create_artifact.',
+                'a unique id, update the references and retry create_visualization.',
       );
     }
 

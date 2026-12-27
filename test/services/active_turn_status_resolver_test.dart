@@ -57,7 +57,7 @@ void main() {
       final update = start.add(const Duration(seconds: 15));
       ActiveTurnStatusPresentation? resolve({
         String type = 'html',
-        String tool = 'create_artifact',
+        String tool = 'create_visualization',
         bool blockDone = false,
         bool messageDone = false,
         bool withProjection = true,
@@ -97,14 +97,14 @@ void main() {
       final html = resolve()!;
       expect(html.phase, ActiveTurnStatusPhase.streamingResponse);
       expect(html.sourceKind, ActiveTurnStatusSourceKind.runtimePreview);
-      expect(html.toolName, 'create_artifact');
+      expect(html.toolName, 'create_visualization');
       expect(html.text, '正在生成页面');
       expect(html.startedAt, start);
       expect(html.allowFloating, isTrue);
       expect(resolve(type: 'svg')?.text, '正在绘制图形');
       expect(resolve(withProjection: false)?.text, '正在生成可视化');
       for (final other in [
-        resolve(tool: 'create_artifact__guideline'),
+        resolve(tool: 'create_visualization__guideline'),
         resolve(blockDone: true),
         resolve(messageDone: true),
       ]) {
@@ -315,7 +315,7 @@ void main() {
         projection: ChatTimelineProjection(
           toolPresentationEvents: [
             ToolPresentationEvent(
-              toolName: 'create_artifact__guideline',
+              toolName: 'create_visualization__guideline',
               phase: ToolPresentationEventPhase.result,
               turnId: 'turn-4',
               sourceContentType: MessageContentType.toolResult,

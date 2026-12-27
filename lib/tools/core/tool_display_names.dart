@@ -27,9 +27,9 @@ String resolveToolDisplayName(String toolName) {
       return '删除文件';
     case 'skill':
       return '读取技能';
-    case 'create_artifact__guideline':
+    case 'create_visualization__guideline':
       return '读取创作指南';
-    case 'create_artifact':
+    case 'create_visualization':
       return '创建作品';
     case 'ask_user_question':
       return '询问用户';

@@ -98,7 +98,7 @@ class ChatTimelineProjectionService {
       final result = block.toolResult;
       if (result == null ||
           !result.isSkipped ||
-          result.toolName != 'create_artifact') {
+          result.toolName != 'create_visualization') {
         continue;
       }
       final id = result.providerCallId?.trim();

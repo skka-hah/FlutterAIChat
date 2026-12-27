@@ -1796,7 +1796,7 @@ void main() {
                   {
                     'type': 'tool_use',
                     'id': 'call_00_Wb4vfroJvsouMPg95VfJ6175',
-                    'name': 'create_artifact__guideline',
+                    'name': 'create_visualization__guideline',
                     'input': {},
                   },
                 ],
@@ -1818,12 +1818,12 @@ void main() {
             sequence: 4,
             eventType: ChatEventType.toolResult,
             role: MessageRole.system,
-            content: 'create_artifact__guideline returned structured result',
+            content: 'create_visualization__guideline returned structured result',
             payloadJson: const {
-              'toolName': 'create_artifact__guideline',
+              'toolName': 'create_visualization__guideline',
               'status': 'success',
               'summary':
-                  'create_artifact__guideline returned structured result',
+                  'create_visualization__guideline returned structured result',
               'providerCallId': 'call_00_Wb4vfroJvsouMPg95VfJ6175',
               'data': {
                 'usage': 'Use the host theme.',

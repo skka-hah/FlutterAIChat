@@ -177,7 +177,7 @@ void main() {
         contentType: MessageContentType.toolResult,
         timestamp: DateTime.utc(2026, 1, 1, 0, 39, 10),
         payloadJson: const {
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
           'providerCallId': 'plan-1',
           'status': 'success',
           'summary': '已生成计划',

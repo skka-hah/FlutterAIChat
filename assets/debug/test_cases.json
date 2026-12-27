@@ -467,8 +467,8 @@
         "mutationsAfterCheckpoints": []
       },
       "checkpoints": [
-        "tool:create_artifact__guideline:success",
-        "tool:create_artifact:success",
+        "tool:create_visualization__guideline:success",
+        "tool:create_visualization:success",
         "finalAnswer"
       ],
       "assertions": {
@@ -493,8 +493,8 @@
         "mutationsAfterCheckpoints": []
       },
       "checkpoints": [
-        "tool:create_artifact__guideline:success",
-        "tool:create_artifact:success",
+        "tool:create_visualization__guideline:success",
+        "tool:create_visualization:success",
         "finalAnswer"
       ],
       "assertions": {
@@ -519,8 +519,8 @@
         "mutationsAfterCheckpoints": []
       },
       "checkpoints": [
-        "tool:create_artifact__guideline:success",
-        "tool:create_artifact:success",
+        "tool:create_visualization__guideline:success",
+        "tool:create_visualization:success",
         "finalAnswer"
       ],
       "assertions": {

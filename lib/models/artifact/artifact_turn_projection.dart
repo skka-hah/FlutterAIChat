@@ -8,11 +8,11 @@ class ArtifactTurnProjection {
   final ArtifactType type;
 
   /// Provider-native tool call id used to pair runtime preview and the
-  /// persisted artifact result for the same create_artifact execution.
+  /// persisted artifact result for the same create_visualization execution.
   final String? providerCallId;
 
   /// Whether this projection comes from transient streaming tool arguments
-  /// instead of the persisted create_artifact result.
+  /// instead of the persisted create_visualization result.
   final bool isRuntimePreview;
 
   /// Current-turn photo references for the inert streaming host. Saved

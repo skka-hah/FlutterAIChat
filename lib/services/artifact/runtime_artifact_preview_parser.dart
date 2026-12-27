@@ -12,7 +12,7 @@ class RuntimeArtifactPreviewParser {
   /// Recognize an artifact without decoding its potentially large arguments.
   static bool isArtifact(RuntimeStreamingPreviewBlock block) =>
       block.blockType == StreamingContentBlockType.toolUse &&
-      block.toolName?.trim() == 'create_artifact';
+      block.toolName?.trim() == 'create_visualization';
 
   /// Invalidation key for append-only arguments. Scan the JSON string in place
   /// so each script token does not decode the document or rebuild the row.
@@ -171,7 +171,7 @@ class RuntimeArtifactPreviewParser {
       providerCallId: block.toolUseId?.trim(),
       source: source ?? '', // Allow empty source during streaming
       sourcePath:
-          'runtime://create_artifact/${block.toolUseId ?? block.contentBlockId}',
+          'runtime://create_visualization/${block.toolUseId ?? block.contentBlockId}',
       createdAt: block.createdAt,
       updatedAt: block.updatedAt,
     );

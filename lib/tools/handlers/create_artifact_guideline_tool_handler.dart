@@ -22,7 +22,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
 
   @override
   ToolDefinition get definition => const ToolDefinition(
-        name: 'create_artifact__guideline',
+        name: 'create_visualization__guideline',
         title: 'Artifact Guideline',
         localizedTitle: LocalizedToolText(
           english: 'Artifact Guideline',
@@ -51,7 +51,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
   Future<ToolResult> execute(ToolExecutionContext context) async {
     final contract = _contractBuilder.build(spec: _activeThemeSpecProvider());
     return ToolResult(
-      toolName: 'create_artifact__guideline',
+      toolName: 'create_visualization__guideline',
       status: ToolExecutionStatus.success,
       summary: '已返回 artifact guideline',
       data: contract.toJson(),
@@ -62,7 +62,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
 const String _englishDescription = '''
 Read the current host theme, mobile layout and rendering constraints.
 This tool is the required prerequisite for the first version of each visual.
-You can gather source material before or after this call. Apply its result as the required authoring contract for the next `create_artifact` call.
+You can gather source material before or after this call. Apply its result as the required authoring contract for the next `create_visualization` call.
 Source is always authored for placement inside the host-provided `#artifact-root`.
 Reuse the result for edits unless it is missing or the theme changed.
 ''';
@@ -70,7 +70,7 @@ Reuse the result for edits unless it is missing or the theme changed.
 const String _chineseDescription = '''
 读取当前宿主主题、手机布局和渲染约束。
 每个可视化首次创建前都需读取此规范。可以在读取前后收集所需素材。
-将结果作为下一次 `create_artifact` 的强制编写规范。
+将结果作为下一次 `create_visualization` 的强制编写规范。
 源码始终只包含放在宿主 `#artifact-root` 内的内容。
 修改同一可视化时复用已有结果，除非规范缺失或主题已变。
 ''';

@@ -268,7 +268,7 @@ void main() {
           contentBlockId: 'chart',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           text:
               '{"id":"card","type":"html","title":"Demo","source":"<div>$label</div>',
         );
@@ -324,7 +324,7 @@ void main() {
           RuntimeStreamingPreviewBlock(
             contentBlockId: 'html',
             blockType: StreamingContentBlockType.toolUse,
-            toolName: 'create_artifact',
+            toolName: 'create_visualization',
             toolUseId: 'chart',
             text:
                 '{"id":"chart","type":"html","title":"Demo","source":"<div>$text</div>"}',
@@ -348,7 +348,7 @@ void main() {
       role: MessageRole.assistant,
       contentType: MessageContentType.toolResult,
       payloadJson: const {
-        'toolName': 'create_artifact',
+        'toolName': 'create_visualization',
         'status': 'success',
         'providerCallId': 'chart',
         'data': {

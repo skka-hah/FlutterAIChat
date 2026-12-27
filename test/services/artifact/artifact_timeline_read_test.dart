@@ -47,7 +47,7 @@ List<ChatMessage> _turn(int n) => [
         text: 'Created',
         contentType: MessageContentType.toolResult,
         payloadJson: {
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
           'status': 'success',
           'providerCallId': 'call-$n',
           'data': {

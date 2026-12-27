@@ -97,7 +97,7 @@
 
 助手在 Markdown 正文中使用顶层 `component` 围栏，每块描述一棵 JSON 组件树。`lib/models/inline_components/inline_document.dart` 定义类型目录、数据校验、局部四则运算和文本导出。`lib/services/prompt/inline_component_prompt.dart` 从同一目录生成模型使用说明。`lib/widgets/inline_components/` 在完整块到达后调用 Flutter 原生渲染器，流式预览、最终消息和历史回放共用正文入口。
 
-每棵树可用 row、column、grid、group 和 tabs 组织内容。输入的 id 只在树内有效，metric 和 progress 可以引用输入值。点选和拖动保存在当前界面，单条回答中的多个组件块互相独立。自定义绘图和复杂模拟由 `create_artifact` 承载。再次创建同名作品时会保存在独立文件中，历史卡片读取各自创建时记录的路径。历史卡片会复用未变化的本地 HTML 内容。编辑、替换或删除文件后，下次生成列表时按文件状态更新。
+每棵树可用 row、column、grid、group 和 tabs 组织内容。输入的 id 只在树内有效，metric 和 progress 可以引用输入值。点选和拖动保存在当前界面，单条回答中的多个组件块互相独立。自定义绘图和复杂模拟由 `create_visualization` 承载。再次创建同名作品时会保存在独立文件中，历史卡片读取各自创建时记录的路径。历史卡片会复用未变化的本地 HTML 内容。编辑、替换或删除文件后，下次生成列表时按文件状态更新。
 
 ## Agent Loop 架构
 
@@ -163,8 +163,8 @@ flowchart TD
 | Tool | Category | Purpose |
 | --- | --- | --- |
 | `ask_user_question` | Interaction | 发起结构化问题卡片，在同一轮对话中等待用户补充信息后继续执行 |
-| `create_artifact__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
-| `create_artifact` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
+| `create_visualization__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
+| `create_visualization` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
 | `search_chat_history` | Context | 在本对话中按关键词检索，或按时间回查最早及指定轮次之前的已完成问答。时间回查每次最多三组首问和最终回答的节选，可能省略轮内修订。排除当前任务、工具过程和失败草稿 |
 | `web_search` | Web | 搜索网页与摘要，普通检索不请求图片描述 |
