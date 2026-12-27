@@ -21,6 +21,7 @@ import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
 import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/chat_empty_state.dart';
+import 'package:ai_chat/widgets/confirm_dialog.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_item.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_row.dart';
 import 'package:ai_chat/widgets/chat_timeline/history_viewport.dart';
@@ -949,7 +950,13 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final anchor = overlay.globalToLocal(globalPosition);
-    final group = ref.read(currentGroupProvider)?.id;
+    final group = ref.read(currentGroupProvider);
+    final owner = ref.read(selectedMessagesNotifierProvider);
+    final pair = owner.removablePair(message);
+    bool current() =>
+        mounted &&
+        identical(ref.read(selectedMessagesNotifierProvider), owner) &&
+        ref.read(currentGroupProvider)?.id == group?.id;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final action = await showMenu<_MessageAction>(
       context: context,
@@ -969,16 +976,16 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
               value: _MessageAction.edit,
               icon: Icons.edit_outlined,
               label: '重新编辑'),
-        appMenuItem(context,
-            value: _MessageAction.delete,
-            icon: Icons.delete_outline_rounded,
-            label: '删除',
-            destructive: true),
+        if (group == null || group.isLocal)
+          appMenuItem(context,
+              value: _MessageAction.delete,
+              icon: Icons.delete_outline_rounded,
+              label: '删除',
+              enabled: pair != null,
+              destructive: true),
       ],
     );
-    if (!mounted ||
-        action == null ||
-        group != ref.read(currentGroupProvider)?.id) {
+    if (!mounted || action == null || !current()) {
       return;
     }
     if (action == _MessageAction.edit) {
@@ -986,10 +993,21 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       return;
     }
     if (action == _MessageAction.delete) {
-      final index = ref.read(visibleMessagesProvider).indexOf(message);
-      if (index >= 0) {
-        ref.read(selectedMessagesNotifierProvider).deleteMessagePair(index);
-      }
+      if (pair == null || owner.removablePair(message) != pair) return;
+      final text = pair.question.text.trim().characters;
+      final snippet = text.length > 36 ? '${text.take(36)}…' : text.toString();
+      final subject = snippet.isEmpty ? '这条提问' : '“$snippet”';
+      await showDialog<void>(
+        context: context,
+        builder: (_) => ConfirmDialog(
+          title: '删除这组问答？',
+          content: '$subject 和对应的回答会从聊天记录中一起删除，无法恢复。',
+          confirmText: '删除',
+          onConfirm: () {
+            if (current()) owner.deleteMessagePair(pair);
+          },
+        ),
+      );
       return;
     }
     final answer =

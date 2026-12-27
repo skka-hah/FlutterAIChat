@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme_spec.dart';
 
+/// Scroll long consequences independently so cancel and confirm stay reachable.
 class ConfirmDialog extends StatelessWidget {
   final String title;
   final String content;
@@ -28,6 +29,7 @@ class ConfirmDialog extends StatelessWidget {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final resolvedConfirmColor = confirmColor ?? colors.semantic.state.error;
     return AlertDialog(
+      scrollable: true,
       title: Text(title),
       content: Text(content),
       actions: <Widget>[
@@ -38,12 +40,12 @@ class ConfirmDialog extends StatelessWidget {
             style: TextStyle(color: colors.secondaryText),
           ),
         ),
-        ElevatedButton(
+        FilledButton(
           onPressed: () {
             Navigator.of(context).pop();
             onConfirm?.call();
           },
-          style: ElevatedButton.styleFrom(
+          style: FilledButton.styleFrom(
             backgroundColor: resolvedConfirmColor,
             foregroundColor: colors.semantic.text.inverse,
           ),

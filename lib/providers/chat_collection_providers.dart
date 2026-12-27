@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/storage/local_chat_history.dart';
@@ -36,6 +37,10 @@ final selectedMessagesNotifierProvider = Provider<MessagesNotifier>((ref) {
   return ref.watch(
       messagesForGroupProvider(ref.watch(currentGroupProvider)?.id).notifier);
 });
+
+/// Exact visible records offered for removal. Revalidate after confirmation
+/// because pagination or a turn update can replace either row in the meantime.
+typedef VisibleQuestionAndAnswer = ({ChatMessage question, ChatMessage answer});
 
 class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   final Ref _ref;
@@ -120,49 +125,52 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
     state = newList;
   }
 
-  /// Delete the selected pair from the displayed page and any overlapping tail.
-  void deleteMessagePair(int index) {
-    final window = _ref.read(readingWindowProvider);
-    final newList = [...(window?.messages ?? state)];
-    final indexMessage = newList[index];
-    ChatMessage? userMessage, aiMessage;
-
-    if (indexMessage.isUser) {
-      userMessage = newList[index];
-      if (index < newList.length - 1) {
-        aiMessage = newList[index + 1];
-      }
-    } else {
-      aiMessage = newList[index];
-      if (index > 0) {
-        userMessage = newList[index - 1];
-      }
+  /// Only a local question and its adjacent plain reply can be removed as
+  /// a pair. In particular, a tool event or another user input is not a reply.
+  VisibleQuestionAndAnswer? removablePair(ChatMessage selected) {
+    final group = _ref.read(currentGroupProvider);
+    if (group == null || group.id == null || !group.isLocal) return null;
+    final rows = _ref.read(readingWindowProvider)?.messages ?? state;
+    final index = rows.indexOf(selected);
+    final first = selected.isUser ? index : index - 1;
+    if (first < 0 || first + 1 >= rows.length) return null;
+    final question = rows[first];
+    final answer = rows[first + 1];
+    if (!question.isUser ||
+        !answer.isAssistant ||
+        question.contentType != MessageContentType.plainText ||
+        answer.contentType != MessageContentType.plainText ||
+        answer.status == MessageStatus.generating ||
+        answer.status == MessageStatus.initial ||
+        question.id == null ||
+        answer.id == null ||
+        question.id == answer.id) {
+      return null;
     }
+    return (question: question, answer: answer);
+  }
 
-    if (userMessage != null && aiMessage != null) {
-      newList.remove(aiMessage);
-      newList.remove(userMessage);
-      if (window == null) {
-        state = newList;
-      } else {
-        _ref.read(readingWindowProvider.notifier).state = newList.isEmpty
-            ? null
-            : (
-                messages: newList,
-                hasOlder: window.hasOlder,
-                hasNewer: window.hasNewer
-              );
-        final deleted = {userMessage.id, aiMessage.id}..remove(null);
-        state = state.where((m) => !deleted.contains(m.id)).toList();
-      }
-
-      final dbHelper = _ref.read(databaseProvider);
-      if (userMessage.id != null) {
-        dbHelper.deleteMessage(userMessage.id!);
-      }
-      if (aiMessage.id != null) {
-        dbHelper.deleteMessage(aiMessage.id!);
-      }
+  /// Remove only the confirmed records from the displayed page and any
+  /// overlapping live tail. Never substitute rows at an old list index.
+  void deleteMessagePair(VisibleQuestionAndAnswer pair) {
+    if (removablePair(pair.question) != pair) return;
+    final window = _ref.read(readingWindowProvider);
+    final deleted = {pair.question.id!, pair.answer.id!};
+    if (window != null) {
+      final remaining =
+          window.messages.where((m) => !deleted.contains(m.id)).toList();
+      _ref.read(readingWindowProvider.notifier).state = remaining.isEmpty
+          ? null
+          : (
+              messages: remaining,
+              hasOlder: window.hasOlder,
+              hasNewer: window.hasNewer
+            );
+    }
+    state = state.where((m) => !deleted.contains(m.id)).toList();
+    final storage = _ref.read(databaseProvider);
+    for (final id in deleted) {
+      storage.deleteMessage(id);
     }
   }
 
