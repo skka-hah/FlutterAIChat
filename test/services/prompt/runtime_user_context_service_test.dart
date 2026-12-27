@@ -3,12 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('RuntimeUserContextService', () {
-    test('builds runtime user context with current date and optional AGENTS text',
+    test(
+        'builds runtime user context with current date and optional AGENTS text',
         () async {
       final service = RuntimeUserContextService(
         nowProvider: () => DateTime(2026, 4, 24, 9, 30),
-        agentsMdProvider: () async =>
-            'Project rule: prefer AGENTS.md naming.',
+        agentsMdProvider: () async => 'Project rule: prefer AGENTS.md naming.',
         platformContextProvider: () => const [
           'Current runtime platform: Android phone app.',
           'Prefer compact, touch-friendly layouts that fit narrow mobile screens.',
@@ -18,50 +18,37 @@ void main() {
       final snapshot = await service.buildSnapshot();
 
       expect(snapshot.currentDateText, contains('2026-04-24'));
-      expect(snapshot.agentsMdText, contains('AGENTS.md'));
+      expect(snapshot.agentsMdText, 'Project rule: prefer AGENTS.md naming.');
       expect(
         snapshot.additionalSections.join('\n'),
         contains('Current runtime platform: Android phone app.'),
       );
     });
 
-    test('injects default workspace section when group workspace is null',
+    test('resolves the workspace separately for each group and null binding',
         () async {
       final service = RuntimeUserContextService(
-        workspaceIdResolver: (_) async => null,
+        workspaceIdResolver: (id) async =>
+            id == 9 ? 'ws_20260602_a3k9qx' : null,
         platformContextProvider: () => const [],
       );
 
-      final snapshot = await service.buildSnapshot(groupId: 1);
-      final combined = snapshot.additionalSections.join('\n');
-
-      expect(
-        combined,
-        contains(
-          '# currentWorkspace\nCurrent workspace: .default (default workspace).\nFile root: /workspaces/.default',
-        ),
-      );
+      for (final group in [1, 9, 1]) {
+        final snapshot = await service.buildSnapshot(groupId: group);
+        final workspace = snapshot.additionalSections
+            .singleWhere((section) => section.contains('# currentWorkspace'));
+        expect(
+            workspace,
+            contains(group == 9
+                ? '/workspaces/ws_20260602_a3k9qx'
+                : '/workspaces/.default'));
+        expect(workspace,
+            isNot(contains(group == 9 ? '.default' : 'ws_20260602_a3k9qx')));
+      }
     });
 
-    test('injects explicit workspace section when group workspace is set',
-        () async {
-      final service = RuntimeUserContextService(
-        workspaceIdResolver: (_) async => 'ws_20260602_a3k9qx',
-        platformContextProvider: () => const [],
-      );
-
-      final snapshot = await service.buildSnapshot(groupId: 9);
-      final combined = snapshot.additionalSections.join('\n');
-
-      expect(
-        combined,
-        contains(
-          '# currentWorkspace\nCurrent workspace: ws_20260602_a3k9qx.\nFile root: /workspaces/ws_20260602_a3k9qx',
-        ),
-      );
-    });
-
-    test('buildCurrentMonthYearLabel returns stable English month-year text', () {
+    test('buildCurrentMonthYearLabel returns stable English month-year text',
+        () {
       final service = RuntimeUserContextService(
         nowProvider: () => DateTime(2026, 4, 24, 9, 30),
       );

@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
@@ -13,111 +14,116 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
+import 'package:ai_chat/tools/handlers/ask_user_question_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Planner decision regression', () {
-    test('URL 场景不再按文案硬裁剪 planner tool exposure', () async {
-      final llm = _CapturingStructuredPlannerLLM();
+    // Control the model output separately from the user's phrasing. No tool
+    // is executed here. The planner should not infer a route from the text.
+    Future<ModelTurnDecision> plan(
+      String input,
+      ModelTurnDecision decision, {
+      Set<String> unavailable = const {},
+    }) async {
+      final llm = _CapturingStructuredPlannerLLM(decision: decision);
+      final tools = [
+        ..._allTools,
+        AskUserQuestionToolHandler().definition,
+      ].where((tool) => !unavailable.contains(tool.name)).toList();
       final service = AgentPlannerService(
         llm: llm,
         toolPolicyService: await _createToolPolicyService(),
-        availableTools: _allTools,
+        availableTools: tools,
       );
-
-      await service.planNextDecision(
-        turn: _turn('请总结这个网页 https://example.com'),
-        transcript: [_userEvent('请总结这个网页 https://example.com')],
-        steps: const [],
-        config: ChatConfig(systemPrompt: ''),
-        limits: const AgentLoopLimits(),
-        carriers: const [],
-        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-        currentTurnRunning: false,
-      );
-
-      expect(llm.lastToolNames, contains('fetch_webpage'));
-      expect(llm.lastToolNames, contains('share_result'));
-      expect(llm.lastToolNames, contains('create_reminder'));
-    });
-
-    test('实时检索场景也保留可见工具，不额外隐藏写工具', () async {
-      final llm = _CapturingStructuredPlannerLLM();
-      final service = AgentPlannerService(
-        llm: llm,
-        toolPolicyService: await _createToolPolicyService(),
-        availableTools: _allTools,
-      );
-
-      await service.planNextDecision(
-        turn: _turn('帮我查一下 OpenAI 最近的发布'),
-        transcript: [_userEvent('帮我查一下 OpenAI 最近的发布')],
-        steps: const [],
-        config: ChatConfig(systemPrompt: ''),
-        limits: const AgentLoopLimits(),
-        carriers: const [],
-        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-        currentTurnRunning: false,
-      );
-
-      expect(llm.lastToolNames, contains('web_search'));
-      expect(llm.lastToolNames, contains('create_reminder'));
-      expect(llm.lastToolNames, contains('share_result'));
-    });
-
-    test('提醒场景暴露 create_reminder', () async {
-      final llm = _CapturingStructuredPlannerLLM();
-      final service = AgentPlannerService(
-        llm: llm,
-        toolPolicyService: await _createToolPolicyService(),
-        availableTools: _allTools,
-      );
-
-      await service.planNextDecision(
-        turn: _turn('明天下午三点提醒我开会'),
-        transcript: [_userEvent('明天下午三点提醒我开会')],
-        steps: const [],
-        config: ChatConfig(systemPrompt: ''),
-        limits: const AgentLoopLimits(),
-        carriers: const [],
-        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-        currentTurnRunning: false,
-      );
-
-      expect(llm.lastToolNames, contains('create_reminder'));
-    });
-
-    test('结构化 planner choice 可以直接返回 respond', () async {
-      final llm = _CapturingStructuredPlannerLLM(
-        decision: const ModelTurnDecision(
-          toolCalls: [],
-          assistantMessage: '直接回答',
-          providerState: {},
-          isTerminal: true,
-        ),
-      );
-      final service = AgentPlannerService(
-        llm: llm,
-        toolPolicyService: await _createToolPolicyService(),
-        availableTools: _allTools,
-      );
-
       final result = await service.planNextDecision(
-        turn: _turn('简单解释一下 Riverpod'),
-        transcript: [_userEvent('简单解释一下 Riverpod')],
+        turn: _turn(input),
+        transcript: [_userEvent(input)],
         steps: const [],
         config: ChatConfig(systemPrompt: ''),
         limits: const AgentLoopLimits(),
-        carriers: const [],
+        carriers: [SyntheticCarrier.user(input)],
         activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
         currentTurnRunning: false,
       );
+      expect(
+          llm.lastToolNames, unorderedEquals(tools.map((tool) => tool.name)));
+      return result!;
+    }
 
-      expect(result, isNotNull);
-      expect(result!.assistantMessage, '直接回答');
+    const input = '帮我查一下周末开放情况，做个安排。';
+    for (final request in [
+      input,
+      '请总结这个网页 https://example.com',
+      '帮我查一下 OpenAI 最近的发布',
+      '明天下午三点提醒我开会',
+      '简单解释一下 Riverpod',
+    ]) {
+      test('保留可用工具和模型返回的正文 · $request', () async {
+        const response = '还需要确认一个细节。\n\n  请保留这行的缩进。';
+        final result = await plan(
+          request,
+          const ModelTurnDecision(
+            toolCalls: [],
+            assistantMessage: response,
+            providerState: {},
+            isTerminal: true,
+          ),
+        );
+        expect(result.assistantMessage, response);
+        expect(result.toolCalls, isEmpty);
+        expect(result.skippedToolCalls, isEmpty);
+        expect(result.isTerminal, isTrue);
+      });
+    }
+
+    const search = ModelToolCall(
+      providerCallId: 'research',
+      toolName: 'web_search',
+      arguments: {'query': 'weekend opening times'},
+      sequence: 1,
+    );
+    ModelTurnDecision call(ModelToolCall operation) => ModelTurnDecision(
+          toolCalls: [operation],
+          assistantMessage: null,
+          providerState: const {},
+          isTerminal: false,
+        );
+
+    test('同一请求可以先查询，也可以澄清一个或多个条件', () async {
+      const place = {'id': 'place', 'question': '想去哪里？'};
+      const date = {'id': 'date', 'question': '周六还是周日？'};
+      for (final operation in [
+        search,
+        for (final questions in const [
+          [place],
+          [date, place]
+        ])
+          ModelToolCall(
+            providerCallId: 'clarify',
+            toolName: 'ask_user_question',
+            arguments: {'questions': questions},
+            sequence: 1,
+          ),
+      ]) {
+        final result = await plan(input, call(operation));
+        expect(result.isTerminal, isFalse);
+        expect(result.skippedToolCalls, isEmpty);
+        final next = result.toolCalls.single;
+        expect(next.providerCallId, operation.providerCallId);
+        expect(next.toolName, operation.toolName);
+        expect(next.arguments, operation.arguments);
+      }
+    });
+
+    test('相同请求缺少检索能力时保留未执行的调用身份', () async {
+      final result =
+          await plan(input, call(search), unavailable: {search.toolName});
       expect(result.toolCalls, isEmpty);
-      expect(result.isTerminal, isTrue);
+      final skipped = result.skippedToolCalls.single;
+      expect(skipped.call.providerCallId, search.providerCallId);
+      expect(skipped.reason, 'unsupported_tool');
     });
   });
 }
@@ -201,14 +207,7 @@ class _CapturingStructuredPlannerLLM implements BaseLLM {
   final ModelTurnDecision decision;
   List<String> lastToolNames = const [];
 
-  _CapturingStructuredPlannerLLM({
-    this.decision = const ModelTurnDecision(
-      toolCalls: [],
-      assistantMessage: 'ok',
-      providerState: {},
-      isTerminal: true,
-    ),
-  });
+  _CapturingStructuredPlannerLLM({required this.decision});
 
   @override
   Map<String, dynamic> get config => const {};
@@ -240,5 +239,4 @@ class _CapturingStructuredPlannerLLM implements BaseLLM {
   @override
   Future<String> summarizeConversation(List<ChatMessage> messages) async =>
       'summary';
-
 }
