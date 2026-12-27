@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_assertions.dart';
 import 'chat_send_live_test_harness.dart';
 
@@ -38,9 +37,6 @@ void main() {
       expect(answer.content, contains(batch));
     },
     tags: const ['live-headless-agent'],
-    skip:
-        (Platform.environment['HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS'] ?? '')
-            .trim()
-            .isEmpty,
+    skip: !isHeadlessLiveEnabled(ChatTurnProviderStyle.openaiChatCompletions),
   );
 }

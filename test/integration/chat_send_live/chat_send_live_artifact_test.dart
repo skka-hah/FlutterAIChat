@@ -8,6 +8,7 @@ import 'package:ai_chat/services/debug_test_case_loader.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_assertions.dart';
 import 'chat_send_live_test_harness.dart';
 
@@ -19,21 +20,15 @@ const _interactiveCases = {
   'artifact-mobile-parabola',
 };
 void main() {
-  const targets = {
-    'HEADLESS_LIVE_PROVIDER_ANTHROPIC': ChatTurnProviderStyle.anthropicMessages,
-    'HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS':
-        ChatTurnProviderStyle.openaiChatCompletions,
-    'HEADLESS_LIVE_PROVIDER_RESPONSES': ChatTurnProviderStyle.openaiResponses,
-  };
   final caseId =
       Platform.environment['HEADLESS_VISUAL_CASE'] ?? 'artifact-mobile-radius';
-  for (final target in targets.entries) {
-    test('live visual $caseId (${target.value.name})', () async {
+  for (final style in ChatTurnProviderStyle.values) {
+    test('live visual $caseId (${style.name})', () async {
       if (!_interactiveCases.contains(caseId)) {
         fail('Select a supported visual case with HEADLESS_VISUAL_CASE.');
       }
       final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: target.value,
+        providerStyle: style,
         enableArtifacts: true,
       );
       addTearDown(harness.dispose);
@@ -60,14 +55,14 @@ void main() {
         // Only the final visual goes to disk, never a trace or provider payload.
         final root =
             await Directory('build/visual-debug').create(recursive: true);
-        final run = await root.createTemp('$caseId-${target.value.name}-');
+        final run = await root.createTemp('$caseId-${style.name}-');
         final path = '${run.path}/visual.html';
         await File(path).writeAsString(source);
         stdout.writeln('Visual sample saved to $path');
       }
     },
         tags: const ['live-headless-agent'],
-        skip: (Platform.environment[target.key] ?? '').isEmpty);
+        skip: !isHeadlessLiveEnabled(style));
   }
 }
 

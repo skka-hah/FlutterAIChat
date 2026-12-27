@@ -10,23 +10,22 @@ import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_assertions.dart';
 import 'chat_send_live_test_harness.dart';
 
 // Observe what the model chooses for one natural question. No tool or
 // presentation is required, and no test metadata is sent to the model.
 void main() {
-  const targets = {
-    'HEADLESS_LIVE_PROVIDER_ANTHROPIC': ChatTurnProviderStyle.anthropicMessages,
-    'HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS':
-        ChatTurnProviderStyle.openaiChatCompletions,
-  };
   final env = Platform.environment;
   final id = env['HEADLESS_VISUAL_CASE']?.trim() ?? '';
-  for (final target in targets.entries) {
-    test('live explainer $id (${target.value.name})', () async {
+  for (final style in const [
+    ChatTurnProviderStyle.anthropicMessages,
+    ChatTurnProviderStyle.openaiChatCompletions,
+  ]) {
+    test('live explainer $id (${style.name})', () async {
       final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: target.value,
+        providerStyle: style,
         enableArtifacts: true,
       );
       addTearDown(harness.dispose);
@@ -68,7 +67,7 @@ void main() {
       if (env['HEADLESS_VISUAL_EXPORT'] == '1') {
         final root =
             await Directory('build/visual-debug').create(recursive: true);
-        final dir = await root.createTemp('$id-${target.value.name}-');
+        final dir = await root.createTemp('$id-${style.name}-');
         await File('${dir.path}/answer.md').writeAsString(answer);
         var index = 0;
         for (final visual in visuals.entries) {
@@ -109,8 +108,7 @@ void main() {
           isNot(contains(ChatEventType.toolError)));
     },
         tags: const ['live-headless-agent'],
-        skip: !id.startsWith('explain-') ||
-            (env[target.key] ?? '').trim().isEmpty,
+        skip: !id.startsWith('explain-') || !isHeadlessLiveEnabled(style),
         timeout: const Timeout(Duration(minutes: 3)));
   }
 }

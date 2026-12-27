@@ -11,9 +11,7 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/debug/debug_cache_panel_projection.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
-import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/configurable_http_llm.dart';
-import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
@@ -96,88 +94,41 @@ class ChatSendLiveTestHarness {
   })  : _workspaceRoots = workspaceRoots,
         _llmTraceEntries = llmTraceEntries;
 
+  /// Check opt-in before reading configuration or creating local test state.
   static Future<ChatSendLiveTestHarness> bootstrap({
-    String? providerId,
-    ChatTurnProviderStyle? providerStyle,
+    required ChatTurnProviderStyle providerStyle,
     bool enableArtifacts = false,
   }) async {
+    if (!isHeadlessLiveEnabled(providerStyle)) {
+      throw StateError(
+          'Headless live provider not enabled for $providerStyle.');
+    }
+    final localDefaults = loadInjectedLocalDefaults();
+    final selection = selectHeadlessLiveProvider(
+      defaults: localDefaults,
+      style: providerStyle,
+    );
+    final selectedProvider = selection.provider;
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     WidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
-    final localDefaults = loadInjectedLocalDefaults();
     final settingsRepository = AppSettingsRepository(
       preferences,
       localDefaultsLoader: () async => localDefaults,
     );
-    if (localDefaults != null) {
-      for (final provider in localDefaults.providers) {
-        await settingsRepository.saveProvider(provider);
-      }
-      final seededProviderId = localDefaults.defaultProviderId;
-      LlmProviderConfig? defaultProvider;
-      if (seededProviderId == null) {
-        if (localDefaults.providers.isNotEmpty) {
-          defaultProvider = localDefaults.providers.first;
-        }
-      } else {
-        for (final provider in localDefaults.providers) {
-          if (provider.id == seededProviderId) {
-            defaultProvider = provider;
-            break;
-          }
-        }
-      }
-      if (defaultProvider != null) {
-        final seededModelId =
-            localDefaults.defaultModelId ?? defaultProvider.models.first.id;
-        await settingsRepository.selectProviderAndModel(
-          providerId: defaultProvider.id,
-          modelId: seededModelId,
-        );
-      }
+    for (final provider in localDefaults.providers) {
+      await settingsRepository.saveProvider(provider);
     }
-    LlmProviderConfig? selectedProvider;
-    String? selectionReason;
-    if (providerId != null) {
-      final provider = await settingsRepository.getProviderById(providerId);
-      if (provider == null) {
-        throw StateError('Unknown provider id: $providerId');
-      }
-      selectedProvider = provider;
-      selectionReason = 'selected from explicit provider id';
-    } else if (providerStyle != null && localDefaults != null) {
-      final selection = selectHeadlessLiveProvider(
-        defaults: localDefaults,
-        style: providerStyle,
-      );
-      selectedProvider = selection.provider;
-      selectionReason = selection.selectionReason;
-    }
-    if (selectedProvider != null) {
-      await settingsRepository.selectProviderAndModel(
-        providerId: selectedProvider.id,
-        modelId: selectedProvider.models.first.id,
-      );
-      debugPrint(
-        'Headless live provider selected: ${selectedProvider.id}'
-        '${selectionReason == null ? '' : ' ($selectionReason)'}',
-      );
-    }
-    final activeProviderStyle = providerStyle ??
-        (selectedProvider == null
-            ? ChatTurnProviderStyle.openaiChatCompletions
-            : const ApiProtocolResolver()
-                .resolveStyle(selectedProvider.baseUrl)
-                .toChatTurnProviderStyle());
-    final providerProfile = selectedProvider == null
-        ? const HeadlessLiveProviderProfile(
-            askUserInteraction: StructuredCheckpointExpectation.required,
-            toolConfirmation: StructuredCheckpointExpectation.required,
-            multiToolContinuation: StructuredCheckpointExpectation.required,
-          )
-        : resolveHeadlessLiveProviderProfile(selectedProvider.id);
+    await settingsRepository.selectProviderAndModel(
+      providerId: selectedProvider.id,
+      modelId: selectedProvider.models.first.id,
+    );
+    debugPrint(
+      'Headless live provider selected: ${selectedProvider.id} '
+      '(${selection.selectionReason})',
+    );
 
     _chatSendLiveDatabaseCounter += 1;
     final databaseName =
@@ -303,23 +254,24 @@ class ChatSendLiveTestHarness {
     );
     // Mirror app wiring. Every attempt observes the sending group’s queue.
     TurnHarness createHarness(FollowUpDispatchQueue queue) => TurnHarness(
-      followUpDispatchQueue: queue,
-      plannerService: AgentPlannerService(
-        llm: llm,
-        toolPolicyService: toolPolicyService,
-        availableTools: runtimeRegistry.getDefinitionsForPlatform('android'),
-      ),
-      turnRepository: turnRepository,
-      turnStepRepository: turnStepRepository,
-      eventRepository: eventRepository,
-      transcriptBuilderService: TranscriptBuilderService(
-        eventRepository: eventRepository,
-      ),
-      turnVerifier: TurnVerifier(),
-      toolCallService: toolCallService,
-      chatStorage: databaseHelper,
-      sessionContextService: sessionContextService,
-    );
+          followUpDispatchQueue: queue,
+          plannerService: AgentPlannerService(
+            llm: llm,
+            toolPolicyService: toolPolicyService,
+            availableTools:
+                runtimeRegistry.getDefinitionsForPlatform('android'),
+          ),
+          turnRepository: turnRepository,
+          turnStepRepository: turnStepRepository,
+          eventRepository: eventRepository,
+          transcriptBuilderService: TranscriptBuilderService(
+            eventRepository: eventRepository,
+          ),
+          turnVerifier: TurnVerifier(),
+          toolCallService: toolCallService,
+          chatStorage: databaseHelper,
+          sessionContextService: sessionContextService,
+        );
 
     final container = ProviderContainer(
       overrides: [
@@ -331,8 +283,8 @@ class ChatSendLiveTestHarness {
         chatServiceFactoryProvider.overrideWithValue(chatService),
         turnHarnessFactoryProvider.overrideWith(
           (ref) => (groupId) => createHarness(
-            ref.read(followUpDispatchQueueProvider(groupId)),
-          ),
+                ref.read(followUpDispatchQueueProvider(groupId)),
+              ),
         ),
         scrollControllerProvider.overrideWith((ref) => ScrollController()),
         textControllerProvider.overrideWith((ref) => TextEditingController()),
@@ -354,8 +306,8 @@ class ChatSendLiveTestHarness {
       databasePath: databaseName,
       fixtureBuilder: fixtureBuilder,
       workspaceRoot: workspaceRoot,
-      activeProviderStyle: activeProviderStyle,
-      providerProfile: providerProfile,
+      activeProviderStyle: providerStyle,
+      providerProfile: resolveHeadlessLiveProviderProfile(selectedProvider.id),
       workspaceRoots: <Directory>[workspaceRoot],
       llmTraceEntries: llmTraceEntries,
     );
@@ -815,7 +767,6 @@ Future<FileToolHostAdapters> _buildTestFileToolHostAdapters(
     writeService: writeService,
   );
 }
-
 
 /// Read only adjacent auto-compaction continuations of this request. Keep
 /// original step indices and provider call IDs in chronological turn order.

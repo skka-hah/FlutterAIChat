@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
-import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 
 import 'headless_live_provider_matrix.dart';
@@ -54,51 +53,44 @@ class HeadlessLiveProviderProfile {
   final StructuredCheckpointExpectation multiToolContinuation;
 }
 
-String? resolveInjectedLocalDefaultsPath({
+/// A live suite runs only when its own protocol has an explicit provider ID.
+bool isHeadlessLiveEnabled(
+  ChatTurnProviderStyle style, {
   Map<String, String>? environment,
+}) =>
+    _styleOverrideKey(style, environment ?? Platform.environment) != null;
+
+/// Read only the selected configuration. A bad override must not cause a
+/// request using another account, even if the checkout has usable defaults.
+LlmLocalDefaults loadInjectedLocalDefaults({
+  Map<String, String>? environment,
+  String defaultPath = 'config/local_defaults.json',
 }) {
-  final resolvedEnvironment = environment ?? Platform.environment;
-  for (final key in const ['LIVE_LLM_LOCAL_DEFAULTS_PATH', 'LOCAL_DEFAULTS_PATH']) {
-    final value = resolvedEnvironment[key]?.trim();
-    if (value != null && value.isNotEmpty) {
-      return value;
-    }
+  final env = environment ?? Platform.environment;
+  final path = (env['LIVE_LLM_LOCAL_DEFAULTS_PATH'] ??
+          env['LOCAL_DEFAULTS_PATH'] ??
+          defaultPath)
+      .trim();
+  if (path.isEmpty) {
+    throw StateError('Empty headless live configuration path.');
   }
-  return null;
+  try {
+    final decoded = jsonDecode(File(path).readAsStringSync());
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException();
+    }
+    return LlmLocalDefaults.fromJson(decoded);
+  } on FileSystemException {
+    throw StateError(
+      'Cannot read headless live configuration. Check LIVE_LLM_LOCAL_DEFAULTS_PATH.',
+    );
+  } on FormatException {
+    // Parser errors can contain fragments of a private configuration.
+    throw const FormatException('Invalid headless live configuration.');
+  }
 }
 
-LlmLocalDefaults? loadInjectedLocalDefaults({
-  Map<String, String>? environment,
-  List<String> fallbackRelativePaths = const [
-    'config/local_defaults.json',
-    '../../config/local_defaults.json',
-  ],
-}) {
-  final injectedPath = resolveInjectedLocalDefaultsPath(
-    environment: environment,
-  );
-  final candidates = <File>[
-    if (injectedPath != null) File(injectedPath),
-    ...fallbackRelativePaths.map(File.new),
-  ];
-  File? file;
-  for (final candidate in candidates) {
-    if (candidate.existsSync()) {
-      file = candidate;
-      break;
-    }
-  }
-  if (file == null) {
-    return null;
-  }
-  final decoded = jsonDecode(file.readAsStringSync());
-  if (decoded is! Map) {
-    return null;
-  }
-  final defaults = LlmLocalDefaults.fromJson(Map<String, dynamic>.from(decoded));
-  return _augmentWithCodexResponsesProvider(defaults);
-}
-
+/// Resolve the requested account from the supplied provider list.
 SelectedHeadlessLiveProvider selectHeadlessLiveProvider({
   required LlmLocalDefaults defaults,
   required ChatTurnProviderStyle style,
@@ -107,58 +99,30 @@ SelectedHeadlessLiveProvider selectHeadlessLiveProvider({
 }) {
   final resolvedEnvironment = environment ?? Platform.environment;
   final overrideId = _styleOverrideKey(style, resolvedEnvironment);
-  if (overrideId != null) {
-    final normalizedOverrideId = _normalizeProviderOverrideId(overrideId);
-    final provider = defaults.providers
-        .where((item) => item.id == normalizedOverrideId)
-        .firstOrNull ??
-        defaults.providers.where((item) => item.id == overrideId).firstOrNull;
-    if (provider == null) {
-      throw StateError(
-        'Injected provider "$overrideId" from ${_styleEnvKey(style)} was not found in local defaults.',
-      );
-    }
-    return SelectedHeadlessLiveProvider(
-      provider: provider,
-      selectionReason:
-          normalizedOverrideId == overrideId
-              ? 'selected from ${_styleEnvKey(style)} override'
-              : 'selected from ${_styleEnvKey(style)} override alias=$overrideId',
-    );
+  final key = _styleEnvKey(style);
+  if (overrideId == null) {
+    throw StateError('Set $key to choose a headless live provider.');
   }
-
-  final matchingProviders = defaults.providers
-      .where((item) => _matchesStyle(item, style, protocolResolver))
-      .toList(growable: false);
-  if (matchingProviders.isEmpty) {
-    throw StateError('No provider matched style $style in local defaults.');
+  final canonicalId = _normalizeProviderOverrideId(overrideId);
+  final provider = defaults.providers
+          .where((item) => item.id == overrideId)
+          .firstOrNull ??
+      defaults.providers.where((item) => item.id == canonicalId).firstOrNull;
+  if (provider == null) {
+    throw StateError(
+        'Provider "$overrideId" from $key is missing in local defaults.');
   }
-
-  final preferredIds = _preferredProviderIds(style);
-  for (final preferredId in preferredIds) {
-    final provider = matchingProviders.where((item) => item.id == preferredId).firstOrNull;
-    if (provider != null) {
-      return SelectedHeadlessLiveProvider(
-        provider: provider,
-        selectionReason: 'selected preferred provider for $style',
-      );
-    }
+  final apiStyle =
+      provider.apiStyle ?? protocolResolver.resolveStyle(provider.baseUrl);
+  if (apiStyle.toChatTurnProviderStyle() != style) {
+    throw StateError(
+        'Provider "${provider.id}" does not match the protocol for $key.');
   }
-
-  final defaultProviderId = defaults.defaultProviderId;
-  if (defaultProviderId != null) {
-    final provider = matchingProviders.where((item) => item.id == defaultProviderId).firstOrNull;
-    if (provider != null) {
-      return SelectedHeadlessLiveProvider(
-        provider: provider,
-        selectionReason: 'selected default provider for $style as fallback',
-      );
-    }
-  }
-
   return SelectedHeadlessLiveProvider(
-    provider: matchingProviders.first,
-    selectionReason: 'selected first matching provider for $style as fallback',
+    provider: provider,
+    selectionReason: provider.id == overrideId
+        ? 'selected from $key override'
+        : 'selected from $key override alias=$overrideId',
   );
 }
 
@@ -171,125 +135,6 @@ String _normalizeProviderOverrideId(String providerId) {
     default:
       return providerId;
   }
-}
-
-LlmLocalDefaults _augmentWithCodexResponsesProvider(LlmLocalDefaults defaults) {
-  final fallbackProvider = _loadCodexResponsesProvider();
-  if (fallbackProvider == null) {
-    return defaults;
-  }
-
-  final providers = <LlmProviderConfig>[
-    fallbackProvider,
-    ...defaults.providers.where((item) => item.id != fallbackProvider.id),
-  ];
-  final defaultProviderId = switch (defaults.defaultProviderId) {
-    'beehears-responses' => fallbackProvider.id,
-    final value => value,
-  };
-
-  return LlmLocalDefaults(
-    defaultProviderId: defaultProviderId,
-    defaultModelId: defaults.defaultModelId,
-    providers: providers,
-    additionalConfig: defaults.additionalConfig,
-    speechInput: defaults.speechInput,
-  );
-}
-
-LlmProviderConfig? _loadCodexResponsesProvider() {
-  try {
-    final environment = Platform.environment;
-    final explicitHome = environment['CODEX_HOME']?.trim();
-    final userHome =
-        environment[Platform.isWindows ? 'USERPROFILE' : 'HOME']?.trim();
-    final String codexHome;
-    if (explicitHome != null && explicitHome.isNotEmpty) {
-      codexHome = explicitHome;
-    } else if (userHome != null && userHome.isNotEmpty) {
-      codexHome = '$userHome/.codex';
-    } else {
-      return null;
-    }
-    final configFile = File('$codexHome/config.toml');
-    final authFile = File('$codexHome/auth.json');
-    if (!configFile.existsSync() || !authFile.existsSync()) {
-      return null;
-    }
-
-    final configText = configFile.readAsStringSync();
-    if (!_tomlContainsResponsesCustomProvider(configText)) {
-      return null;
-    }
-
-    final baseUrl = _extractTomlString(
-      configText,
-      section: 'model_providers.custom',
-      key: 'base_url',
-    );
-    final modelId = _extractTomlString(configText, key: 'model');
-    if (baseUrl == null || modelId == null) {
-      return null;
-    }
-
-    final authJson = jsonDecode(authFile.readAsStringSync());
-    if (authJson is! Map) {
-      return null;
-    }
-    final apiKey = (authJson['OPENAI_API_KEY'] as String?)?.trim();
-    if (apiKey == null || apiKey.isEmpty) {
-      return null;
-    }
-
-    return LlmProviderConfig(
-      id: 'codex-custom-responses',
-      name: 'Codex Custom Responses',
-      apiKey: apiKey,
-      baseUrl: '$baseUrl/responses',
-      models: <LlmProviderModel>[
-        LlmProviderModel(id: modelId, name: modelId),
-      ],
-    );
-  } catch (_) {
-    return null;
-  }
-}
-
-bool _tomlContainsResponsesCustomProvider(String configText) {
-  return configText.contains('[model_providers.custom]') &&
-      configText.contains('wire_api = "responses"');
-}
-
-String? _extractTomlString(
-  String configText, {
-  String? section,
-  required String key,
-}) {
-  final lines = const LineSplitter().convert(configText);
-  var inSection = section == null;
-  for (final line in lines) {
-    final trimmed = line.trim();
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      inSection = section != null && trimmed == '[$section]';
-      continue;
-    }
-    if (!inSection || !trimmed.startsWith('$key = ')) {
-      continue;
-    }
-    final separatorIndex = trimmed.indexOf('=');
-    if (separatorIndex == -1) {
-      continue;
-    }
-    final rawValue = trimmed.substring(separatorIndex + 1).trim();
-    if (!rawValue.startsWith('"') || !rawValue.endsWith('"')) {
-      continue;
-    }
-    final value = rawValue.substring(1, rawValue.length - 1).trim();
-    if (value.isNotEmpty) {
-      return value;
-    }
-  }
-  return null;
 }
 
 HeadlessLiveProviderProfile resolveHeadlessLiveProviderProfile(
@@ -320,43 +165,5 @@ String _styleEnvKey(ChatTurnProviderStyle style) {
       return 'HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS';
     case ChatTurnProviderStyle.anthropicMessages:
       return 'HEADLESS_LIVE_PROVIDER_ANTHROPIC';
-  }
-}
-
-List<String> _preferredProviderIds(ChatTurnProviderStyle style) {
-  switch (style) {
-    case ChatTurnProviderStyle.openaiResponses:
-      return const [
-        'codex',
-        'codex-custom-responses',
-        'beehears-responses',
-        'minimax-responses',
-        'deepseek-responses',
-      ];
-    case ChatTurnProviderStyle.openaiChatCompletions:
-      return const [
-        'minimax-openai-chat-completions',
-        'deepseek-openai-chat-completions',
-        'minimax-openai',
-        'deepseek-openai',
-      ];
-    case ChatTurnProviderStyle.anthropicMessages:
-      return const ['deepseek-anthropic', 'minimax-anthropic'];
-  }
-}
-
-bool _matchesStyle(
-  LlmProviderConfig provider,
-  ChatTurnProviderStyle style,
-  ApiProtocolResolver protocolResolver,
-) {
-  final apiStyle = protocolResolver.resolveStyle(provider.baseUrl);
-  switch (style) {
-    case ChatTurnProviderStyle.openaiResponses:
-      return apiStyle == ApiStyle.responses;
-    case ChatTurnProviderStyle.openaiChatCompletions:
-      return apiStyle == ApiStyle.chatCompletions;
-    case ChatTurnProviderStyle.anthropicMessages:
-      return apiStyle == ApiStyle.anthropicMessages;
   }
 }

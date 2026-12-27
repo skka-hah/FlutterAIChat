@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_test_harness.dart';
 
 void main() {
@@ -73,10 +72,7 @@ void main() {
           expect(answer.finalResponseText, contains('云松小屋'));
         }
       },
-      skip: (Platform.environment['HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS'] ??
-              '')
-          .trim()
-          .isEmpty,
+      skip: !isHeadlessLiveEnabled(ChatTurnProviderStyle.openaiChatCompletions),
       tags: const ['live-headless-agent'],
     );
   }

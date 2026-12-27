@@ -9,6 +9,7 @@ import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_assertions.dart';
 import 'chat_send_live_test_harness.dart';
 
@@ -18,18 +19,12 @@ const _guide = 'create_application__guideline';
 // Each run sends only the natural prompt to a fresh group. No injected
 // selection hints, automatic answers, approvals or follow-up messages.
 void main() {
-  const targets = {
-    'HEADLESS_LIVE_PROVIDER_ANTHROPIC': ChatTurnProviderStyle.anthropicMessages,
-    'HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS':
-        ChatTurnProviderStyle.openaiChatCompletions,
-    'HEADLESS_LIVE_PROVIDER_RESPONSES': ChatTurnProviderStyle.openaiResponses,
-  };
   final env = Platform.environment;
   final id = env['HEADLESS_APPLICATION_CASE']?.trim() ?? '';
-  for (final target in targets.entries) {
-    test('live application $id (${target.value.name})', () async {
+  for (final style in ChatTurnProviderStyle.values) {
+    test('live application $id (${style.name})', () async {
       final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: target.value,
+        providerStyle: style,
         enableArtifacts: true,
       );
       addTearDown(harness.dispose);
@@ -99,7 +94,7 @@ void main() {
       }
     },
         tags: const ['live-headless-agent'],
-        skip: id.isEmpty || (env[target.key] ?? '').trim().isEmpty,
+        skip: id.isEmpty || !isHeadlessLiveEnabled(style),
         timeout: const Timeout(Duration(minutes: 4)));
   }
 }

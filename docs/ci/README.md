@@ -46,7 +46,8 @@ flutter pub get --enforce-lockfile
 dart analyze analysis_options.yaml lib test integration_test scripts tool
 dart run tool/check_product_imports.dart
 mkdir -p build/ci
-flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
+unset RUN_LIVE_SKILL_TEST
+flutter test --no-pub --exclude-tags live-headless-agent \
   --file-reporter json:build/ci/tests.json -r expanded
 CI=true flutter build apk --debug --no-pub --flavor standard -t lib/main.dart
 CI=true python3 -B scripts/ci/audit_android.py standardDebug
@@ -56,6 +57,21 @@ python3 scripts/ci/check_history.py build/ci/tests.json --checks \
 ```
 
 最后一行只在前面的命令全部成功后执行。GitHub Actions 从各步骤的实际结果取得参数。Flutter 报告必须来自同一工作目录和同一次完整运行。隐藏项、跳过项、残缺报告、失败项和其他文件里的同名测试均不能代替已登记的用例。
+
+## 真实请求的测试入口
+
+普通测试不自动选择本机服务。离线回归显式排除 `live-headless-agent`，即使当前终端已设置服务商也不会执行这些用例。GitHub 技能安装测试还需要单独设置 `RUN_LIVE_SKILL_TEST=1`，离线运行前取消该变量。
+
+仅在需要验证真实上游时，提供一个明确的服务商 ID。可用 `LIVE_LLM_LOCAL_DEFAULTS_PATH` 指定与本地默认配置同格式的文件。指定后若文件无效，测试直接失败。未指定时可读取项目内的 `config/local_defaults.json`。不要在报告里打印凭据或文件内容。以下示例会调用上游并可能产生费用。
+
+```bash
+# 先跑一次模拟契约，再按顺序测试指定的两种协议
+bash scripts/run_live_llm_contract_tests.sh minimax-openai minimax-anthropic
+# ID 没有协议提示时，给紧随其后的一个 ID 显式指定 chat-completions、anthropic 或 responses
+bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PROVIDER_ID"
+```
+
+直接执行单个用例时，按协议设置 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS`、`HEADLESS_LIVE_PROVIDER_ANTHROPIC` 或 `HEADLESS_LIVE_PROVIDER_RESPONSES`，并传入具体测试文件。仅传标签不会授权请求。带场景开关的测试还需相应开关。查看[真实协议覆盖范围](../architecture/provider-adapter-runtime-and-live-matrix.md)，确认实际执行了首轮决策和工具往返。
 
 ## 功能演进时如何更新检查
 

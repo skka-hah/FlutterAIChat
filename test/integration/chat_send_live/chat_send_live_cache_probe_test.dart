@@ -3,6 +3,7 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_test_harness.dart';
 
 void main() {
@@ -33,6 +34,7 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !isHeadlessLiveEnabled(ChatTurnProviderStyle.openaiResponses),
   );
 
   test(
@@ -65,6 +67,7 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !isHeadlessLiveEnabled(ChatTurnProviderStyle.openaiChatCompletions),
   );
 
   test(
@@ -77,7 +80,8 @@ void main() {
       harness.clearLlmTraceEntries();
 
       final prompt = _buildLongStablePrompt(
-        tail: 'Case=anthropic_exact_repeat. Reply with ANTHROPIC_REPEAT_OK only.',
+        tail:
+            'Case=anthropic_exact_repeat. Reply with ANTHROPIC_REPEAT_OK only.',
       );
       final messages = _summaryMessages(prompt);
       await harness.summarizeMessages(messages);
@@ -92,6 +96,7 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !isHeadlessLiveEnabled(ChatTurnProviderStyle.anthropicMessages),
   );
 }
 

@@ -125,7 +125,7 @@ flutter pub get --enforce-lockfile
 dart analyze analysis_options.yaml lib test integration_test scripts tool
 dart run tool/check_product_imports.dart
 mkdir -p build/ci
-flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
+flutter test --no-pub --exclude-tags live-headless-agent \
   --file-reporter json:build/ci/tests.json -r expanded
 export CI=true
 flutter build apk --debug --no-pub --flavor standard -t lib/main.dart

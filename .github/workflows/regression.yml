@@ -52,7 +52,7 @@ jobs:
       - name: Run offline unit, widget and simulated integration tests
         run: |
           mkdir -p build/ci
-          flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
+          flutter test --no-pub --exclude-tags live-headless-agent \
             --file-reporter json:build/ci/tests.json -r expanded
       - name: Compile and inspect Standard Debug with an invalid Labs path
         id: android

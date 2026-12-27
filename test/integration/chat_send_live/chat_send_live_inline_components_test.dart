@@ -8,10 +8,17 @@ import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../test_utils/local_test_provider_selector.dart';
 import 'chat_send_live_assertions.dart';
 import 'chat_send_live_test_harness.dart';
 
 void main() {
+  final style = isHeadlessLiveEnabled(ChatTurnProviderStyle.anthropicMessages)
+      ? ChatTurnProviderStyle.anthropicMessages
+      : ChatTurnProviderStyle.openaiChatCompletions;
+  final enabled =
+      Platform.environment['HEADLESS_LIVE_INLINE_COMPONENTS'] == '1' &&
+          isHeadlessLiveEnabled(style);
   const cases = {
     'inline-stores': [InlineKind.bar],
     'inline-weather': [InlineKind.slider],
@@ -25,12 +32,7 @@ void main() {
     for (var trial = 1; trial <= 2; trial++) {
       test('live native answer ${entry.key} attempt $trial', () async {
         final harness = await ChatSendLiveTestHarness.bootstrap(
-            providerStyle:
-                (Platform.environment['HEADLESS_LIVE_PROVIDER_ANTHROPIC'] ?? '')
-                        .isNotEmpty
-                    ? ChatTurnProviderStyle.anthropicMessages
-                    : ChatTurnProviderStyle.openaiChatCompletions,
-            enableArtifacts: true);
+            providerStyle: style, enableArtifacts: true);
         addTearDown(harness.dispose);
         final library = await AssetDebugTestCaseLoader().load();
         final item = library.allCases.singleWhere((c) => c.id == entry.key);
@@ -72,7 +74,7 @@ void main() {
         expect(kinds, containsAll(entry.value));
       },
           tags: const ['live-headless-agent'],
-          skip: Platform.environment['HEADLESS_LIVE_INLINE_COMPONENTS'] != '1',
+          skip: !enabled,
           timeout: const Timeout(Duration(minutes: 3)));
     }
   }
