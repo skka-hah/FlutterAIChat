@@ -23,7 +23,7 @@ Keep [historical regression checks](docs/ci/README.md) linked to their actual as
 - Both Android products support opt-in recent photos in the composer. Check permission state on open and request image access only on explicit action. Keep system picking available after denial. Device-control services and permissions stay out of Standard.
 - Resolve the current session owner before dispatching, paginating, restoring or confirming. Preserve unsupported external records and refuse invalid bindings. Never fall back to local Agent execution. Connection changes invalidate old callbacks and approvals.
 - Use `com.skka` for first-party application identifiers. Changing an Android application ID creates a new install with separate data. Only run upgrade drills with a matching application ID and signing certificate.
-- Keep `scripts/android_targets.json`, Android flavors, `scripts/ci/android_policy.json`, installation scripts and CI checks aligned. Do not sign or publish Labs through Standard channels. Debug-only configuration and test cases stay out of common assets. Only distribute the Web output checked by `bash scripts/build_web_release.sh`.
+- Keep `scripts/android_targets.json`, Android flavors, `scripts/ci/android_policy.json`, installation scripts and CI checks aligned. Do not sign or publish Labs through Standard channels. Debug-only configuration and test cases stay out of common assets. The signed local iOS install script may copy `config/local_defaults.json` into the installed app's private Application Support directory for Release testing; never bundle that file into Release resources or distribute it. Only distribute the Web output checked by `bash scripts/build_web_release.sh`.
 
 ### Run and debug
 
@@ -175,7 +175,7 @@ To add or extend provider support:
 - Run `python3 scripts/lint_private_paths.py` before committing to check staged additions for common private path formats. Use `python3 scripts/lint_private_paths.py --all` to scan tracked and non-ignored untracked text files. The GitHub pull request check checks added lines against the merge base. Review response text separately because the repository check cannot inspect chat replies.
 - The app is still internal-only. Unless a task explicitly requires it, do not add backward-compatibility layers, migration shims, fallback parsing for retired schemas, or legacy-preservation code.
 - `assets/debug/test_cases.json` is the single source of truth for debug/e2e manual test cases.
-- `config/local_defaults.json` is a runtime-facing local defaults file; schema changes must consider app boot config, settings fallback behavior, and automation scripts that read it directly.
+- `config/local_defaults.json` is a runtime-facing local defaults file; schema changes must consider app boot config, settings fallback behavior, and automation scripts that read it directly. Debug loads it from debug-only resources. A signed local iOS Release install receives a private copy through `scripts/ios_install_release.sh`; Release builds must not embed it in app resources.
 - `ChatGroup.workspaceId` may be `NULL` in storage, but runtime must always resolve `NULL` to `.default`.
 - Workspace-scoped files live under `/workspaces/<workspaceId>/...`; file tools should default to the resolved workspace root.
 - `Delete` may delete files and directories under the current resolved workspace. The only other supported scope is the protected memory area described below.

@@ -59,5 +59,72 @@ void main() {
       expect(result.data['query'], '数据库');
       expect(result.data['maxResults'], 3);
     });
+
+    test('accepts query, queries, or both as one bounded term list', () async {
+      final handler = SearchChatHistoryToolHandler(
+        searcher: ({
+          required groupId,
+          required queries,
+          required maxResults,
+          beforeMessageId,
+        }) async =>
+            ToolResult(
+          toolName: 'search_chat_history',
+          status: ToolExecutionStatus.success,
+          data: {'queries': queries, 'maxResults': maxResults},
+        ),
+      );
+
+      Future<Map<String, dynamic>> normalize(Map<String, dynamic> args) async {
+        final result = await handler.normalizeArguments(
+          rawArguments: args,
+          userMessage: '',
+          history: const [],
+          now: DateTime(2026),
+        );
+        expect(result.isValid, isTrue, reason: args.toString());
+        return result.normalizedArguments;
+      }
+
+      expect(await normalize({'query': ' alpha '}), {
+        'query': 'alpha',
+        'maxResults': 3,
+      });
+      expect(
+          await normalize({
+            'queries': ['beta']
+          }),
+          {
+            'queries': ['beta'],
+            'maxResults': 3,
+          });
+      expect(
+          await normalize({
+            'query': ' alpha ',
+            'queries': ['beta', 'alpha'],
+          }),
+          {
+            'queries': ['alpha', 'beta'],
+            'maxResults': 3,
+          });
+      expect(
+          await normalize({
+            'query': null,
+            'queries': ['beta'],
+          }),
+          {
+            'queries': ['beta'],
+            'maxResults': 3,
+          });
+      expect(
+          await normalize({
+            'query': 'alpha',
+            'queries': [],
+          }),
+          {
+            'query': 'alpha',
+            'maxResults': 3,
+          });
+    });
   });
 }

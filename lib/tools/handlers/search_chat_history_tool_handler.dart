@@ -38,8 +38,8 @@ class SearchChatHistoryToolHandler extends ToolHandler {
   final ChatHistoryRangeReader? _rangeReader;
 
   static const _description =
-      'Look up missing context from earlier in this chat. Use either a literal '
-      'query, queries for independent terms in one scan, or a range of '
+      'Look up missing context from earlier in this chat. Use query and/or '
+      'queries for independent terms in one scan, or use a range of '
       'completed text exchanges. Prefer newer instructions '
       'over historical excerpts. This does not search the web or open URLs.';
   static const _range =
@@ -58,7 +58,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english: _description,
           chinese:
-              '查找本对话中缺失的前文。使用 query 搜一个词，用 queries 一次扫描多个独立的字面词，或按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。此工具不联网搜索或读取网址。',
+              '查找本对话中缺失的前文。query 和 queries 可只填一个，也可同时填写并合并扫描；或按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。此工具不联网搜索或读取网址。',
         ),
         isConcurrencySafe: true,
         canReadAlongsideQuestion: true,
@@ -82,14 +82,14 @@ class SearchChatHistoryToolHandler extends ToolHandler {
             ),
             'queries': ToolArgumentProperty(
               type: 'array',
-              minItems: 1,
               maxItems: ToolExecutor.maxHistoryQueries,
               description:
-                  'Search for 1–4 literal terms together. Omit query and range. Results share maxResults.',
+                  'Optionally add independent literal terms to query in one scan; combined total must not exceed 4. Omit or use an empty list when there are no additional terms. Omit range. Results share maxResults.',
               localizedDescription: LocalizedToolText(
                 english:
-                    'Search for 1–4 literal terms together. Omit query and range. Results share maxResults.',
-                chinese: '一次搜索 1 至 4 个字面词，共享 maxResults 条摘录。不填 query 和 range。',
+                    'Optionally add independent literal terms to query in one scan; combined total must not exceed 4. Omit or use an empty list when there are no additional terms. Omit range. Results share maxResults.',
+                chinese:
+                    'query 和 queries 可选填一个或同时填写，合并后最多 4 个字面词；没有额外词时可省略 queries 或传空列表。不填 range。',
               ),
               items: ToolArgumentProperty.string(
                 description: 'One literal term.',
@@ -149,7 +149,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
             : 3;
     if (range != null || before != null) {
       if (query != null ||
-          rawArguments.containsKey('queries') ||
+          (queries != null && (queries is! List || queries.isNotEmpty)) ||
           !(range == 'earliest' && before == null ||
               range == 'earlier' && before is int && before > 0)) {
         return ToolArgumentResolution.invalid(
@@ -163,33 +163,51 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         'maxResults': count.clamp(1, 3),
       });
     }
-    if (rawArguments.containsKey('queries')) {
-      if (rawArguments.containsKey('query') ||
-          queries is! List ||
-          queries.isEmpty ||
-          queries.length > ToolExecutor.maxHistoryQueries ||
+    final terms = <String>[];
+    if (query != null) {
+      if (query is! String || query.trim().isEmpty) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_query',
+          errorSummary: '搜索历史记录失败：缺少有效查询词',
+        );
+      }
+      terms.add(query.trim());
+    }
+    if (queries != null) {
+      if (queries is! List ||
           queries.any((term) => term is! String || term.trim().isEmpty)) {
         return ToolArgumentResolution.invalid(
           errorCode: 'invalid_queries',
-          errorSummary: '请提供 1 至 4 个有效查询词，不能混用其他查询方式',
+          errorSummary: '请提供 1 至 4 个有效查询词',
         );
       }
-      return ToolArgumentResolution.valid({
-        'queries': queries.cast<String>().map((q) => q.trim()).toSet().toList(),
-        'maxResults': count.clamp(1, 10),
-      });
+      terms.addAll(queries.cast<String>().map((term) => term.trim()));
     }
-    if (query is! String || query.trim().isEmpty) {
+    if (terms.length > ToolExecutor.maxHistoryQueries) {
       return ToolArgumentResolution.invalid(
-        errorCode: 'invalid_query',
-        errorSummary: '搜索历史记录失败：缺少有效查询词',
+        errorCode: 'invalid_queries',
+        errorSummary: '请提供不超过 4 个有效查询词',
       );
     }
-
-    return ToolArgumentResolution.valid({
-      'query': query.trim(),
-      'maxResults': count.clamp(1, 10),
-    });
+    if (terms.isNotEmpty) {
+      final normalizedTerms = terms.toSet().toList();
+      return ToolArgumentResolution.valid({
+        if ((queries is List && queries.isNotEmpty) || query == null)
+          'queries': normalizedTerms
+        else
+          'query': normalizedTerms.single,
+        'maxResults': (maxResults is num && maxResults.isFinite
+                ? maxResults.toInt()
+                : terms.length > 3
+                    ? 4
+                    : 3)
+            .clamp(1, 10),
+      });
+    }
+    return ToolArgumentResolution.invalid(
+      errorCode: 'invalid_query',
+      errorSummary: '搜索历史记录失败：缺少有效查询词',
+    );
   }
 
   @override

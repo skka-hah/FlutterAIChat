@@ -176,6 +176,7 @@ python3 -B scripts/ci/audit_android.py labsDebug --payload
 ## iOS 和 Web 隔离验收
 
 - 在安装了 Xcode 和 CocoaPods 的 macOS 主机运行 `bash scripts/build_ios_release.sh`。Flutter 3.35.7 的普通 iOS 构建仍可能登记 `integration_test`。脚本在独立目录中校验锁文件，按实际依赖图去掉该插件和仅由它引入的包，重新核对 Dart 与 Pod 锁、原生登记、Frameworks、隐私声明和资源。当前校验的 Bundle ID 为 `com.skka.aichat.personaldebug`。只输出未签名的 Runner，正式签名、描述文件与真机行为仍需另验。
+- 真机 Release 测试运行 `bash scripts/ios_install_release.sh "$IOS_DEVICE_ID"`。脚本安装后把本机 `config/local_defaults.json` 同步到 app 私有 `Library/Application Support/local_defaults.json`，再验证并启动；该文件不进入 Release app bundle。缺少本机文件时写入空默认值，清除上次测试配置。
 - 运行 `bash scripts/build_web_release.sh`，仅使用脚本打印的新目录。脚本按清单复制公开输入，检查成品文件与入口。工作区的 `web/` 可能存在开发者本地文件，普通 `build/web` 不可直接发布。用干净浏览器上下文在 `http://127.0.0.1:7357` 检查首启、模型设置和网络请求，确认没有读取私有默认值和调试用例。
 
 ## Android 交付

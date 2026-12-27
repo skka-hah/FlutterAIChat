@@ -16,7 +16,7 @@ enum DebugAsset {
   /// Relative key shared by Android's debug assets and the Apple build phase.
   final String key;
 
-  /// Loads a fixed debug resource without probing any path in Profile/Release.
+  /// Loads a fixed debug resource; Release local defaults use app support.
   Future<String> read({AssetBundle? bundle}) async {
     if (!kDebugMode) throw StateError('Debug assets unavailable');
     if (bundle != null) return bundle.loadString(key);

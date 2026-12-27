@@ -120,7 +120,6 @@ void main() {
               reason: entry.key);
           if (entry.key == 'web_search') {
             expect(schema['properties']['queries']['type'], 'array');
-            expect(schema['properties']['queries']['minItems'], 1);
             expect(schema['properties']['queries']['maxItems'], 4);
             expect(schema['properties']['query'], isNot(contains('maxItems')));
             expect(schema['properties']['queries']['items']['type'], 'string');
@@ -171,7 +170,6 @@ void main() {
         expect(schema['properties']['range']['enum'], contains('earliest'));
         final batch = schema['properties']['queries'];
         expect(batch['type'], 'array');
-        expect(batch['minItems'], 1);
         expect(batch['maxItems'], 4);
         expect(batch['items']['type'], 'string');
       }
@@ -200,14 +198,52 @@ void main() {
         expect(result.errorCode, 'invalid_query');
       }
       for (final (args, valid) in const [
-        ({'queries': ['one', 'two']}, true),
-        ({'queries': ['one'], 'query': 'two'}, false),
-        ({'queries': ['one'], 'range': 'earliest'}, false),
-        ({'queries': ['one'], 'beforeTurnId': 3}, false),
+        (
+          {
+            'queries': ['one', 'two']
+          },
+          true
+        ),
+        (
+          {
+            'queries': ['one'],
+            'query': 'two'
+          },
+          true
+        ),
+        (
+          {
+            'queries': ['one'],
+            'range': 'earliest'
+          },
+          false
+        ),
+        (
+          {
+            'queries': ['one'],
+            'beforeTurnId': 3
+          },
+          false
+        ),
         ({'queries': []}, false),
-        ({'queries': ['one', '   ']}, false),
-        ({'queries': ['one', 2]}, false),
-        ({'queries': ['a', 'b', 'c', 'd', 'e']}, false),
+        (
+          {
+            'queries': ['one', '   ']
+          },
+          false
+        ),
+        (
+          {
+            'queries': ['one', 2]
+          },
+          false
+        ),
+        (
+          {
+            'queries': ['a', 'b', 'c', 'd', 'e']
+          },
+          false
+        ),
         ({'range': 'earliest'}, true),
         ({'range': 'earlier', 'beforeTurnId': 2}, true),
         ({'query': 'venue', 'range': 'earliest'}, false),

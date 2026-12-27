@@ -47,7 +47,7 @@ void main() {
           },
         );
 
-    test('requires one valid query form and explicit boolean research mode',
+    test('accepts one or both query fields and validates search inputs',
         () async {
       final handler = WebSearchToolHandler(
         webSearcher: ({required query, maxResults, includeImages = false}) =>
@@ -65,10 +65,6 @@ void main() {
           'queries': ['a', 1]
         },
         {'queries': List.filled(5, 'same')},
-        {
-          'query': 'a',
-          'queries': ['b']
-        },
         {'query': 'a', 'extendedResearch': 'true'},
         {
           'queries': ['a'],
@@ -90,6 +86,51 @@ void main() {
         'maxResults': 5,
         'extendedResearch': true,
       });
+      final combined = await normalize(handler, {
+        'query': ' alpha ',
+        'queries': ['beta', 'alpha'],
+      });
+      expect(combined.normalizedArguments, {
+        'queries': ['alpha', 'beta'],
+        'maxResults': 5,
+      });
+      expect(
+          (await normalize(handler, {
+            'queries': ['beta']
+          }))
+              .isValid,
+          isTrue);
+      expect((await normalize(handler, {'query': 'alpha'})).isValid, isTrue);
+      final scalarWithEmptyBatch = await normalize(handler, {
+        'query': 'alpha',
+        'queries': [],
+      });
+      expect(scalarWithEmptyBatch.isValid, isTrue);
+      expect(scalarWithEmptyBatch.normalizedArguments, {
+        'query': 'alpha',
+        'maxResults': 5,
+      });
+      expect(
+          (await normalize(handler, {
+            'query': null,
+            'queries': ['beta'],
+          }))
+              .isValid,
+          isTrue);
+      expect(
+          (await normalize(handler, {
+            'query': 'alpha',
+            'queries': null,
+          }))
+              .isValid,
+          isTrue);
+      expect(
+          (await normalize(handler, {
+            'query': 'alpha',
+            'queries': ['beta', 'gamma', 'delta', 'epsilon'],
+          }))
+              .isValid,
+          isFalse);
     });
 
     test('parallel unique queries interleave ranked hits under one shared cap',

@@ -62,6 +62,46 @@ void main() {
     expect(settings?.providers.single.models.single.id, 'example');
     expect(bundle.requests, ['config/local_defaults.json']);
   });
+
+  test('iOS release defaults load from the private app support directory',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('local-defaults-');
+    addTearDown(() => directory.delete(recursive: true));
+    await File(path.join(directory.path, 'local_defaults.json')).writeAsString(
+      jsonEncode({
+        'web_search': {'tavily_api_key': 'private-fixture-key'},
+      }),
+    );
+
+    final settings = await AssetLlmLocalDefaultsLoader
+        .loadReleaseDefaultsFromApplicationSupport(
+      directoryProvider: () async => directory,
+    );
+
+    expect(settings?.additionalConfig['web_search.tavily_api_key'],
+        'private-fixture-key');
+  });
+
+  test('missing or empty iOS release defaults clear to no local config',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('local-defaults-');
+    addTearDown(() => directory.delete(recursive: true));
+    Future<Directory> provider() async => directory;
+    expect(
+      await AssetLlmLocalDefaultsLoader
+          .loadReleaseDefaultsFromApplicationSupport(
+              directoryProvider: provider),
+      isNull,
+    );
+    await File(path.join(directory.path, 'local_defaults.json'))
+        .writeAsString('{}');
+    expect(
+      await AssetLlmLocalDefaultsLoader
+          .loadReleaseDefaultsFromApplicationSupport(
+              directoryProvider: provider),
+      isNull,
+    );
+  });
 }
 
 class _DebugBundle extends CachingAssetBundle {

@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 
 import '../models/llm/llm_provider_config.dart';
 import '../models/speech/speech_input_config.dart';
@@ -127,15 +130,38 @@ class AssetLlmLocalDefaultsLoader {
   final AssetBundle? assetBundle;
 
   Future<LlmLocalDefaults?> load() async {
-    if (!kDebugMode) return null;
     try {
-      final raw = await DebugAsset.defaults.read(bundle: assetBundle);
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
-      final defaults = LlmLocalDefaults.fromJson(decoded);
-      return defaults.isEmpty ? null : defaults;
+      if (kDebugMode) {
+        return _parse(await DebugAsset.defaults.read(bundle: assetBundle));
+      }
+      if (!Platform.isIOS) return null;
+      return loadReleaseDefaultsFromApplicationSupport(
+        directoryProvider: getApplicationSupportDirectory,
+      );
     } catch (_) {
       return null;
     }
+  }
+
+  /// Read local install defaults without bundling credentials in a Release app.
+  @visibleForTesting
+  static Future<LlmLocalDefaults?> loadReleaseDefaultsFromApplicationSupport({
+    required Future<Directory> Function() directoryProvider,
+  }) async {
+    try {
+      final directory = await directoryProvider();
+      final file = File(path.join(directory.path, 'local_defaults.json'));
+      if (!await file.exists()) return null;
+      return _parse(await file.readAsString());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static LlmLocalDefaults? _parse(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return null;
+    final defaults = LlmLocalDefaults.fromJson(decoded);
+    return defaults.isEmpty ? null : defaults;
   }
 }
