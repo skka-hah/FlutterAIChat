@@ -11,6 +11,7 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/follow_up_mode_provider.dart';
 import 'package:ai_chat/widgets/settings/settings_theme_selector.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/labs/dsh/dsh_connection_providers.dart';
 import 'package:ai_chat/labs/labs_product.dart';
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
@@ -161,7 +162,7 @@ void main() {
     expect(find.text('测试'), findsOneWidget);
 
     final groupTitle = tester.widget<Text>(find.text('模型与运行时'));
-    expect(groupTitle.style?.fontFamily, 'SourceSerif4');
+    expect(groupTitle.style?.fontFamily, AppTypography.uiFontFamily);
     expect(groupTitle.style?.fontWeight, FontWeight.w500);
     expect(groupTitle.style?.fontSize, 13);
   });
@@ -799,7 +800,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.bySemanticsLabel('正在载入设置'), findsOneWidget);
+    expect(find.byType(ActionMark), findsOneWidget);
     expect(find.text('模型与运行时'), findsNothing);
     expect(tester.takeException(), isNull);
 
@@ -810,6 +812,7 @@ void main() {
 
     expect(find.text('模型与运行时'), findsOneWidget);
     expect(find.text('工具与安全'), findsOneWidget);
+    expect(find.text('正在载入设置'), findsNothing);
   });
 }
 

@@ -16,6 +16,8 @@ import '../providers/chat_model_selection_provider.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
 import '../widgets/settings/chat_preferences_panel.dart';
+import '../widgets/settings/skill_install_sheet.dart';
+import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
 import '../widgets/settings/settings_theme_selector.dart';
@@ -44,7 +46,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _didScheduleBootstrapReadyLoad = false;
   bool _isLoading = true;
   bool _isTestingModel = false;
-  bool _isLoadingSkills = true;
   bool _isInstallingSkill = false;
   ToolExecutionMode _toolExecutionMode = ToolExecutionMode.balanced;
   DuplicateSkillInvocationMode _duplicateSkillInvocationMode =
@@ -122,7 +123,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     setState(() {
       _skills = skills;
-      _isLoadingSkills = false;
     });
   }
 
@@ -212,80 +212,58 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _openSkillManagement() async {
-    final result = await showAppBottomSheet<String>(
+    if (_isInstallingSkill) return;
+    final url = await showAppBottomSheet<String>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
-      title: '安装 Skill',
-      subtitle: '输入公开 GitHub 仓库或 tree 子目录 URL。推荐直接填写 skill 子目录地址。',
-      bodyPadding: EdgeInsets.fromLTRB(
-        Theme.of(context).extension<AppSpacing>()!.lg,
-        Theme.of(context).extension<AppSpacing>()!.sm,
-        Theme.of(context).extension<AppSpacing>()!.lg,
-        Theme.of(context).extension<AppSpacing>()!.lg,
-      ),
-      body: _SkillQuickManageSheet(
+      title: '管理 Skills',
+      body: SkillInstallSheet(
         skills: _skills,
-        isLoading: _isLoadingSkills,
-        isInstalling: _isInstallingSkill,
-        duplicateMode: _duplicateSkillInvocationMode,
-        latestInstallUrl: _latestSkillInstallUrl,
-        onReloadModeChanged: (reload) {
-          _saveDuplicateSkillInvocationMode(
-            reload
-                ? DuplicateSkillInvocationMode.reload
-                : DuplicateSkillInvocationMode.reuse,
-          );
-        },
-        onSkillToggled: _toggleSkill,
+        initialUrl: _latestSkillInstallUrl,
+        resolver: ref.read(gitHubSkillSourceResolverProvider),
+        onToggle: _toggleSkill,
       ),
     );
-    if (result == null || result.trim().isEmpty) {
-      return;
-    }
-    setState(() {
-      _isInstallingSkill = true;
-    });
+    if (!mounted || url == null) return;
+    setState(() => _isInstallingSkill = true);
+    final repository = ref.read(appSettingsRepositoryProvider);
     try {
-      await ref
-          .read(appSettingsRepositoryProvider)
-          .saveLatestSkillInstallUrl(result);
-      await ref
-          .read(skillInstallerServiceProvider)
-          .installFromGitHubUrl(result);
-      await _loadSettings();
-      if (!mounted) {
-        return;
-      }
+      await ref.read(skillInstallerServiceProvider).installFromGitHubUrl(url);
+      await repository.saveLatestSkillInstallUrl(url);
+      if (!mounted) return;
+      _latestSkillInstallUrl = url;
+      ref.invalidate(enabledSkillCatalogProvider);
+      await _loadSkills();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Skill 安装成功')),
       );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
+    } catch (_) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Skill 安装失败: $error')),
+        const SnackBar(content: Text('安装失败，请检查网络和 Skill 目录后重试')),
       );
     } finally {
-      if (mounted) {
-        setState(() {
-          _isInstallingSkill = false;
-        });
-      }
+      if (mounted) setState(() => _isInstallingSkill = false);
     }
   }
 
-  Future<void> _toggleSkill(SkillDescriptor skill, bool enabled) async {
+  Future<List<SkillDescriptor>> _toggleSkill(String id, bool enabled) async {
     final repository = ref.read(appSettingsRepositoryProvider);
     if (enabled) {
-      await repository.enableSkillId(skill.id);
+      await repository.enableSkillId(id);
     } else {
-      await repository.disableSkillId(skill.id);
+      await repository.disableSkillId(id);
     }
-    await _loadSkills();
+    if (mounted) {
+      ref.invalidate(enabledSkillCatalogProvider);
+      await _loadSkills();
+    }
+    return _skills;
   }
 
   Future<void> _testCurrentModel() async {
+    if (_isTestingModel) return;
     final provider = _currentProvider;
     final model = _currentModel;
     if (provider == null || model == null) {
@@ -300,7 +278,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     });
 
     try {
-      final result = await LlmModelTestService().testModel(
+      await LlmModelTestService().testModel(
         provider: provider,
         model: model,
       );
@@ -308,14 +286,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试成功: $result')),
+        const SnackBar(content: Text('模型连接正常')),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试失败: $error')),
+        const SnackBar(content: Text('连接失败，请检查网络、地址和密钥')),
       );
     } finally {
       if (mounted) {
@@ -388,11 +366,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       headerStyle: SettingsHeaderStyle.root,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
-          ? Center(
-              child: MediaQuery.disableAnimationsOf(context)
-                  ? Text('正在载入设置…', style: context.captionStyle)
-                  : const CircularProgressIndicator(semanticsLabel: '正在载入设置'),
-            )
+          ? const Center(child: SettingsActivity(label: '正在载入设置'))
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
@@ -503,6 +477,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       SettingsRow(
                         title: '执行模式',
                         leading: const Icon(Icons.bolt_outlined),
+                        disclosureIcon: Icons.keyboard_arrow_down_rounded,
                         onTap: _openToolExecutionModePicker,
                         trailing: _TrailingTextValue(
                           label: _toolExecutionModeTitle(
@@ -534,9 +509,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       SettingsRow(
                         title: '管理 Skills',
-                        leading: const Icon(Icons.folder_open_outlined),
-                        onTap: _openSkillManagement,
-                        trailing: const SizedBox.shrink(),
+                        leading: _isInstallingSkill
+                            ? working
+                            : const Icon(Icons.folder_open_outlined),
+                        onTap: _isInstallingSkill ? null : _openSkillManagement,
+                        trailing: _isInstallingSkill
+                            ? const Text('安装中')
+                            : const SizedBox.shrink(),
                       ),
                       SettingsRow.toggle(
                         title: '重复调用时重载',
@@ -558,8 +537,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       if (kDebugMode)
                         Consumer(builder: (context, ref, _) {
-                          final idle =
-                              ref.watch(sendPhaseProvider) == ChatSendPhase.idle;
+                          final idle = ref.watch(sendPhaseProvider) ==
+                              ChatSendPhase.idle;
                           return SettingsRow(
                             title: '调试中心',
                             leading: const Icon(Icons.bug_report_outlined),
@@ -871,96 +850,6 @@ class _SelectionListSheet<T> extends StatelessWidget {
         );
       },
       separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
-    );
-  }
-}
-
-class _SkillQuickManageSheet extends StatelessWidget {
-  const _SkillQuickManageSheet({
-    required this.skills,
-    required this.isLoading,
-    required this.isInstalling,
-    required this.duplicateMode,
-    required this.latestInstallUrl,
-    required this.onReloadModeChanged,
-    required this.onSkillToggled,
-  });
-
-  final List<SkillDescriptor> skills;
-  final bool isLoading;
-  final bool isInstalling;
-  final DuplicateSkillInvocationMode duplicateMode;
-  final String? latestInstallUrl;
-  final ValueChanged<bool> onReloadModeChanged;
-  final Future<void> Function(SkillDescriptor skill, bool enabled)
-      onSkillToggled;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return ListView(
-      shrinkWrap: true,
-      children: [
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-          child: SettingsRow(
-            title: '最近安装来源',
-            subtitle: latestInstallUrl ?? '尚未记录安装来源',
-            trailing: SettingsValueBadge(
-              label: isInstalling
-                  ? '安装中'
-                  : (latestInstallUrl == null ? '无' : '已记录'),
-            ),
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-          child: SettingsRow(
-            title: '重复调用时重载 Skill',
-            subtitle: duplicateMode == DuplicateSkillInvocationMode.reload
-                ? '重复调用会重新读取并加载 skill 内容。'
-                : '重复调用直接复用已加载结果。',
-            trailing: Switch(
-              value: duplicateMode == DuplicateSkillInvocationMode.reload,
-              onChanged: onReloadModeChanged,
-            ),
-          ),
-        ),
-        SizedBox(height: spacing.sm),
-        if (isLoading)
-          const Center(child: CircularProgressIndicator())
-        else if (skills.isEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-            child: Text(
-              '当前没有已安装 skills。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.secondaryText,
-                  ),
-            ),
-          )
-        else
-          ...skills.map(
-            (skill) => Padding(
-              padding: EdgeInsets.fromLTRB(
-                spacing.lg,
-                0,
-                spacing.lg,
-                spacing.sm,
-              ),
-              child: SettingsRow(
-                title: skill.name,
-                subtitle: skill.description,
-                trailing: Switch(
-                  value: skill.isEnabled,
-                  onChanged: (value) => onSkillToggled(skill, value),
-                ),
-              ),
-            ),
-          ),
-      ],
     );
   }
 }
