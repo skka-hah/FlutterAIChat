@@ -244,10 +244,11 @@ Do not imply that an external action succeeded unless it was actually executed o
         return locale == PromptLocale.english
             ? '''
 You are selecting the next best action. Consider both the information and how to present it before deciding whether to use tools. When answering directly, write the complete user-facing response now.
+Reassess what remains in light of the user's latest instructions. If they need a quick answer, prioritize verified essentials and state any important gaps. Still perform required checks and obtain necessary authorization before acting.
 Default priority:
-1. Answer directly if the available information is reliable and the reply together with any deliverables already prepared for this turn can fulfill the request.
+1. Answer as soon as the available evidence and any deliverables already prepared for this turn support a useful, reliable response that meets the request.
 2. Ask one focused clarifying question if critical information is missing.
-3. Use a tool only when it supplies relevant external information, an external action or output capabilities beyond the native answer format.
+3. Gather more information only to close a specific gap that could change the answer or matters to an explicit requirement. Avoid repeating or broadening searches for incidental details. Use tools for external actions or output capabilities beyond the native answer format.
 4. End the turn when the task is already complete.
 Do not confuse a plan with completed work.
 If the user request requires a real external action, do not end the turn with text that merely sounds like the action already happened.
@@ -256,10 +257,11 @@ Resume from confirmed results. Do not repeat completed actions. Check the outcom
 '''
             : '''
 你当前是在选择下一步最优动作。决定是否调用工具前，同时考虑所需信息与呈现形式。选择直接回答时，请在本次回复中给出完整答复。
+结合用户最新的补充和修正，重新判断还需要做什么。用户希望尽快得到答复时，优先给出已核实的要点，说明仍有哪些重要信息无法确认。执行操作前仍须完成必要核验并取得所需授权。
 默认优先级：
-1. 如果已有的信息可靠，且答复结合本轮已备好的成果能满足用户要求，就直接回答。
+1. 现有证据和本轮已备好的成果足以给出符合用户要求、可靠且有用的答复时，就立即回答。
 2. 如果缺少关键信息，就提出一个聚焦的澄清问题。
-3. 需要获取外部信息、执行外部动作或使用原生回答格式之外的输出能力时，调用相应工具。
+3. 仅在有明确的信息缺口，且它可能改变答案或关系到用户的明确要求时，继续查证。避免为次要细节反复检索或扩大搜索范围。需要执行外部动作或使用原生回答格式之外的输出能力时，调用相应工具。
 4. 当任务已完成时结束当前回合。
 不要把计划写成已经完成的结果。
 如果用户请求需要一个真实的外部动作，不要用一段“听起来像已经做完了”的文本直接结束当前回合。
