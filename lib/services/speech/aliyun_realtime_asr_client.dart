@@ -18,9 +18,14 @@ class AliyunAsrEvent {
   /// Human-readable transcript text carried by this event.
   final String text;
 
+  /// End of confirmed speech relative to the first audio sample of this task.
+  /// Missing timestamps and partial hypotheses have no replay boundary.
+  final Duration? audioEnd;
+
   const AliyunAsrEvent({
     required this.type,
     required this.text,
+    this.audioEnd,
   });
 
   const AliyunAsrEvent.partial(String text)
@@ -29,10 +34,11 @@ class AliyunAsrEvent {
           text: text,
         );
 
-  const AliyunAsrEvent.finalResult(String text)
+  const AliyunAsrEvent.finalResult(String text, {Duration? audioEnd})
       : this(
           type: AliyunAsrEventType.finalResult,
           text: text,
+          audioEnd: audioEnd,
         );
 }
 
@@ -79,7 +85,7 @@ class AliyunRealtimeAsrMessageParser {
       return null;
     }
     final sentence = output['sentence'];
-    if (sentence is! Map) {
+    if (sentence is! Map || sentence['heartbeat'] == true) {
       return null;
     }
 
@@ -87,10 +93,23 @@ class AliyunRealtimeAsrMessageParser {
     if (text.isEmpty) {
       return null;
     }
-    final isFinal = sentence['sentence_end'] == true;
-    return isFinal
-        ? AliyunAsrEvent.finalResult(text)
-        : AliyunAsrEvent.partial(text);
+    if (sentence['sentence_end'] != true) return AliyunAsrEvent.partial(text);
+    return AliyunAsrEvent.finalResult(text, audioEnd: _audioEnd(sentence));
+  }
+
+  Duration? _audioEnd(Map sentence) {
+    // Paraformer may supply word timings but no sentence end on a final.
+    // Never use an earlier word or the rounded billable usage.duration.
+    final words = sentence['words'];
+    final last = words is List && words.isNotEmpty ? words.last : null;
+    final end = sentence['end_time'] ?? (last is Map ? last['end_time'] : null);
+    if (end is! int || end <= 0) return null;
+    final begin = sentence['begin_time'];
+    if (begin != null && (begin is! int || begin < 0 || begin >= end)) {
+      return null;
+    }
+    final offset = Duration(milliseconds: end);
+    return offset.inMilliseconds == end ? offset : null;
   }
 }
 
@@ -103,6 +122,7 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
   final SpeechInputConfig _config;
   final AliyunRealtimeAsrMessageParser _parser;
   final AliyunWebSocketConnector _connector;
+  final Duration? _pingInterval;
   final StreamController<AliyunAsrEvent> _eventController =
       StreamController<AliyunAsrEvent>.broadcast();
   final StreamController<Object> _errorController =
@@ -116,12 +136,16 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
   String? _waitingFor;
   bool _isClosed = false;
 
+  /// Set [pingInterval] for sessions that can recover from a silent peer.
+  /// Other sessions retain the WebSocket's default ping behavior.
   DashScopeAliyunRealtimeAsrClient({
     required SpeechInputConfig config,
     AliyunRealtimeAsrMessageParser parser =
         const AliyunRealtimeAsrMessageParser(),
     AliyunWebSocketConnector? connector,
+    Duration? pingInterval,
   })  : _config = config,
+        _pingInterval = pingInterval,
         _parser = parser,
         _connector = connector ?? _defaultConnector;
 
@@ -180,6 +204,7 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
 
     _taskId = _generateTaskId();
     try {
+      if (_pingInterval != null) socket.pingInterval = _pingInterval;
       await _sendAndWait(
           socket,
           'task-started',

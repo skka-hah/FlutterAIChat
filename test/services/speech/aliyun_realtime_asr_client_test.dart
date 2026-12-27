@@ -60,6 +60,7 @@ void main() {
       final start = service.startSession().then((_) => started = true);
       await Future<void>.delayed(Duration.zero);
       final socket = sockets.last;
+      expect(socket.configuredPingIntervals, isEmpty);
       expect(socket.operations, ['run-task']);
       expect(
           socket.task,
@@ -87,6 +88,41 @@ void main() {
     expect(sockets.first.task, isNot(sockets.last.task));
     expect(results, ['一次', '二次']);
     expect(errors, isEmpty);
+  });
+
+  test('opted-in pings are applied to each socket and peer loss is reported',
+      () async {
+    final sockets = <_SessionSocket>[];
+    const interval = Duration(seconds: 2);
+    final client = DashScopeAliyunRealtimeAsrClient(
+      config: const SpeechInputConfig(
+        enabled: true,
+        provider: 'aliyun',
+        endpoint: 'wss://speech.example/ws',
+        apiKey: 'test',
+        sampleRate: 16000,
+        languageHints: ['zh'],
+      ),
+      pingInterval: interval,
+      connector: (_, {headers}) async {
+        final socket = _SessionSocket();
+        sockets.add(socket);
+        return socket;
+      },
+    );
+    addTearDown(client.close);
+    for (var i = 0; i < 2; i++) {
+      final start = client.connect();
+      await Future<void>.delayed(Duration.zero);
+      final socket = sockets.last;
+      expect(socket.configuredPingIntervals, [interval]);
+      socket.emit('task-started');
+      await start;
+      final lost = client.errors.first;
+      await socket.close(WebSocketStatus.goingAway);
+      expect(await lost, isA<StateError>());
+    }
+    expect(sockets, hasLength(2));
   });
 
   test('an unexpected provider stop retires the task, allowing a new attempt',
@@ -126,6 +162,58 @@ void main() {
   });
 
   group('AliyunRealtimeAsrMessageParser', () {
+    AliyunAsrEvent? parseSentence(Map<String, Object?> fields) =>
+        const AliyunRealtimeAsrMessageParser().parseMessage({
+          'header': {'event': 'result-generated'},
+          'payload': {
+            'output': {
+              'sentence': {'text': '第一句', 'sentence_end': true, ...fields},
+            },
+            'usage': {'duration': 3},
+          },
+        });
+
+    test('only final sentences mark the end of confirmed audio in ms', () {
+      final timing = {
+        'begin_time': 120,
+        'end_time': 1523,
+        'words': [
+          {'end_time': 1480},
+        ],
+      };
+      expect(
+          parseSentence(timing)?.audioEnd, const Duration(milliseconds: 1523));
+      expect(
+          parseSentence({...timing, 'sentence_end': false})?.audioEnd, isNull);
+      expect(parseSentence({...timing, 'heartbeat': true}), isNull);
+      expect(parseSentence({...timing, 'end_time': null})?.audioEnd,
+          const Duration(milliseconds: 1480));
+    });
+
+    test('invalid or missing timing preserves text without guessing a boundary',
+        () {
+      for (final fields in <Map<String, Object?>>[
+        {},
+        {'end_time': null},
+        {'end_time': -42},
+        {'end_time': 0},
+        {'end_time': 10.5},
+        {'end_time': '1250'},
+        {'begin_time': 2000, 'end_time': 1250},
+        {
+          'words': [
+            {'end_time': 300},
+            {'end_time': null}
+          ]
+        },
+      ]) {
+        final event = parseSentence(fields);
+        expect(event?.text, '第一句');
+        expect(event?.type, AliyunAsrEventType.finalResult);
+        expect(event?.audioEnd, isNull);
+      }
+    });
+
     test('ignores task-started lifecycle event', () {
       final event = const AliyunRealtimeAsrMessageParser().parseMessage({
         'header': {
@@ -206,6 +294,11 @@ class _LateSocket extends Fake implements WebSocket {
 }
 
 class _SessionSocket extends _LateSocket {
+  final configuredPingIntervals = <Duration?>[];
+
+  @override
+  set pingInterval(Duration? value) => configuredPingIntervals.add(value);
+
   final _events = StreamController<dynamic>();
   final operations = <String>[];
   String? task;

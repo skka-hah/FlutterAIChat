@@ -42,12 +42,14 @@ void main() {
       await errorSub.cancel();
     });
 
-    test('aliyun service relays client partial final and error events', () async {
+    test('aliyun service relays client partial final and error events',
+        () async {
       final client = _FakeAliyunRealtimeAsrClient();
       final service = AliyunSpeechToTextService(client: client);
       final partials = <String>[];
       final finals = <String>[];
       final errors = <Object>[];
+      final segments = service.finalSegments.toList();
 
       final partialSub = service.partialResults.listen(partials.add);
       final finalSub = service.finalResults.listen(finals.add);
@@ -57,7 +59,11 @@ void main() {
       await service.sendAudioFrame(Uint8List.fromList(const [4, 5, 6]));
       client.emit(const AliyunAsrEvent.partial('早上'));
       client.emit(const AliyunAsrEvent.partial('早上好'));
-      client.emit(const AliyunAsrEvent.finalResult('早上好'));
+      const sentence = AliyunAsrEvent.finalResult(
+        '早上好',
+        audioEnd: Duration(milliseconds: 1220),
+      );
+      client.emit(sentence);
       client.emitError(StateError('transport'));
       await Future<void>.delayed(Duration.zero);
       await service.finishSession();
@@ -71,6 +77,7 @@ void main() {
       expect(client.closeCallCount, 1);
       expect(partials, ['早上', '早上好']);
       expect(finals, ['早上好']);
+      expect(await segments, [sentence]);
       expect(errors, hasLength(1));
 
       await partialSub.cancel();
