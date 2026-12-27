@@ -8,8 +8,8 @@ import '../tool_ui_renderer_registry.dart';
 /// A timeline section contains either one visible block or a contiguous process.
 typedef TurnSection = ({AssistantTurnBlock? block, TurnProcess? process});
 
-/// Groups only explicitly identified intermediate content. Unknown text stays
-/// visible, even when a backend does not supply a terminal-answer marker.
+/// Groups intermediate work without changing the transcript. Ordinary text
+/// stays visible even if a backend does not supply a terminal-answer marker.
 class TurnPresentationPolicy {
   const TurnPresentationPolicy(this.registry);
 
@@ -46,12 +46,25 @@ class TurnPresentationPolicy {
       pending.clear();
     }
 
+    String? preparingTurn;
     for (final block in blocks) {
       final source = sourceFor(block);
-      if (_isProcess(block, source)) {
+      if (_isProcess(block, source, preparing: preparingTurn == block.turnId)) {
+        // A guide can be followed by reasoning and a text preamble before
+        // a tool starts. Scope this to one preparation, never to the answer
+        // after the subsequent action or to another conversation turn.
+        if (block.toolResult case final result?) {
+          preparingTurn = registry.findResultRenderer(result.toolName)
+                  is ToolPreparationRenderer
+              ? block.turnId
+              : null;
+        } else if (block.type == AssistantTurnBlockType.toolWorkflow) {
+          preparingTurn = null;
+        }
         pending.add(block);
         continue;
       }
+      preparingTurn = null;
       // Some providers deliver reasoning and the answer in the same message.
       // Split only its display; the original block and answer identity survive.
       final split = (block.type == AssistantTurnBlockType.finalResponse ||
@@ -71,7 +84,8 @@ class TurnPresentationPolicy {
     return sections;
   }
 
-  bool _isProcess(AssistantTurnBlock block, ChatMessage? source) {
+  bool _isProcess(AssistantTurnBlock block, ChatMessage? source,
+      {required bool preparing}) {
     if (source?.attachments.isNotEmpty == true ||
         source?.status == MessageStatus.failed ||
         source?.status == MessageStatus.interrupted ||
@@ -82,6 +96,9 @@ class TurnPresentationPolicy {
       case AssistantTurnBlockType.analysis:
       case AssistantTurnBlockType.finalResponse:
         return block.payload?['isTerminal'] == false ||
+            (preparing &&
+                block.payload?['isRuntimePreview'] == true &&
+                block.payload?['isTerminal'] != true) ||
             ((block.text ?? '').trim().isEmpty &&
                 (block.reasoningText ?? '').trim().isNotEmpty);
       case AssistantTurnBlockType.toolWorkflow:

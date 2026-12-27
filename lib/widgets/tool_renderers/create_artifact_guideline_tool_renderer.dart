@@ -10,7 +10,8 @@ import 'compact_tool_row_renderer.dart';
 
 /// Keeps the artifact guideline step visible as a minimal timeline hint
 /// without surfacing model-facing contract details to the user.
-class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
+class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer
+    implements ToolPreparationRenderer {
   const CreateArtifactGuidelineToolUiRenderer()
       : _toolName = 'create_visualization__guideline',
         _label = '可视化规范';

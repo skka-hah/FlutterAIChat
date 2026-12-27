@@ -14,6 +14,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:ai_chat/widgets/chat_timeline/process_group.dart';
+import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,6 +51,52 @@ List<TurnSection> _sections(List<AssistantTurnBlock> blocks) =>
     _policy.organize(blocks: blocks, active: true, sourceFor: (_) => null);
 
 void main() {
+  test('only an active preparation groups unclassified streaming text', () {
+    const policy = TurnPresentationPolicy(ToolUiRendererRegistry(renderers: [
+      CreateArtifactGuidelineToolUiRenderer(),
+      CreateArtifactGuidelineToolUiRenderer.application(),
+    ]));
+    TurnSection last(List<AssistantTurnBlock> blocks) => policy
+        .organize(blocks: blocks, active: true, sourceFor: (_) => null)
+        .last;
+    final draft = _block(2).copyWith(
+      type: AssistantTurnBlockType.finalResponse,
+      text: '模型正在说明方法',
+      reasoningText: '',
+      payload: {'isRuntimePreview': true},
+    );
+    for (final tool in [
+      'create_visualization__guideline',
+      'create_application__guideline',
+    ]) {
+      final preparation = _block(0, tool: tool);
+      final process = last([preparation, _block(1), draft]).process!;
+      expect(process.blocks.last, same(draft));
+      expect(
+          process.view(TurnPresentationMode.smart, ProcessDisclosure.automatic),
+          ProcessView.preview);
+      expect(
+          process.view(
+              TurnPresentationMode.detailed, ProcessDisclosure.automatic),
+          ProcessView.expanded);
+      // Identical text must remain available as an answer, including after
+      // an unsuccessful guide, another action, or a direct answer handoff.
+      for (final blocks in [
+        [_block(0, tool: tool, failed: true), draft],
+        [preparation, _block(1, tool: 'Read'), draft],
+        [preparation, draft.copyWith(turnId: 'next')],
+        [preparation, draft.copyWith(payload: {})],
+        [
+          preparation,
+          draft.copyWith(
+              payload: {'isRuntimePreview': true, 'isFinalAnswer': true})
+        ],
+      ]) {
+        expect(last(blocks).block, same(blocks.last));
+      }
+    }
+  });
+
   test('only intermediate work groups, preserving order and visible outputs',
       () {
     final blocks = [

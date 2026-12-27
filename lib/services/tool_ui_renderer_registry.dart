@@ -10,6 +10,10 @@ import '../models/tool/tool_result.dart';
 /// in-progress preview. Other tools participate in process grouping by default.
 abstract interface class ToolDeliveryRenderer {}
 
+/// A successful result supplies internal instructions for the next action.
+/// The next unclassified draft belongs with progress until it is confirmed.
+abstract interface class ToolPreparationRenderer {}
+
 /// Lightweight extension point that lets specific tools provide custom UI
 /// while the timeline keeps a default fallback path.
 abstract class ToolUiRenderer {

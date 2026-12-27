@@ -711,6 +711,63 @@ void main() {
     });
 
     testWidgets(
+        'a guide keeps a streaming preamble in details before tool start',
+        (tester) async {
+      const text = '先核对可用的方法。';
+      final user = ChatMessage(
+        id: 11,
+        text: '画个交互图',
+        role: MessageRole.user,
+        status: MessageStatus.completed,
+      );
+      final guide = _buildMessage(
+        id: 12,
+        text: '规范已加载',
+        role: MessageRole.assistant,
+        contentType: MessageContentType.toolResult,
+        payloadJson: const ToolResult(
+          toolName: 'create_visualization__guideline',
+          status: ToolExecutionStatus.success,
+        ).toJson(),
+      );
+      await _pumpMessageList(tester, messages: [user, guide]);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+      );
+      final stream =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      stream.publish(const StreamingContentBlockDeltaEvent(
+        messageId: 'author',
+        contentBlockId: 'prelude',
+        deltaType: StreamingContentDeltaType.text,
+        value: text,
+      ));
+      await tester.pump();
+      expect(find.text(text), findsNothing);
+      await tester.tap(find.text('执行过程'));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsOneWidget);
+      await tester.tap(find.text('执行过程'));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+
+      container.read(selectedMessagesNotifierProvider).setMessages([
+        user,
+        guide,
+        ChatMessage(
+          id: 13,
+          text: text,
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          payloadJson: const {'isFinalAnswer': true},
+        ),
+      ]);
+      stream.clear();
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsOneWidget);
+    });
+
+    testWidgets(
         'tool start moves only the matching streamed plan into details through final handoff',
         (tester) async {
       const plan = '我需要调用设备模块来处理照片。';
