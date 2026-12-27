@@ -77,11 +77,20 @@ void main() {
     final created = <int>{};
     Future<void> send(String input) async {
       final field = find.byKey(const ValueKey('chat-input-field'));
-      await _until(tester, () => field.evaluate().isNotEmpty, 'composer');
       await _until(
           tester,
-          () => container.read(sendPhaseProvider) == ChatSendPhase.idle,
+          () =>
+              field.hitTestable().evaluate().isNotEmpty &&
+              container.read(sendPhaseProvider) == ChatSendPhase.idle &&
+              identical(tester.widget<TextField>(field).controller,
+                  container.read(textControllerProvider)),
           'idle composer');
+      // On macOS the previous send can leave the editor without keyboard focus.
+      await tester.tap(field);
+      await _until(
+          tester,
+          () => tester.widget<TextField>(field).focusNode?.hasFocus == true,
+          'focused composer');
       await tester.enterText(field, input);
       await tester.pump();
       expect(

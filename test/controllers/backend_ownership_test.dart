@@ -407,6 +407,42 @@ void main() {
     expect(local.calls, 0);
   });
 
+  testWidgets(
+      'deletion keeps the focused editor alive until TextField switches',
+      (tester) async {
+    final group = await save(ChatGroup(title: 'old'));
+    final scope = boot();
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+          theme: AppTheme.light(), home: const ChatPage(title: 'chat')),
+    ));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('chat-input-field'));
+    await tester.enterText(input, 'old');
+    await tester.pumpAndSettle();
+    final old = scope.read(activeComposerDraftProvider);
+    final pending = old.beginSubmission();
+    final focus = scope.read(focusNodeProvider);
+    focus.unfocus();
+    await tester.pumpAndSettle();
+    await scope.read(chatControllerProvider).deleteGroup(group.id!);
+    await tester.idle();
+    expect(pending.isLatest, isFalse);
+    expect(tester.widget<TextField>(input).controller, same(old.text));
+    // A desktop focus callback updates the outgoing selection after the
+    // provider has switched but before Flutter has rebuilt the text field.
+    focus.requestFocus();
+    await tester.idle();
+    old.text.selection = const TextSelection.collapsed(offset: 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller, isNot(same(old.text)));
+    expect(scope.read(textControllerProvider).text, isEmpty);
+    expect(() => old.text.addListener(() {}), throwsFlutterError);
+    expect(() => old.document.addListener(() {}), throwsFlutterError);
+  });
+
   for (final theme in AppThemeSpec.builtInThemes()) {
     testWidgets('unavailable history keeps the original editor (${theme.id})',
         (tester) async {

@@ -87,7 +87,18 @@ class ComposerDraft {
   List<ChatAttachment> _photos = const [];
   StateController<List<ChatAttachment>>? _visiblePhotos;
   int _submission = 0;
+  int _mountedEditors = 0;
   bool _disposed = false;
+
+  /// Keep the controllers alive until the input replaces its TextField or
+  /// unmounts. Focus notifications can arrive between selection and rebuild.
+  VoidCallback attachEditor() {
+    _mountedEditors++;
+    return () {
+      _mountedEditors--;
+      if (_disposed && _mountedEditors == 0) _releaseControllers();
+    };
+  }
 
   /// Capture the untrimmed input before handing the request to the controller.
   ComposerSubmission beginSubmission() =>
@@ -106,6 +117,10 @@ class ComposerDraft {
   void _dispose() {
     if (_disposed) return;
     _disposed = true;
+    if (_mountedEditors == 0) _releaseControllers();
+  }
+
+  void _releaseControllers() {
     // A focus change may resolve the replacement draft inside this editor's
     // notification. Retire it now, then dispose after both listener stacks exit.
     scheduleMicrotask(() {

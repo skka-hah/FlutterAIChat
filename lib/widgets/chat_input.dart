@@ -57,6 +57,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     ),
   ];
   TextEditingController? _listenedController;
+  late VoidCallback _releaseEditor;
   ChangeNotifier? _listenedVoiceController;
   FocusNode? _listenedFocusNode;
   OverlayEntry? _slashSuggestionsOverlayEntry;
@@ -71,6 +72,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _listenedController = ref.read(textControllerProvider);
+    _releaseEditor = ref.read(activeComposerDraftProvider).attachEditor();
     if (_listenedController != null) {
       ref
           .read(composerDocumentControllerProvider)
@@ -147,6 +149,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     _listenedController?.removeListener(_handleTextChanged);
     _listenedVoiceController?.removeListener(_handleVoiceStateChanged);
     _listenedFocusNode?.removeListener(_handleFocusChanged);
+    _releaseEditor();
     super.dispose();
   }
 
@@ -375,6 +378,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
         ref.watch(composerDocumentControllerProvider);
     if (!identical(textController, _listenedController)) {
       _listenedController?.removeListener(_handleTextChanged);
+      _releaseEditor();
+      _releaseEditor = ref.read(activeComposerDraftProvider).attachEditor();
       _listenedController = textController..addListener(_handleTextChanged);
       composerDocumentController.setPlainText(textController.text);
       _slashSuggestionsDismissedText = null;
