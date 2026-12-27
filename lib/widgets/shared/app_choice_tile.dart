@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 
-/// One exclusive preference with its consequence visible before selection.
+/// A choice with optional supporting detail and a stable selection marker.
 class AppChoiceTile extends StatelessWidget {
   const AppChoiceTile({
     super.key,
@@ -11,41 +11,90 @@ class AppChoiceTile extends StatelessWidget {
     this.detail,
     required this.selected,
     required this.onSelect,
+    this.compact = false,
+    this.multiSelect = false,
+    this.recommended = false,
   });
 
   final String title;
   final String? detail;
   final bool selected;
-  final VoidCallback onSelect;
+
+  /// A null callback keeps the submitted choice visible but read-only.
+  final VoidCallback? onSelect;
+
+  /// Use inside a shared surface to avoid a separate card for each option.
+  final bool compact;
+
+  /// Independent choices have checkbox visuals and semantics.
+  final bool multiSelect;
+
+  /// Explicit guidance from the question author, independent of selection.
+  final bool recommended;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
-    final radius = BorderRadius.circular(colors.core.radius.lg);
+    final radius = BorderRadius.circular(
+        compact ? colors.core.radius.md : colors.core.radius.lg);
+    final marker = multiSelect
+        ? selected
+            ? Icons.check_box_rounded
+            : Icons.check_box_outline_blank_rounded
+        : compact
+            ? selected
+                ? Icons.check_rounded
+                : null
+            : selected
+                ? Icons.check_circle_rounded
+                : Icons.circle_outlined;
+    final titleText = Text(title,
+        style: context.uiType(15,
+            weight: compact && !selected ? FontWeight.w500 : FontWeight.w600));
     return Semantics(
-      button: true,
-      selected: selected,
-      inMutuallyExclusiveGroup: true,
+      enabled: onSelect != null,
+      button: !multiSelect,
+      selected: multiSelect ? null : selected,
+      checked: multiSelect ? selected : null,
+      inMutuallyExclusiveGroup: !multiSelect,
       child: Material(
+        animationDuration: context.motionDuration(colors.core.motion.quick),
         color: selected
             ? colors.workflowRunning.withValues(alpha: .10)
-            : colors.structuredSurface.withValues(alpha: .65),
+            : compact
+                ? Colors.transparent
+                : colors.structuredSurface.withValues(alpha: .65),
         borderRadius: radius,
         child: InkWell(
           onTap: onSelect,
           borderRadius: radius,
-          child: Padding(
-            padding: EdgeInsets.all(gap.lg),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: compact
+                ? EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.sm)
+                : EdgeInsets.all(gap.lg),
             child: Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(title,
-                          style: context.uiType(15, weight: FontWeight.w600)),
-                      if (detail != null) ...[
+                      if (!recommended)
+                        titleText
+                      else
+                        Wrap(
+                          spacing: gap.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            titleText,
+                            Text('推荐',
+                                style: context.uiType(12,
+                                    color: colors.workflowSuccess)),
+                          ],
+                        ),
+                      if (detail?.isNotEmpty == true) ...[
                         SizedBox(height: gap.xxs),
                         Text(detail!,
                             style: context.uiType(13,
@@ -56,7 +105,7 @@ class AppChoiceTile extends StatelessWidget {
                 ),
                 SizedBox(width: gap.md),
                 Icon(
-                  selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                  marker,
                   color: selected
                       ? colors.workflowRunning
                       : colors.semantic.interaction.border,
