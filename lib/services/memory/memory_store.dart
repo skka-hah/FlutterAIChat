@@ -114,10 +114,34 @@ class MemoryStore {
     return entries;
   }
 
+  Set<String> _indexedPaths(String index) => index
+      .split('\n')
+      .take(200)
+      .map((line) => _pointer.firstMatch(line)?.group(1))
+      .whereType<String>()
+      .toSet();
+
+  /// A side-model selection refers to a snapshot, not a position in the
+  /// latest index. Re-read only the selected topics, never a replacement.
+  Future<List<MemoryTopic>> stillCurrent(List<MemoryTopic> selected) =>
+      _mutations.run(() async {
+        final index = await _read(_index);
+        if (index == null) return <MemoryTopic>[];
+        final paths = _indexedPaths(index);
+        return [
+          for (final topic in selected)
+            if (paths.contains(topic.path) &&
+                await _read(topic.path) == topic._source)
+              topic,
+        ];
+      });
+
   /// Creates a bounded topic or revises one selected from a previous snapshot.
   /// A late background result cannot overwrite a changed or deleted topic.
   Future<void> save({
     MemoryTopic? original,
+    // Automatic writes can lose permission while waiting for other mutations.
+    Future<bool> Function()? canSave,
     required String name,
     required String description,
     required String type,
@@ -140,6 +164,13 @@ class MemoryStore {
         final content =
             '---\nname: $name\ndescription: $description\ntype: $type\n---\n\n${text.trim()}\n';
         final index = await _read(_index) ?? '';
+        // An explicit edit can remove just the index entry. Background
+        // formation must not put the old topic back, even if the file exists.
+        if (canSave != null &&
+            original != null &&
+            !_indexedPaths(index).contains(path)) {
+          return;
+        }
         if (original == null && index.split('\n').length >= 200) {
           throw StateError('Memory index full');
         }
@@ -148,6 +179,7 @@ class MemoryStore {
         if (await _read(path) != original?._source) {
           throw StateError('Topic changed');
         }
+        if (canSave != null && !await canSave()) return;
         final writer = _files.writeService!;
         await writer.writeFile(
             relativePath: 'memories/$path', content: content);

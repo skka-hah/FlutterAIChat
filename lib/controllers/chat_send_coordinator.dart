@@ -868,7 +868,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       userSystemPrompt: prompt ?? '',
       runtimeConfigOverride: runtimeConfigOverride,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
-      memory: createMemorySession(_ref, sideRuntimeConfigOverride),
+      memory: createMemorySession(_ref, sideRuntimeConfigOverride,
+          groupId: run.groupId),
       run: run,
       onPlannerRetryScheduled: (progress) {
         if (run.isCancellationRequested) return;

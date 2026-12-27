@@ -63,10 +63,25 @@ class AppSettingsRepository {
   bool get saveMemoryAutomatically =>
       _preferences.getBool('memory.auto_save') ?? false;
 
+  // In-flight work is local to the process. Repositories backed by the same
+  // preferences must agree when permission was revoked and granted again.
+  static final _memoryRevocations = Expando<({int recall, int save})>();
+
+  /// Independent generations for pending memory selections and writes.
+  ({int recall, int save}) get memoryRevocations =>
+      _memoryRevocations[_preferences] ?? (recall: 0, save: 0);
+
   /// Store independent consent for retrieval and automatic formation.
   Future<void> saveMemoryAccess({bool? recall, bool? save}) async {
-    if (recall != null) await _preferences.setBool('memory.recall', recall);
-    if (save != null) await _preferences.setBool('memory.auto_save', save);
+    final previous = memoryRevocations;
+    _memoryRevocations[_preferences] = (
+      recall: previous.recall + (recall == false ? 1 : 0),
+      save: previous.save + (save == false ? 1 : 0),
+    );
+    await Future.wait([
+      if (recall != null) _preferences.setBool('memory.recall', recall),
+      if (save != null) _preferences.setBool('memory.auto_save', save),
+    ]);
   }
 
   /// Returns the locally configured API key used by the Android DSH host.
