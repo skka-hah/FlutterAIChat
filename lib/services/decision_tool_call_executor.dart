@@ -163,7 +163,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       }
       // Never take a new batch from a plan that predates a pending steer.
       // A singleton can already have a ledger step allocated by the harness.
-      if (sharedStepId == null && _hasWaitingSteer?.call(turn.groupId) == true) {
+      if (sharedStepId == null &&
+          _hasWaitingSteer?.call(turn.groupId) == true) {
         stopReason = 'pending_user_input';
         break;
       }
@@ -229,7 +230,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         }
         yield DecisionToolExecutionUpdate.event(event);
       }
-      final started = preparedCalls.take(preparedCalls.length - deferred.length);
+      final started =
+          preparedCalls.take(preparedCalls.length - deferred.length);
       executedToolCount += started.length;
       if (config.run?.isCancellationRequested == true) break;
       if (deferred.isNotEmpty) stopReason ??= 'pending_user_input';
@@ -418,6 +420,14 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       return;
     }
 
+    // Independent calls see the same turn boundary, including history lookup
+    // anchors and results from earlier batches. Even queued siblings must not
+    // depend on which calls happened to finish first. Keep policy checks and
+    // proposal/result writes per call, and refresh after every batch.
+    final batchEvents = preparedCalls.length > 1
+        ? List<ChatEvent>.unmodifiable(
+            await _eventRepository.listEventsByTurn(turn.id!))
+        : null;
     final controller = StreamController<ChatEvent>();
     final queue = ListQueue<_PreparedDecisionToolCall>.from(preparedCalls);
     Object? fatalError;
@@ -435,7 +445,10 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     }
 
     void scheduleNext() {
-      if (config.run?.isCancellationRequested == true) queue.clear();
+      if (config.run?.isCancellationRequested == true) {
+        onDeferred?.call(queue);
+        queue.clear();
+      }
       // A concurrent batch may have more proposals than free execution slots.
       // Let active calls settle and recheck for withdrawal before closing the
       // unstarted tail. Reads bound to an active question keep its checkpoint.
@@ -460,6 +473,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               config: config,
               providerResponseId: preparedCall.providerResponseId,
               alongsideQuestion: alongsideQuestion,
+              batchEvents: batchEvents,
             )) {
               controller.add(event);
             }
@@ -660,6 +674,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatConfig config,
     String? providerResponseId,
     bool alongsideQuestion = false,
+    List<ChatEvent>? batchEvents,
   }) async* {
     yield await _appendProposal(
       turn: turn,
@@ -681,7 +696,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     unawaited(() async {
       try {
         final currentTurnEvents =
-            await _eventRepository.listEventsByTurn(turn.id!);
+            batchEvents ?? await _eventRepository.listEventsByTurn(turn.id!);
         if (config.run?.isCancellationRequested == true) return;
         final execution = await _toolCallService.executeToolInvocation(
           groupId: turn.groupId,

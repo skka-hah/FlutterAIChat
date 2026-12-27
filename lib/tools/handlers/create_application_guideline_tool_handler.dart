@@ -20,9 +20,9 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
   final Future<Set<String>> Function() _availableModules;
 
   static const _english =
-      'Before the first create_application call, get the mobile design guide, built-in UI patterns and available SDK methods. Reuse the guide for edits while current.';
+      'Read the mobile design guide, built-in UI patterns and available SDK methods. You can batch this call with independent source lookups. Wait for the guide before the first create_application call. Reuse the guide for edits while current.';
   static const _chinese =
-      '首次调用 create_application 前，读取手机应用设计指南、内置样式和可用接口。修改时可复用仍然有效的指南。';
+      '读取手机应用设计指南、内置样式和可用接口。可与独立的资料查证同批调用。首次调用 create_application 前须等待读取结果。修改时可复用仍然有效的指南。';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -33,6 +33,7 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
           chinese: '应用创作指南',
         ),
         descriptionForModel: _english,
+        isConcurrencySafe: true,
         localizedDescriptionForModel: LocalizedToolText(
           english: _english,
           chinese: _chinese,

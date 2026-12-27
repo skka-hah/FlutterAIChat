@@ -29,6 +29,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
           chinese: '可视化创作指南',
         ),
         descriptionForModel: _englishDescription,
+        isConcurrencySafe: true,
         supportedPlatforms: ['android', 'ios', 'macos'],
         argumentSchema: ArtifactIconLookup.schema,
         localizedDescriptionForModel: LocalizedToolText(
@@ -62,15 +63,15 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
 const String _englishDescription = '''
 Read the current host theme, mobile layout and rendering constraints.
 This tool is the required prerequisite for the first version of each visual.
-You can gather source material before or after this call. Apply its result as the required authoring contract for the next `create_visualization` call.
+You can batch this call with independent source lookups. Wait for the guide and follow it when calling `create_visualization`.
 Source is always authored for placement inside the host-provided `#artifact-root`.
 Reuse the result for edits unless it is missing or the theme changed.
 ''';
 
 const String _chineseDescription = '''
 读取当前宿主主题、手机布局和渲染约束。
-每个可视化首次创建前都需读取此规范。可以在读取前后收集所需素材。
-将结果作为下一次 `create_visualization` 的强制编写规范。
+每个可视化首次创建前都需读取此规范。可与独立的资料查证同批调用。
+等待读取结果，再按规范调用 `create_visualization`。
 源码始终只包含放在宿主 `#artifact-root` 内的内容。
 修改同一可视化时复用已有结果，除非规范缺失或主题已变。
 ''';

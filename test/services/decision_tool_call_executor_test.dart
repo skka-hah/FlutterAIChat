@@ -473,10 +473,75 @@ void main() {
       });
     }
 
+    for (final cancel in [false, true]) {
+      test('rechecks stop and steer after loading a batch (stop: $cancel)',
+          () async {
+        final turns = _InMemoryChatTurnRepository();
+        final id = await turns.createTurn(ChatTurn(
+          groupId: 1,
+          status: ChatTurnStatus.running,
+          userInput: '检查文档',
+        ));
+        final events = _InMemoryChatEventRepository();
+        final steps = _InMemoryChatTurnStepRepository();
+        final tools = _TrackingToolCallService(definitionsByName: {});
+        var waiting = false;
+        final executor = DefaultDecisionToolCallExecutor(
+          turnRepository: turns,
+          stepRepository: steps,
+          eventRepository: events,
+          toolCallService: tools,
+          limits: const AgentLoopLimits(),
+          hasWaitingSteer: (_) => waiting,
+        );
+        final runs = AgentRunManager();
+        final run = runs.start(
+            groupId: 1,
+            execute: (run) async {
+              run.bindTurn(id);
+              events.onRead = () {
+                if (cancel) {
+                  runs.cancel(run.runId);
+                } else {
+                  waiting = true;
+                }
+              };
+              final summary = await executor
+                  .executeDecisionToolCalls(
+                    turn: (await turns.getTurn(id))!,
+                    decision: ModelTurnDecision(
+                      toolCalls: _readCalls(['first', 'second']),
+                      assistantMessage: null,
+                      providerState: const {},
+                      isTerminal: false,
+                    ),
+                    config: ChatConfig(systemPrompt: '', run: run),
+                    consecutiveFailures: 0,
+                  )
+                  .last;
+              expect(summary.summary!.executedToolCount, 0);
+              return AgentRunOutcome.completed;
+            })!;
+        expect(await run.done,
+            cancel ? AgentRunOutcome.cancelled : AgentRunOutcome.completed);
+        expect(events.reads, 1);
+        expect(tools.startedKeys, isEmpty);
+        expect(events.events.map((event) => event.eventType),
+            isNot(contains(ChatEventType.toolExecutionStarted)));
+        if (!cancel) {
+          final skipped = await steps.listSteps(id);
+          expect(skipped, hasLength(2));
+          expect(skipped.map((step) => step.resultJson?['reason']),
+              everyElement('pending_user_input'));
+        }
+      });
+    }
+
     test('limits concurrent execution within one concurrency-safe batch',
         () async {
       final turnRepository = _InMemoryChatTurnRepository();
       final stepRepository = _InMemoryChatTurnStepRepository();
+      final eventRepository = _InMemoryChatEventRepository();
       final turnId = await turnRepository.createTurn(
         ChatTurn(
           id: 1,
@@ -484,6 +549,12 @@ void main() {
           status: ChatTurnStatus.running,
           userInput: '并发读取',
         ),
+      );
+      await eventRepository.appendTurnStatus(
+        turnId: turnId,
+        groupId: 1,
+        content: 'continued',
+        continuedFromMessageId: 73,
       );
       final turn = (await turnRepository.getTurn(turnId))!;
       final toolCallService = _TrackingToolCallService(
@@ -505,7 +576,7 @@ void main() {
       final executor = DefaultDecisionToolCallExecutor(
         turnRepository: turnRepository,
         stepRepository: stepRepository,
-        eventRepository: _InMemoryChatEventRepository(),
+        eventRepository: eventRepository,
         toolCallService: toolCallService,
         limits: const AgentLoopLimits(),
         maxConcurrentExecutions: 2,
@@ -528,6 +599,13 @@ void main() {
 
       final summary = updates.last.summary!;
       expect(toolCallService.maxActiveInvocations, 2);
+      expect(eventRepository.reads, 1);
+      final batch = toolCallService.contexts.values.first;
+      expect(toolCallService.contexts.values, everyElement(same(batch)));
+      expect(batch, hasLength(1),
+          reason: 'queued calls see no sibling results');
+      expect(ChatEvent.firstInputMessageId(batch, 1), 73);
+      expect(batch.clear, throwsUnsupportedError);
       expect(toolCallService.executedKeys,
           ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt']);
       expect(summary.executedToolCount, 5);
@@ -846,6 +924,7 @@ void main() {
         () async {
       final turnRepository = _InMemoryChatTurnRepository();
       final stepRepository = _InMemoryChatTurnStepRepository();
+      final eventRepository = _InMemoryChatEventRepository();
       final turnId = await turnRepository.createTurn(
         ChatTurn(
           id: 3,
@@ -879,7 +958,7 @@ void main() {
       final executor = DefaultDecisionToolCallExecutor(
         turnRepository: turnRepository,
         stepRepository: stepRepository,
-        eventRepository: _InMemoryChatEventRepository(),
+        eventRepository: eventRepository,
         toolCallService: toolCallService,
         limits: const AgentLoopLimits(),
         maxConcurrentExecutions: 10,
@@ -956,6 +1035,18 @@ void main() {
 
       final summary = collected.last.summary!;
       expect(summary.executedToolCount, 5);
+      expect(eventRepository.reads, 3,
+          reason: 'two read batches and one write');
+      Iterable<String?> previousResults(String key) =>
+          toolCallService.contexts[key]!
+              .where((event) => event.eventType == ChatEventType.toolResult)
+              .map((event) => event.content);
+      expect(previousResults('read-a.txt'), isEmpty);
+      expect(previousResults('write-c.txt'),
+          unorderedEquals(['read-a.txt done', 'read-b.txt done']));
+      for (final key in ['read-d.txt', 'read-e.txt']) {
+        expect(previousResults(key).last, 'write-c.txt done');
+      }
       expect(summary.shouldStopFurtherExecution, isFalse);
       final steps = await stepRepository.listSteps(turnId);
       expect(
@@ -1115,6 +1206,7 @@ class _TrackingToolCallService extends ToolCallService {
   final Map<String, Completer<ToolPreparationResult>> _pendingCompleters = {};
   final List<String> startedKeys = [];
   final List<String> executedKeys = [];
+  final contexts = <String, List<ChatEvent>>{};
   int activeInvocations = 0;
   int maxActiveInvocations = 0;
 
@@ -1147,6 +1239,7 @@ class _TrackingToolCallService extends ToolCallService {
             .toString();
     startedKeys.add(key);
     executedKeys.add(key);
+    contexts[key] = currentTurnEvents;
     activeInvocations += 1;
     if (activeInvocations > maxActiveInvocations) {
       maxActiveInvocations = activeInvocations;
@@ -1378,6 +1471,8 @@ class _InMemoryChatTurnStepRepository extends ChatTurnStepRepository {
 
 class _InMemoryChatEventRepository extends ChatEventRepository {
   final List<ChatEvent> events = [];
+  int reads = 0;
+  void Function()? onRead;
 
   _InMemoryChatEventRepository() : super(_NoopChatStorage());
 
@@ -1585,6 +1680,8 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
 
   @override
   Future<List<ChatEvent>> listEventsByTurn(int turnId) async {
+    reads++;
+    onRead?.call();
     return events.where((event) => event.turnId == turnId).toList();
   }
 

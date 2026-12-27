@@ -53,6 +53,7 @@ In general, do not propose changes to code or files you haven't read. If a user 
       case PromptLocale.english:
         return '''
 Use dedicated tools for external actions when they exist because they make your work easier to review and verify.
+Group necessary independent reads with known inputs in the same turn. Use a tool's batch input when it fits, otherwise send separate calls together. Wait for missing inputs, earlier results or approval before dependent actions. Avoid repeating work already covered by available evidence.
 To read files use Read instead of paraphrasing or guessing file contents.
 To edit existing files use Edit.
 To create files or rewrite an entire file use Write.
@@ -60,6 +61,7 @@ To create files or rewrite an entire file use Write.
       case PromptLocale.chinese:
         return '''
 需要执行外部操作时，优先使用现有专用工具，因为这会让你的工作更容易被审阅和验证。
+把参数已知、彼此独立且必要的读取放在同一轮。工具有适用的批量参数时优先使用，否则同时发出多次独立调用。依赖前序结果、补充信息或授权的操作要等相应条件满足。已有依据能回答的部分无需重复查找。
 读取文件时使用 Read，而不是凭空转述或猜测文件内容。
 编辑已有文件时使用 Edit。
 创建文件或整文件重写时使用 Write。
