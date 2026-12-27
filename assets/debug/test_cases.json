@@ -990,6 +990,31 @@
       }
     },
     {
+      "id": "file-compare-independent-sources",
+      "group": "file-sandbox-basic",
+      "title": "核对两份场地报价",
+      "summary": "比较两份独立报价，检查是否用到了双方的费用和限制，观察读取能否在同轮完成。",
+      "prompt": "帮我对照 north.md 和 south.md 两份场地报价。我们有 26 个人，哪个能坐下，算上清洁费要多少钱？",
+      "tags": ["file", "read", "comparison"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [
+          {"path": "north.md", "content": "北厅 24 座。租金 600 元，含清洁费。"},
+          {"path": "south.md", "content": "南厅 30 座。租金 720 元，另付清洁费 85 元。"}
+        ],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["assistantToolConfirmation"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "file-read-and-summarize",
       "group": "file-sandbox-basic",
       "title": "读取文件并总结",
