@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'turn_delivery.dart';
+import 'web_lookup_budget.dart';
+import 'prompt/web_lookup_reminder.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -482,7 +484,9 @@ class TurnHarness {
         yield event;
       }
       final transcript = await _transcriptBuilderService.loadTranscript(turnId);
+      final budget = WebLookupBudget.from(currentTurn, transcript, _limits);
       final prepared = await _sessionContextService?.preparePlannerIteration(
+        limits: _limits,
         groupId: currentTurn.groupId,
         currentTurnId: turnId,
         currentTurnTranscript: transcript,
@@ -492,6 +496,7 @@ class TurnHarness {
         final compactionRestart = await _restartCompactedTurn(
           turn: currentTurn,
           compactionResult: compaction,
+          budget: budget,
           config: config,
         );
         if (compactionRestart.boundaryEvent != null) {
@@ -514,6 +519,8 @@ class TurnHarness {
           'iteration': currentTurn.iterationCount,
           'toolCalls': currentTurn.toolCallCount,
           'transcriptEvents': transcript.length,
+          if (budget.used > 0) 'webRoundsUsed': budget.used,
+          if (budget.used > 0) 'webRoundsRemaining': budget.remaining,
         },
       );
       Logger.d(
@@ -527,7 +534,13 @@ class TurnHarness {
       final steps = _stepRepository == null
           ? <ChatTurnStep>[]
           : await _stepRepository!.listSteps(turnId);
-      final carriers = prepared?.carriers ?? _fallbackPlannerCarriers(transcript);
+      final carriers = prepared?.carriers ??
+          [
+            ..._fallbackPlannerCarriers(transcript),
+            if (webLookupReminder(transcript, config.promptLocale,
+                budget: budget) case final hint?)
+              SyntheticCarrier.user(hint),
+          ];
       final group = await _chatStorage.getGroupById(currentTurn.groupId);
       if (group == null) {
         throw StateError(
@@ -580,7 +593,7 @@ class TurnHarness {
         await _turnRepository.incrementIteration(turnId);
         continue;
       }
-      final decision = result ??
+      final decision = (result == null ? null : budget.enforce(result)) ??
           const ModelTurnDecision(
             toolCalls: [],
             assistantMessage: '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。',
@@ -648,6 +661,21 @@ class TurnHarness {
           calls: decision.skippedToolCalls,
           responseId: decisionResponseId,
         );
+        if (!decision.isTerminal &&
+            decision.skippedToolCalls
+                .any((entry) => entry.reason == WebLookupBudget.skipReason)) {
+          // Only an entirely refused decision uses the repair opportunity.
+          // Partial batches can still finish or resume other authorized work.
+          yield await _eventRepository.appendTurnStatus(
+            turnId: turnId,
+            groupId: runtimeTurn.groupId,
+            content: WebLookupBudget.skipReason,
+            continuedFromMessageId: continuedFromMessageId,
+          );
+          continuedFromMessageId = null;
+          await _turnRepository.incrementIteration(turnId);
+          continue;
+        }
       }
       if (decision.toolCalls.isNotEmpty) {
         final reasoningEvent = await _appendVisibleReasoningIfPresent(
@@ -980,6 +1008,7 @@ class TurnHarness {
   Future<_AutoCompactionRestartResult> _restartCompactedTurn({
     required ChatTurn turn,
     required ActiveTurnCompactionApplyResult compactionResult,
+    required WebLookupBudget budget,
     required ChatConfig config,
   }) async {
     await _turnRepository.markCompleted(
@@ -995,7 +1024,7 @@ class TurnHarness {
         providerStyle: turn.providerStyle,
         modelName: turn.modelName,
         providerStateJson:
-            _buildContinuationProviderState(turn, compactionResult),
+            _buildContinuationProviderState(turn, compactionResult, budget),
       ),
     );
     config.run?.bindContinuation(previousTurnId: turn.id!, turnId: continuationTurnId);
@@ -1013,12 +1042,18 @@ class TurnHarness {
   Map<String, dynamic>? _buildContinuationProviderState(
     ChatTurn turn,
     ActiveTurnCompactionApplyResult result,
+    WebLookupBudget budget,
   ) {
     final runtimeContext =
         turn.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
     final context = runtimeContext is Map
         ? Map<String, dynamic>.from(runtimeContext)
         : <String, dynamic>{};
+    if (budget.used > 0 || budget.refused) {
+      context[WebLookupBudget.runtimeKey] = budget.toContinuation();
+    } else {
+      context.remove(WebLookupBudget.runtimeKey);
+    }
     // Keep the parent link even when the summary budget admits no updates.
     // A restart can interrupt the continuation before it emits any events.
     context[ActiveTurnCompactionApplyResult.updatesKey] = {
@@ -1063,7 +1098,11 @@ class TurnHarness {
     if (nextProviderState != null &&
         runtime is Map &&
         runtime[updatesKey] is Map) {
-      nextProviderState[runtimeKey] = {updatesKey: runtime[updatesKey]};
+      nextProviderState[runtimeKey] = {
+        updatesKey: runtime[updatesKey],
+        if (runtime[WebLookupBudget.runtimeKey] is Map)
+          WebLookupBudget.runtimeKey: runtime[WebLookupBudget.runtimeKey],
+      };
     }
     final hasChanges = nextProviderStyle != null ||
         nextModelName != null ||

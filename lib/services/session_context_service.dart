@@ -1,4 +1,6 @@
 import 'attachments/document_input.dart';
+import 'compacted_web_sources.dart';
+import '../models/agent/agent_loop_limits.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat/send_message_request.dart';
@@ -27,6 +29,7 @@ import 'prompt/runtime_user_context_service.dart';
 import 'prompt/user_context_message_builder.dart';
 import 'prompt/repeat_tool_reminder.dart';
 import 'prompt/web_lookup_reminder.dart';
+import 'web_lookup_budget.dart';
 import 'session_runtime_marker_service.dart';
 import 'session_context_projector.dart';
 import 'session_llm_config_resolver.dart';
@@ -364,11 +367,13 @@ class SessionContextService {
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
     required ChatConfig config,
+    AgentLoopLimits limits = const AgentLoopLimits(),
   }) async {
     final state = await buildPlannerContextState(
       groupId: groupId,
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
+      limits: limits,
       config: config,
     );
     if (currentTurnTranscript.isNotEmpty &&
@@ -570,22 +575,23 @@ class SessionContextService {
       final content = event.content?.trim() ?? '';
       if (content.isNotEmpty) updates.add(content);
     }
+    final budget = state.budgetEvaluation;
+    final estimate = _tokenBudgetService.estimateTextTokens;
+    // Reserve the continuation reminder and stay below the next trigger.
+    int remainingRoom() =>
+        budget.autoCompactTriggerTokens -
+        budget.fixedPrefixTokens -
+        budget.toolSchemaTokens -
+        estimate(_continuationText(request, config.promptLocale)) -
+        estimate(text) -
+        1;
     final recent = <String>[];
     if (updates.isNotEmpty) {
       final header = config.promptLocale == PromptLocale.chinese
           ? '本任务的用户补充和已答复选项（按时间顺序，冲突时以较新内容为准）：'
           : 'User updates and answers for this task, oldest to newest. '
               'Later updates supersede conflicting earlier ones:';
-      final budget = state.budgetEvaluation;
-      final estimate = _tokenBudgetService.estimateTextTokens;
-      // Reserve the continuation reminder and stay below the next trigger.
-      final room = budget.autoCompactTriggerTokens -
-          budget.fixedPrefixTokens -
-          budget.toolSchemaTokens -
-          estimate(_continuationText(request, config.promptLocale)) -
-          estimate(text) -
-          1;
-      var available = room.clamp(0, 1024) - estimate(header) - 2;
+      var available = remainingRoom().clamp(0, 1024) - estimate(header) - 2;
       for (final update in updates.reversed) {
         // Only whole entries. If the latest correction cannot fit, do not
         // resurrect an older choice by skipping over it.
@@ -598,6 +604,15 @@ class SessionContextService {
         text = '$text\n\n$header\n${recent.reversed.join('\n')}';
       }
     }
+    // Preserve user updates first. A turn near its web allowance may
+    // need to answer immediately without another chance to recover links.
+    text += compactedWebSources(
+      events: compactedEvents,
+      summary: text,
+      availableTokens: remainingRoom(),
+      estimate: estimate,
+      locale: config.promptLocale,
+    );
     return (
       userInput: currentTurn.userInput,
       summaryText: text,
@@ -680,6 +695,7 @@ class SessionContextService {
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
     required ChatConfig config,
+    AgentLoopLimits limits = const AgentLoopLimits(),
   }) async {
     final snapshot = await _snapshotRepository.getLatestByGroup(groupId);
     final currentTurn = await _chatTurnRepository.getTurn(currentTurnId);
@@ -766,8 +782,10 @@ class SessionContextService {
         : null;
     // Keep changing counts with the runtime context after the tool results.
     // System carriers can be hoisted into the stable prefix by adapters.
-    final progress =
-        webLookupReminder(filteredCurrentTurnTranscript, config.promptLocale);
+    final progress = webLookupReminder(
+        filteredCurrentTurnTranscript, config.promptLocale,
+        budget:
+            WebLookupBudget.from(currentTurn, currentTurnTranscript, limits));
     final repeats =
         repeatToolReminder(filteredCurrentTurnTranscript, config.promptLocale);
     final guidance = [progress, repeats].whereType<String>().join('\n');

@@ -177,6 +177,9 @@ void main() {
     final continuationPlannerInput =
         plannerService.capturedCarrierTexts.last.join('\n');
     expect(continuationPlannerInput, contains('Current Work'));
+    expect(continuationPlannerInput,
+        contains('https://example.com/claude-latest/1'));
+    expect(continuationPlannerInput, isNot(contains('call_web_1')));
     expect(continuationPlannerInput, contains(turn.userInput));
     // Match the reminder for this continuation, regardless of locale or copy.
     final state = await sessionContextService.buildPlannerContextState(
@@ -188,7 +191,8 @@ void main() {
     final reminder = state.continuationReminder!.text;
     expect(reminder.trim(), isNotEmpty);
     final items = plannerService.capturedCarrierTexts.last;
-    final summaryIndex = items.indexWhere((text) => text.contains('Current Work'));
+    final summaryIndex =
+        items.indexWhere((text) => text.contains('Current Work'));
     expect(summaryIndex, isNonNegative);
     expect(items.where((text) => text == reminder), hasLength(1));
     expect(items.indexOf(reminder), greaterThan(summaryIndex));

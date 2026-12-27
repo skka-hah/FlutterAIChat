@@ -28,6 +28,21 @@ class TurnDelivery {
       name == 'create_application' ||
       name == 'generate_image';
 
+  /// Delivery is a planner choice, not an input to the underlying operation.
+  /// Keep the provider's original call intact for transcript replay.
+  static ModelToolCall withoutDeliveryFlag(ModelToolCall call) {
+    if (!supportsTool(call.toolName.trim()) ||
+        !call.arguments.containsKey('final_delivery')) {
+      return call;
+    }
+    return ModelToolCall(
+      providerCallId: call.providerCallId,
+      toolName: call.toolName,
+      arguments: {...call.arguments}..remove('final_delivery'),
+      sequence: call.sequence,
+    );
+  }
+
   static bool requested(List<ModelToolCall> calls) =>
       calls.isNotEmpty &&
       calls.last.arguments['final_delivery'] == true &&

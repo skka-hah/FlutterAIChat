@@ -66,6 +66,36 @@ void main() {
     }
   });
 
+  test(
+      'a partially successful batch counts individual queries and distinct sources',
+      () {
+    final receipt = event(
+        ChatEventType.toolResult,
+        const ToolResult(
+            toolName: 'web_search',
+            providerCallId: 'batch',
+            status: ToolExecutionStatus.success,
+            data: {
+              'queryOutcomes': [
+                {'status': 'success', 'query': 'private search'},
+                {'status': 'success', 'resultCount': 0},
+                {'status': 'failure', 'reason': 'search_timeout'},
+              ],
+              'results': [
+                {
+                  'url': 'https://example.org/one',
+                  'queryIndices': [0]
+                },
+              ]
+            }).toJson());
+    for (final locale in PromptLocale.values) {
+      final hint = webLookupReminder([decision, receipt], locale)!;
+      expect(RegExp(r'\d+').allMatches(hint).map((m) => m[0]),
+          ['1', '2', '1', '0', '1']);
+      expect(hint, isNot(contains('private search')));
+    }
+  });
+
   test('empty results, failed calls and unexecuted calls remain distinct', () {
     final text = webLookupReminder([
       decision,

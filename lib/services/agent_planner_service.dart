@@ -20,6 +20,7 @@ import 'prompt/prompt_builder_service.dart';
 import 'prompt/prompt_locale.dart';
 import 'tool_policy_service.dart';
 import 'turn_delivery.dart';
+import 'web_lookup_budget.dart';
 import '../utils/logger.dart';
 import 'prompt/prompt_stage.dart';
 
@@ -114,8 +115,15 @@ class AgentPlannerService {
         .map((access) => access.definition)
         .toList(growable: false);
     final allowedToolNames = _resolveAllowedToolNames(visibleTools);
+    // Leave the authorization list intact for validation. The harness
+    // acknowledges any stale web proposal as skipped, not unsupported.
+    final budget = WebLookupBudget.from(turn, transcript, limits);
     final plannerToolOptions = _buildPlannerToolOptions(
-      visibleToolAccess,
+      budget.remaining > 0
+          ? visibleToolAccess
+          : visibleToolAccess
+              .where((a) => !WebLookupBudget.covers(a.definition.name))
+              .toList(),
       locale: config.promptLocale,
     );
     final runtimeStreamTraceId = streamingTraceIdForTurn(turn.id!);
@@ -346,7 +354,7 @@ class AgentPlannerService {
       // The model opted in for the original batch. Any removed call requires
       // the planner to review what actually ran before ending this turn.
       for (var i = 0; i < filteredCalls.length; i++) {
-        filteredCalls[i] = _withoutDeliveryFlag(filteredCalls[i]);
+        filteredCalls[i] = TurnDelivery.withoutDeliveryFlag(filteredCalls[i]);
       }
       Logger.i(
         _tag,
@@ -399,23 +407,12 @@ class AgentPlannerService {
   }
 
   String _decisionToolCallFingerprint(ModelToolCall toolCall) {
-    final execution = _withoutDeliveryFlag(toolCall);
-    return '${execution.toolName.trim()}:${_compactJson(execution.arguments)}';
-  }
-
-  // Delivery is a planner choice, not an input to the underlying operation.
-  // Keep the provider's original call intact for transcript replay.
-  ModelToolCall _withoutDeliveryFlag(ModelToolCall call) {
-    if (!TurnDelivery.supportsTool(call.toolName.trim()) ||
-        !call.arguments.containsKey('final_delivery')) {
-      return call;
-    }
-    return ModelToolCall(
-      providerCallId: call.providerCallId,
-      toolName: call.toolName,
-      arguments: {...call.arguments}..remove('final_delivery'),
-      sequence: call.sequence,
-    );
+    final execution = TurnDelivery.withoutDeliveryFlag(toolCall);
+    final name = execution.toolName.trim();
+    final args = WebLookupBudget.covers(name)
+        ? ({...execution.arguments}..remove('extendedResearch'))
+        : execution.arguments;
+    return '$name:${_compactJson(args)}';
   }
 
   String _compactJson(Map<String, dynamic> value) {
