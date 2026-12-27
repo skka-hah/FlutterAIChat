@@ -87,89 +87,157 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   ConsumerState<FinalResponseBlock> createState() => _FinalResponseBlockState();
 }
 
-class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
+class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
+    with WidgetsBindingObserver {
+  static final _nonWhitespace = RegExp(r'\S');
+  GlobalKey? _markdownKey;
+  ScrollPosition? _waitingForScroll;
+  bool _frameScheduled = false;
+  bool _waitingForResume = false;
+  bool _pendingVisibility = true;
   bool _hasReportedFirstVisible = false;
-  String _lastReportedText = '';
   bool _isCopied = false;
   Timer? _copiedResetTimer;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.isStreaming) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _reportVisibilityStages();
-      });
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleVisibilityCheck();
   }
 
   @override
   void didUpdateWidget(covariant FinalResponseBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.isStreaming) {
-      return;
-    }
-    if (oldWidget.text != widget.text ||
-        oldWidget.streamTraceId != widget.streamTraceId ||
+    if (oldWidget.streamTraceId != widget.streamTraceId ||
         oldWidget.streamTurnId != widget.streamTurnId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _reportVisibilityStages();
-      });
+      _hasReportedFirstVisible = false;
+      _pendingVisibility = true;
     }
+    if (oldWidget.text != widget.text || !oldWidget.isStreaming) {
+      _pendingVisibility = true;
+    }
+    _scheduleVisibilityCheck();
   }
 
   @override
   void dispose() {
+    _stopWaiting();
     _copiedResetTimer?.cancel();
     super.dispose();
   }
 
+  void _stopWaiting() {
+    _waitingForScroll?.removeListener(_scheduleVisibilityCheck);
+    _waitingForScroll = null;
+    if (_waitingForResume) {
+      WidgetsBinding.instance.removeObserver(this);
+      _waitingForResume = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _scheduleVisibilityCheck();
+  }
+
+  void _scheduleVisibilityCheck() {
+    if (!widget.isStreaming ||
+        (widget.streamTraceId?.trim().isEmpty ?? true) ||
+        (widget.streamTurnId?.trim().isEmpty ?? true) ||
+        !_nonWhitespace.hasMatch(widget.text)) {
+      _pendingVisibility = false;
+      _stopWaiting();
+      return;
+    }
+    if (!_pendingVisibility || _frameScheduled) return;
+    _markdownKey ??= GlobalKey();
+    _frameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _frameScheduled = false;
+      if (mounted && _pendingVisibility) _reportVisibilityStages();
+    });
+  }
+
+  // Check only the Markdown box's paint path. Cached list rows, Offstage and
+  // a visible title above a clipped answer do not count as visible text.
+  bool _bodyVisible() {
+    final box = _markdownKey?.currentContext?.findRenderObject();
+    if (box is! RenderBox ||
+        !box.attached ||
+        !box.hasSize ||
+        box.size.isEmpty) {
+      return false;
+    }
+    RenderObject anchor = box;
+    var bounds = box.paintBounds;
+    for (RenderObject child = box;
+        child.parent != null;
+        child = child.parent!) {
+      final parent = child.parent!;
+      if (!parent.paintsChild(child)) return false;
+      final clip = parent.describeApproximatePaintClip(child) ??
+          (parent.parent == null ? parent.paintBounds : null);
+      if (clip == null) continue;
+      bounds = MatrixUtils.transformRect(anchor.getTransformTo(parent), bounds);
+      if (!bounds.isFinite || !bounds.overlaps(clip)) return false;
+      bounds = bounds.intersect(clip);
+      anchor = parent;
+    }
+    return true;
+  }
+
   void _reportVisibilityStages() {
-    if (!mounted) {
+    final binding = WidgetsBinding.instance;
+    if (binding.lifecycleState != null &&
+        binding.lifecycleState != AppLifecycleState.resumed) {
+      if (!_waitingForResume) binding.addObserver(this);
+      _waitingForResume = true;
       return;
     }
-    final traceId = widget.streamTraceId?.trim();
-    final turnId = widget.streamTurnId?.trim();
-    final text = widget.text.trim();
-    if (traceId == null ||
-        traceId.isEmpty ||
-        turnId == null ||
-        turnId.isEmpty ||
-        text.isEmpty) {
+    if (!_bodyVisible()) {
+      // A buffered answer can scroll into view without another model delta.
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != _waitingForScroll) {
+        _stopWaiting();
+        _waitingForScroll = position;
+        position?.addListener(_scheduleVisibilityCheck);
+      }
       return;
     }
+    _stopWaiting();
+    _pendingVisibility = false;
+    final traceId = widget.streamTraceId!.trim();
+    final turnId = widget.streamTurnId!.trim();
     final recorder = ref.read(selectedStreamingTraceNotifierProvider);
-    final now = DateTime.now();
-    if (!_hasReportedFirstVisible) {
-      _hasReportedFirstVisible = true;
-      _lastReportedText = widget.text;
-      recorder.recordStage(
-        traceId: traceId,
-        turnId: turnId,
-        stage: StreamingTraceStage.uiFirstVisible,
-        timestamp: now,
-        details: {
-          'source': 'final_response_text',
-          'textLength': widget.text.length,
-          'previewText': widget.text,
-        },
-      );
+    final trace = recorder.activeSnapshot;
+    if (trace != null &&
+        (trace.traceId != traceId ||
+            trace.turnId != turnId ||
+            trace.status != StreamingTraceLifecycleStatus.running)) {
       return;
     }
-    if (_lastReportedText != widget.text) {
-      _lastReportedText = widget.text;
-      recorder.recordStage(
-        traceId: traceId,
-        turnId: turnId,
-        stage: StreamingTraceStage.uiUpdated,
-        timestamp: now,
-        details: {
-          'source': 'final_response_text',
-          'textLength': widget.text.length,
-          'previewText': widget.text,
-        },
-      );
-    }
+    // A recycled row can rejoin an already-visible answer.
+    final first = !_hasReportedFirstVisible &&
+        !(trace?.entries.any((entry) =>
+                entry.stage == StreamingTraceStage.uiFirstVisible &&
+                entry.details['source'] == 'final_response_text') ??
+            false);
+    _hasReportedFirstVisible = true;
+    recorder.recordStage(
+      traceId: traceId,
+      turnId: turnId,
+      stage: first
+          ? StreamingTraceStage.uiFirstVisible
+          : StreamingTraceStage.uiUpdated,
+      timestamp: DateTime.now(),
+      details: {
+        'source': 'final_response_text',
+        'textLength': widget.text.length,
+        // First-visible timing is persisted. Preview text is runtime-only.
+        if (!first)
+          'previewText': String.fromCharCodes(widget.text.runes.take(48)),
+      },
+    );
   }
 
   String get _readableText =>
@@ -271,6 +339,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
         child: ComponentPhase(
           streaming: widget.isStreaming,
           child: FlutterMarkdownImpl(
+            key: _markdownKey,
             data: references?.body ?? widget.text,
             components: widget.components,
           ),
