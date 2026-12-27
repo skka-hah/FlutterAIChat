@@ -288,8 +288,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final activeTurnStatus = ref.watch(activeTurnStatusPresentationProvider);
     final shouldFloatActiveStatus =
         ref.watch(activeTurnStatusFloatingVisibilityProvider);
-    final hasMoreMessages =
-        window?.hasOlder ?? ref.watch<bool>(hasMoreMessagesProvider);
     final bottomOverlayHeight = ref.watch(pendingDecisionExpandedProvider)
         ? ref.watch(pendingDecisionHeightProvider)
         : ref.watch(chatBottomOverlayHeightProvider);
@@ -501,19 +499,10 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         if (index == 0) {
-                          return Center(
-                            key: const ValueKey(
-                                'chat-message-list-load-older-slot'),
-                            child: hasMoreMessages
-                                ? const Padding(
-                                    padding: EdgeInsets.all(8.0),
-                                    child: CircularProgressIndicator(
-                                      key: ValueKey(
-                                        'chat-message-list-load-older-indicator',
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink(),
+                          // HistoryViewport reserves slot zero. Pagination
+                          // availability alone does not mean a request is active.
+                          return const SizedBox.shrink(
+                            key: ValueKey('chat-message-list-load-older-slot'),
                           );
                         }
 

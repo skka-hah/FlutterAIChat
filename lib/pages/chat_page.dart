@@ -10,6 +10,7 @@ import '../theme/app_spacing.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_reading_position_providers.dart';
 import '../providers/task_notifications.dart';
+import '../widgets/animations/action_mark.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
@@ -71,7 +72,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       return;
     }
     Navigator.of(context).popUntil((route) => route.isFirst);
-    if (group.isLocal) ref.read(chatReadingPositionProvider).save(groupId, null);
+    if (group.isLocal) {
+      ref.read(chatReadingPositionProvider).save(groupId, null);
+    }
     await ref.read(chatControllerProvider).selectGroup(group);
     if (mounted && ref.read(currentGroupProvider)?.id == groupId) {
       ref.read(scrollToLatestRequestProvider.notifier).state++;
@@ -89,7 +92,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final selectedGroupId = selectedGroup?.id;
     final unavailable = selectedGroup == null
         ? null
-        : ref.watch(sessionAvailabilityProvider(selectedGroup)).unavailableReason;
+        : ref
+            .watch(sessionAvailabilityProvider(selectedGroup))
+            .unavailableReason;
     final unavailableWithoutHistory = unavailable != null &&
         ref.watch(messagesProvider.select((messages) => messages.isEmpty));
     final backendSessionError = selectedGroupId == null
@@ -196,22 +201,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 )
                               else
                                 const ChatMessageListSkeleton(),
-                              if (isLoadingMore)
-                                Positioned(
-                                  top: MediaQuery.of(context).padding.top,
-                                  left: spacing.lg,
-                                  right: spacing.lg,
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: LinearProgressIndicator(
-                                      minHeight: 3,
-                                      backgroundColor: Colors.transparent,
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        Theme.of(context).colorScheme.primary,
-                                      ),
-                                    ),
-                                  ),
-                                ),
                               if (traceSnapshot != null)
                                 Positioned.fill(
                                   child: GestureDetector(
@@ -264,7 +253,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                                       onNew: chatController
                                                           .createLocalGroup,
                                                     )
-                                                  else if (unavailable == null &&
+                                                  else if (unavailable ==
+                                                          null &&
                                                       backendSessionError !=
                                                           null)
                                                     TextButton.icon(
@@ -449,6 +439,18 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       ),
                     ),
                   ),
+                  if (isLoadingMore && _initialHistorySettled)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + kToolbarHeight,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: FadeTransition(
+                          opacity: _controls,
+                          child: const Center(child: _HistoryProgress()),
+                        ),
+                      ),
+                    ),
                   if (traceSnapshot != null)
                     Positioned(
                       top: 44,
@@ -747,6 +749,41 @@ class _ScrollToBottomButton extends ConsumerWidget {
         action: AppChatIcon.latest,
         nativeGlass: ref.watch(chatNavigationGlassProvider).valueOrNull == true,
         onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+/// One indicator for both paging directions, outside the scrolling rows.
+class _HistoryProgress extends StatelessWidget {
+  const _HistoryProgress();
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    return Semantics(
+      liveRegion: true,
+      label: '正在加载消息',
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: spec.paper,
+          borderRadius: BorderRadius.circular(spec.core.radius.pill),
+          border: Border.all(color: spec.divider),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xxs),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ActionMark(
+                  glyph: ActionGlyph.history, running: true, size: 16),
+              SizedBox(width: gap.xxs),
+              Text('正在加载消息', style: context.captionStyle),
+            ],
+          ),
+        ),
       ),
     );
   }

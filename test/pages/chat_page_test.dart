@@ -28,6 +28,40 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+      'history availability stays quiet and paging has one live indicator',
+      (tester) async {
+    final scope = _createChatPageTestContainer();
+    addTearDown(scope.dispose);
+    _seedShortChatHistory(scope);
+    scope.read(hasMoreMessagesProvider.notifier).state = true;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'Chat'),
+      ),
+    ));
+    await tester.pump();
+    final message = find.text('hello');
+    final before = tester.getTopLeft(message);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('正在加载消息'), findsNothing);
+    scope.read(isLoadingMoreProvider.notifier).state = true;
+    await tester.pump();
+    expect(find.text('正在加载消息'), findsOneWidget);
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is ActionMark && w.glyph == ActionGlyph.history && w.running),
+        findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(tester.getTopLeft(message), before);
+    scope.read(isLoadingMoreProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    expect(find.text('正在加载消息'), findsNothing);
+    expect(tester.getTopLeft(message), before);
+  });
+
   testWidgets('swiping left opens history without losing the current draft',
       (tester) async {
     final scope = _createChatPageTestContainer();
