@@ -95,18 +95,29 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
     ref.listen(modelPickerRequestProvider(group?.id), (_, __) {
       if (!remote) unawaited(_open());
     });
-    final title = remote
-        ? group.backendId.toUpperCase()
-        : current.valueOrNull?.label ?? '选择模型';
+    final failed = !remote && current.hasError && !current.isLoading;
+    final title = failed
+        ? '重试加载模型'
+        : remote
+            ? group.backendId.toUpperCase()
+            : current.valueOrNull?.label ?? '选择模型';
     return TextFieldTapRegion(
       child: ChatTopBarButton(
         buttonKey: const ValueKey('chat-top-model-chip'),
-        tooltip: remote ? '会话后端' : AppChatIcon.model.label,
+        tooltip: failed
+            ? title
+            : remote
+                ? '会话后端'
+                : AppChatIcon.model.label,
         label: title,
         width: 300,
         nativeGlass: widget.nativeGlass,
         action: remote ? null : AppChatIcon.model,
-        onPressed: remote || current.asData?.value == null ? null : _open,
+        onPressed: failed
+            ? () => ref.invalidate(chatModelSelectionProvider)
+            : remote || current.asData?.value == null
+                ? null
+                : _open,
       ),
     );
   }
@@ -142,109 +153,131 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       for (final model in _provider.models)
         if (!names.add(model.displayName)) model.displayName,
     };
-    return ListView.builder(
-      key: ValueKey((_provider.id, _choosingProvider)),
-      shrinkWrap: true,
-      padding: EdgeInsets.fromLTRB(gap.lg, 0, gap.lg, gap.lg),
-      itemCount: items + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(children: [
-                  Expanded(
-                      child: Text(showModels ? '选择模型' : '选择提供方',
-                          style: context.uiType(18, weight: FontWeight.w600))),
-                  const AppSheetCloseButton(),
-                ]),
-                SizedBox(height: gap.xxs),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: gap.xs,
-                  children: [
-                    if (!canSwitch)
-                      Text(_provider.name, style: context.captionStyle)
-                    else
-                      Material(
-                        color: colors.structuredSurface,
-                        borderRadius: radius,
-                        child: InkWell(
-                          borderRadius: radius,
-                          onTap: () => setState(
-                              () => _choosingProvider = !_choosingProvider),
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 44),
-                            padding: EdgeInsets.symmetric(horizontal: gap.md),
-                            child:
-                                Row(mainAxisSize: MainAxisSize.min, children: [
-                              Flexible(
-                                  child: Text(
-                                      showModels ? _provider.name : '返回模型',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.uiType(14,
-                                          weight: FontWeight.w500))),
-                              SizedBox(width: gap.xs),
-                              Icon(
-                                  showModels
-                                      ? Icons.keyboard_arrow_down_rounded
-                                      : Icons.keyboard_arrow_up_rounded,
-                                  size: 16,
-                                  color: colors.secondaryText),
-                            ]),
-                          ),
-                        ),
-                      ),
-                    if (usage != null)
-                      ContextWindowUsageIndicator(
-                        snapshot: usage,
-                        onTap: () => showAppBottomSheet<void>(
-                          context: context,
-                          mode: AppBottomSheetMode.fixed80,
-                          body: ContextWindowBottomSheet(snapshot: usage),
-                        ),
-                      ),
-                  ],
+    final controls = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: gap.xs,
+      children: [
+        if (!canSwitch)
+          Text(_provider.name, style: context.captionStyle)
+        else
+          Semantics(
+            button: true,
+            child: Material(
+              color: colors.structuredSurface,
+              borderRadius: radius,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: () =>
+                    setState(() => _choosingProvider = !_choosingProvider),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  padding: EdgeInsets.symmetric(horizontal: gap.md),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
+                        child: Text(showModels ? _provider.name : '返回模型',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                context.uiType(14, weight: FontWeight.w500))),
+                    SizedBox(width: gap.xs),
+                    Icon(
+                        showModels
+                            ? Icons.keyboard_arrow_down_rounded
+                            : Icons.keyboard_arrow_up_rounded,
+                        size: 16,
+                        color: colors.secondaryText),
+                  ]),
                 ),
-                SizedBox(height: gap.lg),
-                if (items == 0)
-                  Text('这个提供方尚未配置模型。', style: context.captionStyle),
-              ]);
-        }
-
-        final provider =
-            showModels ? _provider : selection.providers[index - 1];
-        final model = showModels ? provider.models[index - 1] : null;
-        final selected = model == null
-            ? provider.id == _provider.id
-            : provider.id == selection.provider?.id &&
-                model.id == selection.model?.id;
-        return Padding(
-          padding: EdgeInsets.only(bottom: gap.xs),
-          child: AppChoiceTile(
-            title: model?.displayName ?? provider.name,
-            detail: model == null
-                ? '${provider.models.length} 个模型'
-                : ambiguous.contains(model.displayName)
-                    ? model.id
-                    : null,
-            selected: selected,
-            onSelect: () {
-              if (model == null) {
-                setState(() {
-                  _provider = provider;
-                  _choosingProvider = false;
-                });
-                return;
-              }
-              Navigator.of(context)
-                  .pop((providerId: provider.id, modelId: model.id));
-            },
+              ),
+            ),
           ),
-        );
-      },
+        if (usage != null)
+          ContextWindowUsageIndicator(
+            snapshot: usage,
+            onTap: () => showAppBottomSheet<void>(
+              context: context,
+              mode: AppBottomSheetMode.fixed80,
+              title: '上下文用量',
+              body: ContextWindowBottomSheet(snapshot: usage),
+            ),
+          ),
+      ],
     );
+    return LayoutBuilder(builder: (context, constraints) {
+      // In landscape or while the keyboard retreats, keep at least one
+      // choice reachable. Only the close control must stay pinned then.
+      final scrollControls = constraints.maxHeight <
+          3 * 44 + MediaQuery.textScalerOf(context).scale(52);
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: gap.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(
+                  child: Semantics(
+                      header: true,
+                      child: Text(showModels ? '选择模型' : '选择提供方',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.uiType(17, weight: FontWeight.w600)))),
+              const AppSheetCloseButton(),
+            ]),
+            if (!scrollControls) controls,
+            Flexible(
+              child: ListView.builder(
+                key: ValueKey((_provider.id, _choosingProvider)),
+                primary: false,
+                shrinkWrap: true,
+                padding: EdgeInsets.only(top: gap.xs, bottom: gap.lg),
+                itemCount: items + 1,
+                itemBuilder: (context, slot) {
+                  if (slot == 0) {
+                    return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (scrollControls) controls,
+                          if (items == 0)
+                            Text('这个提供方尚未配置模型。', style: context.captionStyle),
+                        ]);
+                  }
+                  final index = slot - 1;
+                  final provider =
+                      showModels ? _provider : selection.providers[index];
+                  final model = showModels ? provider.models[index] : null;
+                  final selected = model == null
+                      ? provider.id == _provider.id
+                      : provider.id == selection.provider?.id &&
+                          model.id == selection.model?.id;
+                  return AppChoiceTile(
+                    compact: true,
+                    title: model?.displayName ?? provider.name,
+                    detail: model == null
+                        ? '${provider.models.length} 个模型'
+                        : ambiguous.contains(model.displayName)
+                            ? model.id
+                            : null,
+                    selected: selected,
+                    onSelect: () {
+                      if (model == null) {
+                        setState(() {
+                          _provider = provider;
+                          _choosingProvider = false;
+                        });
+                        return;
+                      }
+                      Navigator.of(context)
+                          .pop((providerId: provider.id, modelId: model.id));
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    });
   }
 }

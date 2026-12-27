@@ -11,6 +11,7 @@ import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
+import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +44,18 @@ const _models = LlmLocalDefaults(
   ],
 );
 
+class _RetryRepository extends AppSettingsRepository {
+  _RetryRepository(super.preferences)
+      : super(localDefaultsLoader: () async => _models);
+  int calls = 0;
+
+  @override
+  Future<List<LlmProviderConfig>> getProviders() async {
+    if (calls++ == 0) throw StateError('unavailable');
+    return super.getProviders();
+  }
+}
+
 final _picker = find.byKey(const ValueKey('chat-top-model-chip'));
 final _sheet = find.byKey(const ValueKey('chat-top-model-menu'));
 
@@ -53,6 +66,7 @@ Future<ProviderContainer> _pump(
   SessionRuntimeConfig? runtime,
   bool dark = false,
   bool debug = false,
+  bool failOnce = false,
   double width = 390,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -61,8 +75,10 @@ Future<ProviderContainer> _pump(
   addTearDown(tester.view.resetPhysicalSize);
   SharedPreferences.setMockInitialValues({});
   final preferences = await SharedPreferences.getInstance();
-  final repository = AppSettingsRepository(preferences,
-      localDefaultsLoader: () async => defaults);
+  final repository = failOnce
+      ? _RetryRepository(preferences)
+      : AppSettingsRepository(preferences,
+          localDefaultsLoader: () async => defaults);
   final scope = ProviderContainer(overrides: [
     sharedPreferencesProvider.overrideWithValue(preferences),
     appSettingsRepositoryProvider.overrideWithValue(repository),
@@ -114,6 +130,54 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('a failed model catalog allows retry without selecting a model',
+      (tester) async {
+    await _pump(tester, failOnce: true);
+    expect(find.text('重试加载模型'), findsOneWidget);
+    await _tap(tester, _picker);
+    expect(find.text('sonnet'), findsOneWidget);
+    expect(_sheet, findsNothing);
+    await _tap(tester, _picker);
+    expect(_sheet, findsOneWidget);
+  });
+
+  testWidgets('long model list keeps provider and close actions pinned',
+      (tester) async {
+    await _pump(tester,
+        defaults: LlmLocalDefaults(
+          defaultProviderId: 'claude',
+          defaultModelId: 'id0',
+          providers: [
+            LlmProviderConfig(
+                id: 'claude',
+                name: 'Claude',
+                apiKey: 'test',
+                baseUrl: 'https://example.org',
+                models: [
+                  for (int i = 0; i < 30; i++)
+                    LlmProviderModel(id: 'id$i', name: '模型 $i'),
+                ]),
+            _models.providers.last,
+          ],
+        ));
+    await _tap(tester, _picker);
+    final close = find.byTooltip('关闭');
+    final provider = find.text('Claude');
+    final origin = tester.getRect(close);
+    final position = tester.getRect(provider);
+    await tester.drag(find.byType(ListView), const Offset(0, -1100));
+    await tester.pumpAndSettle();
+    expect(find.text('模型 29').hitTestable(), findsOneWidget);
+    expect(tester.getRect(close), origin);
+    expect(tester.getRect(provider), position);
+    await _tap(tester, provider);
+    await _tap(tester, find.text('OpenAI'));
+    expect(find.text('gpt-4.1').hitTestable(), findsOneWidget);
+    await _tap(tester, close);
+    expect(_sheet, findsNothing);
+    expect(find.text('模型 0'), findsOneWidget);
+  });
+
   testWidgets(
       'top navigation keeps the model centered and moves context usage into the picker',
       (tester) async {
@@ -124,6 +188,7 @@ void main() {
     await _tap(tester, _picker);
     expect(find.text('54%'), findsOneWidget);
     await _tap(tester, find.text('54%'));
+    expect(find.text('上下文用量'), findsOneWidget);
     expect(find.byKey(const ValueKey('context-window-bottom-sheet')),
         findsOneWidget);
   });
@@ -205,7 +270,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('retired-model · 不可用'), findsOneWidget);
     await _tap(tester, _picker);
-    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+    expect(find.byWidgetPredicate((w) => w is AppChoiceTile && w.selected),
+        findsNothing);
   });
 
   testWidgets(
@@ -215,11 +281,13 @@ void main() {
     await _tap(tester, _picker);
     final width = tester.getSize(_sheet).width;
     expect(width, lessThanOrEqualTo(320));
-    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is AppChoiceTile && w.selected),
+        findsOneWidget);
     await _tap(tester, find.text('Claude'));
     await _tap(tester, find.text('OpenAI'));
     expect(find.text('同名模型'), findsOneWidget);
-    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+    expect(find.byWidgetPredicate((w) => w is AppChoiceTile && w.selected),
+        findsNothing);
     expect(tester.getSize(_sheet).width, width);
     await _tap(tester, find.text('gpt-4.1'));
     expect(find.text('gpt-4.1'), findsOneWidget);
