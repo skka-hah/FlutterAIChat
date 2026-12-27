@@ -3,6 +3,7 @@ import '../services/tool_executor.dart';
 import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../repositories/app_settings_repository.dart';
+import 'core/request_limiter.dart';
 import 'core/tool_runtime_registry.dart';
 import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
@@ -29,8 +30,11 @@ import 'handlers/write_tool_handler.dart';
 
 /// Builds the default runtime registry by wiring built-in tool handlers to the
 /// host adapters exposed by [ToolExecutor].
+/// [maxConcurrentSearchRequests] limits outgoing requests across single,
+/// batched and image searches in this execution.
 ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   required ToolExecutor toolExecutor,
+  int maxConcurrentSearchRequests = 10,
   SkillRuntimeService? skillRuntimeService,
   AppSettingsRepository? appSettingsRepository,
   CreateArtifactToolHandler? createArtifactHandler,
@@ -45,6 +49,20 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   Future<Set<String>> availableModules() async =>
       ApplicationCapabilities.available(
           await appSettingsRepository!.getBlockedToolNames());
+
+  // Count each provider request, including individual queries inside a batch.
+  // The batch's own lower cap leaves capacity for independent single lookups.
+  final searchSlots = RequestLimiter(maxConcurrentSearchRequests);
+  Future<ToolResult> search({
+    required String query,
+    int? maxResults,
+    bool includeImages = false,
+  }) =>
+      searchSlots.run(() => toolExecutor.executeWebSearch(
+            query: query,
+            maxResults: maxResults,
+            includeImages: includeImages,
+          ));
 
   return ToolRuntimeRegistry(
     handlers: [
@@ -71,8 +89,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
         searcher: toolExecutor.executeSearchChatHistory,
         rangeReader: toolExecutor.readChatHistoryRange,
       ),
-      WebSearchToolHandler(webSearcher: toolExecutor.executeWebSearch),
-      ImageSearchToolHandler(webSearcher: toolExecutor.executeWebSearch),
+      WebSearchToolHandler(webSearcher: search),
+      ImageSearchToolHandler(webSearcher: search),
       FetchWebpageToolHandler(
         webpageFetcher: ({
           required groupId,

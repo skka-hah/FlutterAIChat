@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
@@ -27,6 +28,89 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('single, batched and photo searches share slots within one execution',
+      () async {
+    final release = Completer<void>();
+    final fail = Completer<void>();
+    final started = <String>[];
+    final executor = ToolExecutor(
+      chatStorage: _FakeChatStorage(),
+      webSearcher: ({required query, maxResults, includeImages = false}) async {
+        started.add(query);
+        await (query == 'a' ? fail.future : release.future);
+        return ToolResult(
+          toolName: 'web_search',
+          status: ToolExecutionStatus.success,
+          data: {
+            if (includeImages)
+              'images': [
+                {'url': 'https://example.org/$query.jpg', 'description': query},
+              ]
+            else
+              'results': [
+                {'url': 'https://example.org/$query', 'title': query},
+              ],
+          },
+        );
+      },
+    );
+    final registry = buildDefaultToolRuntimeRegistry(
+      toolExecutor: executor,
+      maxConcurrentSearchRequests: 5,
+    );
+    Future<ToolResult> run(String tool, Map<String, dynamic> arguments,
+        {bool separate = false}) {
+      final scope = separate
+          ? buildDefaultToolRuntimeRegistry(
+              toolExecutor: executor, maxConcurrentSearchRequests: 5)
+          : registry;
+      return scope.findHandler(tool)!.execute(ToolExecutionContext(
+            groupId: separate ? 2 : 1,
+            toolName: tool,
+            arguments: arguments,
+            history: const [],
+            now: DateTime(2026),
+          ));
+    }
+
+    final batch = run('web_search', {
+      'queries': ['a', 'b', 'c', 'd'],
+      'maxResults': 4,
+    });
+    final queued = run('web_search', {
+      'queries': ['e', 'f'],
+      'maxResults': 2,
+    });
+    final single = run('web_search', {'query': 'single'});
+    final photos = [
+      for (final subject in ['fir', 'lake'])
+        run('image_search', {'query': subject}),
+    ];
+    final other = run('web_search', {'query': 'other'}, separate: true);
+    expect(started, unorderedEquals(['a', 'b', 'c', 'd', 'single', 'other']));
+
+    // A thrown provider error frees exactly one slot for the next request.
+    fail.completeError(StateError('unavailable'));
+    await Future<void>.delayed(Duration.zero);
+    expect(started, hasLength(7));
+    expect(started.last, 'fir');
+    release.complete();
+    expect((await batch).data['results'], hasLength(3));
+    expect((await queued).data['results'], hasLength(2));
+    expect((await single).status, ToolExecutionStatus.success);
+    expect((await other).status, ToolExecutionStatus.success);
+    final results = await Future.wait(photos);
+    expect(
+      results.map((r) => (r.data['images'] as List).single['description']),
+      ['fir', 'lake'],
+    );
+    expect(
+      started,
+      unorderedEquals(
+          ['a', 'b', 'c', 'd', 'e', 'f', 'single', 'other', 'fir', 'lake']),
+    );
+  });
+
   test('default registry passes the webpage extraction prompt to the fetcher',
       () async {
     final captured = <(int, String, String)>[];

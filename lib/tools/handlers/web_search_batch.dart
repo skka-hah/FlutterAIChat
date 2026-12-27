@@ -1,10 +1,9 @@
 import 'dart:async';
-import 'dart:collection';
 
 import '../../services/tool_executor.dart';
+import '../core/request_limiter.dart';
 
-/// Combines independent queries into one web_search tool result. The request
-/// slots belong to one handler, never to another conversation or image search.
+/// Combines independent queries into one web_search tool result.
 class WebSearchBatch {
   WebSearchBatch(this._search);
 
@@ -12,22 +11,13 @@ class WebSearchBatch {
   static const maxQueries = 4;
   final WebSearcher _search;
 
-  // Simultaneous batch calls share one batch's worth of provider slots.
-  // Single-query calls keep using the planner's normal parallel execution.
-  int _available = maxQueries;
-  final _waiting = Queue<Completer<void>>();
+  // Admit at most one batch's worth of queries to the shared search queue.
+  final _batchSlots = RequestLimiter(maxQueries);
 
   Future<ToolResult> _request(String query, int maxResults) async {
-    if (_available > 0) {
-      _available--;
-    } else {
-      final slot = Completer<void>();
-      _waiting.add(slot);
-      await slot.future;
-    }
     try {
-      return await _search(
-          query: query, maxResults: maxResults, includeImages: false);
+      return await _batchSlots.run(() =>
+          _search(query: query, maxResults: maxResults, includeImages: false));
     } catch (error) {
       // A throwing adapter must not discard successful sibling responses.
       return ToolResult(
@@ -36,12 +26,6 @@ class WebSearchBatch {
         errorMessage:
             error is TimeoutException ? 'search_timeout' : 'search_failed',
       );
-    } finally {
-      if (_waiting.isEmpty) {
-        _available++;
-      } else {
-        _waiting.removeFirst().complete();
-      }
     }
   }
 
