@@ -128,6 +128,26 @@ void main() {
     await expectLater(device.invoke('scan.code', {}), failure('not_found'));
   });
 
+  test('pending tap feedback neither blocks nor unlocks a picker', () async {
+    final feedback = Completer<Object?>();
+    final entered = Completer<void>();
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) {
+      entered.complete();
+      return feedback.future;
+    });
+    final tap = device.invoke('haptics.tap', {});
+    await entered.future;
+    final selection = Completer<XFile?>();
+    picker.pick = () => selection.future;
+    final pending = device.invoke('photo.pick', {});
+    expect(picker.sources, [ImageSource.gallery]);
+    feedback.complete(null);
+    await tap;
+    await expectLater(device.invoke('photo.capture', {}), failure('busy'));
+    selection.complete(null);
+    expect(await pending, isNull);
+  });
+
   test('blocks overlapping pickers and ignores a selection after disposal',
       () async {
     final selected = Completer<XFile?>();

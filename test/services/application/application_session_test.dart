@@ -301,6 +301,26 @@ void main() {
     expect(actions, isEmpty);
   });
 
+  test('a single gesture can give feedback and confirm exactly one action',
+      () async {
+    final feedback = Completer<Object?>();
+    final entered = Completer<void>();
+    onDevice = () {
+      entered.complete();
+      return feedback.future;
+    };
+    session.userGesture();
+    final tap = call('haptics.tap');
+    await entered.future;
+    onDevice = () async => 'selection';
+    expect(await call('photo.pick'), 'selection');
+    expect(await call('share.text', ['next']), 'denied');
+    expect(prompts, ['photo.pick']);
+    expect(actions, ['haptics.tap', 'photo.pick']);
+    feedback.complete(null);
+    expect(await tap, isNull);
+  });
+
   test('one native request at a time and no late values or platform messages',
       () async {
     final result = Completer<Object?>();

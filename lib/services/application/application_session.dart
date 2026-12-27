@@ -160,19 +160,24 @@ class ApplicationSession {
       return store.invoke(groupId, instanceId, method, args,
           active: () => _active);
     }
+    // Feedback can accompany the same tap as a picker or confirmation.
+    // It neither claims the device prompt slot nor consumes the gesture.
+    if (method == 'haptics.tap') {
+      final now = DateTime.now();
+      if (_deviceBusy ||
+          _lastGesture == null ||
+          now.difference(_lastGesture!) > const Duration(seconds: 5) ||
+          (_lastTap != null &&
+              now.difference(_lastTap!).inMilliseconds < 250)) {
+        return null;
+      }
+      _lastTap = now;
+      return perform(method, args);
+    }
     if (_deviceBusy) throw PlatformException(code: 'busy');
     _deviceBusy = true;
     try {
-      if (method == 'haptics.tap') {
-        final now = DateTime.now();
-        if (_lastGesture == null ||
-            now.difference(_lastGesture!).inSeconds > 5 ||
-            (_lastTap != null &&
-                now.difference(_lastTap!).inMilliseconds < 250)) {
-          return null;
-        }
-        _lastTap = now;
-      } else if (method != 'ocr.read') {
+      if (method != 'ocr.read') {
         // A page load or timer cannot open a phone prompt. OCR only consumes
         // opaque references already selected in this session.
         final gesture = _lastGesture;

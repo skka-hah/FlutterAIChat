@@ -28,8 +28,11 @@ class DeviceActions {
     if (_disposed || !ApplicationCapabilities.platformSupported) {
       throw PlatformException(code: 'unavailable');
     }
-    if (_busy) throw PlatformException(code: 'busy');
-    _busy = true;
+    // The platform can acknowledge a tap while a picker is opening. A late
+    // feedback reply must never release another operation's exclusive slot.
+    final exclusive = method != 'haptics.tap';
+    if (exclusive && _busy) throw PlatformException(code: 'busy');
+    if (exclusive) _busy = true;
     try {
       final result = await _perform(method, args);
       return _disposed ? null : result;
@@ -55,7 +58,7 @@ class DeviceActions {
     } on Exception {
       throw PlatformException(code: 'failed');
     } finally {
-      _busy = false;
+      if (exclusive) _busy = false;
     }
   }
 
