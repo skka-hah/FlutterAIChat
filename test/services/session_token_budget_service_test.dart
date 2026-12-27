@@ -14,6 +14,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('SessionTokenBudgetService', () {
+    test('empty assistant replies add zero tokens alongside nonempty history',
+        () {
+      final budget = SessionTokenBudgetService();
+      final empty = ChatMessage(text: '', role: MessageRole.assistant);
+      expect(budget.estimateMessagesTokens([empty]), 0);
+      expect(
+        budget.estimateMessagesTokens([
+          ChatMessage(text: 'a', role: MessageRole.user),
+          empty,
+          ChatMessage(text: 'bc', role: MessageRole.user),
+        ]),
+        3,
+      );
+    });
+
     test('derives planner budget from resolved model capability and policy',
         () async {
       SharedPreferences.setMockInitialValues({});

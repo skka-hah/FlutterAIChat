@@ -26,7 +26,8 @@ void main() {
             id: 'anthropic',
             name: 'Anthropic',
             apiKey: 'anthropic-key',
-            baseUrl: 'https://api.anthropic.com/v1/messages',
+            // This gateway URL has no endpoint suffix to identify the protocol.
+            baseUrl: 'https://gateway.example/v1',
             apiStyle: ApiStyle.anthropicMessages,
             models: [
               LlmProviderModel(
@@ -50,9 +51,11 @@ void main() {
     );
 
     expect(config.apiKey, 'anthropic-key');
-    expect(config.apiUrl, 'https://api.anthropic.com/v1/messages');
+    expect(config.apiUrl, 'https://gateway.example/v1');
     expect(config.model, 'claude-sonnet-4-5');
     expect(config.apiStyle, ApiStyle.anthropicMessages);
+    expect(config.additionalConfig['llm.selected_api_style'],
+        ApiStyle.anthropicMessages.name);
     expect(config.additionalConfig['llm.selected_provider_id'], 'anthropic');
     expect(
       config.additionalConfig['llm.selected_model_id'],

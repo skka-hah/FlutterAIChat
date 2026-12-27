@@ -733,6 +733,24 @@ void main() {
         content: 'turn-29-user',
       );
 
+      // A failed or unfinished history entry has no verified answer. The
+      // current turn is assembled separately, even while it is running.
+      for (final status in [
+        ChatTurnStatus.failed,
+        ChatTurnStatus.cancelled,
+        ChatTurnStatus.running,
+      ]) {
+        final prompt = 'exclude-${status.name}';
+        final id = await turnRepository.createTurn(
+          ChatTurn(groupId: groupId, status: status, userInput: prompt),
+        );
+        await eventRepository.appendUserMessage(
+          turnId: id,
+          groupId: groupId,
+          content: prompt,
+        );
+      }
+
       final currentTurnId = await turnRepository.createTurn(
         ChatTurn(
           groupId: groupId,
@@ -787,6 +805,7 @@ void main() {
           plannerMessages.map((message) => message.text).join('\n');
       expect(_countOccurrences(combined, 'turn-30-user'), 1);
       expect(combined, contains('turn-29-user'));
+      expect(combined, isNot(contains('exclude-')));
 
       await storage.deleteGroup(groupId);
     });
