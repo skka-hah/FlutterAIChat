@@ -99,10 +99,16 @@ class ArtifactWebViewLeaseCoordinator {
   int _registrationCounter = 0;
   bool _passScheduled = false;
   bool _scheduledPassAllowsGrants = false;
+  int _jumpGeneration = 0;
   DateTime? _lastScrollPassAt;
 
   static void _defaultPassPump(VoidCallback callback) {
-    scheduleMicrotask(callback);
+    // A jump notifies listeners before layout and clears its implied velocity
+    // in a post-frame callback. A pass before either step can veto a mount
+    // indefinitely, since a jump has no subsequent scroll-end notification.
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) => scheduleMicrotask(callback));
+    binding.ensureVisualUpdate();
   }
 
   ArtifactWebViewLeaseHandle register(ArtifactWebViewLeaseClient client) {
@@ -111,9 +117,16 @@ class ArtifactWebViewLeaseCoordinator {
       registrationIndex: _registrationCounter++,
     );
     _entries.add(entry);
-    // New surfaces (a streaming artifact appearing at the bottom) must not
-    // wait for the next scroll pass to get their first grant.
-    _runPass(allowMountGrants: true);
+    // Fill free slots immediately. An unmeasured cache row must not evict
+    // an on-screen WebView before we know which one is closer.
+    if (enforce &&
+        !client.isResident &&
+        _entries.where((e) => !e.client.isResident).length > maxMounted &&
+        !client.sampleVisibility().attached) {
+      _schedulePass(allowMountGrants: true);
+    } else {
+      _runPass(allowMountGrants: true);
+    }
     return ArtifactWebViewLeaseHandle._(this, entry);
   }
 
@@ -178,7 +191,8 @@ class ArtifactWebViewLeaseCoordinator {
   void _handleScrollTick({required bool isScrolling}) {
     if (!isScrolling) {
       // Programmatic jumps (jumpTo) move the offset without ever flipping
-      // isScrollingNotifier; treat them as already settled.
+      // isScrollingNotifier. Rank against the layout after the latest jump.
+      _jumpGeneration++;
       _schedulePass(allowMountGrants: true);
       return;
     }
@@ -197,8 +211,15 @@ class ArtifactWebViewLeaseCoordinator {
       return;
     }
     _passScheduled = true;
+    final generation = _jumpGeneration;
     _passPump(() {
       _passScheduled = false;
+      // A startup jump can occur in a post-frame callback while the pass
+      // for cache registration is still pending from that same frame.
+      if (generation != _jumpGeneration) {
+        _schedulePass(allowMountGrants: true);
+        return;
+      }
       final allowGrants = _scheduledPassAllowsGrants;
       _scheduledPassAllowsGrants = false;
       _runPass(allowMountGrants: allowGrants);
@@ -312,6 +333,11 @@ class ArtifactWebViewLeaseCoordinator {
     final distanceB = b.effectiveDistance;
     if (distanceA != distanceB) {
       return distanceA.compareTo(distanceB);
+    }
+    // Two rows can overlap the viewport during a drag. The entering row
+    // cannot mount yet. Evicting the visible one would blank both rows.
+    if (distanceA == 0 && a.isScrollingMount != b.isScrollingMount) {
+      return a.isScrollingMount ? -1 : 1;
     }
     final visibleA = a.lastVisibleAt;
     final visibleB = b.lastVisibleAt;
@@ -439,6 +465,10 @@ class _LeaseEntry {
   ScrollPosition? scrollPosition;
 
   bool get isPinned => pinCount > 0;
+
+  bool get isScrollingMount =>
+      state == ArtifactWebViewLeaseState.mounted &&
+      scrollPosition?.isScrollingNotifier.value == true;
 
   double get effectiveDistance {
     final sample = lastSample;

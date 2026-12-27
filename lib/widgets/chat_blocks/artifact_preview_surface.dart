@@ -957,7 +957,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   ArtifactWebViewLeaseState _lastAppliedLeaseState =
       ArtifactWebViewLeaseState.released;
   ArtifactLeaseVisibilitySample _lastLeaseSample =
-      const ArtifactLeaseVisibilitySample.attached(distanceToViewportPx: 0);
+      const ArtifactLeaseVisibilitySample.detached();
 
   bool get _leaseAllowsWebView =>
       _leaseHandle == null ||
@@ -1597,6 +1597,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     if (_deferHtmlWorkUntilIdle()) return null;
 
     try {
+      // A replacement controller has no painted document yet. Keep the
+      // measured row height, but wait for this controller's own ready event.
+      _hasRenderedVisibleContent = false;
       _beginControllerDocumentLoad();
       late final WebViewController controller;
       controller = WebViewController()
@@ -1805,6 +1808,12 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       return false;
     }
     try {
+      // A cache registration can request a grant during a slow drag, below
+      // Flutter's velocity threshold. The lease retries on scroll end.
+      if (Scrollable.maybeOf(context)?.position.isScrollingNotifier.value ==
+          true) {
+        return false;
+      }
       return !Scrollable.recommendDeferredLoadingForContext(context);
     } catch (_) {
       return true;
