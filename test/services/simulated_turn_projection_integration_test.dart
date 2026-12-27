@@ -1905,13 +1905,30 @@ void main() {
           toolCalls: [
             ModelToolCall(
               toolName: 'skill',
+              providerCallId: 'call_skill_1',
               arguments: {'skill': 'edge-to-edge'},
               sequence: 0,
             ),
           ],
           assistantMessage: null,
           diagnosticCode: 'planner_action_call_tool',
-          providerState: {'response_id': 'resp_skill_1'},
+          providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          providerState: {
+            'response_id': 'resp_skill_1',
+            'raw_assistant_message': {
+              'role': 'assistant',
+              'tool_calls': [
+                {
+                  'id': 'call_skill_1',
+                  'type': 'function',
+                  'function': {
+                    'name': 'skill',
+                    'arguments': '{"skill":"edge-to-edge"}',
+                  },
+                },
+              ],
+            },
+          },
           isTerminal: false,
         ),
         const ModelTurnDecision(
@@ -2012,7 +2029,8 @@ void main() {
         transcript.any(
           (event) =>
               event.eventType == ChatEventType.toolResult &&
-              event.payloadJson?['toolName'] == 'skill',
+              event.payloadJson?['toolName'] == 'skill' &&
+              event.payloadJson?['providerCallId'] == 'call_skill_1',
         ),
         isTrue,
       );

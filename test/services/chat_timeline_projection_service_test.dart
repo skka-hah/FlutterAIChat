@@ -1138,6 +1138,61 @@ void main() {
       );
     });
 
+    test('a skipped proposal retires only its matching artifact preview', () {
+      final now = DateTime(2026, 5, 15);
+      final projection = service.build(
+        groupId: 7,
+        messages: [
+          ChatMessage(id: 1, text: '画个示意图', role: MessageRole.user),
+          ChatMessage(
+            id: 2,
+            text: '未执行',
+            role: MessageRole.assistant,
+            contentType: MessageContentType.toolResult,
+            payloadJson: const {
+              'toolName': 'create_artifact',
+              'providerCallId': 'old',
+              'status': 'failure',
+              'errorMessage': 'tool_not_executed',
+            },
+          ),
+          ChatMessage(id: 3, text: '改成横版', role: MessageRole.user),
+        ],
+        runtimePreviewState: RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'response',
+            createdAt: now,
+            updatedAt: now,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'response:text',
+                blockType: StreamingContentBlockType.text,
+                createdAt: now,
+                updatedAt: now,
+                text: '这是一段说明',
+              ),
+              for (final id in ['old', 'new'])
+                RuntimeStreamingPreviewBlock(
+                  contentBlockId: 'response:tool:$id',
+                  blockType: StreamingContentBlockType.toolUse,
+                  toolUseId: id,
+                  toolName: 'create_artifact',
+                  createdAt: now,
+                  updatedAt: now,
+                  text: '{"id":"$id","type":"html","title":"图",'
+                      '"source":"<div>$id</div>"}',
+                ),
+            ],
+          ),
+        ]),
+      );
+      final blocks = projection.assistantBlocks;
+      expect(blocks.map((b) => b.text), contains('这是一段说明'));
+      expect(blocks.any((b) => b.toolResult?.isSkipped == true), isTrue);
+      final preview = blocks.singleWhere((b) => b.artifactProjection != null);
+      expect(preview.artifactProjection!.providerCallId, 'new');
+    });
+
     test('scopes preview photo URLs to successful results in this turn', () {
       final now = DateTime(2026, 5, 15);
       String url(int id) => 'https://cdn.example.com/image-$id.jpg';

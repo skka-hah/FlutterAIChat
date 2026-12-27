@@ -887,13 +887,21 @@ class SessionContextService {
     return projected;
   }
 
-  /// Walks a turn's events and produces the carriers the adapter needs:
+  List<PlannerContextCarrier> _eventsToCarriers(List<ChatEvent> events) =>
+      transcriptCarriers(events,
+          toolResultContextProjector: _toolResultContextProjector);
+
+  /// Project one transcript for both normal planning and history-free runs.
   ///   • `userMessage`            → SyntheticCarrier(user)
   ///   • `assistantTurnSnapshot`  → RawAssistantCarrier
   ///   • `userInteractionResult`  → SyntheticCarrier(toolResult)  *if* providerCallId
   ///   • `toolResult` / `toolError` → SyntheticCarrier(toolResult) *if* providerCallId
   ///   • Everything else (fragmented assistant events) → skip
-  List<PlannerContextCarrier> _eventsToCarriers(List<ChatEvent> events) {
+  static List<PlannerContextCarrier> transcriptCarriers(
+    List<ChatEvent> events, {
+    ToolResultContextProjector toolResultContextProjector =
+        const ToolResultContextProjector(),
+  }) {
     final carriers = <PlannerContextCarrier>[];
     for (final event in events) {
       switch (event.eventType) {
@@ -938,7 +946,8 @@ class SessionContextService {
         case ChatEventType.userInteractionResult:
           final providerCallId =
               event.payloadJson?['providerCallId']?.toString().trim();
-          final content = _toolResultCarrierContent(event);
+          final content =
+              _toolResultCarrierContent(event, toolResultContextProjector);
           if (providerCallId == null ||
               providerCallId.isEmpty ||
               content.isEmpty) {
@@ -1025,7 +1034,7 @@ class SessionContextService {
     ];
   }
 
-  List<ChatAttachment> _attachmentsFromEvent(ChatEvent event) {
+  static List<ChatAttachment> _attachmentsFromEvent(ChatEvent event) {
     final raw = event.payloadJson?['attachments'];
     if (raw is! List) {
       return const <ChatAttachment>[];
@@ -1036,24 +1045,25 @@ class SessionContextService {
         .toList(growable: false);
   }
 
-  String _toolResultCarrierContent(ChatEvent event) {
+  static String _toolResultCarrierContent(
+    ChatEvent event,
+    ToolResultContextProjector projector,
+  ) {
     final payload = event.payloadJson;
     if (payload != null &&
         (event.eventType == ChatEventType.toolResult ||
             event.eventType == ChatEventType.toolError)) {
-      final projected = _toolResultContextProjector
-          .projectToContextText(ToolResult.fromJson(payload))
-          ?.trim();
+      final result = ToolResult.fromJson(payload);
+      final projected = projector.projectToContextText(result)?.trim();
       if (projected != null && projected.isNotEmpty) {
         return projected;
       }
-      final result = ToolResult.fromJson(payload);
       return _emptyToolResultContent(result);
     }
     return (event.content ?? '').trim();
   }
 
-  String _emptyToolResultContent(ToolResult result) {
+  static String _emptyToolResultContent(ToolResult result) {
     final toolName =
         result.toolName.trim().isEmpty ? 'tool' : result.toolName.trim();
     if (result.status == ToolExecutionStatus.failure) {

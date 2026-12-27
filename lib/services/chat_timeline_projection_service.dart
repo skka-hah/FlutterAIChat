@@ -77,6 +77,20 @@ class ChatTimelineProjectionService {
         .whereType<String>()
         .where((value) => value.isNotEmpty)
         .toSet();
+    // A skipped proposal can already have streamed HTML. Retire only that
+    // preview, even when a steer has since added a new user row.
+    if (!runtimePreviewState.isEmpty) {
+      for (final block in toolBlocks) {
+        final result = block.toolResult;
+        if (result == null ||
+            !result.isSkipped ||
+            result.toolName != 'create_artifact') {
+          continue;
+        }
+        final id = result.providerCallId?.trim();
+        if (id != null && id.isNotEmpty) resolvedArtifactProviderCallIds.add(id);
+      }
+    }
     final runtimeDraftBlock = _buildRuntimeDraftBlock(runtimeDraft);
     final runtimePreviewBlocks = _buildRuntimePreviewBlocks(
       runtimePreviewState: runtimePreviewState,

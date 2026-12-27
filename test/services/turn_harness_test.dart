@@ -3136,11 +3136,14 @@ void main() {
       group('filtered provider calls', () {
         late _QueuedNativeDecisionLLM llm;
         late Map<String, dynamic> snapshot;
+        late FollowUpDispatchQueue followUps;
         Future<TurnHarness> setupPlanner(
           List<(String?, String)> calls,
           List<ToolPreparationResult> results, {
           String? preamble,
+          AgentLoopLimits limits = const AgentLoopLimits(),
         }) async {
+          followUps = FollowUpDispatchQueue();
           snapshot = {
             'role': 'assistant',
             if (preamble != null) 'content': preamble,
@@ -3196,6 +3199,8 @@ void main() {
                 TranscriptBuilderService(eventRepository: events),
             turnVerifier: TurnVerifier(),
             toolCallService: _SequencedToolCallService(results),
+            limits: limits,
+            followUpDispatchQueue: followUps,
             chatStorage: storage,
             sessionContextService: SessionContextService(
               chatTurnRepository: turns,
@@ -3225,6 +3230,148 @@ void main() {
               .where((c) => c.role == SyntheticRole.toolResult)
               .toList();
         }
+
+        test('a steer while planning closes the old batch before replanning',
+            () async {
+          final harness = await setupPlanner(
+            [
+              ('missing', 'unknown'),
+              ('save', 'Write'),
+              ('duplicate', 'Write'),
+              ('remind', 'create_reminder'),
+            ],
+            [],
+            preamble: '先记录安排。',
+            limits: const AgentLoopLimits(
+              maxToolCallsPerTurn: 1,
+              maxConsecutiveFailures: 1,
+            ),
+          );
+          final started = Completer<void>();
+          final reply = Completer<void>();
+          llm.onNextRequest = () {
+            started.complete();
+            return reply.future;
+          };
+          final run = harness.runTurn(turn: turn, config: config).toList();
+          await started.future;
+          followUps.enqueue(
+            groupId: turn.groupId,
+            request: const SendMessageRequest(text: '先只列计划。'),
+          );
+          final pending = followUps.entriesForGroup(turn.groupId).single;
+          expect(pending.stage, FollowUpStage.waiting);
+          reply.complete();
+          final emitted = await run;
+          expect(pending.stage, FollowUpStage.included);
+          final results = replay();
+          const ids = ['missing', 'save', 'duplicate', 'remind'];
+          expect(results.map((c) => c.toolCallId), ids);
+          final fallback = harness
+              .debugFallbackPlannerCarriersForTest(emitted)
+              .whereType<SyntheticCarrier>();
+          expect(
+            fallback.where((c) => c.role == SyntheticRole.user).map((c) => c.content),
+            [turn.userInput, '先只列计划。'],
+          );
+          expect(
+            fallback.where((c) => c.role == SyntheticRole.toolResult).map((c) => c.toolCallId),
+            ids,
+          );
+          expect(results.first.content, contains('unsupported_tool'));
+          expect(results[1].content, contains('pending_user_input'));
+          expect(results[2].content, contains('duplicate_tool_call'));
+          expect(results.last.content, contains('pending_user_input'));
+          final carriers = llm.lastCarriers.whereType<SyntheticCarrier>();
+          final input = carriers.singleWhere((c) => c.content == '先只列计划。');
+          expect(input.role, SyntheticRole.user);
+          expect(llm.lastCarriers.indexOf(input),
+              greaterThan(llm.lastCarriers.indexOf(results.last)));
+          final preamble = emitted.singleWhere(
+              (e) => e.eventType == ChatEventType.assistantPlannerMessage);
+          expect(preamble.content, '先记录安排。');
+          expect(preamble.payloadJson?['logicalId'], 'toolText:provider-batch');
+          final ledger = await steps.listSteps(turn.id!);
+          expect(ledger.map((s) => s.providerCallId), ids);
+          expect(ledger.map((s) => s.status),
+              everyElement(ChatTurnStepStatus.skipped));
+          expect(ledger.map((s) => s.providerResponseId),
+              everyElement('provider-batch'));
+          expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          final completed = (await turns.getTurn(turn.id!))!;
+          expect(completed.status, ChatTurnStatus.completed);
+          expect(completed.iterationCount, 1);
+          expect(completed.toolCallCount, 0);
+        });
+
+        test('next-turn, withdrawn and other-group inputs keep the decision',
+            () async {
+          final harness = await setupPlanner([('save', 'Write')], [written]);
+          llm.onNextRequest = () async {
+            followUps.enqueue(
+              groupId: turn.groupId,
+              request: const SendMessageRequest(text: '撤回这条'),
+            );
+            followUps.withdraw(followUps.entriesForGroup(turn.groupId).single);
+            followUps.enqueue(
+              groupId: turn.groupId,
+              request: const SendMessageRequest(
+                text: '另一个话题',
+                dispatchMode: SendMessageDispatchMode.queue,
+              ),
+            );
+            followUps.enqueue(
+              groupId: turn.groupId + 1,
+              request: const SendMessageRequest(text: '别的会话'),
+            );
+          };
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(replay().single.content,
+              contains('/workspaces/.default/plan.md'));
+          expect(emitted.where((e) => e.eventType == ChatEventType.userMessage),
+              hasLength(1));
+          expect(followUps.entriesForGroup(turn.groupId).map((e) => e.stage),
+              [FollowUpStage.cancelled, FollowUpStage.queued]);
+          expect(followUps.entriesForGroup(turn.groupId + 1).single.stage,
+              FollowUpStage.waiting);
+        });
+
+        test('no budget to replan leaves the steer for the next turn', () async {
+          final harness = await setupPlanner([('save', 'Write')], [],
+              limits: const AgentLoopLimits(maxIterations: 1));
+          llm.onNextRequest = () async => followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '调整目的地'),
+              );
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(emitted.last.content, 'max_iterations_reached');
+          expect(emitted.where((e) => e.eventType == ChatEventType.userMessage),
+              hasLength(1));
+          expect((await steps.listSteps(turn.id!)).single.status,
+              ChatTurnStepStatus.skipped);
+          expect(llm.decisions, hasLength(1));
+          expect(followUps.entriesForGroup(turn.groupId).single.stage,
+              FollowUpStage.waiting);
+          expect(followUps.takeNextTurn(turn.groupId).single.request.text,
+              '调整目的地');
+        });
+
+        test('late steering never discards a terminal text answer', () async {
+          final harness = await setupPlanner([], []);
+          llm.decisions.removeFirst();
+          llm.onNextRequest = () async => followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '再对比另一种路线'),
+              );
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          expect(emitted.last.content, '已核对执行结果。');
+          expect(followUps.entriesForGroup(turn.groupId).single.stage,
+              FollowUpStage.waiting);
+        });
 
         test('only executes valid calls and pairs filtered ids in order',
             () async {
@@ -4272,6 +4419,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
 class _QueuedNativeDecisionLLM implements BaseLLM {
   final Queue<ModelTurnDecision> decisions;
   List<PlannerContextCarrier> lastCarriers = const [];
+  Future<void> Function()? onNextRequest;
 
   _QueuedNativeDecisionLLM(List<ModelTurnDecision> decisions)
       : decisions = Queue<ModelTurnDecision>.from(decisions);
@@ -4295,6 +4443,9 @@ class _QueuedNativeDecisionLLM implements BaseLLM {
       throw StateError('No more queued native decisions');
     }
     lastCarriers = carriers;
+    final onRequest = onNextRequest;
+    onNextRequest = null;
+    if (onRequest != null) await onRequest();
     return decisions.removeFirst();
   }
 

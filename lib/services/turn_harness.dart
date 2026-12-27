@@ -30,7 +30,6 @@ import 'follow_up_dispatch_queue.dart';
 import 'turn_verifier.dart';
 import 'tool_call_service.dart';
 import 'transcript_builder_service.dart';
-import 'session_context_projector.dart';
 import 'session_context_service.dart';
 import 'session_runtime_marker_service.dart';
 
@@ -622,6 +621,26 @@ class TurnHarness {
         // Subsequent tool calls and resumed attempts read this status.
         continuedFromMessageId = null;
 
+        if (config.run?.isCancellationRequested == true) return;
+        if (_hasWaitingSteer(runtimeTurn.groupId)) {
+          // The planner never saw this input. Close its proposed calls before
+          // adding the user message, without starting a tool or a checkpoint.
+          // The next iteration checks the budget before claiming the input.
+          final skipped = <SkippedToolCall>[
+            ...decision.skippedToolCalls,
+            for (final call in decision.toolCalls)
+              (call: call, reason: 'pending_user_input'),
+          ]..sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
+          yield* recordSkippedToolCalls(
+            turn: runtimeTurn,
+            stepRepository: _stepRepository,
+            eventRepository: _eventRepository,
+            calls: skipped,
+            responseId: decisionResponseId,
+          );
+          continue;
+        }
+
         DecisionToolExecutionSummary? executionSummary;
         final deliveryResults = <ChatEvent>[];
         final sharedStepId = _stepRepository == null ||
@@ -694,9 +713,7 @@ class TurnHarness {
               results: deliveryResults,
               steps: await _stepRepository?.listSteps(turnId) ?? const [],
             ) &&
-            !(_followUpDispatchQueue?.entriesForGroup(runtimeTurn.groupId)
-                    .any((entry) => entry.stage == FollowUpStage.waiting) ??
-                false)) {
+            !_hasWaitingSteer(runtimeTurn.groupId)) {
           if (config.run?.isCancellationRequested == true) return;
           // Final lifecycle event, with no extra assistant bubble or LLM call.
           yield await _eventRepository.appendFinalAnswer(
@@ -851,6 +868,11 @@ class TurnHarness {
     }
   }
 
+  bool _hasWaitingSteer(int groupId) =>
+      _followUpDispatchQueue?.entriesForGroup(groupId)
+          .any((entry) => entry.stage == FollowUpStage.waiting) ??
+      false;
+
   Future<List<ChatEvent>> _consumeSteerFollowUpsBeforePlanner(
     ChatTurn turn,
   ) async {
@@ -970,47 +992,7 @@ class TurnHarness {
       _tag,
       'sessionContextService unavailable, using fallback planner carriers',
     );
-    final projector = SessionContextProjector();
-    final carriers = <PlannerContextCarrier>[];
-    for (final event in transcript) {
-      if (event.eventType == ChatEventType.assistantTurnSnapshot) {
-        final payload = event.payloadJson;
-        final apiStyleName = payload?['apiStyle']?.toString();
-        final raw = payload?['rawAssistantMessage'];
-        if (apiStyleName != null && raw is Map) {
-          final style = ChatTurnProviderStyle.values.firstWhere(
-            (value) => value.name == apiStyleName,
-            orElse: () => ChatTurnProviderStyle.openaiResponses,
-          );
-          carriers.add(
-            RawAssistantCarrier(
-              apiStyle: style,
-              rawJson: Map<String, dynamic>.from(raw),
-            ),
-          );
-        }
-        continue;
-      }
-      final message = projector.projectEventToContext(event);
-      if (message == null) {
-        continue;
-      }
-      switch (message.role) {
-        case MessageRole.system:
-          carriers.add(SyntheticCarrier.system(message.text));
-          break;
-        case MessageRole.user:
-          carriers.add(SyntheticCarrier.user(message.text));
-          break;
-        case MessageRole.assistant:
-          Logger.w(
-            _tag,
-            'dropping assistant-projected fallback carrier',
-          );
-          break;
-      }
-    }
-    return carriers;
+    return SessionContextService.transcriptCarriers(transcript);
   }
 
   @visibleForTesting
