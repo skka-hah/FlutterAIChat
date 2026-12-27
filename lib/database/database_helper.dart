@@ -49,6 +49,11 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       return await openDatabase(
         path,
         version: 19,
+        // Install the seek index for existing as well as newly created stores.
+        onOpen: (db) => db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_messages_group_time '
+          'ON messages(group_id, timestamp, id)',
+        ),
         onCreate: (Database db, int version) async {
           Logger.i(_tag, '创建数据库表...');
           // 创建分组表
@@ -1068,28 +1073,67 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<HistoryWindow?> historyWindow(
+    int groupId, {
+    required int aroundMessageId,
+    int limit = 20,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'messages',
+      where: 'group_id = ? AND id = ?',
+      whereArgs: [groupId, aroundMessageId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final anchor = ChatMessage.fromMap(rows.single);
+    return assembleHistoryWindow(
+      anchor: anchor,
+      limit: limit,
+      older: (before) => historyRows(groupId: groupId, before: before),
+      newer: newerHistoryRows(groupId, anchor),
+    );
+  }
+
+  @override
   Stream<Map<String, dynamic>> historyRows({
     int? groupId,
     ChatMessage? before,
+  }) =>
+      _orderedHistoryRows(groupId, before, forward: false);
+
+  @override
+  Stream<Map<String, dynamic>> newerHistoryRows(
+          int groupId, ChatMessage after) =>
+      _orderedHistoryRows(groupId, after, forward: true);
+
+  Stream<Map<String, dynamic>> _orderedHistoryRows(
+    int? groupId,
+    ChatMessage? boundary, {
+    required bool forward,
   }) async* {
     final db = await database;
+    // Keep timestamp as an index range even on SQLite versions without
+    // row-value comparisons. IDs break ties inside the boundary millisecond.
+    final comparison = forward ? '>' : '<';
     final cursor = await db.queryCursor(
       'messages',
       columns: groupId == null ? LocalChatHistory.searchColumns : null,
       where: groupId == null
           ? "content_type = 'plainText' AND role IN ('user', 'assistant')"
-          : before == null
+          : boundary == null
               ? 'group_id = ?'
-              : 'group_id = ? AND (timestamp < ? OR (timestamp = ? AND id < ?))',
+              : 'group_id = ? AND timestamp $comparison= ? '
+                  'AND (timestamp != ? OR id $comparison ?)',
       whereArgs: [
         if (groupId != null) groupId,
-        if (groupId != null && before != null) ...[
-          before.timestamp.millisecondsSinceEpoch,
-          before.timestamp.millisecondsSinceEpoch,
-          before.id,
+        if (groupId != null && boundary != null) ...[
+          boundary.timestamp.millisecondsSinceEpoch,
+          boundary.timestamp.millisecondsSinceEpoch,
+          boundary.id,
         ],
       ],
-      orderBy: 'timestamp DESC, id DESC',
+      orderBy: forward ? 'timestamp ASC, id ASC' : 'timestamp DESC, id DESC',
       bufferSize: 32,
     );
     try {

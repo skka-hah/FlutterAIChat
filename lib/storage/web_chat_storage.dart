@@ -624,24 +624,64 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
           .toList();
 
   @override
+  Future<HistoryWindow?> historyWindow(
+    int groupId, {
+    required int aroundMessageId,
+    int limit = 20,
+  }) async {
+    final rows = await _timelineRows(groupId);
+    final index = rows.indexWhere((row) => row['id'] == aroundMessageId);
+    if (index < 0) return null;
+    final anchor = ChatMessage.fromMap(rows[index]);
+    return assembleHistoryWindow(
+      anchor: anchor,
+      limit: limit,
+      older: (before) => _adjacentRows(rows, before, forward: false),
+      newer: _adjacentRows(rows, anchor, forward: true),
+    );
+  }
+
+  @override
   Stream<Map<String, dynamic>> historyRows({
     int? groupId,
     ChatMessage? before,
   }) async* {
-    final beforeTime = before?.timestamp.millisecondsSinceEpoch;
-    final rows = (await _readMessages()).where((row) {
-      if (groupId == null) return row['content_type'] == 'plainText';
-      if (row['group_id'] != groupId) return false;
-      if (beforeTime == null) return true;
-      final timestamp = row['timestamp'] as int;
-      return timestamp < beforeTime ||
-          (timestamp == beforeTime && (row['id'] as int) < before!.id!);
-    }).toList();
+    yield* _adjacentRows(await _timelineRows(groupId), before, forward: false);
+  }
+
+  @override
+  Stream<Map<String, dynamic>> newerHistoryRows(
+      int groupId, ChatMessage after) async* {
+    yield* _adjacentRows(await _timelineRows(groupId), after, forward: true);
+  }
+
+  Future<List<Map<String, dynamic>>> _timelineRows(int? groupId) async {
+    final rows = groupId == null
+        ? (await _readMessages())
+            .where((row) => row['content_type'] == 'plainText')
+            .toList()
+        : await _groupMessages(groupId);
     rows.sort((a, b) {
-      final time = (b['timestamp'] as int).compareTo(a['timestamp'] as int);
-      return time != 0 ? time : (b['id'] as int).compareTo(a['id'] as int);
+      final time = (a['timestamp'] as int).compareTo(b['timestamp'] as int);
+      return time != 0 ? time : (a['id'] as int).compareTo(b['id'] as int);
     });
-    for (final row in rows) {
+    return rows;
+  }
+
+  Stream<Map<String, dynamic>> _adjacentRows(
+    List<Map<String, dynamic>> rows,
+    ChatMessage? boundary, {
+    required bool forward,
+  }) async* {
+    final time = boundary?.timestamp.millisecondsSinceEpoch;
+    for (final row in forward ? rows : rows.reversed) {
+      if (time != null) {
+        final timestamp = row['timestamp'] as int;
+        final order = timestamp == time
+            ? (row['id'] as int).compareTo(boundary!.id!)
+            : timestamp.compareTo(time);
+        if (forward ? order <= 0 : order >= 0) continue;
+      }
       yield row;
     }
   }

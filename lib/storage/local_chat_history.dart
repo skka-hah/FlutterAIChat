@@ -1,11 +1,19 @@
 import '../models/chat_group.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
+import '../models/chat/send_message_request.dart';
 import '../models/chat_message.dart';
 import 'chat_storage.dart';
 
 /// A chronological page whose first turn includes its opening user message.
 typedef HistoryPage = ({List<ChatMessage> messages, bool hasMore});
+
+/// A chronological set of complete turns with independently pageable ends.
+typedef HistoryWindow = ({
+  List<ChatMessage> messages,
+  bool hasOlder,
+  bool hasNewer,
+});
 
 /// Opening text and delivered text from one completed turn, without tool state.
 typedef HistoryTurn = ({
@@ -87,11 +95,20 @@ mixin LocalChatHistory implements ChatStorage {
   /// Newest first. A null group requests only searchable columns across groups.
   Stream<Map<String, dynamic>> historyRows({int? groupId, ChatMessage? before});
 
+  /// Oldest first, after a persisted row in timestamp and ID order.
+  Stream<Map<String, dynamic>> newerHistoryRows(int groupId, ChatMessage after);
+
+  /// A missing or foreign target returns null without expanding the history.
+  Future<HistoryWindow?> historyWindow(
+    int groupId, {
+    required int aroundMessageId,
+    int limit = 20,
+  });
+
   /// A single page lookup avoids decoding the web attachment store per row.
   Future<List<Map<String, dynamic>>> historyAttachmentRows(Set<int> ids);
 
-  /// Load at least [limit] rows, extending to a user boundary. During navigation
-  /// include the requested row and its question in the same update.
+  /// Read the latest or an older page, in chronological display order.
   Future<HistoryPage> historyPage(
     int groupId, {
     ChatMessage? before,
@@ -99,27 +116,114 @@ mixin LocalChatHistory implements ChatStorage {
     int? throughMessageId,
   }) async {
     assert(limit > 0);
-    final rows = <ChatMessage>[];
+    final page = await _readPage(
+      historyRows(groupId: groupId, before: before),
+      limit: limit,
+      throughMessageId: throughMessageId,
+    );
+    return (
+      messages: await _withAttachments(page.messages),
+      hasMore: page.hasMore
+    );
+  }
+
+  /// Read towards the present. Here hasMore means there are newer messages.
+  Future<HistoryPage> newerHistoryPage(
+    int groupId, {
+    required ChatMessage after,
+    int limit = 20,
+  }) async {
+    assert(limit > 0);
+    final page = await _readPage(
+      newerHistoryRows(groupId, after),
+      limit: limit,
+      forward: true,
+    );
+    return (
+      messages: await _withAttachments(page.messages),
+      hasMore: page.hasMore
+    );
+  }
+
+  /// The stores provide directional cursors so the Web store can reuse a
+  /// single decoded preferences array for both halves of a window.
+  Future<HistoryWindow> assembleHistoryWindow({
+    required ChatMessage anchor,
+    required int limit,
+    required Stream<Map<String, dynamic>> Function(ChatMessage) older,
+    required Stream<Map<String, dynamic>> newer,
+  }) async {
+    assert(limit > 0);
+    var left = await _readPage(
+      older(anchor),
+      limit: (limit + 1) ~/ 2,
+      anchor: anchor,
+    );
+    // Even when the left side consumes the budget, finish the target turn.
+    final right = await _readPage(
+      newer,
+      limit: limit - left.messages.length,
+      forward: true,
+    );
+    final missing = limit - left.messages.length - right.messages.length;
+    if (missing > 0 && left.hasMore) {
+      final extra = await _readPage(older(left.messages.first), limit: missing);
+      left = (
+        messages: [...extra.messages, ...left.messages],
+        hasMore: extra.hasMore
+      );
+    }
+    return (
+      messages: await _withAttachments([...left.messages, ...right.messages]),
+      hasOlder: left.hasMore,
+      hasNewer: right.hasMore,
+    );
+  }
+
+  /// Accepted follow-ups stay with the opening user message of their turn.
+  static bool startsTurn(ChatMessage message) =>
+      message.isUser &&
+      message.payloadJson?['dispatchMode'] !=
+          SendMessageDispatchMode.steer.name;
+
+  Future<HistoryPage> _readPage(
+    Stream<Map<String, dynamic>> source, {
+    required int limit,
+    ChatMessage? anchor,
+    bool forward = false,
+    int? throughMessageId,
+  }) async {
+    final rows = <ChatMessage>[if (anchor != null) anchor];
     int? firstPageEnd;
     var targetSeen = throughMessageId == null;
     var hasMore = false;
-    await for (final row in historyRows(groupId: groupId, before: before)) {
-      if (rows.length >= limit && rows.last.isUser) {
+    await for (final row in source) {
+      final message = ChatMessage.fromMap(row);
+      // Backward pages include their first question; forward pages stop
+      // just before the next question. An accepted follow-up belongs to both
+      // its opening question and its answer, regardless of direction.
+      if (rows.length >= limit &&
+          (forward ? startsTurn(message) : startsTurn(rows.last))) {
         firstPageEnd ??= rows.length;
         if (targetSeen) {
           hasMore = true;
           break;
         }
       }
-      final message = ChatMessage.fromMap(row);
       rows.add(message);
       if (message.id == throughMessageId) targetSeen = true;
     }
-    // A deleted target must not expand the conversation to its entire history.
     if (!targetSeen && firstPageEnd != null) {
       rows.removeRange(firstPageEnd, rows.length);
       hasMore = true;
     }
+    return (
+      messages: forward ? rows : rows.reversed.toList(),
+      hasMore: hasMore
+    );
+  }
+
+  Future<List<ChatMessage>> _withAttachments(List<ChatMessage> rows) async {
     // Close the SQLite cursor before querying the attachment store.
     final attachmentsById = <int, List<ChatAttachment>>{};
     if (rows.isNotEmpty) {
@@ -131,7 +235,7 @@ mixin LocalChatHistory implements ChatStorage {
       }
     }
     final messages = <ChatMessage>[];
-    for (final message in rows.reversed) {
+    for (final message in rows) {
       final attachments = attachmentsById[message.id];
       messages.add(attachments == null
           ? message
@@ -144,7 +248,7 @@ mixin LocalChatHistory implements ChatStorage {
               },
             ));
     }
-    return (messages: messages, hasMore: hasMore);
+    return messages;
   }
 
   /// Literal Unicode search. Restrict matches to the supplied local groups,
