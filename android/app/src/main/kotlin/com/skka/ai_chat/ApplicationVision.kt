@@ -1,4 +1,4 @@
-package com.example.ai_chat
+package com.skka.ai_chat
 
 import android.graphics.BitmapFactory
 import android.media.ExifInterface

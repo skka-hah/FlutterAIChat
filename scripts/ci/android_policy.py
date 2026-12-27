@@ -223,7 +223,7 @@ def check_dex(dexes, product):
         pool, types = dex_evidence(dex)
         strings.update(pool)
         refs.update(types)
-    if b'Lcom/example/ai_chat/MainActivity;' not in refs:
+    if b'Lcom/skka/ai_chat/MainActivity;' not in refs:
         raise ValueError('Missing main activity in DEX')
     markers = {b'ai_chat/dsh_android_host', b'libdsh_node.so', b'dsh-android.zip', b'DSH_HOME'}
     launcher = b'Ljava/lang/ProcessBuilder;' in refs

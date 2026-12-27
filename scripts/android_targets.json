@@ -1,6 +1,6 @@
 {
   "standard": {
-    "package": "com.example.ai_chat",
+    "package": "com.skka.ai_chat",
     "target": "lib/main.dart",
     "tests": [
       "integration_test/application_runtime_test.dart",
@@ -14,7 +14,7 @@
     ]
   },
   "labs": {
-    "package": "com.example.ai_chat.labs",
+    "package": "com.skka.ai_chat.labs",
     "target": "lib/main_labs.dart",
     "tests": [
       "integration_test/dsh_android_test.dart"

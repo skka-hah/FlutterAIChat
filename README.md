@@ -162,10 +162,10 @@ flowchart TD
 
 | Android 产品 | 安装身份 | 可用能力 |
 | --- | --- | --- |
-| Standard | `com.example.ai_chat` | 本地 App Agent，可使用 DeepSeek 等模型。使用系统选图，不申请读取整个相册。 |
-| Labs | `com.example.ai_chat.labs` | 同一套 App Agent，另有远端 DSH 和可选的 Android arm64 端内宿主。 |
+| Standard | `com.skka.ai_chat` | 本地 App Agent，可使用 DeepSeek 等模型。使用系统选图，不申请读取整个相册。 |
+| Labs | `com.skka.ai_chat.labs` | 同一套 App Agent，另有远端 DSH 和可选的 Android arm64 端内宿主。 |
 
-Standard 沿用原包名。同签名覆盖升级后，旧的外部会话保留原绑定，打开时会提示不可用，可以另开本地对话。两版可以并装，数据和授权各自独立。安装 Labs 不会搬走 Standard 的旧会话、密钥或端内宿主数据。请保留原安装及其可恢复版本。
+两版可以并装，数据和授权各自独立。Android 预览包使用 `com.skka.ai_chat.ci`。换用 `com.skka` 前缀后，Android 会将新包作为独立应用安装。原安装中的会话、密钥、授权和端内宿主数据不会自动迁移，请保留原应用。后续同包名、同签名升级时，Standard 保留已有外部会话的绑定，提示当前版本不可用，可以另开本地对话。
 
 在 Labs 打开「设置 → Agent 后端」。远端连接使用自己控制的 `dsh web --no-open` 生成的启动地址。端内启动需[先准备 Android 载荷](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)。验证成功后才能开启「新对话使用 DSH」。此开关只影响后续新建的对话。重新启动后需连接原宿主才能读回其历史。远端启动令牌仅存于进程内，端内 API Key 仍使用 Labs 私有偏好。请只在受控环境中测试。
 
@@ -298,13 +298,13 @@ HEADLESS_VISUAL_CASE=explain-tang HEADLESS_VISUAL_EXPORT=1 \
 
 ```bash
 ANDROID_DEBUG_TARGET=integration_test/artifact_replay_test.dart bash scripts/android_install_debug.sh "$device"
-adb -s "$device" shell am force-stop com.example.ai_chat
-adb -s "$device" shell run-as com.example.ai_chat mkdir -p files
-adb -s "$device" shell -T 'run-as com.example.ai_chat sh -c "cat > files/visual-replay.html"' < "$sample"
+adb -s "$device" shell am force-stop com.skka.ai_chat
+adb -s "$device" shell run-as com.skka.ai_chat mkdir -p files
+adb -s "$device" shell -T 'run-as com.skka.ai_chat sh -c "cat > files/visual-replay.html"' < "$sample"
 bash scripts/android_capture_app_log.sh clear "$device"
-adb -s "$device" shell am start -n com.example.ai_chat/.MainActivity
+adb -s "$device" shell am start -n com.skka.ai_chat/.MainActivity
 # 等待测试完成后读取测试进程输出，最后恢复普通调试入口
-adb -s "$device" logcat --pid="$(adb -s "$device" shell pidof com.example.ai_chat)" -d -s flutter
+adb -s "$device" logcat --pid="$(adb -s "$device" shell pidof com.skka.ai_chat)" -d -s flutter
 bash scripts/android_install_debug.sh "$device"
 ```
 

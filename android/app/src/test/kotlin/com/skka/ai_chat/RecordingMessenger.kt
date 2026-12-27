@@ -1,4 +1,4 @@
-package com.example.ai_chat
+package com.skka.ai_chat
 
 import io.flutter.plugin.common.BinaryMessenger
 import java.nio.ByteBuffer

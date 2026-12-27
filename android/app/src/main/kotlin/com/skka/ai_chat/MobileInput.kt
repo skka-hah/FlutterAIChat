@@ -1,4 +1,4 @@
-package com.example.ai_chat
+package com.skka.ai_chat
 
 import android.app.Activity
 import android.content.ClipboardManager

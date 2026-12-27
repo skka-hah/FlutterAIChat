@@ -19,9 +19,10 @@ This is a Flutter-based AI chat application with multi-group conversations, loca
 
 ### Product boundaries
 
-- Standard starts at `lib/main.dart` and owns the existing Android application ID. Keep its transitive import graph free of Labs, including conditional exports and parts. Run `dart run tool/check_product_imports.dart` after changing entry points or shared providers.
+- Standard starts at `lib/main.dart` and uses Android application ID `com.skka.ai_chat`. Keep its transitive import graph free of Labs, including conditional exports and parts. Run `dart run tool/check_product_imports.dart` after changing entry points or shared providers.
 - Only `lib/main_labs.dart` installs Labs overrides. DSH settings, credentials and adapters belong under `lib/labs/`, Android host code under `android/app/src/labs/`. Do not add a runtime switch that enables Labs in Standard.
 - Resolve the current session owner before dispatching, paginating, restoring or confirming. Preserve unsupported external records and refuse invalid bindings. Never fall back to local Agent execution. Connection changes invalidate old callbacks and approvals.
+- Use `com.skka` for first-party application identifiers. Changing an Android application ID creates a new install with separate data. Only run upgrade drills with a matching application ID and signing certificate.
 - Keep `scripts/android_targets.json`, Android flavors, `scripts/ci/android_policy.json`, installation scripts and CI checks aligned. Do not sign or publish Labs through Standard channels. Debug-only configuration and test cases stay out of common assets. Only distribute the Web output checked by `bash scripts/build_web_release.sh`.
 
 ### Running the App
@@ -140,10 +141,10 @@ fvm flutter test
 - Before each new repro, clear the existing `app.log` so the file contains only the current run's logs
 - After the repro completes, read `app.log` directly for analysis; treat `logcat` as supplemental only when file-log evidence is insufficient
 - When accessing the file from a connected Android device, prefer `adb shell run-as <package> ...` against the app-private `files/logs/app.log` path rather than long-running `logcat` capture
-- Labs uses `com.example.ai_chat.labs`. Set `ANDROID_PRODUCT=labs` for the log helper. The following examples use Standard, `com.example.ai_chat`.
-  - clear: `adb -s <device_id> shell run-as com.example.ai_chat sh -c ': > /data/user/0/com.example.ai_chat/files/logs/app.log'`
-  - inspect: `adb -s <device_id> shell run-as com.example.ai_chat sh -c 'cat /data/user/0/com.example.ai_chat/files/logs/app.log'`
-  - export: `adb -s <device_id> shell run-as com.example.ai_chat sh -c 'cat /data/user/0/com.example.ai_chat/files/logs/app.log' > build/artifact-debug/<name>.log`
+- Labs uses `com.skka.ai_chat.labs`. Set `ANDROID_PRODUCT=labs` for the log helper. The following examples use Standard, `com.skka.ai_chat`.
+  - clear: `adb -s <device_id> shell run-as com.skka.ai_chat sh -c ': > /data/user/0/com.skka.ai_chat/files/logs/app.log'`
+  - inspect: `adb -s <device_id> shell run-as com.skka.ai_chat sh -c 'cat /data/user/0/com.skka.ai_chat/files/logs/app.log'`
+  - export: `adb -s <device_id> shell run-as com.skka.ai_chat sh -c 'cat /data/user/0/com.skka.ai_chat/files/logs/app.log' > build/artifact-debug/<name>.log`
 - Prefer the project helper script for this workflow:
   - `bash scripts/android_capture_app_log.sh clear [device_id]`
   - `bash scripts/android_capture_app_log.sh show [device_id]`

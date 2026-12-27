@@ -57,7 +57,7 @@
 
 ### 1.3 同步切换 Android 构建、安装与 CI 入口
 
-- [x] 在 `android/app/build.gradle.kts` 创建 `standard`、`labs` 两个 Flavor。配对 `lib/main.dart` 和 `lib/main_labs.dart`。保留 namespace、Standard 包名、版本号来源和预览后缀。给 Labs 独立图标、应用名称和 `.labs` 后缀。检查 provider authority 和应用内路径使用正确安装身份。
+- [x] 在 `android/app/build.gradle.kts` 创建 `standard`、`labs` 两个 Flavor。配对 `lib/main.dart` 和 `lib/main_labs.dart`。namespace 和 Standard 包名统一为 `com.skka.ai_chat`，保留版本号来源和预览后缀。给 Labs 独立图标、应用名称和 `.labs` 后缀。检查 provider authority 和应用内路径使用正确安装身份。
 - [ ] 在真机确认分享目标与通知点击只进入用户选择的产品。
 - [x] `labsRelease` 显式移除默认调试签名，生成未签名检查包。约束 Profile 和测试变体，拒绝 Labs 与 `androidDelivery=preview/unsigned` 的组合。入口校验按选中变体执行，检查实际 Dart target 与原生 Flavor，禁止依赖调用方自报的第二个产品字符串。
 - [x] 移动 `AndroidDshHost.kt`、通道处理和清理到 `src/labs`。`src/standard` 只提供无操作的注册实现。主 Activity 继续注册附件、通知、语音、小应用识别等公共服务。原生测试证明 Standard 不注册 DSH 通道，Labs 重建 Activity 不重复注册。
@@ -73,7 +73,7 @@ bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ANDROID_PRODUCT=labs DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
   bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
-APP_PACKAGE=com.example.ai_chat.labs \
+APP_PACKAGE=com.skka.ai_chat.labs \
   bash scripts/android_capture_app_log.sh show "$ANDROID_SERIAL"
 ```
 
@@ -97,7 +97,7 @@ APP_PACKAGE=com.example.ai_chat.labs \
 - [x] 增加 APK 与 AAB 检查。APK 解析编译后的 Manifest、所有 DEX、JNI 与 assets，结合 R8 映射和 Gradle 依赖报告查宿主残留。AAB 核查全部模块、配置拆分及生成安装包的合并结果。单独核对示例配置、签名材料和调试用例。区分合法的 DeepSeek 模型配置与 DSH 实现。
 - [x] 为检查器增加正反例。对受控夹具分别加入一个多余权限、一个导出服务、一份重命名宿主实现、私有配置占位、调试资源和错误包名，逐个证明确实阻断。测试无载荷 Labs、带完整载荷 Labs 和损坏载荷。不得用真实秘密作为样本。
 - [x] 扩展 [回归工作流](../../../.github/workflows/regression.yml)。保留 `verify` 的静态分析、离线测试、历史门槛和真实 Standard Debug 构建。两个产品的编译可分作业缓存，另设一次同目录连续构建。普通 PR 可用无载荷 Labs 和离线夹具，阶段验收另跑真实载荷。
-- [x] 预览仅允许 `standardRelease + androidDelivery=preview`，核对 `com.example.ai_chat.ci`。正式标签仅允许 `standardRelease + androidDelivery=unsigned`，核对 `com.example.ai_chat` 和版本。按 artifact ID 传递已检查的 `app-standard-release.apk`，签名作业复核相同摘要、标签、目标证书及成品。签名使用现有受保护环境，校验程序与清单纳入该作业的稀疏检出。Labs 不上传、不签名、不创建发布草稿。
+- [x] 预览仅允许 `standardRelease + androidDelivery=preview`，核对 `com.skka.ai_chat.ci`。正式标签仅允许 `standardRelease + androidDelivery=unsigned`，核对 `com.skka.ai_chat` 和版本。按 artifact ID 传递已检查的 `app-standard-release.apk`，签名作业复核相同摘要、标签、目标证书及成品。签名使用现有受保护环境，校验程序与清单纳入该作业的稀疏检出。Labs 不上传、不签名、不创建发布草稿。
 - [x] 在 macOS 环境复核 iOS Runner 的 `Info.plist`、插件、Frameworks、Flutter assets 与未签名状态。Web 检查静态资源并确认没有私有配置请求。主机不支持的检查单列证据，不以 Android 结果代替。
 - [ ] 用正式签名配置复核 iOS 可分发构建的签名权限。
 
@@ -149,7 +149,7 @@ git diff --exit-code -- pubspec.lock
 
 | 编号 | 操作 | 通过标准 |
 | --- | --- | --- |
-| A1 | 在合成数据的旧包上同签名覆盖 Standard，再并装 Labs | 两个图标和 UID。Standard 仍能访问本地历史，Labs 为空，旧外部记录不启动、不改绑 |
+| A1 | 用 Standard 覆盖同包名、同签名的合成基线，再并装 Labs | 两个图标和 UID。Standard 仍能访问本地历史，Labs 为空，旧外部记录不启动、不改绑 |
 | A2 | 两包分别创建相同标题、相同数值 ID 的会话，保存不同模型选择、记忆、附件和小应用数据 | 切换、重启、删除一侧记录，另一侧内容和授权不变。系统分享与通知只进入用户选择的产品 |
 | A3 | Standard 运行流式回复、追问、排队、停止、审批、切组、进程重启 | 本地中断只恢复草稿或待决项，交互不丢失，历史不重放外部动作 |
 | A4 | Labs 只连远端，再切换到带载荷包，在同一宿主进行两会话并发与重启恢复 | 两条会话可读回，停止只影响指定会话。错误宿主、验证失败和断线均不改投本地 |

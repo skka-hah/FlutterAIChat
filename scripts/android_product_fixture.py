@@ -6,7 +6,7 @@ install the indicated clean debug build with scripts/android_install_debug.sh.
 Never launch an initial install by hand. The drill uses the real app entrypoints.
 
     begin
-    seed                after installing the baseline app
+    seed                after installing a baseline with the same Standard ID
     verify-standard     after installing Standard over the baseline
     verify-labs         after installing Labs alongside Standard
     verify-recovery     optional, after overwriting Standard with a recovery build
@@ -30,8 +30,9 @@ import time
 from xml.etree import ElementTree as XML
 
 
-STANDARD = 'com.example.ai_chat'
-LABS = STANDARD + '.labs'
+TARGETS = json.loads(Path(__file__).with_name('android_targets.json').read_text())
+STANDARD = TARGETS['standard']['package']
+LABS = TARGETS['labs']['package']
 MARKER = 'files/.product-fixture'
 
 

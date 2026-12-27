@@ -27,7 +27,7 @@ mkdir -p build/app/outputs/flutter-apk
 touch "build/app/outputs/flutter-apk/${OUTPUT:-app-$5-debug.apk}"
 ''')
         self.stub('aapt', '''
-echo "package: name='${BADGE:-com.example.ai_chat}' versionCode='1'"
+echo "package: name='${BADGE:-com.skka.ai_chat}' versionCode='1'"
 if [ -z "${RELEASE:-}" ]; then echo application-debuggable; fi
 ''')
         self.stub('adb', '''
@@ -53,7 +53,7 @@ exit "${ADB_STATUS:-0}"
     def test_builds_exact_debug_variant_before_overwrite(self):
         for product, target in (('standard', 'lib/main.dart'), ('labs', 'lib/main_labs.dart')):
             options = {} if product == 'standard' else {
-                'ANDROID_PRODUCT': product, 'BADGE': 'com.example.ai_chat.labs',
+                'ANDROID_PRODUCT': product, 'BADGE': 'com.skka.ai_chat.labs',
             }
             status, calls = self.invoke(**options)
             self.assertEqual(status, 0)
@@ -70,13 +70,13 @@ exit "${ADB_STATUS:-0}"
             status, calls = self.invoke(**options)
             self.assertNotEqual(status, 0)
             self.assertEqual(calls, [])
-        status, calls = self.invoke(ANDROID_PRODUCT='labs', BADGE='com.example.ai_chat.labs',
+        status, calls = self.invoke(ANDROID_PRODUCT='labs', BADGE='com.skka.ai_chat.labs',
                                     ANDROID_DEBUG_TARGET=target)
         self.assertEqual(status, 0)
         self.assertTrue(calls[0].endswith('--target ' + target))
 
     def test_wrong_package_release_and_missing_target_never_install(self):
-        for options in ({'BADGE': 'com.example.ai_chat.ci'}, {'RELEASE': 'yes'},
+        for options in ({'BADGE': 'com.skka.ai_chat.ci'}, {'RELEASE': 'yes'},
                         {'OUTPUT': 'app-debug.apk'}):
             status, calls = self.invoke(**options)
             self.assertNotEqual(status, 0)
@@ -91,7 +91,7 @@ exit "${ADB_STATUS:-0}"
 
     def test_log_package_and_product_must_agree_before_any_device_access(self):
         script = 'android_capture_app_log.sh'
-        labs = 'com.example.ai_chat.labs'
+        labs = 'com.skka.ai_chat.labs'
         status, calls = self.invoke(script, 'clear', ANDROID_PRODUCT='standard', APP_PACKAGE=labs)
         self.assertNotEqual(status, 0)
         self.assertEqual(calls, [])

@@ -119,7 +119,7 @@ def verify_inputs(stage, expected):
 
 def verify_info(source, info):
     require(info['CFBundleExecutable'] == 'Runner'
-            and info['CFBundleIdentifier'] == 'com.example.aichat.personaldebug'
+            and info['CFBundleIdentifier'] == 'com.skka.aichat.personaldebug'
             and info['CFBundleSupportedPlatforms'] == ['iPhoneOS'], 'Unexpected iOS product')
     keys = {k for k in info if 'UsageDescription' in k}
     require(keys == USAGE_KEYS and all(info[k].strip() and info[k] == source[k] for k in keys),

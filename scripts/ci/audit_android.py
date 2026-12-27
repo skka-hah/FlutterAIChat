@@ -117,8 +117,8 @@ def build_evidence(product):
     check_dependencies(facts['dependencies'], product)
     if not product.debug:
         mapping = (Path('build/app/outputs/mapping') / product.variant / 'mapping.txt').read_text()
-        if 'com.example.ai_chat.MainActivity ->' not in mapping or (
-                ('com.example.ai_chat.AndroidDshHost' in mapping) != product.labs):
+        if 'com.skka.ai_chat.MainActivity ->' not in mapping or (
+                ('com.skka.ai_chat.AndroidDshHost' in mapping) != product.labs):
             raise ValueError('Wrong or incomplete R8 mapping')
     return facts
 

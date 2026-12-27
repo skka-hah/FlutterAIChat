@@ -17,7 +17,7 @@ val targets = JsonSlurper().parse(repository.resolve("scripts/android_targets.js
 require(delivery == null || delivery in setOf("preview", "unsigned")) { "Unknown androidDelivery" }
 
 android {
-    namespace = "com.example.ai_chat"
+    namespace = "com.skka.ai_chat"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "27.0.12077973"
 
@@ -31,7 +31,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.ai_chat"
+        applicationId = "com.skka.ai_chat"
         manifestPlaceholders["appLabel"] = "ai_chat"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

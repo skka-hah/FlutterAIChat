@@ -39,8 +39,10 @@ class AndroidDeliveryTests(unittest.TestCase):
                     patch.dict(os.environ, ORG_GRADLE_PROJECT_androidDelivery=build):
                 android.validate_channel(channel, '2.0.3', tag)
         self.assertEqual(android.SOURCE.name, 'app-standard-release.apk')
-        self.assertEqual(Product('preview').package, 'com.example.ai_chat.ci')
-        self.assertEqual(Product('release').package, 'com.example.ai_chat')
+        self.assertEqual(Product('preview').package, 'com.skka.ai_chat.ci')
+        self.assertEqual(Product('release').package, 'com.skka.ai_chat')
+        for channel in ('labsDebug', 'labsRelease'):
+            self.assertEqual(Product(channel).package, 'com.skka.ai_chat.labs')
 
     def test_wrong_or_missing_transfer_digest_cannot_reach_signer(self):
         with tempfile.TemporaryDirectory() as folder:

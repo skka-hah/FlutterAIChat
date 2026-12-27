@@ -80,9 +80,10 @@ class IosReleaseTests(unittest.TestCase):
         source = {name: 'purpose' for name in ios.USAGE_KEYS}
         source['CFBundleDocumentTypes'] = []
         info = dict(source, CFBundleExecutable='Runner', CFBundleSupportedPlatforms=['iPhoneOS'],
-                    CFBundleIdentifier='com.example.aichat.personaldebug')
+                    CFBundleIdentifier='com.skka.aichat.personaldebug')
         ios.verify_info(source, info)
-        for change in ({'NSContactsUsageDescription': 'unexpected'}, {'UIBackgroundModes': ['audio']},
+        for change in ({'CFBundleIdentifier': 'com.other.aichat.personaldebug'},
+                       {'NSContactsUsageDescription': 'unexpected'}, {'UIBackgroundModes': ['audio']},
                        {'NSSpeechRecognitionUsageDescription': ''}, {'CFBundleURLTypes': []}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 ios.verify_info(source, dict(info, **change))

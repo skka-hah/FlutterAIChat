@@ -108,11 +108,11 @@ CI=true DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
 python3 -B scripts/ci/audit_android.py labsDebug --payload
 ```
 
-仅在全新专用模拟器上运行 [升级夹具](../../scripts/android_product_fixture.py)。用相同的 `--serial "$ANDROID_SERIAL" --state build/drill.json` 依次运行 `begin`、`seed`、`verify-standard`、`verify-labs`。在步骤之间用相应源码的 `bash scripts/android_install_debug.sh "$ANDROID_SERIAL"` 分别覆盖安装基线、Standard、Labs，最后一个加 `ANDROID_PRODUCT=labs`。安装后由夹具首次启动。演练回退时使用允许覆盖且签名一致的恢复构建，再运行 `verify-recovery`。夹具检查模拟器启动身份、UID、APK 摘要、真实冷启动与合成数据。保留状态文件，不得借用个人设备或删除原应用数据。
+覆盖升级的基线、Standard 和恢复构建必须使用相同的 `com.skka.ai_chat`、兼容的版本号和相同签名。改名前的安装保留原数据，不能用作本次覆盖升级基线。仅在全新专用模拟器上运行 [升级夹具](../../scripts/android_product_fixture.py)。用相同的 `--serial "$ANDROID_SERIAL" --state build/drill.json` 依次运行 `begin`、`seed`、`verify-standard`、`verify-labs`。在步骤之间用相应源码的 `bash scripts/android_install_debug.sh "$ANDROID_SERIAL"` 分别覆盖安装基线、Standard、Labs，最后一个加 `ANDROID_PRODUCT=labs`。安装后由夹具首次启动。演练回退时使用允许覆盖且签名一致的恢复构建，再运行 `verify-recovery`。夹具检查模拟器启动身份、UID、APK 摘要、真实冷启动与合成数据。保留状态文件，不得借用个人设备或删除原应用数据。
 
 ## iOS 和 Web 隔离验收
 
-- 在安装了 Xcode 和 CocoaPods 的 macOS 主机运行 `bash scripts/build_ios_release.sh`。Flutter 3.35.7 的普通 iOS 构建仍可能登记 `integration_test`。脚本在独立目录中校验锁文件，按实际依赖图去掉该插件和仅由它引入的包，重新核对 Dart 与 Pod 锁、原生登记、Frameworks、隐私声明和资源。只输出未签名的 Runner，正式 Bundle ID、签名权限和设备行为仍需另验。
+- 在安装了 Xcode 和 CocoaPods 的 macOS 主机运行 `bash scripts/build_ios_release.sh`。Flutter 3.35.7 的普通 iOS 构建仍可能登记 `integration_test`。脚本在独立目录中校验锁文件，按实际依赖图去掉该插件和仅由它引入的包，重新核对 Dart 与 Pod 锁、原生登记、Frameworks、隐私声明和资源。当前校验的 Bundle ID 为 `com.skka.aichat.personaldebug`。只输出未签名的 Runner，正式签名、描述文件与真机行为仍需另验。
 - 运行 `bash scripts/build_web_release.sh`，仅使用脚本打印的新目录。脚本按清单复制公开输入，检查成品文件与入口。工作区的 `web/` 可能存在开发者本地文件，普通 `build/web` 不可直接发布。用干净浏览器上下文在 `http://127.0.0.1:7357` 检查首启、模型设置和网络请求，确认没有读取私有默认值和调试用例。
 
 ## Android 交付
@@ -124,7 +124,7 @@ python3 -B scripts/ci/audit_android.py labsDebug --payload
 | 分支验收 | 推送分支或在分支上手动运行 | [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+event%3Apush+is%3Asuccess) 中选择目标提交，下载 Artifacts 下的 `*-preview` 压缩包，保留 14 天 |
 | 版本发布 | 推送与 `pubspec.yaml` 一致的 `vX.Y.Z` 标签 | 生成 [GitHub Release](https://github.com/skka-hah/FlutterAIChat/releases) 草稿，人工核对后发布 |
 
-验收包以 Release 模式编译，使用运行器的调试签名。应用名带 `(CI)`，包名为 `com.example.ai_chat.ci`，与本地应用的数据分开。不同运行器生成的签名可能不同，验收包不保证可覆盖升级。历史示例包和本地默认构建使用调试签名，与正式签名不兼容。保留需要的数据，遇到签名冲突时不要直接卸载。
+验收包以 Release 模式编译，使用运行器的调试签名。应用名带 `(CI)`，包名为 `com.skka.ai_chat.ci`，与本地应用的数据分开。不同运行器生成的签名可能不同，验收包不保证可覆盖升级。历史示例包和本地默认构建使用调试签名，与正式签名不兼容。保留需要的数据，遇到签名冲突时不要直接卸载。
 
 每份下载包含 `FlutterAIChat-版本+构建号-提交前12位-渠道.apk` 和同名 `.apk.sha256`。在解压目录运行 `shasum -a 256 -c *.apk.sha256`，Linux 也可使用 `sha256sum -c *.apk.sha256`。核对提交号和摘要后再安装。校验文件用于确认下载完整性。
 
@@ -132,7 +132,7 @@ python3 -B scripts/ci/audit_android.py labsDebug --payload
 
 1. 为仓库配置受保护的 `android-release` 环境，限制为受信任的版本标签并启用审批。只从已审阅的提交创建标签。将正式签名库独立备份，后续升级沿用同一密钥。
 2. 在该环境设置 Secrets `ANDROID_KEYSTORE_BASE64`（签名库的单行 Base64）、`ANDROID_KEY_ALIAS`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_PASSWORD`。在同一环境的 Variables 中设置正式证书的 SHA-256 指纹 `ANDROID_CERT_SHA256`。可用 `keytool -list -v -keystore "$KEYSTORE" -alias "$KEY_ALIAS"` 核对，支持带冒号的指纹。
-3. 提升 `pubspec.yaml` 中的版本和 Android 构建号。例子为 `1.2.0+12` 对应 `v1.2.0`。推送标签前确认该提交的分支检查通过。正式包沿用 `com.example.ai_chat`。
+3. 提升 `pubspec.yaml` 中的版本和 Android 构建号。例子为 `1.2.0+12` 对应 `v1.2.0`。推送标签前确认该提交的分支检查通过。正式包使用 `com.skka.ai_chat`。
 4. CI 使用 `ORG_GRADLE_PROJECT_androidDelivery=unsigned` 构建，经检查的未签名中间包在 Actions 保留 1 天，仅用于交接。独立的签名任务再次核对标签指向并调用 `apksigner` 签名并校验证书。版本不一致、包可调试、混入本地配置、密钥缺失、证书不符或使用调试证书均会阻止创建草稿。核对草稿中的版本说明、签名、校验文件和真机安装结果后再发布。普通分支和拉取请求没有发布权限。
 
 本地可在仅含公开示例配置的干净检出中复核验收包。设置好 `ANDROID_HOME`，使用与 CI 相同的 SDK。Flutter 切换到 Release 模式时需要重新生成插件注册文件，构建后检查锁文件保持不变。

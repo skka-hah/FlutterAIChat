@@ -25,9 +25,9 @@
 | [启动入口](../../../lib/main.dart)同时负责路由和本地运行时组装。[AppBootstrapScope](../../../lib/bootstrap/app_bootstrap_scope.dart)内部创建唯一的 `ProviderContainer`，首帧后初始化 | 拆薄入口，在该容器创建时注入产品依赖，保留启动顺序。正式构建的路由表排除调试页 |
 | [chat_providers.dart](../../../lib/providers/chat_providers.dart)直接引用 DSH，分别处理注册、默认后端和会话能力 | 保留本地默认值。新增可注入的扩展后端解析与状态订阅，覆盖三处选择逻辑 |
 | [设置页](../../../lib/pages/settings_page.dart)直接管理密钥、连接与宿主。[连接提供者](../../../lib/providers/dsh_connection_providers.dart)依赖 `kDebugMode` | 把设置组件、连接管理、密钥存取移到 Labs。普通设置页提供可选区域，不探测 Labs 通道 |
-| [Android 构建](../../../android/app/build.gradle.kts)向 `debug` 注入载荷，公共 [MainActivity](../../../android/app/src/main/kotlin/com/example/test_flutter_app/MainActivity.kt)用调试标志注册通道 | 分开原生源码、Manifest、依赖和资源。不能以界面隐藏、调试标志或 R8 裁剪作为隔离证明 |
+| [Android 构建](../../../android/app/build.gradle.kts)向 `debug` 注入载荷，公共 [MainActivity](../../../android/app/src/main/kotlin/com/skka/ai_chat/MainActivity.kt)用调试标志注册通道 | 分开原生源码、Manifest、依赖和资源。不能以界面隐藏、调试标志或 R8 裁剪作为隔离证明 |
 | [pubspec.yaml](../../../pubspec.yaml)把 `config/` 整目录和调试用例列为资源。[Android 交付检查](../../../scripts/ci/package_android.py)只检查指定 APK | 源头排除私有配置，检查最终包、合并清单、插件和编译依赖。开发用配置走单独注入 |
-| [会话后端](../../architecture/chat-session-backend-boundary.md)已按会话绑定。现有 [Android 宿主](../../../android/app/src/main/kotlin/com/example/test_flutter_app/AndroidDshHost.kt)直接启动 Bionic Node | 保留当前会话协议、历史与投影。宿主单独演进，不把 Node 子进程当成隔离沙箱 |
+| [会话后端](../../architecture/chat-session-backend-boundary.md)已按会话绑定。现有 [Android 宿主](../../../android/app/src/labs/kotlin/com/skka/ai_chat/AndroidDshHost.kt)直接启动 Bionic Node | 保留当前会话协议、历史与投影。宿主单独演进，不把 Node 子进程当成隔离沙箱 |
 
 已有本地样本中，Android Release APK 没有 Node 载荷，但仍保留 DSH 宿主实现。Android 和 iOS 的本地 Release 样本还含 `config/local_defaults.json`。这些是旧产物的观察结果，不能代表当前提交或已发布的包。第一阶段须从同一提交重新构建并取证。
 
@@ -89,11 +89,11 @@ flowchart TB
 
 ### 3.2 入口与原生变体配对
 
-Android 采用一个产品维度，`standard` 与 `labs` 独立于 `debug/release` 和交付渠道。定义 `P = com.example.ai_chat`，沿用当前 Android 包名。后缀仅改变安装身份，Kotlin namespace 保持原值。
+Android 采用一个产品维度，`standard` 与 `labs` 独立于 `debug/release` 和交付渠道。定义 `P = com.skka.ai_chat`，Standard 的应用 ID 和两个产品的 Kotlin namespace 均为 `P`。后缀仅改变安装身份。
 
 | 变体 | Dart 入口 | 安装身份 | 交付约定 |
 | --- | --- | --- | --- |
-| `standardDebug` | `lib/main.dart` | `P` | 现有本地覆盖安装，保留同签名数据 |
+| `standardDebug` | `lib/main.dart` | `P` | 同包名、同签名的本地调试版本可覆盖升级 |
 | `labsDebug` | `lib/main_labs.dart` | `P.labs` | 独立安装，验证 DSH |
 | `standardRelease` 分支预览 | `lib/main.dart` | `P.ci` | 现有预览签名及过期策略 |
 | `standardRelease` 正式候选 | `lib/main.dart` | `P` | 现有标签、受保护签名与草稿流程 |
@@ -141,7 +141,7 @@ Labs 的新建偏好和连接令牌沿用进程内语义。冷启动不自动连
 | 旧包中的 DSH 数据 | Standard 不读取旧密钥、不运行旧载荷、不擦除宿主数据。保留绑定和目录元数据，不添加兼容运行时。Labs 独立初始化，不复制旧数据库、凭据或授权 |
 | 文件和历史 | 保持 `workspaceId` 的现有语义。展示对话实际关联的文件，不枚举共享目录。Linux 根、App 文件根与 HTML 实例存储均不互相映射 |
 
-**升级前先解决可访问性预期。** 同签名 Standard 覆盖原开发包后，旧端内 DSH 的数据可能仍在原应用沙箱内，Labs 无法直接续用。切换前提供影响说明，按需由旧构建保全用户指定内容。用合成样本验证同包、同签名、版本允许的恢复构建可重新读取旧记录，保留旧提交和构建输入。若有必须延续的真实会话且尚无取回办法，保留旧安装，先并装 Labs，在隔离测试设备验证 Standard 升级。跨包迁移另行设计，不以卸载、自动导出或自动授权解决。
+**切换包名与升级。** 换用 `com.skka` 前缀后，Android 在独立的沙箱中安装新应用。旧安装中的会话、设置、授权和宿主数据不会自动迁入。保留旧安装和恢复所需的构建输入，跨包迁移另行设计。同包名升级演练只使用签名相同、版本允许覆盖的合成基线。
 
 所有非空未知后端 ID 原样保留。缺少后端 ID 且存在外部绑定属于异常记录，阻止执行。真正无外部绑定的历史本地记录保持现有缺省语义。检查 [会话选择与创建](../../../lib/controllers/chat_session_coordinator.dart)、[发送与交互](../../../lib/controllers/chat_controller.dart)、[启动恢复](../../../lib/repositories/chat_turn_repository.dart) 以及通知、搜索和系统分享入口。启动优先选择可用会话或新本地草稿，禁止把不可用会话的输入搬到新草稿。
 
@@ -201,6 +201,6 @@ Labs 的新建偏好和连接令牌沿用进程内语义。冷启动不自动连
 | 问题 | 决策时点 | 证据不足时的处理 |
 | --- | --- | --- |
 | 共享 Flutter 工程能否完整排除 Labs 插件及其原生打包设置 | 第一期第一次双变体构建 | 拆薄应用壳，保持共享业务和会话协议 |
-| 旧开发包用户是否需要跨包迁移端内会话 | 覆盖原包前 | 保留原包和数据，另行评估用户主动导出与导入 |
+| 旧开发包用户是否需要跨包迁移端内会话 | 移除原安装前 | 保留原包和数据，另行评估用户主动导出与导入 |
 | Labs 采用哪种 Linux 技术、是否需要单独安装执行宿主 | 第三阶段原型评审 | 继续使用受控的 DSH 宿主，不宣称已有通用 Linux |
 | 首批手机动作、支持机型、公开发行渠道及签名 | 设备实测和发行评审 | 保持内部测试，不影响 Standard 发布 |

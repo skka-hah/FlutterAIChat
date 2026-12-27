@@ -1,4 +1,4 @@
-package com.example.ai_chat
+package com.skka.ai_chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

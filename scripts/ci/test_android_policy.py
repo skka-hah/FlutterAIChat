@@ -60,7 +60,7 @@ def zipped(files):
 def artifact(product, *, bundle=False):
     plugins = POLICY['plugins'] + (POLICY['debugPlugins'] if product.debug else [])
     strings = [f'Error registering plugin {plugin}, Example' for plugin in plugins]
-    types = ['Lcom/example/ai_chat/MainActivity;']
+    types = ['Lcom/skka/ai_chat/MainActivity;']
     if product.labs:
         types.append('Ljava/lang/ProcessBuilder;')
         strings.extend(['ai_chat/dsh_android_host', 'libdsh_node.so', 'dsh-android.zip', 'DSH_HOME'])
@@ -117,15 +117,15 @@ class AndroidPolicyTests(unittest.TestCase):
     def test_typed_manifest_parser_and_every_product_identity(self):
         self.assertEqual(xmltree('''  E: manifest (line=2)
     A: android:versionCode(0x0101021b)=(type 0x10)0x11
-    A: package="com.example.ai_chat" (Raw: "com.example.ai_chat")
+    A: package="com.skka.ai_chat" (Raw: "com.skka.ai_chat")
     E: application (line=15)
       A: android:debuggable(0x0101000f)=(type 0x12)0xffffffff'''),
-                         [('manifest', {'versionCode': '17', 'package': 'com.example.ai_chat'}),
+                         [('manifest', {'versionCode': '17', 'package': 'com.skka.ai_chat'}),
                           ('application', {'debuggable': '4294967295'})])
         for channel in POLICY['channels']:
             product = Product(channel)
             check_manifest(manifest(product), product, ('2.0.3', '17'))
-            for i, key, value in [(0, 'package', 'com.example.other'), (0, 'versionCode', '16'),
+            for i, key, value in [(0, 'package', 'com.skka.other'), (0, 'versionCode', '16'),
                                   (0, 'sharedUserId', 'shared'), (1, 'debuggable', '1')]:
                 elements = manifest(product)
                 elements[i][1][key] = value
@@ -139,7 +139,7 @@ class AndroidPolicyTests(unittest.TestCase):
                       ('service', {'name': 'example.Unapproved', 'exported': '4294967295'})]:
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 check_manifest(manifest(product) + [extra], product, ('2.0.3', '17'))
-        for tag, attr, value in [('provider', 'authorities', 'com.example.ai_chat.labs.flutter.image_provider'),
+        for tag, attr, value in [('provider', 'authorities', 'com.skka.ai_chat.labs.flutter.image_provider'),
                                  ('service', 'exported', '4294967295')]:
             items = manifest(product)
             next(attrs for kind, attrs in items if kind == tag)[attr] = value

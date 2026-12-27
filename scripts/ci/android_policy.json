@@ -12,7 +12,7 @@
   "labsPermissions": ["READ_MEDIA_IMAGES", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE"],
   "components": {
     "activity": {
-      "com.example.ai_chat.MainActivity": {"exported": true},
+      "com.skka.ai_chat.MainActivity": {"exported": true},
       "io.flutter.plugins.urllauncher.WebViewActivity": {},
       "com.google.android.gms.common.api.GoogleApiActivity": {}
     },
