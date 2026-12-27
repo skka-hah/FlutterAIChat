@@ -14,6 +14,7 @@ import '../../tools/core/tool_display_names.dart';
 import '../animations/action_mark.dart';
 import '../animations/tool_action_glyph.dart';
 import 'turn_presentation_sheet.dart';
+import 'viewport_geometry.dart';
 
 /// One disclosure target for contiguous reasoning, plans and tool activity.
 class ProcessGroup extends ConsumerWidget {
@@ -270,7 +271,9 @@ class _ProcessBodyState extends State<_ProcessBody> {
     }
     final viewport = RenderAbstractViewport.maybeOf(box);
     if (viewport == null) return;
-    final bottom = viewport.getOffsetToReveal(box, 0).offset + box.size.height;
+    final top = viewport.measuredLeadingOffset(box);
+    if (top == null) return;
+    final bottom = top + box.size.height;
     if (!bottom.isFinite || bottom > position.pixels) return;
     _offscreenCollapse = true;
     final pixels = position.pixels;
@@ -285,9 +288,9 @@ class _ProcessBodyState extends State<_ProcessBody> {
       if (current is! RenderBox || !current.attached || !current.hasSize) {
         return;
       }
-      final delta = viewport.getOffsetToReveal(current, 0).offset +
-          current.size.height -
-          bottom;
+      final newTop = viewport.measuredLeadingOffset(current);
+      if (newTop == null) return;
+      final delta = newTop + current.size.height - bottom;
       if (delta.isFinite && delta < -0.5) {
         position.jumpTo((pixels + delta)
             .clamp(position.minScrollExtent, position.maxScrollExtent));

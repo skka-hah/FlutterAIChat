@@ -18,6 +18,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_page_loading.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_page_storage.dart';
+import 'package:ai_chat/widgets/chat_timeline/viewport_geometry.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -1851,7 +1852,11 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
           const ArtifactLeaseVisibilitySample.attached(distanceToViewportPx: 0);
       return _lastLeaseSample;
     }
-    final leadingOffset = viewport.getOffsetToReveal(renderObject, 0).offset;
+    final leadingOffset = viewport.measuredLeadingOffset(renderObject);
+    if (leadingOffset == null) {
+      _lastLeaseSample = const ArtifactLeaseVisibilitySample.detached();
+      return _lastLeaseSample;
+    }
     final trailingOffset = leadingOffset + renderObject.size.height;
     final visibleStart = scrollPosition.pixels;
     final visibleEnd = visibleStart + scrollPosition.viewportDimension;
