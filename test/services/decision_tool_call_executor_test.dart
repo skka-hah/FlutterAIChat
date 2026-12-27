@@ -19,6 +19,7 @@ import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
@@ -27,6 +28,206 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('DefaultDecisionToolCallExecutor', () {
+    const question = ModelToolCall(
+      providerCallId: 'ask',
+      toolName: 'ask_user_question',
+      arguments: {
+        'questions': [
+          {'id': 'format', 'question': '请选择格式'},
+        ],
+      },
+      sequence: 0,
+    );
+
+    test('only independent local reads can precede a question checkpoint',
+        () async {
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '检查文档',
+      ));
+      final service = _TrackingToolCallService(
+        definitionsByName: const {
+          'guarded': ToolDefinition(
+            name: 'guarded',
+            isConcurrencySafe: true,
+            requiresConfirmation: true,
+            canReadAlongsideQuestion: true,
+          ),
+        },
+        handlersByKey: {
+          'a': () => _delayedSuccess('Read', 'a'),
+          'b': () => _delayedSuccess('Read', 'b'),
+        },
+      );
+      final executor = DefaultDecisionToolCallExecutor(
+        turnRepository: turns,
+        stepRepository: steps,
+        eventRepository: _InMemoryChatEventRepository(),
+        toolCallService: service,
+        limits: const AgentLoopLimits(),
+      );
+      final reads = _readCalls(['a', 'b']);
+      for (final name in ['web_search', 'guarded', 'Write', 'unknown']) {
+        final batches = executor.debugBuildExecutionBatches([
+          question,
+          ModelToolCall(toolName: name, arguments: const {}, sequence: 1),
+          reads.last,
+        ]);
+        expect(batches.first.toolCalls, [question]);
+      }
+      expect(
+          executor
+              .debugBuildExecutionBatches([question, reads.last])
+              .first
+              .toolCalls,
+          [question],
+          reason: 'never cross a filtered call');
+      final updates = await executor
+          .executeDecisionToolCalls(
+            turn: (await turns.getTurn(turnId))!,
+            decision: ModelTurnDecision(
+              toolCalls: [question, ...reads],
+              assistantMessage: null,
+              providerState: const {},
+              isTerminal: false,
+            ),
+            config: ChatConfig(systemPrompt: ''),
+            consecutiveFailures: 0,
+          )
+          .toList();
+      expect(service.maxActiveInvocations, 2);
+      expect(updates.last.summary!.enteredAwaitingUserInteraction, isTrue);
+      expect(
+          updates.map((update) => update.event?.eventType),
+          containsAllInOrder([
+            ChatEventType.toolResult,
+            ChatEventType.toolResult,
+            ChatEventType.assistantQuestionPrompt,
+          ]));
+    });
+
+    test('stop during independent reads never opens a pending form', () async {
+      final turns = _InMemoryChatTurnRepository();
+      final events = _InMemoryChatEventRepository();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '检查文档',
+      ));
+      final started = Completer<void>();
+      final service = _TrackingToolCallService(definitionsByName: {});
+      service.handlersByKey['a'] = () {
+        started.complete();
+        return service.pending('a');
+      };
+      final executor = DefaultDecisionToolCallExecutor(
+        turnRepository: turns,
+        stepRepository: _InMemoryChatTurnStepRepository(),
+        eventRepository: events,
+        toolCallService: service,
+        maxConcurrentExecutions: 1,
+        limits: const AgentLoopLimits(),
+      );
+      final runs = AgentRunManager();
+      final run = runs.start(
+          groupId: 1,
+          execute: (run) async {
+            run.bindTurn(turnId);
+            await executor
+                .executeDecisionToolCalls(
+                  turn: (await turns.getTurn(turnId))!,
+                  decision: ModelTurnDecision(
+                    toolCalls: [
+                      question,
+                      ..._readCalls(['a', 'b'])
+                    ],
+                    assistantMessage: null,
+                    providerState: const {},
+                    isTerminal: false,
+                  ),
+                  config: ChatConfig(systemPrompt: '', run: run),
+                  consecutiveFailures: 0,
+                )
+                .drain<void>();
+            return AgentRunOutcome.completed;
+          })!;
+      await started.future.timeout(const Duration(seconds: 3));
+      runs.cancel(run.runId);
+      service.completePending('a');
+      expect(await run.done, AgentRunOutcome.cancelled);
+      expect(service.startedKeys, ['a']);
+      expect(
+          events.events.where((e) => e.eventType == ChatEventType.toolResult),
+          hasLength(1));
+      expect(
+          events.events.where(
+              (e) => e.eventType == ChatEventType.assistantQuestionPrompt),
+          isEmpty);
+      expect((await turns.getTurn(turnId))!.status, ChatTurnStatus.running);
+    });
+
+    test('a runtime permission change cannot grant a read or erase the form',
+        () async {
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '检查文档',
+      ));
+      final service = _TrackingToolCallService(
+        definitionsByName: {},
+        announceStart: false,
+        handlersByKey: {
+          'a': () async => const ToolPreparationResult(
+                toolInvocation: ToolInvocation(
+                  toolName: 'Read',
+                  arguments: {'file_path': 'a'},
+                  status: ToolInvocationStatus.awaitingConfirmation,
+                  summary: '待确认',
+                  requiresConfirmation: true,
+                ),
+                toolResult: null,
+              ),
+        },
+      );
+      final executor = DefaultDecisionToolCallExecutor(
+        turnRepository: turns,
+        stepRepository: steps,
+        eventRepository: _InMemoryChatEventRepository(),
+        toolCallService: service,
+        limits: const AgentLoopLimits(maxConsecutiveFailures: 1),
+      );
+      final updates = await executor
+          .executeDecisionToolCalls(
+            turn: (await turns.getTurn(turnId))!,
+            decision: ModelTurnDecision(
+              toolCalls: [
+                question,
+                ..._readCalls(['a'])
+              ],
+              assistantMessage: null,
+              providerState: const {},
+              isTerminal: false,
+            ),
+            config: ChatConfig(systemPrompt: ''),
+            consecutiveFailures: 0,
+          )
+          .toList();
+      final ledger = await steps.listSteps(turnId);
+      expect(ledger.first.status, ChatTurnStepStatus.skipped);
+      expect(ledger.first.resultJson?['reason'], 'requires_confirmation');
+      expect(ledger.last.status, ChatTurnStepStatus.planned);
+      expect(updates.last.summary!.enteredAwaitingUserInteraction, isTrue);
+      expect(updates.map((update) => update.event?.eventType),
+          isNot(contains(ChatEventType.toolExecutionStarted)));
+      expect((await turns.getTurn(turnId))!.status,
+          ChatTurnStatus.awaitingUserInteraction);
+    });
+
     test('limits concurrent execution within one concurrency-safe batch',
         () async {
       final turnRepository = _InMemoryChatTurnRepository();
@@ -152,7 +353,8 @@ void main() {
       expect(toolCallService.executedKeys, ['ok-a.txt', 'bad.txt', 'ok-c.txt']);
       expect(summary.executedToolCount, 3);
       expect(summary.consecutiveFailures, 0);
-      expect((await turnRepository.getTurn(turnId))!.status, ChatTurnStatus.running);
+      expect((await turnRepository.getTurn(turnId))!.status,
+          ChatTurnStatus.running);
       expect(summary.hasFailedStep, isTrue);
       expect(summary.shouldStopFurtherExecution, isTrue);
       final steps = await stepRepository.listSteps(turnId);
@@ -662,6 +864,7 @@ Future<ToolPreparationResult> _delayedFailure(
 }
 
 class _TrackingToolCallService extends ToolCallService {
+  final bool announceStart;
   final Map<String, ToolDefinition> definitionsByName;
   final Map<String, Future<ToolPreparationResult> Function()> handlersByKey;
   final Map<String, Completer<ToolPreparationResult>> _pendingCompleters = {};
@@ -671,6 +874,7 @@ class _TrackingToolCallService extends ToolCallService {
   int maxActiveInvocations = 0;
 
   _TrackingToolCallService({
+    this.announceStart = true,
     required this.definitionsByName,
     Map<String, Future<ToolPreparationResult> Function()>? handlersByKey,
   })  : handlersByKey = handlersByKey ?? {},
@@ -707,7 +911,7 @@ class _TrackingToolCallService extends ToolCallService {
       if (handler == null) {
         throw StateError('Missing test handler for $key');
       }
-      if (onExecutionStarted != null) {
+      if (announceStart && onExecutionStarted != null) {
         await onExecutionStarted(
           invocation: invocation,
           toolAccess: ToolAccessSnapshot(
@@ -727,7 +931,7 @@ class _TrackingToolCallService extends ToolCallService {
         toolInvocation: result.toolInvocation,
         toolAccess: result.toolAccess,
         toolResult: result.toolResult,
-        executionStarted: onExecutionStarted != null,
+        executionStarted: announceStart && onExecutionStarted != null,
       );
     } finally {
       activeInvocations -= 1;
@@ -882,6 +1086,11 @@ class _InMemoryChatTurnStepRepository extends ChatTurnStepRepository {
 
   @override
   Future<ChatTurnStep?> getStep(int id) async => steps[id];
+
+  @override
+  Future<void> updateStep(ChatTurnStep step) async {
+    steps[step.id!] = step;
+  }
 
   @override
   Future<void> markRunning(int stepId) async {

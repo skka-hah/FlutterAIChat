@@ -242,8 +242,10 @@ Core 不应该直接承担：
 
 现状：
 
-- `activeAskUserQuestionMessageProvider` 通过扫描 `messagesProvider` 判断未解决问题态
-- `activePendingToolConfirmationProvider` 通过扫描 `messagesProvider` 判断确认态
+- `activeAskUserQuestionMessageProvider` 从当前会话时间线投影读取未解决问题
+- `activePendingToolConfirmationProvider` 从同一投影读取当前确认请求
+- `DecisionToolCallExecutor` 将同批连续的提问合并成一个 `QuestionCheckpoint`。其中已获准且独立的本地 Read、LS、Grep、Glob 和对话历史搜索可在挂起前完成。不能跨越写入、外部调用、授权或依赖边界。提交或明确跳过后按原调用与步骤逐项写回，收起面板不会恢复执行。
+- `pendingDecisionBatchesProvider` 合并有效本地投影和当前会话的远端待处理请求。展示按问题分页，提交保留原请求身份。
 
 风险：
 

@@ -1788,6 +1788,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required AskUserQuestionResponse response,
     required dynamic dbHelper,
   }) {
+    final summaries = <String>[];
     return AgentEventProcessor(
       ref: _ref,
       groupId: groupId,
@@ -1796,8 +1797,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       run: run,
       hooks: AgentEventHooks(
         onUserInteractionResult: (event) async {
+          summaries.add(event.content ?? sourceMessage.text);
           final resultMessage = sourceMessage.copyWith(
-            text: event.content ?? sourceMessage.text,
+            text: summaries.join('\n'),
             contentType: MessageContentType.askUserQuestionResult,
             payloadJson: {
               'type': 'result',

@@ -61,6 +61,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
               '查找本对话中缺失的前文。选择字面查询词或按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。此工具不联网搜索或读取网址。',
         ),
         isConcurrencySafe: true,
+        canReadAlongsideQuestion: true,
         parameters: {
           'query': 'string?',
           'range': 'string?',

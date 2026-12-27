@@ -1964,6 +1964,161 @@ void main() {
       );
     });
 
+    test('grouped questions survive a read failure and resume once per call',
+        () async {
+      final events = _InMemoryChatEventRepository();
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final id = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '整理两份文档',
+      ));
+      ModelToolCall ask(String name, int index) => ModelToolCall(
+            providerCallId: name,
+            toolName: 'ask_user_question',
+            arguments: {
+              'questions': [
+                {'id': 'format', 'question': '如何整理$name？'},
+              ],
+            },
+            sequence: index,
+          );
+      final tools = _FakeToolCallService(
+        executeResult: const ToolPreparationResult(
+          toolResult: ToolResult(
+            toolName: 'Read',
+            status: ToolExecutionStatus.failure,
+            errorMessage: 'missing_file',
+          ),
+        ),
+      );
+      TurnHarness harness(ModelTurnDecision decision) => TurnHarness(
+            plannerService: _NativeDecisionPlannerService([decision]),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            transcriptBuilderService:
+                TranscriptBuilderService(eventRepository: events),
+            turnVerifier: _AlwaysStopVerifier(),
+            toolCallService: tools,
+            limits: const AgentLoopLimits(maxConsecutiveFailures: 1),
+            chatStorage: _NoopChatStorage(),
+          );
+      final initial = harness(ModelTurnDecision(
+        toolCalls: [
+          ask('first', 0),
+          const ModelToolCall(
+            providerCallId: 'lookup',
+            toolName: 'Read',
+            arguments: {'file_path': 'a.txt'},
+            sequence: 1,
+          ),
+          ask('second', 2),
+          const ModelToolCall(
+            providerCallId: 'write',
+            toolName: 'Write',
+            arguments: {'file_path': 'b.txt'},
+            sequence: 3,
+          ),
+          const ModelToolCall(
+            providerCallId: 'dependent',
+            toolName: 'Read',
+            arguments: {'file_path': 'b.txt'},
+            sequence: 4,
+          ),
+        ],
+        assistantMessage: null,
+        providerState: const {'response_id': 'r1'},
+        isTerminal: false,
+      ));
+      final config = ChatConfig(systemPrompt: '');
+      final emitted = await initial
+          .runTurn(turn: (await turns.getTurn(id))!, config: config)
+          .toList();
+      expect(tools.executeInvocationCount, 1);
+      expect((await turns.getTurn(id))!.status,
+          ChatTurnStatus.awaitingUserInteraction);
+      final prompt = AskUserQuestionRequest.fromJson(emitted
+          .singleWhere((e) =>
+              e.eventType == ChatEventType.assistantQuestionPrompt)
+          .payloadJson!);
+      expect(prompt.questions.map((q) => q.question),
+          ['如何整理first？', '如何整理second？']);
+      expect(prompt.questions.map((q) => q.id).toSet(), hasLength(2));
+      final first = prompt.questions.first.id;
+      final second = prompt.questions.last.id;
+      final resumed = harness(const ModelTurnDecision(
+        toolCalls: [],
+        assistantMessage: '完成',
+        providerState: {},
+        isTerminal: true,
+      ));
+      Future<List<ChatEvent>> answer(AskUserQuestionResponse response) =>
+          resumed.resumeAfterQuestionAnswered(
+            turnId: id,
+            request: prompt,
+            response: response,
+            config: config,
+          ).toList();
+      expect(
+          await answer(AskUserQuestionResponse(
+              answersByQuestionId: {first: 'PDF'})),
+          isEmpty);
+      final sibling = (await steps.listSteps(id))
+          .singleWhere((step) => step.providerCallId == 'second');
+      expect(
+          await resumed.resumeAfterQuestionAnswered(
+            turnId: id,
+            request: AskUserQuestionRequest.fromJson({
+              'agentTurnId': id,
+              'stepId': sibling.id,
+              'providerCallId': sibling.providerCallId,
+              'questions': sibling.toolArgsJson['questions'],
+            }),
+            response: const AskUserQuestionResponse(
+              answersByQuestionId: {'format': 'Markdown'},
+            ),
+            config: config,
+          ).toList(),
+          isEmpty);
+      expect((await turns.getTurn(id))!.status,
+          ChatTurnStatus.awaitingUserInteraction);
+      final response = AskUserQuestionResponse(
+        answersByQuestionId: {first: 'PDF', second: 'Markdown'},
+        selectedOptionLabelsByQuestionId: {
+          first: ['PDF'],
+          second: ['Other'],
+        },
+        freeTextAnswersByQuestionId: {second: 'Markdown'},
+      );
+      final completed = await answer(response);
+      expect(completed.last.eventType, ChatEventType.finalAnswer);
+      expect(await answer(response), isEmpty);
+      expect(tools.executeInvocationCount, 1);
+      final ledger = await steps.listSteps(id);
+      expect(ledger.map((s) => s.providerCallId),
+          ['lookup', 'first', 'second', 'write', 'dependent']);
+      expect(ledger.map((s) => s.status), [
+        ChatTurnStepStatus.failed,
+        ChatTurnStepStatus.completed,
+        ChatTurnStepStatus.completed,
+        ChatTurnStepStatus.skipped,
+        ChatTurnStepStatus.skipped,
+      ]);
+      expect(ledger[1].resultJson?['answersByQuestionId'], {'format': 'PDF'});
+      expect(ledger[1].resultJson?['freeTextAnswersByQuestionId'], isEmpty);
+      expect(ledger[2].resultJson?['freeTextAnswersByQuestionId'],
+          {'format': 'Markdown'});
+      expect(ledger[2].resultJson?['selectedOptionLabelsByQuestionId'],
+          {'format': ['Other']});
+      final receipts = [...emitted, ...completed].where((e) =>
+          e.eventType == ChatEventType.userInteractionResult ||
+          e.eventType == ChatEventType.toolError);
+      expect(receipts.map((e) => e.payloadJson?['providerCallId']),
+          ['lookup', 'first', 'second', 'write', 'dependent']);
+    });
+
     test(
         'suspends turn for ask user question and emits assistant question prompt',
         () async {

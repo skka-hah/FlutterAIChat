@@ -27,6 +27,7 @@ import 'agent_planner_service.dart';
 import 'chat_service.dart';
 import 'decision_tool_call_executor.dart';
 import 'follow_up_dispatch_queue.dart';
+import 'question_checkpoint.dart';
 import 'turn_verifier.dart';
 import 'tool_call_service.dart';
 import 'transcript_builder_service.dart';
@@ -352,11 +353,25 @@ class TurnHarness {
     required ChatConfig config,
   }) async* {
     final currentTurn = await _requireTurn(turnId);
-    if (currentTurn.status != ChatTurnStatus.awaitingUserInteraction ||
+    if (request.agentTurnId != turnId ||
+        currentTurn.status != ChatTurnStatus.awaitingUserInteraction ||
         !await _isPendingStep(turnId, request.stepId, request.providerCallId) ||
         config.run?.isCancellationRequested == true) {
       return;
     }
+    final checkpoint = QuestionCheckpoint.restore(
+      request,
+      await _stepRepository?.listSteps(turnId) ?? const [],
+    );
+    if (checkpoint == null) return;
+    if (checkpoint.calls.length > 1 &&
+        checkpoint.prompt.questions.any((item) =>
+            !response.answersByQuestionId.containsKey(item.id))) {
+      // Incomplete forms remain actionable. An explicit skip has an entry
+      // whose value is the empty string.
+      return;
+    }
+    if (config.run?.isCancellationRequested == true) return;
     Logger.trace(
       _tag,
       'interaction.resumed',
@@ -367,37 +382,34 @@ class TurnHarness {
       },
     );
     await _turnRepository.markRunning(turnId);
-    yield await _eventRepository.appendUserInteractionResult(
-      turnId: turnId,
-      groupId: currentTurn.groupId,
-      response: response,
-      content: _formatUserInteractionTranscript(request, response),
-      payloadJson: {
-        ...response.toJson(),
-        if ((request.providerCallId ?? '').trim().isNotEmpty)
-          'providerCallId': request.providerCallId,
-      },
-    );
-    if (request.stepId != null) {
-      final transcriptContent = _formatUserInteractionTranscript(
-        request,
-        response,
-      );
-      await _stepRepository?.markCompleted(
-        request.stepId!,
-        resultSummary: 'user_answered',
-        resultJson: {
-          ...response.toJson(),
-          'transcriptContent': transcriptContent,
+    for (final call in checkpoint.calls) {
+      final answers = checkpoint.answersFor(call, response);
+      final content = _formatUserInteractionTranscript(call, answers);
+      yield await _eventRepository.appendUserInteractionResult(
+        turnId: turnId,
+        groupId: currentTurn.groupId,
+        response: answers,
+        content: content,
+        payloadJson: {
+          ...answers.toJson(),
+          if ((call.providerCallId ?? '').trim().isNotEmpty)
+            'providerCallId': call.providerCallId,
         },
       );
+      if (call.stepId != null) {
+        await _stepRepository?.markCompleted(
+          call.stepId!,
+          resultSummary: 'user_answered',
+          resultJson: {...answers.toJson(), 'transcriptContent': content},
+        );
+      }
     }
 
     yield* appendDeferredToolResults(
       stepRepository: _stepRepository,
       eventRepository: _eventRepository,
       turn: currentTurn,
-      checkpointId: request.stepId,
+      checkpointId: checkpoint.calls.last.stepId,
     );
     final resumedTurn = await _turnRepository.getTurn(turnId) ?? currentTurn;
     yield* _continueTurnLoop(

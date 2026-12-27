@@ -18,6 +18,7 @@ import '../repositories/chat_turn_step_repository.dart';
 import '../services/chat_service.dart';
 import '../tools/core/tool_display_names.dart';
 import '../utils/logger.dart';
+import 'question_checkpoint.dart';
 import 'tool_call_service.dart';
 
 class DecisionToolExecutionSummary {
@@ -61,9 +62,14 @@ class DecisionToolExecutionBatch {
   final List<ModelToolCall> toolCalls;
   final bool isConcurrent;
 
+  /// A checkpoint ends with consecutive question steps. Earlier steps in this
+  /// batch are independent local reads that can run before suspension.
+  final int questionCount;
+
   const DecisionToolExecutionBatch({
     required this.toolCalls,
     required this.isConcurrent,
+    this.questionCount = 0,
   });
 }
 
@@ -129,7 +135,10 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               summary.enteredAwaitingUserInteraction,
         ).map(DecisionToolExecutionUpdate.event);
 
-    for (final batch in debugBuildExecutionBatches(decision.toolCalls)) {
+    for (final batch in debugBuildExecutionBatches(
+      decision.toolCalls,
+      previousCalls: turn.toolCallCount,
+    )) {
       if (config.run?.isCancellationRequested == true) break;
       // A filtered call belongs in the transcript but must neither execute nor
       // contribute to the failure count or stop a later, valid batch.
@@ -149,19 +158,26 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         decisionResponseId: decisionResponseId,
       );
 
-      final events = batch.isConcurrent
-          ? _executeConcurrentBatch(
+      final events = batch.questionCount > 0
+          ? _executeQuestionBatch(
               turn: turn,
-              preparedCalls: preparedCalls,
+              calls: preparedCalls,
+              questionCount: batch.questionCount,
               config: config,
             )
-          : _executePlannedToolCall(
-              turn: turn,
-              toolCall: preparedCalls.single.toolCall,
-              stepId: preparedCalls.single.stepId,
-              config: config,
-              providerResponseId: decisionResponseId,
-            );
+          : batch.isConcurrent
+              ? _executeConcurrentBatch(
+                  turn: turn,
+                  preparedCalls: preparedCalls,
+                  config: config,
+                )
+              : _executePlannedToolCall(
+                  turn: turn,
+                  toolCall: preparedCalls.single.toolCall,
+                  stepId: preparedCalls.single.stepId,
+                  config: config,
+                  providerResponseId: decisionResponseId,
+                );
       String? failure;
       var hasResult = false;
       await for (final event in events) {
@@ -207,6 +223,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         // before applying a consecutive-failure limit.
         final maxFailures = _limits.maxConsecutiveFailures;
         if (failure != null &&
+            !summary.enteredAwaitingUserInteraction &&
+            !summary.enteredAwaitingConfirmation &&
             maxFailures != null &&
             consecutiveFailures >= maxFailures) {
           await _turnRepository.markFailed(turn.id!, errorMessage: failure);
@@ -240,18 +258,55 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
   }
 
   List<DecisionToolExecutionBatch> debugBuildExecutionBatches(
-    List<ModelToolCall> toolCalls,
-  ) {
+    List<ModelToolCall> toolCalls, {
+    int previousCalls = 0,
+  }) {
     final batches = <DecisionToolExecutionBatch>[];
     var index = 0;
     while (index < toolCalls.length) {
       final current = toolCalls[index];
+      if (_isQuestion(current)) {
+        final questions = [current];
+        final reads = <ModelToolCall>[];
+        final limit = _limits.maxToolCallsPerTurn;
+        index++;
+        while (index < toolCalls.length) {
+          final next = toolCalls[index];
+          // Never cross a filtered provider call, a write, an authorization,
+          // an external service or a potentially dependent operation.
+          if (next.sequence != toolCalls[index - 1].sequence + 1) break;
+          final definition = _toolCallService.findDefinition(next.toolName);
+          if (definition?.resolvedRuntimeKind ==
+                  ToolRuntimeKind.userInteraction &&
+              next.toolName == current.toolName &&
+              _stepRepository != null) {
+            questions.add(next);
+          } else if (definition != null &&
+              definition.canReadAlongsideQuestion &&
+              definition.isConcurrencySafe &&
+              definition.resolvedRuntimeKind == ToolRuntimeKind.immediate &&
+              !definition.requiresConfirmation &&
+              (limit == null || previousCalls + reads.length < limit)) {
+            reads.add(next);
+          } else {
+            break;
+          }
+          index++;
+        }
+        batches.add(DecisionToolExecutionBatch(
+          toolCalls: [...reads, ...questions],
+          isConcurrent: false,
+          questionCount: questions.length,
+        ));
+        continue;
+      }
       final isConcurrent = _isConcurrencySafe(current.toolName);
       final batchCalls = <ModelToolCall>[current];
       index += 1;
       if (isConcurrent) {
         while (index < toolCalls.length &&
-            _isConcurrencySafe(toolCalls[index].toolName)) {
+            _isConcurrencySafe(toolCalls[index].toolName) &&
+            !_isQuestion(toolCalls[index])) {
           batchCalls.add(toolCalls[index]);
           index += 1;
         }
@@ -262,9 +317,14 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           isConcurrent: isConcurrent,
         ),
       );
+      previousCalls += batchCalls.length;
     }
     return batches;
   }
+
+  bool _isQuestion(ModelToolCall call) =>
+      _toolCallService.findDefinition(call.toolName)?.resolvedRuntimeKind ==
+      ToolRuntimeKind.userInteraction;
 
   Future<List<_PreparedDecisionToolCall>> _createPreparedToolCalls({
     required int turnId,
@@ -318,6 +378,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatTurn turn,
     required List<_PreparedDecisionToolCall> preparedCalls,
     required ChatConfig config,
+    bool alongsideQuestion = false,
   }) async* {
     if (preparedCalls.isEmpty) {
       return;
@@ -354,6 +415,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               stepId: preparedCall.stepId,
               config: config,
               providerResponseId: preparedCall.providerResponseId,
+              alongsideQuestion: alongsideQuestion,
             )) {
               controller.add(event);
             }
@@ -442,13 +504,77 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     return trimmed;
   }
 
-  Stream<ChatEvent> _executePlannedToolCall({
+  Stream<ChatEvent> _executeQuestionBatch({
+    required ChatTurn turn,
+    required List<_PreparedDecisionToolCall> calls,
+    required int questionCount,
+    required ChatConfig config,
+  }) async* {
+    final readCount = calls.length - questionCount;
+    final questions = calls.skip(readCount);
+    final checkpoint = QuestionCheckpoint([
+      for (final call in questions)
+        AskUserQuestionRequest.fromJson({
+          'questions': call.toolCall.arguments['questions'],
+          'agentTurnId': turn.id!,
+          'stepId': call.stepId,
+          'providerCallId': call.toolCall.providerCallId,
+        }),
+    ]);
+
+    // The form becomes actionable only after these reads settle. The run
+    // still owns its execution slot now and could not accept a resume yet.
+    if (readCount > 0) {
+      yield* _executeConcurrentBatch(
+        turn: turn,
+        preparedCalls: calls.take(readCount).toList(growable: false),
+        config: config,
+        alongsideQuestion: true,
+      );
+    }
+    for (final call in questions) {
+      if (config.run?.isCancellationRequested == true) return;
+      yield await _appendProposal(
+        turn: turn,
+        toolCall: call.toolCall,
+        stepId: call.stepId,
+        providerResponseId: call.providerResponseId,
+      );
+    }
+    if (config.run?.isCancellationRequested == true) return;
+    final request = checkpoint.prompt;
+    final providerResponseId = questions.first.providerResponseId;
+    await _turnRepository.markAwaitingUserInteraction(turn.id!);
+    Logger.trace(
+      _tag,
+      'interaction.awaiting_user',
+      data: {
+        'turnId': turn.id,
+        'stepId': request.stepId,
+        'questionCount': request.questions.length,
+        'interactionCalls': questionCount,
+        'independentReads': readCount,
+      },
+    );
+    yield await _eventRepository.appendAssistantQuestionPrompt(
+      turnId: turn.id!,
+      groupId: turn.groupId,
+      request: request,
+      content: _buildQuestionPromptSummary(request),
+      payloadJson: {
+        ...request.toJson(),
+        if (providerResponseId != null)
+          'providerResponseId': providerResponseId,
+      },
+    );
+  }
+
+  Future<ChatEvent> _appendProposal({
     required ChatTurn turn,
     required ModelToolCall toolCall,
     required int? stepId,
-    required ChatConfig config,
-    String? providerResponseId,
-  }) async* {
+    required String? providerResponseId,
+  }) {
     final toolDisplayName = resolveToolDisplayName(toolCall.toolName);
     Logger.trace(
       _tag,
@@ -463,7 +589,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       _tag,
       'planner chose tool ${toolCall.toolName} with args=${toolCall.arguments}',
     );
-    yield await _eventRepository.appendToolCall(
+    return _eventRepository.appendToolCall(
       turnId: turn.id!,
       groupId: turn.groupId,
       toolName: toolCall.toolName,
@@ -481,40 +607,23 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         'stepId': stepId,
       },
     );
+  }
 
-    final definition = _toolCallService.findDefinition(toolCall.toolName);
-    if (definition?.resolvedRuntimeKind == ToolRuntimeKind.userInteraction) {
-      final request = AskUserQuestionRequest.fromJson({
-        ...toolCall.arguments,
-        'agentTurnId': turn.id!,
-        if (stepId != null) 'stepId': stepId,
-        if ((toolCall.providerCallId ?? '').trim().isNotEmpty)
-          'providerCallId': toolCall.providerCallId,
-      });
-      await _turnRepository.markAwaitingUserInteraction(turn.id!);
-      Logger.trace(
-        _tag,
-        'interaction.awaiting_user',
-        data: {
-          'turnId': turn.id,
-          'stepId': stepId,
-          'questionCount': request.questions.length,
-        },
-      );
-      yield await _eventRepository.appendAssistantQuestionPrompt(
-        turnId: turn.id!,
-        groupId: turn.groupId,
-        request: request,
-        content: _buildQuestionPromptSummary(request),
-        payloadJson: {
-          ...request.toJson(),
-          if (providerResponseId != null)
-            'providerResponseId': providerResponseId,
-        },
-      );
-      return;
-    }
-
+  Stream<ChatEvent> _executePlannedToolCall({
+    required ChatTurn turn,
+    required ModelToolCall toolCall,
+    required int? stepId,
+    required ChatConfig config,
+    String? providerResponseId,
+    bool alongsideQuestion = false,
+  }) async* {
+    yield await _appendProposal(
+      turn: turn,
+      toolCall: toolCall,
+      stepId: stepId,
+      providerResponseId: providerResponseId,
+    );
+    final toolDisplayName = resolveToolDisplayName(toolCall.toolName);
     final invocation = ToolInvocation(
       toolName: toolCall.toolName,
       arguments: toolCall.arguments,
@@ -554,6 +663,27 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
             }
           },
         );
+
+        // If access changed while this batch was being prepared, do not
+        // replace the pending question with an unrelated approval prompt.
+        // The next planner round can request that read under its new policy.
+        if (alongsideQuestion &&
+            execution.toolInvocation?.requiresConfirmation == true) {
+          final existing =
+              stepId == null ? null : await _stepRepository?.getStep(stepId);
+          final skipped = _skippedStep(
+            turnId: turn.id!,
+            call: toolCall,
+            index: existing?.stepIndex ?? 0,
+            reason: 'requires_confirmation',
+            responseId: providerResponseId,
+            existing: existing,
+          );
+          if (existing != null) await _stepRepository!.updateStep(skipped);
+          controller.add(await _appendSkippedToolResult(
+              _eventRepository, turn.groupId, skipped));
+          return;
+        }
 
         await for (final event in _handleToolExecution(
           turn: turn,
@@ -747,18 +877,12 @@ Stream<ChatEvent> recordSkippedToolCalls({
   final steps = await stepRepository?.listSteps(turn.id!) ?? const [];
   var index = steps.isEmpty ? 0 : steps.last.stepIndex;
   for (final (:call, :reason) in calls) {
-    final step = ChatTurnStep(
+    final step = _skippedStep(
       turnId: turn.id!,
-      stepIndex: ++index,
-      providerResponseId: responseId,
-      providerCallId: call.providerCallId,
-      toolName: call.toolName,
-      toolArgsJson: call.arguments,
-      status: ChatTurnStepStatus.skipped,
-      errorCode: 'tool_not_executed',
-      resultSummary: '未执行：${resolveToolDisplayName(call.toolName)}',
-      resultJson: {'reason': reason},
-      completedAt: DateTime.now(),
+      call: call,
+      index: ++index,
+      reason: reason,
+      responseId: responseId,
     );
     final id = await stepRepository?.createStep(step);
     if (suspended && id != null) continue;
@@ -769,6 +893,30 @@ Stream<ChatEvent> recordSkippedToolCalls({
     );
   }
 }
+
+ChatTurnStep _skippedStep({
+  required int turnId,
+  required ModelToolCall call,
+  required int index,
+  required String reason,
+  required String? responseId,
+  ChatTurnStep? existing,
+}) =>
+    ChatTurnStep(
+      id: existing?.id,
+      createdAt: existing?.createdAt,
+      turnId: turnId,
+      stepIndex: index,
+      providerResponseId: responseId,
+      providerCallId: call.providerCallId,
+      toolName: call.toolName,
+      toolArgsJson: call.arguments,
+      status: ChatTurnStepStatus.skipped,
+      errorCode: 'tool_not_executed',
+      resultSummary: '未执行：${resolveToolDisplayName(call.toolName)}',
+      resultJson: {'reason': reason},
+      completedAt: DateTime.now(),
+    );
 
 /// A rejected confirmation resolves its provider call without executing it.
 Future<void> recordCancelledToolCall({
