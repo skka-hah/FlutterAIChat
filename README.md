@@ -81,7 +81,7 @@
 
 ## 交付、记忆与多模态输入
 
-- 图片和可视化工具可由模型在同批最后一次调用声明 `final_delivery`。只有所有成果均具备可用的结果数据、没有未完成步骤且没有等待加入本轮的补充要求，才使用仅含成果的终止事件。正文、单独说明和来源仍由模型根据请求组织。
+- 图片、可视化和应用工具可由模型在同批最后一次调用声明 `final_delivery`。只有所有成果均具备可用的结果数据、没有未完成步骤且没有等待加入本轮的补充要求，才使用仅含成果的终止事件。正文、单独说明和来源仍由模型根据请求组织。
 - 回答的来源默认收起。点回答下方的站点图标组打开底部面板，查看正文中的 Markdown 链接和本轮成功读取的网页。任务执行中追加要求会显示为独立气泡，回答仍可关联同轮追加前已读取的网页。面板按网址去重，区分仅引用、已读取和已读并引用。仅搜索到的候选项留在搜索卡片。默认引导模型在相关论断旁引用网页，无需重复附上列表。正文展示、复制和朗读均保留模型写出的内容，包括用户要求的完整书目和注释，不按标题或格式裁剪。原生应用优先展示原站图标，复用同源网页声明或默认 favicon，失败时显示首字母。显示来源时可能直接请求站点图标，不使用第三方图标服务。Web 端只使用缓存和本地标识。
 - 「长期记忆」允许查看、编辑和删除主题。「跨对话使用」和「自动整理」独立控制，默认关闭。开启后需配置辅助模型，辅助模型会收到本轮用户文字和记忆索引。每轮最多召回两条，自动整理只在正常结束后尝试新增或更新一条。带附件的轮次、已直接操作记忆的轮次和要求忽略记忆的轮次跳过自动整理。关闭开关会保留原有文件。
 - 在手机附件菜单中选择文档或从剪贴板添加。Android 支持系统分享，iOS 可用系统「打开方式」导入支持的文件。导入后先进入草稿。支持 PDF、DOCX、XLSX、TXT、CSV 和 Markdown。单文件最多 12 MB，PDF 最多检查前 100 页，每份文档最多保留 24,000 个 UTF-16 码元。点开附件可核对将发送的文字。表格读取已保存的单元格值，不运行公式和宏。图片扫描件需要另发图片。
@@ -98,6 +98,15 @@
 助手在 Markdown 正文中使用顶层 `component` 围栏，每块描述一棵 JSON 组件树。`lib/models/inline_components/inline_document.dart` 定义类型目录、数据校验、局部四则运算和文本导出。`lib/services/prompt/inline_component_prompt.dart` 从同一目录生成模型使用说明。`lib/widgets/inline_components/` 在完整块到达后调用 Flutter 原生渲染器，流式预览、最终消息和历史回放共用正文入口。
 
 每棵树可用 row、column、grid、group 和 tabs 组织内容。输入的 id 只在树内有效，metric 和 progress 可以引用输入值。点选和拖动保存在当前界面，单条回答中的多个组件块互相独立。自定义绘图和复杂模拟由 `create_visualization` 承载。再次创建同名作品时会保存在独立文件中，历史卡片读取各自创建时记录的路径。历史卡片会复用未变化的本地 HTML 内容。编辑、替换或删除文件后，下次生成列表时按文件状态更新。
+
+## 在手机上创建小应用
+
+在 iOS 或 Android 的本地对话中，可以让助手做一个能反复打开的小工具。例如「做一个摘录本，拍一页书识别文字，我修改后可以把摘录带回这段对话」。从消息卡片或「对话文件」打开应用。创建、浏览历史和生成过程中均不运行应用脚本。只想阅读图解时，助手可以直接在正文中展示交互式可视化。
+
+- 两类成果各有独立的创建工具和创作指南，共享 HTML 文件发布、主题和控件样式。应用使用 HTML、CSS 和 JavaScript，打开时由宿主提供 `window.artifact`。业务布局和操作流程由生成的页面决定。详见[架构设计](docs/superpowers/specs/2026-12-27-html-applications.md)。
+- 应用通过宿主读写每个实例最多 256 KiB 的本地 JSON 数据。编辑原文件会保留原实例及其能力范围。同名新建会从空数据开始。删除会话时清理该会话的应用数据。应用数据独立于 Agent 的文件目录。
+- 选图、拍照、单次扫码、分享文字或带回草稿都由用户发起并在宿主界面确认。文字只追加到原对话草稿，按发送后才会提交。应用页只收到临时图片引用，识别接口返回文字或条码内容。iOS 使用 Vision，Android 使用随包提供的 ML Kit 模型。Android SDK 会收集设备信息和使用、性能指标，见 [Google 的数据说明](https://developers.google.com/ml-kit/android-data-disclosure)。
+- 应用的生成代码在受限的独立页面运行，限制外部请求和导航。宿主在每次调用时核对前台状态、原对话、能力声明和禁用设置。编辑源码不能增加权限。需要新增模块时另建应用。
 
 ## Agent Loop 架构
 
@@ -163,6 +172,8 @@ flowchart TD
 | Tool | Category | Purpose |
 | --- | --- | --- |
 | `ask_user_question` | Interaction | 发起结构化问题卡片，在同一轮对话中等待用户补充信息后继续执行 |
+| `create_application__guideline` | Application | 读取当前手机可用的 SDK 方法、返回值、取消和错误约定及全屏布局指南 |
+| `create_application` | Application | 保存可独立打开的 HTML 应用及其能力声明，返回聊天入口 |
 | `create_visualization__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
 | `create_visualization` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
@@ -212,6 +223,23 @@ fvm flutter test
 每次最多保留三张候选图。工具结果保存图片地址和描述，上下文提供来源域名、简短说明与 `photoId`。HTML 通过 `<img data-photo-id="…" alt="…">` 引用匹配的图片。流式预览和保存都从当前轮次成功的结果解析引用，忽略未知 ID。设备联网加载选中的照片，失败时隐藏图片并保留文字和绘图。保存的 HTML 依赖原站图片可访问，候选说明无法保证内容准确或已获使用授权。
 
 项目技能 [通用聊天能力优化](.agents/skills/improve-ai-chat/SKILL.md) 记录了如何从真实聊天定位问题、确定负责的模块和检查跨场景退化。
+
+## 验收手机应用
+
+离线测试覆盖应用注册、会话隔离、额度、创建与重开、授权和迟到回调。实际 WebView 和系统识别能力可在 iOS 模拟器上分别运行以下测试。
+
+```bash
+flutter test -d "$IOS_SIMULATOR_ID" integration_test/application_runtime_test.dart
+flutter test -d "$IOS_SIMULATOR_ID" integration_test/application_vision_test.dart
+```
+
+真实模型用例从 `assets/debug/test_cases.json` 读取原始提问。分别传入 `application-plant-log`、`application-book-excerpt` 和 `application-reading` 检查保存型应用、设备能力和纯阅读反例。每次使用全新对话。此检查止于创建和文件读取，设备交互另行验证。
+
+```bash
+HEADLESS_APPLICATION_CASE=application-book-excerpt \
+HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS="$PROVIDER_ID" \
+flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_application_test.dart
+```
 
 ## 验收可视化回答
 

@@ -259,7 +259,7 @@ artifact 可以是最重要的消费方，但不是特殊协议。
 
 后续如果要继续做：
 
-- create_artifact 渐进渲染
+- create_visualization 渐进渲染
 - thinking / text 更细粒度预览
 - tool_use 中间态展示
 - provider streaming 兼容性扩展

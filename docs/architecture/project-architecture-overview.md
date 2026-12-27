@@ -236,7 +236,7 @@ turn 内可持久化的最小动作单元，例如：
 
 - 上下文与检索：`search_chat_history`、`web_search`、`fetch_webpage`
 - 文件与工作区：`ls`、`glob`、`grep`、`read`、`write`、`edit`
-- 交互与可视化：`ask_user_question`、`create_artifact`
+- 交互和成果交付包括 `ask_user_question`、`create_visualization` 和 `create_application`。可视化和应用各有独立指南。应用从聊天卡片进入全屏宿主，[能力注册和运行边界](../superpowers/specs/2026-12-27-html-applications.md)由手机端维护。
 - 外部动作：`create_reminder`、`create_calendar_event`、`share_result`
 - 扩展能力：`skill`
 
