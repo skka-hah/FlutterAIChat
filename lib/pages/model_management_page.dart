@@ -14,6 +14,7 @@ import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_group_section.dart';
+import '../widgets/settings/settings_activity.dart';
 import 'provider_form_page.dart';
 
 class ModelManagementPage extends StatefulWidget {
@@ -83,6 +84,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     final shouldDelete = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
+            scrollable: true,
             title: const Text('删除 Provider'),
             content: Text('确定删除 ${provider.name} 吗？'),
             actions: [
@@ -92,6 +94,8 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
+                style: FilledButton.styleFrom(
+                    backgroundColor: context.appThemeSpec.semantic.state.error),
                 child: const Text('删除'),
               ),
             ],
@@ -128,6 +132,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
   }
 
   Future<void> _testCurrentModel() async {
+    if (_isTestingCurrentModel) return;
     final provider = _currentProvider;
     final model = _currentModel;
     if (provider == null || model == null) {
@@ -142,20 +147,19 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     });
 
     try {
-      final result =
-          await _testService.testModel(provider: provider, model: model);
+      await _testService.testModel(provider: provider, model: model);
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试成功: $result')),
+        const SnackBar(content: Text('模型连接正常')),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试失败: $error')),
+        const SnackBar(content: Text('连接失败，请检查网络、地址和密钥')),
       );
     } finally {
       if (mounted) {
@@ -177,7 +181,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
       headerStyle: SettingsHeaderStyle.nested,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: SettingsActivity(label: '正在载入模型'))
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
@@ -186,7 +190,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                   headerStyle: SettingsHeaderStyle.nested,
                 ),
                 spacing.lg,
-                spacing.lg,
+                spacing.lg + MediaQuery.paddingOf(context).bottom,
               ),
               child: currentProvider == null
                   ? _EmptyProviderState(onCreateProvider: _openProviderForm)
@@ -215,10 +219,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                                     ? null
                                     : _testCurrentModel,
                                 child: _isTestingCurrentModel
-                                    ? const SizedBox.square(
-                                        dimension: 18,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2))
+                                    ? const SettingsActivity(label: '正在测试模型')
                                     : const Text('测试当前模型'),
                               ),
                             ],
@@ -235,10 +236,9 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                                   style:
                                       Theme.of(context).textTheme.titleSmall),
                             ),
-                            TextButton.icon(
+                            TextButton(
                               onPressed: _openProviderForm,
-                              icon: const Icon(Icons.add_rounded, size: 18),
-                              label: const Text('新增 Provider'),
+                              child: const Text('新增 Provider'),
                             ),
                           ],
                         ),
@@ -292,12 +292,12 @@ class _EmptyProviderState extends StatelessWidget {
             Text(
               '暂无 Provider，请先新增',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
             ),
             SizedBox(height: spacing.xs),
             Text(
-              '统一在这里管理 API Key、Base URL 和模型列表。建议先保存连接信息，再执行模型探测。',
+              '填入连接信息后，可自动探测或手动添加模型。',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: colors.secondaryText,
@@ -328,6 +328,17 @@ class _ProviderListTile extends StatelessWidget {
   final bool isDefault;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+
+  // Keep credentials, deployment paths and query parameters out of summaries.
+  String get _origin {
+    final uri = Uri.tryParse(provider.baseUrl.trim());
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return '请检查连接地址';
+    }
+    return uri.origin;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -362,7 +373,7 @@ class _ProviderListTile extends StatelessWidget {
                     ],
                   ),
                   SizedBox(height: spacing.xxs),
-                  Text(provider.baseUrl,
+                  Text(_origin,
                       style: context.uiType(13, color: colors.secondaryText),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis),
@@ -373,14 +384,7 @@ class _ProviderListTile extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text('${provider.models.length} 个模型', style: meta),
-                      Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.key_rounded,
-                            size: 14, color: colors.secondaryText),
-                        SizedBox(width: spacing.xxs),
-                        Flexible(
-                            child: Text(hasKey ? '已填写 API Key' : '未填写 API Key',
-                                style: meta)),
-                      ]),
+                      Text(hasKey ? '已填写 API Key' : '未填写 API Key', style: meta),
                     ],
                   ),
                 ],
@@ -388,7 +392,8 @@ class _ProviderListTile extends StatelessWidget {
             ),
             PopupMenuButton<_ProviderAction>(
               tooltip: '${provider.name} 的更多操作',
-              icon: Icon(Icons.more_horiz_rounded, color: colors.secondaryText),
+              icon: Icon(Icons.more_horiz_rounded,
+                  size: 18, color: colors.secondaryText),
               onSelected: (action) => switch (action) {
                 _ProviderAction.edit => onEdit(),
                 _ProviderAction.delete => onDelete(),

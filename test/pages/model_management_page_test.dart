@@ -12,6 +12,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets(
+      'provider summaries show origins and never echo errors or credentials',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => null,
+    );
+    const endpoint =
+        'https://name:password@api.example.org:9000/private/path?token=secret#fragment';
+    await repository.saveProvider(const LlmProviderConfig(
+        id: 'demo',
+        name: '示例',
+        apiKey: '123',
+        baseUrl: endpoint,
+        models: [LlmProviderModel(id: 'model', name: '')]));
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: ModelManagementPage(
+            repository: repository, testService: _FailingTestService())));
+    await tester.pumpAndSettle();
+    expect(find.text('https://api.example.org:9000'), findsOneWidget);
+    expect(find.textContaining('password'), findsNothing);
+    expect(
+        find.bySemanticsLabel(
+            RegExp('password|private/path|token=secret|fragment')),
+        findsNothing);
+    await tester.tap(find.text('测试当前模型'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('连接失败'), findsOneWidget);
+    expect(find.textContaining('secret'), findsNothing);
+    expect((await repository.getProviders()).single.baseUrl, endpoint);
+  });
   testWidgets('model management page uses immersive nested header',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
@@ -216,8 +249,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('https://api.openai.com/v1'));
-    await tester.tap(find.text('https://api.openai.com/v1'));
+    await tester.ensureVisible(find.text('https://api.openai.com'));
+    await tester.tap(find.text('https://api.openai.com'));
     await tester.pumpAndSettle();
 
     expect(find.text('探测模型'), findsOneWidget);
@@ -265,8 +298,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('https://api.openai.com/v1'));
-    await tester.tap(find.text('https://api.openai.com/v1'));
+    await tester.ensureVisible(find.text('https://api.openai.com'));
+    await tester.tap(find.text('https://api.openai.com'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('探测模型'));
@@ -276,6 +309,15 @@ void main() {
     expect(find.text('gpt-4o-mini'), findsWidgets);
     expect(find.text('gpt-4.1'), findsWidgets);
 
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加 2'));
+    await tester.pumpAndSettle();
+    expect(await repository.getProviders().then((list) => list.single.models),
+        isEmpty);
+    await tester.ensureVisible(find.text('gpt-4o-mini'));
+    await tester.tap(find.text('gpt-4o-mini'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('用于当前会话').first);
     await tester.tap(find.text('用于当前会话').first);
     await tester.pumpAndSettle();
@@ -307,5 +349,15 @@ class _FakeModelTestService extends LlmModelTestService {
     required LlmProviderModel model,
   }) async {
     return 'pong';
+  }
+}
+
+class _FailingTestService extends LlmModelTestService {
+  @override
+  Future<String> testModel({
+    required LlmProviderConfig provider,
+    required LlmProviderModel model,
+  }) async {
+    throw Exception(provider.baseUrl);
   }
 }

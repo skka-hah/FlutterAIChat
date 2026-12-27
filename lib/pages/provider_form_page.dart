@@ -7,7 +7,13 @@ import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
 import '../theme/app_spacing.dart';
-import '../theme/app_theme_spec.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
+import '../widgets/settings/model_catalog.dart';
+import '../widgets/shared/model_search_field.dart';
+import '../widgets/settings/settings_activity.dart';
+import '../widgets/settings/settings_row.dart';
+import '../widgets/shared/app_compact_switch.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/shared/app_fields.dart';
 import '../widgets/settings/settings_group_section.dart';
@@ -32,6 +38,8 @@ class ProviderFormPage extends StatefulWidget {
   State<ProviderFormPage> createState() => _ProviderFormPageState();
 }
 
+enum _FormAction { save, discover, measure, testImage, useModel, useImageModel }
+
 class _ProviderFormPageState extends State<ProviderFormPage> {
   final _formKey = GlobalKey<FormState>();
   final ApiProtocolResolver _protocolResolver = const ApiProtocolResolver();
@@ -44,10 +52,12 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   late String _apiKeyValue;
   String? _selectedSideModelId;
 
-  bool _isDiscovering = false;
-  bool _isSaving = false;
-  bool _isSpeedTesting = false;
-  int? _imageGenerationTestingIndex;
+  _EditableModelRow? _editing;
+  String _modelQuery = '';
+  Key _catalogSearchKey = UniqueKey();
+  final _editorKey = GlobalKey();
+  _FormAction? _action;
+  bool get _busy => _action != null;
 
   bool get _isEdit => widget.initialProvider != null;
 
@@ -64,19 +74,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     _selectedApiStyle = _resolvedApiStyleForInput(provider?.baseUrl ?? '');
     _selectedSideModelId = provider?.sideModelId;
     _baseUrlController.addListener(_syncApiStyleFromBaseUrlInput);
-    _models = provider?.models
-            .map(
-              (item) => _EditableModelRow.synced(
-                idController: TextEditingController(text: item.id),
-                nameController: TextEditingController(
-                  text: item.name.isEmpty ? item.id : item.name,
-                ),
-                syncNameWithId: item.name.isEmpty || item.name == item.id,
-                supportsImageGeneration: item.supportsImageGeneration,
-              ),
-            )
-            .toList(growable: true) ??
-        <_EditableModelRow>[];
+    _models = provider?.models.map(_EditableModelRow.fromModel).toList() ?? [];
+    if (_models.length == 1) _editing = _models.single;
   }
 
   @override
@@ -93,9 +92,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   String _maskedApiKey(String rawValue) {
     final value = rawValue.trim();
-    if (value.length <= 8) {
-      return value;
-    }
+    if (value.isEmpty) return '';
+    if (value.length <= 8) return '••••••••';
     return '${value.substring(0, 4)}*****${value.substring(value.length - 4)}';
   }
 
@@ -254,13 +252,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   LlmProviderConfig _buildProvider() {
     final models = _models
-        .map(
-          (row) => LlmProviderModel(
-            id: row.idController.text.trim(),
-            name: row.nameController.text.trim(),
-            supportsImageGeneration: row.supportsImageGeneration,
-          ),
-        )
+        .map((row) => row.model)
         .where((item) => item.id.isNotEmpty)
         .toList(growable: false);
 
@@ -302,30 +294,38 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     return null;
   }
 
-  void _replaceModelRows(List<LlmProviderModel> models) {
-    for (final row in _models) {
-      row.dispose();
-    }
-    _models = models
-        .map(
-          (item) => _EditableModelRow.synced(
-            idController: TextEditingController(text: item.id),
-            nameController: TextEditingController(
-              text: item.name.isEmpty ? item.id : item.name,
-            ),
-            syncNameWithId: item.name.isEmpty || item.name == item.id,
-            supportsImageGeneration: item.supportsImageGeneration,
-          ),
-        )
-        .toList(growable: true);
+  void _showModels(List<LlmProviderModel> models) {
+    _modelQuery = '';
+    _catalogSearchKey = UniqueKey();
+    _models.addAll(models.map(_EditableModelRow.fromModel));
+    _editing = _models.length == 1 ? _models.single : null;
   }
 
-  String _formatActionError(String prefix, Object error) {
-    final message = error.toString();
-    if (message.startsWith('Exception: ')) {
-      return '$prefix: ${message.substring('Exception: '.length)}';
+  void _revealEditor() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final editor = _editorKey.currentContext;
+      if (!mounted || editor == null) return;
+      Scrollable.ensureVisible(editor,
+          alignment: .25,
+          duration:
+              context.motionDuration(context.appThemeSpec.core.motion.quick));
+    });
+  }
+
+  // Collapsed fields are not part of Form.validate. Never silently drop a draft.
+  bool _validate() {
+    if (!_formKey.currentState!.validate()) return false;
+    for (final row in _models) {
+      if (row.idController.text.trim().isEmpty) {
+        setState(() => _editing = row);
+        _revealEditor();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _formKey.currentState?.validate();
+        });
+        return false;
+      }
     }
-    return '$prefix: $message';
+    return true;
   }
 
   LlmProviderModel? _firstModel() {
@@ -334,7 +334,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_busy) return;
+    if (!_validate()) {
       return;
     }
 
@@ -348,9 +349,10 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     }
 
     setState(() {
-      _isSaving = true;
+      _action = _FormAction.save;
     });
 
+    var saved = false;
     try {
       var provider = _buildProvider();
       final shouldAutoDiscover = provider.models.isEmpty;
@@ -363,12 +365,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
             return;
           }
           setState(() {
-            _replaceModelRows(models);
+            _showModels(models);
           });
           provider = _buildProvider();
         }
       }
       await widget.repository.saveProvider(provider);
+      saved = true;
       if (shouldAutoDiscover && provider.models.isNotEmpty) {
         await widget.testService.speedTestModel(
           provider: provider,
@@ -379,76 +382,119 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         return;
       }
       Navigator.of(context).pop(provider);
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('保存失败', error))),
+        SnackBar(
+            content: Text(saved ? '已保存，测速失败，请检查网络、地址和密钥' : '保存失败，请检查连接配置后重试')),
       );
     } finally {
       if (mounted) {
         setState(() {
-          _isSaving = false;
+          _action = null;
         });
       }
     }
   }
 
   Future<void> _discoverModels() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_busy) return;
+    if (!_validate()) {
       return;
     }
 
     setState(() {
-      _isDiscovering = true;
+      _action = _FormAction.discover;
     });
 
+    final List<LlmProviderModel> models;
     try {
-      final models = await widget.discoveryService.discoverModels(
+      models = await widget.discoveryService.discoverModels(
         provider: _buildProvider(),
       );
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _replaceModelRows(models);
-      });
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('模型探测失败', error))),
-      );
-    } finally {
+    } catch (_) {
       if (mounted) {
-        setState(() {
-          _isDiscovering = false;
-        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('模型探测失败，请检查地址和密钥，或手动新增模型')),
+        );
       }
+      return;
+    } finally {
+      if (mounted) setState(() => _action = null);
     }
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    final byId = <String, LlmProviderModel>{};
+    for (final model in models) {
+      if (model.id.trim().isNotEmpty) byId.putIfAbsent(model.id, () => model);
+    }
+    if (byId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('未探测到可用模型，可手动新增模型')),
+      );
+      return;
+    }
+    final additions = await showAppBottomSheet<List<LlmProviderModel>>(
+      context: context,
+      mode: byId.length >= modelSearchThreshold
+          ? AppBottomSheetMode.fixed80
+          : AppBottomSheetMode.adaptive,
+      title: '探测结果 · ${byId.length}',
+      body: ModelDiscoverySheet(
+        models: byId.values.toList(growable: false),
+        existingIds: {for (final row in _models) row.idController.text.trim()},
+      ),
+    );
+    if (!mounted || additions == null || additions.isEmpty) return;
+    setState(() => _showModels(additions));
   }
 
-  Future<void> _useModelNow(_EditableModelRow row) async {
-    final provider = _buildProvider();
+  Future<void> _applyModel(_EditableModelRow row,
+      {required bool forImageGeneration}) async {
+    if (_busy || !_validate()) return;
     final modelId = row.idController.text.trim();
-    if (modelId.isEmpty) {
-      return;
+    final previous = row.supportsImageGeneration;
+    setState(() {
+      _action =
+          forImageGeneration ? _FormAction.useImageModel : _FormAction.useModel;
+      if (forImageGeneration) row.supportsImageGeneration = true;
+    });
+    var saved = false;
+    try {
+      final provider = _buildProvider();
+      final repository = widget.repository;
+      await repository.saveProvider(provider);
+      saved = true;
+      if (forImageGeneration) {
+        await repository.saveImageGenerationSelection(
+            providerId: provider.id, modelId: modelId);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已设为全局生图模型')),
+          );
+        }
+      } else {
+        await repository.selectProviderAndModel(
+            providerId: provider.id, modelId: modelId);
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          Navigator.of(context).pop(provider);
+        }
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (!saved) row.supportsImageGeneration = previous;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(saved ? '已保存，模型切换失败，请重试' : '未能保存模型，请重试')),
+      );
+    } finally {
+      if (mounted) setState(() => _action = null);
     }
-    await widget.repository.saveProvider(provider);
-    await widget.repository.selectProviderAndModel(
-      providerId: provider.id,
-      modelId: modelId,
-    );
-    if (!mounted) {
-      return;
-    }
-    Navigator.of(context).pop(provider);
   }
 
   Future<void> _speedTest() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_busy) return;
+    if (!_validate()) {
       return;
     }
     final model = _firstModel();
@@ -460,7 +506,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     }
 
     setState(() {
-      _isSpeedTesting = true;
+      _action = _FormAction.measure;
     });
 
     try {
@@ -478,44 +524,51 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
           ),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('测速失败', error))),
+        const SnackBar(content: Text('测速失败，请检查网络、地址和密钥')),
       );
     } finally {
       if (mounted) {
         setState(() {
-          _isSpeedTesting = false;
+          _action = null;
         });
       }
     }
   }
 
   void _addModelRow() {
+    if (_busy) return;
     setState(() {
-      _models = [..._models, _EditableModelRow.emptySynced()];
+      _modelQuery = '';
+      _catalogSearchKey = UniqueKey();
+      final row = _EditableModelRow.emptySynced();
+      _models.add(row);
+      _editing = row;
     });
+    _revealEditor();
   }
 
   void _removeModelRow(int index) {
     final row = _models[index];
     row.dispose();
     setState(() {
-      _models = [..._models]..removeAt(index);
+      _models.removeAt(index);
+      if (_editing == row) _editing = null;
+      if (_models.length < modelSearchThreshold) _modelQuery = '';
     });
   }
 
   Future<void> _testImageGenerationModel(
-    int index,
     _EditableModelRow row,
   ) async {
-    if (_imageGenerationTestingIndex != null) {
+    if (_busy) {
       return;
     }
-    if (!_formKey.currentState!.validate()) {
+    if (!_validate()) {
       return;
     }
     final modelId = row.idController.text.trim();
@@ -528,6 +581,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('确认测试生图'),
         content: const Text('生图测试会调用真实生图接口，可能较慢且产生费用。确认继续测试？'),
         actions: [
@@ -542,12 +596,12 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) {
+    if (confirmed != true || !mounted || _busy || !_models.contains(row)) {
       return;
     }
 
     setState(() {
-      _imageGenerationTestingIndex = index;
+      _action = _FormAction.testImage;
     });
 
     try {
@@ -590,50 +644,72 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         SnackBar(
           content: Text(
             hasExplicitImageGenerationDefault
-                ? '生图测试完成：${result.latency.inMilliseconds}ms，已勾选支持生图'
-                : '生图测试完成：${result.latency.inMilliseconds}ms，已勾选支持生图并设为全局生图模型',
+                ? '生图测试完成：${result.latency.inMilliseconds}ms，已开启生图'
+                : '生图测试完成：${result.latency.inMilliseconds}ms，已开启生图并设为全局生图模型',
           ),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('生图测试失败', error))),
+        const SnackBar(content: Text('生图测试失败，请检查模型能力和连接配置')),
       );
     } finally {
       if (mounted) {
         setState(() {
-          _imageGenerationTestingIndex = null;
+          _action = null;
         });
       }
     }
   }
 
-  Future<void> _setAsGlobalImageGenerationModel(_EditableModelRow row) async {
-    final modelId = row.idController.text.trim();
-    if (modelId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先填写模型 ID')),
+  Iterable<Widget> _catalogEntries() sync* {
+    var found = false;
+    for (final entry in _models.asMap().entries) {
+      final index = entry.key;
+      final row = entry.value;
+      final model = row.model;
+      if (model.id.isNotEmpty && !matchesModel(model, _modelQuery)) continue;
+      found = true;
+      final open = row == _editing;
+      if (model.id.isNotEmpty && (_models.length > 1 || !open)) {
+        yield ModelCatalogRow(
+          key: ObjectKey(row),
+          model: model,
+          expanded: open,
+          onTap: _busy
+              ? null
+              : () {
+                  FocusScope.of(context).unfocus();
+                  setState(() => _editing = open ? null : row);
+                  if (!open) _revealEditor();
+                },
+        );
+      }
+      if (open) {
+        yield _ModelEditorSection(
+          key: _editorKey,
+          index: index,
+          row: row,
+          onUseModelNow: () => _applyModel(row, forImageGeneration: false),
+          onDelete: () => _removeModelRow(index),
+          onSetAsGlobalImageGenerationModel: () =>
+              _applyModel(row, forImageGeneration: true),
+          onImageGenerationChanged: (value) =>
+              setState(() => row.supportsImageGeneration = value),
+          onTestImageGeneration: () => _testImageGenerationModel(row),
+          action: _action,
+        );
+      }
+    }
+    if (!found) {
+      yield Padding(
+        padding: EdgeInsets.all(context.appThemeSpec.core.spacing.md),
+        child: Center(child: Text('没有匹配的模型', style: context.captionStyle)),
       );
-      return;
     }
-
-    row.supportsImageGeneration = true;
-    final provider = _buildProvider();
-    await widget.repository.saveProvider(provider);
-    await widget.repository.saveImageGenerationSelection(
-      providerId: provider.id,
-      modelId: modelId,
-    );
-    if (!mounted) {
-      return;
-    }
-    setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已设为全局生图模型')),
-    );
   }
 
   @override
@@ -655,7 +731,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               headerStyle: SettingsHeaderStyle.editor,
             ),
             spacing.lg,
-            spacing.lg,
+            spacing.lg + MediaQuery.paddingOf(context).bottom,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -692,6 +768,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       label: 'API Style',
                       placeholder: '请选择 API Style',
                       valueText: _selectedApiStyle.displayTitle,
+                      enabled: !_busy,
                       onTap: _selectApiStyle,
                     ),
                     SizedBox(height: spacing.md),
@@ -708,31 +785,18 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       children: [
                         Expanded(
                           child: FilledButton(
-                            onPressed: _isSaving ? null : _save,
-                            child: _isSaving
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
+                            onPressed: _busy ? null : _save,
+                            child: _action == _FormAction.save
+                                ? const SettingsActivity(label: '正在保存')
                                 : const Text('保存'),
                           ),
                         ),
                         SizedBox(width: spacing.sm),
                         Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _isSpeedTesting ? null : _speedTest,
-                            icon: const Icon(Icons.bolt_rounded),
-                            label: _isSpeedTesting
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
+                          child: OutlinedButton(
+                            onPressed: _busy ? null : _speedTest,
+                            child: _action == _FormAction.measure
+                                ? const SettingsActivity(label: '正在测速')
                                 : const Text('测速'),
                           ),
                         ),
@@ -752,56 +816,27 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       spacing: spacing.xs,
                       runSpacing: spacing.xs,
                       children: [
-                        OutlinedButton.icon(
-                          onPressed: _isDiscovering ? null : _discoverModels,
-                          icon: _isDiscovering
-                              ? const SizedBox.square(
-                                  dimension: 16,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.travel_explore_outlined,
-                                  size: 18),
-                          label: const Text('探测模型'),
+                        OutlinedButton(
+                          onPressed: _busy ? null : _discoverModels,
+                          child: _action == _FormAction.discover
+                              ? const SettingsActivity(label: '正在探测模型')
+                              : const Text('探测模型'),
                         ),
-                        TextButton.icon(
-                          onPressed: _addModelRow,
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('手动新增模型'),
+                        TextButton(
+                          onPressed: _busy ? null : _addModelRow,
+                          child: const Text('手动新增模型'),
                         ),
                       ],
                     ),
-                    if (hasModels)
-                      Column(
-                        children: _models.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final row = entry.value;
-                          return Padding(
-                            padding: EdgeInsets.only(
-                              bottom:
-                                  index == _models.length - 1 ? 0 : spacing.md,
-                            ),
-                            child: _ModelEditorSection(
-                              index: index,
-                              row: row,
-                              onUseModelNow: () => _useModelNow(row),
-                              onDelete: () => _removeModelRow(index),
-                              onSetAsGlobalImageGenerationModel: () =>
-                                  _setAsGlobalImageGenerationModel(row),
-                              onImageGenerationChanged: (value) {
-                                setState(() {
-                                  row.supportsImageGeneration = value;
-                                });
-                              },
-                              onTestImageGeneration: () =>
-                                  _testImageGenerationModel(index, row),
-                              isImageGenerationTesting:
-                                  _imageGenerationTestingIndex == index,
-                              isAnyImageGenerationTesting:
-                                  _imageGenerationTestingIndex != null,
-                            ),
-                          );
-                        }).toList(growable: false),
-                      ),
+                    if (hasModels) ...[
+                      SizedBox(height: spacing.sm),
+                      if (_models.length >= modelSearchThreshold)
+                        ModelSearchField(
+                            key: _catalogSearchKey,
+                            onChanged: (value) =>
+                                setState(() => _modelQuery = value)),
+                      ..._catalogEntries(),
+                    ],
                   ],
                 ),
               ),
@@ -809,14 +844,15 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                 SizedBox(height: spacing.lg),
                 SettingsGroupSection(
                   title: '高级运行时',
-                  summary: '仅在需要主模型之外的辅助模型时单独指定。默认留空，随主模型变化。',
+                  summary: '辅助模型默认跟随主模型。',
                   child: AppSelectField(
                     key: const ValueKey('provider-form-side-model-select'),
-                    label: '当前 Provider 的 Side Model',
+                    label: '辅助模型（Side Model）',
                     placeholder: '与主模型一致',
                     valueText: _resolveValidSideModelDisplayName(
                       _buildProvider().models,
                     ),
+                    enabled: !_busy,
                     onTap: _selectSideModel,
                   ),
                 ),
@@ -831,6 +867,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
 class _ModelEditorSection extends StatelessWidget {
   const _ModelEditorSection({
+    super.key,
     required this.index,
     required this.row,
     required this.onUseModelNow,
@@ -838,8 +875,7 @@ class _ModelEditorSection extends StatelessWidget {
     required this.onSetAsGlobalImageGenerationModel,
     required this.onImageGenerationChanged,
     required this.onTestImageGeneration,
-    required this.isImageGenerationTesting,
-    required this.isAnyImageGenerationTesting,
+    required this.action,
   });
 
   final int index;
@@ -849,34 +885,33 @@ class _ModelEditorSection extends StatelessWidget {
   final VoidCallback onSetAsGlobalImageGenerationModel;
   final ValueChanged<bool> onImageGenerationChanged;
   final VoidCallback onTestImageGeneration;
-  final bool isImageGenerationTesting;
-  final bool isAnyImageGenerationTesting;
+  final _FormAction? action;
+  bool get busy => action != null;
 
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final colors = context.appThemeSpec;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Divider(height: spacing.xl),
-        Row(
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          spacing: spacing.xs,
           children: [
-            Expanded(
-                child: Text(
-              '模型 ${index + 1}',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-            )),
+            Text('模型 ${index + 1}', style: context.sectionTitle),
             TextButton(
-              onPressed: onUseModelNow,
-              child: const Text('用于当前会话'),
+              onPressed: busy ? null : onUseModelNow,
+              child: action == _FormAction.useModel
+                  ? const SettingsActivity(label: '正在切换')
+                  : const Text('用于当前会话'),
             ),
           ],
         ),
         SizedBox(height: spacing.sm),
         TextFormField(
+          enabled: !busy,
           controller: row.nameController,
           decoration: InputDecoration(
             labelText: '模型名称 ${index + 1}',
@@ -885,6 +920,7 @@ class _ModelEditorSection extends StatelessWidget {
         ),
         SizedBox(height: spacing.sm),
         TextFormField(
+          enabled: !busy,
           controller: row.idController,
           decoration: const InputDecoration(
             labelText: '模型 ID',
@@ -894,19 +930,13 @@ class _ModelEditorSection extends StatelessWidget {
               (value?.trim().isEmpty ?? true) ? '请输入模型 ID' : null,
         ),
         SizedBox(height: spacing.sm),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          value: row.supportsImageGeneration,
-          onChanged: (value) => onImageGenerationChanged(value ?? false),
-          title: const Text('支持生图'),
-          subtitle: Text(
-            '勾选后该模型可作为 generate_image 的运行模型。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.secondaryText,
-                ),
+        SettingsRow.toggle(
+          title: '支持生图',
+          trailing: AppCompactSwitch(
+            value: row.supportsImageGeneration,
+            onChanged: busy ? null : onImageGenerationChanged,
           ),
         ),
-        SizedBox(height: spacing.sm),
         Align(
           alignment: Alignment.centerRight,
           child: Wrap(
@@ -914,23 +944,21 @@ class _ModelEditorSection extends StatelessWidget {
             alignment: WrapAlignment.end,
             children: [
               TextButton(
-                onPressed: onSetAsGlobalImageGenerationModel,
-                child: const Text('设为全局生图模型'),
+                onPressed: busy ? null : onSetAsGlobalImageGenerationModel,
+                child: action == _FormAction.useImageModel
+                    ? const SettingsActivity(label: '正在设置')
+                    : const Text('设为全局生图模型'),
               ),
-              OutlinedButton.icon(
-                onPressed:
-                    isAnyImageGenerationTesting ? null : onTestImageGeneration,
-                icon: isImageGenerationTesting
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.image_search_outlined),
-                label: Text(isImageGenerationTesting ? '测试中' : '测试生图'),
+              OutlinedButton(
+                onPressed: busy ? null : onTestImageGeneration,
+                child: action == _FormAction.testImage
+                    ? const SettingsActivity(label: '测试中')
+                    : const Text('测试生图'),
               ),
               TextButton(
-                onPressed: onDelete,
+                onPressed: busy ? null : onDelete,
+                style: TextButton.styleFrom(
+                    foregroundColor: colors.semantic.state.error),
                 child: const Text('删除'),
               ),
             ],
@@ -996,7 +1024,7 @@ class _ApiStyleSelectionSheet extends StatelessWidget {
   }
 }
 
-class _SideModelSelectionSheet extends StatelessWidget {
+class _SideModelSelectionSheet extends StatefulWidget {
   const _SideModelSelectionSheet({
     required this.models,
     required this.selectedModelId,
@@ -1006,33 +1034,76 @@ class _SideModelSelectionSheet extends StatelessWidget {
   final String? selectedModelId;
 
   @override
+  State<_SideModelSelectionSheet> createState() =>
+      _SideModelSelectionSheetState();
+}
+
+class _SideModelSelectionSheetState extends State<_SideModelSelectionSheet> {
+  String _query = '';
+
+  @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    return ListView.separated(
-      shrinkWrap: true,
-      itemCount: models.length + 1,
-      separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
-      itemBuilder: (context, index) {
-        if (index == 0) {
+    final search = widget.models.length >= modelSearchThreshold;
+    final models =
+        widget.models.where((item) => matchesModel(item, _query)).toList();
+    final showDefault = _query.trim().isEmpty;
+    final selectedId = widget.selectedModelId;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (search)
+        ModelSearchField(onChanged: (value) => setState(() => _query = value)),
+      if (!showDefault && models.isEmpty)
+        Padding(
+            padding: EdgeInsets.all(context.appThemeSpec.core.spacing.lg),
+            child: Text('没有匹配的模型', style: context.captionStyle)),
+      Flexible(
+          child: ListView.builder(
+        key: ValueKey(_query),
+        shrinkWrap: true,
+        itemCount: models.length + (showDefault ? 1 : 0),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        itemBuilder: (context, index) {
+          if (showDefault && index == 0) {
+            return AppChoiceTile(
+              title: '与主模型一致',
+              compact: true,
+              selected: selectedId == null || selectedId.isEmpty,
+              onSelect: () => Navigator.of(context).pop(''),
+            );
+          }
+          final model = models[index - (showDefault ? 1 : 0)];
           return AppChoiceTile(
-            title: '与主模型一致',
-            selected: selectedModelId == null || selectedModelId!.isEmpty,
-            onSelect: () => Navigator.of(context).pop(''),
+            title: model.displayName,
+            compact: true,
+            detail: model.id == model.displayName ? null : model.id,
+            selected: model.id == selectedId,
+            onSelect: () => Navigator.of(context).pop(model.id),
           );
-        }
-        final model = models[index - 1];
-        return AppChoiceTile(
-          title: model.displayName,
-          detail: model.id == model.displayName ? null : model.id,
-          selected: model.id == selectedModelId,
-          onSelect: () => Navigator.of(context).pop(model.id),
-        );
-      },
-    );
+        },
+      )),
+    ]);
   }
 }
 
 class _EditableModelRow {
+  final LlmProviderModel? _source;
+
+  LlmProviderModel get model => LlmProviderModel(
+        id: idController.text.trim(),
+        name: nameController.text.trim(),
+        supportsImageGeneration: supportsImageGeneration,
+        supportsImageInput: _source?.supportsImageInput ?? false,
+        capabilityOverride: _source?.capabilityOverride,
+      );
+
+  factory _EditableModelRow.fromModel(LlmProviderModel item) =>
+      _EditableModelRow.synced(
+        source: item,
+        idController: TextEditingController(text: item.id),
+        nameController: TextEditingController(text: item.displayName),
+        syncNameWithId: item.name.isEmpty || item.name == item.id,
+        supportsImageGeneration: item.supportsImageGeneration,
+      );
+
   final TextEditingController idController;
   final TextEditingController nameController;
   bool supportsImageGeneration;
@@ -1042,11 +1113,13 @@ class _EditableModelRow {
   late final VoidCallback _nameListener;
 
   _EditableModelRow.synced({
+    LlmProviderModel? source,
     required this.idController,
     required this.nameController,
     required bool syncNameWithId,
     this.supportsImageGeneration = false,
-  }) : _syncNameWithId = syncNameWithId {
+  })  : _source = source,
+        _syncNameWithId = syncNameWithId {
     _idListener = () {
       if (!_syncNameWithId) {
         return;
