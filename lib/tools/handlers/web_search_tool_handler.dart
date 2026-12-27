@@ -100,7 +100,8 @@ class WebSearchToolHandler extends ToolHandler {
     return '''
 Allows the model to search the web and use the results to inform responses.
 Provides up-to-date information for current events, recent changes, and external references beyond the model's knowledge cutoff.
-Returns search result information including titles, snippets, and URLs that can be cited in the final answer.
+Start with focused queries for the user's actual question. Batch independent lookups together. Results share a limited excerpt budget, so requesting more results leaves less detail per source.
+Cite titles, snippets and URLs directly for claims they support. Read a page when the user asks or when you need specific evidence beyond the snippet.
 For visual references use image_search, if available. Independent fact and photo searches can run in parallel.
 If the user already provided a URL, prefer fetch_webpage. If the question only depends on current chat context, prefer search_chat_history.
 
@@ -114,7 +115,8 @@ IMPORTANT - Use the correct year in search queries:
     final currentMonthYear = _currentMonthYearProvider();
     return '''
 当用户需要联网获取最新信息、当前事件、近期变化、外部参考资料或超出模型知识截止时间的信息时使用。
-搜索结果会返回标题、摘要与 URL，供最终答复引用。
+围绕用户的实际问题精准检索，彼此独立的查询可同批发出。结果共享摘要篇幅，条目越多，每条可见的细节越少。
+搜索结果会返回标题、摘要与 URL，可直接引用其中有依据的内容。用户要求读原文，或需要摘要以外的具体证据时，再读取网页。
 需要图像素材时可使用 image_search（如可用），彼此独立的资料和图片检索可以并行。
 如果用户已经提供 URL，应优先使用 fetch_webpage；如果问题只依赖当前聊天上下文，应优先使用 search_chat_history。
 

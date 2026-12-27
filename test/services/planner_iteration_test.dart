@@ -284,15 +284,37 @@ void main() {
       {first, second},
       {first, second}
     ]);
-    expect(after.carriers.length, before.carriers.length + 2);
-    expect(
-        after.carriers[after.carriers.length - 2], isA<RawAssistantCarrier>());
-    final tool = after.carriers.last as SyntheticCarrier;
+    final appended = after.carriers.skip(before.carriers.length).toList();
+    expect(appended, hasLength(3));
+    expect(appended.first, isA<RawAssistantCarrier>());
+    final tool = appended[1] as SyntheticCarrier;
     expect(tool.role, SyntheticRole.toolResult);
     expect(tool.toolCallId, 'call_1');
     expect(tool.content, contains('Open on Sundays'));
     expect(tool.content, isNot(contains('UI summary')));
+    final hint = appended.last as SyntheticCarrier;
+    expect(hint.role, SyntheticRole.user);
+    expect(hint.content, startsWith('<system-reminder>'));
+    expect(hint.content, isNot(contains('Open on Sundays')));
     expect(summaries, isEmpty);
+
+    // The temporary hint is budgeted for this decision only. The stored
+    // transcript still replays the original call and result together.
+    final transcript = await events.listEventsByTurn(current);
+    final replay = SessionContextService.transcriptCarriers(transcript);
+    expect(replay, hasLength(3));
+    expect((replay.last as SyntheticCarrier).content, tool.content);
+    final state = await service.buildPlannerContextState(
+      groupId: groupId,
+      currentTurnId: current,
+      currentTurnTranscript: transcript,
+      config: ChatConfig(systemPrompt: ''),
+    );
+    expect(state.currentTurnMessages.last.text, hint.content);
+    expect(
+        state.budgetEvaluation.currentTurnTokens,
+        SessionTokenBudgetService()
+            .estimateMessagesTokens(state.currentTurnMessages));
   });
 
   test(

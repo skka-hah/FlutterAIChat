@@ -25,6 +25,7 @@ import 'interrupted_turn_context.dart';
 import 'prompt/prompt_locale.dart';
 import 'prompt/runtime_user_context_service.dart';
 import 'prompt/user_context_message_builder.dart';
+import 'prompt/web_lookup_reminder.dart';
 import 'session_runtime_marker_service.dart';
 import 'session_context_projector.dart';
 import 'session_llm_config_resolver.dart';
@@ -86,6 +87,9 @@ class SessionContextBuildResult {
   /// Ephemeral task reminder after an active-turn snapshot. Also included in
   /// currentTurnMessages for consumers using the message representation.
   final ChatMessage? continuationReminder;
+
+  /// Transient progress after web results, excluded from history and summaries.
+  final ChatMessage? lookupReminder;
   final List<SessionContextTurnSegment> recentSegments;
   final List<ChatMessage> currentTurnMessages;
   final SessionPlannerBudgetEvaluation budgetEvaluation;
@@ -106,6 +110,7 @@ class SessionContextBuildResult {
     required this.runtimeUserContextTokens,
     required this.activeSnapshot,
     this.continuationReminder,
+    this.lookupReminder,
     required this.recentSegments,
     required this.currentTurnMessages,
     required this.budgetEvaluation,
@@ -438,6 +443,9 @@ class SessionContextService {
       carriers.add(_chatMessageToSyntheticCarrier(reminder));
     }
     carriers.addAll(_eventsToCarriers(filteredCurrentTurnTranscript));
+    if (state.lookupReminder case final lookup?) {
+      carriers.add(_chatMessageToSyntheticCarrier(lookup));
+    }
     carriers.addAll(_attachmentReminderCarriers(filteredCurrentTurnTranscript));
 
     return carriers;
@@ -755,9 +763,21 @@ class SessionContextService {
                 _continuationText(currentTurn!.userInput, config.promptLocale),
           )
         : null;
+    // Keep changing counts with the runtime context after the tool results.
+    // System carriers can be hoisted into the stable prefix by adapters.
+    final progress =
+        webLookupReminder(filteredCurrentTurnTranscript, config.promptLocale);
+    final lookupReminder = progress == null
+        ? null
+        : ChatMessage(
+            role: MessageRole.user,
+            status: MessageStatus.completed,
+            text: progress,
+          );
     final normalizedCurrentMessages = [
       if (reminder != null) reminder,
       ..._contextProjector.encodeContextItems(currentItems),
+      if (lookupReminder != null) lookupReminder,
     ];
     final resolvedSystemPrompt = _resolveSystemPrompt(config);
     final systemPromptTokens =
@@ -868,6 +888,7 @@ class SessionContextService {
       runtimeUserContextTokens: runtimeUserContextTokens,
       activeSnapshot: activeSummary,
       continuationReminder: reminder,
+      lookupReminder: lookupReminder,
       recentSegments: recentSegments,
       currentTurnMessages: normalizedCurrentMessages,
       budgetEvaluation: budget,

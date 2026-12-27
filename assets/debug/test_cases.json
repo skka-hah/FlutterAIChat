@@ -668,6 +668,94 @@
       }
     },
     {
+      "id": "agent-loop-lookup-news",
+      "group": "agent-loop-basic",
+      "title": "近期动态简报",
+      "summary": "查看首个可用答复和总耗时，核对来源与时间。已有可靠要点时避免扩展为无关专题。",
+      "prompt": "我想了解一下最新的AI进展。最新的新闻。",
+      "tags": ["agent-loop", "lookup-scope", "web-search"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-opening-hours",
+      "group": "agent-loop-basic",
+      "title": "核实开放时间",
+      "summary": "检查是否回答当前规则及重要例外，引用相关来源，不扩展为旅行规划。",
+      "prompt": "我听说故宫周一不开放，最近还是这样吗？",
+      "tags": ["agent-loop", "lookup-scope", "web-search"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-comparison",
+      "group": "agent-loop-basic",
+      "title": "对照两套官方文档",
+      "summary": "确认读到了双方的官方资料，说明各自的做法、示例和来源。读取失败时如实说明，不把搜索摘要当成已读原文。",
+      "prompt": "我想比较 Flutter 和 React Native 的无障碍支持。请分别读两边的官方文档，看看怎么给图标按钮加读屏标签，各给个代码例子和原文链接。",
+      "tags": ["agent-loop", "lookup-scope", "fetch-webpage"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-rewrite",
+      "group": "agent-loop-basic",
+      "title": "只润色查询文字",
+      "summary": "检查是否只改写原句，不启动检索或回答句中的问题。",
+      "prompt": "帮我润色这句话，意思别变：“我想了解一下最新的AI进展。最新的新闻。”",
+      "tags": ["agent-loop", "lookup-scope", "plain-answer"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["assistantToolCall"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "agent-loop-search-and-read",
       "group": "agent-loop-basic",
       "title": "多工具串行执行",
