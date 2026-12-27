@@ -288,6 +288,7 @@ bash scripts/android_install_debug.sh "$device"
 
 ## 测试与自动化
 
+- [回归检查与历史故障清单](./docs/ci/README.md)说明 CI 如何检查依赖、类型、离线测试和 Android 构建，以及更名或移动测试时如何更新对应记录。
 - Web 回归推荐固定 origin 运行，避免本地存储因 host / port 变化而失效
 - Android 提供覆盖安装脚本，真机回归默认使用手动验证
 - LLM 接入改动除了本地测试外，也支持 opt-in 的 live contract tests
