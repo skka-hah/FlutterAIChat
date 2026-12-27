@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat/send_message_request.dart';
@@ -46,7 +47,18 @@ class ChatFollowUpStrip extends ConsumerWidget {
     final queue = id == null
         ? ref.watch(draftFollowUpDispatchQueueProvider(group.createdAt))
         : ref.watch(followUpDispatchQueueProvider(id));
-    return _GroupQueue(key: ObjectKey(queue), groupId: id, queue: queue);
+    final signals = (
+      history: ref.watch(scrollControllerProvider),
+      focus: ref.watch(focusNodeProvider),
+      editor: ref.watch(textControllerProvider),
+    );
+    // A restored draft or a new provider scope can replace these independently.
+    return _GroupQueue(
+      key: ValueKey((queue, signals)),
+      groupId: id,
+      queue: queue,
+      signals: signals,
+    );
   }
 }
 
@@ -67,33 +79,85 @@ class _GroupQueue extends ConsumerStatefulWidget {
     super.key,
     required this.groupId,
     required this.queue,
+    required this.signals,
   });
 
   final int? groupId;
   final FollowUpDispatchQueue queue;
+  final ({
+    ScrollController history,
+    FocusNode focus,
+    TextEditingController editor,
+  }) signals;
 
   @override
   ConsumerState<_GroupQueue> createState() => _GroupQueueState();
 }
 
+enum _ReadingMode { preview, compact, revealed }
+
 class _GroupQueueState extends ConsumerState<_GroupQueue> {
   final _timers = <PendingFollowUpRequest, Timer>{};
   bool _expanded = false;
+  _ReadingMode _reading = _ReadingMode.preview;
 
   @override
   void initState() {
     super.initState();
+    widget.signals.history.addListener(_onScroll);
+    widget.signals.focus.addListener(_onFocus);
+    widget.signals.editor.addListener(_onEdit);
     widget.queue.addListener(_onChange);
     _syncReceipts();
   }
 
   @override
   void dispose() {
+    widget.signals.history.removeListener(_onScroll);
+    widget.signals.focus.removeListener(_onFocus);
+    widget.signals.editor.removeListener(_onEdit);
     widget.queue.removeListener(_onChange);
     for (final timer in _timers.values) {
       timer.cancel();
     }
     super.dispose();
+  }
+
+  void _onFocus() {
+    if (widget.signals.focus.hasFocus) _onEdit();
+  }
+
+  void _onEdit() {
+    if (_reading == _ReadingMode.compact) {
+      // The composer can synchronize selection while rebuilding its field.
+      scheduleMicrotask(() {
+        if (mounted && _reading == _ReadingMode.compact) _showLatest();
+      });
+    }
+  }
+
+  void _showLatest() {
+    if (_reading != _ReadingMode.preview) {
+      setState(() => _reading = _ReadingMode.preview);
+    }
+  }
+
+  void _onScroll() {
+    if (widget.signals.history.positions.length != 1) return;
+    final position = widget.signals.history.position;
+    // Leave room for the panel itself to shrink without triggering a rebound.
+    // Programmatic jumps and streaming layout corrections never minimize it.
+    if (_reading != _ReadingMode.preview &&
+        position.extentAfter <= 24 &&
+        ref.read(readingWindowProvider) == null) {
+      _showLatest();
+    } else if (!_expanded &&
+        _reading == _ReadingMode.preview &&
+        position.userScrollDirection == ScrollDirection.forward &&
+        position.extentAfter > _previewCount * _target &&
+        widget.queue.entriesForGroup(widget.groupId).isNotEmpty) {
+      setState(() => _reading = _ReadingMode.compact);
+    }
   }
 
   void _onChange() => setState(_syncReceipts);
@@ -104,6 +168,7 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
     final queue = widget.queue;
     final entries = queue.entriesForGroup(widget.groupId);
     if (entries.length <= _previewCount) _expanded = false;
+    if (entries.isEmpty) _reading = _ReadingMode.preview;
     for (final entry in entries) {
       if (entry.stage == FollowUpStage.included ||
           entry.stage == FollowUpStage.sent) {
@@ -169,13 +234,23 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
     final spec = AppThemeSpec.of(context);
     final entries = widget.queue.entriesForGroup(widget.groupId);
     final duration = context.motionDuration(spec.core.motion.quick);
+    ref.listen(scrollToLatestRequestProvider, (_, __) => _showLatest());
     final canSteer = entries.isNotEmpty && ref.watch(_canSteer);
     final content = entries.isEmpty
         ? const SizedBox.shrink()
-        : LayoutBuilder(
-            builder: (context, constraints) => _buildPanel(
-                context, spec, entries, canSteer, constraints.maxHeight),
-          );
+        : _reading == _ReadingMode.compact
+            ? Padding(
+                padding: EdgeInsets.only(bottom: spec.core.spacing.xxs),
+                child: _QueueSummary(
+                  entries: entries,
+                  onPressed: () =>
+                      setState(() => _reading = _ReadingMode.revealed),
+                ),
+              )
+            : LayoutBuilder(
+                builder: (context, constraints) => _buildPanel(
+                    context, spec, entries, canSteer, constraints.maxHeight),
+              );
     if (duration == Duration.zero) return content;
     return AnimatedSize(
       alignment: Alignment.bottomCenter,
@@ -199,15 +274,31 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
         view.viewInsets.bottom / view.devicePixelRatio);
     final available = media.size.height - keyboard - media.padding.vertical;
     final gap = spec.core.spacing;
-    final extent = math.max(_target, media.textScaler.scale(14) * 1.4 + gap.xs);
-    // Keep all three previews whenever the editor leaves room for them.
+    final line = media.textScaler.scale(14) * 1.4;
+    final extent = math.max(_target, line + gap.xs);
     final budget = math.min(
         maxHeight - gap.xxs, math.max(_previewCount * extent, available * .45));
     final rows = (budget / extent).floor().clamp(1, 6);
     final overflow =
         math.max<int>(0, entries.length - math.min<int>(rows, _previewCount));
     final count = _expanded ? entries.length : entries.length - overflow;
-    final height = math.min(rows, count) * extent;
+    // A dedicated header keeps scrolling text clear of the fold affordance.
+    // In preview, use the spare space above the first line instead.
+    final header =
+        overflow > 0 && (_expanded || line > 24) && budget >= extent + 24
+            ? 24.0
+            : 0.0;
+    final height = math
+        .min(budget, math.min(rows, count) * extent + header)
+        .clamp(0.0, double.infinity);
+    final inset = overflow > 0 && header == 0;
+    // Center the glyphs slightly closer together inside disjoint 44pt targets.
+    double rowOffset(int index) {
+      if (_expanded || line > 24) return inset ? 10 : 0;
+      final start = inset ? 10.0 : (count - 1) * 3.0;
+      return start - index * 6.0;
+    }
+
     final list = ListView.builder(
       // Open at the earlier messages, collapse back to the newest.
       key: ValueKey(_expanded),
@@ -220,6 +311,7 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
         final wasPending = entry.canWithdraw;
         return _Receipt(
           key: ObjectKey(entry),
+          offset: rowOffset(index),
           entry: entry,
           onPromote: canSteer && entry.canPromote
               ? () {
@@ -245,9 +337,12 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
         color: spec.structuredSurface,
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
+          width: double.infinity,
           height: height,
-          child: Row(
+          child: Stack(
+            alignment: Alignment.topCenter,
             children: [
+              Positioned.fill(top: header, child: list),
               if (overflow > 0)
                 _FoldButton(
                   overflow: overflow,
@@ -255,7 +350,6 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
                   expanded: _expanded,
                   onPressed: () => setState(() => _expanded = !_expanded),
                 ),
-              Expanded(child: list),
             ],
           ),
         ),
@@ -282,41 +376,110 @@ class _FoldButton extends StatelessWidget {
     final spec = AppThemeSpec.of(context);
     final motion = spec.core.motion;
     final gap = spec.core.spacing;
-    final control = Container(
-      padding: EdgeInsets.all(gap.xs),
-      decoration: BoxDecoration(
-        color: spec.paper,
+    final label = expanded ? '收起较早消息' : '展开更早的 $overflow 条消息';
+    final control = Tooltip(
+      message: label,
+      child: InkWell(
+        onTap: onPressed,
+        excludeFromSemantics: true,
         borderRadius: BorderRadius.circular(spec.core.radius.pill),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedRotation(
-            turns: expanded ? .5 : 0,
-            duration: context.motionDuration(motion.quick),
-            curve: motion.easeOut,
-            child: Icon(AppChatIcon.expand.icon,
-                size: AppChatIcon.expand.size, color: spec.secondaryText),
+        child: SizedBox(
+          height: 22,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedRotation(
+                  turns: expanded ? .5 : 0,
+                  duration: context.motionDuration(motion.quick),
+                  curve: motion.easeOut,
+                  child: Icon(AppChatIcon.expand.icon,
+                      size: AppChatIcon.expand.size, color: spec.secondaryText),
+                ),
+                SizedBox(width: gap.xxs),
+                Text(expanded ? '$total' : '+$overflow',
+                    style: context.uiType(12,
+                        color: spec.secondaryText, weight: FontWeight.w600)),
+              ],
+            ),
           ),
-          Text(expanded ? '$total' : '+$overflow',
-              style: context.uiType(13,
-                  color: spec.secondaryText, weight: FontWeight.w600)),
-        ],
+        ),
       ),
     );
+    // The lower part of the 44pt tap target shares the non-action text area.
+    // Let long presses and list drags there continue to reach the preview.
     return Semantics(
       expanded: expanded,
-      child: Tooltip(
-        message: expanded ? '收起较早消息' : '展开更早的 $overflow 条消息',
-        child: AppPressFeedback(
+      button: true,
+      child: AppPressFeedback(
+        child: GestureDetector(
+          key: const ValueKey('chat-follow-up-fold-target'),
+          behavior: HitTestBehavior.translucent,
+          onTap: onPressed,
+          child: SizedBox(
+            width: _target + gap.xs,
+            height: _target,
+            child: Align(alignment: Alignment.topCenter, child: control),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keep the queue reachable during reading without obscuring the transcript.
+class _QueueSummary extends StatelessWidget {
+  const _QueueSummary({required this.entries, required this.onPressed});
+
+  final List<PendingFollowUpRequest> entries;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = AppThemeSpec.of(context);
+    final gap = spec.core.spacing;
+    final active = entries.any((e) =>
+        e.stage == FollowUpStage.adding || e.stage == FollowUpStage.sending);
+    final warning = entries.any((e) =>
+        e.stage == FollowUpStage.failed || e.stage == FollowUpStage.recovered);
+    return Tooltip(
+      message: '查看 ${entries.length} 条追加消息',
+      child: AppPressFeedback(
+        child: Material(
+          color: spec.structuredSurface,
+          borderRadius: BorderRadius.circular(spec.core.radius.pill),
+          clipBehavior: Clip.antiAlias,
           child: InkWell(
+            key: const ValueKey('chat-follow-up-summary'),
             onTap: onPressed,
-            child: Container(
-              width: _target,
-              height: double.infinity,
-              padding: EdgeInsetsDirectional.only(start: gap.xs),
-              alignment: Alignment.center,
-              child: FittedBox(fit: BoxFit.scaleDown, child: control),
+            child: SizedBox(
+              height: _target,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: gap.lg),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (active)
+                    ActionMark(
+                        glyph: ActionGlyph.share,
+                        running: true,
+                        size: AppChatIcon.queued.size)
+                  else
+                    Icon(
+                        warning
+                            ? CupertinoIcons.exclamationmark_circle
+                            : AppChatIcon.queued.icon,
+                        size: AppChatIcon.queued.size,
+                        color: warning
+                            ? spec.workflowWarning
+                            : spec.secondaryText),
+                  SizedBox(width: gap.xs),
+                  Text('${entries.length}',
+                      style: context.uiType(13, weight: FontWeight.w600)),
+                  SizedBox(width: gap.xs),
+                  Icon(AppChatIcon.expand.icon,
+                      size: AppChatIcon.expand.size, color: spec.secondaryText),
+                ]),
+              ),
             ),
           ),
         ),
@@ -329,12 +492,14 @@ class _Receipt extends StatelessWidget {
   const _Receipt({
     super.key,
     required this.entry,
+    required this.offset,
     required this.onPromote,
     required this.onRestore,
     required this.onDismiss,
   });
 
   final PendingFollowUpRequest entry;
+  final double offset;
   final VoidCallback? onPromote;
   final VoidCallback onRestore;
   final VoidCallback onDismiss;
@@ -395,32 +560,38 @@ class _Receipt extends StatelessWidget {
       liveRegion: true,
       child: Row(
         children: [
-          SizedBox(width: gap.md),
-          Tooltip(
-            message: label,
-            child: icon == null
-                ? ActionMark(
-                    glyph: entry.stage == FollowUpStage.adding
-                        ? ActionGlyph.write
-                        : ActionGlyph.share,
-                    running: true,
-                    size: AppChatIcon.queued.size,
-                  )
-                : Icon(icon, color: tint, size: AppChatIcon.queued.size),
-          ),
-          SizedBox(width: gap.xs),
+          SizedBox(width: gap.sm),
+          Transform.translate(
+              offset: Offset(0, offset),
+              child: Tooltip(
+                message: label,
+                child: icon == null
+                    ? ActionMark(
+                        glyph: entry.stage == FollowUpStage.adding
+                            ? ActionGlyph.write
+                            : ActionGlyph.share,
+                        running: true,
+                        size: AppChatIcon.queued.size,
+                      )
+                    : Icon(icon, color: tint, size: AppChatIcon.queued.size),
+              )),
+          SizedBox(width: gap.xxs),
           Expanded(
-            child: Tooltip(
-              message: preview,
-              excludeFromSemantics: true,
-              child: Text(
-                preview,
-                style: context.uiType(14,
-                    color: recoverable ? spec.secondaryText : spec.primaryText),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+            child: Transform.translate(
+                offset: Offset(0, offset),
+                child: Tooltip(
+                  message: preview,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    preview,
+                    style: context.uiType(14,
+                        color: recoverable
+                            ? spec.secondaryText
+                            : spec.primaryText),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )),
           ),
           if (onPromote != null)
             _action(
@@ -462,17 +633,10 @@ class _Receipt extends StatelessWidget {
           foregroundColor:
               highlighted ? spec.workflowRunning : spec.secondaryText,
         ),
-        icon: DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: highlighted
-                ? spec.workflowRunning.withValues(alpha: .09)
-                : spec.paper,
-          ),
-          child: Padding(
-            padding: EdgeInsets.all(spec.core.spacing.md / 2),
-            child: icon,
-          ),
+        padding: EdgeInsets.zero,
+        icon: Transform.translate(
+          offset: Offset(highlighted ? 6 : -2, offset),
+          child: icon,
         ),
       ),
     );

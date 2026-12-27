@@ -22,9 +22,12 @@ void main() {
     bool canSteer = true,
     double keyboard = 0,
     bool withComposer = false,
+    bool withTimeline = false,
+    double scale = 1,
+    double width = 320,
   }) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = Size(320, withComposer ? 568 : 640);
+    tester.view.physicalSize = Size(width, withComposer ? 568 : 640);
     tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
     addTearDown(tester.view.resetViewInsets);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -49,28 +52,43 @@ void main() {
       child: MaterialApp(
         theme: reducedMotion ? AppTheme.dark() : AppTheme.light(),
         home: MediaQuery(
-          data: MediaQueryData.fromView(tester.view)
-              .copyWith(disableAnimations: reducedMotion),
+          data: MediaQueryData.fromView(tester.view).copyWith(
+              disableAnimations: reducedMotion,
+              textScaler: TextScaler.linear(scale)),
           child: Scaffold(
-            body: withComposer
-                ? const Padding(
-                    padding: EdgeInsets.only(top: 50),
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: ChatInput(),
-                    ),
+            body: withTimeline
+                ? Column(
+                    children: [
+                      Expanded(
+                        child: ListView(
+                          key: const ValueKey('history'),
+                          controller: scope.read(scrollControllerProvider),
+                          children: const [SizedBox(height: 2400)],
+                        ),
+                      ),
+                      const ChatInput(),
+                    ],
                   )
-                : const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: ChatFollowUpStrip()),
-                        SizedBox(
-                            height: 144), // Multiline editor below the queue.
-                      ],
-                    ),
-                  ),
+                : withComposer
+                    ? const Padding(
+                        padding: EdgeInsets.only(top: 50),
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: ChatInput(),
+                        ),
+                      )
+                    : const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(child: ChatFollowUpStrip()),
+                            SizedBox(
+                                height:
+                                    144), // Multiline editor below the queue.
+                          ],
+                        ),
+                      ),
           ),
         ),
       ),
@@ -129,6 +147,145 @@ void main() {
     expect(first, findsNothing);
     expect(find.text('新消息').hitTestable(), findsOneWidget);
     expect(find.text('+3'), findsOneWidget);
+  });
+
+  testWidgets(
+      'compact preview frees the leading column and keeps actions separate',
+      (tester) async {
+    await pumpStrip(tester);
+    for (var i = 0; i < 5; i++) {
+      enqueue('原消息 $i');
+    }
+    await tester.pumpAndSettle();
+    final fold = tester
+        .getRect(find.byKey(const ValueKey('chat-follow-up-fold-target')));
+    final promote = tester.getRect(find.byTooltip('立即引导').first);
+    final undo = tester.getRect(find.byTooltip('撤回追加').first);
+    final panel =
+        tester.getRect(find.byKey(const ValueKey('chat-follow-up-panel')));
+    final text = tester.getRect(find.text('原消息 2'));
+    expect(panel.height, lessThanOrEqualTo(132));
+    expect(text.width, greaterThanOrEqualTo(panel.width - 120));
+    expect(tester.getBottomLeft(find.text('+2')).dy, lessThan(text.top));
+    expect(fold.width, greaterThanOrEqualTo(44));
+    expect(fold.height, greaterThanOrEqualTo(44));
+    expect(fold.overlaps(promote), isFalse);
+    expect(promote.overlaps(undo), isFalse);
+    expect(promote.overlaps(tester.getRect(find.byTooltip('立即引导').at(1))),
+        isFalse);
+    expect(
+        tester.getCenter(find.text('原消息 3')).dy - text.center.dy, lessThan(44));
+    final steer = tester.getCenter(find.byIcon(AppChatIcon.promote.icon).first);
+    final restore = tester.getCenter(find.byIcon(AppChatIcon.undo.icon).first);
+    expect(restore.dx - steer.dx, lessThan(44));
+    expect(promote.contains(steer), isTrue);
+    expect(undo.contains(restore), isTrue);
+    await tester.longPressAt(Offset(fold.center.dx, text.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.text('原消息 2'), findsNWidgets(2));
+    expect(find.text('原消息 1'), findsNothing);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tapAt(steer);
+    await tester.pumpAndSettle();
+    expect(queue.entriesForGroup(1)[2].stage, FollowUpStage.waiting);
+  });
+
+  testWidgets(
+      'user reading minimizes previews, manual expansion survives scrolling',
+      (tester) async {
+    await pumpStrip(tester, withTimeline: true, width: 390);
+    for (var i = 1; i <= 5; i++) {
+      enqueue('待读 $i');
+    }
+    await tester.pumpAndSettle();
+    final scroll = scope.read(scrollControllerProvider);
+    final history = find.byKey(const ValueKey('history'));
+    final summary = find.byKey(const ValueKey('chat-follow-up-summary'));
+    void latest() => scroll.jumpTo(scroll.position.maxScrollExtent);
+
+    latest();
+    scroll.jumpTo(300);
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
+    latest();
+    await tester.drag(history, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(summary, findsOneWidget);
+    expect(tester.getSize(summary).height, 44);
+    expect(find.byTooltip('查看 5 条追加消息'), findsOneWidget);
+    expect(find.text('待读 5'), findsNothing);
+    await tester.tap(summary);
+    await tester.pumpAndSettle();
+    expect(find.text('待读 5'), findsOneWidget);
+    await tester.drag(history, const Offset(0, 200));
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
+    await tester.tap(find.byTooltip('展开更早的 2 条消息'));
+    await tester.pumpAndSettle();
+    latest();
+    await tester.drag(history, const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(find.text('待读 1').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('收起较早消息'));
+    await tester.pumpAndSettle();
+    latest();
+    await tester.drag(history, const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(summary, findsOneWidget);
+    latest();
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
+    expect(find.text('待读 5'), findsOneWidget);
+  });
+
+  testWidgets('editing and returning to latest both restore the visible queue',
+      (tester) async {
+    await pumpStrip(tester, withTimeline: true, reducedMotion: true);
+    for (var i = 1; i <= 4; i++) {
+      enqueue('消息 $i');
+    }
+    await tester.pumpAndSettle();
+    final scroll = scope.read(scrollControllerProvider);
+    final history = find.byKey(const ValueKey('history'));
+    final summary = find.byKey(const ValueKey('chat-follow-up-summary'));
+    Future<void> read() async {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.drag(history, const Offset(0, 260));
+      await tester.pumpAndSettle();
+      expect(summary, findsOneWidget);
+    }
+
+    await read();
+    scope.read(scrollToLatestRequestProvider.notifier).state++;
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
+    await read();
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
+    await read();
+    await tester.enterText(find.byType(TextField), '我的草稿');
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
+    expect(find.text('消息 4'), findsOneWidget);
+    expect(scope.read(textControllerProvider).text, '我的草稿');
+  });
+
+  testWidgets('large type reserves a separate header above preview text',
+      (tester) async {
+    await pumpStrip(tester, scale: 2, width: 430);
+    for (var i = 1; i <= 5; i++) {
+      enqueue('放大消息 $i');
+    }
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.text('+2')).dy,
+        lessThan(tester.getTopLeft(find.text('放大消息 3')).dy));
+    await tester.tap(find.byTooltip('展开更早的 2 条消息'));
+    await tester.pumpAndSettle();
+    expect(find.text('放大消息 1').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
