@@ -2812,6 +2812,22 @@ void main() {
   });
 
   group('request budget', () {
+    test('planner output follows family policy before provider caps', () async {
+      for (final (model, expected) in [
+        ('deepseek-chat', 16000),
+        ('gpt-5', 12000),
+      ]) {
+        final llm = await _buildLlm(
+          baseUrl: 'https://gateway.example/v1/chat/completions',
+          modelId: model,
+        );
+        final options = await llm.debugRequestOptionsForTest(
+          purpose: LlmRequestPurpose.planner,
+        );
+        expect(options.maxOutputTokens, expected, reason: model);
+      }
+    });
+
     test('caps planner maxOutputTokens by resolved capability maxOutputTokens',
         () async {
       final llm = await _buildLlm(

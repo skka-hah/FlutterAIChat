@@ -27,6 +27,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('default registry passes the webpage extraction prompt to the fetcher',
+      () async {
+    final captured = <(int, String, String)>[];
+    final registry = buildDefaultToolRuntimeRegistry(
+      toolExecutor: ToolExecutor(
+        chatStorage: _FakeChatStorage(),
+        webpageFetcher: ({
+          required groupId,
+          required url,
+          required prompt,
+          sideRuntimeConfigOverride,
+        }) async {
+          captured.add((groupId, url, prompt));
+          return const ToolResult(
+            toolName: 'fetch_webpage',
+            status: ToolExecutionStatus.success,
+          );
+        },
+      ),
+    );
+    const url = 'https://example.org/schedule';
+    const prompt = '只提取工作日开放时间和时区。';
+    final handler = registry.findHandler('fetch_webpage')!;
+    await handler.execute(ToolExecutionContext(
+      groupId: 27,
+      toolName: 'fetch_webpage',
+      arguments: const {'url': url, 'prompt': prompt},
+      history: const [],
+      now: DateTime(2026),
+      cwd: '/',
+    ));
+    expect(captured, [(27, url, prompt)]);
+  });
+
   test('default runtime registry exposes ask_user_question to planner', () {
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
