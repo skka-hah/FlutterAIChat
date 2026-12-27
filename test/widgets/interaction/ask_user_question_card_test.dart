@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_interaction_providers.dart';
+import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -63,6 +65,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -104,6 +107,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -163,6 +167,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -233,6 +238,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -279,6 +285,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -337,6 +344,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ListView(
               children: [
@@ -386,6 +394,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -442,6 +451,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ListView(
               children: [

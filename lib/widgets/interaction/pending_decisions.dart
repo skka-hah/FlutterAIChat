@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ask_user_question_card.dart';
+import 'decision_submission.dart';
 
 export 'package:ai_chat/providers/pending_decision_providers.dart'
     show pendingDecisionExpandedProvider;
@@ -23,7 +24,9 @@ class PendingDecisionButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final count = ref.watch(pendingDecisionCountProvider);
-    if (count == 0) return const SizedBox.shrink();
+    if (count == 0 || ref.watch(pendingDecisionExpandedProvider)) {
+      return const SizedBox.shrink();
+    }
     final spec = context.appThemeSpec;
     final color = spec.workflowWarning;
     final hint = '${AppChatIcon.pending.label} $count 项';
@@ -79,6 +82,23 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   final _focusNode = FocusNode();
   final _panel = GlobalKey();
   Object? _selection;
+  final _submissions = <Object, DecisionSubmission>{};
+
+  DecisionSubmission _submissionFor(Object request) {
+    _submissions
+        .removeWhere((key, value) => key != request && value.action == null);
+    return _submissions[request] ??
+        DecisionSubmission((submission) {
+          if (!mounted) return;
+          setState(() {
+            if (submission.action == null && submission.error == null) {
+              _submissions.remove(request);
+            } else {
+              _submissions[request] = submission;
+            }
+          });
+        });
+  }
 
   @override
   void dispose() {
@@ -152,6 +172,14 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final groupId =
         ref.watch(currentGroupProvider.select((group) => group?.id));
 
+    // Reconnecting may reuse the same display key. The controller accepts
+    // only the live reference, so never carry a busy state to a replacement.
+    final request = (
+      groupId,
+      batch.key,
+      batch.backend?.reference,
+      batch.confirmation?.invocation.stepId
+    );
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -176,21 +204,35 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
         Flexible(
           child: SingleChildScrollView(
             primary: false,
-            key: ValueKey((groupId, batch.key, withinBatch)),
-            padding: EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.xs),
+            key: ValueKey((request, withinBatch)),
+            padding: EdgeInsets.only(
+              left: gap.lg,
+              right: gap.lg,
+              top: gap.xs,
+              bottom: total > 1 ? 0 : gap.xs,
+            ),
             child: TweenAnimationBuilder<double>(
               duration: duration,
               curve: motion.easeOut,
               tween: Tween(begin: 0, end: 1),
               builder: (context, value, child) => Transform.translate(
                 offset: Offset(0, gap.xs * (1 - value)),
-                child: Opacity(opacity: value, child: child),
+                // A second tap on the previous item must never confirm a
+                // permission that is still fading into view.
+                child: IgnorePointer(
+                  ignoring: value < 1,
+                  child: ExcludeFocus(
+                    excluding: value < 1,
+                    child: Opacity(opacity: value, child: child),
+                  ),
+                ),
               ),
-              child: _body(batch),
+              child: _body(batch, _submissionFor(request)),
             ),
           ),
         ),
-        if (total > 1)
+        if (total > 1) ...[
+          SizedBox(height: gap.xs),
           SizedBox(
             width: 76,
             child: DecoratedBox(
@@ -213,6 +255,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
               ),
             ),
           ),
+        ],
         SizedBox(height: gap.lg),
       ],
     );
@@ -246,7 +289,12 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
               return KeyEventResult.handled;
             }
             // Editing a free response owns keyboard caret movement.
-            if (!node.hasPrimaryFocus) return KeyEventResult.ignored;
+            if (!node.hasPrimaryFocus &&
+                FocusManager.instance.primaryFocus?.context
+                        ?.findAncestorWidgetOfExactType<EditableText>() !=
+                    null) {
+              return KeyEventResult.ignored;
+            }
             if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
               previous?.call();
             } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
@@ -323,15 +371,19 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     );
   }
 
-  Widget _body(PendingDecisionBatch batch) {
+  Widget _body(PendingDecisionBatch batch, DecisionSubmission submission) {
     final question = batch.question;
-    if (question != null) return AskUserQuestionCard(message: question);
+    if (question != null) {
+      return AskUserQuestionCard(message: question, submission: submission);
+    }
     final backend = batch.backend;
     if (backend != null) {
       if (backend.questions.isNotEmpty) {
-        return AskUserQuestionCard.backend(interaction: backend);
+        return AskUserQuestionCard.backend(
+            interaction: backend, submission: submission);
       }
       return ChatBackendInteractionBottomBar(
+        submission: submission,
         interaction: backend,
         onAction: (action, payload) =>
             ref.read(chatControllerProvider).resolveBackendPendingInteraction(
@@ -344,6 +396,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final confirmation = batch.confirmation!;
     final controller = ref.read(chatControllerProvider);
     return ToolConfirmationBottomBar(
+      submission: submission,
       message: confirmation.message,
       invocation: confirmation.invocation,
       onContinue: () => controller.confirmToolInvocation(confirmation.message),
