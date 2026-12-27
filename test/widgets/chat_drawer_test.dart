@@ -43,6 +43,32 @@ void main() {
       return scope;
     }
 
+    testWidgets('the selected draft precedes saved conversations only once',
+        (tester) async {
+      final scope = await pumpGroups(tester);
+      final selection = scope.read(currentGroupProvider.notifier);
+      final saved = selection.state!;
+      selection.state = ChatGroup(title: 'Unsent question');
+      await tester.pumpAndSettle();
+      final draft = find.text('Unsent question');
+      final first = find.text(saved.title);
+      bool selected(Finder title) => tester
+          .widget<ListTile>(
+            find.ancestor(of: title, matching: find.byType(ListTile)),
+          )
+          .selected;
+
+      expect(draft, findsOneWidget);
+      expect(
+          tester.getTopLeft(draft).dy, lessThan(tester.getTopLeft(first).dy));
+      expect(selected(draft), isTrue);
+      expect(selected(first), isFalse);
+      selection.state = saved;
+      await tester.pumpAndSettle();
+      expect(draft, findsNothing);
+      expect(selected(first), isTrue);
+    });
+
     testWidgets(
         'activity follows each conversation and clears after completion',
         (tester) async {

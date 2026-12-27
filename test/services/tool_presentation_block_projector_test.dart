@@ -34,6 +34,55 @@ void main() {
           data: {if (status != null) 'status': status},
         );
 
+    test('sequential writes to different files remain distinct', () {
+      final blocks = projector.project(events: [
+        for (final (i, path) in ['docs/a.md', 'docs/b.md'].indexed)
+          ToolPresentationEvent(
+            toolName: 'Write',
+            turnId: 'one-turn',
+            stepId: 'write-$i',
+            phase: ToolPresentationEventPhase.running,
+            sourceContentType: MessageContentType.toolInvocation,
+            timestamp: DateTime(2026, 4, 25, 11, 0, i),
+            data: {
+              'arguments': {'file_path': path},
+            },
+          ),
+      ]);
+
+      expect(blocks, hasLength(2));
+      expect(blocks.map((b) => b.workflowSteps!.single.details['file_path']),
+          ['docs/a.md', 'docs/b.md']);
+    });
+
+    test('a shared ledger step keeps different provider calls separate', () {
+      final blocks = projector.project(events: [
+        for (final (i, call) in ['a', 'b', 'b'].indexed)
+          ToolPresentationEvent(
+            toolName: 'LS',
+            turnId: 'one-turn',
+            stepId: 'shared-step',
+            providerCallId: call,
+            phase: i < 2
+                ? ToolPresentationEventPhase.running
+                : ToolPresentationEventPhase.result,
+            sourceContentType: i < 2
+                ? MessageContentType.toolInvocation
+                : MessageContentType.toolResult,
+            timestamp: DateTime(2026, 4, 25, 11, 0, i),
+            data: i < 2
+                ? {
+                    'arguments': {'path': call}
+                  }
+                : const {'status': 'success', 'summary': 'completed b'},
+          ),
+      ]);
+
+      expect(blocks.map((b) => b.status), ['running', 'success']);
+      expect(blocks.first.workflowSteps!.single.details['path'], 'a');
+      expect(blocks.last.toolResult?.summary, 'completed b');
+    });
+
     test('tracks interleaved calls by ledger step without provider ids', () {
       final events = [
         fetch('a', 1, ToolPresentationEventPhase.proposed),

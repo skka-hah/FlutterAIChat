@@ -33,6 +33,7 @@ import 'package:ai_chat/widgets/tool_renderers/compact_tool_row_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_result_card.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1220,6 +1221,72 @@ void main() {
       expect(find.byType(ToolInlineStepRow), findsOneWidget);
       expect(find.text('已执行：搜索历史记录'), findsOneWidget);
       expect(find.byType(AnimatedSwitcher), findsOneWidget);
+    });
+
+    testWidgets('ambiguous timeline keys cannot relocate a sliver child',
+        (tester) async {
+      final shared = DateTime(2026, 1, 1);
+      final distinct = shared.add(const Duration(seconds: 1));
+      await _pumpMessageList(tester, messages: [
+        for (var i = 1; i <= 3; i++)
+          _buildMessage(
+            id: i,
+            text: 'question $i',
+            role: MessageRole.user,
+            timestamp: i < 3 ? shared : distinct,
+            contentType: MessageContentType.plainText,
+          ),
+      ]);
+
+      final sliver = tester.widget<SliverList>(find.descendant(
+        of: find.byType(ChatMessageList),
+        matching: find.byType(SliverList),
+      ));
+      final delegate = sliver.delegate as SliverChildBuilderDelegate;
+      final rows =
+          tester.widgetList<ChatTimelineRow>(find.byType(ChatTimelineRow));
+      final keys = rows
+          .map((row) => ValueKey('timeline-block-${row.item.stableKey}'))
+          .toList();
+      expect(keys, hasLength(3));
+      expect(keys[0], keys[1]);
+      expect(delegate.findIndexByKey(keys.first), isNull);
+      // The header takes slot zero. A collision must not disable other keys.
+      expect(delegate.findIndexByKey(keys.last), 3);
+    });
+
+    testWidgets('appending a reply animates only the new timeline row',
+        (tester) async {
+      final start = DateTime(2026, 1, 1);
+      await _pumpMessageList(tester, messages: [
+        _buildMessage(
+          id: 1,
+          text: '早先的问题',
+          role: MessageRole.user,
+          timestamp: start,
+          contentType: MessageContentType.plainText,
+        ),
+      ]);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      );
+      final messages = container.read(selectedMessagesNotifierProvider);
+      messages.addMessage(_buildMessage(
+        id: 2,
+        text: '答复',
+        role: MessageRole.assistant,
+        timestamp: start.add(const Duration(seconds: 1)),
+        contentType: MessageContentType.plainText,
+      ));
+      await tester.pump();
+      Iterable<bool> flags() => tester
+          .widgetList<ChatTimelineRow>(find.byType(ChatTimelineRow))
+          .map((row) => row.shouldAnimate);
+      expect(flags(), [false, true]);
+      messages.setMessages([...container.read(messagesProvider)]);
+      await tester.pump();
+      expect(flags(), [false, false]);
     });
 
     testWidgets('newly appended assistant row uses restrained growth motion',
@@ -3087,6 +3154,31 @@ void main() {
         expect(find.text('执行未完成'), findsOneWidget);
       });
     }
+
+    testWidgets('copy feedback clears the bottom composer area', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(
+          SystemChannels.platform, null));
+      await _pumpMessageList(tester, messages: [
+        _buildMessage(
+          text: 'Copy this message',
+          role: MessageRole.user,
+          contentType: MessageContentType.plainText,
+        ),
+      ]);
+      await tester.longPress(find.text('Copy this message').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('复制'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final feedback = find.text('已复制到剪贴板');
+      expect(feedback, findsOneWidget);
+      final bottom = tester.getBottomLeft(find.byType(Scaffold)).dy;
+      expect(tester.getBottomLeft(feedback).dy, lessThan(bottom - kToolbarHeight));
+    });
 
     testWidgets('user anchor does not expose structured output action', (
       tester,
