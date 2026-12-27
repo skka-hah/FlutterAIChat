@@ -2354,7 +2354,7 @@ Future<void> _consumeEventStream({
     agentTurnId: agentTurnId,
   );
   try {
-    await for (final event in stream.cast()) {
+    await for (final event in stream) {
       await processor.handle(event);
     }
   } finally {

@@ -4,7 +4,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'chat_send_live_test_harness.dart';
-import '../../test_utils/local_test_provider_selector.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

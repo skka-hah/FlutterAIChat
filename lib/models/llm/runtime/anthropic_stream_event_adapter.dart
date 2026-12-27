@@ -25,11 +25,11 @@ class AnthropicStreamEventAdapter {
         if (!startedMessage) {
           startedMessage = true;
           yield StreamingMessageStartEvent(
-            messageId: messageId!,
+            messageId: messageId,
             providerMetadata: {'message_id': messageId},
           );
         } else {
-          yield StreamingMessageStartEvent(messageId: messageId!);
+          yield StreamingMessageStartEvent(messageId: messageId);
         }
         continue;
       }

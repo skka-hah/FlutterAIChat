@@ -812,7 +812,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       }
     }).listen(
       (_) {},
-      onError: (error, stackTrace) {
+      onError: (Object error, StackTrace stackTrace) {
         unawaited(processor.dispose());
         onError(error, stackTrace, completion);
       },

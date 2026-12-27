@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/main.dart' as app;
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/pages/chat_page.dart';
@@ -20,9 +22,9 @@ void main() {
         tester, () => find.byType(ChatPage).evaluate().isNotEmpty, 'chat page');
     final chat = tester.element(find.byType(ChatPage));
     final container = ProviderScope.containerOf(chat, listen: false);
-    Navigator.of(chat).push<void>(
+    unawaited(Navigator.of(chat).push<void>(
       MaterialPageRoute(builder: (_) => const SettingsPage()),
-    );
+    ));
     await _until(tester, () => find.text('DSH 调试连接').evaluate().isNotEmpty,
         'DSH settings');
     final settings = find.text('DSH 调试连接');

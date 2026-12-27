@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
@@ -158,7 +160,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       }
       return persisted;
     } finally {
-      _externalDrafts.remove(draft);
+      unawaited(_externalDrafts.remove(draft));
     }
   }
 

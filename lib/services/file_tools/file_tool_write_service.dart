@@ -140,7 +140,7 @@ class FileToolWriteService {
     } finally {
       done.complete();
       if (identical(_pendingByPath[filePath], done.future)) {
-        _pendingByPath.remove(filePath);
+        unawaited(_pendingByPath.remove(filePath));
       }
     }
   }

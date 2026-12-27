@@ -285,7 +285,7 @@ class StreamingTurnTimelineBuilder {
     for (final entry in entries) {
       final time = entry.timestamp;
       final name = _readToolName(entry);
-      final key =
+      final Object? key =
           entry.details['stepId'] ?? entry.details['providerCallId'] ?? name;
       switch (entry.stage) {
         case StreamingTraceStage.waitingForConfirmation:

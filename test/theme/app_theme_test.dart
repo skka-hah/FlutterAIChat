@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
@@ -17,7 +19,7 @@ void main() {
     final route = MaterialPageRoute<void>(
       builder: (_) => const Scaffold(body: Text('新增 Provider')),
     );
-    navigator.push(route);
+    unawaited(navigator.push(route));
     await tester.pump();
 
     void checkTransition() {

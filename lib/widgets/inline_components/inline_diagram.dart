@@ -44,11 +44,12 @@ class InlineTimeline extends StatelessWidget {
                   left: dot + gap.md,
                   bottom: i == items.length - 1 ? 0 : gap.xl),
               child: LayoutBuilder(builder: (context, box) {
-                final time = Text(item[0],
+                final label = item[0] as String;
+                final time = Text(label,
                     style: context.uiType(15, weight: FontWeight.w600));
-                final description = Text(item[1]);
+                final description = Text(item[1] as String);
                 final scale = MediaQuery.textScalerOf(context);
-                if (box.maxWidth < scale.scale(230) || item[0].length > 6) {
+                if (box.maxWidth < scale.scale(230) || label.length > 6) {
                   return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       spacing: gap.xxs,

@@ -202,23 +202,8 @@ class ResponsesStreamEventAdapter {
     }
 
     if (messageId != null) {
-      yield StreamingMessageStopEvent(messageId: messageId!);
+      yield StreamingMessageStopEvent(messageId: messageId);
     }
-  }
-
-  List<String> _extractReasoningSummaries(Map<String, dynamic> item) {
-    if (item['type'] != 'reasoning') return const [];
-    final summaries = item['summary'];
-    if (summaries is! List) return const [];
-    final chunks = <String>[];
-    for (final entry in summaries) {
-      if (entry is! Map) continue;
-      final text = _normalizeText(entry['text'] ?? entry['summary_text']);
-      if (text != null) {
-        chunks.add(text);
-      }
-    }
-    return chunks;
   }
 
   int? _normalizeInt(dynamic value) {

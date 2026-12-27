@@ -94,7 +94,7 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') {
-        copies.add(call.arguments['text']);
+        copies.add(call.arguments['text'] as String);
       }
       return null;
     });

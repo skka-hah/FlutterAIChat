@@ -2,7 +2,6 @@ import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/artifact/artifact_record.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat_group.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';

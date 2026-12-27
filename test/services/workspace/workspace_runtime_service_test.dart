@@ -1,5 +1,4 @@
 import 'package:ai_chat/models/chat_group.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/services/workspace/workspace_runtime_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:flutter_test/flutter_test.dart';

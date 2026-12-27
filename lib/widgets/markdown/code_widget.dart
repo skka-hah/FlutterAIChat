@@ -101,8 +101,9 @@ class _CopyButton extends StatefulWidget {
 class _CopyButtonState extends State<_CopyButton> {
   bool _isCopied = false;
 
-  void _copyCode() async {
+  Future<void> _copyCode() async {
     await Clipboard.setData(ClipboardData(text: widget.code));
+    if (!mounted) return;
     setState(() => _isCopied = true);
     await Future.delayed(const Duration(seconds: 2));
     if (mounted) {
