@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ai_chat/widgets/shared/app_surface.dart';
+import 'package:ai_chat/providers/speech_output_provider.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
 import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
@@ -328,6 +329,52 @@ void main() {
     expect(find.byTooltip('开始听写'), findsOneWidget);
     expect(scope.read(textControllerProvider).text, '测试听写');
     expect(find.byTooltip('连续语音对话'), findsNothing);
+  });
+
+  testWidgets('the waveform opens an inline Apple session and restores the draft',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final voice = _VoiceControllerHarness.create();
+    final frames = StreamController<Uint8List>(onCancel: () async {});
+    addTearDown(() => unawaited(frames.close()));
+    voice.audio.audioFrames = frames.stream;
+    final scope = ProviderContainer(overrides: [
+      speechInputConfigProvider.overrideWith((ref) async =>
+          const SpeechInputConfig.apple()),
+      speechToTextServiceProvider.overrideWithValue(_FakeSpeechToTextService()),
+      audioCaptureServiceProvider.overrideWithValue(_FakeAudioCaptureService()),
+      conversationCaptureProvider.overrideWithValue((config) {
+        expect(config.provider, 'apple');
+        return voice.controller;
+      }),
+    ]);
+    addTearDown(scope.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: ChatInput()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('连续语音对话'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byTooltip('开始听写'), findsNothing);
+    voice.speech.emitFinal('请等我想一想');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('请等我想一想'), findsOneWidget);
+    expect(find.byTooltip('完成并发送'), findsOneWidget);
+    expect(voice.speech.finishCallCount, 0);
+    await tester.tap(find.byTooltip('退出语音对话'));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(scope.read(textControllerProvider).text, '请等我想一想');
+    expect(find.byTooltip('开始听写'), findsOneWidget);
   });
 
   testWidgets('chat input starts voice capture on tap and locks text editing',

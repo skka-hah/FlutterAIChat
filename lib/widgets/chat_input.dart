@@ -141,7 +141,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
     if (voice is! VoiceInputController || !voice.state.isSessionActive) return;
     if (state == AppLifecycleState.resumed ||
         (state == AppLifecycleState.inactive &&
-            voice.state.phase == SpeechInputPhase.requestingPermission)) {
+            (voice.state.phase == SpeechInputPhase.requestingPermission ||
+                voice.state.phase == SpeechInputPhase.connecting))) {
       return;
     }
     unawaited(voice.releaseStop());
@@ -203,16 +204,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
           textController: controller,
           voiceController: voiceController,
         ).syncFromVoiceState();
-        final notice = switch (voiceController.state.errorMessage) {
-          'microphone_permission_denied' => '未获得麦克风权限，请检查系统设置',
-          'speech_connection_failed' => '连接语音识别服务失败，请检查网络后重试',
-          'speech_capture_failed' => '录音中断，请检查麦克风或耳机后重试',
-          'speech_no_audio' => '没有收到声音，请检查麦克风或耳机后重试',
-          'speech_no_match' => '未识别出文字，请等显示「正在聆听」后再说话',
-          'speech_input_failed' => '听写中断，请检查草稿后重试',
-          'speech_input_incomplete' => '已保留听写草稿，请核对后再发送',
-          _ => null,
-        };
+        final notice =
+            voiceInputFailureMessage(voiceController.state.errorMessage);
         if (notice != null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(notice)),
@@ -949,6 +942,14 @@ class _ChatInputState extends ConsumerState<ChatInput>
       ),
     );
 
+    if (ref.watch(voiceConversationActiveProvider) && voiceConfig != null) {
+      return VoiceConversationBar(
+        config: voiceConfig,
+        onExit: () =>
+            ref.read(voiceConversationActiveProvider.notifier).state = false,
+      );
+    }
+
     return Semantics(
       container: true,
       label: '聊天输入停靠区',
@@ -1331,7 +1332,13 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                     !isAwaitingConfirmation &&
                                     composerPreviewText.isEmpty &&
                                     composerAttachments.isEmpty)
-                                  VoiceConversationButton(config: voiceConfig)
+                                  VoiceConversationButton(
+                                    onPressed: () {
+                                      focusNode.unfocus();
+                                      ref.read(voiceConversationActiveProvider
+                                          .notifier).state = true;
+                                    },
+                                  )
                                 else
                                 Semantics(
                                   container: true,

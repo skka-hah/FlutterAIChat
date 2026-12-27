@@ -41,6 +41,12 @@ class _ReadAnswerButtonState extends ConsumerState<ReadAnswerButton> {
           await output.stop(owner: this);
           return;
         }
+        if (ref.read(voiceConversationActiveProvider)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('请先退出语音对话，再单独朗读回答。')),
+          );
+          return;
+        }
         if (ref.read(voiceInputControllerProvider)?.state.isSessionActive ??
             false) {
           ScaffoldMessenger.of(context)

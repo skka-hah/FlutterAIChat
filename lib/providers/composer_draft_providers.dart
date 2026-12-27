@@ -91,6 +91,17 @@ class ComposerDraft {
   ComposerSubmission beginSubmission() =>
       ComposerSubmission._(this, ++_submission, text.value, _photos);
 
+  /// Return unsent speech to the original conversation, preserving manual edits.
+  void restoreVoice(String transcript) {
+    if (_disposed || transcript.trim().isEmpty) return;
+    final content = text.text.isEmpty ? transcript : '${text.text}\n$transcript';
+    text.value = TextEditingValue(
+      text: content,
+      selection: TextSelection.collapsed(offset: content.length),
+    );
+    document.setPlainText(content);
+  }
+
   /// Discard a partial recording without changing subsequently edited text.
   void discardSpeech(TextEditingValue original, String preview) {
     if (_disposed) return;

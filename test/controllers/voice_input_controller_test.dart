@@ -32,7 +32,6 @@ void main() {
       pending = null;
       sent = [];
       conversation = VoiceConversationController(
-        endOfSpeech: const Duration(milliseconds: 20),
         listenLimit: limit,
         capture: () {
           opened++;
@@ -77,11 +76,89 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(const Duration(milliseconds: 45));
       expect(sent, isEmpty);
-      await conversation.pause();
-      await Future<void>.delayed(Duration.zero);
+      await conversation.submit();
+      expect(conversation.pendingText, '暂时的识别');
+      expect(conversation.canSubmit, isFalse);
+      expect(conversation.notice, contains('核对'));
       expect(opened, 1);
       expect(audio.disposeCallCount, 1);
       expect(sent, isEmpty);
+    });
+
+    test('a long thinking pause keeps confirmed words without sending',
+        () async {
+      initialize();
+      await conversation.start();
+      speech.emitFinal('我想一下');
+      await Future<void>.delayed(const Duration(milliseconds: 1350));
+      expect(conversation.phase, VoiceConversationPhase.listening);
+      expect(sent, isEmpty);
+      await conversation.pause();
+      expect(conversation.pendingText, '我想一下');
+      expect(conversation.canSubmit, isTrue);
+      await conversation.start();
+      speech.emitFinal('再继续');
+      await Future<void>.delayed(Duration.zero);
+      expect(conversation.pendingText, '我想一下再继续');
+      await conversation.pause();
+      expect(sent, isEmpty);
+    });
+
+    test('submit waits for the last sentence and ignores a second tap',
+        () async {
+      initialize();
+      await conversation.start();
+      speech.emitFinal('前面。');
+      speech.emitPartial('还');
+      await Future<void>.delayed(Duration.zero);
+      speech.finishing = Completer<void>();
+      final submitted = conversation.submit();
+      await conversation.submit();
+      await Future<void>.delayed(Duration.zero);
+      expect(conversation.phase, VoiceConversationPhase.finalizing);
+      expect(sent, isEmpty);
+      speech.emitFinal('还有尾音。');
+      speech.finishing!.complete();
+      await engine.nextPlayback.future.timeout(const Duration(seconds: 3));
+      expect(sent, ['前面。还有尾音。']);
+      expect(conversation.pendingText, isEmpty);
+      await conversation.pause();
+      await submitted;
+    });
+
+    test(
+        'pause while submit flushes retains the corrected words and sends nothing',
+        () async {
+      initialize();
+      await conversation.start();
+      speech.emitPartial('明');
+      await Future<void>.delayed(Duration.zero);
+      speech.finishing = Completer<void>();
+      final submitted = conversation.submit();
+      final paused = conversation.pause();
+      speech.emitFinal('明天');
+      speech.finishing!.complete();
+      await Future.wait([submitted, paused]);
+      expect(sent, isEmpty);
+      expect(conversation.pendingText, '明天');
+      expect(conversation.phase, VoiceConversationPhase.ready);
+      expect(audio.disposeCallCount, 1);
+    });
+
+    test('a failed send restores the transcript without retrying', () async {
+      initialize();
+      await conversation.start();
+      speech.emitFinal('稍后再发');
+      await Future<void>.delayed(Duration.zero);
+      pending = Completer<String?>();
+      final submitted = conversation.submit();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      pending!.completeError(StateError('busy'));
+      await submitted;
+      expect(sent, ['稍后再发']);
+      expect(conversation.pendingText, '稍后再发');
+      expect(conversation.phase, VoiceConversationPhase.ready);
+      expect(engine.spoken, isEmpty);
     });
 
     test('reopens only after playback and allows a tap to interrupt it',
@@ -96,20 +173,25 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 45));
       expect(sent, isEmpty);
       speech.emitFinal('第二句');
+      await Future<void>.delayed(Duration.zero);
+      final first = conversation.submit();
       await engine.nextPlayback.future.timeout(const Duration(seconds: 3));
       expect(sent, ['第一句第二句']);
       expect(conversation.phase, VoiceConversationPhase.speaking);
       expect(engine.spoken, ['完成 来源']);
       expect(opened, 1);
       engine.current.complete();
-      await Future<void>.delayed(Duration.zero);
+      await first;
       expect(opened, 2);
       expect(conversation.phase, VoiceConversationPhase.listening);
       engine.nextPlayback = Completer<void>();
       speech.emitFinal('再来一次');
+      await Future<void>.delayed(Duration.zero);
+      final second = conversation.submit();
       await engine.nextPlayback.future.timeout(const Duration(seconds: 3));
       expect(conversation.phase, VoiceConversationPhase.speaking);
       await conversation.interrupt();
+      await second;
       expect(opened, 3);
       expect(engine.stopped, 1);
       engine.current.complete();
@@ -126,18 +208,19 @@ void main() {
       await conversation.start();
       speech.emitFinal('晚餐建议');
       await Future<void>.delayed(Duration.zero);
+      final submitted = conversation.submit();
       await Future<void>.delayed(const Duration(milliseconds: 45));
       expect(conversation.phase, VoiceConversationPhase.waiting);
       await conversation.pause();
       pending!.complete('late');
-      await Future<void>.delayed(Duration.zero);
+      await submitted;
       expect(cancelled, 1);
       expect(engine.spoken, isEmpty);
       expect(opened, 1);
       expect(conversation.phase, VoiceConversationPhase.ready);
     });
 
-    test('recognition failure cancels a pending automatic send', () async {
+    test('recognition failure pauses, preserving unsubmitted text', () async {
       initialize();
       await conversation.start();
       speech.emitFinal('不要自动发出去');
@@ -147,6 +230,8 @@ void main() {
       expect(sent, isEmpty);
       expect(conversation.phase, VoiceConversationPhase.ready);
       expect(audio.stopCallCount, 1);
+      expect(conversation.pendingText, '不要自动发出去');
+      expect(conversation.canSubmit, isFalse);
     });
 
     test('a silent microphone times out and needs an explicit restart',
