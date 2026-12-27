@@ -36,6 +36,33 @@ void main() {
       );
     });
 
+    testWidgets('application guidance uses its own concise label',
+        (tester) async {
+      const renderer = CreateArtifactGuidelineToolUiRenderer.application();
+      const name = 'create_application__guideline';
+      expect(renderer.supportsResult(name), isTrue);
+      expect(
+          renderer.supportsResult('create_visualization__guideline'), isFalse);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => renderer.buildResult(
+                      context,
+                      result: const ToolResult(
+                        toolName: name,
+                        status: ToolExecutionStatus.success,
+                        summary: 'SDK internals',
+                      ),
+                      sourceMessage: null,
+                    )!)),
+      ));
+      expect(find.text('已加载应用规范'), findsOneWidget);
+      expect(find.text('SDK internals'), findsNothing);
+      expect(tester.widget<ActionMark>(find.byType(ActionMark)).glyph,
+          ActionGlyph.artifactGuide);
+    });
+
     testWidgets('does not claim the guideline loaded after a failure',
         (tester) async {
       const renderer = CreateArtifactGuidelineToolUiRenderer();

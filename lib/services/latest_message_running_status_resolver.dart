@@ -211,6 +211,8 @@ class LatestMessageRunningStatusResolver {
         return '正在搜索图片';
       case 'fetch_webpage':
         return '正在读取网页';
+      case 'create_application':
+        return '正在创建应用';
       case 'Read':
         return '正在读取文件';
       case 'LS':

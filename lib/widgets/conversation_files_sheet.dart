@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/artifact/artifact_turn_projection.dart';
 import '../models/artifact/artifact_type.dart';
 import '../models/chat/chat_attachment.dart';
+import '../pages/application_page.dart';
 import '../pages/artifact_detail_page.dart';
 import '../providers/chat_dependency_providers.dart';
 import '../providers/conversation_files_provider.dart';
@@ -112,6 +113,14 @@ class _FileRowState extends ConsumerState<_FileRow> {
   Future<void> _run(_Action action) async {
     if (_working != null) return;
     final file = widget.file;
+    final application = file.application;
+    if (action == _Action.open && application != null) {
+      // The full-screen host verifies ownership and reads the latest source.
+      await Navigator.of(context).pushReplacement<void, void>(MaterialPageRoute(
+        builder: (_) => ApplicationPage(projection: application),
+      ));
+      return;
+    }
     if (file.isImage) {
       await showChatAttachmentImagePreview(context, widget.photos,
           index: widget.photos.indexOf(file.attachment!),
@@ -221,7 +230,9 @@ class _FileRowState extends ConsumerState<_FileRow> {
             : '上传 · 提取文字'
         : file.uploaded
             ? '已上传'
-            : 'AI 生成';
+            : file.application != null
+                ? '应用'
+                : 'AI 生成';
     return '$label  ·  $when';
   }
 
@@ -246,11 +257,13 @@ class _FileRowState extends ConsumerState<_FileRow> {
               color: spec.workflowRunning.withValues(alpha: .09),
             ),
             child: Icon(
-                switch (file.visual?.type) {
-                  ArtifactType.html => Icons.web_outlined,
-                  ArtifactType.svg => Icons.draw_outlined,
-                  null => Icons.description_outlined,
-                },
+                file.application != null
+                    ? Icons.widgets_outlined
+                    : switch (file.visual?.type) {
+                        ArtifactType.html => Icons.web_outlined,
+                        ArtifactType.svg => Icons.draw_outlined,
+                        null => Icons.description_outlined,
+                      },
                 color: spec.workflowRunning,
                 size: 22),
           );

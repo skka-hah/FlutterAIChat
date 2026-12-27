@@ -14,6 +14,11 @@ class RuntimeArtifactPreviewParser {
       block.blockType == StreamingContentBlockType.toolUse &&
       block.toolName?.trim() == 'create_visualization';
 
+  /// Application arguments drive only a status. Never parse them as a visual.
+  static bool isApplication(RuntimeStreamingPreviewBlock block) =>
+      block.blockType == StreamingContentBlockType.toolUse &&
+      block.toolName?.trim() == 'create_application';
+
   /// Invalidation key for append-only arguments. Scan the JSON string in place
   /// so each script token does not decode the document or rebuild the row.
   static int htmlPreviewBoundary(String raw) {

@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
@@ -213,6 +214,47 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('streaming application markup cannot create or rebuild a chat row',
+        () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      final time = DateTime(2026);
+      void publish(String text, {bool done = false}) {
+        notifier.replaceSnapshot(RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'answer',
+            createdAt: time,
+            updatedAt: time,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'application',
+                blockType: StreamingContentBlockType.toolUse,
+                toolName: 'create_application',
+                text: text,
+                isCompleted: done,
+                createdAt: time,
+                updatedAt: time,
+              ),
+            ],
+          ),
+        ]));
+      }
+
+      publish('');
+      final first = container.read(chatTimelineProjectionProvider);
+      expect(first.assistantBlocks, isEmpty);
+      const arguments =
+          '{"title":"Demo","type":"html","source":"<p>Ready</p>"}';
+      publish(arguments);
+      expect(container.read(chatTimelineProjectionProvider), same(first));
+      publish(arguments, done: true);
+      final done = container.read(chatTimelineProjectionProvider);
+      expect(done, isNot(same(first)));
+      expect(done.assistantBlocks, isEmpty);
     });
 
     test('HTML updates the timeline before JSON closes and skips script deltas',

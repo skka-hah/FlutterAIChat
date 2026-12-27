@@ -102,6 +102,9 @@ class ArtifactFileStorageService {
         type: type,
         sourcePath: relativePath,
         bytes: bytes.length,
+        modifiedAtMillis: independentPath
+            ? (await file.lastModified()).millisecondsSinceEpoch
+            : null,
         warnings: warnings,
       );
     }

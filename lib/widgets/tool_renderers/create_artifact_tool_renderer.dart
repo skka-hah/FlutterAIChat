@@ -10,7 +10,13 @@ import '../../services/tool_ui_renderer_registry.dart';
 /// Artifact creation delegates visible delivery to the artifact projection
 /// surface, so its transcript phases stay hidden from the default timeline.
 class CreateArtifactToolUiRenderer extends ToolUiRenderer {
-  const CreateArtifactToolUiRenderer();
+  const CreateArtifactToolUiRenderer() : _toolName = 'create_visualization';
+
+  /// Application results use the same timeline slot as saved visualizations.
+  const CreateArtifactToolUiRenderer.application()
+      : _toolName = 'create_application';
+
+  final String _toolName;
 
   @override
   Widget? buildResult(
@@ -33,18 +39,17 @@ class CreateArtifactToolUiRenderer extends ToolUiRenderer {
   }
 
   @override
-  bool supportsResult(String toolName) => toolName.trim() == 'create_visualization';
+  bool supportsResult(String toolName) => toolName.trim() == _toolName;
 
   @override
-  bool supportsWorkflowStep(String toolName) =>
-      toolName.trim() == 'create_visualization';
+  bool supportsWorkflowStep(String toolName) => toolName.trim() == _toolName;
 
   @override
   ToolPhaseVisibility visibilityForPhase(
     String toolName,
     ToolPresentationEventPhase phase,
   ) {
-    if (toolName.trim() == 'create_visualization') {
+    if (toolName.trim() == _toolName) {
       return ToolPhaseVisibility.hidden;
     }
     return ToolPhaseVisibility.visible;

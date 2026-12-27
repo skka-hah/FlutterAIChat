@@ -103,7 +103,14 @@ void main() {
       expect(html.allowFloating, isTrue);
       expect(resolve(type: 'svg')?.text, '正在绘制图形');
       expect(resolve(withProjection: false)?.text, '正在生成可视化');
+      final application = resolve(tool: 'create_application')!;
+      expect(application.text, '正在创建应用');
+      expect(application.toolName, 'create_application');
+      expect(application.startedAt, start);
       for (final other in [
+        resolve(tool: 'create_application__guideline'),
+        resolve(tool: 'create_application', messageDone: true),
+        resolve(tool: 'create_application', blockDone: true),
         resolve(tool: 'create_visualization__guideline'),
         resolve(blockDone: true),
         resolve(messageDone: true),

@@ -265,6 +265,12 @@ void main() {
       expect(data['type'], 'html');
       expect(data['instanceId'], matches(RegExp(r'^[a-f0-9]{32}$')));
       expect(data['instanceId'], isNot(hostile));
+      final file = File(
+          '${publisher.fileStorageService.rootDirectory.path}${data['sourcePath']}');
+      expect(data['fileVersion'], {
+        'sizeBytes': await file.length(),
+        'modifiedAtMillis': (await file.lastModified()).millisecondsSinceEpoch,
+      });
       expect(ids.add(data['instanceId']), isTrue);
       expect(data, isNot(contains('source')));
       expect(jsonEncode(result.toJson()), isNot(contains('let revision')));

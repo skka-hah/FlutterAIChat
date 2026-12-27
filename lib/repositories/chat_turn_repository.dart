@@ -156,7 +156,7 @@ class ChatTurnRepository {
       finished.add(step.toolName);
       final data = result.data;
       final path = switch (step.toolName) {
-        'create_visualization' => data['sourcePath'],
+        'create_visualization' || 'create_application' => data['sourcePath'],
         'Write' || 'Edit' || 'Read' => data['filePath'],
         _ => null,
       };

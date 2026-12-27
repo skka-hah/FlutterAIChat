@@ -250,6 +250,17 @@ class _TimelinePreview {
         message.isCompleted,
       ));
       for (final block in message.blocks) {
+        if (RuntimeArtifactPreviewParser.isApplication(block)) {
+          // The application has no inline source. Only its lifecycle changes
+          // the status row, even when a long script arrives one token at a time.
+          _visible.add((
+            block.contentBlockId,
+            block.toolUseId,
+            block.createdAt,
+            block.isCompleted
+          ));
+          continue;
+        }
         final preview = block.isCompleted
             ? null
             : parser.parse(

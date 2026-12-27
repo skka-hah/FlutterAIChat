@@ -171,6 +171,52 @@ void main() {
             'kept.md');
       });
 
+      test('edits retain application identity and deletion retires it',
+          () async {
+        const path = '$base/artifacts/notes.html';
+        const instance = '0123456789abcdef0123456789abcdef';
+        const creation = {
+          'artifactId': 'notes',
+          'title': '笔记',
+          'type': 'html',
+          'sourcePath': path,
+          'instanceId': instance,
+          'description': '记下想法',
+          'uses': ['chat'],
+        };
+        await result('create_application', creation,
+            status: ToolExecutionStatus.failure);
+        await result('create_application', creation,
+            type: MessageContentType.toolInvocation);
+        await result('create_application', {...creation, 'instanceId': null});
+        expect(await loadConversationFiles(history, chat), isEmpty);
+        final created = await result('create_application', creation);
+        await result('Edit', {
+          'filePath': path,
+          'instanceId': 'ab' * 16,
+          'uses': ['photo'],
+        });
+        final file = root.resolveFile(path.substring(1));
+        await file.parent.create(recursive: true);
+        await file.writeAsString('<p>updated</p>');
+        final edited = (await loadConversationFiles(history, chat)).single;
+        expect(edited.visual, isNull);
+        expect(edited.name, '笔记.html');
+        final application = edited.application!;
+        expect(application.instanceId, instance);
+        expect(application.sourceMessageId, created);
+        expect(application.groupId, chat);
+        expect(application.uses, ['chat']);
+        expect(application.sourcePath, path);
+        expect(application.source, isNull);
+        expect(utf8.decode(await edited.readBytes(root)), '<p>updated</p>');
+        await mutate('Delete', '$base/artifacts');
+        await result('Write', {...creation, 'filePath': path});
+        final rewritten = (await loadConversationFiles(history, chat)).single;
+        expect(rewritten.application, isNull);
+        expect(rewritten.visual, isNull);
+      });
+
       test('reopens the exact saved visual when titles and IDs are reused',
           () async {
         final artifacts = ArtifactFileStorageService(

@@ -5,6 +5,9 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
+import 'package:ai_chat/services/tool_presentation_block_projector.dart';
+import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
+import 'package:ai_chat/widgets/tool_renderers/create_artifact_tool_renderer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -70,6 +73,91 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
     storage = _CountingStorage(root);
     resolver = ArtifactTurnResolver(fileStorageService: storage);
+  });
+
+  test('application rows use host identities without reading any source', () {
+    final timeline = ChatTimelineProjectionService(
+      artifactTurnResolver: resolver,
+      toolBlockProjector: const ToolPresentationBlockProjector(
+        registry: ToolUiRendererRegistry(renderers: [
+          CreateArtifactToolUiRenderer.application(),
+        ]),
+      ),
+    );
+    const first = '00000000000000000000000000000001';
+    const second = '00000000000000000000000000000002';
+    ChatMessage created(int id, String instanceId) => _turn(1).last.copyWith(
+          id: id,
+          payloadJson: {
+            'toolName': 'create_application',
+            'status': 'success',
+            'providerCallId': 'same-call',
+            'data': {
+              'artifactId': 'notes',
+              'title': '笔记',
+              'description': '记录想法',
+              'type': 'html',
+              'instanceId': instanceId,
+              'uses': ['chat'],
+              'sourcePath': '/workspaces/shared/artifacts/notes-$id.html',
+              'groupId': 99,
+              'source': '<script>not in chat</script>',
+            },
+          },
+        );
+    final messages = [
+      _turn(1).first,
+      created(3, first),
+      created(4, second),
+    ];
+    for (var pass = 0; pass < 2; pass++) {
+      final blocks =
+          timeline.build(groupId: 7, messages: messages).assistantBlocks;
+      expect(blocks, hasLength(2));
+      expect(blocks.map((b) => b.logicalId).toSet(), hasLength(2));
+      expect(blocks.map((b) => b.id).toSet(), hasLength(2));
+      expect(blocks.map((b) => b.artifactProjection!.instanceId),
+          unorderedEquals([first, second]));
+      for (final block in blocks) {
+        final application = block.artifactProjection!;
+        expect(application.groupId, 7);
+        expect(application.turnId, '7_2');
+        expect(application.description, '记录想法');
+        expect(application.uses, ['chat']);
+        expect(application.source, isNull);
+        expect(block.text, isNull);
+        expect(block.payload, isNot(contains('source')));
+      }
+      expect(storage.versions, 0);
+      expect(storage.reads, isEmpty);
+    }
+    final seed = created(5, first);
+    final payload = seed.payloadJson!;
+    final data = payload['data'] as Map;
+    final invalid = [
+      seed.copyWith(contentType: MessageContentType.toolInvocation),
+      seed.copyWith(role: MessageRole.system),
+      seed.copyWith(payloadJson: {...payload, 'status': 'failure'}),
+      seed.copyWith(payloadJson: {...payload, 'toolName': 'Write'}),
+      created(6, ''),
+      created(7, '../notes'),
+      for (final field in [
+        {'type': 'svg'},
+        {'sourcePath': '/workspaces/../artifacts/notes.html'},
+        {'sourcePath': '/memories/notes.html'},
+      ])
+        seed.copyWith(payloadJson: {
+          ...payload,
+          'data': {...data, ...field},
+        }),
+    ];
+    expect(resolver.resolve(messages: invalid, groupId: 7), isEmpty);
+    final visual = resolver.resolve(messages: [
+      seed.copyWith(
+          payloadJson: {...payload, 'toolName': 'create_visualization'}),
+    ], groupId: 7).single;
+    expect(visual.isApplication, isFalse);
+    expect(visual.uses, isEmpty);
   });
 
   test('paging and updates read unchanged source bodies once per conversation',

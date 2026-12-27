@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import '../models/artifact/artifact_turn_projection.dart';
 import '../models/artifact/artifact_type.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat_group.dart';
@@ -10,6 +11,7 @@ import '../models/chat_message.dart';
 import '../models/response/message_content_type.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/local_chat_history.dart';
+import 'artifact/artifact_turn_resolver.dart';
 import 'file_tools/file_tool_models.dart';
 import 'file_tools/file_tool_path_policy.dart';
 import 'file_tools/file_tool_root_service.dart';
@@ -32,6 +34,7 @@ class ConversationFile {
     required this.uploaded,
     this.agentPath,
     this.visual,
+    this.application,
     this.attachment,
     FileToolVersionSnapshot? version,
   }) : _version = version;
@@ -56,6 +59,10 @@ class ConversationFile {
   /// Rendering identity for a saved interactive page or SVG.
   final ConversationVisual? visual;
 
+  /// Original creation result for this application's current source file.
+  /// Edits retain identity and grants. Deletion removes the association.
+  final ArtifactTurnProjection? application;
+
   /// Existing attachment reference, including text-only document extracts.
   final ChatAttachment? attachment;
 
@@ -67,7 +74,8 @@ class ConversationFile {
 
   /// Read only on explicit open or export. Never follow a link outside the
   /// recorded location, including a link in a parent directory.
-  Future<Uint8List> readBytes(FileToolRootService? root) async {
+  Future<Uint8List> readBytes(FileToolRootService? root,
+      {int? maxBytes}) async {
     final path = agentPath;
     if (root == null || path == null) throw StateError('File unavailable');
     final resolved = FileToolPathPolicy(rootService: root)
@@ -80,6 +88,9 @@ class ConversationFile {
     final actual = await file.resolveSymbolicLinks();
     if (!p.equals(actual, p.join(base, resolved.relativePath!))) {
       throw const FileSystemException('File location changed');
+    }
+    if (maxBytes != null && await file.length() > maxBytes) {
+      throw const FileSystemException('File too large');
     }
     final bytes = await file.readAsBytes();
     // An older shared location may have been overwritten by another chat.
@@ -132,7 +143,11 @@ Future<List<ConversationFile>> loadConversationFiles(
       switch (payload?['toolName']) {
         case 'generate_image':
           owners[id] = (uploaded: false, time: message.timestamp);
-        case 'create_visualization' || 'Write' || 'Edit' || 'Delete':
+        case 'create_visualization' ||
+              'create_application' ||
+              'Write' ||
+              'Edit' ||
+              'Delete':
           operations.add(message);
       }
     }
@@ -145,7 +160,8 @@ Future<List<ConversationFile>> loadConversationFiles(
     final result = ToolResult.fromJson(message.payloadJson!);
     final data = result.data;
     final visual = result.toolName == 'create_visualization';
-    final path = data[visual ? 'sourcePath' : 'filePath'];
+    final app = result.toolName == 'create_application';
+    final path = data[visual || app ? 'sourcePath' : 'filePath'];
     if (path is! String || !_isFilePath(path)) continue;
     if (result.toolName == 'Delete') {
       files.removeWhere((key, _) => key == path || p.posix.isWithin(path, key));
@@ -154,11 +170,24 @@ Future<List<ConversationFile>> loadConversationFiles(
     final previous = files[path];
     var name = previous?.name ?? p.posix.basename(path);
     var metadata = previous?.visual;
-    if (visual) {
+    var application = previous?.application;
+    if (visual || app) {
       final id = data['artifactId'];
       if (id is! String || id.isEmpty) continue;
       final type = ArtifactTypeX.fromWireValue(data['type']?.toString() ?? '');
-      metadata = (id: id, type: type, callId: result.providerCallId);
+      if (app) {
+        application = ArtifactTurnResolver.savedApplication(
+          message: message,
+          result: result,
+          groupId: groupId,
+          turnId: '${groupId}_${message.id}',
+        );
+        if (application == null) continue;
+        metadata = null;
+      } else {
+        metadata = (id: id, type: type, callId: result.providerCallId);
+        application = null;
+      }
       final title = workspaceDisplayPath(data['title']?.toString().trim() ?? '')
           .replaceAll(RegExp(r'[\r\n]+'), ' ');
       if (title.isNotEmpty) {
@@ -182,6 +211,7 @@ Future<List<ConversationFile>> loadConversationFiles(
       messageId: message.id!,
       agentPath: path,
       visual: metadata,
+      application: application,
       uploaded: false,
     );
   }

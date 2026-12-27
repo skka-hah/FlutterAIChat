@@ -28,9 +28,13 @@ String resolveToolDisplayName(String toolName) {
     case 'skill':
       return '读取技能';
     case 'create_visualization__guideline':
-      return '读取创作指南';
+      return '读取可视化指南';
     case 'create_visualization':
-      return '创建作品';
+      return '创建可视化';
+    case 'create_application__guideline':
+      return '读取应用指南';
+    case 'create_application':
+      return '创建应用';
     case 'ask_user_question':
       return '询问用户';
     case 'create_reminder':

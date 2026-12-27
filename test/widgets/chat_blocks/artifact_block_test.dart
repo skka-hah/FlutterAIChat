@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
+import 'package:ai_chat/pages/application_page.dart';
 import 'package:ai_chat/pages/artifact_detail_page.dart';
 import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -8,6 +9,7 @@ import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -118,6 +120,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(OperationElapsed), findsNothing);
     expect(find.text('展开'), findsOneWidget);
+  });
+
+  testWidgets('a saved application is a single tap target with no inline host',
+      (tester) async {
+    final platform = WebViewPlatform.instance as FakeWebViewPlatform;
+    final projection = ArtifactTurnProjection(
+      artifactId: 'notes',
+      turnId: '7_1',
+      groupId: 7,
+      instanceId: '0123456789abcdef0123456789abcdef',
+      title: title,
+      description: '记录每次观察的角度和相应的高度',
+      type: ArtifactType.html,
+      sourcePath: '/workspaces/.default/artifacts/notes.html',
+      source: null,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    var actions = 0;
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(
+                disableAnimations: true,
+                textScaler: TextScaler.linear(1.8),
+              ),
+              child: SizedBox(
+                width: 280,
+                child: ArtifactBlock(
+                  projection: projection,
+                  onLongPressTitle: () => actions++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(projection.description!), findsOneWidget);
+      expect(find.text('展开'), findsNothing);
+      expect(find.byType(ArtifactPreviewSurface), findsNothing);
+      expect(find.byType(ApplicationPage), findsNothing);
+      expect(platform.controllers, isEmpty);
+    }
+    await tester.longPress(find.text(title));
+    expect(actions, 1);
+    expect(find.byType(ApplicationPage), findsNothing);
+    await tester.tap(find.text(projection.description!));
+    await tester.pumpAndSettle();
+    final page = tester.widget<ApplicationPage>(find.byType(ApplicationPage));
+    expect(page.projection, same(projection));
+    expect(find.byType(ArtifactDetailPage), findsNothing);
   });
 
   testWidgets('only the final visual can open the detail page', (tester) async {
