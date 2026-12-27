@@ -58,11 +58,12 @@ class ToolResultContextProjector {
   String? _projectArtifactGuideline(ToolResult result) {
     final lines = <String>[];
     for (final key in const [
-      'usage',
       'layout_constraints',
       'rendering_rules',
       'host_markup_contract',
       'sdk',
+      // End on how to use the guide, after the technical reference.
+      'usage',
     ]) {
       final value = result.data[key];
       if (value is String && value.trim().isNotEmpty) {

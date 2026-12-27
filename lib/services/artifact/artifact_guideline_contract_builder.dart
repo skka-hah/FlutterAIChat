@@ -8,6 +8,13 @@ import 'artifact_theme_token_mapper.dart';
 class ArtifactGuidelineContractBuilder {
   const ArtifactGuidelineContractBuilder();
 
+  /// Both guides describe implementation details for the authoring step.
+  static const authoringNote =
+      'Use this guide privately to author the source. When ready, issue the '
+      'tool call directly with no text preamble. Discuss features, limitations '
+      'and user choices in chat. Explain implementation only if the user asks '
+      'or needs it to act.';
+
   /// Describes the embedding environment without prescribing a visual design.
   ArtifactGuidelineContract build({
     required AppThemeSpec spec,
@@ -21,7 +28,7 @@ class ArtifactGuidelineContractBuilder {
 
     return ArtifactGuidelineContract(
       usage:
-          'Plan what the reader needs to see. Use drawings for relationships and real photos for appearance. If seeing the subjects would help the reader recognize or choose them, gather representative photos with image_search before writing, unless you already have suitable references. Skip photos that add no information. Return only the content of #artifact-root for the next create_visualization call. The host supplies the title, surrounding page and styles below. The visual is part of the answer. By default, present the complete explanation in the reading flow, accessible without any action.',
+          'Plan what the reader needs to see. Use drawings for relationships and real photos for appearance. If seeing the subjects would help the reader recognize or choose them, gather representative photos with image_search before writing, unless you already have suitable references. Skip photos that add no information. Return only the content of #artifact-root for the next create_visualization call. The host supplies the title, surrounding page and styles. The visual is part of the answer. By default, present the complete explanation in the reading flow, accessible without any action. $authoringNote',
       hostMarkupContract: '''
 <!-- Provided by the app. Reference the variables, do not copy this wrapper. -->
 <html>

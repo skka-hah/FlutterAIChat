@@ -4,6 +4,7 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/application/capabilities.dart';
+import '../../services/artifact/artifact_guideline_contract_builder.dart';
 import '../../services/artifact/artifact_host_style_builder.dart';
 import '../../services/artifact/artifact_icons.dart';
 import '../core/tool_argument_resolution.dart';
@@ -19,9 +20,9 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
   final Future<Set<String>> Function() _availableModules;
 
   static const _english =
-      'Before the first create_application call, read the full-screen HTML authoring rules and currently available SDK modules. Reuse them for edits while current.';
+      'Before the first create_application call, read the guide to building a full-screen app and check which features are available. Reuse the guide for edits while current.';
   static const _chinese =
-      '首次调用 create_application 前，读取全屏 HTML 应用编写规范和当前可用的 SDK 模块。修改时可复用仍然有效的规范。';
+      '首次调用 create_application 前，读取全屏应用创作指南，了解当前可用的功能。修改时可复用仍然有效的指南。';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -66,7 +67,7 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
       summary: '已读取应用创作指南',
       data: {
         'usage':
-            'For create_application write only the HTML inside #artifact-root, with inline CSS and plain JavaScript last. The host provides the page, title and exit. Work offline. No external requests, libraries, nested frames or browser storage.',
+            'For create_application write only the HTML inside #artifact-root, with inline CSS and plain JavaScript last. The host provides the page, title and exit. Work offline. No external requests, libraries, nested frames or browser storage. ${ArtifactGuidelineContractBuilder.authoringNote}',
         'layout_constraints': const [
           'Design for a full-screen phone, including narrow widths, the keyboard and vertical scrolling. Use the user’s language. Keep the primary task immediately usable. Label inputs and provide touch targets of at least ${ArtifactHostStyleBuilder.touchTarget} CSS px.',
           'Use host theme variables such as var(--app-artifact-page-bg), var(--app-artifact-surface), var(--app-artifact-text-primary), var(--app-artifact-accent) and var(--app-artifact-border-subtle). Respect reduced motion.',

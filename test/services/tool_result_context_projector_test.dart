@@ -12,6 +12,22 @@ void main() {
         data: data,
       ))!;
 
+  test('authoring guides end with usage after the relevant host reference', () {
+    for (final (tool, field) in [
+      ('create_application__guideline', 'sdk'),
+      ('create_visualization__guideline', 'host_markup_contract'),
+    ]) {
+      final text = project(tool, {
+        'usage': 'Next action',
+        field: 'Host reference',
+        'rendering_rules': ['Rendering constraint'],
+      });
+      expect(text, contains('Host reference'));
+      expect(text, contains('Rendering constraint'));
+      expect(text, endsWith('Next action'));
+    }
+  });
+
   test('bounds raw webpage fallback without clipping a focused extraction', () {
     final body = '${'文' * 2999}🌍尾段';
     final data = <String, dynamic>{
