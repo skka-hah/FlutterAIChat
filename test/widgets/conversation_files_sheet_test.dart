@@ -9,6 +9,7 @@ import 'package:ai_chat/pages/application_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/conversation_files_provider.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/attachments/chat_attachment_gallery_save_service.dart';
 import 'package:ai_chat/services/conversation_files.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
@@ -22,6 +23,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../helpers/fake_webview_platform.dart';
+
+class _Gallery extends Fake implements ChatAttachmentGallerySaveService {
+  final result = Completer<AttachmentGallerySaveResult>();
+
+  @override
+  Future<AttachmentGallerySaveResult> saveToGallery(
+          ChatAttachment attachment) =>
+      result.future;
+}
 
 void main() {
   const internal = 'ws_20330223_123def';
@@ -42,6 +52,7 @@ void main() {
     WidgetTester tester, {
     bool dark = false,
     bool reduce = false,
+    double scale = 1,
     ChatGroup? selected,
     List<Override> overrides = const [],
   }) async {
@@ -60,7 +71,8 @@ void main() {
       child: MaterialApp(
         theme: dark ? AppTheme.dark() : AppTheme.light(),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: reduce),
+          data: MediaQuery.of(context).copyWith(
+              disableAnimations: reduce, textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
         home: Scaffold(
@@ -196,6 +208,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ActionMark), findsNothing);
     expect(find.text('这段对话里还没有文件'), findsOneWidget);
+  });
+
+  testWidgets('retry replaces the file error with one live progress mark',
+      (tester) async {
+    final retry = Completer<List<ConversationFile>>();
+    var calls = 0;
+    await openDrawer(tester, overrides: [
+      conversationFilesProvider(group.id!).overrideWith((_) async {
+        if (++calls == 1) throw StateError('missing');
+        return retry.future;
+      }),
+    ]);
+    await tester.tap(find.byTooltip('对话文件'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('重试'), findsNothing);
+    expect(find.text('正在整理文件'), findsOneWidget);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+    retry.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionMark), findsNothing);
+    expect(find.text('这段对话里还没有文件'), findsOneWidget);
+    expect(calls, 2);
+  });
+
+  testWidgets(
+      'missing thumbnails fit and saving reports progress and outcome in the sheet',
+      (tester) async {
+    final gallery = _Gallery();
+    await tester.runAsync(() async {
+      final id = await storage.insertMessage(
+          ChatMessage(role: MessageRole.user, text: '旧照片'), group.id!);
+      await storage.insertMessageAttachments(id, [
+        ChatAttachment.image(
+            localId: 'missing',
+            status: ChatAttachmentStatus.ready,
+            fileName: '一张很久以前拍的照片.png',
+            mimeType: 'image/png'),
+      ]);
+    });
+    await openDrawer(tester, scale: 2, dark: true, overrides: [
+      chatAttachmentGallerySaveServiceProvider.overrideWithValue(gallery),
+    ]);
+    await tester.tap(find.byTooltip('对话文件'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('图片已失效')), findsWidgets);
+    final menu = find.byTooltip('图片操作');
+    expect(tester.getSize(menu).shortestSide, greaterThanOrEqualTo(44));
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存到相册'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    // The popup route's overlay is removed at the end of the transition.
+    await tester.pump();
+    expect(find.bySemanticsLabel('正在保存图片'), findsOneWidget);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+    expect(find.byType(PageView), findsNothing);
+    gallery.result.complete(const AttachmentGallerySaveResult(
+        isSuccess: false, message: '图片文件不存在，无法保存到系统相册'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionMark), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('图片文件不存在，无法保存到系统相册'), findsOneWidget);
+    expect(menu, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

@@ -84,6 +84,53 @@ void main() {
     expect(removed, same(document));
   });
 
+  testWidgets('failed photo retry and removal stay distinct beside a document',
+      (tester) async {
+    final document = ChatAttachment(
+      localId: 'doc',
+      kind: ChatAttachmentKind.document,
+      source: ChatAttachmentSource.localFile,
+      fileName: '旅行计划.md',
+      mimeType: 'text/markdown',
+      status: ChatAttachmentStatus.ready,
+    );
+    final failed = ChatAttachment.image(
+        localId: 'photo',
+        fileName: 'photo.png',
+        mimeType: 'image/png',
+        status: ChatAttachmentStatus.failed);
+    ChatAttachment? retried;
+    ChatAttachment? removed;
+    Future<void> render({required bool retry}) => tester.pumpWidget(MaterialApp(
+          theme: AppTheme.dark(),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Scaffold(
+              body: ChatInputAttachmentStrip(
+                attachments: [document, failed],
+                onRetry: retry ? (item) => retried = item : null,
+                onRemove: (item) => removed = item,
+              ),
+            ),
+          ),
+        ));
+    await render(retry: true);
+    final retry = find.byTooltip('重试第 1 张图片');
+    final remove = find.byTooltip('移除第 1 张图片');
+    expect(tester.getRect(retry).overlaps(tester.getRect(remove)), isFalse);
+    expect(tester.getSize(retry).shortestSide, greaterThanOrEqualTo(44));
+    expect(tester.getSize(remove).shortestSide, greaterThanOrEqualTo(44));
+    await tester.tap(retry);
+    expect(retried, same(failed));
+    expect(removed, isNull);
+    await render(retry: false);
+    expect(retry, findsNothing);
+    expect(find.bySemanticsLabel('第 1 张图片处理失败'), findsOneWidget);
+    await tester.tap(remove);
+    expect(removed, same(failed));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('attachment strip supports tap to preview', (tester) async {
     var saveInvoked = false;
     await tester.pumpWidget(

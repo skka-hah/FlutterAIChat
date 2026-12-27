@@ -6,7 +6,49 @@ import 'package:flutter/material.dart';
 import '../models/chat/chat_attachment.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
+import '../theme/app_typography.dart';
 import 'shared/app_bottom_sheet.dart';
+
+/// Present the same selectable text in the composer, history and file list.
+Future<void> showConversationTextPreview(BuildContext context,
+        {required String title, required String text, String? subtitle}) =>
+    showAppBottomSheet<void>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      title: title,
+      subtitle: subtitle,
+      body: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(
+          horizontal: context.appThemeSpec.core.spacing.xl,
+          vertical: context.appThemeSpec.core.spacing.lg,
+        ),
+        child: SizedBox(
+          width: double.infinity,
+          child: SelectableText(
+            text,
+            style: AppTypography.documentStyle(
+                context: context,
+                color: context.appThemeSpec.primaryText,
+                fontSize: 16,
+                height: 25 / 16),
+          ),
+        ),
+      ),
+    );
+
+/// The disclosure describes the actual text, including any truncation.
+Future<void> showDocumentExcerpt(BuildContext context, ChatAttachment document,
+        {required bool draft, String? title}) =>
+    showConversationTextPreview(context,
+        title: title ?? document.fileName,
+        text: document.documentText,
+        subtitle: draft
+            ? document.documentTruncated
+                ? '内容过长，仅发送以下节选'
+                : '发送提取的文字，不上传原文件'
+            : document.documentTruncated
+                ? '仅保留发送的文字节选'
+                : '仅保留发送的提取文字');
 
 /// Local preview of the exact document excerpt the planner will read.
 class ChatDocumentAttachment extends StatelessWidget {
@@ -42,7 +84,9 @@ class ChatDocumentAttachment extends StatelessWidget {
     final theme = context.appThemeSpec;
     final gap = theme.core.spacing;
     final subtitle = attachment.documentTruncated
-        ? '仅发送节选'
+        ? compact
+            ? '仅发送节选'
+            : '已发送节选'
         : '${attachment.documentText.length} 字';
     final inset = compact ? gap.xs : gap.sm;
     final tile = Material(
@@ -50,16 +94,7 @@ class ChatDocumentAttachment extends StatelessWidget {
       borderRadius: BorderRadius.circular(theme.core.radius.md),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => showAppBottomSheet<void>(
-            context: context,
-            mode: AppBottomSheetMode.fixed80,
-            title: attachment.fileName,
-            subtitle: attachment.documentTruncated
-                ? '内容过长，仅发送以下节选'
-                : '发送提取的文字，不上传原文件',
-            bodyPadding: EdgeInsets.all(gap.lg),
-            body: SingleChildScrollView(
-                child: SelectableText(attachment.documentText))),
+        onTap: () => showDocumentExcerpt(context, attachment, draft: compact),
         child: Padding(
           padding: EdgeInsetsDirectional.fromSTEB(
               inset, inset, compact ? _removeSlot : inset, inset),

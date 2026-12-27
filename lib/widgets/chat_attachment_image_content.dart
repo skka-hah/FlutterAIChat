@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../theme/app_motion.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
 import '../models/chat/chat_attachment.dart';
 import '../providers/chat_dependency_providers.dart';
 import '../services/attachments/chat_attachment_image_source.dart';
@@ -127,36 +129,39 @@ class InvalidImagePlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      key: const ValueKey('invalid-image-placeholder'),
-      width: width,
-      height: height,
-      color: backgroundColor ?? theme.colorScheme.surfaceContainerHighest,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.broken_image_outlined,
-            size: iconSize,
-            color: iconColor ?? theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 6),
-          Flexible(
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium?.copyWith(
-                height: 1.2,
-                color: labelColor ?? theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing.xxs;
+    final size = MediaQuery.textScalerOf(context).scale(12);
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: Container(
+        key: const ValueKey('invalid-image-placeholder'),
+        width: width,
+        height: height,
+        color: backgroundColor ?? spec.userBubbleSurface,
+        child: LayoutBuilder(builder: (context, bounds) {
+          // The file list has a 42-point thumbnail. Keep the accessible
+          // description even when the visible label would not fit.
+          final showLabel =
+              bounds.maxHeight >= iconSize + size * 1.4 + gap * 3 &&
+                  bounds.maxWidth >= label.characters.length * size + gap * 2;
+          return Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.broken_image_outlined,
+                  size: showLabel ? iconSize : iconSize.clamp(0, 18),
+                  color: iconColor ?? spec.secondaryText),
+              if (showLabel) ...[
+                SizedBox(height: gap),
+                Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiType(12,
+                        color: labelColor ?? spec.secondaryText)),
+              ],
+            ]),
+          );
+        }),
       ),
     );
   }

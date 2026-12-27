@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/chat/chat_attachment.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_theme_spec.dart';
 import 'chat_attachment_image_content.dart';
 import 'chat_attachment_image_preview_dialog.dart';
@@ -56,36 +57,44 @@ class ChatMessageImageAttachments extends StatelessWidget {
                     .ceil(),
                 invalidPlaceholder: InvalidImagePlaceholder(
                     width: width, height: total == 1 ? width * .6 : null));
+            // Keep keyboard focus and press feedback above opaque pixels.
             final preview = Semantics(
-                button: true,
-                label: more ? '查看全部 $total 张图片' : '第 ${i + 1} 张，共 $total 张',
-                child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    key: ValueKey(
-                        'chat-message-attachment-preview-${item.localId}'),
-                    onTap: () => showChatAttachmentImagePreview(
-                        context, attachments,
-                        index: i,
-                        origin: origin,
-                        generationDetails: generationDetails),
-                    child: Hero(
-                        tag: '$origin-${item.localId}',
-                        child: Stack(
-                            fit: total == 1 ? StackFit.loose : StackFit.expand,
-                            children: [
-                              image,
-                              if (more)
-                                ColoredBox(
-                                    color: Colors.black45,
-                                    child: Center(
-                                        child: Text('+${total - 4}',
-                                            style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 22,
-                                                fontWeight: FontWeight.w600,
-                                                decoration:
-                                                    TextDecoration.none)))),
-                            ]))));
+              key: ValueKey('chat-message-attachment-preview-${item.localId}'),
+              button: true,
+              label: more ? '查看全部 $total 张图片' : '第 ${i + 1} 张，共 $total 张',
+              child: Stack(
+                fit: total == 1 ? StackFit.loose : StackFit.expand,
+                children: [
+                  Hero(tag: '$origin-${item.localId}', child: image),
+                  Positioned.fill(
+                    child: Material(
+                      color: more ? Colors.black54 : Colors.transparent,
+                      child: InkWell(
+                        focusColor: spec.workflowRunning.withValues(alpha: .28),
+                        onTap: () => showChatAttachmentImagePreview(
+                            context, attachments,
+                            index: i,
+                            origin: origin,
+                            generationDetails: generationDetails),
+                        child: more
+                            ? Center(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: ExcludeSemantics(
+                                    child: Text('+${total - 4}',
+                                        style: context.uiType(20,
+                                            color: Colors.white,
+                                            weight: FontWeight.w600)),
+                                  ),
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
             // Sent photos keep the surrounding user message's long-press menu.
             return incoming
                 ? PhotoActions(

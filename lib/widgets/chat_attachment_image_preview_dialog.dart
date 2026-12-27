@@ -1,4 +1,6 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -8,8 +10,10 @@ import '../services/attachments/chat_attachment_image_source.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
+import 'animations/action_mark.dart';
 import 'chat_attachment_image_content.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_chat_icons.dart';
 import 'shared/app_menu.dart';
 
 /// Opens an immutable snapshot so page indices survive draft changes.
@@ -21,12 +25,13 @@ Future<void> showChatAttachmentImagePreview(
   Widget? generationDetails,
 }) {
   final motion = Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
+  final snapshot = List<ChatAttachment>.unmodifiable(photos);
   return Navigator.of(context).push<void>(PageRouteBuilder<void>(
     opaque: false,
     transitionDuration: context.motionDuration(motion.standard),
     reverseTransitionDuration: context.motionDuration(motion.quick),
     pageBuilder: (_, __, ___) =>
-        _Gallery(List.unmodifiable(photos), index, origin, generationDetails),
+        _Gallery(snapshot, index, origin, generationDetails),
     transitionsBuilder: (_, animation, __, child) =>
         FadeTransition(opacity: animation, child: child),
   ));
@@ -37,7 +42,11 @@ enum _PhotoAction { save, share, details }
 /// Offers the same actions on a result thumbnail and in the full-screen viewer.
 class PhotoActions extends ConsumerStatefulWidget {
   const PhotoActions(
-      {super.key, required this.photo, this.thumbnail, this.generationDetails,
+      {super.key,
+      required this.photo,
+      this.thumbnail,
+      this.generationDetails,
+      this.onFeedback,
       this.iconColor = Colors.white});
   final ChatAttachment photo;
 
@@ -49,14 +58,17 @@ class PhotoActions extends ConsumerStatefulWidget {
 
   /// Optional metadata for images produced by the same tool call.
   final Widget? generationDetails;
+
+  /// A sheet can show the result in the row instead of behind its modal barrier.
+  final ValueChanged<String>? onFeedback;
   @override
   ConsumerState<PhotoActions> createState() => _PhotoActionsState();
 }
 
 class _PhotoActionsState extends ConsumerState<PhotoActions> {
-  bool _busy = false;
+  _PhotoAction? _working;
   Future<void> _open([Offset? position]) async {
-    if (_busy) return;
+    if (_working != null) return;
     final photo = widget.photo;
     final details = widget.generationDetails;
     final box = context.findRenderObject()! as RenderBox;
@@ -72,20 +84,23 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
       items: [
         appMenuItem(context,
             value: _PhotoAction.save,
-            icon: Icons.download_rounded,
+            icon: CupertinoIcons.arrow_down_to_line,
             label: '保存到相册'),
         appMenuItem(context,
-            value: _PhotoAction.share,
-            icon: Icons.ios_share_rounded,
-            label: '分享'),
+            value: _PhotoAction.share, icon: CupertinoIcons.share, label: '分享'),
         if (details != null)
           appMenuItem(context,
               value: _PhotoAction.details,
-              icon: Icons.tune_rounded,
+              icon: CupertinoIcons.slider_horizontal_3,
               label: '生成详情'),
       ],
     );
-    if (!mounted || action == null || _busy) return;
+    if (!mounted ||
+        action == null ||
+        _working != null ||
+        photo.localId != widget.photo.localId) {
+      return;
+    }
     if (action == _PhotoAction.details) {
       final gap = context.appThemeSpec.core.spacing;
       await showAppBottomSheet<void>(
@@ -101,7 +116,7 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
     }
     final share = action == _PhotoAction.share;
     final messenger = ScaffoldMessenger.of(context);
-    setState(() => _busy = true);
+    setState(() => _working = action);
     String? message;
     try {
       if (share) {
@@ -126,7 +141,11 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
     } catch (_) {
       message = share ? '无法分享此图片' : '图片保存失败';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _working = null);
+    }
+    if (message != null && mounted && widget.onFeedback != null) {
+      widget.onFeedback!(message);
+      return;
     }
     if (message != null && messenger.mounted) {
       messenger
@@ -138,19 +157,49 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.thumbnail != null) {
+    final thumbnail = widget.thumbnail;
+    final working = _working;
+    if (working != null) {
+      final share = working == _PhotoAction.share;
+      final progress = Semantics(
+        container: true,
+        liveRegion: true,
+        label: share ? '正在准备分享' : '正在保存图片',
+        child: Center(
+            child: ActionMark(
+          glyph: share ? ActionGlyph.share : ActionGlyph.write,
+          running: true,
+          color: widget.iconColor,
+        )),
+      );
+      if (thumbnail == null) {
+        return SizedBox.square(dimension: 44, child: progress);
+      }
+      return Stack(alignment: Alignment.center, children: [
+        thumbnail,
+        IgnorePointer(
+            child: DecoratedBox(
+          decoration: const BoxDecoration(
+              shape: BoxShape.circle, color: Colors.black54),
+          child: SizedBox.square(dimension: 36, child: progress),
+        )),
+      ]);
+    }
+    if (thumbnail != null) {
       return GestureDetector(
         onLongPressStart: (event) => _open(event.globalPosition),
         onSecondaryTapUp: (event) => _open(event.globalPosition),
-        child: widget.thumbnail,
+        child: thumbnail,
       );
     }
-    return IconButton(
-      tooltip: '图片操作',
-      color: widget.iconColor,
-      onPressed: _busy ? null : () => _open(),
-      icon: const Icon(Icons.more_horiz_rounded),
-    );
+    return SizedBox.square(
+        dimension: 44,
+        child: IconButton(
+          tooltip: '图片操作',
+          color: widget.iconColor,
+          onPressed: () => _open(),
+          icon: Icon(AppChatIcon.more.icon, size: AppChatIcon.more.size),
+        ));
   }
 }
 
@@ -190,12 +239,31 @@ class _GalleryState extends State<_Gallery> {
     super.dispose();
   }
 
+  void _pageBy(int delta) {
+    final next = _current + delta;
+    if (_zoom ||
+        _dragging ||
+        next < 0 ||
+        next >= widget.photos.length ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    final motion = context.appThemeSpec.core.motion;
+    final duration = context.motionDuration(motion.quick);
+    if (duration == Duration.zero) {
+      _pages.jumpToPage(next);
+    } else {
+      _pages.animateToPage(next, duration: duration, curve: motion.easeOut);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final photos = widget.photos;
     final motion = Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
     final time = context.motionDuration(motion.quick);
-    return ScaffoldMessenger(
+    final visible = _controls && !_dragging;
+    final gallery = ScaffoldMessenger(
         child: Scaffold(
             backgroundColor: Colors.transparent,
             body: Stack(fit: StackFit.expand, children: [
@@ -263,42 +331,82 @@ class _GalleryState extends State<_Gallery> {
                       ),
                     ),
                   )),
-              IgnorePointer(
-                  ignoring: !_controls || _dragging,
+              ExcludeFocus(
+                excluding: !visible,
+                child: IgnorePointer(
+                  ignoring: !visible,
                   child: AnimatedOpacity(
-                      duration: time,
-                      opacity: _controls && !_dragging ? 1 : 0,
-                      child: SafeArea(
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: Material(
-                            color: Colors.black54,
-                            child: Row(children: [
-                              IconButton(
-                                  key: const ValueKey(
-                                      'chat-attachment-preview-close'),
-                                  tooltip: '关闭',
-                                  color: Colors.white,
-                                  onPressed: () => Navigator.pop(context),
-                                  icon: const Icon(Icons.close_rounded)),
-                              Expanded(
-                                  child: Center(
-                                      heightFactor: 1,
-                                      child: photos.length > 1
-                                          ? Text(
-                                              '${_current + 1} / ${photos.length}',
-                                              style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 15))
-                                          : null)),
-                              PhotoActions(
-                                  photo: photos[_current],
-                                  generationDetails: widget.generationDetails),
-                            ]),
-                          ),
-                        ),
-                      ))),
+                    duration: time,
+                    opacity: visible ? 1 : 0,
+                    child: SafeArea(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: _toolbar(context, photos),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ])));
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            () {
+          if (ModalRoute.isCurrentOf(context) == true) Navigator.pop(context);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _pageBy(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _pageBy(1),
+      },
+      child: Focus(autofocus: true, child: gallery),
+    );
+  }
+
+  Widget _toolbar(BuildContext context, List<ChatAttachment> photos) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    // Each control keeps its own contrast over a light or dark photo.
+    Widget control(Widget child) => Material(
+          shape: const CircleBorder(),
+          color: Colors.black54,
+          child: SizedBox.square(dimension: 44, child: child),
+        );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          control(IconButton(
+            key: const ValueKey('chat-attachment-preview-close'),
+            tooltip: '关闭',
+            color: Colors.white,
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(CupertinoIcons.xmark, size: 18),
+          )),
+          if (photos.length > 1)
+            Flexible(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(spec.core.radius.pill),
+                  color: Colors.black54,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: gap.md, vertical: gap.xxs),
+                  child: Text('${_current + 1} / ${photos.length}',
+                      semanticsLabel:
+                          '第 ${_current + 1} 张，共 ${photos.length} 张',
+                      style: context.uiType(14,
+                          color: Colors.white, weight: FontWeight.w500)),
+                ),
+              ),
+            ),
+          control(PhotoActions(
+              key: ValueKey(photos[_current].localId),
+              photo: photos[_current],
+              generationDetails: widget.generationDetails)),
+        ],
+      ),
+    );
   }
 }
 
@@ -324,14 +432,13 @@ class _ZoomPageState extends State<_ZoomPage>
   final _transform = TransformationController();
   late final _controller = AnimationController(vsync: this);
   Offset _tap = Offset.zero;
-  Matrix4Tween? _tween;
+  late Animatable<Matrix4> _tween;
   bool get _zoomed => _transform.value.getMaxScaleOnAxis() > 1.01;
   @override
   void initState() {
     super.initState();
     _controller.addListener(() {
-      _transform.value =
-          _tween!.transform(Curves.easeOutCubic.transform(_controller.value));
+      _transform.value = _tween.evaluate(_controller);
     });
     _transform.addListener(() => widget.onZoom(_zoomed));
   }
@@ -346,12 +453,13 @@ class _ZoomPageState extends State<_ZoomPage>
   void _toggle() {
     final motion = Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
     _tween = Matrix4Tween(
-        begin: _transform.value,
-        end: _zoomed
-            ? Matrix4.identity()
-            : (Matrix4.identity()
-              ..translateByDouble(-2 * _tap.dx, -2 * _tap.dy, 0, 1)
-              ..scaleByDouble(3, 3, 1, 1)));
+            begin: _transform.value,
+            end: _zoomed
+                ? Matrix4.identity()
+                : (Matrix4.identity()
+                  ..translateByDouble(-2 * _tap.dx, -2 * _tap.dy, 0, 1)
+                  ..scaleByDouble(3, 3, 1, 1)))
+        .chain(CurveTween(curve: motion.easeOut));
     _controller.duration = context.motionDuration(motion.standard);
     _controller.forward(from: 0);
   }

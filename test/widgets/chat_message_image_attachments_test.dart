@@ -11,6 +11,7 @@ import 'package:ai_chat/widgets/chat_attachment_image_content.dart';
 import 'package:ai_chat/widgets/chat_input_attachment_strip.dart';
 import 'package:ai_chat/widgets/chat_message_image_attachments.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -87,6 +88,63 @@ void main() {
     expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
     expect(find.byIcon(Icons.image_outlined), findsNothing);
   });
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+        'keyboard opens and browses a narrow photo gallery (reduce: $reduced)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 680);
+      addTearDown(tester.view.reset);
+      final photos = List.generate(
+          2,
+          (index) => ChatAttachment.image(
+                localId: 'photo-$index',
+                fileName: '$index.png',
+                mimeType: 'image/png',
+                status: ChatAttachmentStatus.ready,
+              ));
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
+          theme: reduced ? AppTheme.dark() : AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                  disableAnimations: reduced,
+                  textScaler: const TextScaler.linear(2)),
+              child: child!),
+          home:
+              Scaffold(body: ChatMessageImageAttachments(attachments: photos)),
+        ),
+      ));
+      Future<void> key(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+      }
+
+      await key(LogicalKeyboardKey.tab);
+      await key(LogicalKeyboardKey.enter);
+      expect(find.text('1 / 2'), findsOneWidget);
+      for (final name in ['关闭', '图片操作']) {
+        expect(tester.getSize(find.byTooltip(name)).shortestSide,
+            greaterThanOrEqualTo(44));
+      }
+      await key(LogicalKeyboardKey.arrowRight);
+      expect(find.text('2 / 2'), findsOneWidget);
+      await key(LogicalKeyboardKey.arrowRight);
+      expect(find.text('2 / 2'), findsOneWidget);
+      await key(LogicalKeyboardKey.arrowLeft);
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.tap(find.byTooltip('图片操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('保存到相册'), findsOneWidget);
+      await key(LogicalKeyboardKey.escape);
+      expect(find.text('保存到相册'), findsNothing);
+      expect(find.text('1 / 2'), findsOneWidget);
+      await key(LogicalKeyboardKey.escape);
+      expect(find.byType(PageView), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('image feedback stops on first frame and respects reduced motion',
       (tester) async {
