@@ -1,5 +1,7 @@
 # Agent Loop 架构整改路线图
 
+> 历史资料，记录 2026-04-13 的设计与差异。现行规则见[本地 Agent 执行边界](../../architecture/agent-loop-boundaries-and-decoupling.md)。
+
 ## 目标
 
 本文档基于以下两份文档制定当前架构整改路线：

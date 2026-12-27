@@ -1,6 +1,6 @@
 # Standard 与 Labs 双产品架构设计
 
-2026-12-27 · 设计提案 · 代码基线 `d456d2b` · [分阶段实施计划](../plans/2026-12-27-standard-labs-implementation-plan.md)
+2026-12-27 · [第一阶段已实施](../plans/2026-12-27-standard-labs-verification.md) · 设计基线 `d456d2b` · [分阶段实施计划](../plans/2026-12-27-standard-labs-implementation-plan.md)
 
 ## 1. 产品决定
 
@@ -18,13 +18,15 @@
 
 “本机”描述 Agent 和工具在哪里执行。使用云端模型时，输入仍可能离开设备。产品必须分别说明模型服务商、运行位置、允许读取的数据和本次外发范围。普通模型设置中的 DeepSeek 与 DSH 后端互不依赖。
 
-## 2. 当前工程与改造落点
+## 2. 拆分前的工程与第一期改动
 
-| 现状 | 第一期改动 |
+左列记录设计基线 `d456d2b` 的状态，代码链接指向当前文件位置。实施结果见[第一阶段验收记录](../plans/2026-12-27-standard-labs-verification.md)。
+
+| 拆分前 | 第一期改动 |
 | --- | --- |
 | [启动入口](../../../lib/main.dart)同时负责路由和本地运行时组装。[AppBootstrapScope](../../../lib/bootstrap/app_bootstrap_scope.dart)内部创建唯一的 `ProviderContainer`，首帧后初始化 | 拆薄入口，在该容器创建时注入产品依赖，保留启动顺序。正式构建的路由表排除调试页 |
 | [chat_providers.dart](../../../lib/providers/chat_providers.dart)直接引用 DSH，分别处理注册、默认后端和会话能力 | 保留本地默认值。新增可注入的扩展后端解析与状态订阅，覆盖三处选择逻辑 |
-| [设置页](../../../lib/pages/settings_page.dart)直接管理密钥、连接与宿主。[连接提供者](../../../lib/providers/dsh_connection_providers.dart)依赖 `kDebugMode` | 把设置组件、连接管理、密钥存取移到 Labs。普通设置页提供可选区域，不探测 Labs 通道 |
+| [设置页](../../../lib/pages/settings_page.dart)直接管理密钥、连接与宿主。连接提供者依赖 `kDebugMode` | 把设置组件、[连接管理](../../../lib/labs/dsh/dsh_connection_providers.dart)、密钥存取移到 Labs。普通设置页提供可选区域，不探测 Labs 通道 |
 | [Android 构建](../../../android/app/build.gradle.kts)向 `debug` 注入载荷，公共 [MainActivity](../../../android/app/src/main/kotlin/com/skka/ai_chat/MainActivity.kt)用调试标志注册通道 | 分开原生源码、Manifest、依赖和资源。不能以界面隐藏、调试标志或 R8 裁剪作为隔离证明 |
 | [pubspec.yaml](../../../pubspec.yaml)把 `config/` 整目录和调试用例列为资源。[Android 交付检查](../../../scripts/ci/package_android.py)只检查指定 APK | 源头排除私有配置，检查最终包、合并清单、插件和编译依赖。开发用配置走单独注入 |
 | [会话后端](../../architecture/chat-session-backend-boundary.md)已按会话绑定。现有 [Android 宿主](../../../android/app/src/labs/kotlin/com/skka/ai_chat/AndroidDshHost.kt)直接启动 Bionic Node | 保留当前会话协议、历史与投影。宿主单独演进，不把 Node 子进程当成隔离沙箱 |

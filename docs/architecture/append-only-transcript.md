@@ -1,222 +1,51 @@
-# Append-Only Transcript 架构约束
+# 本地 Agent 的追加式事件与步骤
 
-## 目标
+本文约束[本地 Agent 循环](agent-loop-boundaries-and-decoupling.md)的规划、工具调用、交互和恢复。外部会话的历史由对应后端持有，参见[会话后端边界](chat-session-backend-boundary.md)。
 
-本文档定义当前 Agent Loop 的唯一语义主路径，用来约束后续实现不要再次漂移到“多真相源并存”的状态。
+## 各层记录的事实
 
-当前项目中，planner、tool loop、resume、context assembly 必须统一建立在 append-only transcript 之上。
+| 对象 | 持久化载体 | 职责 |
+| --- | --- | --- |
+| [ChatEvent](../../lib/models/chat_event.dart) | `chat_events` | 按轮内 `sequence` 追加输入、助手快照、调用、结果、交互与终态。后续决策从这里回放本轮 |
+| [ChatTurn](../../lib/models/chat_turn.dart) | `chat_turns` | 维护会话归属、执行状态、停止原因和运行时信息 |
+| [ChatTurnStep](../../lib/models/agent/chat_turn_step.dart) | `chat_turn_steps` | 维护各调用的参数、状态、结果、等待点以及对应的提供方标识 |
+| [会话上下文](session-context-management.md) | `session_context_snapshots` | 保存已覆盖范围的压缩摘要和边界。后续输入从边界之后继续读取 |
+| 时间线 | `messages` | 承载展示、历史浏览与交互投影。禁止直接以时间线重建模型请求 |
 
-## 核心原则
+运行时允许更新轮次和步骤的状态。事件记录按顺序追加，禁止为了缩短请求而改写既有调用与结果。压缩改变后续读取的边界，不能把摘要插入聊天历史。
 
-一句话版本：
+## 从一次决策到下一次请求
 
-> Agent Loop 的语义状态只允许来自 append-only transcript；provider 特定状态只能作为运行时元数据，不能成为独立语义来源。
+1. [TurnHarness](../../lib/services/turn_harness.dart) 追加实际接收的用户输入。待领取、取消和中断恢复的草稿不能提前记为已提交。
+2. [AgentPlannerService.planNextDecision](../../lib/services/agent_planner_service.dart) 通过 `BaseLLM.planTurnDecision` 获得 `ModelTurnDecision`。若决策包含 `raw_assistant_message` 和协议类型，先写一条 `assistantTurnSnapshot`，保存 `apiStyle` 与 `rawAssistantMessage`。工具前的可见正文另存为 `assistantPlannerMessage`，供时间线展示。
+3. [工具执行器](../../lib/services/decision_tool_call_executor.dart) 记录调用与步骤。提问和授权分别使用 `assistantQuestionPrompt` 与 `assistantToolConfirmation`，等待用户时保留原调用的身份。
+4. 执行或交互完成后，按每次原调用的 `providerCallId` 记录 `toolResult`、`toolError` 或 `userInteractionResult`。同一轮的不同规划决策可能重用标识，关联时还要核对所属决策、轮次与步骤。
+5. 下一次规划调用 [SessionContextService.transcriptCarriers](../../lib/services/session_context_service.dart) 构建模型输入。需要结束时再写 `finalAnswer`。仅成果交付的空正文终态带有 `deliveryOnly` 标记，展示结果由对应的事件序号确定。
 
-## 什么是事实源
+### 模型回放
 
-当前只承认两类事实源：
+| 事件 | [PlannerContextCarrier](../../lib/models/context/planner_context_carrier.dart) |
+| --- | --- |
+| `userMessage` | `SyntheticCarrier.user`，包含输入和文档节选，图片单独附带 |
+| `assistantTurnSnapshot` | `RawAssistantCarrier`，保留提供方原始助手消息中的正文、工具调用和协议结构 |
+| `toolResult`、`toolError` | `SyntheticCarrier.toolResult`，使用原调用 ID 和结构化结果投影 |
+| `userInteractionResult` | `SyntheticCarrier.toolResult`，使用原调用 ID 和交互结果正文 |
+| `assistantPlannerMessage`、`assistantToolCall`、提问、确认、流式增量和 `finalAnswer` 等 | 仍有展示或诊断用途。规划回放不把这些片段另外拼成第二份助手消息 |
 
-### 1. Transcript
+`ModelTurnDecision.providerState` 可携带生成快照所需的原始消息，`ChatTurn.providerStateJson` 还保存运行时上下文。它们不能替代已追加的事件。禁止传入 `previous_response_id` 等续传标识来删减回放内容，禁止把原始调用改写成助手摘要。
 
-载体：`chat_events`
+[PlannerInvariantValidator](../../lib/models/llm/planner_invariant_validator.dart) 检查助手快照的协议与当前协议一致。`currentTurnRunning` 为 `false` 时还会拒绝缺少结果的调用。运行中的请求允许存在暂未结算的调用，执行器和交互恢复路径仍须保证逐项配对。缺少 `providerCallId` 或结果正文时不会生成对应的工具结果载体。提供方的响应 ID 不能代替调用 ID。
 
-职责：
+## 逐项结算
 
-- 记录一个 turn 内按时间顺序发生的可见语义事件
-- 作为 planner-visible context 的唯一语义输入
-- 支撑 tool loop、interaction、resume 的上下文重放
+- 工具回执的结构化 payload 来自 [ToolResult.toJson](../../lib/models/tool/tool_result.dart)。`summary` 和事件 `content` 用于紧凑展示。规划输入由 [ToolResultContextProjector](../../lib/services/tool_result_context_projector.dart) 根据 `toolName`、`status`、`data` 与 `errorMessage` 生成。缺少可用数据时使用明确的空结果或失败说明，禁止拿展示文案冒充事实。
+- 调用被过滤或未开始执行时，使用 `skipped` 步骤、`tool_not_executed` 和原因结算。遇到交互挂起时，允许延后写回尚待配对的结果。拒绝授权必须说明未执行。无法确认结果的调用保留不确定状态，不得声称外部动作已完成。
+- [QuestionCheckpoint](../../lib/services/question_checkpoint.dart) 的合并表单只用于交互。回答或明确跳过后，原请求逐项写回 `ChatTurnStep.resultJson` 和交互事件。禁止把合并后的表单 ID 作为新的工具调用 ID。
+- 已停止或进程中断的历史走[只读投影](../../lib/services/interrupted_turn_context.dart)，不重放未闭合的原生调用链，不继承授权。
 
-必须 append 的事件包括：
+## 回归入口
 
-- `userMessage`
-- `assistantPlannerMessage`
-- `assistantToolCall`
-- `assistantQuestionPrompt`
-- `toolResult`
-- `toolError`
-- `userInteractionResult`
-- `finalAnswer`
-
-规则：
-
-- transcript 是 append-only 的
-- 不允许因为 provider 能“续传”而删除、跳过、过滤这些语义事件
-- 不允许把工具轨迹折叠成普通 assistant 摘要后再替代原始事件
-
-### 2. Ledger
-
-载体：`chat_turn` / `chat_turn_step`
-
-职责：
-
-- 记录执行状态真相
-- 记录 step 生命周期、失败原因、等待态、resume 所需结构化字段
-- 为 verifier、恢复、UI 工作流提供状态依据
-
-规则：
-
-- ledger 负责“状态”
-- transcript 负责“语义时间线”
-- 两者允许互相引用，但不能互相替代
-
-## 什么不是事实源
-
-以下对象都不是语义事实源：
-
-- provider-native continuation
-- `previous_response_id`
-- provider message id / response id
-- provider thinking block 缓存
-- UI `messages`
-- adapter 内部拼装出的 wire payload
-
-这些对象最多只能算：
-
-- provider runtime metadata
-- wire/protocol optimization
-- 调试和兼容信息
-
-它们不能决定 planner 下一轮“看见什么”。
-
-## 唯一主路径
-
-当前唯一允许的主路径是：
-
-1. 模型输出 tool use / ask-user / assistant text
-2. 先 append 到 transcript
-3. tool / interaction 执行
-4. 再 append `toolResult` / `toolError` / `userInteractionResult`
-5. `SessionContextService` 从 transcript + snapshot + recent turns 投影 planner-visible context
-6. `AgentPlannerService` 将结构化 planner messages 交给 `BaseLLM.planTurnDecision()`
-7. adapter 只负责把这些 messages 映射成 provider wire payload
-
-tool result 额外约束：
-
-- `toolResult` / `toolError` 的 transcript event `content` 只承载紧凑 UI 文本
-- tool result 的正式语义 payload 必须来自 `ToolResult.toJson()`
-- planner / Session context 必须从 payload 中的结构化 `ToolResult` 投影工具结果语义
-- 该投影必须以 `data` 为主输入，可辅助使用 `toolName`、`status`、`errorMessage`
-- 不允许回退到 `summary` 作为 planner 语义
-- 不允许通过 `additionalContextMessages`、临时 ChatMessage 列表或 provider continuation item 回灌另一份工具结果语义
-
-## 明确禁止的路径
-
-以下做法属于架构违规：
-
-### 1. 因 provider continuation 存在而过滤当前 turn transcript
-
-禁止：
-
-- 按 provider style 删除 `assistantToolCall`
-- 删除 `toolResult` / `toolError`
-- 删除 `assistantQuestionPrompt` / `userInteractionResult`
-
-原因：
-
-- 这会导致 planner-visible context 与 transcript 脱钩
-- 一旦 provider continuation 断裂，就会出现上下文塌陷和死循环
-
-### 2. 在 planner 层传递 continuation item
-
-禁止：
-
-- `AgentPlannerService` 组装 provider continuation item
-- `BaseLLM.planTurnDecision()` 接收 continuation item
-- adapter 依赖上层传入 continuation item 决定下一轮语义
-
-原因：
-
-- 这会把 optimization 提升成第二条语义路径
-
-### 3. 把结构化 transcript 降级成“伪协议文本”再作为上层契约
-
-允许：
-
-- adapter 最终把结构化消息映射成 provider 所需格式
-
-禁止：
-
-- 上层逻辑依赖“某段字符串前缀”理解 tool 语义
-- planner/service 把 transcript 重写成普通 assistant 文本摘要替代原轨迹
-- 通过 transcript 外的 side-channel 重新塞入另一份 tool result context
-
-## Provider 状态的边界
-
-provider 状态仍然允许存在，但只能位于以下边界：
-
-- `ModelTurnDecision.providerState`
-- `chat_turn.providerStateJson`
-- adapter / parser / stream accumulator 内部
-
-允许用途：
-
-- 保留 provider 返回的 response id / message id
-- 记录 provider 特定调试元信息
-- 支撑 trace / observability
-
-禁止用途：
-
-- 作为 planner input 的主来源
-- 决定 transcript 中哪些事件可以不投影
-- 要求上层构造 provider continuation item 才能继续运行
-
-## 代码落点
-
-当前这些入口必须共同执行本约束：
-
-- `lib/services/session_context_service.dart`
-- `lib/services/agent_planner_service.dart`
-- `lib/models/llm/base_llm.dart`
-- `lib/models/llm/configurable_http_llm.dart`
-- `lib/models/llm/adapters/*.dart`
-
-要求：
-
-- 文件头应引用本文档或 `agent-loop-boundaries-and-decoupling.md`
-- 关键注释必须直接声明 transcript-only invariant
-
-## 测试要求
-
-至少要覆盖以下不变量：
-
-### 1. Transcript replay 不变量
-
-给定同一段 transcript：
-
-- planner-visible context 必须包含同等语义的 tool use / tool result / interaction result
-- 不得因 provider state 是否存在而改变这些事件是否出现
-
-### 2. 故障注入不变量
-
-当这些字段缺失时，系统仍应依赖 transcript 正常继续：
-
-- `providerCallId`
-- `response_id`
-- `message_id`
-- `content_blocks`
-
-允许失败的部分是 provider 自身 wire 兼容，不允许失败的部分是：
-
-- 本地 context 组装
-- 本地 transcript 投影
-- loop 语义闭环
-
-### 3. 工具轨迹可见性不变量
-
-recent turns 和 current turn 中：
-
-- `assistantToolCall` 与 `toolResult` 必须保持可区分
-- 不得被 generic assistant summary 替代
-
-## 与其他文档的关系
-
-- 边界与职责划分：`docs/architecture/agent-loop-boundaries-and-decoupling.md`
-- 日志与 trace 规则：`docs/architecture/logging.md`
-- Session context 组装：`docs/architecture/session-context-management.md`
-- ToolResult 单一语义源设计：`docs/superpowers/specs/2026-05-04-tool-result-single-source-context-design.md`
-
-本文档优先回答的是：
-
-- 什么是语义真相源
-- 什么路径被明确禁止
-- 如何通过代码结构和测试防止回潮
+- [协议和配对校验](../../test/models/llm/planner_invariant_validator_test.dart) 覆盖协议不匹配、运行中的等待项和已结束的未配对调用。
+- [会话上下文测试](../../test/services/session_context_service_test.dart) 与[结果投影测试](../../test/services/tool_result_context_projector_test.dart) 核对实际载体、摘要边界和结构化回执。
+- [执行器测试](../../test/services/decision_tool_call_executor_test.dart) 与[循环测试](../../test/services/turn_harness_test.dart) 验证并发、跳过、等待和恢复。
+- 变更请求格式还需按[提供方适配与实测](provider-adapter-runtime-and-live-matrix.md)核对真正发出的请求。分别构造缺少响应 ID、缺少调用 ID 和缺少原始助手消息的输入。缺少响应 ID 不能改变完整事件的回放，缺少配对数据时不得伪造调用或回执。

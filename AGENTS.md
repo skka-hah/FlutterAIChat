@@ -1,21 +1,20 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+Flutter AI Chat has two Android products. Start with the [documentation index](docs/README.md) for current implementation boundaries, tests and historical context. Follow the [architecture writing rules](docs/architecture/AGENTS.md) when editing architecture docs.
 
-## Project Overview
+## Development commands
 
-This is a Flutter-based AI chat application with multi-group conversations, local storage, and intelligent context management. The app supports streaming AI responses and deep thinking mode.
+Use the version in [.fvmrc](.fvmrc) (Flutter 3.35.7). When the active SDK differs, use `fvm flutter` and `fvm dart` for the commands below.
 
-## Development Commands
+```bash
+flutter pub get --enforce-lockfile
+dart analyze analysis_options.yaml lib test integration_test scripts tool
+dart run tool/check_product_imports.dart
+unset RUN_LIVE_SKILL_TEST
+flutter test --no-pub --exclude-tags live-headless-agent
+```
 
-### Flutter Version
-- Prefer Flutter `3.35.7` in this repository
-- If the locally active `flutter` is not `3.35.7`, use `fvm flutter` for all Flutter commands
-- Recommended command forms:
-  - `fvm flutter pub get`
-  - `fvm flutter test`
-  - `fvm flutter analyze`
-  - `fvm flutter run`
+Keep [historical regression checks](docs/ci/README.md) linked to their actual assertions. When moving or renaming a mapped test, verify the behavior, update the path and full test name in `docs/ci/history/` and make any coverage loss explicit.
 
 ### Product boundaries
 
@@ -26,131 +25,41 @@ This is a Flutter-based AI chat application with multi-group conversations, loca
 - Use `com.skka` for first-party application identifiers. Changing an Android application ID creates a new install with separate data. Only run upgrade drills with a matching application ID and signing certificate.
 - Keep `scripts/android_targets.json`, Android flavors, `scripts/ci/android_policy.json`, installation scripts and CI checks aligned. Do not sign or publish Labs through Standard channels. Debug-only configuration and test cases stay out of common assets. Only distribute the Web output checked by `bash scripts/build_web_release.sh`.
 
-### Running the App
+### Run and debug
 
-For Android installation use the debug script below. Other platforms default to Standard.
-
-```bash
-# If active flutter == 3.35.7
-flutter run
-
-# Otherwise
-fvm flutter run
-```
-
-- Unless explicitly requested otherwise, prefer debug builds/runs for local development and device installation
-- On Android real devices, default to debug package install/run; only use `--release` or `--profile` when the user specifically asks for it
-- Prefer Android real devices for end-to-end verification when available, unless the task explicitly requires another platform
-- **CRITICAL: For Android debug installation, ALWAYS use `bash scripts/android_install_debug.sh [device_id]`**
-  - **NEVER use `flutter install` or any uninstall/reinstall approach**
-  - The script ensures debug APK is built and installed correctly with proper flags
-  - This prevents issues like installing release builds which lack debug logging
-  - Standard is the default. For Labs use `ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"`. Supply `DSH_ANDROID_BUNDLE_DIR` only when testing the embedded Labs host. Use only registered `ANDROID_DEBUG_TARGET` test entry points.
-- Before installing a debug package to a real device, rebuild it first so the installed APK matches the latest workspace code
-  - Prefer `bash scripts/android_install_debug.sh`
-  - The script builds the latest debug APK, then installs with `adb install -r -t` only
-  - It must not fall back to uninstall/reinstall automatically; if overwrite install fails, preserve the failure and inspect it
-  - Verify the selected product and package. Never fall back to an unflavored or stale APK.
-  - If the active flutter is not `3.35.7`, prefer the same build step with `fvm flutter`
-- When reinstalling on an Android real device, prefer overwrite install over uninstall/reinstall so app state is preserved unless a clean install is explicitly needed
-
-### Installing Dependencies
-```bash
-# If active flutter == 3.35.7
-flutter pub get
-
-# Otherwise
-fvm flutter pub get
-```
-
-### Linting
-```bash
-# If active flutter == 3.35.7
-flutter analyze
-
-# Otherwise
-fvm flutter analyze
-```
-
-### Testing
-
-- Keep [historical regression checks](docs/ci/README.md) linked to the actual assertion. When moving or renaming a mapped test, verify the behavior is still asserted and update its suite path and full test name in `docs/ci/history/`. Mark any loss of coverage explicitly.
+- Default to debug builds. Prefer a physical Android device for end-to-end checks when connected. For send-flow regressions combine manual device checks with Flutter, integration and relevant opt-in live suites. Only run release or profile on Android devices when explicitly requested.
+- Always use the script below for Android debug installation. It rebuilds, verifies the product and package, then runs `adb install -r -t`. Never use `flutter install`, uninstall, wipe data, use an unflavored or stale APK, or retry a failed overwrite with a clean install. Inspect the error while preserving the original installation.
+- Standard is the default. Only use registered `ANDROID_DEBUG_TARGET` entry points. Supply `DSH_ANDROID_BUNDLE_DIR` only for embedded Labs testing. Other platforms use Standard via `flutter run -d` with a specific device.
 
 ```bash
-# If active flutter == 3.35.7
-flutter test
-
-# Otherwise
-fvm flutter test
+bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
+ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ```
 
-- For `ConfigurableHttpLLM`, provider-adapter, request-payload, or API-style compatibility changes, do not stop at mocked unit tests
-- First run the fast local contract suite:
-  - `fvm flutter test test/models/llm/configurable_http_llm_test.dart`
-- Then run opt-in live provider contract tests against real upstream APIs:
-  - `bash scripts/run_live_llm_contract_tests.sh minimax-openai`
-  - `bash scripts/run_live_llm_contract_tests.sh minimax-openai minimax-anthropic`
-  - `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=minimax-openai flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_chat_completions_test.dart`
-  - `HEADLESS_LIVE_PROVIDER_ANTHROPIC=minimax-anthropic flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_anthropic_test.dart`
-  - `HEADLESS_LIVE_PROVIDER_RESPONSES=<provider-id> flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_responses_test.dart`
-  - if the current workspace does not contain your local defaults file, inject it explicitly:
-    `LIVE_LLM_LOCAL_DEFAULTS_PATH=/abs/path/config/local_defaults.json ...`
-- Prefer validating at least one real provider for each still-supported API style you touched
-  - current examples in local defaults include `responses`, `chat completions`, and `anthropic messages`
-- The live suite should cover both first-round planner parsing and append-only transcript tool round-trip compatibility
-  - do not treat a provider as verified if it only passes plain text / summary smoke paths
-- Keep live tests opt-in
-  - do not make default `flutter test` depend on external network access or provider credentials
-  - use `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS` / `HEADLESS_LIVE_PROVIDER_RESPONSES` / `HEADLESS_LIVE_PROVIDER_ANTHROPIC` to explicitly select provider ids from `config/local_defaults.json`
-  - when an AI agent is running tests, default preference is to use `minimax` / `deepseek` provider entries and their configured base URLs when available
-  - for headless live integration tests, prefer environment-variable injection over editing test source:
-    `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS`
-    `HEADLESS_LIVE_PROVIDER_ANTHROPIC`
-    `HEADLESS_LIVE_PROVIDER_RESPONSES`
-    `LIVE_LLM_LOCAL_DEFAULTS_PATH`
-- Treat live-test failures as first-class signal
-  - mocked tests passing does not prove real provider compatibility
-  - handshake, timeout, undocumented validation, and real response-shape issues must be investigated rather than waived away
+For a new Android repro clear the app-private `files/logs/app.log` first, reproduce, then read that run. Use `logcat` only as supplemental evidence. Select the same product and device for all three commands. For Labs set `ANDROID_PRODUCT=labs`. See [logging](docs/architecture/logging.md) for capture and cleanup rules.
 
-### Web Automation
-- For Flutter Web automation, prefer `fvm flutter run -d web-server` over ad-hoc local servers
-- Keep the host and port stable so browser storage stays reusable:
-  - `fvm flutter run -d web-server --release --web-hostname 127.0.0.1 --web-port 7357`
-- Reuse the same origin for repeated tests:
-  - `http://127.0.0.1:7357`
-  - Do not switch freely between `localhost` and `127.0.0.1`
-  - Do not change ports unless necessary
-- Web persistence depends on browser profile plus origin (`scheme + host + port`)
-  - If the origin changes, `localStorage` / `IndexedDB` / `shared_preferences` may appear empty
-  - If the browser profile changes, saved settings and chat history may also appear empty
-- Chrome standalone app mode can help manual regression testing, but it does not replace fixed origin/profile rules
-  - It does not guarantee a fixed port
-  - It does not by itself preserve data if host/port/profile changes
-  - For browser automation, a normal Chrome page is usually easier to control than a standalone app window
-- When testing real chat flows in Chrome/web, verify whether API settings already exist before assuming network features will work
-  - Required runtime fields are typically `API Key`, `Model`, and `Base URL`
+```bash
+bash scripts/android_capture_app_log.sh clear "$ANDROID_SERIAL"
+bash scripts/android_capture_app_log.sh show "$ANDROID_SERIAL"
+bash scripts/android_capture_app_log.sh export repro "$ANDROID_SERIAL"
+```
 
-### Android Real-Device Automation
-- Prefer Android real-device end-to-end validation over Web/Desktop substitutes when the required scenario can be exercised on the connected device
-- Prefer rebuilding and installing the latest debug APK with `bash scripts/android_install_debug.sh [device_id]` before manual validation on a connected device
-- For Android send-flow regressions, default to manual real-device verification plus existing Flutter / integration / live-provider tests instead of external mobile-control automation
+### Live provider checks
 
-### Android Repro Logging Workflow
-- For Android/native repro debugging, default to the app-private file log instead of `logcat`
-- The stable log source is `app.log` created by `Logger` under the native application support directory
-- On Android, `getApplicationSupportDirectory()` maps to the app-private app-data root, and the expected log path is `/data/user/0/<package>/files/logs/app.log`
-- Before each new repro, clear the existing `app.log` so the file contains only the current run's logs
-- After the repro completes, read `app.log` directly for analysis; treat `logcat` as supplemental only when file-log evidence is insufficient
-- When accessing the file from a connected Android device, prefer `adb shell run-as <package> ...` against the app-private `files/logs/app.log` path rather than long-running `logcat` capture
-- Labs uses `com.skka.ai_chat.labs`. Set `ANDROID_PRODUCT=labs` for the log helper. The following examples use Standard, `com.skka.ai_chat`.
-  - clear: `adb -s <device_id> shell run-as com.skka.ai_chat sh -c ': > /data/user/0/com.skka.ai_chat/files/logs/app.log'`
-  - inspect: `adb -s <device_id> shell run-as com.skka.ai_chat sh -c 'cat /data/user/0/com.skka.ai_chat/files/logs/app.log'`
-  - export: `adb -s <device_id> shell run-as com.skka.ai_chat sh -c 'cat /data/user/0/com.skka.ai_chat/files/logs/app.log' > build/artifact-debug/<name>.log`
-- Prefer the project helper script for this workflow:
-  - `bash scripts/android_capture_app_log.sh clear [device_id]`
-  - `bash scripts/android_capture_app_log.sh show [device_id]`
-  - `bash scripts/android_capture_app_log.sh export <name> [device_id]`
-- Keep detailed logging architecture, log taxonomy, and cleanup policy in `docs/architecture/logging.md`; use this section only as the default repro workflow
+Keep the default test suite independent of credentials and network access. For changes to `ConfigurableHttpLLM`, provider adapters, request payloads or API-style compatibility, run the mocked contract suite first, then opt-in live contracts for every affected API style. Prefer configured MiniMax or DeepSeek IDs and their configured base URLs. The wrapper runs the mock once before provider calls.
+
+```bash
+bash scripts/run_live_llm_contract_tests.sh minimax-openai minimax-anthropic
+bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PROVIDER_ID"
+```
+
+- To run only the local mock use `flutter test test/models/llm/configurable_http_llm_test.dart`.
+- Select the matching `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS`, `HEADLESS_LIVE_PROVIDER_ANTHROPIC` or `HEADLESS_LIVE_PROVIDER_RESPONSES` for individual live suites. Use `LIVE_LLM_LOCAL_DEFAULTS_PATH` for a private defaults file outside this checkout. See [commands and prerequisites](docs/ci/README.md#真实请求的测试入口).
+- Verify first-round planner parsing and append-only transcript tool round trips. Investigate handshake, timeout, validation and response-shape failures. Plain text and summary smoke paths alone do not establish compatibility.
+
+### Web automation
+
+Prefer `flutter run -d web-server --release --web-hostname 127.0.0.1 --web-port 7357`. Reuse `http://127.0.0.1:7357` and the same normal Chrome profile. Changes of scheme, host, port or profile may hide stored history and preferences. Check the API key, model and base URL before testing real chat requests.
 
 ### Incremental Local Commits
 
@@ -174,16 +83,12 @@ bash scripts/build_ios_release.sh
 bash scripts/build_web_release.sh
 ```
 
-## Documentation Map
+## Documentation map
 
-- Global architecture overview: `docs/architecture/project-architecture-overview.md`
-- Agent loop boundaries: `docs/architecture/agent-loop-boundaries-and-decoupling.md`
-- Append-only transcript rules: `docs/architecture/append-only-transcript.md`
-- Session context architecture: `docs/architecture/session-context-management.md`
-- Provider adapter/runtime boundaries: `docs/architecture/provider-adapter-runtime-and-live-matrix.md`
-- Streaming preview pipeline: `docs/architecture/streaming-message-preview-and-projection-pipeline.md`
-- Tool presentation boundary: `docs/architecture/tool-presentation-event-boundary.md`
-- Logging and trace rules: `docs/architecture/logging.md`
+- [Architecture and implementation entry points](docs/architecture/project-architecture-overview.md)
+- [Session backends](docs/architecture/chat-session-backend-boundary.md), [local Agent loop](docs/architecture/agent-loop-boundaries-and-decoupling.md), [transcript](docs/architecture/append-only-transcript.md) and [session context](docs/architecture/session-context-management.md)
+- [Provider contracts](docs/architecture/provider-adapter-runtime-and-live-matrix.md), [streaming](docs/architecture/streaming-message-preview-and-projection-pipeline.md), [tool presentation](docs/architecture/tool-presentation-event-boundary.md) and [file sandbox](docs/architecture/file-sandbox-architecture.md)
+- [Pending validation and proposals](docs/feature_todo.md). Check current docs and source before following older plans.
 
 ## Architecture Overview
 
@@ -211,10 +116,10 @@ bash scripts/build_web_release.sh
 
 ### Agent / Planner Guardrails
 
-- `TurnHarness` is the only main entry for turn-loop execution.
+- `TurnHarness` is the only main loop for local Agent turns. DSH owns execution for external sessions.
 - `AgentRunManager` owns app-wide execution slots and per-group main-turn reservations. Bind send, resume, preview callbacks and stop actions to the owning group and execution. Reserve the group before asynchronous work and release the slot when an interaction suspends the turn.
 - Build a fresh `TurnHarness` and planner/tool execution graph for each execution attempt. Keep follow-up inputs, file-read history, and automatic summary timers scoped to their conversation. Coordinate writes at the shared storage or file resource.
-- `planNextDecision()` remains the only execution entry for planner/tool loops.
+- `planNextDecision()` is the planner entry within the local loop.
 - `ToolDefinition.descriptionForModel` is the only planner-facing tool description source; new tools must provide `descriptionForModel` and structured `argumentSchema`.
 - Do not reintroduce hard-coded planner routing, keyword-trigger tool rules, prompt-only safety patches, or legacy JSON planner compatibility.
 - Prefer execution-time safeguards such as confirmation, policy checks, verifier rules, and availability filtering over decision-time heuristics.
@@ -273,11 +178,11 @@ To add or extend provider support:
 - `config/local_defaults.json` is a runtime-facing local defaults file; schema changes must consider app boot config, settings fallback behavior, and automation scripts that read it directly.
 - `ChatGroup.workspaceId` may be `NULL` in storage, but runtime must always resolve `NULL` to `.default`.
 - Workspace-scoped files live under `/workspaces/<workspaceId>/...`; file tools should default to the resolved workspace root.
-- `Delete` may remove a single file or recursively delete a directory, but it must only operate inside the current resolved workspace.
+- `Delete` may delete files and directories under the current resolved workspace. The only other supported scope is the protected memory area described below.
 - `Delete` must never delete the current workspace root directory itself.
 - Long-term memory uses `/memories/MEMORY.md` plus topic Markdown files; runtime memory usage belongs in `runtime user context`, with `side`-based recall for a small number of clearly relevant topics.
 - `/memories` is the global long-term memory directory, not part of the current workspace; `Write /memories/...` must not trigger workspace auto-promotion.
-- `Delete` may delete a concrete memory topic file, but must never delete `/memories` itself or `/memories/MEMORY.md`.
+- `Delete` may target concrete memory topics or subdirectories. Protect `/memories` and `/memories/MEMORY.md`.
 - If a user asks to ignore memory, runtime must proceed as if `/memories/MEMORY.md` were empty for that turn.
 - Recalled memory records are context clues, not current truth; if a memory names a file path, function, flag, or repo state, verify the current state before acting on it.
 - Workspace is a file container only; do not make it a new session context, transcript, or summary ownership boundary.

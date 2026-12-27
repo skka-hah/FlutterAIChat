@@ -589,7 +589,7 @@ flowchart LR
 
 本设计与以下文档配套使用：
 
-- [docs/architecture/2026-04-13-agent-loop-architecture-baseline.md](../../architecture/2026-04-13-agent-loop-architecture-baseline.md)
+- [docs/archive/agent-loop/2026-04-13-agent-loop-architecture-baseline.md](../../archive/agent-loop/2026-04-13-agent-loop-architecture-baseline.md)
 - [docs/architecture/session-context-management.md](../../architecture/session-context-management.md)
 - [docs/architecture/agent-loop-boundaries-and-decoupling.md](../../architecture/agent-loop-boundaries-and-decoupling.md)
 

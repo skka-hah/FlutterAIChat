@@ -1,5 +1,7 @@
 # App 内嵌 DSH 可行性调研
 
+> 本文记录 2026-11-24 的原型和当时的验证范围。后续实现已归入 Labs，构建方式与设备验证见 [Android 端内宿主计划](../plans/2026-11-28-dsh-android-host-plan.md)和[双产品验收记录](../plans/2026-12-27-standard-labs-verification.md)。
+
 ## 结论
 
 Android arm64 模拟器上的 `targetSdk 36` 原型已完成端内 DSH 的真实模型对话和重启恢复。探针 Activity 启动 DSH 子进程，通过设备回环 Gateway 提交请求，收到流式片段和 `completed` 终态。强制停止 App 后旧 Gateway 关闭，重新启动并更换端口后，按原会话 ID 读回了持久化的回复和 turn 终态。
@@ -17,7 +19,7 @@ DSH Go 提供了端内与远程共用 Flutter 客户端的公开先例。我们�
 
 最小 DSH 组合需要模型调用、会话持久化、Session Controller、Gateway、连接认证和 Remote Events。Session Controller 还有工作区、文件和附件服务依赖，裁剪 profile 时需核对启动依赖。优先从 Web profile 验证这套协议。上游 `sdk-minimal` 使用 stdio JSON-RPC，采用它需要额外的协议适配。
 
-[现有 Flutter 传输](../../../lib/services/chat_backends/dsh/gateway_transport.dart) · [连接入口](../../../lib/providers/dsh_connection_providers.dart) · [DSH Web profile][web] · [Session Controller][controller] · [SDK minimal][sdk]
+[Labs 传输实现](../../../lib/labs/dsh/gateway_transport.dart) · [Labs 连接入口](../../../lib/labs/dsh/dsh_connection_providers.dart) · [DSH Web profile][web] · [Session Controller][controller] · [SDK minimal][sdk]
 
 ## 移动宿主方案
 

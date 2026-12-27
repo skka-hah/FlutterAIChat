@@ -117,47 +117,17 @@
 
 ## Agent Loop 架构
 
-```mermaid
-flowchart TD
-    A["User Input"] --> B["ChatSendCoordinator"]
-    B --> C["SessionContextService"]
-    C --> D["TurnHarness"]
+发送、恢复、审批和读取历史前，先按会话绑定找到负责的后端。两版都能运行本地 App Agent。Labs 还可让 DSH 执行任务并保存历史。连接失效后必须重新连接原后端，不能把外部任务转交本地执行。选择 DeepSeek 作为模型供应商不会切换到 DSH。
 
-    subgraph Planner["Planner Layer"]
-        D --> E["AgentPlannerService"]
-        E --> F["LLM Provider Adapter"]
-        F --> G{"Decision"}
-    end
+[本地 TurnHarness](lib/services/turn_harness.dart) 每轮通过 `planNextDecision()` 取得决策。普通工具结果进入下一次规划，追问和审批等待用户决定，最终正文由 `TurnVerifier` 检查。仅当最后一次调用明确请求 `final_delivery` 且整批成果通过校验时，才可以直接交付成果。见[系统架构图](docs/architecture/project-architecture-overview.md)和[本地执行边界](docs/architecture/agent-loop-boundaries-and-decoupling.md)。
 
-    subgraph Execution["Execution Paths"]
-        G -->|Final answer| H["Assistant response"]
-        G -->|Tool calls| I["Tool Policy"]
-        G -->|Ask user| J["AskUserQuestion checkpoint"]
-        I --> K["Tool Runtime / Executor"]
-        K --> L["Tool result + transcript"]
-        J --> M["User structured answer"]
-    end
-
-    subgraph Loop["Loop Control"]
-        L --> N["TurnVerifier"]
-        M --> D
-        N -->|Continue| D
-        N -->|Complete| O["Turn closed"]
-        H --> O
-    end
-```
-
-想看更完整的全局架构说明，可以从
-[docs/architecture/project-architecture-overview.md](./docs/architecture/project-architecture-overview.md)
-开始。
-
-多会话运行由 [AgentRunManager](./lib/services/agent_run_manager.dart) 调度，默认执行额度为两个。在聊天抽屉切换会话时，生成与工具执行继续推进。等待确认或回答的 turn 保留会话占用并释放执行额度，恢复时获得新的 `runId`。启动时恢复审批和回答入口，并将上次进程遗留的运行标记为中断。详见[实施计划](./docs/superpowers/plans/2026-11-22-concurrent-agent-runtime-implementation-plan.md)。
+本地多会话运行由 [AgentRunManager](./lib/services/agent_run_manager.dart) 调度，默认执行额度为两个。在聊天抽屉切换会话时，生成与工具执行继续推进。等待确认或回答的 turn 保留会话占用并释放执行额度，恢复时获得新的 `runId`。启动时恢复审批和回答入口，并将上次进程遗留的运行标记为中断。详见[实施计划](./docs/superpowers/plans/2026-11-22-concurrent-agent-runtime-implementation-plan.md)。
 
 手动停止或应用意外退出后，在原会话里可以直接追问。最近的中断记录会随原问题、已提交的补充和工具结果节选一起进入上下文。模型可以据此作答，未确认的操作不会被当成已成功，应用不会自动重跑旧任务。停止尚未结束时，新的输入保留在草稿里。
 
 进程中断后，可以从原会话生成可编辑的接续草稿，核对已提交的补充、追问答复、附件及步骤状态。即使中间有过自动压缩，也会沿同一任务的明确关联回查。草稿由用户确认发送，重启不会自动重做操作。
 
-每次运行独立创建 Harness、模型客户端与工具编排。跟进请求、文件读取记录、流式诊断和摘要计时器归属于各自会话。数据库、全局设置和实际文件写入在资源层协调。
+每次本地执行独立创建 Harness、模型客户端与工具编排。跟进请求、文件读取记录、流式诊断和摘要计时器归属于各自会话。数据库、全局设置和实际文件写入在资源层协调。
 
 ### Standard 与 Labs
 
@@ -178,12 +148,7 @@ flowchart TD
 
 ## 文件沙盒
 
-- Agent 看到的是以 `/` 为根的 file-native 沙盒路径
-- 常用根目录包括 `/artifacts`、`/skills`、`/attachments`、`/memories`、`/tmp`
-- `/memories` 是全局长期记忆存储目录，不属于当前 workspace；索引与 topic files 通过通用文件工具维护，运行时会按需注入 runtime user context
-- 宿主真实路径只在内部使用，不会暴露给 Agent
-- 多端物理存储位置不同，但 Agent 路径语义保持一致
-- 详细约束见 [docs/architecture/file-sandbox-architecture.md](./docs/architecture/file-sandbox-architecture.md)
+原生端 Agent 的文件根为 `/`。普通文件、作品和附件归入 `/workspaces/<workspaceId>/`，作品保存在 `artifacts/`，图片保存在 `attachments/`。技能目录 `/skills/` 和长期记忆 `/memories/` 独立于工作区。宿主路径只供内部使用。详见[文件边界与验证](docs/architecture/file-sandbox-architecture.md)。
 
 ## Supported Tools
 
@@ -198,14 +163,15 @@ flowchart TD
 | `search_chat_history` | Context | 在本对话中按关键词检索，或按时间回查最早及指定轮次之前的已完成问答。时间回查每次最多三组首问和最终回答的节选，可能省略轮内修订。排除当前任务、工具过程和失败草稿 |
 | `web_search` | Web | 用 `query` 单次检索，或用 `queries` 并行检索 1 至 4 项。批内按网址去重，默认共返回 5 条，可设 1 至 10 条。保留各项查询的成功、空结果和失败信息，普通检索不请求图片描述 |
 | `image_search` | Web | 按画面主体查找现有照片，复用 Tavily 搜索配置，按需获取最多三张带说明的候选图 |
+| `generate_image` | Media | 按独立生图配置生成并保存图片 |
 | `fetch_webpage` | Web | 直接返回最多 3000 个 Unicode 码点的可读正文，标明截断并保留有说明的页面图片。仅当长页带有定向提取要求 `prompt` 时才调用辅助模型 |
-| `ls` | File | 列出目录内容 |
-| `glob` | File | 按模式匹配文件路径 |
-| `grep` | File | 在工作区内搜索文本内容 |
-| `read` | File | 读取文件内容 |
-| `Delete` | File | 删除当前 workspace 内的单个文件或递归删除目录，执行前需要确认 |
-| `write` | File | 写入文件内容 |
-| `edit` | File | 对已有文件执行定向编辑 |
+| `LS` | File | 列出目录内容 |
+| `Glob` | File | 按模式匹配文件路径，默认为当前工作区 |
+| `Grep` | File | 在指定目录下搜索文本，默认为当前工作区 |
+| `Read` | File | 读取文件内容 |
+| `Delete` | File | 删除工作区内的文件和子目录，或具体记忆主题和子目录。默认需确认，始终保护工作区根、记忆根和记忆索引 |
+| `Write` | File | 写入文件内容 |
+| `Edit` | File | 对已有文件执行定向编辑 |
 | `create_reminder` | Action | 创建提醒事项 |
 | `create_calendar_event` | Action | 创建日历事件 |
 | `share_result` | Action | 分享文本结果到系统分享面板 |
@@ -220,24 +186,26 @@ flowchart TD
 
 ## 快速开始
 
-本仓库优先使用 Flutter `3.35.7`（Dart `3.9.2`）。如果本机 `flutter` 版本不是 `3.35.7`，请改用 `fvm flutter`。
+Flutter 版本以 [.fvmrc](.fvmrc) 为准（当前为 `3.35.7`）。本机版本不一致时，以下命令使用 `fvm flutter` 和 `fvm dart`。
 
 ```bash
-fvm flutter pub get
+flutter pub get --enforce-lockfile
 # Android，按需任选一个。覆盖安装前均会重建 Debug。
 bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ANDROID_PRODUCT=labs DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
   bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 # iOS、桌面或 Web 默认启动 Standard
-fvm flutter run -d macos
+flutter run -d macos
 ```
 
-常用命令：
+本地离线回归
 
 ```bash
-fvm flutter analyze
-fvm flutter test
+dart analyze analysis_options.yaml lib test integration_test scripts tool
+dart run tool/check_product_imports.dart
+unset RUN_LIVE_SKILL_TEST
+flutter test --no-pub --exclude-tags live-headless-agent
 ```
 
 ## 在图文回答中引用搜索图片
@@ -324,23 +292,13 @@ bash scripts/android_install_debug.sh "$device"
 
 - 设置首页展示对话偏好、模型与运行时、外观、工具与安全等当前状态。[界面技能](.agents/skills/flutter-ui-design/SKILL.md)规定设置层级与轻量操作方式。
 - 模型配置按 Provider 分组。点列表行编辑连接与模型目录，点行末更多菜单可编辑或删除，删除前需要确认。
-- 当前运行时选择已从“全局当前模型”改为“session runtime profile”：
-  - `primary` slot 用于主对话发送、planner 和主 turn loop
-  - `side` slot 用于 summary、`fetch_webpage` 等 side-task
-  - 当前如果 `side` 未单独配置，则默认回退到当前 session 的 `primary`
-- 新建 session 会从全局默认 provider / model 初始化 `primary`；在已有 session 中切换 provider / model 只影响当前 session
-- `ConfigurableHttpLLM` 现在只负责高层编排；协议语义映射由 `ApiStyleAdapter` 负责，请求执行由 `ProtocolExecutionRuntime` 负责，流式事件转换由 runtime 内部的 stream adapter 负责
-- 当前统一 runtime registry 已支持根据 Base URL 适配不同 API 风格，包括 OpenAI `responses`、OpenAI `chat/completions` 和 Anthropic `messages`
-- OpenAI `chat/completions`、`responses` 与 Anthropic `messages` 已进入统一 runtime registry；其中 OpenAI 两条协议与 Anthropic 非流请求都走 SDK-first 执行
-- planner streaming 已统一收敛到 preview-event 主链路：provider runtime / stream adapter 直接产出 `StreamingMessageEvent`，再由 accumulator 组装最终 `ModelTurnDecision`
-- `StreamingMessageEvent` 同时作为运行中 preview 的唯一正式出口，供 runtime preview projector / timeline projection 消费
-- 运行中 assistant 正文 / thinking / tool_use / artifact 现在统一由 `runtimeStreamingPreviewState` 投影到 timeline；旧的 generating assistant message 只保留最小兼容兜底，不再作为常规正文流式显示主路径
+- 新会话从全局默认值初始化主模型 `primary`。切换模型只影响当前会话。摘要、网页处理等辅助任务使用 `side`，未单独配置时使用主配置。
+- 主规划请求优先按 `apiStyle` 选择 OpenAI Responses、Chat Completions 或 Anthropic Messages，缺省时根据 URL 推断。辅助文本请求和模型探测按 URL 推断。详见[协议、运行时与验证范围](docs/architecture/provider-adapter-runtime-and-live-matrix.md)。
+- 本地流式事件生成临时预览。正式内容按 `logicalId` 接管对应的预览块，同一轮的其他内容仍可继续更新。见[流式投影](docs/architecture/streaming-message-preview-and-projection-pipeline.md)。
 - 流式更新复用同一次消息列表投影和已完成的 Markdown 段落。正文进入视口再记首次可见时间。交互组件保留本地输入，摘录和复制始终使用完整回答。
 - 首次加载会话时保留骨架，待会话选定并读完历史后显示内容。`ChatMessageList` 是唯一纵向滚动容器。`HistoryViewport` 在绘制前定位到保存的阅读行或末尾，向前翻页按消息标识保持阅读位置。停在末尾时适应输入区与已保存作品的高度变化，用户回滑后优先保持正在阅读的消息。当 WebView 名额已满，新建且尚未测量的缓存行会等布局完成后再参与排序。
 - 时间线投影完成后，`TurnPresentationPolicy` 按原顺序归组相邻的思考和工具步骤。显示偏好与单次展开状态由 Riverpod 管理，保留原始消息、工具记录和模型上下文。
-- `finalAnswer` 只负责最终 truth takeover：在落盘 completed assistant message 前清空对应 runtime preview，避免运行中 preview 与最终回答双轨并存
-- provider adapter / runtime / live capability matrix 的详细边界见 [docs/architecture/provider-adapter-runtime-and-live-matrix.md](./docs/architecture/provider-adapter-runtime-and-live-matrix.md)
-- 公共资源只包含 [默认配置示例](config/local_defaults.example.json)。Android 与 Apple 本地 Debug 可加载未跟踪的 `config/local_defaults.json`。缺少配置时在设置中手动添加模型。CI 请勿注入真实密钥。
+- 公共配置只包含[默认配置示例](config/local_defaults.example.json)。Android 与 Apple 本地 Debug 可加载未跟踪的 `config/local_defaults.json`。缺少配置时在设置中手动添加模型。CI 请勿注入真实密钥。
 - 在 macOS 运行 `bash scripts/build_ios_release.sh` 可生成未签名的 Standard 检查包。脚本在独立副本中去掉集成测试插件，并检查依赖、插件和资源。该包仅用于内部验收。
 - Web Debug 本地开发可从回环站点加载私有配置。调试用例通过 `--dart-define="DEBUG_CASES_BASE64=$(base64 < assets/debug/test_cases.json | tr -d '\n')"` 注入。Web 发布使用 `bash scripts/build_web_release.sh`，只分发脚本打印的独立目录。普通 Web 构建会复制开发机 `web/` 下的本地文件。
 
@@ -349,13 +307,12 @@ bash scripts/android_install_debug.sh "$device"
 - [回归检查与历史故障清单](./docs/ci/README.md)说明 CI 如何检查依赖、类型、离线测试和 Android 构建，以及更名或移动测试时如何更新对应记录。
 - Web 回归推荐固定 origin 运行，避免本地存储因 host / port 变化而失效
 - Android 提供覆盖安装脚本，真机回归默认使用手动验证
-- LLM 接入改动除了本地测试外，也支持 opt-in 的 live contract tests
+- 修改模型协议、请求体或运行时接入后，先运行模拟契约，再[显式选择真实服务商](docs/ci/README.md#真实请求的测试入口)验证受影响的协议。只传测试标签不会发起模型请求。真实请求可能产生费用。
 - 本机测试可将与默认配置同格式的凭据保存在 `.local/openai.json`，通过 `LIVE_LLM_LOCAL_DEFAULTS_PATH=.local/openai.json` 指定。该目录已被 Git 忽略，且不属于 Flutter 资源目录。请勿将测试密钥复制到会打包的 `config/`。
 
-常用脚本：
+按需运行真实服务测试
 
 ```bash
-bash scripts/android_install_debug.sh
 bash scripts/run_live_llm_contract_tests.sh minimax-openai
 # 在独立测试工作区写入动态编号，验证模型可以通过 Read 提取并原样回答
 HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=my-chat-provider flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_read_test.dart
@@ -364,14 +321,7 @@ HEADLESS_LIVE_PROVIDER_RESPONSES=my-responses-provider flutter test --tags live-
 
 ## 文档导航
 
-- 全局架构总览：[docs/architecture/project-architecture-overview.md](./docs/architecture/project-architecture-overview.md)
-- 会话后端边界：[docs/architecture/chat-session-backend-boundary.md](./docs/architecture/chat-session-backend-boundary.md)
-- 架构基线：[docs/architecture/2026-04-13-agent-loop-architecture-baseline.md](./docs/architecture/2026-04-13-agent-loop-architecture-baseline.md)
-- Agent Loop 边界：[docs/architecture/agent-loop-boundaries-and-decoupling.md](./docs/architecture/agent-loop-boundaries-and-decoupling.md)
-- Session Context 管理：[docs/architecture/session-context-management.md](./docs/architecture/session-context-management.md)
-- Tool 展示边界：[docs/architecture/tool-presentation-event-boundary.md](./docs/architecture/tool-presentation-event-boundary.md)
-- 日志与排障：[docs/architecture/logging.md](./docs/architecture/logging.md)
-- 功能待办：[docs/feature_todo.md](./docs/feature_todo.md)
+[文档索引](docs/README.md)按问题列出架构、代码与测试入口。开发前请读[协作规则](AGENTS.md)，构建和交付请查[回归与发布流程](docs/ci/README.md)。[功能待办](docs/feature_todo.md)区分已实现的功能、待验证项与后续计划。
 
 ## 当前项目定位
 

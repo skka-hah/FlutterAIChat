@@ -1,5 +1,7 @@
 # DSH 远程后端首版实施计划
 
+> 这是远程接入首版计划，勾选状态对应当时的工作。当前入口和行为见[会话后端边界](../../architecture/chat-session-backend-boundary.md)，端内宿主另见[Android 调试说明](2026-11-28-dsh-android-host-plan.md)。
+
 ## 首版目标
 
 电脑运行 DSH Web profile，手机使用 Flutter 聊天页访问电脑上的 DSH。首版交付连接、创建和重开会话、发送文本、流式回复、历史分页、停止、通用工具卡片、审批和结构化问答。以 Android 真机作为首个验收目标。开发设置选择新会话的默认后端，已创建的会话保留原归属。

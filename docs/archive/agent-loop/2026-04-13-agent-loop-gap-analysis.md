@@ -1,5 +1,7 @@
 # Agent Loop 与基线差异分析
 
+> 历史资料，记录 2026-04-13 的设计与差异。现行规则见[本地 Agent 执行边界](../../architecture/agent-loop-boundaries-and-decoupling.md)。
+
 ## 目标
 
 本文档对照 [Agent Loop 架构基线](./2026-04-13-agent-loop-architecture-baseline.md)，分析当前代码实现与目标架构之间的差异。

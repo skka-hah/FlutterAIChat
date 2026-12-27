@@ -44,8 +44,8 @@
 
 - `README.md`
 - `AGENTS.md`
-- `docs/architecture/2026-04-13-agent-loop-gap-analysis.md`
-- `docs/architecture/2026-04-13-agent-loop-remediation-roadmap.md`
+- `docs/archive/agent-loop/2026-04-13-agent-loop-gap-analysis.md`
+- `docs/archive/agent-loop/2026-04-13-agent-loop-remediation-roadmap.md`
 
 ---
 

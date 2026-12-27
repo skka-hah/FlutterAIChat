@@ -214,8 +214,8 @@ Expected: PASS
 
 - [ ] **Step 2: 构建 Android debug APK**
 
-Run: `flutter build apk --debug`
-Expected: PASS，产物输出到 `build/app/outputs/flutter-apk/app-debug.apk`
+Run: `flutter build apk --debug --flavor standard -t lib/main.dart`
+Expected: PASS，产物输出到 `build/app/outputs/flutter-apk/app-standard-debug.apk`
 
 - [ ] **Step 3: 真机验证两条 provider 链路**
 
@@ -258,5 +258,5 @@ Expected: PASS，或仅存在与本计划无关的历史问题
 
 - [ ] **Step 3: 进行真机 smoke**
 
-Run: `adb install -r build/app/outputs/flutter-apk/app-debug.apk`
+Run: `bash scripts/android_install_debug.sh "$ANDROID_SERIAL"`
 Expected: 安装成功，且最新 debug 包可在 Android 设备上复现通过
