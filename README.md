@@ -157,13 +157,18 @@ flowchart TD
 
 每次运行独立创建 Harness、模型客户端与工具编排。跟进请求、文件读取记录、流式诊断和摘要计时器归属于各自会话。数据库、全局设置和实际文件写入在资源层协调。
 
-聊天命令按会话固定的 backend ID 路由。本地 Agent 继续使用自己的 `TurnHarness`、运行池与 turn/event transcript；其他 backend 通过统一的 history、presentation 和 interaction 契约接入，不需要伪造本地 turn。既有会话升级后默认使用本地 Agent，当前不支持会话间迁移。详见[会话后端边界](./docs/architecture/chat-session-backend-boundary.md)和[双 Agent 后端改造计划](./docs/superpowers/plans/2026-11-22-dual-agent-backend-implementation-plan.md)。
+### Standard 与 Labs
 
-原生调试版可在「设置 → 远端后端 → DSH 调试连接」输入电脑端 `dsh web --no-open` 输出的启动 URL，然后勾选「新对话使用 DSH」。从 DSH 源码启动时，在其仓库运行 `pnpm run dsh web --no-open`。没有手机时，在同一台电脑运行 `flutter run -d macos`，使用 DSH 默认的回环地址即可调试聊天页。手机调试时使用可从手机访问的宿主地址。启动凭证留在当前 App 进程内，重开 App 后重新连接即可访问已有的 DSH 会话。远程会话的消息与运行记录由 DSH 保存。详见 [DSH 远程后端首版计划](./docs/superpowers/plans/2026-11-24-dsh-remote-backend-v1-plan.md)。
+| Android 产品 | 安装身份 | 可用能力 |
+| --- | --- | --- |
+| Standard | `com.example.ai_chat` | 本地 App Agent，可使用 DeepSeek 等模型。使用系统选图，不申请读取整个相册。 |
+| Labs | `com.example.ai_chat.labs` | 同一套 App Agent，另有远端 DSH 和可选的 Android arm64 端内宿主。 |
 
-带端内载荷的 Android arm64 调试构建会在「设置 → DSH 后端」显示「端内 DSH」。App 启动回环 Gateway，聊天仍通过同一 DSH 后端处理。新对话通过全局开关选择 DSH，已有会话按宿主身份绑定。端内数据存放在 App 私有目录，重启宿主后可继续读取。载荷构建与调试步骤见 [Android 端内 DSH 调试接入计划](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)。
+Standard 沿用原包名。同签名覆盖升级后，旧的外部会话保留原绑定，打开时会提示不可用，可以另开本地对话。两版可以并装，数据和授权各自独立。安装 Labs 不会搬走 Standard 的旧会话、密钥或端内宿主数据。请保留原安装及其可恢复版本。
 
-Android 双产品仍在规划中。Standard 面向应用内任务，Labs 将先承接现有 DSH，再逐步验证 Linux 工具环境与经授权的手机操作。当前构建方式不变。详见[双产品架构设计](docs/superpowers/specs/2026-12-27-standard-labs-architecture.md)和[分阶段实施计划](docs/superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。
+在 Labs 打开「设置 → Agent 后端」。远端连接使用自己控制的 `dsh web --no-open` 生成的启动地址。端内启动需[先准备 Android 载荷](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)。验证成功后才能开启「新对话使用 DSH」。此开关只影响后续新建的对话。重新启动后需连接原宿主才能读回其历史。远端启动令牌仅存于进程内，端内 API Key 仍使用 Labs 私有偏好。请只在受控环境中测试。
+
+两版共享启动、聊天与展示契约。Standard 入口没有 DSH 依赖，Labs 在启动时注册扩展。现有端内宿主运行 Node，Linux 环境和手机操作仍在后续阶段。详见[会话后端边界](docs/architecture/chat-session-backend-boundary.md)、[双产品架构](docs/superpowers/specs/2026-12-27-standard-labs-architecture.md)与[分阶段计划](docs/superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。
 
 工具执行结果通过 [ToolResultContextProjector](lib/services/tool_result_context_projector.dart) 进入下一次规划。`Read` 保留行号、正文和分页边界，目录和搜索工具保留命中或空结果。提醒、日历和分享使用宿主实际确认的状态，区分打开应用、已复制、发起分享、用户取消和已创建。作品和生成图可供展示时，提示模型结合图文完成交付，是否已成功渲染需要单独验证。
 
@@ -215,7 +220,13 @@ Android 双产品仍在规划中。Standard 面向应用内任务，Labs 将先�
 
 ```bash
 fvm flutter pub get
-fvm flutter run
+# Android，按需任选一个。覆盖安装前均会重建 Debug。
+bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
+ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
+ANDROID_PRODUCT=labs DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
+  bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
+# iOS、桌面或 Web 默认启动 Standard
+fvm flutter run -d macos
 ```
 
 常用命令：
@@ -325,7 +336,9 @@ bash scripts/android_install_debug.sh "$device"
 - 时间线投影完成后，`TurnPresentationPolicy` 按原顺序归组相邻的思考和工具步骤。显示偏好与单次展开状态由 Riverpod 管理，保留原始消息、工具记录和模型上下文。
 - `finalAnswer` 只负责最终 truth takeover：在落盘 completed assistant message 前清空对应 runtime preview，避免运行中 preview 与最终回答双轨并存
 - provider adapter / runtime / live capability matrix 的详细边界见 [docs/architecture/provider-adapter-runtime-and-live-matrix.md](./docs/architecture/provider-adapter-runtime-and-live-matrix.md)
-- 本地默认配置位于 [config/local_defaults.json](./config/local_defaults.json)
+- 公共资源只包含 [默认配置示例](config/local_defaults.example.json)。Android 与 Apple 本地 Debug 可加载未跟踪的 `config/local_defaults.json`。缺少配置时在设置中手动添加模型。CI 请勿注入真实密钥。
+- 在 macOS 运行 `bash scripts/build_ios_release.sh` 可生成未签名的 Standard 检查包。脚本在独立副本中去掉集成测试插件，并检查依赖、插件和资源。该包仅用于内部验收。
+- Web Debug 本地开发可从回环站点加载私有配置。调试用例通过 `--dart-define="DEBUG_CASES_BASE64=$(base64 < assets/debug/test_cases.json | tr -d '\n')"` 注入。Web 发布使用 `bash scripts/build_web_release.sh`，只分发脚本打印的独立目录。普通 Web 构建会复制开发机 `web/` 下的本地文件。
 
 ## 测试与自动化
 

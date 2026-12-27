@@ -1,6 +1,6 @@
 # Android 端内 DSH 调试接入计划
 
-1. 为固定版本的 DSH 载荷增加 Android 打包入口，锁定 Node 与共享库，应用三处已验证的适配。产物只加入显式启用的调试构建。
+1. 为固定版本的 DSH 载荷增加 Android 打包入口，锁定 Node 与共享库，应用三处已验证的适配。载荷仅加入明确指定目录的 Labs Debug 构建。
 2. 用 Android 宿主管理回环 Gateway 的启动与退出，将进程级凭证传给现有 Flutter Gateway 客户端。端内会话按本机数据目录的稳定身份绑定。
 3. 用 Android 模拟器验证打包产物、Flutter 接线、真实模型流式回复及重启恢复。验证范围从文本会话开始，再覆盖问答和并行会话。
 
@@ -16,11 +16,13 @@ Android 宿主需要 arm64 和 Android 11 或更新版本。`scripts/dsh_android
 python3 scripts/dsh_android/build.py \
   --compiler "$ANDROID_NDK_COMPILER" \
   --output build/dsh-android
-DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
+ANDROID_PRODUCT=labs DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
   bash scripts/android_install_debug.sh "$ANDROID_EMULATOR_SERIAL"
 ```
 
-在应用的「设置 → DSH 后端」先单独配置 DeepSeek API Key，再单独启动「端内 DSH」。API Key 保存在应用本地设置中，清空后启动会使用 DSH 已有凭据。开启「新对话使用 DSH」后，新会话交给当前 DSH 宿主。重开应用后从同一设置入口启动宿主，即可访问原会话。远程入口继续接受电脑端启动地址，端内和远程的会话各自归属原宿主。
+在 Labs 的「设置 → Agent 后端」先单独配置 DeepSeek API Key，再单独启动「端内 DSH」。API Key 保存在应用本地设置中，清空后启动会使用 DSH 已有凭据。开启「新对话使用 DSH」后，新会话交给当前 DSH 宿主。重开应用后从同一设置入口启动宿主，即可访问原会话。远程入口继续接受电脑端启动地址，端内和远程的会话各自归属原宿主。
+
+Labs 使用独立安装身份，不能直接访问 Standard 或分包前原应用目录中的会话。请保留原安装数据。升级与恢复边界见[第一阶段验收记录](2026-12-27-standard-labs-verification.md)。
 
 ## 验证记录
 

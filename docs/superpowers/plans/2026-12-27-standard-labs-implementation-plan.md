@@ -1,10 +1,10 @@
 # Standard 与 Labs 分阶段实施计划
 
-2026-12-27 · 待实施 · [架构、数据归属与权限设计](../specs/2026-12-27-standard-labs-architecture.md)
+2026-12-27 · 第一阶段已实施，设备验收进行中 · [架构、数据归属与权限设计](../specs/2026-12-27-standard-labs-architecture.md)
 
 **首个里程碑**是在同一台 Android 手机上并存 Standard 和 Labs。Standard 可脱离 DSH 构建、升级和使用，Labs 能重现现有 DSH 对话与恢复流程。第一阶段不引进 Linux 根文件系统、设备控制权限或新的远程执行能力。
 
-下列复选框表示未来实施工作。本轮只完成设计。目标路径、脚本变量和 Flavor 命令要在相应任务完成后才可使用。
+勾选表示该项实现和对应检查已完成。未勾选项可能已交付代码，尚缺部分验证。见[第一阶段验收记录](2026-12-27-standard-labs-verification.md)，其中区分模拟器、真机、未签名检查包和实际发布。
 
 ## 路线与依赖
 
@@ -24,10 +24,10 @@
 
 ### 1.0 固定现有行为和升级样本
 
-- [ ] 记录基线提交、`.fvmrc`、锁文件、JDK、目标 SDK、ABI、已安装应用身份和签名指纹。只记录构建元数据，不采集真实对话或密钥。检查工作区与暂存区，保留其他任务的改动。
-- [ ] 在干净的构建目录复现原有 Android Debug、Release 和可选的带载荷 Debug 包。记录合并 Manifest、运行时依赖、Flutter 插件、DEX、JNI、资源清单、包体积和冷启动。区分已有文件与本轮新生成的包。
-- [ ] 用测试数据建立四类会话。普通本地会话带草稿、记忆和附件，挂起的本地会话带待回答或审批，外部会话保留宿主标识，异常会话带未知或损坏的绑定。加入一个有私有存储的 HTML 小应用。
-- [ ] 保存原提交的 DSH 恢复验证路径。对需要保全的旧安装，先确认可读回的内容和同签名恢复手段。不得把覆盖真实用户设备当成第一次迁移演练。
+- [x] 记录基线提交、`.fvmrc`、锁文件、JDK、目标 SDK、ABI、已安装应用身份和签名指纹。只记录构建元数据，不采集真实对话或密钥。检查工作区与暂存区，保留其他任务的改动。
+- [x] 在干净的构建目录复现原有 Android Debug、Release 和可选的带载荷 Debug 包。记录合并 Manifest、运行时依赖、Flutter 插件、DEX、JNI、资源清单、包体积和冷启动。区分已有文件与本轮新生成的包。
+- [x] 用测试数据建立四类会话。普通本地会话带草稿、记忆和附件，挂起的本地会话带待回答或审批，外部会话保留宿主标识，异常会话带未知或损坏的绑定。加入一个有私有存储的 HTML 小应用。
+- [x] 保存原提交的 DSH 恢复验证路径。对需要保全的旧安装，先确认可读回的内容和同签名恢复手段。不得把覆盖真实用户设备当成第一次迁移演练。
 
 验收材料包括版本化的测试夹具、可重跑的命令与脱敏基线。设备快照、APK、真实数据库和凭据留在仓库之外。
 
@@ -35,37 +35,38 @@
 
 **主要文件**为 `lib/main.dart`、`lib/bootstrap/`、`lib/providers/chat_providers.dart`、`lib/services/chat_backends/`、`lib/pages/settings_page.dart`、`lib/repositories/app_settings_repository.dart`。新增 `lib/labs/dsh/` 和两个可分别测试的产品装配函数。
 
-- [ ] 先添加按产品创建真实启动容器的测试，验证共享入口没有 Labs 依赖。再提取共用的启动函数、路由构造及本地运行时工厂。在 `AppBootstrapScope` 首次构造容器时合并覆盖项，保留 `bootstrap.first_frame` 先于初始化的现有行为。验证同一容器内的设置、控制器与会话投影看到一致的产品参数。
-- [ ] 将 DSH 协议、连接提供者、密钥访问和设置组件移入 Labs。保留现有传输契约和后端 ID。共享层只接收可选区域和后端解析接口，不向公共 settings repository 添加实验功能。
-- [ ] 分离产品支持、后端连接和执行授权。测试注册表、草稿默认值、当前会话能力在连接和断开后同步更新。保留每次本地执行独立的 `TurnHarness`、并发配额和审批恢复。
-- [ ] 为 Labs 增加明确状态。未配置、未打包、不支持、启动中、验证失败、可用分别显示。验证成功前不可把新会话交给 DSH。检查多会话运行、断开与晚到回调。连接验证失败不影响自研 Agent。
-- [ ] 按[界面验证清单](../../../.agents/skills/flutter-ui-design/references/review.md)验收状态摘要和连接管理面板。覆盖窄屏、长宿主名、双倍字号、不同配色、读屏与减少动态效果。检查启动和验证期间停顿时的多个实际帧、取消编辑、重复点按、返回原草稿和失败后重试。
-- [ ] 为设置页的后端区、启动按钮、新建默认开关设置稳定键。两套测试分别注入真实产品装配，避免 `skip` 隐藏 Labs 回归。macOS 远端用例改为仅测试使用的远端入口，Android 用例显式绑定 Labs。
-- [ ] 增加依赖方向检查，解析 Dart 的 `import/export/part`、条件导入和 package URI，并遍历传递闭包。用间接导入和导出文件作为失败样本。避免用单次文本搜索充当证明。
+- [x] 先添加按产品创建真实启动容器的测试，验证共享入口没有 Labs 依赖。再提取共用的启动函数、路由构造及本地运行时工厂。在 `AppBootstrapScope` 首次构造容器时合并覆盖项，保留 `bootstrap.first_frame` 先于初始化的现有行为。验证同一容器内的设置、控制器与会话投影看到一致的产品参数。
+- [x] 将 DSH 协议、连接提供者、密钥访问和设置组件移入 Labs。保留现有传输契约和后端 ID。共享层只接收可选区域和后端解析接口，不向公共 settings repository 添加实验功能。
+- [x] 分离产品支持、后端连接和执行授权。测试注册表、草稿默认值、当前会话能力在连接和断开后同步更新。保留每次本地执行独立的 `TurnHarness`、并发配额和审批恢复。
+- [x] 为 Labs 增加明确状态。未配置、未打包、不支持、启动中、验证失败、可用分别显示。验证成功前不可把新会话交给 DSH。检查多会话运行、断开与晚到回调。连接验证失败不影响自研 Agent。
+- [x] 按[界面验证清单](../../../.agents/skills/flutter-ui-design/references/review.md)验收状态摘要和连接管理面板。覆盖窄屏、长宿主名、双倍字号、不同配色、读屏与减少动态效果。检查启动和验证期间停顿时的多个实际帧、取消编辑、重复点按、返回原草稿和失败后重试。
+- [x] 为设置页的后端区、启动按钮、新建默认开关设置稳定键。两套测试分别注入真实产品装配，避免 `skip` 隐藏 Labs 回归。macOS 远端用例改为仅测试使用的远端入口，Android 用例显式绑定 Labs。
+- [x] 增加依赖方向检查，解析 Dart 的 `import/export/part`、条件导入和 package URI，并遍历传递闭包。用间接导入和导出文件作为失败样本。避免用单次文本搜索充当证明。
 
 本步保留现有开发入口的可用性，在 1.3 同步切换生产入口与原生变体。测试优先复用 `test/bootstrap/app_bootstrap_scope_test.dart`、`test/pages/chat_page_startup_test.dart`、`test/pages/settings_page_test.dart`、`test/services/dsh_session_backend_test.dart` 和 `test/services/dsh_projection_test.dart`。
 
 ### 1.2 先处理旧会话与不可用后端
 
-- [ ] 在 `ChatGroup.fromMap`、`ChatBackendRegistry` 和会话提供者覆盖已支持、未连接、不支持、绑定损坏四类情况。未知非空 ID 不改写。有外部引用但 ID 为空时拒绝执行。仅原有无外部引用的本地记录使用缺省值，不改数据库版本。
-- [ ] 检查 `ChatSessionCoordinator` 的最新会话、选组、建草稿、外部草稿落库、历史、翻页和移除。Standard 启动优先打开可用会话。用户从抽屉、搜索、通知明确进入旧外部记录时显示不可用及新建本地对话选项。
-- [ ] 在 `ChatController`、交互协调器、`ChatSendCoordinator` 再次读取会话的路径和 `ChatInput` 同时验证。失联时禁止发送、审批和转交本地，保留编辑内容。外部草稿首次发送期间切换会话不得把内容写给新会话。
-- [ ] `ChatTurnRepository.interruptAbandonedTurns` 只检查本地会话。外部记录不占本地运行槽，不改写预览和审批。恢复草稿、通知、系统分享只回到原属会话，不自动执行。
-- [ ] 将连接代次与现有会话展示代次一起验证。模拟旧宿主 A 与新宿主 B 返回相同会话 ID、重连端口变化、切后台等待授权、删除后回包和重复确认。仅原宿主与当前执行能消费对应回执。
+- [x] 在 `ChatGroup.fromMap`、`ChatBackendRegistry` 和会话提供者覆盖已支持、未连接、不支持、绑定损坏四类情况。未知非空 ID 不改写。有外部引用但 ID 为空时拒绝执行。仅原有无外部引用的本地记录使用缺省值，不改数据库版本。
+- [x] 检查 `ChatSessionCoordinator` 的最新会话、选组、建草稿、外部草稿落库、历史、翻页和移除。Standard 启动优先打开可用会话。用户从抽屉、搜索、通知明确进入旧外部记录时显示不可用及新建本地对话选项。
+- [x] 在 `ChatController`、交互协调器、`ChatSendCoordinator` 再次读取会话的路径和 `ChatInput` 同时验证。失联时禁止发送、审批和转交本地，保留编辑内容。外部草稿首次发送期间切换会话不得把内容写给新会话。
+- [x] `ChatTurnRepository.interruptAbandonedTurns` 只检查本地会话。外部记录不占本地运行槽，不改写预览和审批。恢复草稿、通知、系统分享只回到原属会话，不自动执行。
+- [x] 将连接代次与现有会话展示代次一起验证。模拟旧宿主 A 与新宿主 B 返回相同会话 ID、重连端口变化、切后台等待授权、删除后回包和重复确认。仅原宿主与当前执行能消费对应回执。
 
 回归锚点包括 `test/database/database_helper_test.dart`、`test/providers/chat_recovery_test.dart`、`test/providers/composer_draft_test.dart`、`test/controllers/chat_controller_test.dart` 和 `test/services/simulated_turn_projection_integration_test.dart`。断言要包含本地执行次数为零、外部历史未写入本地 turn 表和草稿仍可编辑，不能只验证按钮隐藏。
 
 ### 1.3 同步切换 Android 构建、安装与 CI 入口
 
-- [ ] 在 `android/app/build.gradle.kts` 创建 `standard`、`labs` 两个 Flavor。配对 `lib/main.dart` 和 `lib/main_labs.dart`。保留 namespace、Standard 包名、版本号来源和预览后缀。给 Labs 独立图标、应用名称和 `.labs` 后缀。检查 provider authority、分享目标、通知点击和应用内路径使用正确安装身份。
-- [ ] `labsRelease` 显式移除默认调试签名，生成未签名检查包。约束 Profile 和测试变体，拒绝 Labs 与 `androidDelivery=preview/unsigned` 的组合。入口校验按选中变体执行，检查实际 Dart target 与原生 Flavor，禁止依赖调用方自报的第二个产品字符串。
-- [ ] 移动 `AndroidDshHost.kt`、通道处理和清理到 `src/labs`。`src/standard` 只提供无操作的注册实现。主 Activity 继续注册附件、通知、语音、小应用识别等公共服务。原生测试证明 Standard 不注册 DSH 通道，Labs 重建 Activity 不重复注册。
-- [ ] 仅将 `scripts/dsh_android/build.py` 的输出挂入 Labs 任务。环境变量未设置时 Labs 可无载荷构建。变量指向无效目录、摘要不符或缺库时带载荷任务失败。Standard 即便继承错误变量也应独立构建。构建带载荷 Labs 后不清缓存直接构建 Standard，再反向验证。
-- [ ] 修改 `scripts/android_install_debug.sh`。保留现有位置参数，引入 `ANDROID_PRODUCT`，缺省取 `standard`。未知值立即失败。`ANDROID_DEBUG_TARGET` 保留测试用途，按产品验证测试入口。按产品重建并核对唯一目标 APK 的包名及调试标志，再按原方式覆盖安装。禁止回退到旧文件名或卸载。
-- [ ] `scripts/android_capture_app_log.sh` 已支持 `APP_PACKAGE`。协调产品与显式包名，冲突时拒绝清日志。启动、强停、测试文件、日志导出使用同一安装身份，启动 Activity 通过解析或完整类名确定。移动设备测试不可串用两个包的状态。
-- [ ] 同步修改 `.github/workflows/regression.yml`、`scripts/ci/package_android.py` 与对应单测。原 `android` 步骤实际构建 Standard Debug，保留历史检查。运行 Labs Debug 编译，不依赖真实密钥或大载荷。预览、未签名候选、跨作业传递和签名全部绑定 Standard 的实际路径，先拒绝 Labs 进入这些作业。
+- [x] 在 `android/app/build.gradle.kts` 创建 `standard`、`labs` 两个 Flavor。配对 `lib/main.dart` 和 `lib/main_labs.dart`。保留 namespace、Standard 包名、版本号来源和预览后缀。给 Labs 独立图标、应用名称和 `.labs` 后缀。检查 provider authority 和应用内路径使用正确安装身份。
+- [ ] 在真机确认分享目标与通知点击只进入用户选择的产品。
+- [x] `labsRelease` 显式移除默认调试签名，生成未签名检查包。约束 Profile 和测试变体，拒绝 Labs 与 `androidDelivery=preview/unsigned` 的组合。入口校验按选中变体执行，检查实际 Dart target 与原生 Flavor，禁止依赖调用方自报的第二个产品字符串。
+- [x] 移动 `AndroidDshHost.kt`、通道处理和清理到 `src/labs`。`src/standard` 只提供无操作的注册实现。主 Activity 继续注册附件、通知、语音、小应用识别等公共服务。原生测试证明 Standard 不注册 DSH 通道，Labs 重建 Activity 不重复注册。
+- [x] 仅将 `scripts/dsh_android/build.py` 的输出挂入 Labs 任务。环境变量未设置时 Labs 可无载荷构建。变量指向无效目录、摘要不符或缺库时带载荷任务失败。Standard 即便继承错误变量也应独立构建。构建带载荷 Labs 后不清缓存直接构建 Standard，再反向验证。
+- [x] 修改 `scripts/android_install_debug.sh`。保留现有位置参数，引入 `ANDROID_PRODUCT`，缺省取 `standard`。未知值立即失败。`ANDROID_DEBUG_TARGET` 保留测试用途，按产品验证测试入口。按产品重建并核对唯一目标 APK 的包名及调试标志，再按原方式覆盖安装。禁止回退到旧文件名或卸载。
+- [x] `scripts/android_capture_app_log.sh` 已支持 `APP_PACKAGE`。协调产品与显式包名，冲突时拒绝清日志。启动、强停、测试文件、日志导出使用同一安装身份，启动 Activity 通过解析或完整类名确定。移动设备测试不可串用两个包的状态。
+- [x] 同步修改 `.github/workflows/regression.yml`、`scripts/ci/package_android.py` 与对应单测。原 `android` 步骤实际构建 Standard Debug，保留历史检查。运行 Labs Debug 编译，不依赖真实密钥或大载荷。预览、未签名候选、跨作业传递和签名全部绑定 Standard 的实际路径，先拒绝 Labs 进入这些作业。
 
-**未来脚本接口**沿用项目 Android 安装约定。下列命令仅用于实现后的调试验收，在受控设备上按需执行。
+**调试安装与日志**沿用项目 Android 安装约定。在受控设备上选择对应命令。
 
 ```bash
 bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
@@ -80,22 +81,25 @@ APP_PACKAGE=com.example.ai_chat.labs \
 
 ### 1.4 收窄资源、权限和外部入口
 
-- [ ] `pubspec.yaml` 改为公开资源显式清单。将私有默认配置和调试用例从通用打包中移出。为 Android Debug、iOS Debug 和其他开发入口提供对应的仅调试加载路径，沿用现有 JSON 格式与测试用例来源。禁止临时改写跟踪文件、在 Release 中嵌入秘密或构建后删除已签名包内容。正式 Web 关闭私有路径回退。
-- [ ] 核验 `lib/repositories/llm_local_defaults.dart` 和设置回退。无私有文件时可首启、添加提供方、设置模型。原有选择不覆盖。无凭据的搜索、图片生成和语音引擎须明确不可用。验证 iOS 本机选择、云端实际使用与隐私告知，保留测试脚本的独立凭据注入。
-- [ ] 调试路由只在 Debug 装配。同步检查 `lib/main.dart`、`lib/widgets/chat_drawer.dart`、`lib/pages/chat_page.dart`，防止入口失效或通过 URI 直达。使用 `test/main_initial_route_test.dart` 验证实际路由集合，覆盖路径、片段和未知路由。
-- [ ] Android Standard 在 `chat_photo_sheet.dart` 单独拆出“最近照片”条件，使用系统选图。检查 `photo_manager` 合并权限及 `chat_attachment_gallery_save_service.dart` 的字节图片和 iOS 保存路径。Android 如有需要使用原生仅写入路径。验证不授权读取相册也能拍照、选图、分享和保存。
-- [ ] 检查 `ApplicationCapabilities`、`ApplicationSession`、`ApplicationPage` 和会话文件入口。旧应用、篡改声明、脚本伪造方法、后台页面及迟到回调都不能进入 Labs 执行器。普通用户主动使用的 OCR、扫码、分享和草稿回填保持可用。
+- [x] `pubspec.yaml` 改为公开资源显式清单。将私有默认配置和调试用例从通用打包中移出。为 Android Debug、iOS Debug 和其他开发入口提供对应的仅调试加载路径，沿用现有 JSON 格式与测试用例来源。禁止临时改写跟踪文件、在 Release 中嵌入秘密或构建后删除已签名包内容。正式 Web 关闭私有路径回退。
+- [x] 核验 `lib/repositories/llm_local_defaults.dart` 和设置回退。无私有文件时可首启、添加提供方、设置模型。原有选择不覆盖。保留测试脚本的独立凭据注入。
+- [ ] 在真机逐项验收无凭据的搜索、图片生成和语音引擎提示，以及 iOS 本机选择、云端实际使用与隐私告知。
+- [x] 调试路由只在 Debug 装配。同步检查 `lib/main.dart`、`lib/widgets/chat_drawer.dart`、`lib/pages/chat_page.dart`，防止入口失效或通过 URI 直达。使用 `test/main_initial_route_test.dart` 验证实际路由集合，覆盖路径、片段和未知路由。
+- [x] Android Standard 在 `chat_photo_sheet.dart` 单独拆出“最近照片”条件，使用系统选图。检查 `photo_manager` 合并权限及 `chat_attachment_gallery_save_service.dart` 的字节图片和 iOS 保存路径。Android 在支持的系统上使用原生仅写入路径。
+- [ ] 在真机验证不授权读取相册也能拍照、选图、分享和保存。
+- [x] 检查 `ApplicationCapabilities`、`ApplicationSession`、`ApplicationPage` 和会话文件入口。旧应用、篡改声明、脚本伪造方法、后台页面及迟到回调都不能进入 Labs 执行器。普通用户主动使用的 OCR、扫码、分享和草稿回填保持可用。
 
 验收复用 `test/repositories/llm_local_defaults_test.dart`、`test/repositories/app_settings_repository_test.dart`、`test/services/attachments/chat_attachment_gallery_save_service_test.dart`、`test/services/application/` 和 `integration_test/application_runtime_test.dart`。系统授权与真实 WebView 行为需要设备验证。
 
 ### 1.5 把隔离要求变成自动检查
 
-- [ ] 在 `scripts/ci/` 维护一份代码评审可见的产品清单，记录允许的入口、包名、交付渠道、签名要求、组件与权限、原生库、Flutter 资源、插件和可选载荷。构建脚本传入明确的期望值。检查器独立解析产物，遇到未知变体、读取失败和必需证据缺失均失败。
-- [ ] 增加 APK 与 AAB 检查。APK 解析编译后的 Manifest、所有 DEX、JNI 与 assets，结合 R8 映射和 Gradle 依赖报告查宿主残留。AAB 核查全部模块、配置拆分及生成安装包的合并结果。单独核对示例配置、签名材料和调试用例。区分合法的 DeepSeek 模型配置与 DSH 实现。
-- [ ] 为检查器增加正反例。对受控夹具分别加入一个多余权限、一个导出服务、一份重命名宿主实现、私有配置占位、调试资源和错误包名，逐个证明确实阻断。测试无载荷 Labs、带完整载荷 Labs 和损坏载荷。不得用真实秘密作为样本。
-- [ ] 扩展 [回归工作流](../../../.github/workflows/regression.yml)。保留 `verify` 的静态分析、离线测试、历史门槛和真实 Standard Debug 构建。两个产品的编译可分作业缓存，另设一次同目录连续构建。普通 PR 可用无载荷 Labs 和离线夹具，阶段验收另跑真实载荷。
-- [ ] 预览仅允许 `standardRelease + androidDelivery=preview`，核对 `com.example.ai_chat.ci`。正式标签仅允许 `standardRelease + androidDelivery=unsigned`，核对 `com.example.ai_chat` 和版本。按 artifact ID 传递已检查的 `app-standard-release.apk`，签名作业复核相同摘要、标签、目标证书及成品。签名使用现有受保护环境，校验程序与清单纳入该作业的稀疏检出。Labs 不上传、不签名、不创建发布草稿。
-- [ ] 在 macOS 环境复核 iOS Runner 的 `Info.plist`、插件、Frameworks、Flutter assets 与签名权限。Web 检查静态资源并确认没有私有配置请求。主机不支持的检查单列证据，不以 Android 结果代替。
+- [x] 在 `scripts/ci/` 维护一份代码评审可见的产品清单，记录允许的入口、包名、交付渠道、签名要求、组件与权限、原生库、Flutter 资源、插件和可选载荷。构建脚本传入明确的期望值。检查器独立解析产物，遇到未知变体、读取失败和必需证据缺失均失败。
+- [x] 增加 APK 与 AAB 检查。APK 解析编译后的 Manifest、所有 DEX、JNI 与 assets，结合 R8 映射和 Gradle 依赖报告查宿主残留。AAB 核查全部模块、配置拆分及生成安装包的合并结果。单独核对示例配置、签名材料和调试用例。区分合法的 DeepSeek 模型配置与 DSH 实现。
+- [x] 为检查器增加正反例。对受控夹具分别加入一个多余权限、一个导出服务、一份重命名宿主实现、私有配置占位、调试资源和错误包名，逐个证明确实阻断。测试无载荷 Labs、带完整载荷 Labs 和损坏载荷。不得用真实秘密作为样本。
+- [x] 扩展 [回归工作流](../../../.github/workflows/regression.yml)。保留 `verify` 的静态分析、离线测试、历史门槛和真实 Standard Debug 构建。两个产品的编译可分作业缓存，另设一次同目录连续构建。普通 PR 可用无载荷 Labs 和离线夹具，阶段验收另跑真实载荷。
+- [x] 预览仅允许 `standardRelease + androidDelivery=preview`，核对 `com.example.ai_chat.ci`。正式标签仅允许 `standardRelease + androidDelivery=unsigned`，核对 `com.example.ai_chat` 和版本。按 artifact ID 传递已检查的 `app-standard-release.apk`，签名作业复核相同摘要、标签、目标证书及成品。签名使用现有受保护环境，校验程序与清单纳入该作业的稀疏检出。Labs 不上传、不签名、不创建发布草稿。
+- [x] 在 macOS 环境复核 iOS Runner 的 `Info.plist`、插件、Frameworks、Flutter assets 与未签名状态。Web 检查静态资源并确认没有私有配置请求。主机不支持的检查单列证据，不以 Android 结果代替。
+- [ ] 用正式签名配置复核 iOS 可分发构建的签名权限。
 
 **构建矩阵**中 APK 是当前交付格式，Standard AAB 是商店候选的检查对象，第一期不增加商店上传。签名流程用测试夹具和受保护环境的已有证据验收，无需为演练推送标签。
 
@@ -111,7 +115,7 @@ APP_PACKAGE=com.example.ai_chat.labs \
 
 ### 1.6 验收、交付和回退
 
-在实现后的干净环境运行下列基础检查。示例使用仓库指定的 Flutter 3.35.7，若系统版本不同，Flutter 与 Dart 命令切换到对应 FVM 工具。历史回归结果参数按 [CI 说明](../../ci/README.md) 取真实步骤结果，不能用手写成功值覆盖失败。
+在干净环境运行下列基础检查。示例使用仓库指定的 Flutter 3.35.7，若系统版本不同，Flutter 与 Dart 命令切换到对应 FVM 工具。历史回归结果参数按 [CI 说明](../../ci/README.md) 取真实步骤结果，不能用手写成功值覆盖失败。
 
 ```bash
 set -e
@@ -119,16 +123,23 @@ python3 scripts/lint_private_paths.py --all
 python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
 flutter pub get --enforce-lockfile
 dart analyze analysis_options.yaml lib test integration_test scripts tool
+dart run tool/check_product_imports.dart
 mkdir -p build/ci
 flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
   --file-reporter json:build/ci/tests.json -r expanded
+export CI=true
 flutter build apk --debug --no-pub --flavor standard -t lib/main.dart
+python3 -B scripts/ci/audit_android.py standardDebug
 flutter build apk --debug --no-pub --flavor labs -t lib/main_labs.dart
+python3 -B scripts/ci/audit_android.py labsDebug
 flutter build apk --release --flavor labs -t lib/main_labs.dart
+python3 -B scripts/ci/audit_android.py labsRelease
 ORG_GRADLE_PROJECT_androidDelivery=unsigned \
   flutter build apk --release --flavor standard -t lib/main.dart
+python3 -B scripts/ci/audit_android.py standardRelease
 ORG_GRADLE_PROJECT_androidDelivery=unsigned \
   flutter build appbundle --release --flavor standard -t lib/main.dart
+python3 -B scripts/ci/audit_android.py standardBundle
 git diff --exit-code -- pubspec.lock
 ```
 
@@ -145,9 +156,9 @@ git diff --exit-code -- pubspec.lock
 | A5 | Standard 与 Labs 分别拒绝相册读取、取消系统选择、从历史打开小应用、尝试未声明方法 | 用户选取的内容可正常使用，取消无副作用。旧页面和脚本不能借 Labs 权限执行 |
 | A6 | 模拟签名冲突、损坏载荷、错用测试入口、回退旧版本 | 覆盖失败保持原安装，错误可诊断。使用同签名且允许升级的恢复构建验证旧记录，禁止自动降级或清数据 |
 
-- [ ] 在 `integration_test/dsh_android_test.dart` 验证带载荷的启动、交互、两会话和恢复。使用 `integration_test/dsh_macos_test.dart` 验证测试专用远端入口。原有查找键随设置组件一起更新。涉及测试凭据和重启标记的文件只在目标测试包内短期存在。
-- [ ] 运行现有 HTML 小应用与可视化回归，验证 iOS 默认启动、Web 固定源 `http://127.0.0.1:7357`、macOS 调试路径。若同时修改提供方适配或请求协议，另执行仓库规定的模拟与真实协议测试。
-- [ ] 更新 `README.md`、`AGENTS.md`、`docs/ci/README.md`、会话后端和项目架构文档、待办与历史映射。标注已交付能力、命令、当前限制及真实验证范围。逐单元检查暂存差异和私有路径，按仓库约定本地提交。
+- [x] 在 `integration_test/dsh_android_test.dart` 验证带载荷的启动、交互、两会话和恢复。使用 `integration_test/dsh_macos_test.dart` 验证测试专用远端入口。原有查找键随设置组件一起更新。涉及测试凭据和重启标记的文件只在目标测试包内短期存在。
+- [x] 运行现有 HTML 小应用与可视化回归，验证 iOS 默认启动、Web 固定源 `http://127.0.0.1:7357`、macOS 调试路径。若同时修改提供方适配或请求协议，另执行仓库规定的模拟与真实协议测试。
+- [x] 更新 `README.md`、`AGENTS.md`、`docs/ci/README.md`、会话后端和项目架构文档、待办与历史映射。标注已交付能力、命令、当前限制及真实验证范围。逐单元检查暂存差异和私有路径，按仓库约定本地提交。
 
 **第一阶段完成条件**为两条 Android 编译链、隔离矩阵、A1–A6 和相关回归都有可追溯的成功证据。任何包混入另一产品专属实现、错误转发、数据损失或未授权执行都停止该包交付。保留上次通过检查的构建输入及签名身份，按兼容版本号重建恢复包。若缺真机、凭据或某平台环境，对应项标为待验证，不以其他平台结果代替。
 

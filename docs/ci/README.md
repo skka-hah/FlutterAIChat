@@ -36,7 +36,7 @@
 
 ## 本地复核
 
-在仓库根目录使用 `.fvmrc` 指定的 SDK。如果本机版本不同，用 `fvm flutter` 和 `fvm dart` 执行对应命令。Android 构建需要 JDK 17 和 Android SDK。依赖下载可能需要联网，测试本身不需要提供方密钥。真实提供方契约测试继续按 [AGENTS.md](../../AGENTS.md) 单独运行。
+在仓库根目录使用 `.fvmrc` 指定的 SDK。如果本机版本不同，用 `fvm flutter` 和 `fvm dart` 执行对应命令。Android 构建需要 JDK 17 和 Android SDK。设置 `ANDROID_HOME`，并确保 SDK 中已安装 Build Tools 和含 `apkanalyzer` 的 Command-line Tools，供 Flutter 复核 AAB 符号文件。依赖下载可能需要联网，测试本身不需要提供方密钥。真实提供方契约测试继续按 [AGENTS.md](../../AGENTS.md) 单独运行。
 
 ```bash
 set -e
@@ -44,10 +44,13 @@ python3 scripts/lint_private_paths.py --all
 python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
 flutter pub get --enforce-lockfile
 dart analyze analysis_options.yaml lib test integration_test scripts tool
+dart run tool/check_product_imports.dart
 mkdir -p build/ci
 flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
   --file-reporter json:build/ci/tests.json -r expanded
-flutter build apk --debug --no-pub
+CI=true flutter build apk --debug --no-pub --flavor standard -t lib/main.dart
+CI=true python3 -B scripts/ci/audit_android.py standardDebug
+android/gradlew -p android :app:testStandardDebugUnitTest -Ptarget=lib/main.dart
 python3 scripts/ci/check_history.py build/ci/tests.json --checks \
   paths=success lockfile=success analyze=success android=success
 ```
@@ -77,9 +80,44 @@ python3 scripts/ci/check_history.py build/ci/tests.json --checks \
 - 缺少直接保护时第三、四列都填 `-`，末列记录原因。脚本检查各类的基线条数、重复描述、实际通过记录和总体比例。
 - 重命名、拆分或合并测试时先复核断言，再更新对应项。新增故障沿用原有四类。调整审计基线时同步核对表格与 [校验脚本](../../scripts/ci/check_history.py) 中的最低条数。
 
+## Android 隔离验收
+
+入口、包名和允许的调试测试见 [android_targets.json](../../scripts/android_targets.json)。[成品策略](../../scripts/ci/android_policy.json)限定渠道、签名类型、权限、组件、插件、原生库和资源。检查器核对实际编译依赖、编译后的 Manifest、全部 DEX、Flutter 快照与资源、JNI 和 Release 映射。AAB 还会通过当前 Android Gradle 插件自带的 bundletool 生成通用包及拆分包，核对各模块与拆分。构建后立即检查，下一次构建可能覆盖同路径文件或依赖报告。
+
+```bash
+set -e
+export CI=true
+flutter build apk --debug --flavor labs -t lib/main_labs.dart
+python3 -B scripts/ci/audit_android.py labsDebug
+android/gradlew -p android :app:testLabsDebugUnitTest -Ptarget=lib/main_labs.dart
+flutter build apk --release --flavor labs -t lib/main_labs.dart
+python3 -B scripts/ci/audit_android.py labsRelease
+ORG_GRADLE_PROJECT_androidDelivery=unsigned \
+  flutter build appbundle --release --flavor standard -t lib/main.dart
+python3 -B scripts/ci/audit_android.py standardBundle
+ORG_GRADLE_PROJECT_androidDelivery=unsigned \
+  flutter build apk --release --flavor standard -t lib/main.dart
+python3 -B scripts/ci/audit_android.py standardRelease
+```
+
+常规验证不设置 `DSH_ANDROID_BUNDLE_DIR`。在有真实载荷的受控环境额外运行下面两行，紧接着在同一输出目录重建 Standard 和无载荷 Labs，确认没有残留。标准包即使继承不存在的载荷路径也应能独立构建。
+
+```bash
+CI=true DSH_ANDROID_BUNDLE_DIR="$PWD/build/dsh-android" \
+  flutter build apk --debug --flavor labs -t lib/main_labs.dart
+python3 -B scripts/ci/audit_android.py labsDebug --payload
+```
+
+仅在全新专用模拟器上运行 [升级夹具](../../scripts/android_product_fixture.py)。用相同的 `--serial "$ANDROID_SERIAL" --state build/drill.json` 依次运行 `begin`、`seed`、`verify-standard`、`verify-labs`。在步骤之间用相应源码的 `bash scripts/android_install_debug.sh "$ANDROID_SERIAL"` 分别覆盖安装基线、Standard、Labs，最后一个加 `ANDROID_PRODUCT=labs`。安装后由夹具首次启动。演练回退时使用允许覆盖且签名一致的恢复构建，再运行 `verify-recovery`。夹具检查模拟器启动身份、UID、APK 摘要、真实冷启动与合成数据。保留状态文件，不得借用个人设备或删除原应用数据。
+
+## iOS 和 Web 隔离验收
+
+- 在安装了 Xcode 和 CocoaPods 的 macOS 主机运行 `bash scripts/build_ios_release.sh`。Flutter 3.35.7 的普通 iOS 构建仍可能登记 `integration_test`。脚本在独立目录中校验锁文件，按实际依赖图去掉该插件和仅由它引入的包，重新核对 Dart 与 Pod 锁、原生登记、Frameworks、隐私声明和资源。只输出未签名的 Runner，正式 Bundle ID、签名权限和设备行为仍需另验。
+- 运行 `bash scripts/build_web_release.sh`，仅使用脚本打印的新目录。脚本按清单复制公开输入，检查成品文件与入口。工作区的 `web/` 可能存在开发者本地文件，普通 `build/web` 不可直接发布。用干净浏览器上下文在 `http://127.0.0.1:7357` 检查首启、模型设置和网络请求，确认没有读取私有默认值和调试用例。
+
 ## Android 交付
 
-源码树只保留构建配置。APK 和签名材料都不提交到 Git。两条交付路径都依赖 `verify` 中的静态检查、离线测试、Debug 编译和历史覆盖校验。
+只有 Standard Release 可进入预览和正式签名。交付入口固定选取 `app-standard-release.apk`，预览和候选分开保存。Labs Release 仅作未签名检查。源码树只保留构建配置。APK 和签名材料都不提交到 Git。两条交付路径都依赖 `verify` 中的静态检查、离线测试、Debug 编译和历史覆盖校验。
 
 | 用途 | 触发条件 | 交付方式 |
 | --- | --- | --- |
@@ -102,7 +140,8 @@ python3 scripts/ci/check_history.py build/ci/tests.json --checks \
 ```bash
 set -e
 flutter pub get --enforce-lockfile
-ORG_GRADLE_PROJECT_androidDelivery=preview flutter build apk --release
+export ORG_GRADLE_PROJECT_androidDelivery=preview
+flutter build apk --release --flavor standard -t lib/main.dart
 git diff --exit-code -- pubspec.lock
 GITHUB_SHA="$(git rev-parse HEAD)" python3 scripts/ci/package_android.py preview
 ```

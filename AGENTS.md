@@ -17,7 +17,17 @@ This is a Flutter-based AI chat application with multi-group conversations, loca
   - `fvm flutter analyze`
   - `fvm flutter run`
 
+### Product boundaries
+
+- Standard starts at `lib/main.dart` and owns the existing Android application ID. Keep its transitive import graph free of Labs, including conditional exports and parts. Run `dart run tool/check_product_imports.dart` after changing entry points or shared providers.
+- Only `lib/main_labs.dart` installs Labs overrides. DSH settings, credentials and adapters belong under `lib/labs/`, Android host code under `android/app/src/labs/`. Do not add a runtime switch that enables Labs in Standard.
+- Resolve the current session owner before dispatching, paginating, restoring or confirming. Preserve unsupported external records and refuse invalid bindings. Never fall back to local Agent execution. Connection changes invalidate old callbacks and approvals.
+- Keep `scripts/android_targets.json`, Android flavors, `scripts/ci/android_policy.json`, installation scripts and CI checks aligned. Do not sign or publish Labs through Standard channels. Debug-only configuration and test cases stay out of common assets. Only distribute the Web output checked by `bash scripts/build_web_release.sh`.
+
 ### Running the App
+
+For Android installation use the debug script below. Other platforms default to Standard.
+
 ```bash
 # If active flutter == 3.35.7
 flutter run
@@ -33,12 +43,12 @@ fvm flutter run
   - **NEVER use `flutter install` or any uninstall/reinstall approach**
   - The script ensures debug APK is built and installed correctly with proper flags
   - This prevents issues like installing release builds which lack debug logging
-  - Example: `bash scripts/android_install_debug.sh AUUNW22B08000071`
+  - Standard is the default. For Labs use `ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"`. Supply `DSH_ANDROID_BUNDLE_DIR` only when testing the embedded Labs host. Use only registered `ANDROID_DEBUG_TARGET` test entry points.
 - Before installing a debug package to a real device, rebuild it first so the installed APK matches the latest workspace code
   - Prefer `bash scripts/android_install_debug.sh`
   - The script builds the latest debug APK, then installs with `adb install -r -t` only
   - It must not fall back to uninstall/reinstall automatically; if overwrite install fails, preserve the failure and inspect it
-  - If you need to run the steps manually, prefer `flutter build apk --debug` then `adb install -r -t build/app/outputs/flutter-apk/app-debug.apk`
+  - Verify the selected product and package. Never fall back to an unflavored or stale APK.
   - If the active flutter is not `3.35.7`, prefer the same build step with `fvm flutter`
 - When reinstalling on an Android real device, prefer overwrite install over uninstall/reinstall so app state is preserved unless a clean install is explicitly needed
 
@@ -130,7 +140,7 @@ fvm flutter test
 - Before each new repro, clear the existing `app.log` so the file contains only the current run's logs
 - After the repro completes, read `app.log` directly for analysis; treat `logcat` as supplemental only when file-log evidence is insufficient
 - When accessing the file from a connected Android device, prefer `adb shell run-as <package> ...` against the app-private `files/logs/app.log` path rather than long-running `logcat` capture
-- Current Android debug package is `com.example.ai_chat`, so the default commands are:
+- Labs uses `com.example.ai_chat.labs`. Set `ANDROID_PRODUCT=labs` for the log helper. The following examples use Standard, `com.example.ai_chat`.
   - clear: `adb -s <device_id> shell run-as com.example.ai_chat sh -c ': > /data/user/0/com.example.ai_chat/files/logs/app.log'`
   - inspect: `adb -s <device_id> shell run-as com.example.ai_chat sh -c 'cat /data/user/0/com.example.ai_chat/files/logs/app.log'`
   - export: `adb -s <device_id> shell run-as com.example.ai_chat sh -c 'cat /data/user/0/com.example.ai_chat/files/logs/app.log' > build/artifact-debug/<name>.log`
@@ -151,19 +161,15 @@ fvm flutter test
 
 - Keep APKs, app bundles and signing material out of Git. Use the [Android delivery workflow](docs/ci/README.md#android-交付) for isolated previews and signed release drafts.
 ```bash
-# Android
-# If active flutter == 3.35.7
-flutter build apk
+# Android. Prefix Flutter commands with fvm when using another active SDK.
+flutter build apk --debug --flavor standard -t lib/main.dart
+flutter build apk --debug --flavor labs -t lib/main_labs.dart
 
-# Otherwise
-fvm flutter build apk
+# Inspect the unsigned iOS Standard build without integration_test or local defaults.
+bash scripts/build_ios_release.sh
 
-# iOS
-# If active flutter == 3.35.7
-flutter build ios
-
-# Otherwise
-fvm flutter build ios
+# Distribute only the isolated Web directory printed by this command.
+bash scripts/build_web_release.sh
 ```
 
 ## Documentation Map
