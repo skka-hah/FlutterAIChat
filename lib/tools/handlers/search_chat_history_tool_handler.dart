@@ -82,6 +82,8 @@ class SearchChatHistoryToolHandler extends ToolHandler {
             ),
             'queries': ToolArgumentProperty(
               type: 'array',
+              minItems: 1,
+              maxItems: ToolExecutor.maxHistoryQueries,
               description:
                   'Search for 1–4 literal terms together. Omit query and range. Results share maxResults.',
               localizedDescription: LocalizedToolText(

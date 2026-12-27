@@ -120,6 +120,9 @@ void main() {
               reason: entry.key);
           if (entry.key == 'web_search') {
             expect(schema['properties']['queries']['type'], 'array');
+            expect(schema['properties']['queries']['minItems'], 1);
+            expect(schema['properties']['queries']['maxItems'], 4);
+            expect(schema['properties']['query'], isNot(contains('maxItems')));
             expect(schema['properties']['queries']['items']['type'], 'string');
           }
           for (final field in entry.value.keys) {
@@ -168,6 +171,8 @@ void main() {
         expect(schema['properties']['range']['enum'], contains('earliest'));
         final batch = schema['properties']['queries'];
         expect(batch['type'], 'array');
+        expect(batch['minItems'], 1);
+        expect(batch['maxItems'], 4);
         expect(batch['items']['type'], 'string');
       }
 

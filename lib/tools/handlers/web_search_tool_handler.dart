@@ -55,6 +55,8 @@ class WebSearchToolHandler extends ToolHandler {
             ),
             'queries': ToolArgumentProperty(
               type: 'array',
+              minItems: 1,
+              maxItems: WebSearchBatch.maxQueries,
               description:
                   'Instead of query, supply 1–${WebSearchBatch.maxQueries} independent search queries to run together.',
               localizedDescription: LocalizedToolText(
