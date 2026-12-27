@@ -95,10 +95,12 @@ class ConversationFile {
     final bytes = await file.readAsBytes();
     // An older shared location may have been overwritten by another chat.
     // Do not open or export that replacement as this conversation's file.
+    // Match the file tools' stat precision. File.lastModified can truncate
+    // fractional seconds on Apple platforms, even for an unchanged file.
     final version = _version;
     if (version != null &&
         (bytes.length != version.sizeBytes ||
-            (await file.lastModified()).millisecondsSinceEpoch !=
+            (await file.stat()).modified.millisecondsSinceEpoch !=
                 version.modifiedAtMillis)) {
       throw const FileSystemException('File version changed');
     }

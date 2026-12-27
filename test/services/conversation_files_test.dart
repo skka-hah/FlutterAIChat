@@ -297,6 +297,31 @@ void main() {
         expect(document.attachment?.documentTruncated, isTrue);
       });
 
+      test(
+          'reopens edits at file tool precision and rejects a stale millisecond',
+          () async {
+        final file = root.resolveFile('workspaces/shared/note.txt');
+        await file.parent.create(recursive: true);
+        // Use a real write. Setting the modification time by hand can round
+        // it to whole seconds and hide the difference on Apple platforms.
+        await file.writeAsString('edit');
+        final version =
+            FileToolSessionGuard().snapshotForStat(await file.stat());
+        Future<ConversationFile> edit(int stamp) async {
+          await result('Edit', {
+            'filePath': '$base/note.txt',
+            'fileVersion': {...version.toJson(), 'modifiedAtMillis': stamp},
+          });
+          return (await loadConversationFiles(history, chat)).single;
+        }
+
+        final current = await edit(version.modifiedAtMillis);
+        expect(utf8.decode(await current.readBytes(root)), 'edit');
+        final stale = await edit(version.modifiedAtMillis + 1);
+        await expectLater(
+            stale.readBytes(root), throwsA(isA<FileSystemException>()));
+      });
+
       test('only opens the recorded version of a shared output', () async {
         final other = await history
             .insertGroup(ChatGroup(title: 'B', workspaceId: workspace));

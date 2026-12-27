@@ -269,7 +269,7 @@ void main() {
           '${publisher.fileStorageService.rootDirectory.path}${data['sourcePath']}');
       expect(data['fileVersion'], {
         'sizeBytes': await file.length(),
-        'modifiedAtMillis': (await file.lastModified()).millisecondsSinceEpoch,
+        'modifiedAtMillis': (await file.stat()).modified.millisecondsSinceEpoch,
       });
       expect(ids.add(data['instanceId']), isTrue);
       expect(data, isNot(contains('source')));
