@@ -20,9 +20,11 @@ import '../services/artifact/artifact_source_sanitizer.dart';
 import '../services/artifact/artifact_theme_token_mapper.dart';
 import '../services/conversation_files.dart';
 import '../storage/local_chat_history.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
+import '../widgets/technical_content_surface.dart';
 
 /// Full-screen host. Only an explicit open reads or executes the saved file.
 class ApplicationPage extends ConsumerStatefulWidget {
@@ -261,25 +263,32 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
           subtitle: method == 'chat.attach' ? '保留已有内容，由你编辑和发送。' : null,
           bodyPadding: EdgeInsets.all(context.appThemeSpec.core.spacing.md),
           body: Builder(
-              builder: (sheet) =>
-                  Column(mainAxisSize: MainAxisSize.min, children: [
-                    if (text != null)
-                      Flexible(
-                          child: SingleChildScrollView(
-                        child:
-                            SizedBox(width: double.infinity, child: Text(text)),
-                      )),
-                    SizedBox(height: context.appThemeSpec.core.spacing.md),
-                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      TextButton(
-                          onPressed: () => Navigator.of(sheet).pop(false),
-                          child: const Text('取消')),
-                      SizedBox(width: context.appThemeSpec.core.spacing.sm),
-                      FilledButton(
-                          onPressed: () => Navigator.of(sheet).pop(true),
-                          child: Text(action)),
-                    ]),
-                  ])),
+              builder: (sheet) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (text != null)
+                          Flexible(
+                              child: SingleChildScrollView(
+                            child: SizedBox(
+                                width: double.infinity, child: Text(text)),
+                          )),
+                        SizedBox(height: context.appThemeSpec.core.spacing.md),
+                        Wrap(
+                            alignment: WrapAlignment.end,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: context.appThemeSpec.core.spacing.sm,
+                            children: [
+                              TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(sheet).pop(false),
+                                  child: const Text('取消')),
+                              FilledButton(
+                                  onPressed: () =>
+                                      Navigator.of(sheet).pop(true),
+                                  child: Text(action)),
+                            ]),
+                      ])),
         ) ??
         false;
   }
@@ -293,15 +302,19 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
         systemOverlayStyle: Theme.of(context).brightness == Brightness.dark
             ? SystemUiOverlayStyle.light
             : SystemUiOverlayStyle.dark,
+        titleSpacing: Navigator.of(context).canPop() ? spacing.xxs : spacing.lg,
         title: Text(widget.projection.title,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+            style: context.uiType(17, weight: FontWeight.w600),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis),
         actions: [
           if (_source != null && (_ready || _failure != null))
-            IconButton(
-              tooltip: _showSource ? '返回应用' : '查看源码',
-              icon: Icon(_showSource ? Icons.apps_rounded : Icons.code_rounded),
-              onPressed: () => setState(() => _showSource = !_showSource),
+            SourceViewToggle(
+              showingSource: _showSource,
+              returnLabel: '返回应用',
+              onToggle: () => setState(() => _showSource = !_showSource),
             ),
+          SizedBox(width: spacing.xxs),
         ],
       ),
       body: SafeArea(
@@ -317,10 +330,16 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
                 ),
               if (_failure != null)
                 Center(
-                    child: Padding(
+                    child: SingleChildScrollView(
                   padding: EdgeInsets.all(spacing.lg),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(_failure!, textAlign: TextAlign.center),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(_failure!,
+                          style: context.uiType(15),
+                          textAlign: TextAlign.center),
+                    ),
+                    SizedBox(height: spacing.sm),
                     TextButton(onPressed: _open, child: const Text('重试')),
                   ]),
                 ))
@@ -337,10 +356,9 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
                 ),
             ]),
             if (_showSource)
-              SingleChildScrollView(
+              Padding(
                   padding: EdgeInsets.all(spacing.md),
-                  child: SelectableText(_source!,
-                      style: const TextStyle(fontFamily: 'monospace'))),
+                  child: SourceCodeView(source: _source!)),
           ])),
     );
   }
