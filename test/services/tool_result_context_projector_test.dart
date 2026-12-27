@@ -333,7 +333,8 @@ void main() {
           {
             'title': '公园',
             'url': 'https://example.com/b',
-            'snippet': longSnippet
+            'publishedDate': '2026-06-01',
+            'snippet': longSnippet,
           },
         ],
       },
@@ -344,10 +345,47 @@ void main() {
       text,
       'web_search query: 森林\n'
       '1. 散步 - https://example.com/a\nsnippet: 林间步道\n'
-      '2. 公园 - https://example.com/b\n'
-      'snippet: ${'🌳' * 480}… [truncated, use fetch_webpage for details]',
+      '2. 公园 - https://example.com/b\npublishedDate: 2026-06-01\n'
+      'snippet: ${'🌳' * 480}… [truncated]',
     );
     expect(result.data['results'][1]['snippet'], longSnippet);
+  });
+
+  test('web_search shares spare space from short and missing excerpts', () {
+    final text = project('web_search', {
+      'results': [
+        {'title': 'A', 'snippet': '🌍' * 500},
+        {'title': 'B', 'snippet': ' '},
+        {'title': 'C', 'snippet': '山' * 500},
+        {'title': 'D', 'snippet': '🌲' * 90},
+        {'title': 'E'},
+        {'title': 'F', 'snippet': '水' * 500},
+        {'snippet': 'missing source' * 100},
+      ],
+    });
+    expect(
+      text,
+      'web_search\n'
+      '1. A\nsnippet: ${'🌍' * 370}… [truncated]\n'
+      '2. B\n'
+      '3. C\nsnippet: ${'山' * 370}… [truncated]\n'
+      '4. D\nsnippet: ${'🌲' * 90}\n'
+      '5. E\n'
+      '6. F\nsnippet: ${'水' * 370}… [truncated]',
+    );
+  });
+
+  test('web_search divides the full Unicode budget across long excerpts', () {
+    final text = project('web_search', {
+      'results': [
+        for (var i = 0; i < 7; i++)
+          {'title': 'Source $i', 'snippet': '🌏' * 2000},
+      ],
+    });
+    final excerpts = RegExp(r'snippet: (.+)… \[truncated\]').allMatches(text);
+    expect(excerpts.map((m) => m[1]!.runes.length),
+        unorderedEquals([171, 171, 171, 171, 172, 172, 172]));
+    expect('🌏'.allMatches(text), hasLength(1200));
   });
 
   test('web_search limits photo candidates even with no text results', () {

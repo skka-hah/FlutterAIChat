@@ -137,10 +137,8 @@ class ToolResultContextProjector {
       return lines.join('\n');
     }
     if (rawResults is List && results.isEmpty) lines.add('results: empty');
-    // Bound combined excerpts as a search can return up to ten long pages.
-    // Keep each result's title and URL available for targeted reading.
-    final excerptLimit =
-        results.isEmpty ? 0 : (1200 ~/ results.length).clamp(1, 480);
+    const excerptLimit = 480;
+    final snippets = <({int line, List<int> runes})>[];
     for (var i = 0; i < results.length; i++) {
       final item = results[i];
       if (item is! Map) {
@@ -148,7 +146,6 @@ class ToolResultContextProjector {
       }
       final title = _text(item['title']);
       final url = _text(item['url']);
-      final snippet = _text(item['snippet']);
       final parts = <String>[];
       if (title != null) parts.add(title);
       if (url != null && url != title) parts.add(url);
@@ -158,13 +155,28 @@ class ToolResultContextProjector {
       lines.add('${i + 1}. ${parts.join(' - ')}');
       final published = _text(item['publishedDate']);
       if (published != null) lines.add('publishedDate: $published');
+      final snippet = _text(item['snippet']);
       if (snippet != null) {
-        // Limit planner context only. The original ToolResult retains evidence.
-        final excerpt = String.fromCharCodes(snippet.runes.take(excerptLimit));
-        lines.add(excerpt.length == snippet.length
-            ? 'snippet: $snippet'
-            : 'snippet: $excerpt… [truncated, use fetch_webpage for details]');
+        // One extra rune detects clipping without measuring the whole source.
+        snippets.add((
+          line: lines.length,
+          runes: snippet.runes.take(excerptLimit + 1).toList(growable: false),
+        ));
+        lines.add('');
       }
+    }
+    // Allocate short excerpts first so longer ones share the remaining space.
+    // Fill the reserved lines in place to preserve source order and metadata.
+    snippets.sort((a, b) => a.runes.length.compareTo(b.runes.length));
+    var remaining = 1200;
+    for (final (i, snippet) in snippets.indexed) {
+      final share = (remaining ~/ (snippets.length - i)).clamp(0, excerptLimit);
+      final length = snippet.runes.length.clamp(0, share);
+      remaining -= length;
+      final excerpt = String.fromCharCodes(snippet.runes, 0, length);
+      lines[snippet.line] = length == snippet.runes.length
+          ? 'snippet: $excerpt'
+          : 'snippet: $excerpt… [truncated]';
     }
     if (lines.length == 1) lines.add('results: unavailable');
     _appendPhotos(lines, images);
