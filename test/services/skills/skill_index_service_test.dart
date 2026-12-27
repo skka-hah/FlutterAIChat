@@ -130,7 +130,7 @@ Use Android edge-to-edge guidance.
       expect(parsed.name, 'create-artifact-render-analysis');
       expect(
         parsed.description,
-        contains('create_artifact inline preview issues'),
+        contains('create_visualization inline preview issues'),
       );
       expect(parsed.body, contains('scripts/analyze_create_artifact_render.sh'));
     });

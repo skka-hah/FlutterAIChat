@@ -62,6 +62,16 @@ class FakePlatformWebViewController extends PlatformWebViewController {
       <String, JavaScriptChannelParams>{};
   FakePlatformNavigationDelegate? navigationDelegate;
 
+  /// Native permission prompts must be intercepted by the application host.
+  void Function(PlatformWebViewPermissionRequest)? onPermissionRequest;
+
+  @override
+  Future<void> setOnPlatformPermissionRequest(
+    void Function(PlatformWebViewPermissionRequest) onPermissionRequest,
+  ) async {
+    this.onPermissionRequest = onPermissionRequest;
+  }
+
   @override
   Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) async {}
 

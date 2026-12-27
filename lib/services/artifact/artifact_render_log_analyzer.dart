@@ -279,7 +279,7 @@ class ArtifactRenderAttemptAnalysis {
 }
 
 /// Parses app.log lines emitted by `ArtifactRenderSessionRecorder` and
-/// reconstructs a flow-level report centered on one logical create_artifact run.
+/// reconstructs a flow-level report centered on one logical create_visualization run.
 class ArtifactRenderLogAnalyzer {
   const ArtifactRenderLogAnalyzer();
 

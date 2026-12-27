@@ -487,7 +487,7 @@ class ArtifactRenderSessionRecorder {
     _tempEmitter(
       'ArtifactRenderSessionRecorder',
       message,
-      reason: 'diagnose create_artifact render session',
+      reason: 'diagnose create_visualization render session',
       data: {
         'sessionId': sessionId,
         ...data,

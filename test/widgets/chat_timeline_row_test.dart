@@ -78,7 +78,7 @@ void main() {
           ),
         );
 
-    await tester.pumpWidget(row('create_artifact'));
+    await tester.pumpWidget(row('create_visualization'));
     expect(find.byKey(anchor), findsOneWidget);
     expect(
       tester.getRect(find.byKey(anchor)).contains(tester.getCenter(find.text('生成中'))),
@@ -86,10 +86,10 @@ void main() {
     );
     expect(find.byType(UnifiedTurnStatusBar), findsNothing);
     final initialBounds = tester.getRect(find.byKey(anchor));
-    await tester.pumpWidget(row('create_artifact', floating: true));
+    await tester.pumpWidget(row('create_visualization', floating: true));
     expect(tester.getRect(find.byKey(anchor)), initialBounds);
     expect(TickerMode.of(tester.element(find.text('生成中'))), isFalse);
-    await tester.pumpWidget(row('create_artifact'));
+    await tester.pumpWidget(row('create_visualization'));
     expect(TickerMode.of(tester.element(find.text('生成中'))), isTrue);
     await tester.pumpWidget(row(null));
     expect(find.byType(UnifiedTurnStatusBar), findsOneWidget);

@@ -13,7 +13,7 @@ Usage:
 
 Commands:
   latest        Export the current Android app log to build/artifact-debug/create_artifact_latest.log,
-                then analyze the latest create_artifact render flow.
+                then analyze the latest create_visualization render flow.
   file          Analyze an existing log file.
 EOF
 }

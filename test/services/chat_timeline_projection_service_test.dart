@@ -789,7 +789,7 @@ void main() {
                   contentBlockId: 'resp_tool_1:tool:call_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text: '{"artifact_id":"ios-architecture"}',
@@ -1043,7 +1043,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 1),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：portfolio-pie',
               'data': {
@@ -1067,7 +1067,7 @@ void main() {
       await tempDirectory.delete(recursive: true);
     });
 
-    test('projects runtime create_artifact preview from runtime preview state',
+    test('projects runtime create_visualization preview from runtime preview state',
         () {
       final projection = service.build(
         groupId: 7,
@@ -1090,7 +1090,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
                   text:
@@ -1117,12 +1117,12 @@ void main() {
       expect(projection.runtimePreviewState.messages, hasLength(1));
       expect(
         projection.runtimePreviewState.messages.single.blocks.single.toolName,
-        'create_artifact',
+        'create_visualization',
       );
     });
 
     test(
-        'keeps generic runtime response preview alongside runtime create_artifact preview',
+        'keeps generic runtime response preview alongside runtime create_visualization preview',
         () {
       final projection = service.build(
         groupId: 7,
@@ -1152,7 +1152,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text:
@@ -1194,7 +1194,7 @@ void main() {
             role: MessageRole.assistant,
             contentType: MessageContentType.toolResult,
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'providerCallId': 'old',
               'status': 'failure',
               'errorMessage': 'tool_not_executed',
@@ -1220,7 +1220,7 @@ void main() {
                   contentBlockId: 'response:tool:$id',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: id,
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: now,
                   updatedAt: now,
                   text: '{"id":"$id","type":"html","title":"图",'
@@ -1272,7 +1272,7 @@ void main() {
             RuntimeStreamingPreviewBlock(
               contentBlockId: 'preview:call',
               blockType: StreamingContentBlockType.toolUse,
-              toolName: 'create_artifact',
+              toolName: 'create_visualization',
               createdAt: now,
               updatedAt: now,
               text: '{"id":"gallery","type":"html","source":"<p>Intro</p>',
@@ -1312,7 +1312,7 @@ void main() {
     });
 
     test(
-        'prefers persisted artifact over runtime preview for the same create_artifact tool call',
+        'prefers persisted artifact over runtime preview for the same create_visualization tool call',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
         'timeline-artifact-takeover-',
@@ -1348,7 +1348,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 2),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：food-rank',
               'providerCallId': 'call_artifact_1',
@@ -1372,7 +1372,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
                 ),
@@ -1472,7 +1472,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text:
@@ -1532,7 +1532,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 4),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：food-rank',
               'providerCallId': 'call_artifact_1',
@@ -1563,7 +1563,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text:
@@ -1686,7 +1686,7 @@ void main() {
                   contentBlockId: 'resp_tool_2:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 4),
                   text:
@@ -1740,7 +1740,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 5),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：ios-architecture-diagram',
               'providerCallId': 'call_artifact_1',
@@ -1813,7 +1813,7 @@ void main() {
             contentType: MessageContentType.toolInvocation,
             timestamp: DateTime(2026, 4, 30, 10, 0, 1),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'arguments': {
                 'id': 'portfolio-pie',
                 'type': 'html',
@@ -1830,7 +1830,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 2),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：portfolio-pie',
               'data': {

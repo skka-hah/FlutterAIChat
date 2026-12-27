@@ -16,6 +16,7 @@ import '../repositories/chat_event_repository.dart';
 import '../repositories/chat_turn_repository.dart';
 import '../repositories/chat_turn_step_repository.dart';
 import '../services/chat_service.dart';
+import '../tools/core/tool_argument_log.dart';
 import '../tools/core/tool_display_names.dart';
 import '../utils/logger.dart';
 import 'question_checkpoint.dart';
@@ -587,7 +588,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     );
     Logger.d(
       _tag,
-      'planner chose tool ${toolCall.toolName} with args=${toolCall.arguments}',
+      'planner chose tool ${toolCall.toolName} with args=${toolArgumentsForLog(toolCall.toolName, toolCall.arguments)}',
     );
     return _eventRepository.appendToolCall(
       turnId: turn.id!,

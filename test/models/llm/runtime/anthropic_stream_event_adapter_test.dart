@@ -60,7 +60,7 @@ void main() {
               index: 2,
               contentBlock: anthropic.ToolUseBlock(
                 id: 'toolu_meta',
-                name: 'create_artifact',
+                name: 'create_visualization',
                 input: {'source': '<div>ok</div>'},
               ),
             ),
@@ -82,7 +82,7 @@ void main() {
         .firstWhere((event) => event.deltaType == StreamingContentDeltaType.inputJson);
 
     expect(toolStart.toolUseId, 'toolu_meta');
-    expect(toolStart.toolName, 'create_artifact');
+    expect(toolStart.toolName, 'create_visualization');
     expect(toolDelta.value, '{"source":"<div>ok</div>"}');
   });
 

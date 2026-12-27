@@ -54,7 +54,7 @@ void main() {
       final visuals = <String, String>{};
       for (final event in events) {
         if (event.eventType != ChatEventType.toolResult ||
-            event.payloadJson?['toolName'] != 'create_artifact') {
+            event.payloadJson?['toolName'] != 'create_visualization') {
           continue;
         }
         final result = ToolResult.fromJson(event.payloadJson!);

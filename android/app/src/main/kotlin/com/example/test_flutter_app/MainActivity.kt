@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var taskNotifications: TaskNotifications? = null
+    private var applicationVision: ApplicationVision? = null
     private var mobileInput: MobileInput? = null
     private var conversationFileSave: ConversationFileSave? = null
 
@@ -55,6 +56,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         taskNotifications = TaskNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
         taskNotifications?.capture(intent)
+        applicationVision = ApplicationVision(flutterEngine.dartExecutor.binaryMessenger)
         mobileInput = MobileInput(this, flutterEngine.dartExecutor.binaryMessenger)
         mobileInput?.capture(intent)
         conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -108,6 +110,8 @@ class MainActivity : FlutterActivity() {
         inlineWebViewTouches = null
         dshHostChannel?.setMethodCallHandler(null)
         dshHostChannel = null
+        applicationVision?.dispose()
+        applicationVision = null
         mobileInput?.dispose()
         mobileInput = null
         conversationFileSave?.dispose()

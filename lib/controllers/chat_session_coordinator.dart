@@ -5,6 +5,7 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/services/application/application_store.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_list_placement_provider.dart';
 import 'package:ai_chat/providers/memory_providers.dart';
@@ -277,6 +278,14 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         }
       }
       await dbHelper.deleteGroup(id);
+      final sandbox = _ref.read(fileToolRootServiceProvider);
+      if (sandbox != null) {
+        try {
+          await ApplicationStore.forHost(sandbox).removeGroup(id);
+        } catch (_) {
+          Logger.w(_tag, 'Could not remove private application data');
+        }
+      }
       _ref.read(chatRecoveryRepositoryProvider).remove(id);
       await _ref
           .read(chatListPlacementProvider.notifier)

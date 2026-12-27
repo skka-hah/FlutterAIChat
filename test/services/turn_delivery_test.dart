@@ -17,7 +17,7 @@ void main() {
           sequence: 1,
           arguments: {}),
       ModelToolCall(
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           providerCallId: 'a',
           sequence: 2,
           arguments: {'id': 'viz', 'final_delivery': true}),

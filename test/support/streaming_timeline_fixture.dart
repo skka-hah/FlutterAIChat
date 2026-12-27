@@ -46,7 +46,7 @@ ChatMessage _result(int id, {required bool artifact}) => ChatMessage(
       payloadJson: {
         'status': 'success',
         'providerCallId': 'call-$id',
-        'toolName': artifact ? 'create_artifact' : 'Read',
+        'toolName': artifact ? 'create_visualization' : 'Read',
         if (artifact)
           'data': {
             'artifactId': 'art-$id',

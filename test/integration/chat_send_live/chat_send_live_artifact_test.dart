@@ -77,12 +77,12 @@ Future<String> _savedInteractiveSource(
 ) async {
   final createIndex = events.indexWhere((event) =>
       event.eventType == ChatEventType.assistantToolCall &&
-      event.payloadJson?['toolName'] == 'create_artifact');
+      event.payloadJson?['toolName'] == 'create_visualization');
   expect(createIndex, isNonNegative, reason: 'Expected an artifact request.');
   final guideIndex = events.lastIndexWhere(
       (event) =>
           event.eventType == ChatEventType.toolResult &&
-          event.payloadJson?['toolName'] == 'create_artifact__guideline',
+          event.payloadJson?['toolName'] == 'create_visualization__guideline',
       createIndex);
   expect(guideIndex, isNonNegative,
       reason: 'Expected a completed guideline before generation.');
@@ -98,11 +98,11 @@ Future<String> _savedInteractiveSource(
           (event) => event.eventType == ChatEventType.assistantTurnSnapshot),
       isTrue,
       reason:
-          'The first create_artifact must be a new decision after the guideline result.');
+          'The first create_visualization must be a new decision after the guideline result.');
   final saved = events.skip(createIndex + 1).lastWhere(
       (event) =>
           event.eventType == ChatEventType.toolResult &&
-          event.payloadJson?['toolName'] == 'create_artifact',
+          event.payloadJson?['toolName'] == 'create_visualization',
       orElse: () =>
           throw TestFailure('Expected an artifact saved by the tool.'));
   final result = ToolResult.fromJson(saved.payloadJson!);

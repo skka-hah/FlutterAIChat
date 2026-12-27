@@ -113,7 +113,7 @@ const icon = '<img data-photo-id="other">';
         final result = sanitizer.sanitize(source);
         expect(result.errorCode, 'duplicate_element_id', reason: source);
         expect(result.correction, contains('"radius"'));
-        expect(result.correction, contains('retry create_artifact'));
+        expect(result.correction, contains('retry create_visualization'));
       }
     });
 

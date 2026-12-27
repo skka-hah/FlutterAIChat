@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
-/// Manual Android replay. Place an actual saved create_artifact source at
+/// Manual Android replay. Place an actual saved create_visualization source at
 /// files/visual-replay.html in the debug app's private storage before launch.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();

@@ -1,7 +1,10 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
+import 'package:ai_chat/pages/application_page.dart';
 import 'package:ai_chat/pages/artifact_detail_page.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
@@ -53,6 +56,10 @@ class ArtifactBlock extends StatelessWidget {
     final artifact = projection;
     if (artifact == null) {
       return const SizedBox.shrink();
+    }
+
+    if (artifact.isApplication) {
+      return _ApplicationCard(artifact, onLongPressTitle);
     }
 
     final spec =
@@ -166,6 +173,76 @@ class ArtifactBlock extends StatelessWidget {
       return 'artifact:$providerCallId';
     }
     return 'artifact:${artifact.turnId}:${artifact.artifactId}';
+  }
+}
+
+// This branch never mounts a preview or registers a platform-view key.
+class _ApplicationCard extends StatelessWidget {
+  const _ApplicationCard(this.application, this.onLongPress);
+
+  final ArtifactTurnProjection application;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final description = application.description;
+    return Padding(
+      padding: EdgeInsets.only(bottom: gap.sm),
+      child: Semantics(
+        button: true,
+        hint: '打开应用',
+        child: Material(
+          color: spec.toolWorkflowSurface,
+          borderRadius: BorderRadius.circular(spec.core.radius.md),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onLongPress: onLongPress,
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => ApplicationPage(projection: application),
+              ),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(gap.md),
+              child: Row(
+                children: [
+                  Icon(Icons.widgets_outlined, color: spec.workflowRunning),
+                  SizedBox(width: gap.md),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          application.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.uiType(16, weight: FontWeight.w600),
+                        ),
+                        if (description != null && description.isNotEmpty) ...[
+                          SizedBox(height: gap.xxs),
+                          Text(
+                            description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                context.uiType(13, color: spec.secondaryText),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: gap.xs),
+                  Icon(Icons.chevron_right_rounded, color: spec.secondaryText),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

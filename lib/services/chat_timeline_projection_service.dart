@@ -88,6 +88,7 @@ class ChatTimelineProjectionService {
       groupId: groupId,
     );
     final resolvedArtifactProviderCallIds = artifactBlocks
+        .where((block) => block.artifactProjection?.isApplication != true)
         .map((block) => block.artifactProjection?.providerCallId?.trim())
         .whereType<String>()
         .where((value) => value.isNotEmpty)
@@ -98,7 +99,7 @@ class ChatTimelineProjectionService {
       final result = block.toolResult;
       if (result == null ||
           !result.isSkipped ||
-          result.toolName != 'create_artifact') {
+          result.toolName != 'create_visualization') {
         continue;
       }
       final id = result.providerCallId?.trim();
@@ -313,13 +314,18 @@ class ChatTimelineProjectionService {
     }
     final projections = resolver.resolve(messages: messages, groupId: groupId);
     return projections.map((projection) {
-      final logicalId = _artifactLogicalId(
-        providerCallId: projection.providerCallId,
-        turnId: projection.turnId,
-        artifactId: projection.artifactId,
-      );
+      // Applications never have a preview. Give each saved instance its own
+      // row even if a tool call or a human-readable artifact id is reused.
+      final instance = projection.instanceId;
+      final logicalId = instance != null
+          ? 'application:$instance'
+          : _artifactLogicalId(
+              providerCallId: projection.providerCallId,
+              turnId: projection.turnId,
+              artifactId: projection.artifactId,
+            );
       return AssistantTurnBlock(
-        id: '${projection.turnId}-artifact-${projection.artifactId}',
+        id: '${projection.turnId}-artifact-${instance ?? projection.artifactId}',
         turnId: projection.turnId,
         type: AssistantTurnBlockType.artifact,
         sequence: 100000,

@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ArtifactTurnResolver', () {
-    test('keeps only create_artifact projections and ignores Write/Edit follow-up updates', () async {
+    test('keeps only create_visualization projections and ignores Write/Edit follow-up updates', () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
         'artifact-resolver-',
       );
@@ -36,7 +36,7 @@ void main() {
           role: MessageRole.assistant,
           contentType: MessageContentType.toolResult,
           payloadJson: {
-            'toolName': 'create_artifact',
+            'toolName': 'create_visualization',
             'status': 'success',
             'summary': '已创建 artifact：portfolio-pie',
             'data': {

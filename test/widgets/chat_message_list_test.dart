@@ -501,7 +501,7 @@ void main() {
     });
 
     testWidgets(
-        'runtime create_artifact debug stream stays out of the normal timeline',
+        'runtime create_visualization debug stream stays out of the normal timeline',
         (tester) async {
       await _pumpMessageList(
         tester,
@@ -525,7 +525,7 @@ void main() {
                   contentBlockId: 'planner_runtime:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 5, 5, 10, 0, 1),
                   updatedAt: DateTime(2026, 5, 5, 10, 0, 1),
                   text: '{"source":"<div>调试流内容</div>"}',
@@ -648,7 +648,7 @@ void main() {
     });
 
     testWidgets(
-        'runtime response preview can coexist with runtime create_artifact preview',
+        'runtime response preview can coexist with runtime create_visualization preview',
         (tester) async {
       await _pumpMessageList(
         tester,
@@ -679,7 +679,7 @@ void main() {
                   contentBlockId: 'planner_runtime:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 5, 5, 10, 0, 1),
                   updatedAt: DateTime(2026, 5, 5, 10, 0, 2),
                   text:
@@ -1449,7 +1449,7 @@ void main() {
               createdAt: start,
               updatedAt: updated,
               toolUseId: call,
-              toolName: 'create_artifact',
+              toolName: 'create_visualization',
               text: jsonEncode({
                 'id': 'demo',
                 'type': 'html',
@@ -1569,7 +1569,7 @@ void main() {
                 createdAt: DateTime(2026, 5, 29, 14, 0, 0),
                 updatedAt: DateTime(2026, 5, 29, 14, 0, 1),
                 toolUseId: 'call_preview_1',
-                toolName: 'create_artifact',
+                toolName: 'create_visualization',
                 text:
                     '{"id":"demo-artifact","type":"html","title":"Demo","source":"<div>1</div>"}',
               ),
@@ -1649,7 +1649,7 @@ void main() {
                 createdAt: DateTime(2026, 5, 29, 14, 0, 0),
                 updatedAt: DateTime(2026, 5, 29, 14, 0, 1),
                 toolUseId: 'call_preview_1',
-                toolName: 'create_artifact',
+                toolName: 'create_visualization',
                 text:
                     '{"id":"demo-artifact","type":"html","title":"Demo","source":"<div>12</div>"}',
               ),
@@ -2184,7 +2184,7 @@ void main() {
             role: MessageRole.assistant,
             contentType: MessageContentType.toolInvocation,
             payloadJson: const ToolInvocation(
-              toolName: 'create_artifact__guideline',
+              toolName: 'create_visualization__guideline',
               arguments: {},
               status: ToolInvocationStatus.running,
               summary: '正在读取 artifact guideline',
@@ -2196,7 +2196,7 @@ void main() {
             role: MessageRole.assistant,
             contentType: MessageContentType.toolResult,
             payloadJson: const ToolResult(
-              toolName: 'create_artifact__guideline',
+              toolName: 'create_visualization__guideline',
               status: ToolExecutionStatus.success,
               summary: '已返回 artifact guideline',
               data: {

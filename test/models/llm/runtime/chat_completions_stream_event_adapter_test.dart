@@ -20,7 +20,7 @@ void main() {
                     'id': 'call_1',
                     'type': 'function',
                     'function': {
-                      'name': 'create_artifact',
+                      'name': 'create_visualization',
                       'arguments': '{"id":"demo"}',
                     },
                   },
@@ -47,7 +47,7 @@ void main() {
                 event.blockType == StreamingContentBlockType.toolUse &&
                 event.contentBlockId == 'chatcmpl_1:tool:call_1' &&
                 event.toolUseId == 'call_1' &&
-                event.toolName == 'create_artifact',
+                event.toolName == 'create_visualization',
           ),
       isTrue,
     );
@@ -103,7 +103,7 @@ void main() {
                     'id': 'call_1',
                     'type': 'function',
                     'function': {
-                      'name': 'create_artifact__guideline',
+                      'name': 'create_visualization__guideline',
                       'arguments': '',
                     },
                   },
@@ -139,7 +139,7 @@ void main() {
     expect(toolStarts, hasLength(1));
     expect(toolStarts.single.contentBlockId, 'chatcmpl_3:tool:call_1');
     expect(toolStarts.single.toolUseId, 'call_1');
-    expect(toolStarts.single.toolName, 'create_artifact__guideline');
+    expect(toolStarts.single.toolName, 'create_visualization__guideline');
 
     final toolDeltas = events
         .whereType<StreamingContentBlockDeltaEvent>()

@@ -290,10 +290,10 @@ void main() {
   test('inline artifact availability requires a saved source and identity', () {
     final data = {'artifactId': 'diagram', 'sourcePath': 'diagram.html'};
     expect(
-        project('create_artifact', data), contains('inline display in chat'));
+        project('create_visualization', data), contains('inline display in chat'));
     expect(
-        project('create_artifact', data), contains('Rendering is unverified'));
-    expect(project('create_artifact', {'artifactId': 'diagram'}),
+        project('create_visualization', data), contains('Rendering is unverified'));
+    expect(project('create_visualization', {'artifactId': 'diagram'}),
         isNot(contains('inline display')));
     expect(
         project('generate_image', {
@@ -363,14 +363,14 @@ void main() {
   test('failed guideline cannot leak partial instructions into the planner',
       () {
     const result = ToolResult(
-      toolName: 'create_artifact__guideline',
+      toolName: 'create_visualization__guideline',
       status: ToolExecutionStatus.failure,
       data: {'usage': 'partial contract'},
       errorMessage: 'read_failed',
     );
 
     expect(const ToolResultContextProjector().projectToContextText(result),
-        'create_artifact__guideline failed: read_failed');
+        'create_visualization__guideline failed: read_failed');
   });
 
   test('generate_image projection excludes inline base64 image data', () {

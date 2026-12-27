@@ -49,6 +49,7 @@ import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
+import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
@@ -248,19 +249,27 @@ class ChatSendLiveTestHarness {
     final artifactFiles = enableArtifacts
         ? ArtifactFileStorageService(rootDirectory: workspaceRoot)
         : null;
+    final publisher = artifactFiles == null
+        ? null
+        : ArtifactSourcePublisher(
+            artifactRepository: ArtifactRepository(databaseHelper),
+            fileStorageService: artifactFiles,
+          );
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
+      appSettingsRepository: enableArtifacts ? settingsRepository : null,
+      // Match the Android catalog used by the planner below, even on a
+      // desktop test host. No application is launched during generation.
+      applicationPlatformSupported: enableArtifacts,
+      applicationPublisher: publisher,
       createArtifactGuidelineHandler: enableArtifacts
           ? CreateArtifactGuidelineToolHandler(
               activeThemeSpecProvider: AppThemeSpec.claude,
             )
           : null,
-      createArtifactHandler: artifactFiles == null
+      createArtifactHandler: publisher == null
           ? null
-          : CreateArtifactToolHandler(
-              artifactRepository: ArtifactRepository(databaseHelper),
-              fileStorageService: artifactFiles,
-            ),
+          : CreateArtifactToolHandler.withPublisher(publisher),
     );
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,

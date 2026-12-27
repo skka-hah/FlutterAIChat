@@ -10,6 +10,7 @@ import '../models/tool/tool_invocation.dart';
 import '../models/tool/tool_result.dart';
 import '../models/trace/chat_trace_event.dart';
 import '../tools/adapters/tool_host_adapters.dart';
+import '../tools/core/tool_argument_log.dart';
 import '../tools/core/tool_execution_context.dart';
 import '../tools/core/tool_runtime_registry.dart';
 import '../utils/logger.dart';
@@ -51,7 +52,7 @@ class ToolOrchestratorService {
 
     Logger.i(
       _tag,
-      'executeToolInvocation start groupId=$groupId tool=${invocation.toolName} trustTool=$trustTool rawArgs=${invocation.arguments}',
+      'executeToolInvocation start groupId=$groupId tool=${invocation.toolName} trustTool=$trustTool rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
     );
     final runtimeHandler = _runtimeRegistry?.findHandler(invocation.toolName);
     if (runtimeHandler == null) {
@@ -131,13 +132,16 @@ class ToolOrchestratorService {
           errorMessage: normalizedArguments.errorCode ?? 'invalid_arguments',
           data: {
             'reason': normalizedArguments.errorCode ?? 'invalid_arguments',
+            if (invocation.toolName == 'create_application' &&
+                normalizedArguments.errorContextText != null)
+              'message': normalizedArguments.errorContextText,
           },
         ),
         toolAccess,
       );
       Logger.w(
         _tag,
-        'tool argument validation failed tool=${invocation.toolName} error=${normalizedArguments.errorCode ?? 'invalid_arguments'} rawArgs=${invocation.arguments}',
+        'tool argument validation failed tool=${invocation.toolName} error=${normalizedArguments.errorCode ?? 'invalid_arguments'} rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
       );
       _recordTrace(
         turnId: turnId,
@@ -183,7 +187,7 @@ class ToolOrchestratorService {
     );
     Logger.i(
       _tag,
-      'tool normalized arguments tool=${invocation.toolName} args=${normalizedArguments.normalizedArguments}',
+      'tool normalized arguments tool=${invocation.toolName} args=${toolArgumentsForLog(invocation.toolName, normalizedArguments.normalizedArguments)}',
     );
     if (onExecutionStarted != null) {
       await onExecutionStarted(

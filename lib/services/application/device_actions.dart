@@ -1,0 +1,170 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:ui';
+
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:share_plus/share_plus.dart';
+
+import 'capabilities.dart';
+
+/// Device operations for one open application, after the host has authorized
+/// each request. Photo IDs only resolve inside this instance.
+class DeviceActions {
+  DeviceActions({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+
+  static const _vision = MethodChannel('ai_chat/application_vision');
+  static const _maxBytes = 16 * 1024 * 1024;
+  final ImagePicker _picker;
+  final _random = Random.secure();
+  final _images = <String, Uint8List>{};
+  bool _disposed = false;
+  bool _busy = false;
+
+  /// Returns null on cancellation. Plugin messages and file paths stay native.
+  Future<Object?> invoke(String method, Map<String, dynamic> args) async {
+    if (_disposed || !ApplicationCapabilities.platformSupported) {
+      throw PlatformException(code: 'unavailable');
+    }
+    if (_busy) throw PlatformException(code: 'busy');
+    _busy = true;
+    try {
+      final result = await _perform(method, args);
+      return _disposed ? null : result;
+    } on MissingPluginException {
+      throw PlatformException(code: 'unavailable');
+    } on PlatformException catch (error) {
+      final code = switch (error.code) {
+        'camera_access_denied' ||
+        'camera_access_restricted' ||
+        'photo_access_denied' ||
+        'photo_access_restricted' ||
+        'denied' =>
+          'denied',
+        'invalid_source' ||
+        'no_available_camera' ||
+        'unavailable' =>
+          'unavailable',
+        'already_active' || 'multiple_request' || 'busy' => 'busy',
+        'invalid_argument' || 'not_found' => error.code,
+        _ => 'failed',
+      };
+      throw PlatformException(code: code);
+    } on Exception {
+      throw PlatformException(code: 'failed');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<Object?> _perform(String method, Map<String, dynamic> args) async {
+    switch (method) {
+      case 'photo.capture':
+      case 'photo.pick':
+        if (args.isNotEmpty) throw PlatformException(code: 'invalid_argument');
+        final image = await _pick(method == 'photo.capture'
+            ? ImageSource.camera
+            : ImageSource.gallery);
+        if (image == null || _disposed) return null;
+        var total = image.length;
+        for (final bytes in _images.values) {
+          total += bytes.length;
+        }
+        while (_images.length >= 4 || total > _maxBytes) {
+          total -= _images.remove(_images.keys.first)!.length;
+        }
+        final id =
+            base64Url.encode(List.generate(18, (_) => _random.nextInt(256)));
+        _images[id] = image;
+        return id;
+      case 'ocr.read':
+        final image = _images[args['image']];
+        if (args.length != 1 || image == null) {
+          throw PlatformException(code: 'invalid_argument');
+        }
+        final lines = await _vision.invokeListMethod<String>(method, image);
+        if (lines == null || lines.isEmpty) {
+          throw PlatformException(code: 'not_found');
+        }
+        return {'text': lines.join('\n'), 'lines': lines};
+      case 'scan.code':
+        final source = switch (args['source']) {
+          null when args.isEmpty => ImageSource.camera,
+          'camera' when args.length == 1 => ImageSource.camera,
+          'gallery' when args.length == 1 => ImageSource.gallery,
+          _ => throw PlatformException(code: 'invalid_argument'),
+        };
+        final image = await _pick(source);
+        if (image == null || _disposed) return null;
+        final code =
+            await _vision.invokeMapMethod<String, String>(method, image);
+        if (code case {'value': final value, 'format': final format}) {
+          return {'value': value, 'format': format};
+        }
+        throw PlatformException(code: 'failed');
+      case 'haptics.tap':
+        if (args.isNotEmpty) throw PlatformException(code: 'invalid_argument');
+        await HapticFeedback.lightImpact();
+        return null;
+      case 'share.text':
+        final text = args['text'];
+        if (args.length != 1 || text is! String || text.trim().isEmpty) {
+          throw PlatformException(code: 'invalid_argument');
+        }
+        // iPad needs an anchor inside the presenting view.
+        final view = PlatformDispatcher.instance.implicitView;
+        final size = view == null
+            ? const Size(2, 2)
+            : view.physicalSize / view.devicePixelRatio;
+        final result = await SharePlus.instance.share(ShareParams(
+          text: text,
+          sharePositionOrigin: Rect.fromCenter(
+              center: size.center(Offset.zero), width: 1, height: 1),
+        ));
+        return switch (result.status) {
+          ShareResultStatus.success => 'opened',
+          ShareResultStatus.dismissed => null,
+          ShareResultStatus.unavailable =>
+            throw PlatformException(code: 'unavailable'),
+        };
+      default:
+        throw PlatformException(code: 'unavailable');
+    }
+  }
+
+  Future<Uint8List?> _pick(ImageSource source) async {
+    // Keep the original encoded bytes. The native decoder downsamples before
+    // allocating pixels, avoiding a second resized copy in the picker cache.
+    final file =
+        await _picker.pickImage(source: source, requestFullMetadata: false);
+    if (file == null) return null;
+    try {
+      if (_disposed) return null;
+      final length = await file.length();
+      if (length < 1 || length > _maxBytes) {
+        throw PlatformException(code: 'failed');
+      }
+      final bytes = await file.readAsBytes();
+      if (bytes.length != length) throw PlatformException(code: 'failed');
+      return bytes;
+    } finally {
+      // Mobile image_picker creates a private temporary copy for each pick.
+      // Never delete a path outside the OS temporary directory.
+      if (p.isWithin(Directory.systemTemp.path, file.path)) {
+        try {
+          await File(file.path).delete();
+        } on FileSystemException {
+          // The OS may already have evicted the cache entry.
+        }
+      }
+    }
+  }
+
+  /// Forget all images and discard outstanding picker or recognition replies.
+  void dispose() {
+    _disposed = true;
+    _images.clear();
+  }
+}

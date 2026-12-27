@@ -246,7 +246,7 @@ File log 是开发期排障的主入口。
 artifact / visualizer 相关日志建议沿用同一分类，不新增第二套日志体系：
 
 - `tool.start` / `tool.done` / `tool.failed`
-  - 适用于 `create_artifact`
+  - 适用于 `create_visualization`
 - `runtime`
   - 适用于 artifact 文件保存、source 读取失败、registry 重建等基础设施日志
 - `trace`
@@ -259,7 +259,7 @@ artifact / visualizer 相关日志建议沿用同一分类，不新增第二套�
     - `streaming.trace.lifecycle`
   - 这些仍写入同一个 `logs/app.log`，不构成第二条 observability 通道
 
-当前 repo 内与 `create_artifact` / 流式 timeline 相关的一键分析入口：
+当前 repo 内与 `create_visualization` / 流式 timeline 相关的一键分析入口：
 
 - `bash scripts/analyze_create_artifact_render.sh ...`
 - `bash scripts/analyze_streaming_trace.sh ...`

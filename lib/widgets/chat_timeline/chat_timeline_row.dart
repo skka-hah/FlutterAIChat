@@ -79,7 +79,7 @@ class ChatTimelineRow extends ConsumerWidget {
     final status = item.activeStatus;
     return status != null &&
         item.block?.artifactProjection?.isRuntimePreview == true &&
-        status.toolName == 'create_artifact' &&
+        status.toolName == 'create_visualization' &&
         (status.phase == ActiveTurnStatusPhase.streamingResponse ||
             status.phase == ActiveTurnStatusPhase.executingTool);
   }
@@ -353,24 +353,26 @@ class ChatTimelineRow extends ConsumerWidget {
         );
         break;
       case AssistantTurnBlockType.artifact:
-        blockWidget = ArtifactKeepAlive(
-          child: ArtifactBlock(
-            key: ValueKey(block.artifactProjection?.artifactId),
-            projection: block.artifactProjection,
-            statusAnchorKey: _artifactOwnsStatus ? item.statusAnchorKey : null,
-            hideInlineStatus: _artifactOwnsStatus && item.hideInlineStatus,
-            logicalId: block.logicalId,
-            onLongPressTitle: sourceMessage == null
-                ? null
-                : () {
-                    final row = context.findRenderObject()! as RenderBox;
-                    onLongPressMessage(
-                        sourceMessage,
-                        row.localToGlobal(Offset(
-                            row.size.width / 2, kMinInteractiveDimension)));
-                  },
-          ),
+        final projection = block.artifactProjection;
+        final artifact = ArtifactBlock(
+          key: ValueKey(projection?.instanceId ?? projection?.artifactId),
+          projection: projection,
+          statusAnchorKey: _artifactOwnsStatus ? item.statusAnchorKey : null,
+          hideInlineStatus: _artifactOwnsStatus && item.hideInlineStatus,
+          logicalId: block.logicalId,
+          onLongPressTitle: sourceMessage == null
+              ? null
+              : () {
+                  final row = context.findRenderObject()! as RenderBox;
+                  onLongPressMessage(
+                      sourceMessage,
+                      row.localToGlobal(Offset(
+                          row.size.width / 2, kMinInteractiveDimension)));
+                },
         );
+        blockWidget = projection?.isApplication == true
+            ? artifact
+            : ArtifactKeepAlive(child: artifact);
         break;
     }
 

@@ -57,7 +57,10 @@ class ArtifactSourceSanitizer {
   final int maxBytes;
 
   /// Checks the fragment in its host scope and removes unsupported resources.
-  ArtifactSanitizationResult sanitize(String source) {
+  ArtifactSanitizationResult sanitize(
+    String source, {
+    String toolName = 'create_visualization',
+  }) {
     final parser = html.HtmlParser(source, generateSpans: true);
     final fragment = parser.parseFragment();
     // HTML ignores a self-closing slash on a script. Its parsed text may
@@ -77,7 +80,7 @@ class ArtifactSourceSanitizer {
           return ArtifactSanitizationResult.invalid(
             'unclosed_external_script',
             correction: 'Remove the external script. HTML script elements '
-                'need an explicit </script> closing tag. Retry create_artifact.',
+                'need an explicit </script> closing tag. Retry $toolName.',
           );
         }
         edits.replace(node, '', end: end);
@@ -113,9 +116,9 @@ class ArtifactSourceSanitizer {
         'duplicate_element_id',
         correction: id == 'artifact-root'
             ? 'The host already provides #artifact-root. Remove the duplicate '
-                'id from your fragment and retry create_artifact.'
+                'id from your fragment and retry $toolName.'
             : 'Duplicate element id$label in HTML or SVG. Give each element '
-                'a unique id, update the references and retry create_artifact.',
+                'a unique id, update the references and retry $toolName.',
       );
     }
 

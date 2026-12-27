@@ -55,6 +55,7 @@ import 'package:ai_chat/services/skills/github_skill_fetcher.dart';
 import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
+import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
 import 'package:flutter/foundation.dart';
@@ -162,13 +163,12 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
             AppThemeSpec.claude();
       },
     );
-    final createArtifactHandler =
-        hostServices.artifactFileStorageService == null
-            ? null
-            : CreateArtifactToolHandler(
-                artifactRepository: artifactRepository,
-                fileStorageService: hostServices.artifactFileStorageService!,
-              );
+    final publisher = hostServices.artifactFileStorageService == null
+        ? null
+        : ArtifactSourcePublisher(
+            artifactRepository: artifactRepository,
+            fileStorageService: hostServices.artifactFileStorageService!,
+          );
     final tavilyWebSearcher = buildTavilyWebSearcher();
     final toolExecutor = ToolExecutor(
       chatStorage: storage,
@@ -220,7 +220,10 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       skillRuntimeService: hostServices.skillRuntimeService,
       appSettingsRepository: settingsRepository,
       createArtifactGuidelineHandler: createArtifactGuidelineHandler,
-      createArtifactHandler: createArtifactHandler,
+      createArtifactHandler: publisher == null
+          ? null
+          : CreateArtifactToolHandler.withPublisher(publisher),
+      applicationPublisher: publisher,
     );
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
@@ -231,7 +234,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       toolExecutor: toolExecutor,
       toolPolicyService: toolPolicyService,
       hostAdapters: ToolHostAdapters(
-        fileTools: container.read(fileToolHostAdaptersForGroupProvider(groupId)),
+        fileTools:
+            container.read(fileToolHostAdaptersForGroupProvider(groupId)),
         workspace: WorkspaceToolHostAdapters(
           resolveWorkspaceForGroup:
               runtimeAwareWorkspaceService.resolveWorkspaceForGroup,

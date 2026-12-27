@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,20 +41,24 @@ void main() {
       );
 
   // Compare frames within one test run, without depending on a platform golden.
-  Future<List<Uint8List>> frames(WidgetTester tester) async {
+  Future<Uint8List> frame(WidgetTester tester) async {
     final boundary =
         tester.renderObject<RenderRepaintBoundary>(find.byKey(marks));
-    final data = await tester.runAsync(() async {
+    return (await tester.runAsync(() async {
       final image = await boundary.toImage();
       final bytes = await image.toByteData();
       image.dispose();
       return bytes!.buffer.asUint8List();
-    });
+    }))!;
+  }
+
+  Future<List<Uint8List>> frames(WidgetTester tester) async {
+    final data = await frame(tester);
     const stride = edge * edge * 4;
     return [
       for (final glyph in ActionGlyph.values)
         Uint8List.sublistView(
-            data!, glyph.index * stride, (glyph.index + 1) * stride)
+            data, glyph.index * stride, (glyph.index + 1) * stride)
     ];
   }
 
@@ -76,6 +82,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(await frames(tester), equals(still));
     expect(tester.binding.transientCallbackCount, 0);
+  });
+
+  testWidgets('application creation stays active during gaps without a preview',
+      (tester) async {
+    const status = ActiveTurnStatusPresentation(
+      phase: ActiveTurnStatusPhase.streamingResponse,
+      text: '正在创建应用',
+      toolName: 'create_application',
+      turnId: 'turn',
+      sourceKind: ActiveTurnStatusSourceKind.runtimePreview,
+      allowFloating: true,
+    );
+    Widget scene({bool reduced = false}) => MaterialApp(
+          theme: AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduced),
+            child: const Center(
+              child: RepaintBoundary(
+                key: marks,
+                child: UnifiedTurnStatusBar(status: status),
+              ),
+            ),
+          ),
+        );
+    await tester.pumpWidget(scene());
+    await tester.pump(const Duration(seconds: 1));
+    final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+    expect(mark.glyph, ActionGlyph.artifact);
+    expect(mark.running, isTrue);
+    final before = await frame(tester);
+    await tester.pump(const Duration(milliseconds: 540));
+    final middle = await frame(tester);
+    await tester.pump(const Duration(milliseconds: 730));
+    expect(middle, isNot(orderedEquals(before)));
+    expect(await frame(tester), isNot(orderedEquals(middle)));
+    await tester.pumpWidget(scene(reduced: true));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isFalse);
+    expect(find.bySemanticsLabel('正在创建应用'), findsOneWidget);
+    final still = await frame(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(await frame(tester), orderedEquals(still));
   });
 
   testWidgets('reduced motion stops live actions in dark mode', (tester) async {

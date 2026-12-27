@@ -23,7 +23,7 @@ void main() {
       contentBlockId: 'resp_2:tool:call_1',
       blockType: StreamingContentBlockType.toolUse,
       toolUseId: 'call_1',
-      toolName: 'create_artifact',
+      toolName: 'create_visualization',
       providerMetadata: {'response_id': 'resp_2'},
     );
 
@@ -31,7 +31,7 @@ void main() {
     expect(event.contentBlockId, 'resp_2:tool:call_1');
     expect(event.blockType, StreamingContentBlockType.toolUse);
     expect(event.toolUseId, 'call_1');
-    expect(event.toolName, 'create_artifact');
+    expect(event.toolName, 'create_visualization');
     expect(event.providerMetadata, containsPair('response_id', 'resp_2'));
   });
 

@@ -1283,7 +1283,7 @@ void main() {
       turnId: 'turn_2',
       stage: StreamingTraceStage.toolCallStreamStarted,
       timestamp: DateTime(2026, 5, 31, 12, 1),
-      details: const {'toolName': 'create_artifact'},
+      details: const {'toolName': 'create_visualization'},
     );
     await tester.pump();
     expect(tester.widget<Scaffold>(find.byType(Scaffold)), same(pageBeforeTrace));

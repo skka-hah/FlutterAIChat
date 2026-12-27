@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as path;
 
@@ -16,7 +17,7 @@ typedef ArtifactSourceVersion = ({
   DateTime changed
 });
 
-/// Stores each created visual at its own editable path in the shared workspace.
+/// Stores each visual or application at its own editable workspace path.
 class ArtifactFileStorageService {
   ArtifactFileStorageService({
     required Directory rootDirectory,
@@ -55,6 +56,8 @@ class ArtifactFileStorageService {
 
   /// Reserve a fresh filename even when another conversation uses this ID.
   /// Earlier cards keep reading the paths recorded in their own tool results.
+  /// [independentPath] also avoids reusing a deleted application's filename.
+  /// The random suffix is separate from its private storage identity.
   Future<ArtifactCreateResult> saveArtifactSource({
     required int groupId,
     required String artifactId,
@@ -62,16 +65,25 @@ class ArtifactFileStorageService {
     required ArtifactType type,
     required String source,
     List<String> warnings = const <String>[],
+    bool independentPath = false,
   }) async {
     await ensureReady();
     final workspaceId = _workspaceBindingService
         .resolveWorkspaceId(await _workspaceIdResolver(groupId))
         .workspaceId;
     final bytes = utf8.encode(source);
+    var stem = artifactId;
+    if (independentPath) {
+      final random = Random.secure();
+      final suffix =
+          base64Url.encode(List.generate(12, (_) => random.nextInt(256)));
+      // A dot cannot occur in the ID of a regular visualization.
+      stem = '$artifactId.$suffix';
+    }
     for (var version = 1;; version++) {
       final relativePath = relativePathFor(
         workspaceId: workspaceId,
-        artifactId: version == 1 ? artifactId : '$artifactId-$version',
+        artifactId: version == 1 ? stem : '$stem-$version',
         type: type,
       );
       final file =
@@ -90,6 +102,9 @@ class ArtifactFileStorageService {
         type: type,
         sourcePath: relativePath,
         bytes: bytes.length,
+        modifiedAtMillis: independentPath
+            ? (await file.lastModified()).millisecondsSinceEpoch
+            : null,
         warnings: warnings,
       );
     }

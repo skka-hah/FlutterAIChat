@@ -10,7 +10,7 @@ class RuntimeArtifactPreview {
   final String artifactId;
   final String title;
   final ArtifactType type;
-  /// Provider-native tool call id for the streamed create_artifact block.
+  /// Provider-native tool call id for the streamed create_visualization block.
   final String? providerCallId;
   final String? source;
   final String sourcePath;

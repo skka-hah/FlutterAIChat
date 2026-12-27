@@ -301,6 +301,8 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
       EditToolUiRenderer(),
       CreateArtifactGuidelineToolUiRenderer(),
       CreateArtifactToolUiRenderer(),
+      CreateArtifactGuidelineToolUiRenderer.application(),
+      CreateArtifactToolUiRenderer.application(),
       WebSearchToolUiRenderer(),
       FetchWebpageToolUiRenderer(),
       GenerateImageToolUiRenderer(),

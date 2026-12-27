@@ -1452,7 +1452,7 @@ void main() {
           toolPolicyService: _AllowPlannerTools(),
           availableTools: const [
             ToolDefinition(name: 'generate_image'),
-            ToolDefinition(name: 'create_artifact'),
+            ToolDefinition(name: 'create_visualization'),
             ToolDefinition(name: 'other'),
           ],
         );
@@ -1485,7 +1485,7 @@ void main() {
         sequence: 1,
       );
       const chart = ModelToolCall(
-        toolName: 'create_artifact',
+        toolName: 'create_visualization',
         providerCallId: 'third',
         arguments: {'id': 'chart', 'source': '<svg/>', 'final_delivery': true},
         sequence: 2,
@@ -1538,7 +1538,7 @@ void main() {
       test('explicit false and true refer to one artifact operation', () async {
         final decision = await plan(const [
           ModelToolCall(
-            toolName: 'create_artifact',
+            toolName: 'create_visualization',
             providerCallId: 'previous',
             arguments: {
               'final_delivery': false,
@@ -2436,7 +2436,7 @@ void main() {
             contentBlockId: 'runtime_turn:tool:call_1',
             blockType: StreamingContentBlockType.toolUse,
             toolUseId: 'call_1',
-            toolName: 'create_artifact',
+            toolName: 'create_visualization',
           ),
         ],
       );

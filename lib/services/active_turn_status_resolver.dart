@@ -93,19 +93,23 @@ class ActiveTurnStatusResolver {
                 ? latest
                 : null;
         final thinking = live?.blockType == StreamingContentBlockType.thinking;
-        final artifact =
-            live != null && RuntimeArtifactPreviewParser.isArtifact(live)
-                ? live
-                : null;
+        final application =
+            live != null && RuntimeArtifactPreviewParser.isApplication(live);
+        final artifact = live != null &&
+                (application || RuntimeArtifactPreviewParser.isArtifact(live))
+            ? live
+            : null;
         return ActiveTurnStatusPresentation(
           phase: thinking
               ? ActiveTurnStatusPhase.thinking
               : ActiveTurnStatusPhase.streamingResponse,
-          text: artifact != null
-              ? _artifactStatusText(projection, artifact.contentBlockId)
-              : thinking
-                  ? '正在思考'
-                  : '正在生成回复',
+          text: application
+              ? '正在创建应用'
+              : artifact != null
+                  ? _artifactStatusText(projection, artifact.contentBlockId)
+                  : thinking
+                      ? '正在思考'
+                      : '正在生成回复',
           toolName: artifact?.toolName?.trim(),
           startedAt: artifact?.createdAt,
           turnId: _turnIdForPreview(projection),

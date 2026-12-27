@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
@@ -190,7 +191,7 @@ void main() {
           contentBlockId: 'preview_1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
       );
       notifier.publish(
@@ -215,6 +216,47 @@ void main() {
       );
     });
 
+    test('streaming application markup cannot create or rebuild a chat row',
+        () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      final time = DateTime(2026);
+      void publish(String text, {bool done = false}) {
+        notifier.replaceSnapshot(RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'answer',
+            createdAt: time,
+            updatedAt: time,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'application',
+                blockType: StreamingContentBlockType.toolUse,
+                toolName: 'create_application',
+                text: text,
+                isCompleted: done,
+                createdAt: time,
+                updatedAt: time,
+              ),
+            ],
+          ),
+        ]));
+      }
+
+      publish('');
+      final first = container.read(chatTimelineProjectionProvider);
+      expect(first.assistantBlocks, isEmpty);
+      const arguments =
+          '{"title":"Demo","type":"html","source":"<p>Ready</p>"}';
+      publish(arguments);
+      expect(container.read(chatTimelineProjectionProvider), same(first));
+      publish(arguments, done: true);
+      final done = container.read(chatTimelineProjectionProvider);
+      expect(done, isNot(same(first)));
+      expect(done.assistantBlocks, isEmpty);
+    });
+
     test('HTML updates the timeline before JSON closes and skips script deltas',
         () async {
       final container = ProviderContainer();
@@ -230,7 +272,7 @@ void main() {
         contentBlockId: 'm:tool:c',
         blockType: StreamingContentBlockType.toolUse,
         toolUseId: 'c',
-        toolName: 'create_artifact',
+        toolName: 'create_visualization',
       ));
       Future<void> append(String value) async {
         notifier.publish(StreamingContentBlockDeltaEvent(
@@ -347,7 +389,7 @@ void main() {
           contentBlockId: 'preview_2:tool:call_2',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_2',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
       );
       notifier.publish(
@@ -413,7 +455,7 @@ void main() {
           contentBlockId: 'preview_tool_trace_1:tool:call_tool_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_tool_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           runtimeMetadata: {
             'streamTraceId': 'trace_tool_1',
             'streamTurnId': 'turn_tool_1',
@@ -462,7 +504,7 @@ void main() {
                   entry.stage == StreamingTraceStage.toolCallStreamStarted ||
                   entry.stage == StreamingTraceStage.toolCallStreamCompleted,
             )
-            .every((entry) => entry.details['toolName'] == 'create_artifact'),
+            .every((entry) => entry.details['toolName'] == 'create_visualization'),
         isTrue,
       );
     });

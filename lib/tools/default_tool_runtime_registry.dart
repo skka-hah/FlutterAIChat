@@ -1,9 +1,13 @@
+import '../services/application/capabilities.dart';
 import '../services/tool_executor.dart';
 import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../repositories/app_settings_repository.dart';
 import 'core/tool_runtime_registry.dart';
+import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
+import 'handlers/create_application_guideline_tool_handler.dart';
+import 'handlers/create_application_tool_handler.dart';
 import 'handlers/create_calendar_event_tool_handler.dart';
 import 'handlers/create_artifact_tool_handler.dart';
 import 'handlers/create_artifact_guideline_tool_handler.dart';
@@ -31,12 +35,32 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   AppSettingsRepository? appSettingsRepository,
   CreateArtifactToolHandler? createArtifactHandler,
   CreateArtifactGuidelineToolHandler? createArtifactGuidelineHandler,
+  ArtifactSourcePublisher? applicationPublisher,
+  bool? applicationPlatformSupported,
 }) {
+  // Omit both handlers at the registry boundary so a stale call also cannot
+  // execute without a supported host, a policy source and local storage.
+  final supportsApps =
+      applicationPlatformSupported ?? ApplicationCapabilities.platformSupported;
+  Future<Set<String>> availableModules() async =>
+      ApplicationCapabilities.available(
+          await appSettingsRepository!.getBlockedToolNames());
+
   return ToolRuntimeRegistry(
     handlers: [
       if (createArtifactGuidelineHandler != null)
         createArtifactGuidelineHandler,
       if (createArtifactHandler != null) createArtifactHandler,
+      if (supportsApps &&
+          applicationPublisher != null &&
+          appSettingsRepository != null) ...[
+        CreateApplicationGuidelineToolHandler(
+            availableModules: availableModules),
+        CreateApplicationToolHandler(
+          publisher: applicationPublisher,
+          availableModules: availableModules,
+        ),
+      ],
       if (skillRuntimeService != null)
         SkillToolHandler(
           skillRuntimeService: skillRuntimeService,
@@ -97,7 +121,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
             size: size,
             quality:
                 _resolveOptionalString(quality) ?? imageConfig.qualityDefault,
-            provider: _resolveOptionalString(provider) ?? imageConfig.providerId,
+            provider:
+                _resolveOptionalString(provider) ?? imageConfig.providerId,
             apiKey: apiKey ?? imageConfig.apiKey,
             baseUrl: baseUrl ?? imageConfig.baseUrl,
           );

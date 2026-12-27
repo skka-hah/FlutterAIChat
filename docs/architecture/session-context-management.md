@@ -90,7 +90,7 @@ Session 代表“同一个会话容器下的完整连续上下文对话”。
 
 - 当前代码实现已经保留 `assistantToolCall` 对应的 tool use 结构语义
 - 文档中若出现“tool call 一律过滤”的旧描述，以当前实现为准，不再适用
-- `create_artifact` 与后续 `Write/Edit` 仍按真实 tool transcript 进入上下文；当前架构不为 artifact 额外注入 summary-style 派生回传
+- `create_visualization`、`create_application` 与后续 `Write/Edit` 仍按真实 tool transcript 进入上下文；当前架构不为 artifact 额外注入 summary-style 派生回传
 
 ### ToolResult 结果约定
 
@@ -135,7 +135,7 @@ Session 代表“同一个会话容器下的完整连续上下文对话”。
 
 artifact 相关补充：
 
-- `create_artifact` 应把稳定 `sourcePath` 写入 `data`
+- `create_visualization` 和 `create_application` 应把稳定 `sourcePath` 写入 `data`。应用回放只说明文件已保存和声明的模块，不能声称已实际执行。
 - Session 上下文层不为 artifact 额外生成“摘要回投”文本；继续编辑所需的语义应尽量由真实 transcript 与结构化结果表达
 
 实现与防漂移约束：

@@ -236,7 +236,7 @@ void main() {
     final artifact = message(6).copyWith(
       contentType: MessageContentType.toolResult,
       payloadJson: {
-        'toolName': 'create_artifact',
+        'toolName': 'create_visualization',
         'status': 'success',
         'data': {
           'artifactId': 'map',

@@ -16,7 +16,7 @@ void main() {
   group('CreateArtifactGuidelineToolHandler', () {
     final context = ToolExecutionContext(
       groupId: 1,
-      toolName: 'create_artifact__guideline',
+      toolName: 'create_visualization__guideline',
       arguments: const {},
       history: const [],
       now: DateTime(2026, 5, 26),
@@ -86,7 +86,7 @@ void main() {
       expect(definition.name, context.toolName);
       for (final locale in PromptLocale.values) {
         final description = definition.resolveDescriptionForModel(locale);
-        expect(description, contains('create_artifact'));
+        expect(description, contains('create_visualization'));
         expect(description, contains('#artifact-root'));
         expect(definition.toPlannerJsonSchema(locale: locale)['required'],
             isEmpty);
