@@ -86,7 +86,7 @@ void main() {
             'data': {'url': url, 'processedContent': text}
           },
         );
-    final pages = readPagesForTurn([
+    final pages = referencesForTurn(answer: '回答', messages: [
       page('https://site.example/a#1'),
       page('https://site.example/a#2'),
       page('https://site.example/empty', text: ''),
@@ -94,6 +94,8 @@ void main() {
       page('https://site.example/error', status: 'failure'),
       page('javascript:alert(1)'),
     ]);
-    expect(pages.single['url'], 'https://site.example/a#1');
+    expect(pages.sources.single.uri.toString(), 'https://site.example/a#1');
+    expect(pages.sources.single.retrieved, isTrue);
+    expect(pages.sources.single.cited, isFalse);
   });
 }

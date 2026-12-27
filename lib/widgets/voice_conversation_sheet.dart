@@ -10,6 +10,7 @@ import '../models/speech/speech_input_config.dart';
 import '../providers/chat_providers.dart';
 import '../providers/speech_output_provider.dart';
 import '../services/agent_run_manager.dart';
+import '../services/presentation/turn_sources.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'animations/action_mark.dart';
@@ -109,7 +110,7 @@ class _ConversationState extends ConsumerState<_Conversation>
           turn?.status != ChatTurnStatus.completed) {
         return null;
       }
-      return readableAnswer(turn!.finalResponseText ?? '');
+      return readableAnswer(answerBodyForSpeech(turn!.finalResponseText ?? ''));
     } finally {
       _sending = false;
       _owner = null;

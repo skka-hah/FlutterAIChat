@@ -31,7 +31,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/presentation/turn_sources.dart';
-import '../tool_renderers/web_search_tool_result_card.dart';
 import '../chat_document_attachment.dart';
 import 'chat_timeline_item.dart';
 import 'process_group.dart';
@@ -232,9 +231,16 @@ class ChatTimelineRow extends ConsumerWidget {
             ? item.sourceMessages.where((m) => m.isUser).firstOrNull
             : null;
         final actions = MessageDraftActions(context, ref);
-        final pages = !canRevisit && block.payload?['isFinalAnswer'] == true
-            ? readPagesForTurn(item.sourceMessages)
-            : const <Map<String, dynamic>>[];
+        final terminal = !canRevisit && block.payload?['isFinalAnswer'] == true;
+        final turnId = block.payload?['agentTurnId'];
+        final references = terminal && !isStreaming
+            ? referencesForTurn(
+                answer: block.text ?? '',
+                messages: item.sourceMessages,
+                sourceMessage: sourceMessage,
+                turnId: turnId is int ? turnId : null,
+              )
+            : null;
         final interruptedTurn = sourceMessage?.payloadJson?['agentTurnId'];
         final localFailure = sourceMessage?.status == MessageStatus.failed &&
             ref.watch(currentGroupProvider)?.backendId == localAgentBackendId;
@@ -254,12 +260,8 @@ class ChatTimelineRow extends ConsumerWidget {
                   (interrupted || hasPriorResult)
               ? () => actions.continueInterrupted(interruptedTurn)
               : null,
-          onShowSources: pages.isEmpty
-              ? null
-              : () => showResearchSources(context, '本轮已读取的网页', pages),
-          onQuote: !canRevisit && block.payload?['isFinalAnswer'] == true
-              ? actions.quote
-              : null,
+          references: references,
+          onQuote: terminal ? actions.quote : null,
           onEditPrompt: prompt == null ? null : () => actions.edit(prompt),
           components:
               isRuntimePreview || block.payload?['isFinalAnswer'] == true,

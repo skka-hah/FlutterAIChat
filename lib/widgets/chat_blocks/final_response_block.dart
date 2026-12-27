@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
+import 'package:ai_chat/services/presentation/turn_sources.dart';
 import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
 import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_selection.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_sources_menu.dart';
 import 'package:ai_chat/widgets/chat_blocks/reasoning_section.dart';
 import 'package:ai_chat/widgets/chat_timeline/stable_markdown_block.dart';
 import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
@@ -49,8 +51,8 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Opens the existing model menu without retrying the failed request.
   final VoidCallback? onChooseModel;
 
-  /// Open the actual pages read in the current turn.
-  final VoidCallback? onShowSources;
+  /// Deduplicated links and display text for a completed answer.
+  final AnswerReferences? references;
 
   /// True while SSE deltas are still arriving. Drives cursor visibility and
   /// reasoning default expansion; never changes which widget renders the body.
@@ -74,7 +76,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.onEditPrompt,
     this.onContinueInterrupted,
     this.onChooseModel,
-    this.onShowSources,
+    this.references,
     this.isStreaming = false,
     this.components = true,
     this.streamTraceId,
@@ -209,6 +211,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
     final hasReasoning = (widget.reasoningText ?? '').trim().isNotEmpty;
     final showTitle = widget.title.trim().isNotEmpty && widget.title != '最终回答';
     final showCopyButton = !widget.isStreaming && widget.text.trim().isNotEmpty;
+    final references = widget.isStreaming ? null : widget.references;
 
     // Streaming and completed phases render the exact same Markdown subtree
     // so takeover is a pure text update with no visual transition. The
@@ -224,6 +227,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
             : Padding(
                 padding: EdgeInsets.only(top: spacing.xxs),
                 child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     AnswerActionButton(
                       tooltip: _isCopied ? '已复制全文' : '复制全文',
@@ -232,19 +236,17 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
                       onPressed: _copyAnswerBody,
                     ),
                     if (widget.components && widget.onEditPrompt == null)
-                      ReadAnswerButton(text: () => _readableText),
+                      ReadAnswerButton(
+                        text: () => readableAnswer(references?.body ?? widget.text),
+                      ),
                     if (widget.onQuote != null)
                       AnswerActionButton(
                         tooltip: '引用追问',
                         icon: Icons.format_quote_rounded,
                         onPressed: hasSelection ? quoteSelection : _pickExcerpt,
                       ),
-                    if (widget.onShowSources != null)
-                      AnswerActionButton(
-                        tooltip: '本轮已读取的网页',
-                        icon: Icons.public_rounded,
-                        onPressed: widget.onShowSources!,
-                      ),
+                    if (references != null && references.sources.isNotEmpty)
+                      AnswerSourcesMenu(sources: references.sources),
                     if (widget.onContinueInterrupted != null)
                       AnswerActionButton(
                         tooltip: '准备继续上次任务',
@@ -269,7 +271,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
         child: ComponentPhase(
           streaming: widget.isStreaming,
           child: FlutterMarkdownImpl(
-            data: widget.text,
+            data: references?.body ?? widget.text,
             components: widget.components,
           ),
         ),

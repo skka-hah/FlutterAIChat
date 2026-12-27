@@ -1200,6 +1200,54 @@ void main() {
       expect(find.text('正在规划下一步'), findsNothing);
     });
 
+    testWidgets('final answer merges persisted page reads and citation links',
+        (tester) async {
+      const answer = '结论 [编号](https://a.example/#part)\n\n'
+          'Sources:\n1. [标题](https://a.example)\n2. [另一个](https://b.example)';
+      await _pumpMessageList(tester, messages: [
+        _buildMessage(
+          id: 1,
+          text: '查一下',
+          role: MessageRole.user,
+          contentType: MessageContentType.plainText,
+        ),
+        _buildMessage(
+          id: 2,
+          text: '已读取',
+          role: MessageRole.assistant,
+          contentType: MessageContentType.toolResult,
+          payloadJson: {
+            ...const ToolResult(
+              toolName: 'fetch_webpage',
+              status: ToolExecutionStatus.success,
+              summary: '已读取',
+              data: {
+                'url': 'https://a.example/',
+                'title': '已读页面',
+                'processedContent': '正文',
+              },
+            ).toJson(),
+            'agentTurnId': 8,
+          },
+        ),
+        _buildMessage(
+          id: 3,
+          text: answer,
+          role: MessageRole.assistant,
+          contentType: MessageContentType.plainText,
+          payloadJson: const {'isFinalAnswer': true, 'agentTurnId': 8},
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      final block = tester.widget<FinalResponseBlock>(_findCompletedFinalBlock());
+      expect(block.text, answer);
+      expect(block.references!.body, '结论 [编号](https://a.example/#part)');
+      expect(block.references!.sources.map((s) => s.title), ['已读页面', '另一个']);
+      expect(block.references!.sources.map((s) => s.retrieved), [true, false]);
+      expect(find.byTooltip('查看来源（2 个）'), findsOneWidget);
+    });
+
     testWidgets('tool result renders as collapsed summary row', (tester) async {
       await _pumpMessageList(
         tester,
