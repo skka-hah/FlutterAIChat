@@ -50,6 +50,9 @@ List<ChatMessage> _history(int from, int until,
 
 class _Artifacts extends Fake implements ArtifactFileStorageService {
   @override
+  ArtifactSourceVersion? sourceVersionSync(String relativePath) => null;
+
+  @override
   String readArtifactSourceSync(String relativePath) =>
       '<div>Weekly plan</div>';
 }

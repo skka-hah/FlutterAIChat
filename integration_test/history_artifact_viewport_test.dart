@@ -17,6 +17,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 // document and reports each change through the normal host bridge.
 class _OfflinePlan extends Fake implements ArtifactFileStorageService {
   @override
+  ArtifactSourceVersion? sourceVersionSync(String relativePath) => null;
+
+  @override
   String readArtifactSourceSync(String relativePath) => '''
 <section id="plan" style="height:300px">本周安排 · 周一整理资料</section>
 <script>

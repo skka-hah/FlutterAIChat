@@ -9,6 +9,13 @@ import '../workspace/workspace_binding_service.dart';
 
 typedef ArtifactWorkspaceIdResolver = Future<String?> Function(int groupId);
 
+/// File metadata used to validate an already decoded timeline document.
+typedef ArtifactSourceVersion = ({
+  int bytes,
+  DateTime modified,
+  DateTime changed
+});
+
 /// Stores each created visual at its own editable path in the shared workspace.
 class ArtifactFileStorageService {
   ArtifactFileStorageService({
@@ -88,17 +95,30 @@ class ArtifactFileStorageService {
     }
   }
 
-  Future<String> readArtifactSource(String relativePath) {
+  File _sourceFile(String relativePath) {
     final normalized =
         relativePath.startsWith('/') ? relativePath.substring(1) : relativePath;
-    return File(path.join(rootDirectory.path, normalized)).readAsString();
+    return File(path.join(rootDirectory.path, normalized));
   }
 
-  String readArtifactSourceSync(String relativePath) {
-    final normalized =
-        relativePath.startsWith('/') ? relativePath.substring(1) : relativePath;
-    return File(path.join(rootDirectory.path, normalized)).readAsStringSync();
+  /// No version means the caller must read afresh. FileStat timestamps have
+  /// millisecond precision, so don't retain a file still in its write tick.
+  ArtifactSourceVersion? sourceVersionSync(String relativePath) {
+    final stat = _sourceFile(relativePath).statSync();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (stat.type != FileSystemEntityType.file ||
+        stat.changed.millisecondsSinceEpoch >= now ||
+        stat.modified.millisecondsSinceEpoch >= now) {
+      return null;
+    }
+    return (bytes: stat.size, modified: stat.modified, changed: stat.changed);
   }
+
+  Future<String> readArtifactSource(String relativePath) =>
+      _sourceFile(relativePath).readAsString();
+
+  String readArtifactSourceSync(String relativePath) =>
+      _sourceFile(relativePath).readAsStringSync();
 
   static Future<String?> _defaultWorkspaceIdResolver(int groupId) async {
     return null;
