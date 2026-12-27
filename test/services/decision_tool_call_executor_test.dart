@@ -5,6 +5,7 @@ import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
+import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
@@ -21,6 +22,7 @@ import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
@@ -227,6 +229,249 @@ void main() {
       expect((await turns.getTurn(turnId))!.status,
           ChatTurnStatus.awaitingUserInteraction);
     });
+
+    test('a steer during step allocation closes the singleton in place',
+        () async {
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final id = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '写下草稿',
+      ));
+      final stepId = await steps.createStep(ChatTurnStep(
+        turnId: id,
+        stepIndex: 1,
+        providerCallId: 'save',
+        toolName: 'Write',
+        toolArgsJson: const {},
+        status: ChatTurnStepStatus.planned,
+      ));
+      final service = _TrackingToolCallService(definitionsByName: {});
+      final executor = DefaultDecisionToolCallExecutor(
+        turnRepository: turns,
+        stepRepository: steps,
+        eventRepository: _InMemoryChatEventRepository(),
+        toolCallService: service,
+        hasWaitingSteer: (groupId) => groupId == 1,
+        limits: const AgentLoopLimits(),
+      );
+      final updates = await executor
+          .executeDecisionToolCalls(
+            turn: (await turns.getTurn(id))!,
+            sharedStepId: stepId,
+            decision: const ModelTurnDecision(
+              toolCalls: [
+                ModelToolCall(
+                    providerCallId: 'save',
+                    toolName: 'Write',
+                    arguments: {},
+                    sequence: 0),
+              ],
+              assistantMessage: null,
+              providerState: {},
+              isTerminal: false,
+            ),
+            config: ChatConfig(systemPrompt: ''),
+            consecutiveFailures: 0,
+          )
+          .toList();
+      expect(service.startedKeys, isEmpty);
+      expect(updates.last.summary!.executedToolCount, 0);
+      expect(updates.first.event!.payloadJson?['stepId'], stepId);
+      final skipped = (await steps.listSteps(id)).single;
+      expect(skipped.status, ChatTurnStepStatus.skipped);
+      expect(skipped.resultJson?['reason'], 'pending_user_input');
+    });
+
+    for (final withdrawn in [false, true]) {
+      test(
+          'a promoted steer lets active reads finish before the next slot '
+          '(withdrawn: $withdrawn)', () async {
+        final turns = _InMemoryChatTurnRepository();
+        final steps = _InMemoryChatTurnStepRepository();
+        final queue = FollowUpDispatchQueue();
+        final id = await turns.createTurn(ChatTurn(
+          groupId: 1,
+          status: ChatTurnStatus.running,
+          userInput: '检查记录',
+        ));
+        final bothStarted = Completer<void>();
+        var started = 0;
+        final service = _TrackingToolCallService(definitionsByName: {});
+        for (final key in ['a', 'b']) {
+          service.handlersByKey[key] = () {
+            if (++started == 2) bothStarted.complete();
+            return service.pending(key);
+          };
+        }
+        service.handlersByKey['c'] = () => _delayedSuccess('Read', 'c');
+        service.handlersByKey['write'] =
+            () => _delayedSuccess('Write', 'write');
+        final executor = DefaultDecisionToolCallExecutor(
+          turnRepository: turns,
+          stepRepository: steps,
+          eventRepository: _InMemoryChatEventRepository(),
+          toolCallService: service,
+          hasWaitingSteer: queue.hasWaitingSteer,
+          limits: const AgentLoopLimits(maxConsecutiveFailures: 1),
+          maxConcurrentExecutions: 2,
+        );
+        const keys = ['a', 'b', 'c', 'write'];
+        final pending = executor
+            .executeDecisionToolCalls(
+              turn: (await turns.getTurn(id))!,
+              decision: ModelTurnDecision(
+                toolCalls: [
+                  for (final (index, key) in keys.indexed)
+                    ModelToolCall(
+                      providerCallId: key,
+                      toolName: key == 'write' ? 'Write' : 'Read',
+                      arguments: {'file_path': key},
+                      sequence: index,
+                    ),
+                ],
+                assistantMessage: null,
+                providerState: const {'response_id': 'response'},
+                isTerminal: false,
+              ),
+              config: ChatConfig(systemPrompt: ''),
+              consecutiveFailures: 0,
+            )
+            .toList();
+        await bothStarted.future.timeout(const Duration(seconds: 3));
+        queue.enqueue(
+          groupId: 2,
+          request: const SendMessageRequest(text: '不同会话'),
+        );
+        for (final text in ['下轮再问', '先不用写']) {
+          queue.enqueue(
+            groupId: 1,
+            request: SendMessageRequest(
+                text: text, dispatchMode: SendMessageDispatchMode.queue),
+          );
+        }
+        final entries = queue.entriesForGroup(1);
+        expect(queue.promote(entries.last), isTrue);
+        service.completePending('a');
+        await Future<void>.delayed(Duration.zero);
+        expect(service.startedKeys, ['a', 'b']);
+        if (withdrawn) queue.withdraw(entries.last);
+        service.completePending('b');
+        final updates = await pending;
+        final summary = updates.last.summary!;
+        final count = withdrawn ? 4 : 2;
+        expect(summary.executedToolCount, count);
+        expect(summary.shouldStopFurtherExecution, !withdrawn);
+        expect(summary.hasFailedStep, isFalse);
+        expect(summary.consecutiveFailures, 0);
+        expect(service.startedKeys, keys.take(count));
+        expect((await turns.getTurn(id))!.toolCallCount, count);
+        expect(entries.first.stage, FollowUpStage.queued);
+        expect(entries.last.stage,
+            withdrawn ? FollowUpStage.cancelled : FollowUpStage.waiting);
+        final ledger = await steps.listSteps(id);
+        expect(ledger.map((step) => step.providerCallId), keys);
+        expect(ledger.map((step) => step.providerResponseId),
+            everyElement('response'));
+        expect(ledger.take(count).map((step) => step.status),
+            everyElement(ChatTurnStepStatus.completed));
+        final skipped = updates
+            .map((u) => u.event)
+            .whereType<ChatEvent>()
+            .where((e) => e.eventType == ChatEventType.toolError);
+        expect(skipped.map((e) => e.payloadJson?['providerCallId']),
+            keys.skip(count));
+        expect(skipped.map((e) => e.payloadJson?['stepId']),
+            ledger.skip(count).map((step) => step.id));
+        for (final step in ledger.skip(count)) {
+          expect(step.status, ChatTurnStepStatus.skipped);
+          expect(step.errorCode, 'tool_not_executed');
+          expect(step.resultJson?['reason'], 'pending_user_input');
+        }
+      });
+    }
+
+    for (final asking in [true, false]) {
+      test('a steer never overrides a started checkpoint (question: $asking)',
+          () async {
+        final turns = _InMemoryChatTurnRepository();
+        final steps = _InMemoryChatTurnStepRepository();
+        final queue = FollowUpDispatchQueue();
+        final id = await turns.createTurn(ChatTurn(
+          groupId: 1,
+          status: ChatTurnStatus.running,
+          userInput: '整理记录',
+        ));
+        final service = _TrackingToolCallService(
+          definitionsByName: {},
+          announceStart: asking,
+          handlersByKey: {
+            'a': () async {
+              queue.enqueue(
+                  groupId: 1, request: const SendMessageRequest(text: '换成列表'));
+              if (asking) return _delayedSuccess('Read', 'a');
+              return const ToolPreparationResult(
+                toolInvocation: ToolInvocation(
+                  toolName: 'Write',
+                  arguments: {'file_path': 'a'},
+                  status: ToolInvocationStatus.awaitingConfirmation,
+                  summary: '待确认',
+                  requiresConfirmation: true,
+                ),
+                toolResult: null,
+              );
+            },
+          },
+        );
+        final executor = DefaultDecisionToolCallExecutor(
+          turnRepository: turns,
+          stepRepository: steps,
+          eventRepository: _InMemoryChatEventRepository(),
+          toolCallService: service,
+          hasWaitingSteer: queue.hasWaitingSteer,
+          limits: const AgentLoopLimits(),
+        );
+        final updates = await executor
+            .executeDecisionToolCalls(
+              turn: (await turns.getTurn(id))!,
+              decision: ModelTurnDecision(
+                toolCalls: [
+                  if (asking) question,
+                  ModelToolCall(
+                    providerCallId: 'a',
+                    toolName: asking ? 'Read' : 'Write',
+                    arguments: const {'file_path': 'a'},
+                    sequence: 1,
+                  ),
+                  const ModelToolCall(
+                    providerCallId: 'b',
+                    toolName: 'Write',
+                    arguments: {'file_path': 'b'},
+                    sequence: 2,
+                  ),
+                ],
+                assistantMessage: null,
+                providerState: const {},
+                isTerminal: false,
+              ),
+              config: ChatConfig(systemPrompt: ''),
+              consecutiveFailures: 0,
+            )
+            .toList();
+        expect(updates.last.summary!.enteredAwaitingUserInteraction, asking);
+        expect(updates.last.summary!.enteredAwaitingConfirmation, !asking);
+        expect(queue.hasWaitingSteer(1), isTrue);
+        expect(service.startedKeys, ['a']);
+        final ledger = await steps.listSteps(id);
+        expect(ledger[ledger.length - 2].status, ChatTurnStepStatus.planned);
+        expect(ledger.last.status, ChatTurnStepStatus.skipped);
+        expect(ledger.last.resultJson?['reason'],
+            asking ? 'awaiting_user_input' : 'awaiting_confirmation');
+        expect(updates.map((update) => update.event?.eventType),
+            isNot(contains(ChatEventType.toolError)));
+      });
+    }
 
     test('limits concurrent execution within one concurrency-safe batch',
         () async {

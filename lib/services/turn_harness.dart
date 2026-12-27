@@ -77,6 +77,7 @@ class TurnHarness {
               stepRepository: turnStepRepository,
               eventRepository: eventRepository,
               toolCallService: toolCallService,
+              hasWaitingSteer: followUpDispatchQueue?.hasWaitingSteer,
               limits: limits,
             ),
         _sessionContextService = sessionContextService,
@@ -916,9 +917,7 @@ class TurnHarness {
   }
 
   bool _hasWaitingSteer(int groupId) =>
-      _followUpDispatchQueue?.entriesForGroup(groupId)
-          .any((entry) => entry.stage == FollowUpStage.waiting) ??
-      false;
+      _followUpDispatchQueue?.hasWaitingSteer(groupId) ?? false;
 
   Future<List<ChatEvent>> _consumeSteerFollowUpsBeforePlanner(
     ChatTurn turn,

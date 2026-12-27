@@ -3459,6 +3459,76 @@ void main() {
           expect(completed.toolCallCount, 0);
         });
 
+        for (final exhausted in [false, true]) {
+          test(
+              'a steer after one action closes unstarted calls before '
+              'replanning (exhausted: $exhausted)', () async {
+            final harness = await setupPlanner(
+              [
+                ('save', 'Write'),
+                ('filtered', 'unknown'),
+                ('remind', 'create_reminder'),
+                ('duplicate', 'Write'),
+              ],
+              [written],
+              limits: AgentLoopLimits(maxIterations: exhausted ? 1 : 2),
+            );
+            final emitted = <ChatEvent>[];
+            await for (final event
+                in harness.runTurn(turn: turn, config: config)) {
+              emitted.add(event);
+              if (event.eventType != ChatEventType.toolResult) continue;
+              followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(
+                    text: '下轮另问', dispatchMode: SendMessageDispatchMode.queue),
+              );
+              followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '不要设置提醒'),
+              );
+            }
+            final entries = followUps.entriesForGroup(turn.groupId);
+            expect(entries.first.stage, FollowUpStage.queued);
+            final ledger = await steps.listSteps(turn.id!);
+            const ids = ['save', 'filtered', 'remind', 'duplicate'];
+            expect(ledger.map((step) => step.providerCallId), ids);
+            expect(ledger.first.status, ChatTurnStepStatus.completed);
+            expect(ledger.skip(1).map((step) => step.status),
+                everyElement(ChatTurnStepStatus.skipped));
+            expect(ledger.skip(1).map((step) => step.resultJson?['reason']), [
+              'unsupported_tool',
+              'pending_user_input',
+              'duplicate_tool_call'
+            ]);
+            expect((await turns.getTurn(turn.id!))!.toolCallCount, 1);
+            if (exhausted) {
+              expect(emitted.last.content, 'max_iterations_reached');
+              expect(entries.last.stage, FollowUpStage.waiting);
+              expect(
+                  followUps
+                      .takeNextTurn(turn.groupId)
+                      .map((e) => e.request.text),
+                  ['下轮另问', '不要设置提醒']);
+              expect(llm.decisions, hasLength(1));
+              return;
+            }
+            expect(entries.last.stage, FollowUpStage.included);
+            final results = replay();
+            expect(results.map((result) => result.toolCallId), ids);
+            expect(results.first.content,
+                contains('/workspaces/.default/plan.md'));
+            expect(results[2].content, contains('pending_user_input'));
+            final input = llm.lastCarriers
+                .whereType<SyntheticCarrier>()
+                .singleWhere((c) => c.content == '不要设置提醒');
+            expect(input.role, SyntheticRole.user);
+            expect(llm.lastCarriers.indexOf(input),
+                greaterThan(llm.lastCarriers.indexOf(results.last)));
+            expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          });
+        }
+
         test('next-turn, withdrawn and other-group inputs keep the decision',
             () async {
           final harness = await setupPlanner([('save', 'Write')], [written]);

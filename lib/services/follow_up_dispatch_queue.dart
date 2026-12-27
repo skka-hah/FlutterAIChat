@@ -68,6 +68,10 @@ class FollowUpDispatchQueue extends ChangeNotifier {
   int pendingCountForGroup(int? groupId) =>
       entriesForGroup(groupId).where((entry) => entry.canWithdraw).length;
 
+  /// Inspect current-turn input without claiming it or affecting queued turns.
+  bool hasWaitingSteer(int groupId) => _entries.any((entry) =>
+      entry.groupId == groupId && entry.stage == FollowUpStage.waiting);
+
   /// Retain the exact submission until its owning turn claims or cancels it.
   void enqueue({
     required int? groupId,

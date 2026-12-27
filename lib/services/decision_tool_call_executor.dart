@@ -92,6 +92,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
   final ChatTurnStepRepository? _stepRepository;
   final ChatEventRepository _eventRepository;
   final ToolCallService _toolCallService;
+  // Only the harness claims input, after checking the next planner budget.
+  final bool Function(int groupId)? _hasWaitingSteer;
   final AgentLoopLimits _limits;
   final int _maxConcurrentExecutions;
 
@@ -101,10 +103,12 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ToolCallService toolCallService,
     required AgentLoopLimits limits,
     ChatTurnStepRepository? stepRepository,
+    bool Function(int groupId)? hasWaitingSteer,
     int maxConcurrentExecutions = _defaultMaxConcurrentExecutions,
   })  : _turnRepository = turnRepository,
         _eventRepository = eventRepository,
         _toolCallService = toolCallService,
+        _hasWaitingSteer = hasWaitingSteer,
         _limits = limits,
         _stepRepository = stepRepository,
         _maxConcurrentExecutions = maxConcurrentExecutions;
@@ -122,6 +126,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     var summary = const DecisionToolExecutionSummary();
     String? stopReason;
     final filtered = ListQueue<SkippedToolCall>.of(decision.skippedToolCalls);
+    final deferred = <_PreparedDecisionToolCall>[];
 
     Stream<DecisionToolExecutionUpdate> skippedResults(
       List<SkippedToolCall> calls,
@@ -132,6 +137,10 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           eventRepository: _eventRepository,
           calls: calls,
           responseId: decisionResponseId,
+          plannedStepIds: {
+            for (final call in deferred)
+              if (call.stepId != null) call.toolCall: call.stepId!,
+          },
           suspended: summary.enteredAwaitingConfirmation ||
               summary.enteredAwaitingUserInteraction,
         ).map(DecisionToolExecutionUpdate.event);
@@ -152,12 +161,24 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         if (preceding.isNotEmpty) yield* skippedResults(preceding);
         if (config.run?.isCancellationRequested == true) break;
       }
+      // Never take a new batch from a plan that predates a pending steer.
+      // A singleton can already have a ledger step allocated by the harness.
+      if (sharedStepId == null && _hasWaitingSteer?.call(turn.groupId) == true) {
+        stopReason = 'pending_user_input';
+        break;
+      }
       final preparedCalls = await _createPreparedToolCalls(
         turnId: turn.id!,
         toolCalls: batch.toolCalls,
         sharedStepId: sharedStepId,
         decisionResponseId: decisionResponseId,
       );
+      if (config.run?.isCancellationRequested == true) break;
+      if (_hasWaitingSteer?.call(turn.groupId) == true) {
+        deferred.addAll(preparedCalls);
+        stopReason = 'pending_user_input';
+        break;
+      }
 
       final events = batch.questionCount > 0
           ? _executeQuestionBatch(
@@ -171,6 +192,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
                   turn: turn,
                   preparedCalls: preparedCalls,
                   config: config,
+                  onDeferred: deferred.addAll,
                 )
               : _executePlannedToolCall(
                   turn: turn,
@@ -207,12 +229,14 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         }
         yield DecisionToolExecutionUpdate.event(event);
       }
-      executedToolCount += preparedCalls.length;
+      final started = preparedCalls.take(preparedCalls.length - deferred.length);
+      executedToolCount += started.length;
       if (config.run?.isCancellationRequested == true) break;
+      if (deferred.isNotEmpty) stopReason ??= 'pending_user_input';
 
       summary = await _summarizeBatchOutcome(
         turn: turn,
-        stepIds: preparedCalls.map((call) => call.stepId).toList(),
+        stepIds: started.map((call) => call.stepId).toList(),
         hasFailedStepHint: failure != null,
         enteredAwaitingConfirmationHint: stopReason == 'awaiting_confirmation',
         enteredAwaitingUserInteractionHint: stopReason == 'awaiting_user_input',
@@ -241,6 +265,14 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           (call: call, reason: stopReason),
     ];
     if (remaining.isNotEmpty && config.run?.isCancellationRequested != true) {
+      if (stopReason == 'pending_user_input') {
+        Logger.trace(_tag, 'tools.steered', data: {
+          'turnId': turn.id,
+          'groupId': turn.groupId,
+          'started': executedToolCount,
+          'unstarted': decision.toolCalls.length - executedToolCount,
+        });
+      }
       remaining.sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
       yield* skippedResults(remaining);
     }
@@ -380,6 +412,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required List<_PreparedDecisionToolCall> preparedCalls,
     required ChatConfig config,
     bool alongsideQuestion = false,
+    void Function(Iterable<_PreparedDecisionToolCall>)? onDeferred,
   }) async* {
     if (preparedCalls.isEmpty) {
       return;
@@ -403,6 +436,16 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
 
     void scheduleNext() {
       if (config.run?.isCancellationRequested == true) queue.clear();
+      // A concurrent batch may have more proposals than free execution slots.
+      // Let active calls settle and recheck for withdrawal before closing the
+      // unstarted tail. Reads bound to an active question keep its checkpoint.
+      if (queue.isNotEmpty &&
+          onDeferred != null &&
+          _hasWaitingSteer?.call(turn.groupId) == true) {
+        if (activeCount > 0) return;
+        onDeferred(queue);
+        queue.clear();
+      }
       while (fatalError == null &&
           activeCount < _maxConcurrentExecutions &&
           queue.isNotEmpty) {
@@ -867,25 +910,40 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
 
 /// Record calls removed by the planner or skipped after a blocked batch.
 /// A suspended turn closes its checkpoint before emitting the skipped tail.
+/// [plannedStepIds] identifies the unstarted portion of an admitted batch.
 Stream<ChatEvent> recordSkippedToolCalls({
   required ChatTurn turn,
   required ChatTurnStepRepository? stepRepository,
   required ChatEventRepository eventRepository,
   required List<SkippedToolCall> calls,
   required String? responseId,
+  Map<ModelToolCall, int> plannedStepIds = const {},
   bool suspended = false,
 }) async* {
   final steps = await stepRepository?.listSteps(turn.id!) ?? const [];
+  final byId = {
+    if (plannedStepIds.isNotEmpty)
+      for (final step in steps) step.id: step,
+  };
   var index = steps.isEmpty ? 0 : steps.last.stepIndex;
   for (final (:call, :reason) in calls) {
+    // A queued concurrent call already owns its planned step. Update that
+    // exact step instead of creating a second outcome for the same proposal.
+    final plannedId = plannedStepIds[call];
+    final existing = byId[plannedId];
+    if (plannedId != null && existing?.status != ChatTurnStepStatus.planned) {
+      throw StateError('Cannot skip a tool step that is no longer planned');
+    }
     final step = _skippedStep(
       turnId: turn.id!,
       call: call,
-      index: ++index,
+      index: existing?.stepIndex ?? ++index,
       reason: reason,
       responseId: responseId,
+      existing: existing,
     );
-    final id = await stepRepository?.createStep(step);
+    final id = plannedId ?? await stepRepository?.createStep(step);
+    if (existing != null) await stepRepository!.updateStep(step);
     if (suspended && id != null) continue;
     yield await _appendSkippedToolResult(
       eventRepository,
