@@ -1,9 +1,9 @@
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
 import 'package:markdown_widget/markdown_widget.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 
+import 'reader_link.dart';
 import 'code_widget.dart';
 import 'table_edge_fade_scroll_shell.dart';
 
@@ -115,7 +115,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
             decoration: TextDecoration.underline,
           ),
           onTap: (url) {
-            _launchUrl(url);
+            openReaderLink(context, Uri.tryParse(url));
           },
         ),
         const ListConfig(
@@ -169,13 +169,6 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
       ],
     );
-  }
-
-  Future<void> _launchUrl(String url) async {
-    final Uri uri = Uri.parse(url);
-    if (!await launchUrl(uri, mode: LaunchMode.platformDefault)) {
-      throw Exception('无法打开链接: $url');
-    }
   }
 }
 

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/presentation/turn_sources.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import '../markdown/reader_link.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../shared/app_press_feedback.dart';
 import '../shared/site_icon.dart';
+import 'web_source_tile.dart';
 
 typedef _Site = ({Color tone, Uri? iconUri});
 
@@ -124,17 +125,7 @@ class _AnswerSourcesMenuState extends State<AnswerSourcesMenu> {
           ));
     if (!context.mounted) return;
     if (restoreFocus) _trigger.requestFocus();
-    if (uri == null) return;
-    try {
-      if (await launchUrl(uri, mode: LaunchMode.platformDefault)) return;
-    } on Exception {
-      // Both a missing handler and an unavailable launcher need the same feedback.
-    }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('无法打开此来源，请检查浏览器设置。')),
-      );
-    }
+    if (uri != null) await openReaderLink(context, uri);
   }
 }
 
@@ -207,69 +198,18 @@ class _SourceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
-    final gap = spec.core.spacing;
-    final hasTitle = source.title != source.host;
     final status = source.retrieved ? (source.cited ? '已读并引用' : '已读取') : '仅引用';
-    final radius = BorderRadius.circular(spec.core.radius.lg);
-    return Semantics(
-      button: true,
-      child: AppPressFeedback(
-        pressedScale: .985,
-        child: Material(
-          color: Color.lerp(spec.userBubbleSurface, spec.paper, .30)!,
-          borderRadius: radius,
-          child: InkWell(
-            borderRadius: radius,
-            onTap: () => Navigator.of(context).pop(source.uri),
-            child: Padding(
-              padding: EdgeInsets.all(gap.md),
-              child: Row(children: [
-                DecoratedBox(
-                  decoration:
-                      BoxDecoration(color: spec.paper, shape: BoxShape.circle),
-                  child: Padding(
-                    padding: EdgeInsets.all(gap.xxs),
-                    child: SiteIcon(
-                        host: source.host,
-                        tone: site.tone,
-                        iconUri: source.iconUri ?? site.iconUri,
-                        size: 26),
-                  ),
-                ),
-                SizedBox(width: gap.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                          hasTitle
-                              ? source.title
-                              : '${source.uri.authority}${source.uri.path}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(15, weight: FontWeight.w600)),
-                      SizedBox(height: gap.xxs),
-                      Wrap(spacing: gap.xs, runSpacing: gap.xxs, children: [
-                        if (hasTitle)
-                          Text(source.host, style: context.captionStyle),
-                        Text(status,
-                            style: context.uiType(12,
-                                color: source.retrieved && source.cited
-                                    ? spec.workflowSuccess
-                                    : spec.secondaryText)),
-                      ]),
-                    ],
-                  ),
-                ),
-                SizedBox(width: gap.xs),
-                Icon(Icons.arrow_outward_rounded,
-                    size: 17, color: spec.secondaryText),
-              ]),
-            ),
-          ),
-        ),
-      ),
+    return WebSourceTile(
+      destination: source.uri,
+      title: source.title,
+      tone: site.tone,
+      iconUri: source.iconUri ?? site.iconUri,
+      status: Text(status,
+          style: context.uiType(12,
+              color: source.retrieved && source.cited
+                  ? spec.workflowSuccess
+                  : spec.secondaryText)),
+      onOpen: (uri) => Navigator.of(context).pop(uri),
     );
   }
 }

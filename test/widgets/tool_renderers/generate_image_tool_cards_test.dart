@@ -8,6 +8,31 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('generate_image tool cards', () {
+    testWidgets('parameter values scale with the surrounding reading text',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(
+          body: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: SingleChildScrollView(
+              child: SizedBox(
+                width: 248,
+                child: GenerateImageParameterDetails(
+                  data: {'prompt': '白色的房子', 'size': '1024x1024'},
+                  emptyPromptFallback: '',
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      final value =
+          tester.widget<RichText>(_findRichTextContaining('Size：1024x1024'));
+      expect(value.textScaler.scale(13), 26);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
         'workflow reserves a canvas and keeps generation parameters collapsed',
         (
@@ -121,6 +146,10 @@ void main() {
       );
 
       expect(find.text('已生成图片'), findsOneWidget);
+      expect(find.text('完成'), findsNothing);
+      expect(
+          tester.widget<Icon>(find.byIcon(Icons.check_rounded)).semanticLabel,
+          '完成');
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.imageGeneration);
       expect(mark.running, isFalse);

@@ -119,7 +119,7 @@ void main() {
     await tester.pumpWidget(scene('$first<p>More</p>', streaming: false));
     await tester.pumpAndSettle();
     expect(find.byType(OperationElapsed), findsNothing);
-    expect(find.text('展开'), findsOneWidget);
+    expect(find.byTooltip('展开可视化'), findsOneWidget);
   });
 
   testWidgets('a saved application is a single tap target with no inline host',
@@ -164,7 +164,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text(title), findsOneWidget);
       expect(find.text(projection.description!), findsOneWidget);
-      expect(find.text('展开'), findsNothing);
+      expect(find.byTooltip('展开可视化'), findsNothing);
       expect(find.byType(ArtifactPreviewSurface), findsNothing);
       expect(find.byType(ApplicationPage), findsNothing);
       expect(platform.controllers, isEmpty);
@@ -182,7 +182,7 @@ void main() {
   testWidgets('only the final visual can open the detail page', (tester) async {
     await tester.pumpWidget(buildExample(streaming: true));
     expect(find.text('生成中'), findsOneWidget);
-    expect(find.text('展开'), findsNothing);
+    expect(find.byTooltip('展开可视化'), findsNothing);
     final preview = tester.state(find.byType(ArtifactPreviewSurface));
 
     await tester.pumpWidget(buildExample());
@@ -192,7 +192,10 @@ void main() {
     expect(find.text('生成中'), findsNothing);
     expect(find.text(title), findsOneWidget);
     expect(find.byType(Card), findsNothing);
-    await tester.tap(find.text('展开'));
+    expect(find.text('展开'), findsNothing);
+    expect(tester.getSize(find.byTooltip('展开可视化')).shortestSide,
+        greaterThanOrEqualTo(44));
+    await tester.tap(find.byTooltip('展开可视化'));
     await tester.pumpAndSettle();
     expect(find.byType(ArtifactDetailPage), findsOneWidget);
     expect(
@@ -213,6 +216,10 @@ void main() {
     var count = 0;
     await tester.pumpWidget(buildExample(onLongPress: () => count++));
     await tester.pumpAndSettle();
+    final titleTarget = find
+        .ancestor(of: find.text(title), matching: find.byType(GestureDetector))
+        .first;
+    expect(tester.getSize(titleTarget).height, greaterThanOrEqualTo(44));
     await tester.longPress(find.byType(ArtifactPreviewSurface));
     await tester.pumpAndSettle();
     expect(count, 0);
@@ -301,7 +308,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.element(view), same(mounted));
     expectInline();
-    await tester.tap(find.text('展开'));
+    await tester.tap(find.byTooltip('展开可视化'));
     await tester.pumpAndSettle();
     final detail = tester.widget<WebViewWidget>(view);
     expect(detail.platform.params,
@@ -349,10 +356,34 @@ void main() {
     expect(placeholder, findsNothing);
   });
 
+  testWidgets('large text preserves a readable streaming title and action',
+      (tester) async {
+    Widget scene(bool streaming) => MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SingleChildScrollView(
+                child: SizedBox(
+                    width: 264, child: exampleBlock(streaming: streaming)),
+              ),
+            ),
+          ),
+        );
+    await tester.pumpWidget(scene(true));
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text(title)).width, greaterThan(120));
+    await tester.pumpWidget(scene(false));
+    expect(tester.takeException(), isNull);
+    final expand = find.byTooltip('展开可视化');
+    expect(tester.getSize(expand).shortestSide, greaterThanOrEqualTo(44));
+  });
+
   testWidgets('HTML keeps the painted preview until a drag ends',
       (tester) async {
     final platform = WebViewPlatform.instance as FakeWebViewPlatform;
     Widget scene(bool streaming) => MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ListView(children: [
               exampleBlock(streaming: streaming),

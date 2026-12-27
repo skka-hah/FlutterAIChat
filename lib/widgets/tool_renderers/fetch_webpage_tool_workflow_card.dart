@@ -6,6 +6,7 @@ import '../../models/chat/tool_workflow_step.dart';
 import '../../models/chat_message.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/tool_ui_renderer_registry.dart';
+import '../../theme/app_control_style.dart';
 import 'fetch_webpage_tool_result_card.dart';
 import 'research_tool_card_shell.dart';
 
@@ -40,7 +41,7 @@ class FetchWebpageToolWorkflowCard extends StatelessWidget {
               prompt,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: context.captionStyle,
             ),
       onTap: onTap,
     );
@@ -49,7 +50,7 @@ class FetchWebpageToolWorkflowCard extends StatelessWidget {
   String _hostFromUrl(String url) {
     final parsed = Uri.tryParse(url);
     if (parsed == null || parsed.host.trim().isEmpty) {
-      return url.trim();
+      return '网页';
     }
     return parsed.host.trim();
   }

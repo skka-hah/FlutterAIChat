@@ -7,10 +7,51 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_result_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_workflow_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('fetch_webpage tool cards', () {
+    testWidgets('page details open the final URL without printing its query',
+        (tester) async {
+      const destination = 'https://walk.example.org/map?q=hidden#route';
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          opened.add(call.arguments['url'] as String);
+          return true;
+        },
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(
+          body: FetchWebpageToolResultCard(
+            result: ToolResult(
+              toolName: 'fetch_webpage',
+              status: ToolExecutionStatus.success,
+              data: {
+                'url': 'https://example.org/start',
+                'finalUrl': destination,
+                'processedContent': '散步指南',
+              },
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('example.org'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('来源与细节'));
+      await tester.pumpAndSettle();
+      expect(find.text('https://walk.example.org/map'), findsOneWidget);
+      expect(find.textContaining('hidden'), findsNothing);
+      expect(opened, isEmpty);
+      await tester.tap(find.text('walk.example.org/map'));
+      await tester.pumpAndSettle();
+      expect(opened, [destination]);
+      expect(find.text('网页详情'), findsNothing);
+    });
+
     testWidgets('only an executing page read animates its page mark',
         (tester) async {
       for (final status in ToolWorkflowStepStatus.values) {
@@ -135,7 +176,7 @@ void main() {
       expect(find.text('flutter.dev'), findsOneWidget);
       expect(find.textContaining('焦点丢失'), findsWidgets);
       expect(find.textContaining('频繁 rebuild'), findsOneWidget);
-      expect(find.text('查看详情'), findsOneWidget);
+      expect(find.byTooltip('查看详情'), findsOneWidget);
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.webpage);
       expect(mark.running, isFalse);
@@ -173,11 +214,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('flutter.dev'), findsWidgets);
-      expect(find.text('Prompt'), findsOneWidget);
-      expect(find.text('处理结果'), findsOneWidget);
+      expect(find.text('网页详情'), findsOneWidget);
+      expect(find.text('读取要求'), findsNothing);
       expect(find.text('来源与细节'), findsOneWidget);
       expect(find.text('Heading'), findsOneWidget);
       expect(find.text('item 1'), findsOneWidget);
+      expect(find.textContaining('When the input node'), findsNothing);
+      await tester.tap(find.text('来源与细节'));
+      await tester.pumpAndSettle();
+      expect(find.text('读取要求'), findsOneWidget);
+      expect(find.text('提取和焦点丢失相关的信息'), findsNWidgets(2));
+      expect(find.text('原始摘录'), findsOneWidget);
       expect(find.textContaining('When the input node'), findsOneWidget);
     });
 
@@ -202,11 +249,15 @@ void main() {
         home: Scaffold(body: FetchWebpageToolResultCard(result: result)),
       ));
       expect(find.text(preview), findsOneWidget);
-      await tester.tap(find.text('查看详情'));
+      await tester.tap(find.byTooltip('查看详情'));
       await tester.pumpAndSettle();
       expect(find.text(title), findsOneWidget);
-      expect(find.text('标题：$title'), findsOneWidget);
-      expect(find.text('原始摘录：$preview'), findsOneWidget);
+      await tester.tap(find.text('来源与细节'));
+      await tester.pumpAndSettle();
+      expect(find.text('标题'), findsOneWidget);
+      expect(find.text(title), findsNWidgets(2));
+      expect(find.text('原始摘录'), findsOneWidget);
+      expect(find.text(preview), findsWidgets);
       expect(result.data['title'], storedTitle);
       expect(result.data['resultPreview'], storedPreview);
     });
@@ -232,9 +283,10 @@ void main() {
         ),
       ));
       expect(find.text(article), findsOneWidget);
-      await tester.tap(find.text('查看详情'));
+      await tester.tap(find.byTooltip('查看详情'));
       await tester.pumpAndSettle();
-      expect(find.text('example.org'), findsNWidgets(2));
+      expect(find.text('example.org'), findsOneWidget);
+      expect(find.text('example.org/page'), findsOneWidget);
       expect(find.textContaining('坏�'), findsNothing);
     });
   });

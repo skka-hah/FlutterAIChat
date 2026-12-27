@@ -10,6 +10,7 @@ import 'package:ai_chat/widgets/tool_renderers/tool_running_effects.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_result_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_workflow_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -83,7 +84,7 @@ void main() {
         expect(find.text('海边日落'), findsOneWidget);
         expect(find.text(label), findsOneWidget);
         expect(find.text('查看来源'), findsNothing);
-        expect(find.text('查看搜索结果'), findsNothing);
+        expect(find.byTooltip('查看搜索结果'), findsNothing);
         expect(find.byType(Image), findsNothing);
         expect(find.textContaining('example.org'), findsNothing);
         final mark = tester.widget<ActionMark>(find.byType(ActionMark));
@@ -94,6 +95,87 @@ void main() {
   });
 
   group('web_search tool cards', () {
+    testWidgets('large text keeps the source action and its status usable',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        builder: (_, child) => MediaQuery.withClampedTextScaling(
+          minScaleFactor: 2,
+          maxScaleFactor: 2,
+          child: child!,
+        ),
+        home: const Scaffold(
+          body: WebSearchToolResultCard(
+            result: ToolResult(
+              toolName: 'web_search',
+              status: ToolExecutionStatus.success,
+              data: {
+                'query': '南京近代建筑散步指南和沿途的书店',
+                'results': [
+                  {'title': '沿途的书店', 'url': 'https://example.org/map'},
+                ],
+              },
+            ),
+          ),
+        ),
+      ));
+      final row = find.byTooltip('查看搜索结果');
+      expect(tester.getSize(row).height, greaterThanOrEqualTo(44));
+      expect(find.text('完成'), findsNothing);
+      expect(
+          tester.widget<Icon>(find.byIcon(Icons.check_rounded)).semanticLabel,
+          '完成');
+      await tester.tap(find.textContaining('南京'));
+      await tester.pumpAndSettle();
+      expect(find.text('沿途的书店'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('only navigable candidates launch and failures stay visible',
+        (tester) async {
+      const link = 'https://example.org/map?city=nanjing#start';
+      final launched = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          launched.add(call.arguments['url'] as String);
+          return false;
+        },
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark(),
+        home: const Scaffold(
+          body: WebSearchToolResultCard(
+            result: ToolResult(
+              toolName: 'web_search',
+              status: ToolExecutionStatus.success,
+              data: {
+                'results': [
+                  {'url': link},
+                  {'title': '本地文件', 'url': 'file:example.txt'},
+                  {'title': '账户页面', 'url': 'https://name@example.org/map'},
+                ],
+              },
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.byTooltip('查看搜索结果'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('本地文件'));
+      await tester.tap(find.text('账户页面'));
+      await tester.pumpAndSettle();
+      expect(launched, isEmpty);
+      expect(find.textContaining('city=nanjing'), findsNothing);
+      await tester.tap(find.text('example.org/map'));
+      await tester.pumpAndSettle();
+      expect(launched, [link]);
+      expect(find.text('无法打开此来源，请检查浏览器设置。'), findsOneWidget);
+    });
+
     testWidgets('workflow card summarizes query without exposing max results', (
       tester,
     ) async {
@@ -163,7 +245,7 @@ void main() {
 
       expect(find.textContaining('OpenAI latest'), findsOneWidget);
       expect(find.textContaining('1 条结果'), findsOneWidget);
-      expect(find.text('查看搜索结果'), findsOneWidget);
+      expect(find.byTooltip('查看搜索结果'), findsOneWidget);
       expect(find.text('查看来源'), findsNothing);
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.webSearch);
@@ -171,7 +253,7 @@ void main() {
       expect(find.text('openai.com'), findsNothing);
       expect(find.text('OpenAI News'), findsNothing);
 
-      await tester.tap(find.text('查看搜索结果'));
+      await tester.tap(find.byTooltip('查看搜索结果'));
       await tester.pumpAndSettle();
 
       expect(find.text('1 条结果'), findsOneWidget);
@@ -204,7 +286,7 @@ void main() {
         ),
       ));
       expect(find.text('2 条结果'), findsOneWidget);
-      await tester.tap(find.text('查看搜索结果'));
+      await tester.tap(find.byTooltip('查看搜索结果'));
       await tester.pumpAndSettle();
       expect(find.text('山脉研究'), findsOneWidget);
       expect(find.text(snippet), findsOneWidget);

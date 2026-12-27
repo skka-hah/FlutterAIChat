@@ -1,6 +1,8 @@
-import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:flutter/material.dart';
 
+/// Keeps a long history boundary readable between the timeline rules.
 class ContextBoundaryDivider extends StatelessWidget {
   const ContextBoundaryDivider({
     super.key,
@@ -11,36 +13,32 @@ class ContextBoundaryDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final colors = context.appThemeSpec;
+    final gap = colors.core.spacing;
+    final line = Expanded(
+      child: Divider(height: 1, color: colors.divider.withValues(alpha: .55)),
+    );
 
     return Padding(
       key: const ValueKey('context-boundary-divider'),
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Container(
-              height: 1,
-              color: colors.divider.withValues(alpha: 0.55),
+      padding: EdgeInsets.symmetric(vertical: gap.md),
+      child: LayoutBuilder(builder: (context, constraints) {
+        return Row(children: [
+          line,
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .8),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: gap.md),
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: context.uiType(13, color: colors.secondaryText),
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.secondaryText,
-                  ),
-            ),
-          ),
-          Expanded(
-            child: Container(
-              height: 1,
-              color: colors.divider.withValues(alpha: 0.55),
-            ),
-          ),
-        ],
-      ),
+          line,
+        ]);
+      }),
     );
   }
 }

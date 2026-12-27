@@ -20,7 +20,8 @@ class ResearchToolCardShell extends StatelessWidget {
     required this.statusColor,
     this.isRunning = false,
     this.body,
-    this.footerHint,
+    this.detailHint,
+    this.compactSuccess = false,
     this.expanded = false,
     this.onTap,
     this.expandedChild,
@@ -32,7 +33,13 @@ class ResearchToolCardShell extends StatelessWidget {
   final Color statusColor;
   final bool isRunning;
   final Widget? body;
-  final String? footerHint;
+
+  /// A sheet opens from the entire row. This names the action for assistive
+  /// technology and pointer users without adding a second line of instructions.
+  final String? detailHint;
+
+  /// Suppress the redundant completion caption for successful page lookups.
+  final bool compactSuccess;
   final bool expanded;
   final VoidCallback? onTap;
   final Widget? expandedChild;
@@ -48,7 +55,7 @@ class ResearchToolCardShell extends StatelessWidget {
     final hasExpandedChild = expandedChild != null;
 
     final motion = colors.core.motion;
-    return InkWell(
+    final row = InkWell(
       borderRadius: BorderRadius.circular(radius.md),
       onTap: onTap,
       child: Container(
@@ -67,6 +74,8 @@ class ResearchToolCardShell extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ToolActivityLine(
+                opensDetails: detailHint != null && onTap != null,
+                compactSuccess: compactSuccess,
                 action: actionLabel,
                 target: primaryText,
                 status: statusLabel,
@@ -88,20 +97,17 @@ class ResearchToolCardShell extends StatelessWidget {
                 SizedBox(height: spacing.sm),
                 body!,
               ],
-              if (!expanded &&
-                  footerHint != null &&
-                  footerHint!.trim().isNotEmpty &&
-                  onTap != null) ...[
-                SizedBox(height: spacing.xs),
-                Text(
-                  footerHint!,
-                  style: context.captionStyle,
-                ),
-              ],
             ],
           ),
         ),
       ),
+    );
+    if (onTap == null) return row;
+    return Semantics(
+      button: true,
+      expanded: hasExpandedChild ? expanded : null,
+      child:
+          detailHint == null ? row : Tooltip(message: detailHint!, child: row),
     );
   }
 }
@@ -151,9 +157,7 @@ class ResearchWorkflowItem extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                  style: context.uiType(13, weight: FontWeight.w600),
                 ),
                 if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
                   SizedBox(height: spacing.xxs),
@@ -161,10 +165,7 @@ class ResearchWorkflowItem extends StatelessWidget {
                     subtitle!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.secondaryText,
-                          height: 1.35,
-                        ),
+                    style: context.uiType(13, color: colors.secondaryText),
                   ),
                 ],
               ],

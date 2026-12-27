@@ -5,9 +5,8 @@ import 'package:ai_chat/pages/artifact_detail_page.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
-import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -62,103 +61,97 @@ class ArtifactBlock extends StatelessWidget {
       return _ApplicationCard(artifact, onLongPressTitle);
     }
 
-    final spec =
-        Theme.of(context).extension<AppThemeSpec>() ?? AppThemeSpec.light();
-    final spacing = spec.core.spacing;
-    final hasSource = !artifact.isRuntimePreview &&
-        (artifact.source?.trim().isNotEmpty ?? false);
-
+    final spacing = context.appThemeSpec.core.spacing;
     return Padding(
       padding: EdgeInsets.only(bottom: spacing.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              ActionMark(
-                glyph: ActionGlyph.artifact,
-                running: artifact.isRuntimePreview && !hideInlineStatus,
-              ),
-              SizedBox(width: spacing.xs),
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onLongPress: onLongPressTitle,
-                  child: Text(
-                    artifact.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.uiStyle(
-                      context: context,
-                      color: spec.semantic.text.primary,
-                      fontSize: 16,
-                      height: 1.4,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+          LayoutBuilder(builder: (context, constraints) {
+            // Keep the timer and preview independently measurable when the
+            // title needs a full line at large accessibility text sizes.
+            final stacked = artifact.isRuntimePreview &&
+                constraints.maxWidth <
+                    MediaQuery.textScalerOf(context).scale(13) * 22;
+            final heading = Row(
+              children: [
+                ActionMark(
+                  glyph: ActionGlyph.artifact,
+                  running: artifact.isRuntimePreview && !hideInlineStatus,
                 ),
-              ),
-              SizedBox(width: spacing.xs),
-              if (artifact.isRuntimePreview)
-                ConstrainedBox(
-                  key: statusAnchorKey,
-                  constraints: const BoxConstraints(
-                    minHeight: kMinInteractiveDimension,
-                  ),
-                  child: TickerMode(
-                    enabled: !hideInlineStatus,
-                    child: Opacity(
-                      opacity: hideInlineStatus ? 0 : 1,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '生成中',
-                            style: AppTypography.uiStyle(
-                              context: context,
-                              color: spec.semantic.text.secondary,
-                              fontSize: 13,
-                              height: 1.5,
-                            ),
-                          ),
-                          SizedBox(width: spacing.xs),
-                          OperationElapsed(startedAt: artifact.createdAt),
-                        ],
+                SizedBox(width: spacing.xs),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onLongPress: onLongPressTitle,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          artifact.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.sectionTitle,
+                        ),
                       ),
                     ),
                   ),
-                )
-              else if (hasSource)
-                TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ArtifactDetailPage(projection: artifact),
-                    ),
-                  ),
-                  style: TextButton.styleFrom(
-                    foregroundColor: spec.semantic.text.secondary,
-                    overlayColor: spec.semantic.interaction.focus,
-                    padding: EdgeInsets.symmetric(horizontal: spacing.xs),
-                    textStyle: AppTypography.uiStyle(
-                      context: context,
-                      color: spec.semantic.text.secondary,
-                      fontSize: 14,
-                      height: 1.4,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  icon: const Icon(Icons.open_in_full_rounded, size: 16),
-                  label: const Text('展开'),
                 ),
-            ],
-          ),
+                if (artifact.isRuntimePreview && !stacked) ...[
+                  SizedBox(width: spacing.xs),
+                  _buildProgress(context, artifact),
+                ] else if (!artifact.isRuntimePreview &&
+                    (artifact.source?.trim().isNotEmpty ?? false))
+                  AnswerActionButton(
+                    tooltip: '展开可视化',
+                    icon: Icons.open_in_full_rounded,
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            ArtifactDetailPage(projection: artifact),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+            if (!stacked) return heading;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [heading, _buildProgress(context, artifact)],
+            );
+          }),
           _StableArtifactPreview(
             key: _artifactPreviewSurfaceKeyFor(
                 _buildArtifactPreviewCacheKey(artifact)),
             artifact: artifact,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildProgress(BuildContext context, ArtifactTurnProjection artifact) {
+    final spec = context.appThemeSpec;
+    return ConstrainedBox(
+      key: statusAnchorKey,
+      constraints: const BoxConstraints(minHeight: 44),
+      child: TickerMode(
+        enabled: !hideInlineStatus,
+        child: Opacity(
+          opacity: hideInlineStatus ? 0 : 1,
+          child: Wrap(
+            spacing: spec.core.spacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runAlignment: WrapAlignment.center,
+            children: [
+              Text('生成中', style: context.uiType(13, color: spec.secondaryText)),
+              OperationElapsed(startedAt: artifact.createdAt),
+            ],
+          ),
+        ),
       ),
     );
   }

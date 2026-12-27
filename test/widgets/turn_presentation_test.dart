@@ -13,6 +13,7 @@ import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
+import 'package:ai_chat/widgets/chat_timeline/context_boundary_divider.dart';
 import 'package:ai_chat/widgets/chat_timeline/process_group.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
@@ -51,6 +52,24 @@ List<TurnSection> _sections(List<AssistantTurnBlock> blocks) =>
     _policy.organize(blocks: blocks, active: true, sourceFor: (_) => null);
 
 void main() {
+  testWidgets('long context boundaries wrap at the centre of a narrow column',
+      (tester) async {
+    const caption = '已压缩历史上下文，保留最近的对话';
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: const Scaffold(
+        body: MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SizedBox(
+              width: 264, child: ContextBoundaryDivider(text: caption)),
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text(caption)).height, greaterThan(40));
+    expect(tester.getCenter(find.text(caption)).dx, closeTo(132, 1));
+  });
+
   test('only an active preparation groups unclassified streaming text', () {
     const policy = TurnPresentationPolicy(ToolUiRendererRegistry(renderers: [
       CreateArtifactGuidelineToolUiRenderer(),

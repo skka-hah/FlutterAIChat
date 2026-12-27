@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:url_launcher/url_launcher.dart';
 
 import '../inline_components/component_markdown.dart';
 import 'callout_block_syntax.dart';
+import 'reader_link.dart';
 import 'code_block_builder.dart';
 import 'flutter_markdown_reader_tokens.dart';
 import 'markdown_callout_builder.dart';
@@ -60,7 +60,10 @@ class FlutterMarkdownImpl extends StatelessWidget {
         fitContent: false,
         // A lone control must have the same parent after more prose arrives.
         shrinkWrap: !components || !_hasComponentFence(data),
-        onTapLink: embedded ? null : _launchUrl,
+        onTapLink: embedded
+            ? null
+            : (text, href, _) =>
+                openReaderLink(context, Uri.tryParse(href ?? text)),
         imageBuilder: embedded ? (uri, title, alt) => Text(alt ?? '') : null,
         extensionSet: _extensions,
         blockSyntaxes: _blocks(components),
@@ -119,15 +122,6 @@ class FlutterMarkdownImpl extends StatelessWidget {
         },
       ),
     );
-  }
-
-  static Future<void> _launchUrl(
-      String text, String? href, String title) async {
-    String url = href ?? text;
-    final Uri uri = Uri.parse(url);
-    if (!await launchUrl(uri, mode: LaunchMode.platformDefault)) {
-      throw Exception('无法打开链接: $url');
-    }
   }
 }
 

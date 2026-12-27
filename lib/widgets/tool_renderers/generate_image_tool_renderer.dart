@@ -99,6 +99,7 @@ class _GenerateImageToolResultCardState
           : '生成图片失败',
       statusLabel: widget.result.statusLabel,
       statusColor: resultStatusColor(context, widget.result),
+      compactSuccess: success,
       expanded: _expanded,
       onTap: () {
         setState(() {
@@ -108,7 +109,8 @@ class _GenerateImageToolResultCardState
       body: success
           ? null
           : Text(widget.result.summary,
-              style: Theme.of(context).textTheme.bodyMedium),
+              style: context.uiType(14,
+                  color: context.appThemeSpec.secondaryText)),
       expandedChild: GenerateImageParameterDetails(
         data: data,
         emptyPromptFallback: '未记录 prompt',
@@ -233,9 +235,7 @@ class GenerateImageParameterDetails extends StatelessWidget {
             _readString(data['prompt']).isEmpty
                 ? emptyPromptFallback
                 : _readString(data['prompt']),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  height: 1.45,
-                ),
+            style: context.uiType(14),
           ),
         ),
         if (sections.isNotEmpty) ...[
@@ -346,9 +346,7 @@ class _ParameterSection extends StatelessWidget {
       children: [
         Text(
           title,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+          style: context.uiType(13, weight: FontWeight.w600),
         ),
         SizedBox(height: spacing.xs),
         child,
@@ -368,9 +366,9 @@ class _ParameterLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RichText(
-      text: TextSpan(
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.4),
+    return Text.rich(
+      TextSpan(
+        style: context.uiType(13, color: context.appThemeSpec.secondaryText),
         children: [
           TextSpan(
             text: '$label：',

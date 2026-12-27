@@ -100,15 +100,19 @@ class ProcessGroup extends ConsumerWidget {
               ),
               SizedBox(width: gap.xs),
               Flexible(
-                  child: Text(calls == 0 ? '思考过程' : '执行过程',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.uiType(13,
-                          color: spec.secondaryText, weight: FontWeight.w500))),
-              if (calls > 0) ...[
-                SizedBox(width: gap.xs),
-                Text('$calls 次工具调用', style: context.captionStyle),
-              ],
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: gap.xs,
+                  children: [
+                    Text(calls == 0 ? '思考过程' : '执行过程',
+                        style: context.uiType(13,
+                            color: spec.secondaryText,
+                            weight: FontWeight.w500)),
+                    if (calls > 0)
+                      Text('$calls 次工具调用', style: context.captionStyle),
+                  ],
+                ),
+              ),
               SizedBox(width: gap.xxs),
               AnimatedRotation(
                 turns: expanded ? .25 : 0,

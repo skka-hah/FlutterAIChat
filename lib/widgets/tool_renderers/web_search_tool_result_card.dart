@@ -1,14 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/tool/tool_result.dart';
 import '../../services/webpage_text.dart';
-import '../../theme/app_theme_spec.dart';
-import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../../tools/core/tool_display_names.dart';
 import '../shared/app_bottom_sheet.dart';
-import '../shared/site_icon.dart';
+import '../chat_blocks/web_source_tile.dart';
+import '../markdown/reader_link.dart';
 import 'research_tool_card_shell.dart';
 
 /// Count only the returned candidates, without requesting their thumbnails.
@@ -51,7 +49,8 @@ class WebSearchToolResultCard extends StatelessWidget {
       ),
       statusLabel: result.statusLabel,
       statusColor: resultStatusColor(context, result),
-      footerHint: results.isEmpty ? null : '查看搜索结果',
+      compactSuccess: result.status == ToolExecutionStatus.success,
+      detailHint: results.isEmpty ? null : '查看搜索结果',
       onTap: results.isEmpty
           ? null
           : () => showResearchSources(context, query, results),
@@ -88,128 +87,39 @@ Future<void> showResearchSources(
 ) async {
   final spacing = Theme.of(context).extension<AppSpacing>()!;
 
-  await showAppBottomSheet<void>(
+  final selected = await showAppBottomSheet<Uri>(
     context: context,
-    mode: AppBottomSheetMode.fixed80,
+    mode: AppBottomSheetMode.adaptive,
     title: query.trim().isEmpty ? '联网搜索结果' : query.trim(),
     subtitle: '${results.length} 条结果',
     bodyPadding: EdgeInsets.fromLTRB(
-      spacing.md,
-      spacing.sm,
-      spacing.md,
+      spacing.lg,
+      spacing.xxs,
+      spacing.lg,
       spacing.lg,
     ),
     body: ListView.separated(
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
       itemCount: results.length,
-      separatorBuilder: (context, index) => SizedBox(height: spacing.sm),
-      itemBuilder: (itemContext, index) => _SearchResultItem(
-        item: results[index],
-      ),
+      separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
+      itemBuilder: (context, index) {
+        final item = results[index];
+        final uri = readerWebDestination(item['url']);
+        return WebSourceTile(
+          destination: uri,
+          iconUri:
+              uri == null ? null : sameOriginWebpageIcon(uri, item['iconUrl']),
+          title: readableWebpageTitle(item['title']) ??
+              (uri != null ? '' : readableWebpageTitle(item['source']) ?? ''),
+          snippet:
+              readableWebpagePreview((item['snippet'] ?? '').toString().trim()),
+          onOpen: (uri) => Navigator.pop(context, uri),
+        );
+      },
     ),
   );
-}
-
-class _SearchResultItem extends StatelessWidget {
-  const _SearchResultItem({
-    required this.item,
-  });
-
-  final Map<String, dynamic> item;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final host = _resolvedHost(item);
-    final title = readableWebpageTitle(item['title']);
-    final snippet = (item['snippet'] ?? '').toString().trim();
-    final url = (item['url'] ?? '').toString().trim();
-
-    final destination = Uri.tryParse(url);
-    return InkWell(
-      onTap: url.isEmpty ? null : () => _openUrl(url),
-      borderRadius: BorderRadius.circular(radius.md),
-      child: Container(
-        width: double.infinity,
-        padding: EdgeInsets.all(spacing.sm),
-        decoration: BoxDecoration(
-          color: colors.structuredSurface.withValues(alpha: 0.28),
-          borderRadius: BorderRadius.circular(radius.md),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                SiteIcon(
-                  host: destination != null &&
-                          {'http', 'https'}.contains(destination.scheme) &&
-                          destination.userInfo.isEmpty
-                      ? destination.host
-                      : '',
-                  size: 18,
-                ),
-                SizedBox(width: spacing.xs),
-                Expanded(
-                  child: Text(
-                    host,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ),
-                if (url.isNotEmpty)
-                  Icon(
-                    Icons.open_in_new_rounded,
-                    size: 14,
-                    color: colors.secondaryText,
-                  ),
-              ],
-            ),
-            if (title != null) ...[
-              SizedBox(height: spacing.xxs),
-              Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ],
-            if (snippet.isNotEmpty) ...[
-              SizedBox(height: spacing.xxs),
-              Text(
-                readableWebpagePreview(snippet),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      height: 1.42,
-                    ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _resolvedHost(Map<String, dynamic> item) {
-    final host = (item['source'] ?? '').toString().trim();
-    if (host.isNotEmpty) {
-      return host;
-    }
-    final url = (item['url'] ?? '').toString().trim();
-    final uri = Uri.tryParse(url);
-    return uri?.host.trim().isNotEmpty == true ? uri!.host.trim() : '未知来源';
-  }
-
-  Future<void> _openUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null) {
-      return;
-    }
-    await launchUrl(uri, mode: LaunchMode.platformDefault);
+  if (context.mounted && selected != null) {
+    await openReaderLink(context, selected);
   }
 }

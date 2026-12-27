@@ -18,6 +18,8 @@ class ToolActivityLine extends StatelessWidget {
     required this.toolName,
     this.targetHint,
     this.expanded,
+    this.opensDetails = false,
+    this.compactSuccess = false,
   });
 
   final String action;
@@ -33,6 +35,12 @@ class ToolActivityLine extends StatelessWidget {
   /// Null when the action does not disclose more content.
   final bool? expanded;
 
+  /// A trailing disclosure indicator leads to a separate sheet.
+  final bool opensDetails;
+
+  /// Completion is still announced when the visual is a checkmark alone.
+  final bool compactSuccess;
+
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
@@ -41,38 +49,74 @@ class ToolActivityLine extends StatelessWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: context.uiType(13, weight: FontWeight.w500));
-    return Row(children: [
-      ActionMark(glyph: toolActionGlyph(toolName), running: running),
-      SizedBox(width: gap.xs),
-      Expanded(
+    final verb = action.isNotEmpty && action != target
+        ? Text(action, style: context.uiType(13, color: spec.secondaryText))
+        : null;
+    final subject =
+        targetHint == null ? text : Tooltip(message: targetHint!, child: text);
+    final badge = compactSuccess
+        ? Icon(Icons.check_rounded,
+            size: 16, color: statusColor, semanticLabel: status)
+        : ToolStatusBadge(
+            label: status,
+            statusColor: statusColor,
+            icon: toolStatusIconFor(context, statusColor),
+            isRunning: running);
+    final mark = ActionMark(glyph: toolActionGlyph(toolName), running: running);
+    final chevron = expanded != null
+        ? AnimatedRotation(
+            turns: expanded! ? .5 : 0,
+            duration: context.motionDuration(spec.core.motion.quick),
+            curve: spec.core.motion.easeOut,
+            child: Icon(Icons.expand_more_rounded,
+                size: 18, color: spec.secondaryText),
+          )
+        : opensDetails
+            ? Icon(Icons.chevron_right_rounded,
+                size: 18, color: spec.secondaryText)
+            : null;
+    return LayoutBuilder(builder: (context, constraints) {
+      // In a narrow reading column give the target its own line. A long
+      // status should never push the verb or a file name off the screen.
+      final stacked = constraints.maxWidth <
+          MediaQuery.textScalerOf(context).scale(13) * 20;
+      if (stacked) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              mark,
+              SizedBox(width: gap.xs),
+              Expanded(
+                child: Wrap(
+                  spacing: gap.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [if (verb != null) verb, badge],
+                ),
+              ),
+              if (chevron != null) chevron,
+            ]),
+            if (target.isNotEmpty) subject,
+          ],
+        );
+      }
+      return Row(children: [
+        mark,
+        SizedBox(width: gap.xs),
+        Expanded(
           child: Wrap(
-        spacing: gap.xs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (action.isNotEmpty && action != target)
-            Text(action, style: context.uiType(13, color: spec.secondaryText)),
-          if (target.isNotEmpty)
-            targetHint == null
-                ? text
-                : Tooltip(message: targetHint!, child: text),
-        ],
-      )),
-      SizedBox(width: gap.xs),
-      ToolStatusBadge(
-          label: status,
-          statusColor: statusColor,
-          icon: toolStatusIconFor(context, statusColor),
-          isRunning: running),
-      if (expanded != null) ...[
-        SizedBox(width: gap.xxs),
-        AnimatedRotation(
-          turns: expanded! ? .5 : 0,
-          duration: context.motionDuration(spec.core.motion.quick),
-          curve: spec.core.motion.easeOut,
-          child: Icon(Icons.expand_more_rounded,
-              size: 18, color: spec.secondaryText),
+            spacing: gap.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (verb != null) verb,
+              if (target.isNotEmpty) subject,
+            ],
+          ),
         ),
-      ],
-    ]);
+        SizedBox(width: gap.xs),
+        badge,
+        if (chevron != null) ...[SizedBox(width: gap.xxs), chevron],
+      ]);
+    });
   }
 }

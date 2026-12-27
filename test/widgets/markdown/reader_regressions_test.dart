@@ -9,6 +9,7 @@ import 'package:ai_chat/theme/document_font_preview_scope.dart';
 import 'package:ai_chat/widgets/markdown/code_widget.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/markdown/markdown_math_widgets.dart';
+import 'package:ai_chat/widgets/markdown/markdown_widget_impl.dart';
 import 'package:ai_chat/widgets/technical_content_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,31 @@ Widget _document(Widget body, {ThemeData? theme}) => MaterialApp(
     );
 
 void main() {
+  for (final reader in [
+    const FlutterMarkdownImpl(data: '[来源](https://example.org/article)'),
+    const MarkdownWidgetImpl(data: '[来源](https://example.org/article)'),
+  ]) {
+    testWidgets('${reader.runtimeType} reports browser errors without raw URLs',
+        (tester) async {
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          opened.add(call.arguments['url'] as String);
+          throw PlatformException(code: 'no_handler', message: opened.last);
+        },
+      );
+      await tester.pumpWidget(_document(reader));
+      final link = find.textContaining('来源', findRichText: true);
+      await tester.tapAt(tester.getTopLeft(link) + const Offset(6, 8));
+      await tester.pumpAndSettle();
+      expect(opened, ['https://example.org/article']);
+      expect(find.text('无法打开此来源，请检查浏览器设置。'), findsOneWidget);
+      expect(find.textContaining('example.org'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('the bundled reader font registers every requested weight',
       (tester) async {
     final manifest =
