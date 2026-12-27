@@ -149,6 +149,34 @@ void main() {
     expect(recorder.leaseStatesFor('artifact-b').last, 'controllerOnly');
   });
 
+  testWidgets(
+      'a released document reloads unchanged source after scrolling back',
+      (tester) async {
+    final recorder = EventRecordingSessionRecorder();
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(buildArtifactList(
+      controller: scroll,
+      coordinator: ArtifactWebViewLeaseCoordinator(
+        maxMounted: 1,
+        maxControllers: 1,
+      ),
+      recorder: recorder,
+    ));
+    await tester.pumpAndSettle();
+    final original = platform.controllers.single;
+    expect(original.loadedHtmlStrings.single, contains('doc-a'));
+    await scrollBy(tester, 6400);
+    expect(recorder.leaseStatesFor('artifact-a').last, 'released');
+    expect(
+        platform.controllers.last.loadedHtmlStrings.single, contains('doc-b'));
+    await scrollBy(tester, -6400);
+    expect(recorder.leaseStatesFor('artifact-a').last, 'mounted');
+    expect(platform.controllers.last, isNot(same(original)));
+    expect(
+        platform.controllers.last.loadedHtmlStrings.single, contains('doc-a'));
+  });
+
   testWidgets('failed re-attach probe rebuilds the controller',
       (WidgetTester tester) async {
     platform.javaScriptResultHandler = (js) =>
