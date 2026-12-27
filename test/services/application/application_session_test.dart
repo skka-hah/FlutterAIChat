@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/application/application_document.dart';
 import 'package:ai_chat/services/application/application_session.dart';
 import 'package:ai_chat/services/application/application_store.dart';
 import 'package:ai_chat/services/application/capabilities.dart';
+import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -173,6 +177,101 @@ void main() {
         ]),
         'unavailable');
     expect(prompts, isEmpty);
+  });
+
+  test('saved and forged module names never extend the native HTML SDK',
+      () async {
+    const supported = {
+      'storage',
+      'photo',
+      'ocr',
+      'scan',
+      'haptics',
+      'share',
+      'chat',
+    };
+    expect(ApplicationCapabilities.available({}), supported);
+    const extra = {'shell', 'host', 'device', 'dsh'};
+    final saved = ArtifactTurnResolver.savedApplication(
+      groupId: 1,
+      turnId: 't1',
+      message: ChatMessage(
+        role: MessageRole.assistant,
+        text: '已创建笔记',
+        contentType: MessageContentType.toolResult,
+      ),
+      result: const ToolResult(
+        toolName: 'create_application',
+        status: ToolExecutionStatus.success,
+        data: {
+          'instanceId': instance,
+          'artifactId': 'notes',
+          'sourcePath': '/workspaces/.default/artifacts/notes.html',
+          'title': '笔记',
+          'type': 'html',
+          'uses': ['chat', ...extra, 5],
+        },
+      ),
+    );
+    expect(saved?.uses, ['chat']);
+    final declared = {'chat', ...extra};
+    session = open(modules: declared);
+    declared.add('photo');
+    expect(session.modules, {'chat'});
+    final forged = {...supported, ...extra};
+    expect(ApplicationCapabilities.enabled(forged, {}), supported);
+    expect(
+        ApplicationCapabilities.methods(forged),
+        unorderedEquals([
+          'storage.get',
+          'storage.set',
+          'storage.remove',
+          'photo.capture',
+          'photo.pick',
+          'ocr.read',
+          'scan.code',
+          'haptics.tap',
+          'share.text',
+          'chat.attach',
+        ]));
+    final document = buildApplicationDocument(
+        source: '<p>笔记</p>',
+        session: session.token,
+        modules: forged,
+        theme: {},
+        reducedMotion: true);
+    final sdk = parse(document).querySelector('iframe')!.attributes['srcdoc']!;
+    expect(
+        sdk,
+        contains(
+            'const modules = new Set(${jsonEncode(supported.toList())});'));
+    for (final method in [
+      'shell.run',
+      'host.invokeMethod',
+      'device.tap',
+      'dsh.start',
+      'chat.send',
+      'photo.pick',
+      'launchHostIntent',
+    ]) {
+      session.userGesture();
+      expect(await call(method), 'denied', reason: method);
+    }
+    expect(prompts, isEmpty);
+    expect(actions, isEmpty);
+  });
+
+  test('a policy change during a native operation withholds the late result',
+      () async {
+    onDevice = () async {
+      denied.add('create_application');
+      return 'private result';
+    };
+    session.userGesture();
+    expect(await call('scan.code'), 'denied');
+    expect(await call('scan.code'), 'denied');
+    expect(prompts, ['scan.code']);
+    expect(actions, ['scan.code']);
   });
 
   test(

@@ -12,14 +12,14 @@ class ApplicationSession {
   ApplicationSession({
     required this.groupId,
     required this.instanceId,
-    required this.modules,
+    required Set<String> modules,
     required this.store,
     required this.active,
     required this.blocked,
     required this.confirm,
     required this.perform,
     required this.onStatus,
-  });
+  }) : modules = ApplicationCapabilities.declared(modules);
 
   final int groupId;
   final String instanceId;
@@ -87,6 +87,10 @@ class ApplicationSession {
       final value = await _execute(method, _parse(method, args));
       if (_disposed) return null;
       if (!_active) return {'id': id, 'error': 'unavailable'};
+      // A picker or recognition request may outlive its policy grant.
+      final denied = await blocked();
+      if (_disposed) return null;
+      _authorize(method, denied);
       return {'id': id, 'result': value};
     } on PlatformException catch (error) {
       const known = {

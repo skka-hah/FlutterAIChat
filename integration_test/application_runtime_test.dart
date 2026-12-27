@@ -34,8 +34,10 @@ void main() {
     await file.writeAsString(r'''
       <button>带回对话</button><script>
       const ready = (async () => {
-        if (!artifact.has('chat') || artifact.has('share') || artifact.share)
-          throw Error('wrong modules');
+        if (!artifact.has('chat')) throw Error('missing draft access');
+        for (const name of ['share', 'device', 'shell', 'host', 'dsh']) {
+          if (artifact.has(name) || artifact[name]) throw Error('unexpected module');
+        }
         let blocked = false;
         try { localStorage.setItem('test','forbidden'); } catch (_) { blocked = true; }
         if (!blocked) throw Error('shared origin');
@@ -68,13 +70,15 @@ void main() {
               'title': '笔记',
               'sourcePath': path,
               'instanceId': '0123456789abcdef0123456789abcdef',
-              'uses': ['chat'],
+              // Unsupported declarations in a saved result grant no host access.
+              'uses': ['chat', 'device', 'shell', 'host', 'dsh'],
             },
           },
         ),
         id);
     final projection =
         (await loadConversationFiles(storage, id)).single.application!;
+    expect(projection.uses, ['chat']);
     final container = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(storage),
       fileToolRootServiceProvider.overrideWithValue(root),

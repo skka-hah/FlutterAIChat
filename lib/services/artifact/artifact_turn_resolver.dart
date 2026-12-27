@@ -61,8 +61,10 @@ class ArtifactTurnResolver {
       instanceId: instance as String,
       title: title.trim(),
       description: description is String ? description.trim() : null,
-      uses:
-          uses is List ? List.unmodifiable(uses.whereType<String>()) : const [],
+      uses: uses is List
+          ? List.unmodifiable(
+              ApplicationCapabilities.declared(uses.whereType<String>()))
+          : const [],
       type: ArtifactType.html,
       providerCallId: result.providerCallId,
       sourcePath: path as String,

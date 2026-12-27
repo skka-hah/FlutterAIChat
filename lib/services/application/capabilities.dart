@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 /// One source for SDK injection, host dispatch and the authoring guide.
 /// Names identify fixed host operations, never arbitrary channel methods.
 abstract final class ApplicationCapabilities {
+  /// Fixed HTML SDK ceiling shared by every host, including saved applications.
   static const modules = {
     'storage',
     'photo',
@@ -35,6 +36,11 @@ abstract final class ApplicationCapabilities {
 
   static bool isValidInstanceId(Object? value) =>
       value is String && RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
+
+  /// Snapshot declared modules so a saved record or mutable input cannot add
+  /// host capabilities to an already open document.
+  static Set<String> declared(Iterable<String> uses) =>
+      Set.unmodifiable(uses.where(modules.contains));
 
   /// Module names are scoped to the current policy, not OS permission grants.
   static Set<String> available(Set<String> blockedTools) => {

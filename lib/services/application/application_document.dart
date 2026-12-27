@@ -20,6 +20,7 @@ String buildApplicationDocument({
   if (!checked.isValid || checked.sanitizedSource.trim().isEmpty) {
     throw const FormatException('Invalid application document');
   }
+  modules = ApplicationCapabilities.declared(modules);
   final methods = jsonEncode(ApplicationCapabilities.methods(modules).toList());
   final style = const ArtifactHostStyleBuilder().buildStyleBlock(theme);
   const policy = "default-src 'none'; script-src 'unsafe-inline'; "
