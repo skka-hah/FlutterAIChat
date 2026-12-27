@@ -45,19 +45,13 @@ class FileToolPathPolicy {
     }
   }
 
+  /// An omitted directory searches the execution's cwd, just like a dot.
   FileToolPathResolution normalizeDirectoryPath(
     String? rawPath, {
     required String cwd,
   }) {
     final trimmed = rawPath?.trim() ?? '';
-    if (trimmed.isEmpty || trimmed == '.') {
-      return FileToolPathResolution.valid(
-        agentPath: '/',
-        relativePath: '',
-        absolutePath: _rootService.rootPath,
-      );
-    }
-    return normalizeSandboxPath(trimmed, cwd: cwd);
+    return normalizeSandboxPath(trimmed.isEmpty ? '.' : trimmed, cwd: cwd);
   }
 
   String? _sanitize(String rawPath) {

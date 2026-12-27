@@ -61,6 +61,31 @@ void main() {
       ]);
     });
 
+    test('directory discovery defaults to the current workspace', () async {
+      const cwd = '/workspaces/active';
+      for (final workspace in ['active', 'other']) {
+        final note = rootService.resolveFile('workspaces/$workspace/note.md');
+        await note.create(recursive: true);
+        await note.writeAsString('hello');
+      }
+
+      final entries = await service.list(pathValue: '.', cwd: cwd);
+      expect(entries.map((entry) => entry.relativePath), ['$cwd/note.md']);
+      expect(
+          await service.glob(pattern: '**/*.md', cwd: cwd), ['$cwd/note.md']);
+      final matches = await service.grep(pattern: 'hello', cwd: cwd);
+      expect(matches['path'], cwd);
+      expect(matches['files'], ['$cwd/note.md']);
+
+      final topics = await service.grep(
+        pattern: 'hello',
+        pathValue: '/memories',
+        cwd: cwd,
+      );
+      expect(
+          topics['files'], ['/memories/nested/today.md', '/memories/user.md']);
+    });
+
     test('empty directory and failed lookups remain different in the planner',
         () async {
       await Directory('${rootService.rootPath}/memories/blank').create();

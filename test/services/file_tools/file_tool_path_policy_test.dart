@@ -56,6 +56,15 @@ void main() {
       expect(result.agentPath, '/memories/user/profile.md');
     });
 
+    test('implicit directory uses cwd and rejects an invalid cwd', () {
+      const cwd = '/workspaces/.default';
+      for (final path in [null, '', '  ', '.', './']) {
+        expect(policy.normalizeDirectoryPath(path, cwd: cwd).agentPath, cwd);
+        expect(policy.normalizeDirectoryPath(path, cwd: '').isValid, isFalse);
+      }
+      expect(policy.normalizeDirectoryPath('/', cwd: cwd).agentPath, '/');
+    });
+
     test('normalizes root directory path', () {
       final result = policy.normalizeDirectoryPath('.', cwd: '/');
 
