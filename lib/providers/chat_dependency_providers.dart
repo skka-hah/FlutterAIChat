@@ -1,3 +1,5 @@
+import 'package:ai_chat/providers/speech_recognition_providers.dart';
+import 'package:ai_chat/services/speech/apple_speech_to_text_service.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
@@ -153,7 +155,12 @@ final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
 final speechInputConfigProvider =
     FutureProvider<SpeechInputConfig?>((ref) async {
   if (!ref.watch(isBootstrapReadyProvider)) return null;
-  return ref.watch(appSettingsRepositoryProvider).getSpeechInputConfig();
+  if (ref.watch(useAppleSpeechProvider)) {
+    return const SpeechInputConfig.apple();
+  }
+  final configured =
+      await ref.watch(appSettingsRepositoryProvider).getSpeechInputConfig();
+  return configured?.provider == 'aliyun' ? configured : null;
 });
 
 final audioCaptureServiceProvider = Provider<AudioCaptureService?>((ref) {
@@ -228,15 +235,16 @@ final aliyunRealtimeAsrClientProvider = Provider<AliyunRealtimeAsrClient?>(
 );
 
 final speechToTextServiceProvider = Provider<SpeechToTextService?>((ref) {
+  final config = ref.watch(speechInputConfigProvider).valueOrNull;
+  if (config == null || !config.isValid) return null;
+  if (config.provider == 'apple') {
+    ref.watch(activeComposerDraftProvider);
+    final service = AppleSpeechToTextService();
+    ref.onDispose(service.close);
+    return service;
+  }
   final client = ref.watch(aliyunRealtimeAsrClientProvider);
-  final configAsync = ref.watch(speechInputConfigProvider);
-  final config = configAsync.valueOrNull;
-  if (client == null || config == null || !config.isValid) {
-    return null;
-  }
-  if (config.provider != 'aliyun') {
-    return null;
-  }
+  if (client == null) return null;
   final service = AliyunSpeechToTextService(client: client);
   ref.onDispose(service.close);
   return service;

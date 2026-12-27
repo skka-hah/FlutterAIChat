@@ -12,7 +12,9 @@ import '../providers/chat_providers.dart';
 import '../providers/task_notifications.dart';
 import '../providers/turn_presentation_providers.dart';
 import '../providers/memory_providers.dart';
+import '../providers/speech_recognition_providers.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
+import '../widgets/settings/speech_recognition_sheet.dart';
 import '../widgets/chat_timeline/turn_presentation_sheet.dart';
 import '../providers/dsh_connection_providers.dart';
 import '../services/llm_model_test_service.dart';
@@ -690,6 +692,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         onTap: _openModelManagement,
                         trailing: const SizedBox.shrink(),
                       ),
+                      if (ref.watch(appleSpeechSupportedPlatformProvider))
+                        const SpeechRecognitionSettingsRow(),
                     ],
                   ),
                   SizedBox(height: spacing.xl),

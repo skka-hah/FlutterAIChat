@@ -1,7 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/speech/speech_input_config.dart';
 import '../models/speech/speech_input_state.dart';
@@ -34,6 +36,11 @@ class VoiceInputController extends ChangeNotifier {
   int _bytes = 0;
   int _partials = 0;
   int _peak = 0;
+  final _level = ValueNotifier<double>(0);
+
+  /// Latest normalized PCM level. Updating this never rebuilds the text field.
+  ValueListenable<double> get inputLevel => _level;
+  String? _deviceNotice;
   String? _failureStage;
   bool _isClosed = false;
   bool _resourcesReleased = false;
@@ -75,6 +82,7 @@ class VoiceInputController extends ChangeNotifier {
   @override
   void dispose() {
     _isClosed = true;
+    _level.dispose();
     super.dispose();
   }
 
@@ -95,6 +103,8 @@ class VoiceInputController extends ChangeNotifier {
     final attempt = ++_attempt;
     _frames = _bytes = _partials = _peak = 0;
     _failureStage = null;
+    _deviceNotice = null;
+    _level.value = 0;
     Logger.i('SpeechInput', 'speech.input.requested');
     final starting = _starting = _startRecording(attempt);
     try {
@@ -187,12 +197,15 @@ class VoiceInputController extends ChangeNotifier {
       if (_isClosed || attempt != _attempt || frame.isEmpty) return;
       _frames++;
       _bytes += frame.length;
-      // Only keep the peak level of the PCM16 stream. Never log samples.
+      // Measure level without retaining or logging any samples.
+      var peak = 0;
       final pcm = ByteData.sublistView(frame);
       for (var offset = 0; offset + 1 < frame.length; offset += 2) {
         final level = pcm.getInt16(offset, Endian.little).abs();
-        if (level > _peak) _peak = level;
+        if (level > peak) peak = level;
       }
+      if (peak > _peak) _peak = peak;
+      _level.value = math.sqrt(peak / 32768);
       if (_frames == 1) Logger.i('SpeechInput', 'speech.input.first_frame');
       unawaited(_speechToTextService.sendAudioFrame(frame).catchError(
             (Object error) => _interrupt(attempt, 'send', error),
@@ -212,6 +225,15 @@ class VoiceInputController extends ChangeNotifier {
   void _recordFailure(String stage, Object error) {
     if (_failed) return;
     _failureStage = stage;
+    if (_speechInputConfig?.provider == 'apple' && stage != 'recorder') {
+      final code = error is PlatformException ? error.code : null;
+      _deviceNotice = switch (code) {
+        'downloadable' || 'downloading' || 'denied' || 'unsupported' =>
+          'apple_$code',
+        'no_speech' => 'speech_no_match',
+        _ => 'apple_failed',
+      };
+    }
     // Raw errors may include provider responses, URLs or credentials.
     Logger.runtime('SpeechInput', 'speech.input.failed',
         level: LogLevel.warning,
@@ -276,12 +298,14 @@ class VoiceInputController extends ChangeNotifier {
 
   void _commitFinalTranscript({bool wasListening = false}) {
     _attempt++;
+    _level.value = 0;
     final unchanged = textController.text == _lastPreview;
     final finalText = unchanged ? _pendingFinalText.trim() : '';
     final needsReview = unchanged && _state.draftText != finalText;
     final notice = switch (_failureStage) {
       _ when needsReview => 'speech_input_incomplete',
       'recorder' => 'speech_capture_failed',
+      _ when _deviceNotice != null => _deviceNotice,
       'connecting' => 'speech_connection_failed',
       _ when _failed => 'speech_input_failed',
       _ when wasListening && unchanged && _state.draftText.isEmpty =>

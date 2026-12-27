@@ -7,10 +7,19 @@ import '../controllers/voice_input_controller.dart';
 import '../models/speech/speech_input_config.dart';
 import '../services/audio/record_audio_capture_service.dart';
 import '../services/speech/aliyun_realtime_asr_client.dart';
+import '../services/speech/apple_speech_to_text_service.dart';
 import '../services/speech/aliyun_speech_to_text_service.dart';
 
 import '../services/speech/speech_output.dart';
 import 'chat_collection_providers.dart';
+import 'chat_dependency_providers.dart';
+
+/// Bound to this composer. Changing recognition engines ends voice mode before
+/// the next recording can use a different audio destination.
+final voiceConversationActiveProvider = StateProvider.autoDispose<bool>((ref) {
+  ref.watch(speechInputConfigProvider);
+  return false;
+});
 
 /// Playback is shared by answer controls and the hands-free session.
 final speechOutputProvider = ChangeNotifierProvider<SpeechOutput>((ref) {
@@ -28,9 +37,11 @@ final conversationCaptureProvider =
   return (config) => VoiceInputController(
         textController: TextEditingController(),
         speechInputConfig: config,
-        speechToTextService: AliyunSpeechToTextService(
-          client: DashScopeAliyunRealtimeAsrClient(config: config),
-        ),
+        speechToTextService: config.provider == 'apple'
+            ? AppleSpeechToTextService()
+            : AliyunSpeechToTextService(
+                client: DashScopeAliyunRealtimeAsrClient(config: config),
+              ),
         audioCaptureService: RecordAudioCaptureService(),
       );
 });

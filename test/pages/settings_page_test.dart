@@ -8,6 +8,7 @@ import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/dsh_connection_providers.dart';
+import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
@@ -85,6 +86,22 @@ void main() {
     final firstSectionTop = tester.getTopLeft(find.text('模型与运行时')).dy;
 
     expect(firstSectionTop, greaterThan(headerBottom + 12));
+  });
+
+  testWidgets('speech recognition appears only with native iOS support',
+      (tester) async {
+    final repository = await _buildRepository();
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      appleSpeechSupportedPlatformProvider.overrideWithValue(false),
+    ]);
+    expect(find.text('语音识别'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      appleSpeechSupportedPlatformProvider.overrideWithValue(true),
+      useAppleSpeechProvider.overrideWithValue(true),
+    ]);
+    expect(find.text('语音识别'), findsOneWidget);
+    expect(find.text('Apple 设备端'), findsOneWidget);
   });
 
   testWidgets('settings page keeps decorative hero copy removed',

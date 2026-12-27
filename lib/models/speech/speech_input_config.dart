@@ -26,12 +26,23 @@ class SpeechInputConfig {
     required this.languageHints,
   });
 
+  /// Apple's device-only path uses the recorder's fixed PCM format.
+  const SpeechInputConfig.apple()
+      : enabled = true,
+        provider = 'apple',
+        sampleRate = 16000,
+        languageHints = const ['zh-CN'],
+        endpoint = '',
+        apiKey = '';
+
   /// Whether the config is complete enough to attempt a realtime session.
   bool get isValid =>
       enabled &&
-      provider.trim().isNotEmpty &&
-      endpoint.trim().isNotEmpty &&
-      apiKey.trim().isNotEmpty;
+      (provider == 'apple'
+          ? sampleRate == 16000
+          : provider == 'aliyun' &&
+              endpoint.trim().isNotEmpty &&
+              apiKey.trim().isNotEmpty);
 
   factory SpeechInputConfig.fromJson(Map<String, dynamic> json) {
     final languageHints = (json['languageHints'] as List<dynamic>?)

@@ -6,6 +6,7 @@ import UserNotifications
 @objc class AppDelegate: FlutterAppDelegate {
   private var taskNotifications: TaskNotifications?
   private var mobileInput: MobileInput?
+  private var speechBridge: AppleSpeechBridge?
 
   override func application(_ app: UIApplication, open url: URL,
       options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
@@ -21,6 +22,7 @@ import UserNotifications
     if let controller = window?.rootViewController as? FlutterViewController {
       taskNotifications = TaskNotifications(controller)
       mobileInput = MobileInput(controller)
+      speechBridge = AppleSpeechBridge(controller)
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
