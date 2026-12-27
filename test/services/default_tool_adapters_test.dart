@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
+import 'package:ai_chat/tools/handlers/web_search_batch.dart';
 
 import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -65,6 +67,60 @@ void main() {
       });
       expect(projector.projectToContextText(result),
           contains('publishedDate: 2026-04-12'));
+    });
+
+    test('stopped runs cannot dispatch queued queries or borrow a later run',
+        () async {
+      final client = _FakeHttpClient(responses: {
+        'https://api.tavily.com/search': http.Response('{"results":[]}', 200),
+      });
+      addTearDown(client.close);
+      final manager = AgentRunManager();
+      late ProviderWebSearcher stale;
+      final first = manager.start(
+          groupId: 1,
+          execute: (run) async {
+            stale = buildTavilyWebSearcher(
+              client: client,
+              canStartRequest: () => run.phase == AgentRunPhase.running,
+            );
+            final batch = WebSearchBatch(
+              ({required query, maxResults, includeImages = false}) =>
+                  stale(query: query, apiKey: 'key', maxResults: maxResults),
+            );
+            final queries =
+                List.generate(WebSearchBatch.maxQueries, (i) => 'q$i');
+            final sending = batch.run(queries, maxResults: 5);
+            final queued = batch.run(['queued'], maxResults: 5);
+            expect(client.requests, hasLength(queries.length));
+            expect(manager.cancel(run.runId), isTrue);
+            expect((await sending).status, ToolExecutionStatus.success);
+            final skipped = await queued;
+            expect(skipped.status, ToolExecutionStatus.failure);
+            expect(skipped.errorMessage, 'tool_cancelled');
+            expect(skipped.data, isNot(contains('results')));
+            expect(client.requests, hasLength(queries.length));
+            return AgentRunOutcome.cancelled;
+          })!;
+      expect(await first.done, AgentRunOutcome.cancelled);
+
+      final next = manager.start(
+          groupId: 1,
+          execute: (run) async {
+            final search = buildTavilyWebSearcher(
+              client: client,
+              canStartRequest: () => run.phase == AgentRunPhase.running,
+            );
+            final latePhoto =
+                await stale(query: 'old', apiKey: 'key', includeImages: true);
+            expect(latePhoto.errorMessage, 'tool_cancelled');
+            expect((await search(query: 'new', apiKey: 'key')).status,
+                ToolExecutionStatus.success);
+            return AgentRunOutcome.completed;
+          })!;
+      expect(await next.done, AgentRunOutcome.completed);
+      expect(client.requests, hasLength(WebSearchBatch.maxQueries + 1));
+      expect(jsonDecode(client.requests.last.body)['query'], 'new');
     });
 
     testWidgets('search timeouts cover both headers and response body',

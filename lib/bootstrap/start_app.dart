@@ -30,6 +30,7 @@ import 'package:ai_chat/theme/app_theme_controller.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
@@ -171,7 +172,14 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
             artifactRepository: artifactRepository,
             fileStorageService: hostServices.artifactFileStorageService!,
           );
-    final tavilyWebSearcher = buildTavilyWebSearcher();
+    // Bind once. A queued query from this attempt must not inherit a later
+    // send or resume in the same group after its provider settings load.
+    final owner = runManager.mainTurnForGroup(groupId);
+    final tavilyWebSearcher = buildTavilyWebSearcher(
+      canStartRequest: () =>
+          owner?.phase == AgentRunPhase.running &&
+          identical(runManager.mainTurnForGroup(groupId), owner),
+    );
     final toolExecutor = ToolExecutor(
       chatStorage: storage,
       webSearcher: ({

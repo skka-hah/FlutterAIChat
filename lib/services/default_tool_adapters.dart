@@ -274,6 +274,8 @@ ImageGenerator buildOpenAIImageGenerator({
 ///
 /// [searchTimeout] and [imageSearchTimeout] cover the full HTTP exchange.
 /// Searches that request photo descriptions use the longer image budget.
+/// [canStartRequest] checks ownership at dispatch, including queries that
+/// waited for a batch slot. It does not abort requests already in flight.
 ///
 /// Returned payload fields:
 /// - `query`: normalized search query
@@ -289,6 +291,7 @@ ImageGenerator buildOpenAIImageGenerator({
 /// - `reason`: failure code, including `search_timeout` for a stalled request
 ProviderWebSearcher buildTavilyWebSearcher({
   http.Client? client,
+  bool Function()? canStartRequest,
   Duration searchTimeout = const Duration(seconds: 15),
   Duration imageSearchTimeout = const Duration(seconds: 30),
 }) {
@@ -301,6 +304,19 @@ ProviderWebSearcher buildTavilyWebSearcher({
     int? maxResults,
     bool includeImages = false,
   }) async {
+    if (canStartRequest?.call() == false) {
+      return ToolResult(
+        toolName: 'web_search',
+        status: ToolExecutionStatus.failure,
+        summary: '联网搜索已取消',
+        data: {
+          'query': query,
+          'provider': 'tavily',
+          'reason': 'tool_cancelled',
+        },
+        errorMessage: 'tool_cancelled',
+      );
+    }
     final normalizedApiKey = apiKey?.trim() ?? '';
     if (normalizedApiKey.isEmpty) {
       return const ToolResult(
