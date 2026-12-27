@@ -13,6 +13,8 @@ void main() {
       sampleSize: 50,
     );
 
+    expect(projection.recentRequests.map((record) => record.inputTokens),
+        orderedEquals([50, 100]));
     expect(projection.summary.totalRequests, 2);
     expect(projection.summary.requestsWithUsage, 2);
     expect(projection.summary.hitRequests, 1);

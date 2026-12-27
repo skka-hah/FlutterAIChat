@@ -8,15 +8,19 @@ void main() {
   group('AppBottomSheet', () {
     testWidgets('sheet extends through the bottom safe area', (tester) async {
       const simulatedBottomInset = 34.0;
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewPadding =
+          const FakeViewPadding(bottom: simulatedBottomInset);
+      tester.view.padding = const FakeViewPadding(bottom: simulatedBottomInset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
 
       await tester.pumpWidget(
         const _Harness(
           mode: AppBottomSheetMode.fixed80,
-          mediaQueryData: MediaQueryData(
-            size: Size(390, 844),
-            viewPadding: EdgeInsets.only(bottom: simulatedBottomInset),
-          ),
           body: SizedBox.expand(
+            key: ValueKey('safe-content'),
             child: Text('long content'),
           ),
         ),
@@ -31,6 +35,9 @@ void main() {
           .getBottomRight(find.byKey(const ValueKey('app-bottom-sheet')))
           .dy;
       expect(sheetBottom, closeTo(windowHeight, 1));
+      final body = find.byKey(const ValueKey('safe-content'));
+      expect(tester.getBottomRight(body).dy,
+          closeTo(windowHeight - simulatedBottomInset, 1));
     });
 
     testWidgets('adaptive sheet keeps short content below the 80 percent cap', (
@@ -51,9 +58,8 @@ void main() {
 
       final windowHeight =
           tester.view.physicalSize.height / tester.view.devicePixelRatio;
-      final sheetHeight = tester
-          .getSize(find.byKey(const ValueKey('app-bottom-sheet')))
-          .height;
+      final sheetHeight =
+          tester.getSize(find.byKey(const ValueKey('app-bottom-sheet'))).height;
 
       expect(sheetHeight, lessThan(windowHeight * 0.8));
     });
@@ -75,9 +81,8 @@ void main() {
 
       final windowHeight =
           tester.view.physicalSize.height / tester.view.devicePixelRatio;
-      final sheetHeight = tester
-          .getSize(find.byKey(const ValueKey('app-bottom-sheet')))
-          .height;
+      final sheetHeight =
+          tester.getSize(find.byKey(const ValueKey('app-bottom-sheet'))).height;
 
       expect(sheetHeight, closeTo(windowHeight * 0.8, 2));
     });
@@ -164,6 +169,31 @@ void main() {
       expect(find.byKey(const ValueKey('app-bottom-sheet')), findsNothing);
     });
 
+    for (final mode in AppBottomSheetMode.values) {
+      testWidgets('tap above the sheet dismisses it on a phone (${mode.name})',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(_Harness(
+          mode: mode,
+          body: const SizedBox(height: 120, child: Text('content')),
+        ));
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        // A corner tap on a wide screen can miss the entire modal route.
+        // Exercise the transparent region within the sheet's horizontal bounds.
+        final sheet = find.byKey(const ValueKey('app-bottom-sheet'));
+        final top = tester.getRect(sheet).topCenter;
+        expect(top.dy, greaterThan(0));
+        await tester.tapAt(Offset(top.dx, top.dy / 2));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+      });
+    }
+
     testWidgets('dragging down dismisses sheet', (tester) async {
       await tester.pumpWidget(
         _Harness(
@@ -192,7 +222,8 @@ void main() {
       expect(find.byKey(const ValueKey('app-bottom-sheet')), findsNothing);
     });
 
-    testWidgets('sheet animation style follows app motion tokens', (tester) async {
+    testWidgets('sheet animation style follows app motion tokens',
+        (tester) async {
       await tester.pumpWidget(
         const _Harness(
           mode: AppBottomSheetMode.adaptive,
@@ -227,36 +258,31 @@ class _Harness extends StatelessWidget {
     required this.body,
     this.title = 'Title',
     this.subtitle = 'Subtitle',
-    this.mediaQueryData,
   });
 
   final AppBottomSheetMode mode;
   final Widget body;
   final String? title;
   final String? subtitle;
-  final MediaQueryData? mediaQueryData;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       theme: AppTheme.light(),
-      home: MediaQuery(
-        data: mediaQueryData ?? const MediaQueryData(),
-        child: Scaffold(
-          body: Builder(
-            builder: (context) => Center(
-              child: TextButton(
-                onPressed: () {
-                  showAppBottomSheet<void>(
-                    context: context,
-                    mode: mode,
-                    title: title,
-                    subtitle: subtitle,
-                    body: body,
-                  );
-                },
-                child: const Text('open'),
-              ),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => Center(
+            child: TextButton(
+              onPressed: () {
+                showAppBottomSheet<void>(
+                  context: context,
+                  mode: mode,
+                  title: title,
+                  subtitle: subtitle,
+                  body: body,
+                );
+              },
+              child: const Text('open'),
             ),
           ),
         ),
