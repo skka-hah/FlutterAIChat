@@ -222,6 +222,67 @@ void main() {
         find.byKey(const ValueKey('chat-input-voice-button')), findsOneWidget);
   });
 
+  testWidgets(
+      'startup exposes dictation and hands-free controls without recording',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => const LlmLocalDefaults(
+        speechInput: SpeechInputConfig(
+          enabled: true,
+          provider: 'aliyun',
+          endpoint: 'wss://speech.example/ws',
+          apiKey: 'test',
+          sampleRate: 16000,
+          languageHints: ['zh'],
+        ),
+      ),
+    );
+    final speech = _FakeSpeechToTextService();
+    final frames = StreamController<Uint8List>(onCancel: () async {});
+    addTearDown(frames.close);
+    final audio = _FakeAudioCaptureService()..audioFrames = frames.stream;
+    final scope = ProviderContainer(overrides: [
+      appSettingsRepositoryProvider.overrideWithValue(repository),
+      speechToTextServiceProvider.overrideWithValue(speech),
+      audioCaptureServiceProvider.overrideWithValue(audio),
+    ]);
+    addTearDown(scope.dispose);
+    final bootstrap = scope.read(appBootstrapStateNotifierProvider.notifier);
+    bootstrap.update(const AppBootstrapState<Object?>.booting());
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+          theme: AppTheme.light(), home: const Scaffold(body: ChatInput())),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('开始听写'), findsNothing);
+    expect(find.byTooltip('连续语音对话'), findsNothing);
+
+    bootstrap.update(const AppBootstrapState<Object?>.ready(null));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('开始听写'), findsOneWidget);
+    expect(find.byTooltip('连续语音对话'), findsOneWidget);
+    expect(speech.startCallCount, 0);
+
+    await tester.tap(find.byTooltip('开始听写'));
+    await tester.pumpAndSettle();
+    expect(speech.startCallCount, 1);
+    expect(find.byTooltip('停止听写'), findsOneWidget);
+    expect(find.byTooltip('连续语音对话'), findsNothing);
+    speech.emitFinal('测试听写');
+    await tester.pump();
+    await tester.tap(find.byTooltip('停止听写'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    expect(speech.finishCallCount, 1);
+    expect(find.byTooltip('开始听写'), findsOneWidget);
+    expect(scope.read(textControllerProvider).text, '测试听写');
+    expect(find.byTooltip('连续语音对话'), findsNothing);
+  });
+
   testWidgets('chat input starts voice capture on tap and locks text editing',
       (tester) async {
     final harness = _VoiceControllerHarness.create();

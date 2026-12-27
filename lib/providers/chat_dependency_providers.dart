@@ -148,9 +148,12 @@ final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
   );
 });
 
+/// The composer mounts before startup finishes. Load speech settings once the
+/// runtime is ready and follow changes to the settings repository.
 final speechInputConfigProvider =
     FutureProvider<SpeechInputConfig?>((ref) async {
-  return ref.read(appSettingsRepositoryProvider).getSpeechInputConfig();
+  if (!ref.watch(isBootstrapReadyProvider)) return null;
+  return ref.watch(appSettingsRepositoryProvider).getSpeechInputConfig();
 });
 
 final audioCaptureServiceProvider = Provider<AudioCaptureService?>((ref) {

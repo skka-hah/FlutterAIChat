@@ -543,6 +543,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
           )
         : const [];
     if (!identical(_listenedVoiceController, voiceInputController)) {
+      if (_listenedVoiceController == null && voiceInputController != null) {
+        Logger.i('ChatInput', 'speech.dictation.available');
+      }
       _listenedVoiceController?.removeListener(_handleVoiceStateChanged);
       _listenedVoiceController = voiceInputController;
       _listenedVoiceController?.addListener(_handleVoiceStateChanged);
@@ -1268,12 +1271,17 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                                   : colors.divider,
                                             ),
                                           ),
-                                          child: Icon(
-                                            Icons.mic_none_rounded,
-                                            size: 18,
-                                            color: isVoiceListening
-                                                ? colors.workflowRunning
-                                                : colors.secondaryText,
+                                          child: Tooltip(
+                                            message: isVoiceSessionActive
+                                                ? '停止听写'
+                                                : '开始听写',
+                                            child: Icon(
+                                              Icons.mic_none_rounded,
+                                              size: 18,
+                                              color: isVoiceListening
+                                                  ? colors.workflowRunning
+                                                  : colors.secondaryText,
+                                            ),
                                           ),
                                         ),
                                       ),
