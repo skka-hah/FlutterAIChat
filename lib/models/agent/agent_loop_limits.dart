@@ -18,7 +18,7 @@ class AgentLoopLimits {
   final int maxExtendedWebLookupRounds;
 
   const AgentLoopLimits({
-    this.maxWebLookupRounds = 4,
+    this.maxWebLookupRounds = 2,
     this.maxExtendedWebLookupRounds = 12,
     this.maxIterations,
     this.maxToolCallsPerTurn,

@@ -3571,7 +3571,7 @@ void main() {
               ChatTurnStatus.completed);
         });
 
-        for (final (extended, allowance) in [(false, 4), (true, 12)]) {
+        for (final (extended, allowance) in [(false, 2), (true, 12)]) {
           test(
               'admits $allowance default rounds with parallel reads (extended: $extended)',
               () async {
