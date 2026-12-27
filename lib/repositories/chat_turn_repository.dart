@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import '../models/agent/chat_turn_step.dart';
+import '../models/chat/chat_attachment.dart';
+import '../models/chat/send_message_request.dart';
 import '../models/tool/tool_result.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
@@ -84,15 +86,48 @@ class ChatTurnRepository {
                 turn.stopReason == 'app_process_interrupted'))) {
       return null;
     }
-    final inputs = (await _storage.getEventsByTurn(turnId)).where((event) =>
-        event.groupId == groupId &&
-        event.eventType == ChatEventType.userMessage &&
-        event.userMessageKind != ChatEventUserMessageKind.systemReminder);
-    final steps = await _storage.getTurnSteps(turnId);
-    final finished = <String>[];
-    final uncertain = <String>[];
+    final inputs = <String>[];
+    var hasStart = false;
+    final attachments = <String, ChatAttachment>{};
+    final steps = <ChatTurnStep>[];
+    for (final id in await _taskTurnIds(turn)) {
+      final events = await _storage.getEventsByTurn(id);
+      Map<String, dynamic>? question;
+      for (final event in events) {
+        if (event.groupId != groupId || event.turnId != id) continue;
+        if (event.eventType == ChatEventType.assistantQuestionPrompt) {
+          question = event.payloadJson;
+        } else if (event.eventType == ChatEventType.userInteractionResult) {
+          inputs.addAll(_submittedAnswers(question, event));
+          question = null;
+        } else if (event.eventType == ChatEventType.userMessage &&
+            event.userMessageKind != ChatEventUserMessageKind.systemReminder) {
+          // A steer at the start of a continuation can also be tagged start.
+          if (event.userMessageKind == ChatEventUserMessageKind.start &&
+              event.payloadJson?['dispatchMode'] !=
+                  SendMessageDispatchMode.steer.name) {
+            hasStart = true;
+          }
+          final text = event.content?.trim() ?? '';
+          if (text.isNotEmpty) inputs.add(text);
+          for (final item in ChatRecoveryRepository.readPhotos({
+            'photos': event.payloadJson?['attachments'],
+          })) {
+            attachments[item.localId] = item;
+          }
+        }
+      }
+      steps.addAll(await _storage.getTurnSteps(id));
+    }
+    if (!hasStart && turn.userInput.trim().isNotEmpty) {
+      inputs.insert(0, turn.userInput);
+    }
+    final finished = <String>{};
+    final uncertain = <String>{};
     final sources = <String>{};
     for (final step in steps) {
+      // Submitted answers already appear with the user's amendments above.
+      if (step.toolName == 'ask_user_question') continue;
       if (step.status == ChatTurnStepStatus.running ||
           (step.status == ChatTurnStepStatus.failed &&
               step.resultJson?['outcome'] == 'unconfirmed')) {
@@ -134,28 +169,72 @@ class ChatTurnRepository {
     }
     if (turn.status == ChatTurnStatus.failed &&
         finished.isEmpty &&
-        uncertain.isEmpty) {
+        uncertain.isEmpty &&
+        inputs.length <= 1) {
       return null;
     }
     return ChatMessage(
       role: MessageRole.user,
       text: [
         '请继续上次中断的任务。',
-        if (inputs.isEmpty) turn.userInput,
-        for (final input in inputs)
-          if (input.content?.isNotEmpty == true) input.content!,
+        if (inputs.length > 1) '以下是原要求和后续补充，有变更时以最后一次为准。',
+        ...inputs,
         if (finished.isNotEmpty) '上次已有返回的步骤为 ${finished.join('、')}。',
         if (sources.isNotEmpty) '可核对的来源为 ${sources.take(8).join('、')}。',
         if (uncertain.isNotEmpty) '上次未能确认结果的步骤为 ${uncertain.join('、')}。',
         if (steps.isNotEmpty) '请先核对进度，不要重复执行。涉及外部改动时请先向我确认。',
       ].join('\n'),
-      attachments: [
-        for (final input in inputs)
-          ...ChatRecoveryRepository.readPhotos({
-            'photos': input.payloadJson?['attachments'],
-          }),
-      ],
+      attachments: attachments.values.toList(),
     );
+  }
+
+  // Follow only the host's explicit compaction links. Identical prompts or
+  // adjacent turns do not establish that two requests belong to one task.
+  Future<Iterable<int>> _taskTurnIds(ChatTurn turn) async {
+    final ids = [turn.id!];
+    while (true) {
+      final runtime = turn.providerStateJson?['runtime_context'];
+      final link = runtime is Map ? runtime['compacted_user_updates'] : null;
+      final parentId = link is Map ? link['turnId'] : null;
+      if (parentId is! int || parentId <= 0 || parentId >= ids.last) break;
+      final parent = await _storage.getTurn(parentId);
+      if (parent == null ||
+          parent.groupId != turn.groupId ||
+          parent.status != ChatTurnStatus.completed ||
+          parent.stopReason != 'auto_compacted_continue' ||
+          parent.userInput != turn.userInput) {
+        break;
+      }
+      ids.add(parentId);
+      turn = parent;
+    }
+    return ids.reversed;
+  }
+
+  // The question supplies labels only. Never copy unselected options,
+  // provider identifiers, permission prompts or tool output into user text.
+  Iterable<String> _submittedAnswers(
+    Map<String, dynamic>? question,
+    ChatEvent event,
+  ) sync* {
+    final submitted = event.payloadJson?['answersByQuestionId'];
+    if (submitted is! Map) return;
+    final questions = question?['questions'];
+    final labels = <String, String>{};
+    if (question?['providerCallId'] == event.payloadJson?['providerCallId'] &&
+        questions is List) {
+      for (final item in questions.whereType<Map>()) {
+        final id = item['id'];
+        final header = item['header'];
+        if (id is String && header is String) labels[id] = header.trim();
+      }
+    }
+    for (final entry in submitted.entries) {
+      final value = entry.value;
+      if (value is! String || value.trim().isEmpty) continue;
+      final label = labels[entry.key] ?? '';
+      yield '上次我对「${label.isEmpty ? '补充问题' : label}」的答复是「${value.trim()}」。';
+    }
   }
 
   Future<int> createTurn(ChatTurn turn) {

@@ -974,15 +974,12 @@ class TurnHarness {
     final context = runtimeContext is Map
         ? Map<String, dynamic>.from(runtimeContext)
         : <String, dynamic>{};
-    // An oversized new correction may have displaced all previous entries.
-    context.remove(ActiveTurnCompactionApplyResult.updatesKey);
-    if (result.continuationUpdates.isNotEmpty) {
-      context[ActiveTurnCompactionApplyResult.updatesKey] = {
-        'turnId': result.coveredUntilTurnId,
-        'entries': result.continuationUpdates,
-      };
-    }
-    if (context.isEmpty) return null;
+    // Keep the parent link even when the summary budget admits no updates.
+    // A restart can interrupt the continuation before it emits any events.
+    context[ActiveTurnCompactionApplyResult.updatesKey] = {
+      'turnId': result.coveredUntilTurnId,
+      'entries': result.continuationUpdates,
+    };
     return {SessionRuntimeMarkerService.runtimeContextKey: context};
   }
 
@@ -1011,7 +1008,7 @@ class TurnHarness {
     final nextProviderStyle = decision.providerStyle;
     final nextModelName = decision.modelName;
     // A provider reply can replace its own state, never the host's record of
-    // accepted user input. Only compaction reads it, not the provider adapter.
+    // accepted user input. Compaction and draft recovery use the parent link.
     const runtimeKey = SessionRuntimeMarkerService.runtimeContextKey;
     const updatesKey = ActiveTurnCompactionApplyResult.updatesKey;
     final runtime = turn.providerStateJson?[runtimeKey];
