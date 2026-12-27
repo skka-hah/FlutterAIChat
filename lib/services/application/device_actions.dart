@@ -16,6 +16,10 @@ class DeviceActions {
   DeviceActions({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
 
   static const _vision = MethodChannel('ai_chat/application_vision');
+  // Clipboard.setData uses an optional platform channel that silently ignores
+  // missing methods. Require a native acknowledgement without reading back.
+  static final _clipboard = MethodChannel(
+      SystemChannels.platform.name, SystemChannels.platform.codec);
   static const _maxBytes = 16 * 1024 * 1024;
   final ImagePicker _picker;
   final _random = Random.secure();
@@ -111,10 +115,18 @@ class DeviceActions {
         if (args.isNotEmpty) throw PlatformException(code: 'invalid_argument');
         await HapticFeedback.lightImpact();
         return null;
+      case 'clipboard.writeText':
       case 'share.text':
         final text = args['text'];
-        if (args.length != 1 || text is! String || text.trim().isEmpty) {
+        if (args.length != 1 ||
+            text is! String ||
+            !ApplicationCapabilities.isValidText(text)) {
           throw PlatformException(code: 'invalid_argument');
+        }
+        if (method == 'clipboard.writeText') {
+          await _clipboard
+              .invokeMethod<void>('Clipboard.setData', {'text': text});
+          return true;
         }
         // iPad needs an anchor inside the presenting view.
         final view = PlatformDispatcher.instance.implicitView;

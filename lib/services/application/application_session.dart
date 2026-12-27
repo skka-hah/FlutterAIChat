@@ -141,7 +141,7 @@ class ApplicationSession {
         return {'source': options['source']};
       case ('chat.attach', [final Map body]) when body.length == 1:
         return _text(body['text']);
-      case ('share.text', [final String text]):
+      case ('clipboard.writeText' || 'share.text', [final String text]):
         return _text(text);
       default:
         throw PlatformException(code: 'invalid_argument');
@@ -149,7 +149,7 @@ class ApplicationSession {
   }
 
   static Map<String, dynamic> _text(Object? text) {
-    if (text is! String || text.trim().isEmpty || text.length > 24000) {
+    if (text is! String || !ApplicationCapabilities.isValidText(text)) {
       throw PlatformException(code: 'invalid_argument');
     }
     return {'text': text};

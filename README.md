@@ -110,7 +110,7 @@
 - 两类成果各有独立的创建工具和创作指南，共享 HTML 文件发布、主题和控件样式。应用使用 HTML、CSS 和 JavaScript，打开时由宿主提供 `window.artifact`。业务布局和操作流程由生成的页面决定。详见[架构设计](docs/superpowers/specs/2026-12-27-html-applications.md)。
 - HTML 可视化与应用共用[离线 Lucide 图标及许可](lib/services/artifact/artifact_icon_data.dart)。创作指南提供可用名称，例如 `<i data-lucide="camera"></i>`。图标继承文字颜色和字号，流式预览和后续动态更新都由宿主绘制。纯图标按钮需要可读的无障碍名称。
 - 应用通过宿主读写每个实例最多 256 KiB 的本地 JSON 数据。编辑原文件会保留原实例及其能力范围。同名新建会从空数据开始。删除会话时清理该会话的应用数据。应用数据独立于 Agent 的文件目录。
-- 选图、拍照、单次扫码、分享文字或带回草稿都由用户发起并在宿主界面确认。文字只追加到原对话草稿，按发送后才会提交。应用页只收到临时图片引用，识别接口返回文字或条码内容。iOS 使用 Vision，Android 使用随包提供的 ML Kit 模型。Android SDK 会收集设备信息和使用、性能指标，见 [Google 的数据说明](https://developers.google.com/ml-kit/android-data-disclosure)。
+- 选图、拍照、单次扫码、复制、分享和带回草稿都由用户发起并在宿主界面确认。声明 `clipboard` 的应用可调用 `artifact.clipboard.writeText(text)`，仅写入成功时返回 `true`，取消返回 `null`，无法读取剪贴板。`share.text` 仅打开系统分享面板。带回的文字只追加到原对话草稿，按发送后才会提交。应用页只收到临时图片引用，识别接口返回文字或条码内容。iOS 使用 Vision，Android 使用随包提供的 ML Kit 模型。Android SDK 会收集设备信息和使用、性能指标，见 [Google 的数据说明](https://developers.google.com/ml-kit/android-data-disclosure)。
 - 应用的生成代码在受限的独立页面运行，限制外部请求和导航。宿主在每次调用时核对前台状态、原对话、能力声明和禁用设置。编辑源码不能增加权限。需要新增模块时另建应用。
 
 ## Agent Loop 架构

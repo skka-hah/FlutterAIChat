@@ -9,6 +9,7 @@ import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
+import 'package:ai_chat/services/application/capabilities.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/artifact/artifact_icons.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
@@ -176,6 +177,8 @@ void main() {
           unorderedEquals([..._args.keys, 'description', 'final_delivery']));
       expect(fields['uses']['type'], 'array');
       expect(fields['uses']['items']['type'], 'string');
+      expect(fields['uses']['items']['enum'],
+          unorderedEquals(ApplicationCapabilities.modules));
       expect(fields['final_delivery']['type'], 'boolean');
       expect(fields['source']['description'], contains('#artifact-root'));
       for (final property in fields.values) {
@@ -199,6 +202,7 @@ void main() {
       'artifact.ocr.read',
       'artifact.scan.code',
       'artifact.haptics.tap',
+      'artifact.clipboard.writeText',
       'artifact.share.text',
       'artifact.chat.attach',
     ]) {
@@ -207,6 +211,7 @@ void main() {
     await policy.blockTool('share_result');
     final filtered = _replay(await execute(_guide));
     expect(filtered, isNot(contains('artifact.share.text')));
+    expect(filtered, contains('artifact.clipboard.writeText'));
     expect(filtered, contains('artifact.chat.attach'));
     final denied = await execute(_app, {
       ..._args,

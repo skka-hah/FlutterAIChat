@@ -177,6 +177,56 @@ void main() {
     expect(await pending, isNull);
   });
 
+  test('copy only writes the original text and waits for the platform reply',
+      () async {
+    const text = '  line one\n第二行\n';
+    final calls = <MethodCall>[];
+    final started = Completer<void>();
+    final written = Completer<void>();
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      calls.add(call);
+      started.complete();
+      await written.future;
+      return null;
+    });
+    messenger.setMockMethodCallHandler(share, (call) async {
+      calls.add(call);
+      return '';
+    });
+    final copy = device.invoke('clipboard.writeText', {'text': text});
+    await started.future;
+    await expectLater(
+        device.invoke('share.text', {'text': text}), failure('busy'));
+    written.complete();
+    expect(await copy, isTrue);
+    await expectLater(
+        device.invoke('clipboard.readText', {}), failure('unavailable'));
+    expect(calls.single.method, 'Clipboard.setData');
+    expect(calls.single.arguments, {'text': text});
+  });
+
+  test('copy fails closed on invalid input or missing and failed native writes',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    const method = 'clipboard.writeText';
+    const args = {'text': '原文'};
+    var count = 0;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      count++;
+      if (count == 1) throw MissingPluginException();
+      throw PlatformException(code: 'native', message: 'private');
+    });
+    await expectLater(device.invoke(method, {'text': 'x' * 24001}),
+        failure('invalid_argument'));
+    await expectLater(device.invoke(method, {...args, 'extra': true}),
+        failure('invalid_argument'));
+    await expectLater(device.invoke(method, args), failure('unavailable'));
+    await expectLater(device.invoke(method, args), failure('failed'));
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    await expectLater(device.invoke(method, args), failure('unavailable'));
+    expect(count, 2);
+  });
+
   test('only shares confirmed text and withholds the selected destination',
       () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

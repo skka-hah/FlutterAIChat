@@ -251,6 +251,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       'photo.capture' => ('拍照供应用在本机识别', '打开相机'),
       'scan.code' when args['source'] == 'gallery' => ('从照片中识别条码或二维码', '选择照片'),
       'scan.code' => ('拍摄照片识别条码或二维码', '打开相机'),
+      'clipboard.writeText' => ('将以下文字复制到剪贴板', '复制'),
       'share.text' => ('通过系统分享以下文字', '打开分享'),
       'chat.attach' => ('将以下文字追加到当前对话草稿', '加入草稿'),
       _ => throw PlatformException(code: 'denied'),

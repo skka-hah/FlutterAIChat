@@ -24,6 +24,7 @@ void main() {
   var active = true;
   final denied = <String>{};
   final prompts = <String>[];
+  final previews = <String>[];
   final actions = <String>[];
   final status = <String>[];
   Future<bool> Function()? onPrompt;
@@ -40,6 +41,7 @@ void main() {
         blocked: () async => denied,
         confirm: (method, args) async {
           prompts.add(method);
+          if (args['text'] case final String text) previews.add(text);
           return onPrompt == null ? true : await onPrompt!();
         },
         perform: (method, args) async {
@@ -68,6 +70,7 @@ void main() {
     denied.clear();
     actions.clear();
     prompts.clear();
+    previews.clear();
     status.clear();
     onPrompt = null;
     onDevice = null;
@@ -179,6 +182,62 @@ void main() {
     expect(prompts, isEmpty);
   });
 
+  test('copy requires its own grant, a fresh gesture and confirmed exact text',
+      () async {
+    const method = 'clipboard.writeText';
+    const text = '  First line\n第二行\n';
+    session = open(modules: {'share'});
+    session.userGesture();
+    expect(await call(method, [text]), 'denied');
+    session = open(modules: {'clipboard'});
+    denied.add('share_result');
+    expect(await call(method, [text]), 'denied');
+    expect(await call('clipboard.readText'), 'denied');
+    for (final args in [
+      [],
+      [null],
+      ['  '],
+      ['x' * 24001],
+      [text, 'extra'],
+    ]) {
+      expect(await call(method, args), 'invalid_argument');
+    }
+    expect(prompts, isEmpty);
+    expect(actions, isEmpty);
+    session.userGesture();
+    onPrompt = () async => false;
+    expect(await call(method, [text]), isNull);
+    expect(await call(method, [text]), 'denied');
+    expect(actions, isEmpty);
+    session.userGesture();
+    onPrompt = () async => true;
+    expect(await call(method, [text]), {'text': text});
+    expect(await call(method, [text]), 'denied');
+    expect(previews, [text, text]);
+    expect(prompts, [method, method]);
+    expect(actions, [method]);
+  });
+
+  test('copy rechecks ownership and policy before writing after confirmation',
+      () async {
+    const method = 'clipboard.writeText';
+    onPrompt = () async {
+      denied.add('create_application__guideline');
+      return true;
+    };
+    session.userGesture();
+    expect(await call(method, ['草稿']), 'denied');
+    denied.clear();
+    onPrompt = () async {
+      active = false;
+      return true;
+    };
+    session.userGesture();
+    expect(await call(method, ['草稿']), 'denied');
+    expect(prompts, [method, method]);
+    expect(actions, isEmpty);
+  });
+
   test('saved and forged module names never extend the native HTML SDK',
       () async {
     const supported = {
@@ -187,6 +246,7 @@ void main() {
       'ocr',
       'scan',
       'haptics',
+      'clipboard',
       'share',
       'chat',
     };
@@ -231,6 +291,7 @@ void main() {
           'ocr.read',
           'scan.code',
           'haptics.tap',
+          'clipboard.writeText',
           'share.text',
           'chat.attach',
         ]));
@@ -356,11 +417,14 @@ void main() {
         reducedMotion: true);
     final frame = parse(html).querySelector('iframe')!;
     expect(frame.attributes['sandbox'], 'allow-scripts');
+    expect(frame.attributes['allow'], contains("clipboard-read 'none'"));
+    expect(frame.attributes['allow'], contains("clipboard-write 'none'"));
     final source = frame.attributes['srcdoc']!;
     expect(source, isNot(contains(session.token)));
     expect(source, contains("connect-src 'none'"));
     expect(source, contains('--ink: #333'));
     expect(source, contains('chat.attach'));
+    expect(source, isNot(contains('clipboard.writeText')));
     expect(source, isNot(contains('share.text')));
     expect(parse(source).querySelector('#artifact-root p')!.attributes['title'],
         'a & b');

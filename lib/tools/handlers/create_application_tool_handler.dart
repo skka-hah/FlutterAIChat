@@ -58,12 +58,16 @@ class CreateApplicationToolHandler extends ToolHandler {
             ),
             'uses': ToolArgumentProperty(
               type: 'array',
-              description: 'Only the SDK modules needed, or [] for none.',
+              description:
+                  'Declare each module you call as artifact.<module>.<method>. [] enables only storage and haptics.',
               localizedDescription: LocalizedToolText(
-                english: 'Only the SDK modules needed, or [] for none.',
-                chinese: '仅声明所需的 SDK 模块，无需声明时填 []。',
+                english:
+                    'Declare each module you call as artifact.<module>.<method>. [] enables only storage and haptics.',
+                chinese:
+                    '逐一声明 artifact.<模块>.<方法> 中用到的模块。[] 仅能使用 storage 和 haptics。',
               ),
               items: ToolArgumentProperty.string(
+                enumValues: ApplicationCapabilities.moduleNames,
                 description:
                     'Available module name from create_application__guideline.',
                 localizedDescription: LocalizedToolText(

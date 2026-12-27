@@ -497,6 +497,28 @@
       }
     },
     {
+      "id": "application-quick-replies",
+      "group": "visualization",
+      "title": "常用回复的复制与分享",
+      "summary": "取消复制后保留原内容，确认后能粘贴原文。分享单独打开系统面板，取消时不给出成功提示。",
+      "prompt": "做个能反复打开的常用回复本，我想自己增删几条常用语。每条都能复制到剪贴板，偶尔也想直接分享给别的应用。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "application-reading",
       "group": "visualization",
       "title": "浇水记录的局限",
