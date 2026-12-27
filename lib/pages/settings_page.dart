@@ -22,6 +22,7 @@ import '../widgets/settings/memory_settings_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
 import '../widgets/settings/settings_theme_selector.dart';
 import '../services/llm_model_test_service.dart';
+import '../services/skills/skill_installer_service.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
@@ -238,10 +239,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Skill 安装成功')),
       );
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
+      final message = error is SkillInstallerException && error.sourceConflict
+          ? '已安装其他来源的同名 Skill。请使用原来源更新。'
+          : '安装失败，请检查网络和 Skill 目录后重试';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('安装失败，请检查网络和 Skill 目录后重试')),
+        SnackBar(content: Text(message)),
       );
     } finally {
       if (mounted) setState(() => _isInstallingSkill = false);

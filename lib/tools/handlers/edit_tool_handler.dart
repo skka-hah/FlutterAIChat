@@ -114,7 +114,7 @@ class EditToolHandler extends ToolHandler {
       );
     }
 
-    final resolution = fileTools.pathPolicy.normalizeSandboxPath(
+    final resolution = fileTools.pathPolicy.normalizeWritablePath(
       context.arguments['file_path'] as String,
       cwd: context.cwd,
     );

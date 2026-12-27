@@ -90,7 +90,7 @@ class WriteToolHandler extends ToolHandler {
       );
     }
 
-    final resolution = fileTools.pathPolicy.normalizeSandboxPath(
+    final resolution = fileTools.pathPolicy.normalizeWritablePath(
       context.arguments['file_path'] as String,
       cwd: context.cwd,
     );
@@ -119,7 +119,7 @@ class WriteToolHandler extends ToolHandler {
           if (transition != null) {
             workspaceReminder = transition.reminderMessage ?? '';
             workspaceId = transition.workspace.workspaceId;
-            effectiveResolution = fileTools.pathPolicy.normalizeSandboxPath(
+            effectiveResolution = fileTools.pathPolicy.normalizeWritablePath(
               context.arguments['file_path'] as String,
               cwd: transition.workspace.fileRoot,
             );

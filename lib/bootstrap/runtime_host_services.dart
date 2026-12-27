@@ -172,7 +172,7 @@ class _UnsupportedSkillSourceFetcher implements SkillSourceFetcher {
   const _UnsupportedSkillSourceFetcher();
 
   @override
-  Future<Map<String, String>> fetchSkillFiles(GitHubSkillSource source) async {
+  Future<SkillSourceSnapshot> fetchSkillFiles(GitHubSkillSource source) async {
     throw const SkillInstallerException('Web 平台暂不支持本地 Skill 安装。');
   }
 }

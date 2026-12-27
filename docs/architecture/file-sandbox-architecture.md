@@ -16,6 +16,8 @@ Agent 使用独立的文件根 `/`。原生平台由 [RuntimeHostServices](../..
 
 数据库、日志、凭据与小应用私有数据由宿主管理。不得把这些目录挂入 Agent 根。宿主绝对路径、导入前的文件位置不得进入模型上下文、工具结果、技能上下文或用户可见文件标签。
 
+已安装 Skill 及其配套文件由宿主安装器维护，文件工具对 `/skills/` 只读。安装绑定一个 GitHub 提交，按原始字节准备完整包，通过校验后发布。同源重装替换整包，异源同名包不能覆盖，发布中断时恢复上一份完整包。见 [Skill 安装测试](../../test/services/skills/skill_installer_service_test.dart)。
+
 ## 工作区与文件工具
 
 [WorkspaceBindingService](../../lib/services/workspace/workspace_binding_service.dart) 将空的 `ChatGroup.workspaceId` 解析为 `.default`。工作区只组织文件。会话、历史、摘要、运行与审批仍按各自的归属管理。当前工作区只进入运行时用户上下文及本轮变更提醒。

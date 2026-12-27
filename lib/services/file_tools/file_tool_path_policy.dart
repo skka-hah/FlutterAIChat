@@ -45,6 +45,19 @@ class FileToolPathPolicy {
     }
   }
 
+  /// Installed skill packages can be replaced only through skill management.
+  FileToolPathResolution normalizeWritablePath(String rawPath,
+      {required String cwd}) {
+    final resolution = normalizeSandboxPath(rawPath, cwd: cwd);
+    final agentPath = resolution.agentPath?.toLowerCase();
+    if (agentPath == '/skills' ||
+        (agentPath?.startsWith('/skills/') ?? false)) {
+      return const FileToolPathResolution.invalid(
+          errorCode: 'skill_path_read_only');
+    }
+    return resolution;
+  }
+
   /// An omitted directory searches the execution's cwd, just like a dot.
   FileToolPathResolution normalizeDirectoryPath(
     String? rawPath, {

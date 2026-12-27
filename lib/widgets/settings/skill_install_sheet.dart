@@ -151,7 +151,7 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
                     ),
                   ),
                 SizedBox(height: gap.sm),
-                Text('请使用可信的公开仓库或含 SKILL.md 的子目录。同名文件将被覆盖。',
+                Text('请使用可信的公开仓库或含 SKILL.md 的子目录。从同一来源重装会替换整个 Skill。',
                     style: context.captionStyle),
                 SizedBox(height: gap.lg),
                 Row(children: [
