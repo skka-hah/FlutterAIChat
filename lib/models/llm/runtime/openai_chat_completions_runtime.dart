@@ -39,9 +39,12 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       final response = await client.chat.completions.create(spec.request);
       final responseJson = response.toJson();
       final extractedUsage = LlmUsageExtractor.extract(responseJson);
-      Logger.trace('OpenAiChatCompletionsRuntime', 'responseJson.usage: ${responseJson['usage']}');
-      Logger.trace('OpenAiChatCompletionsRuntime', 'extractedUsage: inputTokens=${extractedUsage?.inputTokens}, '
-          'cachedInputTokens=${extractedUsage?.cachedInputTokens}');
+      Logger.trace('OpenAiChatCompletionsRuntime',
+          'responseJson.usage: ${responseJson['usage']}');
+      Logger.trace(
+          'OpenAiChatCompletionsRuntime',
+          'extractedUsage: inputTokens=${extractedUsage?.inputTokens}, '
+              'cachedInputTokens=${extractedUsage?.cachedInputTokens}');
       return ProtocolExecutionResult(
         rawResponseJson: responseJson,
         cacheUsage: extractedUsage,
@@ -64,138 +67,122 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       ...spec.request.toJson(),
       'stream': true,
     };
-    final streamedResponse = await (_httpClient ?? http.Client())
-        .send(
-          http.AbortableRequest(
-            'POST',
-            ApiProtocolResolver().buildRequestUri(
-              runtimeConfig.apiUrl,
-              ApiStyle.chatCompletions,
-            ),
-            abortTrigger: abortTrigger,
+    final client = _httpClient ?? _streamClientFactory?.call() ?? http.Client();
+    final owned = _httpClient == null;
+    var transferred = false;
+    try {
+      final streamedResponse = await client
+          .send(
+            http.AbortableRequest(
+              'POST',
+              const ApiProtocolResolver().buildRequestUri(
+                runtimeConfig.apiUrl,
+                ApiStyle.chatCompletions,
+              ),
+              abortTrigger: abortTrigger,
+            )
+              ..headers.addAll({
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${runtimeConfig.apiKey}',
+              })
+              ..body = jsonEncode(payload),
           )
-            ..headers.addAll({
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ${runtimeConfig.apiKey}',
-            })
-            ..body = jsonEncode(payload),
-        )
-        .timeout(idleTimeout);
+          .timeout(idleTimeout);
 
-    final contentType = streamedResponse.headers['content-type'] ?? '';
-    if (!contentType.toLowerCase().contains('text/event-stream')) {
-      final responseText =
-          await streamedResponse.stream.bytesToString().timeout(idleTimeout);
-      if (responseText.trim().isEmpty) {
+      final contentType = streamedResponse.headers['content-type'] ?? '';
+      if (!contentType.toLowerCase().contains('text/event-stream')) {
+        final responseText =
+            await streamedResponse.stream.bytesToString().timeout(idleTimeout);
+        if (responseText.trim().isEmpty) {
+          return ProtocolStreamExecutionResult(
+            events: const Stream.empty(),
+            nonStreamingFallbackJson: <String, dynamic>{},
+          );
+        }
+        final decoded = jsonDecode(responseText);
+        final fallbackUsage = decoded is Map<String, dynamic>
+            ? LlmUsageExtractor.extract(decoded)
+            : null;
         return ProtocolStreamExecutionResult(
           events: const Stream.empty(),
-          nonStreamingFallbackJson: <String, dynamic>{},
+          nonStreamingFallbackJson:
+              decoded is Map<String, dynamic> ? decoded : <String, dynamic>{},
+          cacheUsage: fallbackUsage,
         );
       }
-      final decoded = jsonDecode(responseText);
-      final fallbackUsage = decoded is Map<String, dynamic>
-          ? LlmUsageExtractor.extract(decoded)
-          : null;
-      return ProtocolStreamExecutionResult(
-        events: const Stream.empty(),
-        nonStreamingFallbackJson:
-            decoded is Map<String, dynamic> ? decoded : <String, dynamic>{},
-        cacheUsage: fallbackUsage,
-      );
-    }
 
-    LlmCacheUsage? collectedUsage;
-    return ProtocolStreamExecutionResult(
-      events: _createAdaptedEventStream(
+      LlmCacheUsage? usage;
+      final events = _createAdaptedEventStream(
         streamedResponse: streamedResponse,
-        onUsageExtracted: (usage) => collectedUsage = usage,
-      ).timeout(idleTimeout),
-      cacheUsage: collectedUsage,
-    );
+        onUsageExtracted: (value) => usage = value,
+        ownedClient: owned ? client : null,
+      ).timeout(idleTimeout);
+      transferred = true;
+      return ProtocolStreamExecutionResult(
+        events: events,
+        readStreamUsage: () => usage,
+      );
+    } finally {
+      // Only the SSE path hands the connection to the stream subscription.
+      if (!transferred && owned) client.close();
+    }
   }
 
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
-    void Function(LlmCacheUsage?)? onUsageExtracted,
+    required void Function(LlmCacheUsage) onUsageExtracted,
+    required http.Client? ownedClient,
   }) async* {
-    final normalizedChunks = <Map<String, dynamic>>[];
-    await for (final line in streamedResponse.stream
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())) {
-      if (!line.startsWith('data: ')) {
-        continue;
+    String? messageId;
+    Map<String, dynamic>? responseMetadata;
+    try {
+      // Consume each frame as it arrives. Waiting for EOF here would delay
+      // preview and make a healthy long generation look idle to the planner.
+      final chunks = _decodeChunks(streamedResponse.stream, onUsageExtracted);
+      await for (final event in _streamEventAdapter.adapt(chunks)) {
+        messageId ??= event.messageId;
+        // A local preview ID is not necessarily a provider response ID.
+        responseMetadata ??= event.providerMetadata;
+        yield event;
       }
-
-      if (line.contains('[DONE]')) {
-        Logger.i('OpenAiChatCompletionsRuntime', 'Chat Completions planner 流式响应完成');
-        continue;
-      }
-
-      try {
-        final data = jsonDecode(line.substring(6));
-        if (data is! Map<String, dynamic>) {
-          continue;
-        }
-
-        // Extract usage from the chunk if present
-        final usage = data['usage'];
-        if (usage is Map<String, dynamic>) {
-          final extractedUsage = LlmUsageExtractor.extract(data);
-          if (extractedUsage != null && onUsageExtracted != null) {
-            onUsageExtracted(extractedUsage);
-            Logger.trace('OpenAiChatCompletionsRuntime', 'stream usage extracted: inputTokens=${extractedUsage.inputTokens}, '
-                'cachedInputTokens=${extractedUsage.cachedInputTokens}');
-          }
-        }
-
-        final choices = data['choices'];
-        if (choices is! List || choices.isEmpty) {
-          continue;
-        }
-        final firstChoice = choices.first;
-        if (firstChoice is! Map) {
-          continue;
-        }
-        final delta = firstChoice['delta'];
-        if (delta is! Map) {
-          continue;
-        }
-
-        normalizedChunks.add(data);
-      } catch (e) {
-        Logger.e('OpenAiChatCompletionsRuntime', 'Chat Completions planner JSON解析错误: $e');
-      }
-    }
-    yield* _streamEventAdapter.adapt(
-      Stream<Map<String, dynamic>>.fromIterable(normalizedChunks),
-    );
-    if (normalizedChunks.isNotEmpty) {
-      final lastChunk = normalizedChunks.last;
-      final messageId = _normalizeText(lastChunk['id']);
       if (messageId != null) {
         yield StreamingMessageStopEvent(
           messageId: messageId,
-          providerMetadata: _providerStateFromChatCompletions(lastChunk),
+          providerMetadata: responseMetadata,
         );
       }
+    } finally {
+      ownedClient?.close();
     }
   }
 
-  Map<String, dynamic>? _providerStateFromChatCompletions(
-    Map<String, dynamic> data,
-  ) {
-    final responseId = _normalizeText(data['id']);
-    if (responseId == null) {
-      return null;
-    }
-    return {'response_id': responseId};
-  }
+  Stream<Map<String, dynamic>> _decodeChunks(
+    http.ByteStream bytes,
+    void Function(LlmCacheUsage) onUsageExtracted,
+  ) async* {
+    await for (final line
+        in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (!line.startsWith('data:')) continue;
+      final payload = line.substring(5).trim();
+      if (payload == '[DONE]') break;
+      if (payload.isEmpty) continue;
 
-  String? _normalizeText(dynamic value) {
-    if (value is! String) {
-      return null;
+      final Object? data;
+      try {
+        data = jsonDecode(payload);
+      } on FormatException {
+        Logger.w('OpenAiChatCompletionsRuntime', 'Ignored malformed SSE data');
+        continue;
+      }
+      if (data is! Map<String, dynamic>) continue;
+      // A usage-only frame is not an assistant message.
+      final usage = LlmUsageExtractor.extract(data);
+      if (usage != null) onUsageExtracted(usage);
+      final choices = data['choices'];
+      if (choices is! List || choices.isEmpty) continue;
+      final choice = choices.first;
+      if (choice is Map && choice['delta'] is Map) yield data;
     }
-    return value.isEmpty ? null : value;
   }
 
   oai.OpenAIClient _buildClient(

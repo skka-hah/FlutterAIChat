@@ -46,8 +46,10 @@ class ProtocolStreamExecutionResult {
   ProtocolStreamExecutionResult({
     required this.events,
     this.nonStreamingFallbackJson,
-    this.cacheUsage,
-  });
+    LlmCacheUsage? cacheUsage,
+    LlmCacheUsage? Function()? readStreamUsage,
+  })  : _initialUsage = cacheUsage,
+        _readStreamUsage = readStreamUsage;
 
   /// Unified preview events consumed by accumulator and preview projector.
   final Stream<StreamingMessageEvent> events;
@@ -55,6 +57,10 @@ class ProtocolStreamExecutionResult {
   /// Some providers may answer a streaming request with a single JSON body.
   final Map<String, dynamic>? nonStreamingFallbackJson;
 
-  /// Optional normalized usage extracted from streaming response.
-  final LlmCacheUsage? cacheUsage;
+  final LlmCacheUsage? _initialUsage;
+  final LlmCacheUsage? Function()? _readStreamUsage;
+
+  /// Read after consuming [events]. Some providers report usage only in a
+  /// trailing data frame, after the last text or tool delta.
+  LlmCacheUsage? get cacheUsage => _readStreamUsage?.call() ?? _initialUsage;
 }

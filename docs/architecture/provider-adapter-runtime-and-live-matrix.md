@@ -20,6 +20,12 @@
 
 实际装配以 `ConfigurableHttpLLM` 的默认映射、运行时注册和 [LLMFactory](../../lib/models/llm/llm_factory.dart) 为准。Chat Completions 还可由已有偏好显式选中 `LegacyChatCompletionsAdapter`。它已标记弃用。新增能力应验证上表中的生产路径，仅通过同名非 SDK 实现的测试不能说明生产链路可用。
 
+## Chat Completions 流式计时
+
+运行时按 SSE 数据帧转交增量。仅独立的 `[DONE]` 标记结束协议流，正文中的同名文本保留。尾部用量帧可以没有候选消息，消费完事件后从 `cacheUsage` 读取，不写入会话回放。非流式 JSON 仍等完整响应。
+
+`llm.first_chunk` 记录从规划请求开始到收到首个适配事件，可能包含重试等待。它与 HTTP 首字节、首段思考、首段正文和屏幕首次显示是不同时间点。排查时分别测量这些阶段，并区分工具参数生成与实际执行。用[增量交付测试](../../test/models/llm/runtime/chat_completions_incremental_test.dart)验证连接保持打开期间就能收到正文与工具参数。
+
 ## 会话绑定与协议选择
 
 - 主规划请求优先使用 `runtimeConfigOverride`。缺省时读取应用设置。会话绑定的配置由 [SessionLlmConfigResolver](../../lib/services/session_llm_config_resolver.dart) 解析。规划器优先使用配置的 `apiStyle`，缺省时由 [ApiProtocolResolver](../../lib/models/llm/api_protocol_resolver.dart) 识别 URL 路径。没有明确协议后缀时解析为 `responses`。
