@@ -13,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 import 'tool_executor.dart';
 import 'web_search_images.dart';
 import 'webpage_images.dart';
+import 'webpage_text.dart';
 import '../utils/logger.dart';
 
 const MethodChannel _hostToolsChannel = MethodChannel('ai_chat/host_tools');
@@ -340,7 +341,8 @@ ProviderWebSearcher buildTavilyWebSearcher({
         );
       }
 
-      final decoded = jsonDecode(response.body);
+      // JSON stays UTF-8 even if the endpoint omits its content type.
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       // A 200 response can still lack a search payload. Do not turn it into
       // evidence that the search found nothing. Photo lookup is independent.
       final rawResults =
@@ -435,6 +437,7 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 /// Returned payload fields:
 /// - `url`: requested webpage address
 /// - `host`: host extracted from the requested url
+/// - `title`: readable HTML title, when available
 /// - `prompt`: prompt used to process the page
 /// - `processedContent`: side-model output or the readable text itself
 /// - `processedByModel`: whether the side model supplied this content
@@ -483,8 +486,8 @@ WebpageFetcher buildDefaultWebpageFetcher({
         );
       }
 
-      final body = response.body;
-      final content = _extractReadableText(body);
+      final body = decodeWebpageBody(response);
+      final (:title, :content) = extractWebpageText(body);
       if (content.isEmpty) {
         return ToolResult(
           toolName: 'fetch_webpage',
@@ -501,7 +504,7 @@ WebpageFetcher buildDefaultWebpageFetcher({
         );
       }
 
-      final modelInput = _truncateForSideModel(content);
+      final modelInput = _truncatePageText(content, maxLength: 12000);
       final processedContent = await _processFetchedWebpageContentWithSideModel(
         sideModelLlm: sideModelLlm,
         prompt: prompt,
@@ -515,7 +518,6 @@ WebpageFetcher buildDefaultWebpageFetcher({
       final processedByModel = processedContent?.trim().isNotEmpty == true;
       final normalizedProcessedContent =
           processedByModel ? processedContent!.trim() : content;
-      final extractedTitle = _extractHtmlTitle(body);
       final pageUri = response.request?.url ?? requestUri;
       final images = extractWebpageImages(body, pageUri);
 
@@ -531,8 +533,9 @@ WebpageFetcher buildDefaultWebpageFetcher({
           'processedByModel': processedByModel,
           if (processedByModel && modelInput.length < content.length)
             'inputTruncated': true,
-          'resultPreview': _buildResultPreview(normalizedProcessedContent),
-          'rawExcerpt': _buildRawExcerpt(content),
+          'resultPreview':
+              _pageExcerpt(normalizedProcessedContent, maxLength: 160),
+          'rawExcerpt': _pageExcerpt(content, maxLength: 320),
           'finalUrl': pageUri.toString(),
           if (images.isNotEmpty) 'images': images,
           'message': _buildFetchWebpageContextText(
@@ -540,8 +543,7 @@ WebpageFetcher buildDefaultWebpageFetcher({
             prompt: prompt,
             processedContent: normalizedProcessedContent,
           ),
-          if (extractedTitle != null && extractedTitle.trim().isNotEmpty)
-            'title': extractedTitle.trim(),
+          if (title != null) 'title': title,
         },
       );
     } catch (error) {
@@ -596,7 +598,7 @@ Future<String?> _processFetchedWebpageContentWithSideModel({
   }
 }
 
-String _truncateForSideModel(String content, {int maxLength = 12000}) {
+String _truncatePageText(String content, {required int maxLength}) {
   final normalized = content.trim();
   if (normalized.length <= maxLength) {
     return normalized;
@@ -608,20 +610,12 @@ String _truncateForSideModel(String content, {int maxLength = 12000}) {
   return normalized.substring(0, end);
 }
 
-String _buildResultPreview(String content, {int maxLength = 160}) {
+String _pageExcerpt(String content, {required int maxLength}) {
   final normalized = content.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (normalized.length <= maxLength) {
     return normalized;
   }
-  return '${normalized.substring(0, maxLength)}...';
-}
-
-String _buildRawExcerpt(String content, {int maxLength = 320}) {
-  final normalized = content.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return '${normalized.substring(0, maxLength)}...';
+  return '${_truncatePageText(normalized, maxLength: maxLength)}...';
 }
 
 String _buildFetchWebpageContextText({
@@ -633,7 +627,7 @@ String _buildFetchWebpageContextText({
     '以下是工具 `fetch_webpage` 的执行结果，请结合这些信息回答用户。',
     '网页链接：$url',
     '处理目标：$prompt',
-    '处理结果：${_buildRawExcerpt(processedContent, maxLength: 1200)}',
+    '处理结果：${_pageExcerpt(processedContent, maxLength: 1200)}',
   ].join('\n');
 }
 
@@ -899,56 +893,6 @@ CalendarEventCreator buildDefaultCalendarEventCreator({
   };
 }
 
-String? _extractHtmlTitle(String html) {
-  final match = RegExp(
-    r'<title[^>]*>(.*?)</title>',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(html);
-  if (match == null) {
-    return null;
-  }
-
-  final rawTitle = match.group(1)?.trim() ?? '';
-  if (rawTitle.isEmpty) {
-    return null;
-  }
-  return _decodeBasicHtmlEntities(rawTitle);
-}
-
-String _extractReadableText(String html) {
-  final withoutScript = html
-      .replaceAll(
-        RegExp(r'<script[^>]*>.*?</script>',
-            caseSensitive: false, dotAll: true),
-        ' ',
-      )
-      .replaceAll(
-        RegExp(r'<style[^>]*>.*?</style>', caseSensitive: false, dotAll: true),
-        ' ',
-      );
-
-  final withLineHints = withoutScript
-      .replaceAll(
-          RegExp(r'</(p|div|section|article|h1|h2|h3|li|br)>',
-              caseSensitive: false),
-          '\n')
-      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
-
-  final withoutTags = withLineHints.replaceAll(
-    RegExp(r'<[^>]+>', caseSensitive: false, dotAll: true),
-    ' ',
-  );
-
-  final decoded = _decodeBasicHtmlEntities(withoutTags)
-      .replaceAll(RegExp(r'[ \t]+'), ' ')
-      .replaceAll(RegExp(r'\n\s+'), '\n')
-      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-      .trim();
-
-  return decoded;
-}
-
 Map<String, dynamic> _mapTavilySearchResult(Map<String, dynamic> item) {
   final url = (item['url'] as String? ?? '').trim();
   final title = (item['title'] as String? ?? url).trim();
@@ -983,16 +927,6 @@ String? _normalizePublishedDate(dynamic value) {
   }
   final trimmed = value.trim();
   return trimmed.isEmpty ? null : trimmed;
-}
-
-String _decodeBasicHtmlEntities(String value) {
-  return value
-      .replaceAll('&nbsp;', ' ')
-      .replaceAll('&amp;', '&')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'");
 }
 
 Future<ShareAdapterResult> _defaultShareInvoker({
