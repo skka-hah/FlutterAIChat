@@ -17,5 +17,5 @@
 ## 可复用的测试入口
 
 - 图标与外壳见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)。
-- 输入、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
+- 输入、键盘逐帧位置、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
 - 动效与设置见 [action_mark_test.dart](../../../../test/widgets/action_mark_test.dart)、[settings_page_test.dart](../../../../test/pages/settings_page_test.dart)。
