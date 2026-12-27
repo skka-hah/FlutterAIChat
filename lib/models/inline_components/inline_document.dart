@@ -132,14 +132,14 @@ class InlineNode {
   int get initialIndex => (number('value') - number('min')).toInt();
 
   /// Literal display text, optional units, or a local binding name.
-  String string(String key) => _fields[key] ?? '';
+  String string(String key) => (_fields[key] as String?) ?? '';
 
   /// A static control parameter.
   double number(String key, [double fallback = 0]) =>
       (_fields[key] as num?)?.toDouble() ?? fallback;
 
   /// Labels, timeline entries, or parallel steps.
-  List<dynamic> list(String key) => _fields[key] ?? const [];
+  List<dynamic> list(String key) => (_fields[key] as List?) ?? const [];
 
   /// Paired labels and numbers stay together during selection.
   List<(String, double)> get data => [
@@ -193,7 +193,7 @@ class InlineNode {
         }
       default:
         for (final (index, child) in children.indexed) {
-          if (kind == InlineKind.tabs) lines.add(list('labels')[index]);
+          if (kind == InlineKind.tabs) lines.add(list('labels')[index] as String);
           lines.add(child.describe(values));
         }
     }
@@ -219,6 +219,7 @@ String inlineNumber(double? n) {
 double? _calculate(dynamic expression, Map<String, double> values) {
   if (expression is num) return expression.toDouble();
   if (expression is String) return values[expression];
+  if (expression is! List) return null;
   var result = _calculate(expression[1], values);
   for (var i = 2; i < expression.length; i++) {
     final operand = _calculate(expression[i], values);
@@ -245,8 +246,12 @@ class _Decoder {
     if (!valid) invalid();
   }
 
-  void text(dynamic value, [int limit = 100]) => check(
-      value is String && value.trim().isNotEmpty && value.length <= limit);
+  String text(Object? value, [int limit = 100]) {
+    if (value is! String || value.trim().isEmpty || value.length > limit) {
+      invalid();
+    }
+    return value;
+  }
 
   double scalar(dynamic value) {
     if (value is! num || !value.isFinite || value.abs() > 1e12) invalid();
@@ -275,9 +280,9 @@ class _Decoder {
   }
 
   void bind(dynamic id, double initial) {
-    text(id, 32);
-    check(!values.containsKey(id));
-    values[id] = initial;
+    final name = text(id, 32);
+    check(!values.containsKey(name));
+    values[name] = initial;
   }
 
   InlineNode node(dynamic raw, int depth) {
@@ -327,9 +332,9 @@ class _Decoder {
         }
       case InlineKind.markdown:
         allow('text');
-        text(raw['text'], 2048);
+        final content = text(raw['text'], 2048);
         // Nested text has no resource loading capability.
-        check(!raw['text'].contains('!['));
+        check(!content.contains('!['));
       case InlineKind.bar:
       case InlineKind.line:
       case InlineKind.donut:
@@ -337,7 +342,7 @@ class _Decoder {
         pairs('data', kind == InlineKind.donut ? 5 : 32,
             kind == InlineKind.line ? 2 : 1);
         if (kind == InlineKind.donut) {
-          check((raw['data'] as List).any((p) => p[1] > 0));
+          check((raw['data'] as List).any((p) => (p[1] as num) > 0));
         }
       case InlineKind.metric:
       case InlineKind.progress:

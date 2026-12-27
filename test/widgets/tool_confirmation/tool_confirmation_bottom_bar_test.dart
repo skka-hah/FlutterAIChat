@@ -24,7 +24,7 @@ void main() {
           body: ToolConfirmationBottomBar(
             message: ChatMessage(id: 1, role: MessageRole.assistant, text: ''),
             invocation: invocation,
-            onContinue: () => approved = invocation.arguments['file_path'],
+            onContinue: () => approved = invocation.arguments['file_path'] as String?,
           ),
         ),
       ));

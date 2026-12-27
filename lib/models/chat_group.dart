@@ -44,12 +44,12 @@ class ChatGroup {
 
   factory ChatGroup.fromMap(Map<String, dynamic> map) {
     return ChatGroup(
-      id: map['id'],
-      title: map['title'],
-      createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at']),
+      id: map['id'] as int?,
+      title: map['title'] as String,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at'] as int),
       lastMessageAt:
-          DateTime.fromMillisecondsSinceEpoch(map['last_message_at']),
-      systemPrompt: map['system_prompt'],
+          DateTime.fromMillisecondsSinceEpoch(map['last_message_at'] as int),
+      systemPrompt: map['system_prompt'] as String?,
       isSummarized: map['is_summarized'] == 1,
       workspaceId: map['workspace_id'] as String?,
       backendId: (map['backend_id'] as String?)?.trim().isNotEmpty == true

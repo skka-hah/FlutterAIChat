@@ -1,4 +1,3 @@
-import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/responses_adapter.dart';
 import 'package:ai_chat/models/llm/llm_config.dart';

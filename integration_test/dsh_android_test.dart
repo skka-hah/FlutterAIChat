@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
@@ -33,9 +34,9 @@ void main() {
       await waitFor(tester, () => find.byType(ChatPage).evaluate().isNotEmpty);
       final chat = tester.element(find.byType(ChatPage));
       final container = ProviderScope.containerOf(chat, listen: false);
-      Navigator.of(chat).push<void>(
+      unawaited(Navigator.of(chat).push<void>(
         MaterialPageRoute(builder: (_) => const SettingsPage()),
-      );
+      ));
       final embedded = find.text('端内 DSH');
       await waitFor(tester, () => embedded.evaluate().isNotEmpty);
       final apiKeySetting = find.text('DeepSeek API Key');

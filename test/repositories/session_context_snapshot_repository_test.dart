@@ -1,6 +1,5 @@
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/chat_group.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/session/session_context_snapshot.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:flutter_test/flutter_test.dart';

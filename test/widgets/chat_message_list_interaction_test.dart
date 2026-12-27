@@ -2,7 +2,6 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
@@ -1027,9 +1026,6 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}
-
-  @override
-  Future<void> syncDraftGroupProviderStyle() async {}
 
   @override
   Future<void> updateCurrentGroupWorkspace(String? workspaceId) async {}

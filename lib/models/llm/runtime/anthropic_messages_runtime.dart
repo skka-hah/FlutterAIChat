@@ -8,7 +8,6 @@ import '../../../utils/logger.dart';
 import '../api_protocol_resolver.dart';
 import '../llm_config.dart';
 import '../llm_usage_extractor.dart';
-import '../streaming_message_event.dart';
 import 'anthropic_stream_event_adapter.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';

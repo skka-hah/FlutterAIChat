@@ -198,29 +198,6 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     );
   }
 
-  Future<Map<String, dynamic>> _executeFallbackJson({
-    required Map<String, dynamic> payload,
-    required LLMConfig runtimeConfig,
-    required Duration timeout,
-  }) async {
-    final response = await (_httpClient ?? http.Client())
-        .post(
-          const ApiProtocolResolver().buildRequestUri(
-            runtimeConfig.apiUrl,
-            ApiStyle.responses,
-          ),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${runtimeConfig.apiKey}',
-          },
-          body: jsonEncode(payload),
-        )
-        .timeout(timeout);
-    return Map<String, dynamic>.from(
-      jsonDecode(utf8.decode(response.bodyBytes)) as Map,
-    );
-  }
-
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
     void Function(LlmCacheUsage?)? onUsageExtracted,

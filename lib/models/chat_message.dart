@@ -67,18 +67,18 @@ class ChatMessage {
 
   factory ChatMessage.fromMap(Map<String, dynamic> map) {
     return ChatMessage(
-      id: map['id'],
-      text: map['text'],
+      id: map['id'] as int?,
+      text: map['text'] as String,
       role: MessageRole.values.firstWhere(
         (e) => e.toString().split('.').last == map['role'],
       ),
-      timestamp: DateTime.fromMillisecondsSinceEpoch(map['timestamp']),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(map['timestamp'] as int),
       status: MessageStatus.values.firstWhere(
         (e) => e.toString().split('.').last == (map['status'] ?? 'initial'),
         orElse: () => MessageStatus.initial,
       ),
-      reasoningContent: map['reasoning_content'],
-      contentType: MessageContentTypeParsing.fromString(map['content_type']),
+      reasoningContent: map['reasoning_content'] as String?,
+      contentType: MessageContentTypeParsing.fromString(map['content_type'] as String?),
       payloadJson: _coerceJsonField(map['payload_json']),
       referenceJson: _coerceJsonField(map['reference_json']),
       attachments: const <ChatAttachment>[],

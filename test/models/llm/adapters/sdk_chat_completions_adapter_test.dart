@@ -1,5 +1,4 @@
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
-import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/llm/adapters/sdk_chat_completions_adapter.dart';
