@@ -5,7 +5,7 @@ import '../../theme/app_theme_spec.dart';
 import '../../theme/app_typography.dart';
 import 'context_window_usage_color.dart';
 
-/// Inline context usage affordance shown on the second row of the composer.
+/// Context usage and access to the detailed breakdown from model selection.
 ///
 /// The UI keeps a very light visual footprint while still exposing the current
 /// fill percentage directly to the user and preserving tap access to details.
@@ -33,6 +33,7 @@ class ContextWindowUsageIndicator extends StatelessWidget {
       container: true,
       button: true,
       excludeSemantics: true,
+      onTap: onTap,
       label: '上下文已用 $percent%',
       child: Material(
         color: Colors.transparent,
@@ -41,7 +42,7 @@ class ContextWindowUsageIndicator extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(999),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
@@ -59,11 +60,18 @@ class ContextWindowUsageIndicator extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  Text('上下文 ',
+                      style: AppTypography.uiStyle(
+                        color: colors.secondaryText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w400,
+                        height: 1.2,
+                      )),
                   Text(
                     '$percent%',
                     style: AppTypography.uiStyle(
-                      color: accent,
-                      fontSize: 11.5,
+                      color: colors.primaryText,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       height: 1.0,
                     ),

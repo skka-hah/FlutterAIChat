@@ -1,0 +1,306 @@
+import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/llm/llm_provider_config.dart';
+import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/session/context_window_snapshot.dart';
+import 'package:ai_chat/models/session/session_runtime_config.dart';
+import 'package:ai_chat/providers/chat_model_selection_provider.dart';
+import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/session_runtime_config_service.dart';
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/chat_top_navigation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _models = LlmLocalDefaults(
+  defaultProviderId: 'claude',
+  defaultModelId: 'sonnet',
+  providers: [
+    LlmProviderConfig(
+      id: 'claude',
+      name: 'Claude',
+      apiKey: 'test',
+      baseUrl: 'https://example.com/v1/messages',
+      models: [
+        LlmProviderModel(id: 'sonnet', name: ''),
+        LlmProviderModel(id: 'pro', name: '', supportsImageInput: true),
+      ],
+    ),
+    LlmProviderConfig(
+      id: 'openai',
+      name: 'OpenAI',
+      apiKey: 'test',
+      baseUrl: 'https://api.openai.com/v1',
+      models: [
+        LlmProviderModel(id: 'sonnet', name: '同名模型'),
+        LlmProviderModel(id: 'gpt-4.1', name: ''),
+      ],
+    ),
+  ],
+);
+
+final _picker = find.byKey(const ValueKey('chat-top-model-chip'));
+final _sheet = find.byKey(const ValueKey('chat-top-model-menu'));
+
+Future<ProviderContainer> _pump(
+  WidgetTester tester, {
+  LlmLocalDefaults? defaults = _models,
+  ChatGroup? group,
+  SessionRuntimeConfig? runtime,
+  bool dark = false,
+  bool debug = false,
+  double width = 390,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = Size(width, 740);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  SharedPreferences.setMockInitialValues({});
+  final preferences = await SharedPreferences.getInstance();
+  final repository = AppSettingsRepository(preferences,
+      localDefaultsLoader: () async => defaults);
+  final scope = ProviderContainer(overrides: [
+    sharedPreferencesProvider.overrideWithValue(preferences),
+    appSettingsRepositoryProvider.overrideWithValue(repository),
+    contextWindowSnapshotProvider
+        .overrideWith((_) async => const ContextWindowSnapshot(
+              modelName: 'sonnet',
+              maxContextTokens: 128000,
+              effectiveInputBudget: 104000,
+              autoCompactTriggerTokens: 91000,
+              totalEstimatedInputTokens: 70000,
+              plannerInputUsageRatio: 0.0,
+              totalWindowUsageRatio: .54,
+              effectiveInputUsageRatio: 0.0,
+              didCompactHistory: false,
+              recentCompletedTurnCount: 0,
+              segments: [],
+            )),
+  ]);
+  addTearDown(scope.dispose);
+  scope.read(currentGroupProvider.notifier).state = group;
+  scope.read(currentSessionRuntimeConfigProvider.notifier).state = runtime;
+  await tester.pumpWidget(UncontrolledProviderScope(
+    container: scope,
+    child: MaterialApp(
+      theme: dark ? AppTheme.dark() : AppTheme.light(),
+      home: Scaffold(
+          body: Consumer(
+              builder: (context, ref, _) => Column(children: [
+                    ChatTopNavigation(
+                      scrollController: ref.watch(scrollControllerProvider),
+                      onMenuPressed: () {},
+                      onNewChatPressed: () {},
+                      onDebugCasesPressed: debug ? () {} : null,
+                    ),
+                    TextField(
+                      controller: ref.watch(textControllerProvider),
+                      focusNode: ref.watch(focusNodeProvider),
+                    ),
+                  ]))),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  return scope;
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+      'top navigation keeps the model centered and moves context usage into the picker',
+      (tester) async {
+    await _pump(tester);
+    expect(tester.getCenter(_picker).dx, 195);
+    expect(find.text('sonnet'), findsOneWidget);
+    expect(find.text('54%'), findsNothing);
+    await _tap(tester, _picker);
+    expect(find.text('54%'), findsOneWidget);
+    await _tap(tester, find.text('54%'));
+    expect(find.byKey(const ValueKey('context-window-bottom-sheet')),
+        findsOneWidget);
+  });
+
+  testWidgets(
+      'top navigation shows an unconfigured or remote model without inventing a local selection',
+      (tester) async {
+    final scope = await _pump(tester, defaults: null);
+    expect(find.text('未配置模型'), findsOneWidget);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 4, title: '远程', backendId: 'dsh');
+    await tester.pumpAndSettle();
+    expect(find.text('DSH'), findsOneWidget);
+    await _tap(tester, _picker);
+    expect(_sheet, findsNothing);
+  });
+
+  testWidgets(
+      'top navigation closes on outside tap, respects a dismissed keyboard and accepts scoped recovery',
+      (tester) async {
+    final scope = await _pump(tester);
+    final editor = scope.read(focusNodeProvider);
+    editor.requestFocus();
+    await tester.pump();
+    expect(editor.hasFocus, isTrue);
+    await _tap(tester, _picker);
+    expect(_sheet, findsOneWidget);
+    expect(find.text('Claude'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(_sheet, findsNothing);
+    expect(editor.hasFocus, isFalse);
+    scope.read(modelPickerRequestProvider(52).notifier).state++;
+    await tester.pumpAndSettle();
+    expect(_sheet, findsNothing);
+    scope.read(modelPickerRequestProvider(null).notifier).state++;
+    await tester.pumpAndSettle();
+    expect(_sheet, findsOneWidget);
+    expect(scope.read(messagesProvider), isEmpty);
+  });
+
+  testWidgets(
+      'dismissing model selection preserves the editing cursor with an active keyboard',
+      (tester) async {
+    final scope = await _pump(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.resetViewInsets);
+    final editor = scope.read(focusNodeProvider);
+    editor.requestFocus();
+    final controller = scope.read(textControllerProvider);
+    controller.value = const TextEditingValue(
+        text: '13', selection: TextSelection.collapsed(offset: 1));
+    await tester.pumpAndSettle();
+    await _tap(tester, _picker);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(editor.hasFocus, isTrue);
+    expect(controller.selection.baseOffset, 1);
+    controller.value = controller.value.replaced(controller.selection, '2');
+    expect(controller.text, '123');
+  });
+
+  testWidgets(
+      'top navigation updates the model and image warning, never masking a retired runtime',
+      (tester) async {
+    final scope = await _pump(tester);
+    expect(scope.read(chatModelImageUnsupportedProvider), isTrue);
+    await _tap(tester, _picker);
+    await _tap(tester, find.text('pro'));
+    expect(find.text('pro'), findsOneWidget);
+    expect(find.text('sonnet'), findsNothing);
+    expect(scope.read(chatModelImageUnsupportedProvider), isFalse);
+    scope.read(currentSessionRuntimeConfigProvider.notifier).state =
+        SessionRuntimeConfig(
+            groupId: 7,
+            providerId: 'claude',
+            modelId: 'retired-model',
+            providerStyle: ChatTurnProviderStyle.anthropicMessages);
+    await tester.pumpAndSettle();
+    expect(find.text('retired-model · 不可用'), findsOneWidget);
+    await _tap(tester, _picker);
+    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'top navigation keeps provider selection distinct from a matching model ID',
+      (tester) async {
+    await _pump(tester, width: 320, dark: true);
+    await _tap(tester, _picker);
+    final width = tester.getSize(_sheet).width;
+    expect(width, lessThanOrEqualTo(320));
+    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    await _tap(tester, find.text('Claude'));
+    await _tap(tester, find.text('OpenAI'));
+    expect(find.text('同名模型'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+    expect(tester.getSize(_sheet).width, width);
+    await _tap(tester, find.text('gpt-4.1'));
+    expect(find.text('gpt-4.1'), findsOneWidget);
+    expect(find.text('sonnet'), findsNothing);
+  });
+
+  testWidgets(
+      'top navigation model menu opens on selected provider when it differs from default',
+      (tester) async {
+    await _pump(tester,
+        runtime: SessionRuntimeConfig(
+          groupId: SessionRuntimeConfigService.draftGroupId,
+          providerId: 'openai',
+          modelId: 'gpt-4.1',
+          providerStyle: ChatTurnProviderStyle.openaiResponses,
+        ));
+    await _tap(tester, _picker);
+    expect(_sheet, findsOneWidget);
+    expect(find.text('OpenAI'), findsOneWidget);
+    expect(find.text('gpt-4.1'), findsNWidgets(2));
+    expect(find.text('pro'), findsNothing);
+  });
+
+  for (final groupId in [SessionRuntimeConfigService.draftGroupId, 1]) {
+    final kind = groupId == 1 ? 'persisted' : 'draft';
+    testWidgets(
+        'top navigation syncs $kind session provider style after switching model provider',
+        (tester) async {
+      final scope = await _pump(tester,
+          group: ChatGroup(id: groupId == 1 ? 1 : null, title: '对话'),
+          runtime: SessionRuntimeConfig(
+            groupId: groupId,
+            providerId: 'claude',
+            modelId: 'sonnet',
+            providerStyle: ChatTurnProviderStyle.anthropicMessages,
+          ));
+      await _tap(tester, _picker);
+      await _tap(tester, find.text('Claude'));
+      await _tap(tester, find.text('OpenAI'));
+      await _tap(tester, find.text('gpt-4.1'));
+      expect(scope.read(currentSessionRuntimeConfigProvider)?.providerStyle,
+          ChatTurnProviderStyle.openaiResponses);
+      expect(scope.read(currentSessionRuntimeConfigProvider)?.groupId, groupId);
+      final selection =
+          await scope.read(appSettingsRepositoryProvider).getSelectionState();
+      expect(selection.selectedModelId, 'gpt-4.1');
+    });
+  }
+
+  testWidgets(
+      'switching groups during model selection never mutates the new session',
+      (tester) async {
+    final scope = await _pump(tester);
+    await _tap(tester, _picker);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 19, title: '其他对话');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('pro'));
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+    expect(find.text('sonnet'), findsOneWidget);
+  });
+
+  testWidgets(
+      'narrow large text and debug tools retain three 44 point controls',
+      (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _pump(tester, debug: true, width: 320);
+    final menu = find.byKey(const ValueKey('header-menu-button'));
+    final compose = find.byKey(const ValueKey('header-new-chat-button'));
+    for (final button in [menu, _picker, compose]) {
+      expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
+    }
+    expect(tester.getCenter(_picker).dx, 160);
+    expect(find.byTooltip('测试案例'), findsNothing);
+    await tester.longPress(menu);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('测试案例'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    await _tap(tester, _picker);
+    expect(tester.takeException(), isNull);
+  });
+}

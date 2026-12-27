@@ -19,6 +19,9 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
+    if let registrar = registrar(forPlugin: "ChatNavigationButtons") {
+      ChatNavigationButtons.register(with: registrar)
+    }
     if let controller = window?.rootViewController as? FlutterViewController {
       taskNotifications = TaskNotifications(controller)
       mobileInput = MobileInput(controller)
