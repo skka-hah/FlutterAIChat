@@ -4,7 +4,6 @@ import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/chat_event.dart';
 import '../../models/chat_message.dart';
-import '../../models/tool/tool_result.dart';
 import '../../services/tool_executor.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
@@ -13,7 +12,7 @@ import '../core/tool_handler.dart';
 /// Host callback used to search persisted messages for the active chat group.
 typedef ChatHistorySearcher = Future<ToolResult> Function({
   required int groupId,
-  required String query,
+  required List<String> queries,
   required int maxResults,
   int? beforeMessageId,
 });
@@ -40,10 +39,11 @@ class SearchChatHistoryToolHandler extends ToolHandler {
 
   static const _description =
       'Look up missing context from earlier in this chat. Use either a literal '
-      'query or a range of completed text exchanges. Prefer newer instructions '
+      'query, queries for independent terms in one scan, or a range of '
+      'completed text exchanges. Prefer newer instructions '
       'over historical excerpts. This does not search the web or open URLs.';
   static const _range =
-      'Omit query. Use earliest for the first exchanges or earlier for the '
+      'Omit query and queries. Use earliest for the first exchanges or earlier for the '
       'exchanges immediately preceding beforeTurnId. Both exclude the current request.';
 
   @override
@@ -58,12 +58,13 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english: _description,
           chinese:
-              '查找本对话中缺失的前文。选择字面查询词或按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。此工具不联网搜索或读取网址。',
+              '查找本对话中缺失的前文。使用 query 搜一个词，用 queries 一次扫描多个独立的字面词，或按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。此工具不联网搜索或读取网址。',
         ),
         isConcurrencySafe: true,
         canReadAlongsideQuestion: true,
         parameters: {
           'query': 'string?',
+          'queries': 'string[]?',
           'range': 'string?',
           'beforeTurnId': 'int?',
           'maxResults': 'int?',
@@ -79,13 +80,30 @@ class SearchChatHistoryToolHandler extends ToolHandler {
                 chinese: '用聊天历史中的简短原文搜索。不要同时填写 range。',
               ),
             ),
+            'queries': ToolArgumentProperty(
+              type: 'array',
+              description:
+                  'Search for 1–4 literal terms together. Omit query and range. Results share maxResults.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Search for 1–4 literal terms together. Omit query and range. Results share maxResults.',
+                chinese: '一次搜索 1 至 4 个字面词，共享 maxResults 条摘录。不填 query 和 range。',
+              ),
+              items: ToolArgumentProperty.string(
+                description: 'One literal term.',
+                localizedDescription: LocalizedToolText(
+                  english: 'One literal term.',
+                  chinese: '一个字面词。',
+                ),
+              ),
+            ),
             'range': ToolArgumentProperty.string(
               description: _range,
               enumValues: ['earliest', 'earlier'],
               localizedDescription: LocalizedToolText(
                 english: _range,
                 chinese:
-                    '不填 query。earliest 从最早的问答开始，earlier 取紧邻 beforeTurnId 之前的问答，不含该轮。两者都排除本次请求。',
+                    '不填 query 和 queries。earliest 从最早的问答开始，earlier 取紧邻 beforeTurnId 之前的问答，不含该轮。两者都排除本次请求。',
               ),
             ),
             'beforeTurnId': ToolArgumentProperty.integer(
@@ -99,11 +117,11 @@ class SearchChatHistoryToolHandler extends ToolHandler {
             ),
             'maxResults': ToolArgumentProperty.integer(
               description:
-                  'Default 3. Up to 10 literal matches or 3 completed exchanges.',
+                  'Default 3 or one per term if larger. Up to 10 excerpts or 3 completed exchanges.',
               localizedDescription: LocalizedToolText(
                 english:
-                    'Default 3. Up to 10 literal matches or 3 completed exchanges.',
-                chinese: '默认 3。最多 10 条字面命中或 3 组已完成问答。',
+                    'Default 3 or one per term if larger. Up to 10 excerpts or 3 completed exchanges.',
+                chinese: '默认 3，多于 3 个词时按词数。最多 10 条摘录或 3 组已完成问答。',
               ),
             ),
           },
@@ -118,13 +136,18 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     required DateTime now,
   }) async {
     final query = rawArguments['query'];
+    final queries = rawArguments['queries'];
     final range = rawArguments['range'];
     final before = rawArguments['beforeTurnId'];
     final maxResults = rawArguments['maxResults'];
-    final count =
-        maxResults is num && maxResults.isFinite ? maxResults.toInt() : 3;
+    final count = maxResults is num && maxResults.isFinite
+        ? maxResults.toInt()
+        : queries is List && queries.length > 3
+            ? 4
+            : 3;
     if (range != null || before != null) {
       if (query != null ||
+          rawArguments.containsKey('queries') ||
           !(range == 'earliest' && before == null ||
               range == 'earlier' && before is int && before > 0)) {
         return ToolArgumentResolution.invalid(
@@ -136,6 +159,22 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         'range': range,
         if (before != null) 'beforeTurnId': before,
         'maxResults': count.clamp(1, 3),
+      });
+    }
+    if (rawArguments.containsKey('queries')) {
+      if (rawArguments.containsKey('query') ||
+          queries is! List ||
+          queries.isEmpty ||
+          queries.length > ToolExecutor.maxHistoryQueries ||
+          queries.any((term) => term is! String || term.trim().isEmpty)) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_queries',
+          errorSummary: '请提供 1 至 4 个有效查询词，不能混用其他查询方式',
+        );
+      }
+      return ToolArgumentResolution.valid({
+        'queries': queries.cast<String>().map((q) => q.trim()).toSet().toList(),
+        'maxResults': count.clamp(1, 10),
       });
     }
     if (query is! String || query.trim().isEmpty) {
@@ -180,7 +219,9 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     }
     return _searcher(
       groupId: context.groupId,
-      query: context.arguments['query'] as String,
+      queries: context.arguments['queries'] is List
+          ? (context.arguments['queries'] as List).cast<String>()
+          : [context.arguments['query'] as String],
       maxResults: context.arguments['maxResults'] as int,
       beforeMessageId: start,
     );

@@ -78,55 +78,93 @@ class ToolExecutor {
   final ResultSharer? _resultSharer;
   final ImageGenerator? _imageGenerator;
 
-  /// Searches the current group before its active turn. Returns up to ten
-  /// newest matches, each with an ID, author, timestamp and text around the hit.
+  /// Bound the number of literal matchers per history scan.
+  static const maxHistoryQueries = 4;
+
+  /// Scan only this group's earlier messages. A single term returns the
+  /// newest excerpts. Multiple terms share a limit, with one result per term
+  /// before seconds. queryIndices point into the ordered queryOutcomes list.
   Future<ToolResult> executeSearchChatHistory({
     required int groupId,
-    required String query,
+    required List<String> queries,
     int maxResults = 3,
     int? beforeMessageId,
   }) async {
-    final normalizedQuery = query.trim();
-    if (normalizedQuery.isEmpty) {
-      return const ToolResult(
+    final terms = queries.map((q) => q.trim()).toSet().toList();
+    if (queries.length > maxHistoryQueries ||
+        terms.isEmpty ||
+        terms.contains('')) {
+      final reason = queries.length > maxHistoryQueries
+          ? 'invalid_queries'
+          : 'empty_query';
+      return ToolResult(
         toolName: 'search_chat_history',
         status: ToolExecutionStatus.failure,
-        summary: '搜索失败：查询内容不能为空',
-        data: {
-          'reason': 'empty_query',
-        },
-        errorMessage: 'empty_query',
+        summary: '搜索失败：请提供 1 至 4 个有效查询词',
+        data: {'reason': reason},
+        errorMessage: reason,
       );
     }
 
-    // Use the same literal Unicode matching on SQLite and Web. SQLite's
-    // built-in case-insensitive comparison only folds ASCII by default.
-    final pattern = RegExp(RegExp.escape(normalizedQuery),
-        caseSensitive: false, unicode: true);
+    // RegExp matches Unicode literals consistently on SQLite and Web.
+    final patterns = [
+      for (final term in terms)
+        RegExp(RegExp.escape(term), caseSensitive: false, unicode: true),
+    ];
     final limit = maxResults.clamp(1, 10);
-    final matches = <Map<String, dynamic>>[];
+    final rows = [for (final _ in terms) <Map<String, dynamic>>[]];
     final history = _chatStorage.messagesForSearch(groupId,
         beforeMessageId: beforeMessageId);
     await for (final message in history) {
-      final hit = pattern.firstMatch(message.text);
-      if (hit == null) continue;
-      matches.add({
-        'id': message.id,
-        'text': _historyExcerpt(message.text, hit.start, hit.end),
-        'role': message.role.name,
-        'timestamp': message.timestamp.toIso8601String(),
-      });
-      if (matches.length == limit) break;
+      // Share identical excerpts within this message only. Distant terms in
+      // one long message still need separate windows around their offsets.
+      final excerpts = <String, Map<String, dynamic>>{};
+      for (final (index, pattern) in patterns.indexed) {
+        if (rows[index].length == limit) continue;
+        final hit = pattern.firstMatch(message.text);
+        if (hit == null) continue;
+        final text = _historyExcerpt(message.text, hit.start, hit.end);
+        final entry = excerpts.putIfAbsent(
+            text,
+            () => {
+                  'id': message.id,
+                  'text': text,
+                  'role': message.role.name,
+                  'timestamp': message.timestamp.toIso8601String(),
+                  if (terms.length > 1) 'queryIndices': <int>[],
+                });
+        if (terms.length > 1) (entry['queryIndices'] as List<int>).add(index);
+        rows[index].add(entry);
+      }
+      if (rows.every((row) => row.length >= limit)) break;
     }
 
+    final matches = <Map<String, dynamic>>{};
+    for (var rank = 0; rank < limit && matches.length < limit; rank++) {
+      for (final row in rows) {
+        if (rank < row.length) matches.add(row[rank]);
+        if (matches.length == limit) break;
+      }
+    }
+    String label(String q) => _historyExcerpt(q, 0, q.length);
     return ToolResult(
       toolName: 'search_chat_history',
       status: ToolExecutionStatus.success,
       summary: '已执行：搜索历史记录',
       data: {
-        'query': _historyExcerpt(normalizedQuery, 0, normalizedQuery.length),
+        if (terms.length == 1)
+          'query': label(terms.single)
+        else
+          'queryOutcomes': [
+            for (final (index, term) in terms.indexed)
+              {
+                'query': label(term),
+                'status': 'success',
+                'resultCount': rows[index].length
+              }
+          ],
         'matchCount': matches.length,
-        'matches': matches,
+        'matches': matches.toList(),
       },
     );
   }

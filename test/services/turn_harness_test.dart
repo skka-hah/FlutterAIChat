@@ -104,7 +104,7 @@ void main() {
 
       Future<ToolResult> fakeChatHistorySearcher({
         required int groupId,
-        required String query,
+        required List<String> queries,
         required int maxResults,
         int? beforeMessageId,
       }) async {

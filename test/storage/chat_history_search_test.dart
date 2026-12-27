@@ -125,7 +125,7 @@ void main() {
           }
         }
         final result = await executor.executeSearchChatHistory(
-            groupId: group, query: '活动地点', maxResults: 2);
+            groupId: group, queries: ['活动地点'], maxResults: 2);
         final ids = (result.data['matches'] as List).map((m) => m['id']);
         expect(ids, [answer, question]);
         final history = storage as LocalChatHistory;
@@ -220,7 +220,7 @@ void main() {
               group);
         }
         final result = await executor.executeSearchChatHistory(
-            groupId: group, query: '  ${term.toLowerCase()}  ');
+            groupId: group, queries: ['  ${term.toLowerCase()}  ']);
         final hit = (result.data['matches'] as List).single as Map;
         expect(hit['id'], oldId);
         expect(hit['role'], 'assistant');
@@ -306,11 +306,11 @@ void main() {
               group);
         }
         final result = await executor.executeSearchChatHistory(
-            groupId: group, query: 'RESULT', maxResults: 90);
+            groupId: group, queries: ['RESULT'], maxResults: 90);
         expect(result.data['matchCount'], 10);
         expect((result.data['matches'] as List).first['text'], 'result 0');
-        final absent =
-            await executor.executeSearchChatHistory(groupId: group, query: '%');
+        final absent = await executor
+            .executeSearchChatHistory(groupId: group, queries: ['%']);
         expect(absent.data['matches'], isEmpty);
       });
     });

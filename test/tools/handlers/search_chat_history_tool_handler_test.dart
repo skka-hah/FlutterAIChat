@@ -11,7 +11,7 @@ void main() {
       final handler = SearchChatHistoryToolHandler(
         searcher: ({
           required groupId,
-          required query,
+          required queries,
           required maxResults,
           beforeMessageId,
         }) async =>
@@ -20,7 +20,7 @@ void main() {
           status: ToolExecutionStatus.success,
           summary: '已执行：搜索历史记录',
           data: {
-            'query': query,
+            'query': queries.single,
             'matchCount': 1,
             'matches': const [
               {

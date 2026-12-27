@@ -166,6 +166,9 @@ void main() {
         expect(schema['properties']['query']['type'], 'string');
         expect(schema['properties']['maxResults']['type'], 'integer');
         expect(schema['properties']['range']['enum'], contains('earliest'));
+        final batch = schema['properties']['queries'];
+        expect(batch['type'], 'array');
+        expect(batch['items']['type'], 'string');
       }
 
       Future<ToolArgumentResolution> normalize(Map<String, dynamic> args) =>
@@ -192,6 +195,14 @@ void main() {
         expect(result.errorCode, 'invalid_query');
       }
       for (final (args, valid) in const [
+        ({'queries': ['one', 'two']}, true),
+        ({'queries': ['one'], 'query': 'two'}, false),
+        ({'queries': ['one'], 'range': 'earliest'}, false),
+        ({'queries': ['one'], 'beforeTurnId': 3}, false),
+        ({'queries': []}, false),
+        ({'queries': ['one', '   ']}, false),
+        ({'queries': ['one', 2]}, false),
+        ({'queries': ['a', 'b', 'c', 'd', 'e']}, false),
         ({'range': 'earliest'}, true),
         ({'range': 'earlier', 'beforeTurnId': 2}, true),
         ({'query': 'venue', 'range': 'earliest'}, false),
@@ -206,7 +217,7 @@ void main() {
 
 Future<ToolResult> _noopSearchHistory({
   required int groupId,
-  required String query,
+  required List<String> queries,
   required int maxResults,
   int? beforeMessageId,
 }) async {

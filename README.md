@@ -152,6 +152,8 @@
 
 ## Supported Tools
 
+独立的只读工具可同轮并发，依赖前一步结果或需要授权的操作按顺序执行。参见[工具批量调用与并发边界](docs/architecture/tool-batching.md)。
+
 | Tool | Category | Purpose |
 | --- | --- | --- |
 | `ask_user_question` | Interaction | 在待处理面板按题收集补充信息，按原调用分别回传结果并继续同一轮对话 |
@@ -160,7 +162,7 @@
 | `create_visualization__guideline` | Visualization | 提供当前主题变量、可用绘图能力和手机触控约束。构图与交互方式由模型按内容决定，[手势测试样例](integration_test/fixtures/artifact_mobile_examples.dart)仅用于测试 |
 | `create_visualization` | Visualization | 生成自包含的 HTML 或 SVG。按 HTML 节点清理外部依赖、回填本轮工具提供的照片，保存前检查宿主 ID 冲突、重复 ID 及 UTF-8 字节数。脚本由 WebView 执行和诊断 |
 | `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
-| `search_chat_history` | Context | 在本对话中按关键词检索，或按时间回查最早及指定轮次之前的已完成问答。时间回查每次最多三组首问和最终回答的节选，可能省略轮内修订。排除当前任务、工具过程和失败草稿 |
+| `search_chat_history` | Context | 在本对话中用 `query` 检索单个词，或用 `queries` 一次扫描 1 至 4 个字面词、共享结果上限。也可按时间回查最早及指定轮次之前的已完成问答。时间回查每次最多三组首问和最终回答的节选，可能省略轮内修订。排除当前任务、工具过程和失败草稿 |
 | `web_search` | Web | 用 `query` 单次检索，或用 `queries` 并行检索 1 至 4 项。批内按网址去重，默认共返回 5 条，可设 1 至 10 条。保留各项查询的成功、空结果和失败信息，普通检索不请求图片描述 |
 | `image_search` | Web | 按画面主体查找现有照片，复用 Tavily 搜索配置，按需获取最多三张带说明的候选图 |
 | `generate_image` | Media | 按独立生图配置生成并保存图片 |

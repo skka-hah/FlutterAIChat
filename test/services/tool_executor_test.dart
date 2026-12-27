@@ -47,7 +47,7 @@ void main() {
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
-        query: '数据库',
+        queries: ['数据库'],
         maxResults: 2,
       );
 
@@ -66,7 +66,7 @@ void main() {
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
-        query: '   ',
+        queries: ['   '],
       );
 
       expect(result.status, ToolExecutionStatus.failure);
@@ -91,7 +91,7 @@ void main() {
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
-        query: '工具调用',
+        queries: ['工具调用'],
       );
 
       expect(result.status, ToolExecutionStatus.success);

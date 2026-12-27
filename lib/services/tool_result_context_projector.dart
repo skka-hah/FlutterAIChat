@@ -137,7 +137,11 @@ class ToolResultContextProjector {
   // must not be mistaken for a search that found nothing.
   List<String> _queryOutcomes(ToolResult result) {
     final outcomes = result.data['queryOutcomes'];
-    if (result.toolName != 'web_search' || outcomes is! List) return const [];
+    if (outcomes is! List ||
+        (result.toolName != 'web_search' &&
+            result.toolName != 'search_chat_history')) {
+      return const [];
+    }
     final lines = <String>[];
     for (final (index, outcome) in outcomes.indexed) {
       if (outcome is! Map) continue;
@@ -311,7 +315,11 @@ class ToolResultContextProjector {
     final query = _text(result.data['query']);
     final rawMatches = result.data['matches'];
     final matches = rawMatches is List ? rawMatches : const [];
-    final lines = <String>[];
+    final outcomes = _queryOutcomes(result);
+    final lines = <String>[
+      if (outcomes.isNotEmpty) 'search_chat_history',
+      ...outcomes,
+    ];
     if (query != null) {
       lines.add('search_chat_history query: $query');
     }
@@ -327,7 +335,11 @@ class ToolResultContextProjector {
       }
       final text = _text(item['text']);
       if (text != null) {
-        lines.add('${i + 1}. $text');
+        final indices = item['queryIndices'];
+        final labels = indices is List && outcomes.isNotEmpty
+            ? indices.whereType<int>().map((n) => 'Q${n + 1}').join(', ')
+            : '';
+        lines.add('${i + 1}. ${labels.isEmpty ? '' : '[$labels] '}$text');
         final source = [
           for (final key in const ['id', 'role', 'timestamp'])
             if (item[key] is String || item[key] is int) '$key: ${item[key]}',
