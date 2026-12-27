@@ -73,6 +73,47 @@ bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PR
 
 直接执行单个用例时，按协议设置 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS`、`HEADLESS_LIVE_PROVIDER_ANTHROPIC` 或 `HEADLESS_LIVE_PROVIDER_RESPONSES`，并传入具体测试文件。仅传标签不会授权请求。带场景开关的测试还需相应开关。查看[真实协议覆盖范围](../architecture/provider-adapter-runtime-and-live-matrix.md)，确认实际执行了首轮决策和工具往返。
 
+## 手机小应用与交互图解验收
+
+离线测试覆盖应用注册、会话隔离、额度、创建与重开、授权和迟到回调。实际 WebView 和系统识别能力可在 iOS 模拟器上分别运行以下测试。
+
+```bash
+flutter test -d "$IOS_SIMULATOR_ID" integration_test/application_runtime_test.dart
+flutter test -d "$IOS_SIMULATOR_ID" integration_test/application_vision_test.dart
+```
+
+真实模型用例从[调试用例库](../../assets/debug/test_cases.json)读取原始提问。分别传入 `application-plant-log`、`application-book-excerpt` 和 `application-reading` 检查保存型应用、设备能力和纯阅读反例。每次使用全新对话。此检查止于创建和文件读取，设备交互另行验证。
+
+```bash
+HEADLESS_APPLICATION_CASE=application-book-excerpt \
+HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS="$PROVIDER_ID" \
+flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_application_test.dart
+```
+
+交互图解可以用真实模型生成，也可以把已导出的 `visual.html` 放到 Android 调试版回放。先核对可读首帧、拖动反馈和纵向滚动，再检查最终内容与历史回放。真实模型用例需显式选择服务商。
+
+```bash
+HEADLESS_VISUAL_CASE=explain-moon-orbit HEADLESS_VISUAL_EXPORT=1 \
+  HEADLESS_LIVE_PROVIDER_ANTHROPIC="$PROVIDER_ID" \
+  flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_artifact_test.dart
+```
+
+在 Android 真机回放时，设置 `VISUAL_SAMPLE` 为已导出 HTML 的路径。结束后恢复普通 Standard 调试入口。
+
+```bash
+ANDROID_DEBUG_TARGET=integration_test/artifact_replay_test.dart bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
+adb -s "$ANDROID_SERIAL" shell am force-stop com.skka.ai_chat
+adb -s "$ANDROID_SERIAL" shell run-as com.skka.ai_chat mkdir -p files
+adb -s "$ANDROID_SERIAL" shell -T 'run-as com.skka.ai_chat sh -c "cat > files/visual-replay.html"' < "$VISUAL_SAMPLE"
+bash scripts/android_capture_app_log.sh clear "$ANDROID_SERIAL"
+adb -s "$ANDROID_SERIAL" shell am start -n com.skka.ai_chat/.MainActivity
+# 等待测试完成后读取测试进程输出，最后恢复普通调试入口
+adb -s "$ANDROID_SERIAL" logcat --pid="$(adb -s "$ANDROID_SERIAL" shell pidof com.skka.ai_chat)" -d -s flutter
+bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
+```
+
+需要区分 DOM 提交、画面实际可见与最终接管时，参阅[可视化渲染诊断](../../.agents/skills/create-artifact-render-analysis/SKILL.md)。文档排版可用 [Markdown 调试案例](../../lib/debug/layout_debug_cases.dart)单独复核。
+
 ## 功能演进时如何更新检查
 
 先说明原故障让用户失去了什么，再选择能观察到这个结果的边界。默认值和措辞可以变化。用户指定的交付形式、访问权限、协议字段和调用配对等约定仍要精确检查。
