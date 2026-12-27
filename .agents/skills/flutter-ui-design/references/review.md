@@ -1,0 +1,21 @@
+# 设计评审与验证
+
+以[界面规范入口](../SKILL.md)和本次需求为依据。先弄清用户想完成什么，找出出现问题的具体状态，沿触发、反馈、完成、取消和返回路径检查。对已有页面先诊断层级、阅读节奏和交互步骤，再决定修改布局、控件、状态管理还是主题。一次改造保持同一套组件语言。
+
+## 按影响范围选择证据
+
+- 新页面与组件。检查主次、控件角色与点击范围，核对紧凑布局、长内容、中文混排、空态、禁用、错误、重试、权限和键盘。菜单要能区分当前对象、动作、选项和后果。保留安静的阅读空间，不为增加装饰强行改版。
+- 涉及聊天。按[聊天交互](chat-interaction-standard.md)末尾清单走受影响的完整流程，关注历史、草稿、滚动、异步任务的归属，以及切换会话后的旧回调。界面状态与实际执行一致。
+- 共用控件与主题。覆盖 320、390、430 及宽屏，默认与双倍字号、Claude 与 Olive Paper、减少动态效果。主题目录逻辑还要验证额外测试主题。窄屏检查单手可达和安全区，桌面检查限宽、侧栏、键盘与悬停。
+- 交互变化。检查正常、按下或拖动、完成或撤销、快速重复操作。对照[动效与加载](motion-design-system.md)检查真实帧、结束后停动与读屏。键盘、焦点、权限、原生材质和媒体行为按平台复核。
+- 先运行与变更相关的格式化、分析和行为测试。尽可能提供真实 Flutter 渲染或操作证据。说明设备、样例数据、模拟状态和未验证路径。不要用静态图证明交互正确。
+
+## 评审输出
+
+按实际影响排序，给出复现路径、观察到的现象、违反的规则、最小有效修正和复测方法。P0 为功能不可用或存在误发、错误授权等重大风险，P1 为主流程明显受阻，P2 为局部不一致，P3 为细节打磨。没有证据的问题不凑数。用户要求实现时，在授权范围内修正并复查。
+
+## 可复用的测试入口
+
+- 图标与外壳见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)。
+- 输入、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
+- 动效与设置见 [action_mark_test.dart](../../../../test/widgets/action_mark_test.dart)、[settings_page_test.dart](../../../../test/pages/settings_page_test.dart)。

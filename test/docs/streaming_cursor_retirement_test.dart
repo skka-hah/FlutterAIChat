@@ -9,7 +9,7 @@ void main() {
       '$repoRoot/lib/widgets/animations/streaming_cursor.dart',
     );
     final motionSpec = File(
-      '$repoRoot/docs/design/motion-design-system.md',
+      '$repoRoot/.agents/skills/flutter-ui-design/references/motion-design-system.md',
     ).readAsStringSync();
     final roadmap = File(
       '$repoRoot/docs/design/ui-ux-improvement-roadmap.md',
@@ -25,7 +25,7 @@ void main() {
   test('motion docs no longer prescribe stale implementation paths', () {
     final repoRoot = Directory.current.path;
     final motionSpec = File(
-      '$repoRoot/docs/design/motion-design-system.md',
+      '$repoRoot/.agents/skills/flutter-ui-design/references/motion-design-system.md',
     ).readAsStringSync();
     final roadmap = File(
       '$repoRoot/docs/design/ui-ux-improvement-roadmap.md',

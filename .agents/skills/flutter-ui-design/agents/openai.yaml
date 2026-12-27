@@ -1,0 +1,7 @@
+interface:
+  display_name: "Flutter 界面与交互"
+  short_description: "开发和评审 FlutterAIChat 用户功能时统一组件、布局、交互与动效规范"
+  default_prompt: "使用 $flutter-ui-design 完成这项功能的界面与交互，检查实际操作路径和关键状态。"
+
+policy:
+  allow_implicit_invocation: true

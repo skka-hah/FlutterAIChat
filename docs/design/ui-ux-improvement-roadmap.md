@@ -1,6 +1,6 @@
 # UI/UX 改进路线图
 
-> 本文保留早期路线和探索记录。当前控件、阅读排版、操作分工和验收依据见[聊天界面与交互规范](chat-interaction-standard.md)。动效以[动效设计系统](motion-design-system.md)为准。
+> 本文保留早期路线和探索记录。现行规则统一见 [flutter-ui-design](../../.agents/skills/flutter-ui-design/SKILL.md)。
 
 ## 概述
 
@@ -498,11 +498,10 @@ lib/
 
 ## 参考文档
 
-- [动效设计系统](./motion-design-system.md)
+- [动效设计系统](../../.agents/skills/flutter-ui-design/references/motion-design-system.md)
 - `lib/theme/app_theme.dart`
-- `lib/theme/app_colors.dart`
+- `lib/theme/app_theme_spec.dart`
 - `lib/theme/app_motion.dart`
-- [性能优化指南](../architecture/performance.md)
 
 ---
 
