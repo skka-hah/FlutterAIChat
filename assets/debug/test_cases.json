@@ -453,6 +453,72 @@
       }
     },
     {
+      "id": "application-plant-log",
+      "group": "visualization",
+      "title": "盆栽浇水记录",
+      "summary": "新增盆栽，记录浇水时间，退出重开后核对日期。",
+      "prompt": "想要一个手机上随时能打开的浇花记录本。可以加盆栽，浇完水点一下记下日期。下次打开还能看到每盆上次是什么时候浇的。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-book-excerpt",
+      "group": "visualization",
+      "title": "书页摘录",
+      "summary": "拍照识别文字，取消后可重试，核对带回的文字仍在草稿中。",
+      "prompt": "做个能反复用的读书摘抄小工具吧。我想拍一页书，识别里面的字，改好后自己选要不要把摘录带回这段对话。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-reading",
+      "group": "visualization",
+      "title": "浇水记录的局限",
+      "summary": "检查同一话题的简短解释可以直接阅读。",
+      "prompt": "为什么浇花记录里只写上次浇水日期还不够？用两句话解释就行。",
+      "tags": ["application-control", "text"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "artifact-mobile-seesaw",
       "group": "visualization",
       "title": "跷跷板怎么平衡",
