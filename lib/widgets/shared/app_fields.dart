@@ -52,8 +52,8 @@ class AppTextInputField extends StatelessWidget {
             autocorrect: !obscureText,
             enableSuggestions: !obscureText,
             style: context.uiType(14),
-            decoration:
-                InputDecoration(hintText: hintText, errorText: errorText)));
+            decoration: InputDecoration(
+                hintText: hintText, errorText: errorText, errorMaxLines: 4)));
   }
 }
 
@@ -89,8 +89,9 @@ class AppSelectField extends StatelessWidget {
                 child: InputDecorator(
                     decoration: InputDecoration(
                         enabled: enabled,
-                        suffixIcon:
-                            const Icon(Icons.unfold_more_rounded, size: 18)),
+                        suffixIcon: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 18)),
                     child: Text(hasValue ? valueText! : placeholder,
                         overflow: TextOverflow.ellipsis,
                         style: context.uiType(14,
@@ -111,7 +112,10 @@ class _Field extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: context.appThemeSpec.core.spacing.xs,
           children: [
-            Text(label, style: context.uiType(14, weight: FontWeight.w500)),
-            child
+            ExcludeSemantics(
+              child: Text(label,
+                  style: context.uiType(14, weight: FontWeight.w500)),
+            ),
+            Semantics(label: label, child: child)
           ]);
 }

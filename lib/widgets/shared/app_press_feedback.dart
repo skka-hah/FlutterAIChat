@@ -21,26 +21,40 @@ class AppPressFeedback extends StatefulWidget {
 }
 
 class _AppPressFeedbackState extends State<AppPressFeedback> {
-  bool _pressed = false;
+  int? _pointer;
 
-  void _setPressed(bool value) {
-    if (!widget.enabled && value) {
-      return;
-    }
-    if (_pressed != value) {
-      setState(() => _pressed = value);
-    }
+  @override
+  void didUpdateWidget(AppPressFeedback oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _pointer = null;
+  }
+
+  void _release(PointerEvent event) {
+    if (event.pointer == _pointer) setState(() => _pointer = null);
   }
 
   @override
   Widget build(BuildContext context) {
     final motion = context.appThemeSpec.core.motion;
-    final isActivePressed = _pressed && widget.enabled;
+    final enabled = widget.enabled && !MediaQuery.disableAnimationsOf(context);
+    final isActivePressed = enabled && _pointer != null;
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
+      onPointerDown: (event) {
+        if (enabled && _pointer == null) {
+          setState(() => _pointer = event.pointer);
+        }
+      },
+      onPointerMove: (event) {
+        if (event.pointer != _pointer) return;
+        // A drag can win the gesture arena without a pointer cancellation.
+        // Release the visual press as soon as the finger leaves the control.
+        if (!(Offset.zero & context.size!).contains(event.localPosition)) {
+          _release(event);
+        }
+      },
+      onPointerUp: _release,
+      onPointerCancel: _release,
       child: AnimatedScale(
         scale: isActivePressed ? widget.pressedScale : 1,
         duration: context

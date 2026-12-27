@@ -58,7 +58,7 @@ class AppToolbarButton extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: label == null
-                ? Icon(icon, size: secondary ? 20 : 24)
+                ? Icon(icon, size: 18)
                 : Row(mainAxisSize: MainAxisSize.min, children: [
                     Flexible(
                         child: Text(label!,
