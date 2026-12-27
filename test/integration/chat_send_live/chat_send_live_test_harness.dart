@@ -30,6 +30,7 @@ import 'package:ai_chat/services/file_tools/file_tool_read_formatter.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -300,7 +301,9 @@ class ChatSendLiveTestHarness {
       summaryService: SessionSummaryService(chatService: chatService),
       chatService: chatService,
     );
-    final turnHarness = TurnHarness(
+    // Mirror app wiring. Every attempt observes the sending group’s queue.
+    TurnHarness createHarness(FollowUpDispatchQueue queue) => TurnHarness(
+      followUpDispatchQueue: queue,
       plannerService: AgentPlannerService(
         llm: llm,
         toolPolicyService: toolPolicyService,
@@ -326,7 +329,11 @@ class ChatSendLiveTestHarness {
           artifactFileStorageServiceProvider.overrideWithValue(artifactFiles),
         traceRecorderProvider.overrideWithValue(traceRecorder),
         chatServiceFactoryProvider.overrideWithValue(chatService),
-        turnHarnessFactoryProvider.overrideWithValue((_) => turnHarness),
+        turnHarnessFactoryProvider.overrideWith(
+          (ref) => (groupId) => createHarness(
+            ref.read(followUpDispatchQueueProvider(groupId)),
+          ),
+        ),
         scrollControllerProvider.overrideWith((ref) => ScrollController()),
         textControllerProvider.overrideWith((ref) => TextEditingController()),
         focusNodeProvider.overrideWith((ref) => FocusNode()),
