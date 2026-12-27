@@ -144,29 +144,39 @@ void main() {
       }
     });
 
-    test('history lookup accepts either a range or a query in both locales',
+    test('history lookup exposes and validates a bounded query in both locales',
         () async {
       final handler =
           SearchChatHistoryToolHandler(searcher: _noopSearchHistory);
       for (final locale in PromptLocale.values) {
         final schema = handler.definition.toPlannerJsonSchema(locale: locale);
-        expect(schema['required'], isEmpty);
+        expect(schema['required'], ['query']);
         expect(schema['properties']['query']['type'], 'string');
-        expect(schema['properties']['range']['enum'], contains('earliest'));
+        expect(schema['properties']['maxResults']['type'], 'integer');
       }
 
-      for (final (args, valid) in const [
-        ({'range': 'earliest'}, true),
-        ({'query': 'venue'}, true),
-        ({'query': 'venue', 'range': 'earliest'}, false),
-        (<String, String>{}, false),
-      ]) {
-        final resolution = await handler.normalizeArguments(
+      Future<ToolArgumentResolution> normalize(Map<String, dynamic> args) =>
+          handler.normalizeArguments(
             rawArguments: args,
             userMessage: '',
             history: const [],
-            now: DateTime(2026));
-        expect(resolution.isValid, valid, reason: args.toString());
+            now: DateTime(2026),
+          );
+      for (final query in ['venue', '收据编号']) {
+        final result =
+            await normalize({'query': '  $query  ', 'maxResults': 2});
+        expect(result.isValid, isTrue);
+        expect(result.normalizedArguments['query'], query);
+        expect(result.normalizedArguments['maxResults'], 2);
+      }
+      for (final args in <Map<String, dynamic>>[
+        {},
+        {'query': '   '},
+        {'query': 42},
+      ]) {
+        final result = await normalize(args);
+        expect(result.isValid, isFalse);
+        expect(result.errorCode, 'invalid_query');
       }
     });
   });

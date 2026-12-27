@@ -4,7 +4,7 @@ bb38d55	一批工具中途失败会丢失已完成的工作	test/services/turn_h
 bb38d55	等待确认时提前关闭同批次的其余调用	test/services/turn_harness_test.dart	TurnHarness partial decisions filtered provider calls defers filtered and unstarted siblings until confirmation	确认后才补齐被过滤及未启动的结果
 bb38d55	过期的确认仍可能重复执行已处理的调用	test/services/turn_harness_test.dart	TurnHarness partial decisions closes a pending call before skipped calls and ignores stale confirmation	先关闭等待中的调用，再次确认不再执行
 bb38d55	确认后工具没有返回结果时循环无法按上限结束	test/services/turn_harness_test.dart	TurnHarness resumeAfterConfirmation fails the turn when resumed tool returns no result at failure limit	达到失败上限后进入失败终态
-e0c77a2,59bb515	压缩执行中的对话后遗失尚未完成的用户请求	test/services/turn_harness_auto_compaction_restart_test.dart	keeps accepted changes across consecutive auto-compactions	压缩后继续执行时仍携带原始请求
+e0c77a2,59bb515	压缩执行中的对话后遗失尚未完成的用户请求	test/services/turn_harness_auto_compaction_restart_test.dart	auto-compacts active turn and continues in a new continuation turn	压缩后继续执行时仍携带原始请求
 59bb515	压缩后重放过长请求会重新挤占上下文	test/services/session_context_service_active_turn_compaction_test.dart	SessionContextService active-turn compaction does not replay empty, oversized, or already summarized requests	保留超长请求首尾，跳过已纳入摘要的请求
 e0c77a2	验收记录遗漏同一请求在压缩前的工具操作	test/integration/chat_send_live/latest_request_ledger_test.dart	snapshot includes only adjacent continuations of the same request	合并相邻续接回合，并停在上一条独立请求边界
 3e476ff	缺失或未知的工具状态被当成成功	test/models/tool/tool_invocation_test.dart	ToolResult missing or unsupported status is never success	两类异常状态都不能表示成功
