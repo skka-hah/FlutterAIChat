@@ -477,43 +477,52 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Future<void> _showDebugTestCases(BuildContext context) async {
+    final groupId = ref.read(currentGroupProvider)?.id;
+    final editor = ref.read(textControllerProvider);
+    bool isCurrent() =>
+        mounted &&
+        groupId == ref.read(currentGroupProvider)?.id &&
+        identical(editor, ref.read(textControllerProvider));
     final library = await ref.read(debugTestCaseLibraryProvider.future);
-    if (!context.mounted) {
+    if (!context.mounted ||
+        !isCurrent() ||
+        ModalRoute.isCurrentOf(context) == false) {
       return;
     }
 
     await showAppBottomSheet<void>(
       context: context,
       mode: AppBottomSheetMode.fixed80,
-      body: DebugTestCaseSheet(
-        cases: library.allCases,
-        onShowIdleStatus: () {
-          ref.read(selectedChatSendNotifierProvider).update(
-                phase: ChatSendPhase.idle,
-                isGenerating: false,
-                statusText: _debugIdleStatusText,
-              );
-          Navigator.of(context).pop();
-        },
-        onClearIdleStatus: () {
-          ref.read(selectedChatSendNotifierProvider).update(
-                phase: ChatSendPhase.idle,
-                isGenerating: false,
-                clearStatusText: true,
-              );
-          Navigator.of(context).pop();
-        },
-        onSelected: (item) {
-          final textController = ref.read(textControllerProvider);
-          final focusNode = ref.read(focusNodeProvider);
-          textController.value = TextEditingValue(
-            text: item.prompt,
-            selection: TextSelection.collapsed(offset: item.prompt.length),
-          );
-          Navigator.of(context).pop();
-          focusNode.requestFocus();
-        },
-      ),
+      body: Builder(builder: (sheet) {
+        bool closePicker() {
+          if (!sheet.mounted || ModalRoute.isCurrentOf(sheet) != true) {
+            return false;
+          }
+          Navigator.of(sheet).pop();
+          return isCurrent();
+        }
+
+        void showStatus(String? message) {
+          if (!closePicker()) return;
+          final state = ref.read(chatSendStateProvider);
+          if (state.phase != ChatSendPhase.idle || state.isGenerating) return;
+          ref.read(selectedChatSendNotifierProvider).setStatusText(message);
+        }
+
+        return DebugTestCaseSheet(
+          cases: library.allCases,
+          onShowIdleStatus: () => showStatus(_debugIdleStatusText),
+          onClearIdleStatus: () => showStatus(null),
+          onSelected: (item) {
+            if (!closePicker()) return;
+            editor.value = TextEditingValue(
+              text: item.prompt,
+              selection: TextSelection.collapsed(offset: item.prompt.length),
+            );
+            ref.read(focusNodeProvider).requestFocus();
+          },
+        );
+      }),
     );
   }
 
@@ -537,7 +546,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           ref.read(activeAskUserQuestionMessageProvider),
     );
     final projection = await service.build(groupId: groupId);
-    if (!context.mounted) {
+    if (!context.mounted ||
+        !mounted ||
+        ref.read(currentGroupProvider)?.id != groupId ||
+        ModalRoute.isCurrentOf(context) == false) {
       return;
     }
     await showAppBottomSheet<void>(

@@ -1260,6 +1260,19 @@ void main() {
       find.byKey(const ValueKey('chat-input-field')),
     );
     expect(input.controller?.text, '用一句话解释什么是 SQLite');
+
+    await tester.tap(find.byKey(const ValueKey('debug-test-cases-button')));
+    await tester.pumpAndSettle();
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 77, title: '另一条会话');
+    await tester.pumpAndSettle();
+    final other = container.read(textControllerProvider)..text = '另一份草稿';
+    await tester.pump();
+    await tester
+        .tap(find.byKey(const ValueKey('debug-test-case-plain-answer')));
+    await tester.pumpAndSettle();
+    expect(other.text, '另一份草稿');
+    expect(find.text('纯文本直答'), findsNothing);
   });
 
   testWidgets('debug cases panel can inject a stable idle status copy',
