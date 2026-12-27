@@ -104,11 +104,6 @@ Returns search result information including titles, snippets, and URLs that can 
 For visual references use image_search, if available. Independent fact and photo searches can run in parallel.
 If the user already provided a URL, prefer fetch_webpage. If the question only depends on current chat context, prefer search_chat_history.
 
-CRITICAL REQUIREMENT - You MUST follow this:
-- After answering the user's question, you MUST include a "Sources:" section at the end of your response.
-- In the Sources section, list all relevant URLs from the search results as markdown hyperlinks: [Title](URL).
-- This is mandatory.
-
 IMPORTANT - Use the correct year in search queries:
 - The current month is $currentMonthYear. You MUST use this year when searching for recent information, documentation, or current events.
 - If the user asks for "latest" information, do not default to last year.
@@ -122,10 +117,6 @@ IMPORTANT - Use the correct year in search queries:
 搜索结果会返回标题、摘要与 URL，供最终答复引用。
 需要图像素材时可使用 image_search（如可用），彼此独立的资料和图片检索可以并行。
 如果用户已经提供 URL，应优先使用 fetch_webpage；如果问题只依赖当前聊天上下文，应优先使用 search_chat_history。
-
-关键要求：
-- 在基于联网搜索作答后，最终答复末尾必须包含 "Sources:" 小节。
-- 在 Sources 小节中，必须把相关链接写成 Markdown 超链接：[标题](URL)。
 
 重要要求 - 搜索查询必须使用正确的当前年份：
 - 当前月份是 $currentMonthYear。在搜索最新信息、最新文档、最近变化或当前事件时，必须使用当前年份。

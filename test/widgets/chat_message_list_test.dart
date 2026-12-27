@@ -1205,8 +1205,8 @@ void main() {
 
     testWidgets('final answer merges persisted page reads and citation links',
         (tester) async {
-      const answer = '结论 [编号](https://a.example/#part)\n\n'
-          'Sources:\n1. [标题](https://a.example)\n2. [另一个](https://b.example)';
+      const answer = '结论 [编号](https://a.example/#part)，'
+          '也可参见[另一个](https://b.example)。';
       await _pumpMessageList(tester, messages: [
         _buildMessage(
           id: 1,
@@ -1245,10 +1245,16 @@ void main() {
 
       final block = tester.widget<FinalResponseBlock>(_findCompletedFinalBlock());
       expect(block.text, answer);
-      expect(block.references!.body, '结论 [编号](https://a.example/#part)');
       expect(block.references!.sources.map((s) => s.title), ['已读页面', '另一个']);
       expect(block.references!.sources.map((s) => s.retrieved), [true, false]);
-      expect(find.byTooltip('查看来源（2 个）'), findsOneWidget);
+      final sources = find.byTooltip('查看来源（2 个）');
+      expect(sources, findsOneWidget);
+      expect(find.text('已读页面'), findsNothing);
+      await tester.tap(sources);
+      await tester.pumpAndSettle();
+      expect(find.text('已读页面'), findsOneWidget);
+      expect(find.text('已读并引用'), findsOneWidget);
+      expect(find.text('仅引用'), findsOneWidget);
     });
 
     testWidgets('tool result renders as collapsed summary row', (tester) async {

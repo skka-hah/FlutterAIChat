@@ -51,7 +51,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Opens the existing model menu without retrying the failed request.
   final VoidCallback? onChooseModel;
 
-  /// Deduplicated links and display text for a completed answer.
+  /// Sources for the optional sheet, independent of the answer text.
   final AnswerReferences? references;
 
   /// True while SSE deltas are still arriving. Drives cursor visibility and
@@ -305,7 +305,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                     ),
                     if (widget.components && widget.onEditPrompt == null)
                       ReadAnswerButton(
-                        text: () => readableAnswer(references?.body ?? widget.text),
+                        text: () => _readableText,
                       ),
                     if (widget.onQuote != null)
                       AnswerActionButton(
@@ -340,7 +340,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
           streaming: widget.isStreaming,
           child: FlutterMarkdownImpl(
             key: _markdownKey,
-            data: references?.body ?? widget.text,
+            data: widget.text,
             components: widget.components,
           ),
         ),

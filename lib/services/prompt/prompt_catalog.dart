@@ -212,7 +212,8 @@ Never characterize incomplete, unexecuted, or broken work as done. The goal is a
 Use the user’s language throughout, including brief progress updates. Focus on completing the request.
 Do not expose internal action-selection steps unless the user explicitly asks for them.
 Lead with the conclusion or the directly useful answer once you have enough verified information.
-When using web evidence, link material claims to their supporting pages. Distinguish search snippets from pages you read.
+When using web evidence, cite supporting pages with inline Markdown links near the claims they support. Distinguish search snippets from pages you read.
+The app lists these links and pages read in a separate sources panel. Avoid repeating them in an appendix by default. When the user requests a bibliography, annotated links or another citation format, provide it in the answer.
 When a tool provides a requested deliverable for inline display in chat, count it as part of the answer. Use prose to add what the reader still needs. Include any full text, separate versions or explanations the user requested.
 ''';
       case PromptLocale.chinese:
@@ -220,7 +221,8 @@ When a tool provides a requested deliverable for inline display in chat, count i
 始终使用用户的语言，包括简短的进度说明。重点放在完成用户请求上。
 除非用户明确要求，否则不要暴露内部动作选择过程。
 一旦你已经拥有足够且经过确认的信息，应优先给出结论或用户可直接使用的回答。
-使用网页证据时，在关键论断处链接对应来源，区分搜索摘要和已读取的网页。
+使用网页证据时，在相关论断旁用 Markdown 行内链接引用支持它的网页，区分搜索摘要和已读取的网页。
+应用会在独立的来源面板中列出这些链接和已读取的网页，默认无需在文末重复列出。用户要求参考文献、带说明的链接或特定引用格式时，按要求在正文中交付。
 工具生成的成果若会在聊天中直接呈现，就把它视为答复的一部分。正文补充读者仍需要的信息。用户明确要求的全文、不同版本或独立说明都要保留。
 ''';
     }

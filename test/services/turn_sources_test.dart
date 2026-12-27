@@ -59,7 +59,6 @@ Sources:
         }),
       ],
     );
-    expect(projection.body, intro);
     final sources = projection.sources;
     expect(
         sources.map((s) => s.title), ['网页标题', '仅引用', '丙', '丁', 'read.example']);
@@ -68,6 +67,33 @@ Sources:
     expect(sources.first.uri.toString(), 'https://a.example#part');
     expect(sources[2].uri.query, 'p=1&n=2');
     expect(() => sources.clear(), throwsUnsupportedError);
+  });
+
+  test(
+      'a page read needs no inline marker and search hits alone are not citations',
+      () {
+    final search = tool('web_search', {
+      'results': [
+        {'url': 'https://a.example', 'title': '候选'},
+      ],
+    });
+    expect(
+        referencesForTurn(answer: '普通回答', messages: [search]).sources, isEmpty);
+    final result = referencesForTurn(
+      answer: '已核对开放时间。',
+      turnId: 5,
+      messages: [
+        search,
+        tool('fetch_webpage', {
+          'url': 'https://b.example',
+          'processedContent': '开放时间',
+        }),
+      ],
+    );
+    final page = result.sources.single;
+    expect(page.host, 'b.example');
+    expect(page.retrieved, isTrue);
+    expect(page.cited, isFalse);
   });
 
   test('redirect aliases merge original links with the final read page', () {
@@ -131,7 +157,6 @@ Sources:
     const answer = '结论 [1](https://mine.example/#a)\n'
         'Sources: [书名](https://mine.example/#b)、[文档](https://other.example)';
     final projection = referencesForTurn(answer: answer, messages: []);
-    expect(projection.body, '结论 [1](https://mine.example/#a)');
     expect(projection.sources.map((s) => s.title), ['书名', '文档']);
     expect(projection.sources.first.uri.fragment, 'a');
   });
@@ -184,27 +209,27 @@ Sources:
 [id]: https://doc.example/a_(b)''';
     final result = referencesForTurn(answer: answer, messages: []);
     expect(result.sources.single.uri.toString(), 'https://doc.example/a_(b)');
-    expect(result.body, answer);
   });
 
   for (final appendix in [
+    '任意标题\n\n- [文档](https://doc.example)',
     '**Sources:**\n1. [文档](https://doc.example)',
     '### 参考资料\n\n- [文档](https://doc.example)',
     '> [!SOURCES] Sources\n> - [文档](https://doc.example)',
     '> [!SOURCES]\n> 1. [文档](https://doc.example)',
     '来源：\n<https://doc.example>',
   ]) {
-    test('folds only the link list marked by ${appendix.split('\n').first}',
+    test(
+        'collects links independent of the heading ${appendix.split('\n').first}',
         () {
       final result =
           referencesForTurn(answer: '总结。\n\n$appendix', messages: []);
-      expect(result.body, '总结。');
       expect(result.sources.single.host, 'doc.example');
     });
   }
 
   test(
-      'preserves prose, evidence notes, unresolved links and sources-only replies',
+      'identifies only navigable references in annotated lists and link-only replies',
       () {
     for (final answer in [
       '结论。\n\nSources:\n- [文档](https://doc.example) 包含更多数据',
@@ -219,7 +244,6 @@ Sources:
     ]) {
       final result = referencesForTurn(answer: answer, messages: []);
       expect(result.sources.single.host, 'doc.example');
-      expect(result.body, answer);
     }
   });
 }

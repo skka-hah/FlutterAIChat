@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:markdown/markdown.dart' as md;
 
 import '../../models/chat_message.dart';
@@ -35,19 +33,13 @@ class AnswerSource {
   String get host => uri.host;
 }
 
-/// Display projection only. The stored answer and its export stay intact.
+/// Source metadata for the collapsed menu. It never owns or rewrites the answer.
 class AnswerReferences {
-  const AnswerReferences({required this.body, required this.sources});
-
-  /// Markdown with any redundant, link-only bibliography folded into sources.
-  final String body;
+  const AnswerReferences({required this.sources});
 
   /// Cited pages in reading order, followed by other pages read this turn.
   final List<AnswerSource> sources;
 }
-
-/// Continuous voice has the saved answer but no timeline row or tool results.
-String answerBodyForSpeech(String answer) => _projectLinks(answer, []);
 
 /// Collect usable evidence from the same turn as the completed answer.
 /// Search results can supply a title but never create an entry on their own.
@@ -112,9 +104,8 @@ AnswerReferences referencesForTurn({
     if (title != null) titles[key] = title;
   }
 
-  final projection = _linksForAnswer(answer, sourceMessage);
   final citations = <Uri, Uri>{};
-  for (final (uri, label) in projection.links) {
+  for (final (uri, label) in _linksForAnswer(answer, sourceMessage)) {
     final requested = _key(uri);
     final key = redirects[requested] ?? requested;
     citations.putIfAbsent(key, () {
@@ -146,31 +137,49 @@ AnswerReferences referencesForTurn({
       retrieved: pages.containsKey(key),
     ));
   }
-  return AnswerReferences(
-    body: projection.body,
-    sources: List.unmodifiable(sources),
-  );
+  return AnswerReferences(sources: List.unmodifiable(sources));
 }
 
-typedef _ParsedAnswer = ({
-  String answer,
-  String body,
-  List<(Uri, String)> links,
-});
+// Cache only Markdown links on the owning message. Page reads and redirects
+// can arrive later via pagination and are resolved from the current turn.
+final _parsedAnswers = Expando<({String answer, List<(Uri, String)> links})>();
 
-// Timeline rebuilds reuse completed messages. Keep only their Markdown
-// projection, never a stale snapshot of the tool results loaded by pagination.
-// Expando entries disappear when their owning message is released.
-final _parsedAnswers = Expando<_ParsedAnswer>();
-
-_ParsedAnswer _linksForAnswer(String answer, ChatMessage? owner) {
+List<(Uri, String)> _linksForAnswer(String answer, ChatMessage? owner) {
   final cached = owner == null ? null : _parsedAnswers[owner];
-  if (cached != null && cached.answer == answer) return cached;
+  if (cached != null && cached.answer == answer) return cached.links;
+
+  // Read anchor nodes only. Headings, list structure and adjacent prose have
+  // no bearing on whether any part of the answer is displayed.
   final links = <(Uri, String)>[];
-  final body = _projectLinks(answer, links);
-  final projection = (answer: answer, body: body, links: links);
-  if (owner != null) _parsedAnswers[owner] = projection;
-  return projection;
+  bool containsImage(md.Node node) =>
+      node is md.Element &&
+      (node.tag == 'img' || node.children?.any(containsImage) == true);
+
+  void visit(md.Node node) {
+    if (node is! md.Element) return;
+    switch (node.tag) {
+      case 'code':
+      case 'pre':
+      case 'img':
+        return;
+      case 'a':
+        final uri = _webUri(node.attributes['href']);
+        if (uri != null && !containsImage(node)) {
+          links.add((uri, node.textContent));
+        }
+        return;
+      default:
+        node.children?.forEach(visit);
+    }
+  }
+
+  final document = md.Document(
+    extensionSet: md.ExtensionSet.gitHubFlavored,
+    encodeHtml: false,
+  );
+  document.parse(answer).forEach(visit);
+  if (owner != null) _parsedAnswers[owner] = (answer: answer, links: links);
+  return links;
 }
 
 bool _present(Object? value) => value is String && value.trim().isNotEmpty;
@@ -190,88 +199,3 @@ Uri? _webUri(Object? value) {
 // Different fragments refer to the same page. Keep distinct query strings.
 Uri _key(Uri uri) =>
     (uri.path.isEmpty ? uri.replace(path: '/') : uri).removeFragment();
-
-/// Recognize only top-level bibliography markers. The Markdown
-/// parser handles fenced code, nested lists and quoted examples first.
-class _SourcesHeading extends md.BlockSyntax {
-  const _SourcesHeading();
-
-  static final _heading = RegExp(
-    r'^ {0,3}(?:#{1,6}\s+)?(?:\*\*|__)?(?:sources?|references|参考资料|参考来源|参考文献|来源)'
-    r'\s*[:：]?(?:\*\*|__)?[:：]?\s*(\[.*|<https?://.*)?$'
-    r'|^ {0,3}>\s*\[!SOURCES\]\s*(?:sources|参考资料|来源)?[:：]?\s*$',
-    caseSensitive: false,
-  );
-
-  @override
-  RegExp get pattern => _heading;
-
-  @override
-  bool canParse(md.BlockParser parser) =>
-      parser.parentSyntax == null && super.canParse(parser);
-
-  @override
-  md.Node parse(md.BlockParser parser) {
-    final tail = pattern.firstMatch(parser.current.content)!.group(1);
-    final marker = md.Element('p', [
-      if (tail != null) md.UnparsedContent(tail),
-    ]);
-    marker.attributes['sourcesAt'] =
-        parser.lines.indexOf(parser.current).toString();
-    parser.advance();
-    return marker;
-  }
-}
-
-String _projectLinks(String answer, List<(Uri, String)> links) {
-  if (!answer.contains('://') && !answer.contains('www.')) return answer;
-  final lines = const LineSplitter().convert(answer);
-  final document = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
-    blockSyntaxes: const [_SourcesHeading()],
-    encodeHtml: false,
-  );
-  final nodes = document.parseLines(lines);
-  final separators = RegExp(r'^[\s,，、;；]*$');
-  bool containsImage(md.Node node) =>
-      node is md.Element &&
-      (node.tag == 'img' || node.children?.any(containsImage) == true);
-
-  // Collect links even if prose, code or an unsafe URL prevents folding.
-  bool linksOnly(md.Node node) {
-    if (node is! md.Element) return separators.hasMatch(node.textContent);
-    if (const {'code', 'pre', 'img'}.contains(node.tag)) return false;
-    final children = node.children ?? const <md.Node>[];
-    if (node.tag == 'a') {
-      final uri = _webUri(node.attributes['href']);
-      if (uri == null || containsImage(node)) return false;
-      links.add((uri, node.textContent));
-      return true;
-    }
-    var pure = const {'p', 'ul', 'ol', 'li', 'br', 'em', 'strong', 'blockquote'}
-        .contains(node.tag);
-    for (final child in children) {
-      if (!linksOnly(child)) pure = false;
-    }
-    return pure;
-  }
-
-  int? start;
-  var priorLinks = 0;
-  for (final node in nodes) {
-    final marker = node is md.Element ? node.attributes['sourcesAt'] : null;
-    if (marker != null) {
-      start = int.parse(marker);
-      priorLinks = links.length;
-    }
-    if (!linksOnly(node)) start = null;
-  }
-  // Definitions at the end can also be used by preceding prose.
-  if (start == null ||
-      links.length == priorLinks ||
-      document.linkReferences.isNotEmpty) {
-    return answer;
-  }
-  final body = lines.take(start).join('\n').trimRight();
-  return body.isEmpty ? answer : body;
-}

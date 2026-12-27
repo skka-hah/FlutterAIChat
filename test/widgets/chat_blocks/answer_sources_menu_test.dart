@@ -5,6 +5,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_sources_menu.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
+import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/shared/site_icon.dart';
 import 'package:flutter/foundation.dart';
@@ -14,14 +15,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  const text = '正文。\n\n## Sources\n\n- [文档](https://docs.example.org/0)';
+  const text = '正文。';
   final button = find.byTooltip(RegExp(r'^查看来源'));
 
   final loadedIcons = find.byWidgetPredicate(
       (widget) => widget is RawImage && widget.image != null);
 
   Future<void> pumpAnswer(WidgetTester tester,
-      {int count = 4, double scale = 1, bool streaming = false}) async {
+      {int count = 4,
+      double scale = 1,
+      bool streaming = false,
+      String answer = text,
+      AnswerReferences? references}) async {
     tester.view.physicalSize = const Size(320, 580);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -43,25 +48,25 @@ void main() {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: FinalResponseBlock(
                 title: '',
-                text: text,
+                text: answer,
                 isStreaming: streaming,
                 onQuote: (_) {},
-                references: AnswerReferences(
-                  body: '正文。',
-                  sources: List.generate(
-                    count,
-                    (i) => AnswerSource(
-                      uri: Uri.https(
-                          '${hosts[i % hosts.length]}.example.org', '/$i'),
-                      title: i == 3 ? 'docs.example.org' : '网页 $i',
-                      iconUri: i == 3
-                          ? Uri.https('docs.example.org', '/logo.png')
-                          : null,
-                      cited: i != 2,
-                      retrieved: i < 3 && i > 0,
+                references: references ??
+                    AnswerReferences(
+                      sources: List.generate(
+                        count,
+                        (i) => AnswerSource(
+                          uri: Uri.https(
+                              '${hosts[i % hosts.length]}.example.org', '/$i'),
+                          title: i == 3 ? 'docs.example.org' : '网页 $i',
+                          iconUri: i == 3
+                              ? Uri.https('docs.example.org', '/logo.png')
+                              : null,
+                          cited: i != 2,
+                          retrieved: i < 3 && i > 0,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
               ),
             ),
           ),
@@ -83,7 +88,8 @@ void main() {
       },
     );
     await pumpAnswer(tester);
-    expect(find.text('Sources'), findsNothing);
+    expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    expect(find.text('网页 0'), findsNothing);
     expect(find.byIcon(Icons.public_rounded), findsNothing);
     expect(find.byTooltip('查看来源（4 个）'), findsOneWidget);
     expect(find.textContaining('来源'), findsNothing);
@@ -136,7 +142,32 @@ void main() {
     expect(find.byType(AppBottomSheetScaffold), findsNothing);
   });
 
-  testWidgets('copy keeps the bibliography and voice reads the displayed body',
+  testWidgets('opening sources never replaces an authored reading list',
+      (tester) async {
+    for (final answer in [
+      '先读入门篇。\n\n## Sources\n\n- [入门篇](https://docs.example.org/0)',
+      '两套资料。\n\n参考资料：\n- [规范](https://docs.example.org/1)（含附录）',
+      '对照[海图](https://docs.example.org/2)上的标记。',
+    ]) {
+      final refs = referencesForTurn(answer: answer, messages: const []);
+      await pumpAnswer(tester, answer: answer, references: refs);
+      String displayed() => tester
+          .widget<FlutterMarkdownImpl>(find.byType(FlutterMarkdownImpl))
+          .data;
+      expect(displayed(), answer);
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheetScaffold), findsOneWidget);
+      expect(find.text('仅引用'), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
+      expect(displayed(), answer);
+    }
+  });
+
+  testWidgets('copy and voice preserve an explicitly authored bibliography',
       (tester) async {
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -148,14 +179,16 @@ void main() {
         return null;
       },
     );
-    await pumpAnswer(tester);
+    const answer = '推荐如下。\n\n## Sources\n\n- [书目](https://docs.example.org/0)';
+    await pumpAnswer(tester,
+        answer: answer,
+        references: referencesForTurn(answer: answer, messages: const []));
     expect(
         tester.widget<ReadAnswerButton>(find.byType(ReadAnswerButton)).text(),
-        '正文。');
-    expect(answerBodyForSpeech(text), '正文。');
+        answer);
     await tester.tap(find.byTooltip('复制全文'));
     await tester.pumpAndSettle();
-    expect(copied, text);
+    expect(copied, answer);
     await tester.pump(const Duration(seconds: 3));
   });
 
