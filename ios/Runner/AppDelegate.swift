@@ -5,6 +5,7 @@ import UserNotifications
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private var taskNotifications: TaskNotifications?
+  private var applicationVision: ApplicationVision?
   private var mobileInput: MobileInput?
   private var speechBridge: AppleSpeechBridge?
 
@@ -22,6 +23,7 @@ import UserNotifications
     if let controller = window?.rootViewController as? FlutterViewController {
       taskNotifications = TaskNotifications(controller)
       mobileInput = MobileInput(controller)
+      applicationVision = ApplicationVision(controller)
       speechBridge = AppleSpeechBridge(controller)
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
