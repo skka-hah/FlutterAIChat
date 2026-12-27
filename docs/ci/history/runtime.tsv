@@ -60,7 +60,7 @@ b54013a,1adae9c,1ca97f8,8d51b83	并发流式工具调用按片段位置而非服
 8035ce2,26ee8c7	流式拼接丢弃纯空白增量破坏 Markdown	test/models/llm/streaming_decision_accumulator_test.dart	StreamingDecisionAccumulator preserves whitespace-only deltas inside assistant markdown	增量拼接后逐字保留空白
 8035ce2,26ee8c7	分段文本合并时丢失 Markdown 行间空白	test/models/llm/openai_tool_loop_adapter_test.dart	SdkChatCompletionsAdapter.parseDecision preserves markdown whitespace across split content parts	按完整文本检查内容分段之间的换行和空格
 e96357b,4c3a59c	Anthropic 增量 JSON 片段边界丢失空格	test/models/llm/runtime/provider_history_regression_test.dart	Anthropic partial JSON preserves whitespace at chunk boundaries	解析后的工具参数保留字符串中的空格
-6d2af0f,5f6570e	固定输出预算忽略模型系列的不同限制	test/models/llm/configurable_http_llm_test.dart	request budget planner output follows family policy before provider caps	比较两类模型发送的规划输出上限
+6d2af0f,5f6570e	固定输出预算忽略模型系列的不同限制	test/models/llm/configurable_http_llm_test.dart	request budget planner output follows family policy before provider caps	注入两个不同的模型系列预算，逐项核对规划请求采用的输出上限
 3219fa9,58336f1	工具从提议到执行阶段丢失原始调用 ID	test/services/decision_tool_call_executor_test.dart	DefaultDecisionToolCallExecutor preserves provider call id from proposed to running and result	提议、运行和结果阶段始终使用同一调用 ID
 0fde9ae,e3b4584,57cfdaa,fb055ee	并发追加同一轮事件时序号冲突并覆盖记录	test/repositories/chat_event_repository_test.dart	ChatEventRepository concurrent append methods preserve every event with unique sequence	并发追加后事件完整且序号唯一
 49c6518,35f41ac	历史工具记录重放时丢失服务方原始调用标识	test/models/llm/adapters/continuation_history_regression_test.dart	Anthropic SDK keeps signed thinking and groups all adjacent results	Anthropic 历史调用和结果复用同一原始调用标识

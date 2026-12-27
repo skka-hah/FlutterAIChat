@@ -20,6 +20,7 @@ void main() {
 
   test('prefers local override over fallback capability and policy from seeded provider config',
       () async {
+    const requested = 7100;
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
     final repository = AppSettingsRepository(
@@ -55,7 +56,7 @@ void main() {
           'gpt-5': const ModelBudgetProfile(
             modelId: 'gpt-5',
             maxContextTokens: 128000,
-            reservedOutputTokens: 12000,
+            reservedOutputTokens: requested,
             reasoningReserveTokens: 8000,
             safetyMarginTokens: 4000,
             compactionConfig: ContextCompactionConfig(),
@@ -82,7 +83,7 @@ void main() {
 
     expect(budget.capability.source, ModelCapabilitySourceKind.localOverride);
     expect(budget.capability.contextWindowTotal, 1000000);
-    expect(budget.plannerMaxOutputTokens, 12000);
+    expect(budget.plannerMaxOutputTokens, requested);
   });
 
   test('uses provider metadata when local override is absent', () async {
@@ -111,7 +112,17 @@ void main() {
     );
     final resolver = ModelCapabilityResolver(
       settingsRepository: repository,
-      budgetRegistry: ModelBudgetRegistry(),
+      budgetRegistry: ModelBudgetRegistry(
+        profiles: const {
+          'claude-sonnet-4-5': ModelBudgetProfile(
+            modelId: 'claude-sonnet-4-5',
+            maxContextTokens: 128000,
+            reservedOutputTokens: 7900,
+            reasoningReserveTokens: 3000,
+            safetyMarginTokens: 1000,
+          ),
+        },
+      ),
       providerSources: [
         const _StaticCapabilitySource(
           ResolvedModelCapability(
@@ -121,7 +132,7 @@ void main() {
             modelId: 'claude-sonnet-4-5',
             contextWindowTotal: 200000,
             maxInputTokens: 200000,
-            maxOutputTokens: 32000,
+            maxOutputTokens: 3500,
             source: ModelCapabilitySourceKind.providerMetadata,
           ),
         ),
@@ -146,7 +157,8 @@ void main() {
 
     expect(
         budget.capability.source, ModelCapabilitySourceKind.providerMetadata);
-    expect(budget.capability.maxOutputTokens, 32000);
+    expect(budget.capability.maxOutputTokens, 3500);
+    expect(budget.plannerMaxOutputTokens, 3500);
   });
 
   test('uses catalog when provider metadata is unavailable', () async {

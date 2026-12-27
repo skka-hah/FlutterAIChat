@@ -1,6 +1,6 @@
 34d58cc,b0fd08f	反转列表遇到同一时间戳时回复排到问题之前	test/providers/chat_collection_providers_test.dart	messagesProvider setMessages 在同一时间戳下保持用户消息先于助手回复	同一时间写入的问题必须排在回答之前
 4101848	同时间戳且无数据库编号的消息在移交时乱序	test/providers/chat_collection_providers_test.dart	messagesProvider setMessages 在同一时间戳且无 id 时仍保持稳定全序	未落库消息并列时仍保持稳定顺序
-3a7e957,4523761,8e9077e,0ad963e	首次加载从最早消息开始并一次读完历史	test/controllers/chat_controller_test.dart	opening history reads the latest page before loading older messages	SQLite 写入 27 条后先取最新 20 条，再向前补齐且不重不漏
+3a7e957,4523761,8e9077e,0ad963e	首次加载从最早消息开始并一次读完历史	test/controllers/chat_controller_test.dart	opening history reads the latest page before loading older messages	首次加载长会话的最新一段，向前分页时核对每页连续且不重不漏，读完再停止
 0e9db58	Web 历史分页从旧消息开始取数	test/storage/web_chat_storage_test.dart	web storage uses latest-first pagination windows	同一会话两页从最新窗口向前读取
 0e9db58	翻到最早消息后仍继续加载	test/controllers/chat_controller_test.dart	loadMoreMessages prepends older page and clears exhausted pagination	较早消息前插且读完后关闭继续加载标记
 0e9db58	历史分页加载指示器出现在最新消息一侧	test/widgets/chat_message_list_interaction_test.dart	older-history loading indicator is pinned to timeline top	加载旧消息时指示器位于时间线顶部

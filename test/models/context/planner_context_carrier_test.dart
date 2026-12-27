@@ -29,9 +29,19 @@ void main() {
       expect(c.content, 'OK');
     });
 
-    test('estimatedTokens 是 content 字符数 / 4 取整', () {
-      const c = SyntheticCarrier.user('hello world');
-      expect(c.estimatedTokens, 'hello world'.length ~/ 4);
+    test('longer payloads consume more budget for each synthetic role', () {
+      const text = 'Compare the printed edition with the annotated one.';
+      for (final build in <SyntheticCarrier Function(String)>[
+        SyntheticCarrier.system,
+        SyntheticCarrier.user,
+        (value) => SyntheticCarrier.toolResult(toolCallId: 'c', content: value),
+      ]) {
+        final short = build(text);
+        expect(short.estimatedTokens, greaterThan(0));
+        expect(build('$text\n${'附上原始摘录。' * 12}').estimatedTokens,
+            greaterThan(short.estimatedTokens),
+            reason: short.role.name);
+      }
     });
 
     test('user role can carry attachments', () {
@@ -62,12 +72,19 @@ void main() {
       expect(c.rawJson['content'], 'hi');
     });
 
-    test('estimatedTokens 大于 0（占位估算）', () {
-      const c = RawAssistantCarrier(
-        apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-        rawJson: {'role': 'assistant', 'content': 'some content here'},
-      );
-      expect(c.estimatedTokens, greaterThan(0));
+    test('raw assistant budget accounts for reasoning beyond visible text', () {
+      int estimate({String? reasoning}) => RawAssistantCarrier(
+            apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            rawJson: {
+              'role': 'assistant',
+              'content': 'The next train departs at noon.',
+              if (reasoning != null) 'reasoning_content': reasoning,
+            },
+          ).estimatedTokens;
+      final baseline = estimate();
+      expect(baseline, greaterThan(0));
+      expect(estimate(reasoning: 'Compare connecting services. ' * 10),
+          greaterThan(baseline));
     });
   });
 }
