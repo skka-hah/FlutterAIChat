@@ -148,6 +148,16 @@ List<(Uri, String)> _linksForAnswer(String answer, ChatMessage? owner) {
   final cached = owner == null ? null : _parsedAnswers[owner];
   if (cached != null && cached.answer == answer) return cached.links;
 
+  // GFM can form a web link from an explicit link, an angle autolink, a
+  // bare URL or a www address. Explicit destinations may use HTML entities.
+  if (!answer.contains('[') &&
+      !answer.contains('<') &&
+      !answer.contains('://') &&
+      !answer.contains(RegExp(r'www\.', caseSensitive: false))) {
+    if (owner != null) _parsedAnswers[owner] = (answer: answer, links: const []);
+    return const [];
+  }
+
   // Read anchor nodes only. Headings, list structure and adjacent prose have
   // no bearing on whether any part of the answer is displayed.
   final links = <(Uri, String)>[];
