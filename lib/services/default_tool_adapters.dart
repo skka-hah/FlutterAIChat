@@ -271,6 +271,9 @@ ImageGenerator buildOpenAIImageGenerator({
 
 /// Builds a Tavily-backed web search adapter.
 ///
+/// [searchTimeout] and [imageSearchTimeout] cover the full HTTP exchange.
+/// Searches that request photo descriptions use the longer image budget.
+///
 /// Returned payload fields:
 /// - `query`: normalized search query
 /// - `provider`: concrete provider name, currently always `tavily`
@@ -282,8 +285,11 @@ ImageGenerator buildOpenAIImageGenerator({
 ///   - `score`: optional Tavily ranking score
 ///   - `publishedDate`: optional provider publication date
 /// - `images`: only on request, up to three candidate URL/description pairs
+/// - `reason`: failure code, including `search_timeout` for a stalled request
 ProviderWebSearcher buildTavilyWebSearcher({
   http.Client? client,
+  Duration searchTimeout = const Duration(seconds: 15),
+  Duration imageSearchTimeout = const Duration(seconds: 30),
 }) {
   final resolvedClient = client ?? http.Client();
 
@@ -311,21 +317,27 @@ ProviderWebSearcher buildTavilyWebSearcher({
         ? baseUrl!.trim()
         : 'https://api.tavily.com/search';
 
+    // Abort only this request. Other searches can share the same client.
+    final abort = Completer<void>();
     try {
-      final response = await resolvedClient.post(
+      final request = http.AbortableRequest(
+        'POST',
         Uri.parse(endpoint),
-        headers: const {
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
+        abortTrigger: abort.future,
+      )
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode({
           'query': query,
           'api_key': normalizedApiKey,
           'max_results': maxResults ?? 5,
           if (includeImages) 'include_images': true,
           if (includeImages) 'include_image_descriptions': true,
           if (includeImages) 'safe_search': true,
-        }),
-      );
+        });
+      final response = await resolvedClient
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(includeImages ? imageSearchTimeout : searchTimeout);
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return ToolResult(
@@ -390,17 +402,20 @@ ProviderWebSearcher buildTavilyWebSearcher({
             'images': normalizeWebSearchImages(decoded['images']),
         },
       );
-    } catch (_) {
+    } catch (error) {
+      final timedOut = error is TimeoutException;
+      if (timedOut) abort.complete();
+      final reason = timedOut ? 'search_timeout' : 'network_error';
       return ToolResult(
         toolName: 'web_search',
         status: ToolExecutionStatus.failure,
-        summary: '联网搜索失败',
+        summary: timedOut ? '联网搜索超时' : '联网搜索失败',
         data: {
           'query': query,
           'provider': 'tavily',
-          'reason': 'network_error',
+          'reason': reason,
         },
-        errorMessage: 'network_error',
+        errorMessage: reason,
       );
     }
   };

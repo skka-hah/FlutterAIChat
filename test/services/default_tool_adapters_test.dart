@@ -67,6 +67,72 @@ void main() {
           contains('publishedDate: 2026-04-12'));
     });
 
+    testWidgets('search timeouts cover both headers and response body',
+        (tester) async {
+      final client = _StallingSearchClient();
+      addTearDown(client.close);
+      final search = buildTavilyWebSearcher(
+        client: client,
+        searchTimeout: const Duration(seconds: 3),
+        imageSearchTimeout: const Duration(seconds: 7),
+      );
+      Future<ToolResult> lookup(String path, {bool images = false}) => search(
+            query: 'lake',
+            apiKey: 'test-key',
+            baseUrl: 'https://example.org/$path',
+            includeImages: images,
+          );
+
+      final headers = lookup('headers');
+      final body = lookup('body', images: true);
+      final ready = lookup('ready');
+      await tester.pump(const Duration(seconds: 2));
+      expect(client.aborted, isEmpty);
+      expect((await ready).status, ToolExecutionStatus.success);
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.aborted, ['/headers']);
+      final timeout = await headers;
+      expect(timeout.status, ToolExecutionStatus.failure);
+      expect(timeout.data, {
+        'query': 'lake',
+        'provider': 'tavily',
+        'reason': 'search_timeout',
+      });
+      expect(projector.projectToContextText(timeout),
+          'web_search failed: search_timeout');
+
+      // Photo descriptions have more time, including the wait for headers.
+      await tester.pump(const Duration(seconds: 3));
+      expect(client.aborted, ['/headers']);
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.aborted, ['/headers', '/body']);
+      final imageTimeout = await body;
+      expect(imageTimeout.status, ToolExecutionStatus.failure);
+      expect(imageTimeout.errorMessage, 'search_timeout');
+      expect(imageTimeout.data, isNot(contains('images')));
+      expect(client.closed, isFalse);
+      expect((await lookup('ready')).status, ToolExecutionStatus.success);
+    });
+
+    test('search HTTP and network failures keep their distinct reasons',
+        () async {
+      final client = _StallingSearchClient();
+      addTearDown(client.close);
+      final search = buildTavilyWebSearcher(client: client);
+      for (final reason in ['http_503', 'network_error']) {
+        final result = await search(
+          query: 'river',
+          apiKey: 'test-key',
+          baseUrl: 'https://example.org/$reason',
+        );
+        expect(result.status, ToolExecutionStatus.failure);
+        expect(result.data['reason'], reason);
+        expect(projector.projectToContextText(result),
+            'web_search failed: $reason');
+      }
+      expect(client.aborted, isEmpty);
+    });
+
     test('malformed web responses do not turn into negative search results',
         () async {
       Future<ToolResult> search(Map<String, dynamic> body,
@@ -145,6 +211,9 @@ void main() {
       );
       final search = buildTavilyWebSearcher(client: client);
       final plain = await search(query: '湖畔晨光', apiKey: 'tavily-key');
+      expect(client.requests.single.method, 'POST');
+      expect(
+          client.requests.single.headers['Content-Type'], 'application/json');
       expect(client.singleJsonBody, {
         'query': '湖畔晨光',
         'api_key': 'tavily-key',
@@ -835,6 +904,39 @@ class _FakeHttpClient extends http.BaseClient {
       request: request,
     );
   }
+}
+
+class _StallingSearchClient extends http.BaseClient {
+  final aborted = <String>[];
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (closed) throw StateError('client closed');
+    final path = request.url.path;
+    final trigger =
+        request is http.AbortableRequest ? request.abortTrigger : null;
+    final abort =
+        trigger?.then((_) => aborted.add(path)) ?? Completer<void>().future;
+    if (path == '/headers') {
+      await abort;
+      throw http.RequestAbortedException(request.url);
+    }
+    if (path == '/body') {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final bytes = abort.then<List<int>>(
+          (_) => throw http.RequestAbortedException(request.url));
+      return http.StreamedResponse(Stream.fromFuture(bytes), 200);
+    }
+    if (path == '/network_error') throw http.ClientException('offline');
+    return http.StreamedResponse(
+      Stream.value(utf8.encode('{"results":[]}')),
+      path == '/http_503' ? 503 : 200,
+    );
+  }
+
+  @override
+  void close() => closed = true;
 }
 
 class _StallingPageClient extends http.BaseClient {
