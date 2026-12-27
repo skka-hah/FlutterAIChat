@@ -10,6 +10,7 @@ import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/utils/logger.dart';
+import 'package:ai_chat/utils/serial_operations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,16 +22,70 @@ abstract class ChatSummaryController {
   void cancelAutoSummaryTimer({int? groupId});
 }
 
+/// Commits local display titles from the drawer and the background summarizer.
+class ChatGroupTitleController {
+  ChatGroupTitleController(this._ref);
+
+  final Ref _ref;
+  final _writes = SerialOperations();
+
+  /// Rename an existing conversation on this device, including remote bindings.
+  /// The existing summary flag protects even a user-selected default-like title.
+  Future<bool> renameGroup(int groupId, String title) =>
+      _save(groupId, title.trim());
+
+  Future<bool> _save(int groupId, String title, {ChatGroup? source}) async {
+    if (groupId <= 0 || title.isEmpty) return false;
+    try {
+      // Only serialize the short storage operation. A slow model must never
+      // delay a manual edit or replace an edit made since generation began.
+      return await _writes.run(() async {
+        final storage = _ref.read(databaseProvider);
+        final current = await storage.getGroupById(groupId);
+        if (current == null) return false;
+        if (source != null &&
+            (current.title != source.title ||
+                current.isSummarized != source.isSummarized ||
+                current.createdAt.millisecondsSinceEpoch !=
+                    source.createdAt.millisecondsSinceEpoch)) {
+          return false;
+        }
+
+        await storage.updateGroupTitle(groupId, title, isSummarized: true);
+        final saved = await storage.getGroupById(groupId);
+        if (saved == null || saved.title != title) return false;
+
+        ChatGroup renamed(ChatGroup group) => group.id == groupId
+            ? group.copyWith(title: title, isSummarized: true)
+            : group;
+        final selected = _ref.read(currentGroupProvider);
+        if (selected != null && selected.id == groupId) {
+          _ref.read(currentGroupProvider.notifier).state = renamed(selected);
+        }
+        final groups = _ref.read(groupsProvider);
+        _ref.read(groupsProvider.notifier).setGroups(
+              groups.map(renamed).toList(growable: false),
+            );
+        return true;
+      });
+    } catch (error) {
+      Logger.e('ChatGroupTitleController', '更新分组标题失败 id=$groupId', error);
+      return false;
+    }
+  }
+}
+
 class DefaultChatSummaryController implements ChatSummaryController {
   static const String _tag = 'ChatSummaryController';
   static const int _minMessagesForSummary = 6;
   static const int _inactivitySeconds = 30;
 
   final Ref _ref;
+  final ChatGroupTitleController _titles;
   final _autoSummaryTimers = <int, Timer>{};
   final _activeSummaries = <int>{};
 
-  DefaultChatSummaryController(this._ref) {
+  DefaultChatSummaryController(this._ref, this._titles) {
     _ref.onDispose(() {
       for (final timer in _autoSummaryTimers.values) {
         timer.cancel();
@@ -83,19 +138,10 @@ class DefaultChatSummaryController implements ChatSummaryController {
             )
           : await llm.summarizeConversation(completedMessages);
 
-      final dbHelper = _ref.read(databaseProvider);
-      await dbHelper.updateGroupTitle(groupId, summary, isSummarized: true);
-
-      final selectedGroup = _ref.read(currentGroupProvider);
-      if (selectedGroup?.id == groupId) {
-        _ref.read(currentGroupProvider.notifier).state =
-            selectedGroup!.copyWith(title: summary, isSummarized: true);
-      }
-      final groups = await dbHelper.getAllGroups();
-      _ref.read(groupsProvider.notifier).setGroups(groups);
-
-      Logger.i(_tag, '对话摘要生成成功: $summary');
-      return summary;
+      final title = summary.trim();
+      if (!await _titles._save(groupId, title, source: group)) return null;
+      Logger.i(_tag, '对话摘要生成成功 id=$groupId');
+      return title;
     } catch (e) {
       Logger.e(_tag, '生成对话摘要失败', e);
       return null;

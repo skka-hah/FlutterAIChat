@@ -95,8 +95,15 @@ final chatSessionCoordinatorProvider = Provider<ChatSessionCoordinator>((ref) {
   );
 });
 
+/// The drawer and generated summaries share a local title writer.
+final chatGroupTitleControllerProvider =
+    Provider<ChatGroupTitleController>(ChatGroupTitleController.new);
+
 final chatSummaryControllerProvider = Provider<ChatSummaryController>((ref) {
-  return DefaultChatSummaryController(ref);
+  return DefaultChatSummaryController(
+    ref,
+    ref.watch(chatGroupTitleControllerProvider),
+  );
 });
 
 final chatInteractionCoordinatorProvider =

@@ -462,7 +462,7 @@ class DatabaseHelper with LocalChatHistory {
         where: 'id = ?',
         whereArgs: [groupId],
       );
-      Logger.i(_tag, '更新分组标题成功: $title');
+      Logger.i(_tag, '更新分组标题成功 id=$groupId');
     } catch (e) {
       Logger.e(_tag, '更新分组标题失败', e);
       rethrow;
