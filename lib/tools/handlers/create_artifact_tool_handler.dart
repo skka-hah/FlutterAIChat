@@ -1,5 +1,4 @@
 import '../../services/turn_delivery.dart';
-import '../../models/artifact/artifact_record.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
@@ -13,6 +12,7 @@ import '../../services/artifact/artifact_search_photos.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
+import 'artifact_source_publisher.dart';
 
 /// Publishes a self-contained visual within a chat answer.
 class CreateArtifactToolHandler extends ToolHandler {
@@ -20,27 +20,28 @@ class CreateArtifactToolHandler extends ToolHandler {
     required ArtifactRepository artifactRepository,
     required ArtifactFileStorageService fileStorageService,
     ArtifactSourceSanitizer? sanitizer,
-  })  : _artifactRepository = artifactRepository,
-        _fileStorageService = fileStorageService,
-        _sanitizer = sanitizer ?? const ArtifactSourceSanitizer();
+  }) : this.withPublisher(ArtifactSourcePublisher(
+          artifactRepository: artifactRepository,
+          fileStorageService: fileStorageService,
+          sanitizer: sanitizer ?? const ArtifactSourceSanitizer(),
+        ));
+
+  /// The app and visualization handlers use one source publication pipeline.
+  CreateArtifactToolHandler.withPublisher(this._publisher);
 
   static const _sourceTypes = ['html', 'svg'];
-  static const _idRule =
-      'Stable kebab-case identifier, 1–40 characters using a–z, 0–9 and hyphens.';
   static const _typeRule =
       'Use svg for a standalone static SVG. Use html for mixed content, inline SVG, Canvas or scripts.';
 
-  final ArtifactRepository _artifactRepository;
-  final ArtifactFileStorageService _fileStorageService;
-  final ArtifactSourceSanitizer _sanitizer;
+  final ArtifactSourcePublisher _publisher;
 
   @override
   ToolDefinition get definition => const ToolDefinition(
         name: 'create_visualization',
-        title: 'Create Artifact',
+        title: 'Create Visualization',
         localizedTitle: LocalizedToolText(
-          english: 'Create Artifact',
-          chinese: '创建可视化产物',
+          english: 'Create Visualization',
+          chinese: '创建可视化',
         ),
         descriptionForModel: _englishArtifactDescription,
         localizedDescriptionForModel: LocalizedToolText(
@@ -50,13 +51,7 @@ class CreateArtifactToolHandler extends ToolHandler {
         supportedPlatforms: ['android', 'ios', 'macos'],
         argumentSchema: ToolArgumentSchema(
           properties: {
-            'id': ToolArgumentProperty.string(
-              description: _idRule,
-              localizedDescription: LocalizedToolText(
-                english: _idRule,
-                chinese: '稳定的 kebab-case 标识，限 1 至 40 个小写英文字母、数字或连字符。',
-              ),
-            ),
+            'id': ArtifactSourcePublisher.idProperty,
             'type': ToolArgumentProperty.string(
               description: _typeRule,
               enumValues: _sourceTypes,
@@ -100,12 +95,12 @@ class CreateArtifactToolHandler extends ToolHandler {
     final title = rawArguments['title'];
     final source = rawArguments['source'];
 
-    if (id is! String || !RegExp(r'^[a-z0-9-]{1,40}$').hasMatch(id.trim())) {
+    if (id is! String || !ArtifactSourcePublisher.validId(id)) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_artifact_id',
         errorSummary: 'create_visualization failed: invalid id',
         errorContextText:
-            'Retry create_visualization with id, type, title and source. Invalid id. $_idRule',
+            'Retry create_visualization with id, type, title and source. Invalid id. ${ArtifactSourcePublisher.idRule}',
       );
     }
     if (type is! String || !_sourceTypes.contains(type)) {
@@ -143,75 +138,21 @@ class CreateArtifactToolHandler extends ToolHandler {
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) async {
-    final artifactId = context.arguments['id'] as String;
     final type =
         ArtifactTypeX.fromWireValue(context.arguments['type'] as String);
-    final title = context.arguments['title'] as String;
     final source = context.arguments['source'] as String;
-
-    final resolved = type == ArtifactType.html
-        ? resolveSearchPhotos(source, context.currentTurnEvents)
-        : source;
-    final sanitized = _sanitizer.sanitize(resolved);
-    if (!sanitized.isValid) {
-      return ToolResult(
-        toolName: 'create_visualization',
-        status: ToolExecutionStatus.failure,
-        summary: '创建 artifact 失败',
-        data: {
-          'artifactId': artifactId,
-          'reason': sanitized.errorCode ?? 'invalid_source',
-          if (sanitized.correction != null) 'message': sanitized.correction,
-        },
-        errorMessage: sanitized.errorCode ?? 'invalid_source',
-      );
-    }
-
-    final transition = context.workspace?.isDefault == true
-        ? await context.hostAdapters.workspace
-            ?.ensureWorkspaceForLongLivedOutput(
-            context.groupId,
-          )
-        : null;
-    final created = await _fileStorageService.saveArtifactSource(
-      groupId: context.groupId,
-      artifactId: artifactId,
-      title: title,
+    return _publisher.publish(
+      context,
       type: type,
-      source: sanitized.sanitizedSource,
-      warnings: sanitized.warnings,
-    );
-
-    await _artifactRepository.upsertRecord(
-      ArtifactRecord(
-        artifactId: artifactId,
-        groupId: context.groupId,
-        title: title,
-        type: type,
-        sourcePath: created.sourcePath,
-        originTurnId: 0,
-        createdAt: context.now,
-        lastUpdatedAt: context.now,
-      ),
-    );
-
-    return ToolResult(
-      toolName: 'create_visualization',
-      status: ToolExecutionStatus.success,
-      summary: '已创建 artifact：$artifactId',
-      data: {
-        ...created.toJson(),
-        if (transition != null) 'workspaceId': transition.workspace.workspaceId,
-        if ((transition?.reminderMessage ?? '').isNotEmpty)
-          'workspaceChangeReminder': transition!.reminderMessage,
-        'message': '已创建 artifact：$artifactId\nsourcePath：${created.sourcePath}',
-      },
+      source: type == ArtifactType.html
+          ? resolveSearchPhotos(source, context.currentTurnEvents)
+          : source,
     );
   }
 }
 
 const String _englishArtifactDescription = '''
-Publish a self-contained SVG or HTML visual inline in the reply when the native components lack the required drawing, layout or interaction capabilities. Match the user's language and purpose. Make the explanation visible at first glance.
+Publish a self-contained SVG or HTML visual inline in the reply when the native components lack the required drawing, layout or interaction capabilities. Match the user's language and purpose. Make the explanation visible at first glance. Interactions may help readers explore the explanation in place. The application SDK is unavailable here.
 
 <authoring_protocol>
 - Read `create_visualization__guideline` and gather any needed material before creating a new visual. Treat the latest guideline result as the required authoring contract.
@@ -230,7 +171,7 @@ Publish a self-contained SVG or HTML visual inline in the reply when the native 
 ''';
 
 const String _chineseArtifactDescription = '''
-当原生组件缺少所需的绘图、排版或交互能力时，在回复中嵌入自包含的 SVG 或 HTML。沿用用户的语言，围绕用户的目的安排画面，让人一眼看懂重点。
+当原生组件缺少所需的绘图、排版或交互能力时，在回复中嵌入自包含的 SVG 或 HTML。沿用用户的语言，围绕用户的目的安排画面，让人一眼看懂重点。可以用交互帮读者就地探索讲解内容。这里无法使用应用 SDK。
 
 <authoring_protocol>
 - 首次创建前，先读取 `create_visualization__guideline` 并收集所需素材。将最近一次结果作为本次调用的强制编写规范。

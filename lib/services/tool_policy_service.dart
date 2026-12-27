@@ -48,8 +48,16 @@ class ToolPolicyService {
     }
 
     final blockedTools = await _repository.getBlockedToolNames();
-    if (blockedTools.contains(tool.name) ||
-        (tool.name == 'image_search' && blockedTools.contains('web_search'))) {
+    // Hiding either half of the application contract leaves no usable pair.
+    final blockedDependency = switch (tool.name) {
+      'image_search' => blockedTools.contains('web_search'),
+      'create_application' =>
+        blockedTools.contains('create_application__guideline'),
+      'create_application__guideline' =>
+        blockedTools.contains('create_application'),
+      _ => false,
+    };
+    if (blockedTools.contains(tool.name) || blockedDependency) {
       Logger.i(
         _tag,
         'resolveToolAccess tool=${tool.name} decision=blocked source=blocked_list',

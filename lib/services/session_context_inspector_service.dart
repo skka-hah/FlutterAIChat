@@ -462,6 +462,7 @@ class SessionContextInspectorService {
       case 'Edit':
       case 'Delete':
       case 'create_visualization':
+      case 'create_application':
         return _firstNonEmpty([
               pathLabel('filePath'),
               pathLabel('path'),

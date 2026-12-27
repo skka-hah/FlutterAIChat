@@ -23,10 +23,10 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
   @override
   ToolDefinition get definition => const ToolDefinition(
         name: 'create_visualization__guideline',
-        title: 'Artifact Guideline',
+        title: 'Visualization Guideline',
         localizedTitle: LocalizedToolText(
-          english: 'Artifact Guideline',
-          chinese: 'Artifact 规范说明',
+          english: 'Visualization Guideline',
+          chinese: '可视化创作指南',
         ),
         descriptionForModel: _englishDescription,
         supportedPlatforms: ['android', 'ios', 'macos'],
@@ -53,7 +53,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
     return ToolResult(
       toolName: 'create_visualization__guideline',
       status: ToolExecutionStatus.success,
-      summary: '已返回 artifact guideline',
+      summary: '已读取可视化创作指南',
       data: contract.toJson(),
     );
   }

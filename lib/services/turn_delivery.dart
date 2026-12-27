@@ -4,6 +4,8 @@ import '../models/chat_event.dart';
 import '../models/tool/localized_tool_text.dart';
 import '../models/tool/tool_argument_property.dart';
 import '../models/tool/tool_result.dart';
+import 'application/application_source_path.dart';
+import 'application/capabilities.dart';
 
 /// Explicit planner choice for tools whose output is itself visible in chat.
 /// Missing flags always retain the normal planning and verification loop.
@@ -22,7 +24,9 @@ const _deliveryRule =
 class TurnDelivery {
   /// Tools that can publish the entire answer directly in the timeline.
   static bool supportsTool(String name) =>
-      name == 'create_visualization' || name == 'generate_image';
+      name == 'create_visualization' ||
+      name == 'create_application' ||
+      name == 'generate_image';
 
   static bool requested(List<ModelToolCall> calls) =>
       calls.isNotEmpty &&
@@ -56,7 +60,8 @@ class TurnDelivery {
       if (index < 0) return false;
       final call = unmatched.removeAt(index);
       if (!hasDisplayableResult(result)) return false;
-      if (call.toolName == 'create_visualization' &&
+      if ((call.toolName == 'create_visualization' ||
+              call.toolName == 'create_application') &&
           result.data['artifactId'] != call.arguments['id']) {
         return false;
       }
@@ -69,7 +74,19 @@ class TurnDelivery {
   static bool hasDisplayableResult(ToolResult result) {
     if (result.status != ToolExecutionStatus.success) return false;
     final data = result.data;
-    if (result.toolName == 'create_visualization') {
+    if (result.toolName == 'create_application') {
+      final uses = data['uses'];
+      if (!ApplicationCapabilities.isValidInstanceId(data['instanceId']) ||
+          !isApplicationSourcePath(data['sourcePath']) ||
+          data['type'] != 'html' ||
+          !_present(data['title']) ||
+          uses is! List ||
+          !uses.every(ApplicationCapabilities.modules.contains)) {
+        return false;
+      }
+    }
+    if (result.toolName == 'create_visualization' ||
+        result.toolName == 'create_application') {
       return _present(data['sourcePath']) &&
           _present(data['artifactId']) &&
           data['bytes'] is int &&

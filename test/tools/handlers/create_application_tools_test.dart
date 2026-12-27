@@ -1,0 +1,395 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/model_tool_call.dart';
+import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/context/planner_context_carrier.dart';
+import 'package:ai_chat/models/tool/tool_invocation.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/artifact_repository.dart';
+import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
+import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
+import 'package:ai_chat/services/prompt/prompt_stage.dart';
+import 'package:ai_chat/services/session_context_service.dart';
+import 'package:ai_chat/services/tool_call_service.dart';
+import 'package:ai_chat/services/tool_executor.dart';
+import 'package:ai_chat/services/tool_policy_service.dart';
+import 'package:ai_chat/services/turn_delivery.dart';
+import 'package:ai_chat/tools/core/tool_argument_log.dart';
+import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
+import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
+import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
+import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+const _app = 'create_application';
+const _guide = 'create_application__guideline';
+const _args = {
+  'id': 'journal',
+  'title': '工作笔记',
+  'uses': <String>[],
+  'source': '<label>笔记 <textarea></textarea></label>',
+};
+
+ChatEvent _event(ToolResult result) => ChatEvent(
+      turnId: 3,
+      groupId: 1,
+      sequence: 2,
+      eventType: result.status == ToolExecutionStatus.success
+          ? ChatEventType.toolResult
+          : ChatEventType.toolError,
+      payloadJson: {
+        ...result.toJson(),
+        'providerCallId': 'call-1',
+        'summary': 'ui-only',
+      },
+    );
+
+String _replay(ToolResult result) {
+  final carrier = SessionContextService.transcriptCarriers([_event(result)])
+      .single as SyntheticCarrier;
+  expect(carrier.role, SyntheticRole.toolResult);
+  expect(carrier.toolCallId, 'call-1');
+  expect(carrier.content, isNot(contains('ui-only')));
+  return carrier.content;
+}
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  late DatabaseHelper storage;
+  late int groupId;
+  late ArtifactSourcePublisher publisher;
+  late AppSettingsRepository settings;
+  late ToolPolicyService policy;
+  late ToolRuntimeRegistry registry;
+  late ToolExecutor executor;
+  late ToolCallService tools;
+
+  ToolRuntimeRegistry buildRegistry({
+    bool supported = true,
+    bool hasStorage = true,
+    bool hasSettings = true,
+  }) =>
+      buildDefaultToolRuntimeRegistry(
+        toolExecutor: executor,
+        appSettingsRepository: hasSettings ? settings : null,
+        createArtifactHandler:
+            CreateArtifactToolHandler.withPublisher(publisher),
+        applicationPublisher: hasStorage ? publisher : null,
+        applicationPlatformSupported: supported,
+      );
+
+  Future<ToolResult> execute(String name,
+      [Map<String, dynamic> arguments = const {}]) async {
+    final prepared = await tools.executeToolInvocation(
+      groupId: groupId,
+      invocation: ToolInvocation(
+        toolName: name,
+        arguments: arguments,
+        status: ToolInvocationStatus.running,
+        summary: '',
+        requiresConfirmation: false,
+      ),
+    );
+    return prepared.toolResult!;
+  }
+
+  setUp(() async {
+    final root = await Directory.systemTemp.createTemp('app-tools-');
+    storage = DatabaseHelper(databaseName: '${root.path}/chat.db');
+    final db = await storage.database;
+    addTearDown(() async {
+      await db.close();
+      await root.delete(recursive: true);
+    });
+    groupId = await storage.insertGroup(ChatGroup(title: 'Applications'));
+    publisher = ArtifactSourcePublisher(
+      artifactRepository: ArtifactRepository(storage),
+      fileStorageService: ArtifactFileStorageService(rootDirectory: root),
+    );
+    SharedPreferences.setMockInitialValues({});
+    settings = AppSettingsRepository(await SharedPreferences.getInstance());
+    policy = ToolPolicyService(repository: settings);
+    executor = ToolExecutor(chatStorage: storage);
+    registry = buildRegistry();
+    tools = ToolCallService(
+      runtimeRegistry: registry,
+      toolExecutor: executor,
+      toolPolicyService: policy,
+    );
+  });
+
+  test('only supported, fully wired mobile hosts expose both application tools',
+      () {
+    for (final platform in [
+      'ios',
+      'android',
+      'macos',
+      'web',
+      'windows',
+      'linux'
+    ]) {
+      final names =
+          registry.getDefinitionsForPlatform(platform).map((d) => d.name);
+      for (final name in [_app, _guide]) {
+        expect(names.contains(name), ['ios', 'android'].contains(platform));
+      }
+    }
+    for (final unavailable in [
+      buildRegistry(supported: false),
+      buildRegistry(hasStorage: false),
+      buildRegistry(hasSettings: false),
+    ]) {
+      expect(unavailable.findHandler(_app), isNull);
+      expect(unavailable.findHandler(_guide), isNull);
+      expect(unavailable.findHandler('create_visualization'), isNotNull);
+    }
+  });
+
+  test('both locales present distinct tools and a fixed HTML creation schema',
+      () {
+    final app = registry.findHandler(_app)!.definition;
+    final guide = registry.findHandler(_guide)!.definition;
+    for (final locale in PromptLocale.values) {
+      final prompt = const PromptBuilderService()
+          .buildSystemPrompt(stage: PromptStage.planner, locale: locale);
+      expect(prompt, contains('create_visualization__guideline'));
+      expect(prompt, contains(_guide));
+      expect(guide.toPlannerJsonSchema(locale: locale)['properties'], isEmpty);
+      expect(app.resolveDescriptionForModel(locale), contains(_guide));
+      expect(app.resolveDescriptionForModel(locale),
+          isNot(contains('artifact.storage.get')));
+      final schema = app.toPlannerJsonSchema(locale: locale);
+      expect(schema['required'], unorderedEquals(_args.keys));
+      final fields = schema['properties'] as Map;
+      expect(fields.keys,
+          unorderedEquals([..._args.keys, 'description', 'final_delivery']));
+      expect(fields['uses']['type'], 'array');
+      expect(fields['uses']['items']['type'], 'string');
+      expect(fields['final_delivery']['type'], 'boolean');
+      expect(fields['source']['description'], contains('#artifact-root'));
+      for (final property in fields.values) {
+        expect(property['description'], isNotEmpty);
+      }
+    }
+  });
+
+  test(
+      'the next planner transcript contains the SDK, with sharing filtered live',
+      () async {
+    final guide = await execute(_guide);
+    final replay = _replay(guide);
+    for (final identifier in [
+      '#artifact-root',
+      'window.artifact',
+      'artifact.storage.get',
+      'artifact.photo.capture',
+      'artifact.photo.pick',
+      'artifact.ocr.read',
+      'artifact.scan.code',
+      'artifact.haptics.tap',
+      'artifact.share.text',
+      'artifact.chat.attach',
+    ]) {
+      expect(replay, contains(identifier));
+    }
+    await policy.blockTool('share_result');
+    final filtered = _replay(await execute(_guide));
+    expect(filtered, isNot(contains('artifact.share.text')));
+    expect(filtered, contains('artifact.chat.attach'));
+    final denied = await execute(_app, {
+      ..._args,
+      'uses': ['share']
+    });
+    expect(denied.errorMessage, 'application_capability_unavailable');
+    expect(_replay(denied), contains(_guide));
+    expect(await publisher.artifactRepository.listByGroup(groupId), isEmpty);
+    expect((await execute(_app, _args)).status, ToolExecutionStatus.success);
+    await policy.unblockTool('share_result');
+    expect(
+        (await execute(_app, {
+          ..._args,
+          'uses': ['share']
+        }))
+            .status,
+        ToolExecutionStatus.success);
+  });
+
+  test(
+      'blocking the creator or its guide removes the pair and stops queued calls',
+      () async {
+    for (final blocked in [_app, _guide]) {
+      await policy.blockTool(blocked);
+      for (final name in [_app, _guide]) {
+        final access = await policy
+            .resolveToolAccess(registry.findHandler(name)!.definition);
+        expect(access.isVisibleToPlanner, isFalse);
+        final result = await execute(name, name == _app ? _args : {});
+        expect(result.errorMessage, 'tool_blocked');
+      }
+      final visual = registry.findHandler('create_visualization')!.definition;
+      expect(
+          (await policy.resolveToolAccess(visual)).isVisibleToPlanner, isTrue);
+      await policy.unblockTool(blocked);
+    }
+    expect(await publisher.artifactRepository.listByGroup(groupId), isEmpty);
+  });
+
+  test('same ID allocates fresh host identities and distinct editable files',
+      () async {
+    const hostile = '00000000000000000000000000000000';
+    const source = '<p>独立应用</p><script>let revision = 1;</script>';
+    final first = await execute(_app, {
+      ..._args,
+      'instanceId': hostile,
+      'source': '$source<script src="remote.js"></script>',
+      'description': '  随手记  ',
+      'uses': ['photo', 'ocr', 'photo'],
+    });
+    final second = await execute(_app, _args);
+    final ids = <Object?>{};
+    for (final result in [first, second]) {
+      expect(result.status, ToolExecutionStatus.success);
+      final data = result.data;
+      expect(data['artifactId'], _args['id']);
+      expect(data['title'], _args['title']);
+      expect(data['type'], 'html');
+      expect(data['instanceId'], matches(RegExp(r'^[a-f0-9]{32}$')));
+      expect(data['instanceId'], isNot(hostile));
+      expect(ids.add(data['instanceId']), isTrue);
+      expect(data, isNot(contains('source')));
+      expect(jsonEncode(result.toJson()), isNot(contains('let revision')));
+      final replay = _replay(result);
+      expect(replay, contains(data['sourcePath']));
+      expect(replay, isNot(contains(data['instanceId'])));
+      expect(replay, isNot(contains('let revision')));
+    }
+    expect(first.data['description'], '随手记');
+    expect(first.data['uses'], ['photo', 'ocr']);
+    expect(second.data['uses'], isEmpty);
+    expect(first.data['bytes'], utf8.encode(source).length);
+    final firstPath = first.data['sourcePath'] as String;
+    final secondPath = second.data['sourcePath'] as String;
+    expect(firstPath, isNot(secondPath));
+    expect(await publisher.fileStorageService.readArtifactSource(firstPath),
+        source);
+    expect(await publisher.fileStorageService.readArtifactSource(secondPath),
+        _args['source']);
+    final latest = await publisher.artifactRepository
+        .findByGroupAndArtifactId(groupId: groupId, artifactId: 'journal');
+    expect(latest!.sourcePath, secondPath);
+  });
+
+  test('new creations cannot take over a deleted application file', () async {
+    final first = await execute(_app, _args);
+    final path = first.data['sourcePath'] as String;
+    expect(path, isNot(contains(first.data['instanceId'])));
+    final oldFile =
+        File('${publisher.fileStorageService.rootDirectory.path}$path');
+    await oldFile.delete();
+    final second = await execute(_app, _args);
+    final visual = await execute('create_visualization', {
+      'id': _args['id'],
+      'title': '说明图',
+      'type': 'html',
+      'source': '<p>说明</p>',
+    });
+    for (final result in [second, visual]) {
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.data['sourcePath'], isNot(path));
+    }
+    expect(await oldFile.exists(), isFalse);
+  });
+
+  test(
+      'bad arguments and invalid markup produce actionable errors before writing',
+      () async {
+    for (final field in _args.keys) {
+      final result = await execute(_app, {..._args}..remove(field));
+      expect(result.errorMessage, 'invalid_application_$field');
+      expect(_replay(result), contains(field));
+    }
+    for (final changes in [
+      {'id': '../outside'},
+      {'title': '   '},
+      {'description': 12},
+      {'uses': 'photo'},
+      {
+        'uses': ['camera']
+      },
+      {
+        'uses': [1]
+      },
+      {'source': '   '},
+    ]) {
+      final result = await execute(_app, {..._args, ...changes});
+      expect(result.status, ToolExecutionStatus.failure);
+    }
+    final invalid = await execute(_app, {
+      ..._args,
+      'source': '<p id="one"></p><input id="one">',
+    });
+    final text = _replay(invalid);
+    expect(text, contains('duplicate_element_id'));
+    expect(text, contains('create_application'));
+    expect(text, isNot(contains('create_visualization')));
+    expect(await publisher.artifactRepository.listByGroup(groupId), isEmpty);
+    expect(
+        Directory(
+                '${publisher.fileStorageService.rootDirectory.path}/workspaces')
+            .existsSync(),
+        isFalse);
+    final log = toolArgumentsForLog(_app, _args);
+    expect(log, isNot(contains(_args['source'])));
+    expect(log, isNot(contains(_args['title'])));
+  });
+
+  test('only explicitly requested, matching and openable results finish a turn',
+      () async {
+    final saved = await execute(_app, _args);
+    bool accepts(Map<String, dynamic> data, {bool optIn = true}) {
+      return TurnDelivery.verified(
+        calls: [
+          ModelToolCall(
+            toolName: _app,
+            providerCallId: 'call-1',
+            sequence: 1,
+            arguments: {..._args, if (optIn) 'final_delivery': true},
+          ),
+        ],
+        results: [
+          _event(ToolResult(
+              toolName: _app, status: ToolExecutionStatus.success, data: data)),
+        ],
+        steps: const [],
+      );
+    }
+
+    expect(accepts(saved.data), isTrue);
+    expect(accepts(saved.data, optIn: false), isFalse);
+    for (final changes in [
+      {'artifactId': 'other'},
+      {'instanceId': 'journal'},
+      {'type': 'svg'},
+      {'title': ''},
+      {'bytes': 0},
+      {'sourcePath': '/memories/tool.html'},
+      {
+        'uses': ['unknown']
+      },
+    ]) {
+      expect(accepts({...saved.data, ...changes}), isFalse,
+          reason: changes.toString());
+    }
+    expect(TurnDelivery.supportsTool(_guide), isFalse);
+  });
+}

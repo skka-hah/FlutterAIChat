@@ -1,6 +1,7 @@
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
+import 'turn_delivery.dart';
 import 'web_search_images.dart';
 
 /// Projects structured tool results into planner-visible context text.
@@ -27,7 +28,10 @@ class ToolResultContextProjector {
     final projected = switch (name) {
       'web_search' || 'image_search' => _projectWebSearch(result),
       'generate_image' => _projectGenerateImage(result),
-      'create_visualization__guideline' => _projectArtifactGuideline(result),
+      'create_visualization__guideline' ||
+      'create_application__guideline' =>
+        _projectArtifactGuideline(result),
+      'create_application' => _projectApplication(result),
       'search_chat_history' => _projectSearchChatHistory(result),
       'fetch_webpage' => _projectFetchWebpage(result),
       'LS' || 'Glob' || 'Grep' => _projectDiscoveryResult(result),
@@ -58,6 +62,7 @@ class ToolResultContextProjector {
       'layout_constraints',
       'rendering_rules',
       'host_markup_contract',
+      'sdk',
     ]) {
       final value = result.data[key];
       if (value is String && value.trim().isNotEmpty) {
@@ -67,6 +72,19 @@ class ToolResultContextProjector {
       }
     }
     return lines.isEmpty ? null : lines.join('\n');
+  }
+
+  // A saved entry is evidence of creation only. Do not expose the host's
+  // instance identifier, imply execution or replay the HTML a second time.
+  String? _projectApplication(ToolResult result) {
+    if (!TurnDelivery.hasDisplayableResult(result)) return null;
+    final data = result.data;
+    return [
+      'create_application path: ${data['sourcePath']}',
+      'Application ${data['artifactId']} saved for the user to open. '
+          'Execution and device actions are unverified.',
+      'Declared modules: ${data['uses']}',
+    ].join('\n');
   }
 
   String? _projectGenerateImage(ToolResult result) {
@@ -156,7 +174,7 @@ class ToolResultContextProjector {
     if (images.isNotEmpty) {
       lines.add(
         'Candidate images only. Relevance and usage rights are unverified. '
-        'For an HTML artifact in this turn only, use '
+        'For an HTML visualization in this turn only, use '
         '<img data-photo-id="PHOTO_ID" alt="..."> with a photoId below.',
       );
       for (final image in images) {
@@ -507,7 +525,9 @@ class ToolResultContextProjector {
       if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
-      if (result.toolName == 'create_visualization' && correction is String)
+      if ((result.toolName == 'create_visualization' ||
+              result.toolName == 'create_application') &&
+          correction is String)
         correction,
     ].join('\n');
   }
