@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:markdown/markdown.dart' as md;
+
+import '../../utils/logger.dart';
 
 /// Per-device speech engine. Completion means playback has actually finished.
 abstract interface class SpeechEngine {
@@ -13,8 +16,12 @@ abstract interface class SpeechEngine {
 
 /// The platform voice is initialized only after an explicit playback request.
 class PlatformSpeechEngine implements SpeechEngine {
+  PlatformSpeechEngine({FlutterTts? engine}) : _engine = engine;
+
   FlutterTts? _engine;
   int _epoch = 0;
+  bool _ownsSession = false;
+  Completer<void>? _interrupted;
 
   @override
   Future<void> speak(String text) async {
@@ -22,14 +29,77 @@ class PlatformSpeechEngine implements SpeechEngine {
     final engine = _engine ??= FlutterTts();
     await engine.awaitSpeakCompletion(true);
     if (_epoch != epoch) return;
-    final result = await engine.speak(text);
-    if (result == 0) throw StateError('speech_output_failed');
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+      if (await engine.speak(text) == 0) {
+        throw StateError('speech_output_failed');
+      }
+      return;
+    }
+
+    // The recorder switches the shared session to playAndRecord. Reapply
+    // playback for every utterance, including the first one in silent mode.
+    final configured = await engine.setIosAudioCategory(
+      IosTextToSpeechAudioCategory.playback,
+      const [IosTextToSpeechAudioCategoryOptions.mixWithOthers],
+      IosTextToSpeechAudioMode.spokenAudio,
+    );
+    if (_epoch != epoch) return;
+    if (configured != 1) {
+      Logger.w('SpeechOutput', 'speech.playback.category_failed');
+      throw StateError('speech_playback_category_failed');
+    }
+
+    final interrupted = _interrupted = Completer<void>();
+    try {
+      _ownsSession = true;
+      final active = await engine.setSharedInstance(true);
+      if (_epoch != epoch) return;
+      if (active != 1) {
+        Logger.w('SpeechOutput', 'speech.playback.activation_failed');
+        throw StateError('speech_playback_activation_failed');
+      }
+      // iOS reports cancellation separately and leaves speak() unresolved.
+      // Arm the new handler on start so a delayed stop can't cancel a retry.
+      engine.setStartHandler(() {
+        if (_epoch != epoch || interrupted.isCompleted) return;
+        Logger.i('SpeechOutput', 'speech.playback.started');
+        engine.setCancelHandler(() {
+          if (!interrupted.isCompleted) interrupted.complete();
+        });
+      });
+      final result = await Future.any([
+        engine.speak(text),
+        interrupted.future.then((_) => 0),
+      ]);
+      if (_epoch != epoch) return;
+      if (result != 1) throw StateError('speech_output_failed');
+      Logger.i('SpeechOutput', 'speech.playback.completed');
+    } finally {
+      if (_epoch == epoch) await _releaseSession(engine);
+    }
+  }
+
+  Future<void> _releaseSession(FlutterTts engine) async {
+    final interrupted = _interrupted;
+    _interrupted = null;
+    if (interrupted != null && !interrupted.isCompleted) interrupted.complete();
+    if (!_ownsSession) return;
+    _ownsSession = false;
+    if (await engine.setSharedInstance(false) != 1) {
+      Logger.w('SpeechOutput', 'speech.playback.deactivation_failed');
+    }
   }
 
   @override
   Future<void> stop() async {
     _epoch++;
-    await _engine?.stop();
+    final engine = _engine;
+    if (engine == null) return;
+    try {
+      await engine.stop();
+    } finally {
+      await _releaseSession(engine);
+    }
   }
 }
 
@@ -90,6 +160,9 @@ class SpeechOutput extends ChangeNotifier with WidgetsBindingObserver {
         await Future.any([_engine.speak(chunk), token.future]);
       }
       return !token.isCompleted;
+    } catch (error) {
+      Logger.w('SpeechOutput', 'speech.playback.failed ${error.runtimeType}');
+      rethrow;
     } finally {
       if (_cancel == token) {
         _cancel = null;

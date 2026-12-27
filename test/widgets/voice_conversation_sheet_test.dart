@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:ai_chat/controllers/voice_input_controller.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
+import 'package:ai_chat/models/speech/speech_input_state.dart';
+import 'package:ai_chat/providers/chat_ui_providers.dart';
 import 'package:ai_chat/providers/speech_output_provider.dart';
 import 'package:ai_chat/services/speech/speech_output.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -47,6 +50,25 @@ void main() {
     expect(captures, 0);
   });
 
+  testWidgets('reading an answer cannot take over an active microphone',
+      (tester) async {
+    final engine = _FakeEngine();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        speechOutputProvider.overrideWith((ref) => SpeechOutput(engine)),
+        voiceInputControllerProvider.overrideWithValue(_ListeningInput()),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: ReadAnswerButton(text: () => '回答')),
+      ),
+    ));
+    await tester.tap(find.byTooltip('朗读回答'));
+    await tester.pump();
+    expect(find.text('请先停止听写，再朗读回答。'), findsOneWidget);
+    expect(engine.text, isNull);
+  });
+
   testWidgets('read button starts and stops the readable answer on demand',
       (tester) async {
     final engine = _FakeEngine();
@@ -71,6 +93,12 @@ void main() {
     expect(engine.stops, 1);
     expect(find.byTooltip('朗读回答'), findsOneWidget);
   });
+}
+
+class _ListeningInput extends Fake implements VoiceInputController {
+  @override
+  SpeechInputState get state =>
+      const SpeechInputState(phase: SpeechInputPhase.listening);
 }
 
 class _FakeEngine implements SpeechEngine {

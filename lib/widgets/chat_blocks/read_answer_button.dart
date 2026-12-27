@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../providers/chat_ui_providers.dart';
 import '../../providers/speech_output_provider.dart';
 import '../../services/speech/speech_output.dart';
 import 'answer_action_button.dart';
@@ -38,6 +39,12 @@ class _ReadAnswerButtonState extends ConsumerState<ReadAnswerButton> {
         final output = ref.read(speechOutputProvider);
         if (playing) {
           await output.stop(owner: this);
+          return;
+        }
+        if (ref.read(voiceInputControllerProvider)?.state.isSessionActive ??
+            false) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('请先停止听写，再朗读回答。')));
           return;
         }
         setState(() => _active = output);
