@@ -14,9 +14,11 @@ import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_history_providers.dart';
+import '../providers/chat_list_placement_provider.dart';
+import '../providers/memory_providers.dart';
 import '../services/agent_run_manager.dart';
+import 'conversation_actions_sheet.dart';
 import 'conversation_files_sheet.dart';
-import 'confirm_dialog.dart';
 import 'shared/app_toolbar_button.dart';
 
 /// Conversation titles and matching local user or final-answer excerpts.
@@ -29,6 +31,7 @@ class ChatDrawer extends ConsumerStatefulWidget {
 
 class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   final _search = TextEditingController();
+  bool _showArchive = false;
 
   @override
   void dispose() {
@@ -54,16 +57,27 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     final spacing = theme.extension<AppSpacing>()!;
     final radius = theme.extension<AppRadius>()!;
     final query = _search.text.trim().toLowerCase();
+    final placements = ref.watch(chatListPlacementProvider);
+    final archiveCount =
+        groups.where((g) => placements[g.id] == ChatPlacement.archived).length;
+    final archivedOnly = _showArchive && archiveCount > 0;
     final results = query.isEmpty
         ? null
-        : ref.watch(chatHistorySearchProvider(_search.text.trim()));
+        : ref.watch(archivedOnly
+            ? archivedHistorySearchProvider(_search.text.trim())
+            : chatHistorySearchProvider(_search.text.trim()));
     final hits = results?.valueOrNull ?? const [];
-    bool matches(ChatGroup group) => group.title.toLowerCase().contains(query);
-    final visibleGroups =
-        query.isEmpty ? groups : groups.where(matches).toList();
-    final showDraftGroup = currentGroup != null &&
+    final visibleGroups = visibleConversations(groups, placements,
+        query: query, archivedOnly: archivedOnly);
+    final showDraftGroup = !archivedOnly &&
+        currentGroup != null &&
         currentGroup.id == null &&
-        matches(currentGroup);
+        currentGroup.title.toLowerCase().contains(query);
+    ref.listen(chatListPlacementProvider, (_, next) {
+      if (_showArchive && !next.containsValue(ChatPlacement.archived)) {
+        setState(() => _showArchive = false);
+      }
+    });
     final mediaQuery = MediaQuery.of(context);
     final screenWidth = mediaQuery.size.width;
     final isWideScreen = mediaQuery.size.shortestSide >= 600;
@@ -137,7 +151,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                       onChanged: (_) => setState(() {}),
                       style: context.uiType(14),
                       decoration: InputDecoration(
-                        hintText: '搜索标题和本地消息',
+                        hintText: archivedOnly ? '搜索已归档对话' : '搜索标题和本地消息',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _search.text.isEmpty
                             ? null
@@ -150,6 +164,41 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                     ),
                     SizedBox(height: spacing.xs),
                   ],
+                  if (archiveCount > 0)
+                    Row(children: [
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(left: spacing.md),
+                          child: Text(
+                            archivedOnly
+                                ? '已归档'
+                                : query.isEmpty
+                                    ? '对话'
+                                    : '搜索结果',
+                            style: context.captionStyle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('drawer-archive-filter'),
+                        onPressed: () =>
+                            setState(() => _showArchive = !archivedOnly),
+                        icon: Icon(
+                            archivedOnly
+                                ? Icons.chevron_left_rounded
+                                : Icons.archive_outlined,
+                            size: 16),
+                        label:
+                            Text(archivedOnly ? '返回列表' : '已归档 · $archiveCount'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.secondaryText,
+                          textStyle:
+                              context.uiType(13, weight: FontWeight.w500),
+                        ),
+                      ),
+                    ]),
                   if (query.isNotEmpty &&
                       visibleGroups.isEmpty &&
                       hits.isEmpty &&
@@ -185,9 +234,11 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                     final isExternal = group.backendId != localAgentBackendId;
 
                     return _DrawerGroupTile(
+                      key: ValueKey('drawer-chat-${group.id}'),
                       groupId: group.id,
                       title: group.title,
-                      subtitle: '最后消息：${_formatDateTime(group.lastMessageAt)}',
+                      placement: placements[group.id] ?? ChatPlacement.recent,
+                      subtitle: _formatDateTime(group.lastMessageAt),
                       providerLabel: isExternal
                           ? group.backendId.toUpperCase()
                           : isSelected
@@ -201,23 +252,8 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                         chatController.selectGroup(group);
                         Navigator.pop(context);
                       },
-                      onLongPress: isSendInFlight
-                          ? null
-                          : () {
-                              showDialog<void>(
-                                context: context,
-                                barrierDismissible: false,
-                                builder: (_) => ConfirmDialog(
-                                  title: isExternal ? '从此设备移除对话' : '删除对话',
-                                  content: isExternal
-                                      ? '将从此设备移除“${group.title}”。远端会话记录将保留。'
-                                      : '确定要删除“${group.title}”吗？此操作不可恢复。',
-                                  confirmText: isExternal ? '移除' : '删除',
-                                  onConfirm: () =>
-                                      chatController.deleteGroup(group.id!),
-                                ),
-                              );
-                            },
+                      onLongPress: () =>
+                          showConversationActions(context, ref, group),
                     );
                   }),
                   if (query.isNotEmpty &&
@@ -252,7 +288,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                       contentPadding:
                           EdgeInsets.symmetric(horizontal: spacing.md),
                       title: Text(
-                          '${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
+                          '${placements[hit.group.id] == ChatPlacement.archived ? '已归档 · ' : ''}${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
                           style: context.captionStyle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis),
@@ -370,10 +406,13 @@ class _DrawerGroupTile extends ConsumerWidget {
   final String? providerLabel;
   final bool isSelected;
   final bool enabled;
+  final ChatPlacement placement;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
   const _DrawerGroupTile({
+    super.key,
+    this.placement = ChatPlacement.recent,
     required this.groupId,
     required this.title,
     required this.subtitle,
@@ -441,7 +480,10 @@ class _DrawerGroupTile extends ConsumerWidget {
         ? ChatSendPhase.idle
         : ref.watch(chatSendStateForGroupProvider(id).select((s) => s.phase));
     final activity = id == null ? null : _activity(ref, id, phase);
-    // Use the existing icon slot so activity never widens the badge row.
+    final paused = id != null &&
+        ref.watch(canPauseMemoryProvider) &&
+        ref.watch(memoryPausedProvider(id));
+    // Running status takes priority over the static placement indicator.
     final glyph = switch (phase) {
       ChatSendPhase.queued || ChatSendPhase.preparing => ActionGlyph.thinking,
       ChatSendPhase.executingTool => ActionGlyph.process,
@@ -456,12 +498,30 @@ class _DrawerGroupTile extends ConsumerWidget {
           contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
           selected: isSelected,
           selectedTileColor: colors.userBubbleSurface,
+          horizontalTitleGap: spacing.sm,
+          minLeadingWidth: 20,
+          minVerticalPadding: spacing.sm,
           leading: glyph != null
-              ? ActionMark(glyph: glyph, running: true, size: 21)
-              : Icon(
-                  Icons.chat_bubble_outline,
-                  size: 21,
-                  color: isSelected ? colors.primaryText : colors.secondaryText,
+              ? ActionMark(glyph: glyph, running: true, size: 20)
+              : switch (placement) {
+                  ChatPlacement.pinned => Icon(Icons.push_pin_rounded,
+                      semanticLabel: '已置顶',
+                      size: 18,
+                      color: colors.secondaryText),
+                  ChatPlacement.archived => Icon(Icons.archive_outlined,
+                      semanticLabel: '已归档',
+                      size: 18,
+                      color: colors.secondaryText),
+                  ChatPlacement.recent => null,
+                },
+          trailing: onLongPress == null
+              ? null
+              : AppToolbarButton(
+                  buttonKey: ValueKey('drawer-actions-$id'),
+                  tooltip: '管理对话',
+                  secondary: true,
+                  icon: Icons.more_horiz_rounded,
+                  onPressed: onLongPress,
                 ),
           title: Text(
             title,
@@ -478,6 +538,12 @@ class _DrawerGroupTile extends ConsumerWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (activity != null) activity,
+              if (paused)
+                Tooltip(
+                  message: '自动记忆已暂停',
+                  child: Icon(Icons.pause_circle_outline_rounded,
+                      size: 15, color: colors.secondaryText),
+                ),
               Text(
                 subtitle,
                 style: context.uiType(12,

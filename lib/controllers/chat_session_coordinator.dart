@@ -5,6 +5,8 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
+import 'package:ai_chat/providers/chat_list_placement_provider.dart';
+import 'package:ai_chat/providers/memory_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
@@ -70,12 +72,28 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
     }
   }
 
+  // The most recent conversation may have been archived. Never switch to
+  // it automatically, but keep explicit search and notification jumps valid.
+  Future<ChatGroup?> _latestVisibleGroup() async {
+    final db = _ref.read(databaseProvider);
+    final latest = await db.getLatestGroup();
+    if (latest == null ||
+        _ref.read(chatListPlacementProvider)[latest.id] !=
+            ChatPlacement.archived) {
+      return latest;
+    }
+    final groups = await db.getAllGroups();
+    final placements = _ref.read(chatListPlacementProvider);
+    return groups
+        .where((g) => placements[g.id] != ChatPlacement.archived)
+        .firstOrNull;
+  }
+
   @override
   Future<void> loadCurrentGroup() async {
     final selection = _selectionVersion;
     try {
-      final dbHelper = _ref.read(databaseProvider);
-      final latestGroup = await dbHelper.getLatestGroup();
+      final latestGroup = await _latestVisibleGroup();
       if (selection != _selectionVersion) return;
 
       final pendingDraft = _ref
@@ -226,6 +244,10 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       }
       await dbHelper.deleteGroup(id);
       _ref.read(chatRecoveryRepositoryProvider).remove(id);
+      await _ref
+          .read(chatListPlacementProvider.notifier)
+          .move(id, ChatPlacement.recent);
+      await _ref.read(memoryPausedProvider(id).notifier).clear();
       _ref.invalidate(followUpDispatchQueueProvider(id));
       _ref.invalidate(fileToolHostAdaptersForGroupProvider(id));
       _ref.invalidate(messagesForGroupProvider(id));
@@ -247,7 +269,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
 
       final selection = _selectionVersion;
       try {
-        final latestGroup = await dbHelper.getLatestGroup();
+        final latestGroup = await _latestVisibleGroup();
         if (!_isSelected(selection, id)) return;
         if (latestGroup != null) {
           await selectGroup(latestGroup);
