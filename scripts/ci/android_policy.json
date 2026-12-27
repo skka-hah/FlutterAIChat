@@ -1,4 +1,5 @@
 {
+  "buildTools": "36.0.0",
   "channels": {
     "standardDebug": {"variant": "standardDebug", "label": "ai_chat", "signing": "debug"},
     "labsDebug": {"variant": "labsDebug", "label": "AI Chat Labs", "signing": "debug", "optionalPayload": true},

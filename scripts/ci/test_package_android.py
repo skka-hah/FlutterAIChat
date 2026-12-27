@@ -9,7 +9,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from android_policy import FLUTTER, Product, check_names
-from audit_android import check_certificate, require_unsigned
+from audit_android import build_tools, check_certificate, require_unsigned
 
 import package_android as android
 
@@ -102,6 +102,21 @@ class AndroidDeliveryTests(unittest.TestCase):
     def test_missing_release_secrets_do_not_fall_back_to_debug_signing(self):
         with patch.dict(os.environ, clear=True), self.assertRaisesRegex(ValueError, 'Missing'):
             android.sign('apksigner', 'unsigned.apk', 'output.apk')
+
+    def test_android_audit_tools_do_not_change_when_runner_adds_an_sdk(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, ANDROID_HOME=directory):
+            root = Path(directory) / 'build-tools'
+            for version in ('36.0.0', '37.0.0'):
+                folder = root / version
+                folder.mkdir(parents=True)
+                for name in ('aapt', 'aapt2', 'apksigner'):
+                    executable = folder / name
+                    executable.touch(mode=0o755)
+            expected = root / '36.0.0'
+            self.assertEqual(build_tools(), expected)
+            (expected / 'apksigner').unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing apksigner.*build-tools;36[.]0[.]0'):
+                build_tools()
 
     def test_only_pinned_release_signer_is_accepted(self):
         digest = 'ab' * 32
