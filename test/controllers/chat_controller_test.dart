@@ -163,10 +163,9 @@ void main() {
     });
   });
 
-  test('createNewGroup initializes draft runtime from seeded provider settings',
-      () async {
+  Future<AppSettingsRepository> seededSettings() async {
     SharedPreferences.setMockInitialValues({});
-    final settingsRepository = AppSettingsRepository(
+    return AppSettingsRepository(
       await SharedPreferences.getInstance(),
       localDefaultsLoader: () async => const LlmLocalDefaults(
         defaultProviderId: 'claude',
@@ -184,6 +183,11 @@ void main() {
         ],
       ),
     );
+  }
+
+  test('createNewGroup initializes draft runtime from seeded provider settings',
+      () async {
+    final settingsRepository = await seededSettings();
     final container = ProviderContainer(
       overrides: [
         appSettingsRepositoryProvider.overrideWithValue(settingsRepository),
@@ -247,6 +251,75 @@ void main() {
     expect(runtime!.groupId, 9);
     expect(runtime.providerId, 'openai');
     expect(runtime.modelId, 'gpt-4.1');
+  });
+
+  test('startup reopens recent history and leaves stale days in a new draft',
+      () async {
+    final recent = ChatGroup(id: 9, title: 'recent');
+    var latest = recent;
+    final container = ProviderContainer(overrides: [
+      appSettingsRepositoryProvider.overrideWithValue(await seededSettings()),
+      databaseProvider.overrideWithValue(_FakeChatStorage(
+        readLatestGroup: () async => latest,
+        messagesByGroup: {
+          9: [_testMessage(1, 'recent history')],
+        },
+      )),
+    ]);
+    addTearDown(container.dispose);
+    final session = container.read(chatSessionCoordinatorProvider);
+    await session.loadCurrentGroup();
+    expect(container.read(currentGroupProvider)?.id, 9);
+    expect(container.read(messagesProvider).single.text, 'recent history');
+
+    latest = recent.copyWith(
+      lastMessageAt: recent.lastMessageAt.subtract(const Duration(days: 2)),
+    );
+    await session.loadCurrentGroup();
+    expect(container.read(currentGroupProvider)!.id, isNull);
+    expect(container.read(messagesProvider), isEmpty);
+  });
+
+  test('opening history reads the latest page before loading older messages',
+      () async {
+    final storage = DatabaseHelper(
+      databaseName: 'chat_paging_${DateTime.now().microsecondsSinceEpoch}.db',
+    );
+    final db = await storage.database;
+    addTearDown(() async {
+      await db.close();
+      await databaseFactory.deleteDatabase(db.path);
+    });
+    final group = ChatGroup(title: 'paged');
+    final id = await storage.insertGroup(group);
+    final time = DateTime(2026, 1, 1);
+    for (var i = 1; i <= 27; i++) {
+      await storage.insertMessage(
+        ChatMessage(
+          text: 'message $i',
+          role: MessageRole.user,
+          status: MessageStatus.completed,
+          timestamp: time.add(Duration(seconds: i)),
+        ),
+        id,
+      );
+    }
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final session = container.read(chatSessionCoordinatorProvider);
+    await session.selectGroup(group.copyWith(id: id));
+    final firstPage = container.read(messagesProvider);
+    expect(firstPage, hasLength(20));
+    expect(firstPage.first.text, 'message 8');
+    expect(firstPage.last.text, 'message 27');
+    expect(container.read(hasMoreMessagesProvider), isTrue);
+
+    await session.loadMoreMessages();
+    expect(container.read(messagesProvider).map((m) => m.text),
+        [for (var i = 1; i <= 27; i++) 'message $i']);
+    expect(container.read(hasMoreMessagesProvider), isFalse);
   });
 
   test('loadMoreMessages prepends older page and clears exhausted pagination',

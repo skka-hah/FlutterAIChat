@@ -136,6 +136,42 @@ void main() {
       await sendFuture.timeout(const Duration(seconds: 1));
     });
 
+    test('a completed reply persists all reasoning deltas across reload',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final groupId = await database.insertGroup(ChatGroup(title: 'group'));
+      final container = await _createContainer(
+        databaseHelper: database,
+        harness: _FakeTurnHarness(
+          databaseHelper: database,
+          events: [
+            for (final (index, part) in ['第一段', '第二段', '结论'].indexed)
+              ChatEvent(
+                turnId: 1,
+                groupId: groupId,
+                sequence: index + 1,
+                eventType: index < 2
+                    ? ChatEventType.assistantReasoningDelta
+                    : ChatEventType.finalAnswer,
+                role: MessageRole.assistant,
+                content: part,
+              ),
+          ],
+        ),
+      );
+      addTearDown(container.dispose);
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: groupId, title: 'group');
+      await container.read(chatControllerProvider).sendMessage('解释一下');
+
+      final messages = await database.getMessagesByGroup(groupId);
+      final reply =
+          messages.singleWhere((m) => m.role == MessageRole.assistant);
+      expect(reply.status, MessageStatus.completed);
+      expect(reply.text, '结论');
+      expect(reply.reasoningContent, '第一段第二段');
+    });
+
     test('completes a streamed assistant reply on final answer', () async {
       final databaseHelper = _createTestDatabaseHelper();
       final harness = _FakeTurnHarness(
@@ -343,6 +379,48 @@ void main() {
       expect(photoMessage.attachments.single.localId, 'att-1');
     });
 
+    test('only the first nonempty request persists and names a draft group',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final focus = _SubmissionFocusNode();
+      addTearDown(focus.dispose);
+      final container = await _createContainer(
+        databaseHelper: database,
+        harness: _FakeTurnHarness(databaseHelper: database, events: const []),
+        focusNode: focus,
+        settingsRepository: await _createSettingsRepository(
+          defaultProviderId: 'local',
+          defaultModelId: 'test',
+          providers: const [
+            LlmProviderConfig(
+              id: 'local',
+              name: 'Local',
+              apiKey: '',
+              baseUrl: 'https://local.example/v1',
+              models: [LlmProviderModel(id: 'test', name: 'test')],
+            ),
+          ],
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(chatControllerProvider);
+      final count = (await database.getAllGroups()).length;
+
+      await controller.createNewGroup();
+      await controller.sendMessage('   ');
+      expect(container.read(currentGroupProvider)?.id, isNull);
+      expect(await database.getAllGroups(), hasLength(count));
+      expect(focus.dismissals, 0);
+
+      await controller.sendMessage('帮我整理旅行清单');
+      expect(focus.dismissals, 1);
+      final group = container.read(currentGroupProvider)!;
+      expect(group.id, isNotNull);
+      expect(group.title, '帮我整理旅行清单');
+      expect((await database.getGroupById(group.id!))?.title, group.title);
+      expect(await database.getAllGroups(), hasLength(count + 1));
+    });
+
     test('creates a draft current group when send starts without one',
         () async {
       final databaseHelper = _createTestDatabaseHelper();
@@ -423,6 +501,29 @@ void main() {
       expect(runtimeConfig.modelId, 'claude-sonnet-4-5');
       expect(
           runtimeConfig.providerStyle, ChatTurnProviderStyle.anthropicMessages);
+    });
+
+    test('user prompt stays separate from base rules in the turn config',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final groupId = await database.insertGroup(ChatGroup(title: 'group'));
+      final harness =
+          _FakeTurnHarness(databaseHelper: database, events: const []);
+      final container = await _createContainer(
+        databaseHelper: database,
+        harness: harness,
+      );
+      addTearDown(container.dispose);
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: groupId, title: 'group');
+      final controller = container.read(chatControllerProvider);
+      const prompt = '请在回答中使用公制单位';
+      await controller.setSystemPrompt(prompt);
+      await controller.sendMessage('估计一下这段路有多远');
+
+      final config = harness.recordedConfigs.single;
+      expect(config.systemPrompt, isEmpty);
+      expect(config.userSystemPrompt, prompt);
     });
 
     test('passes current session runtime override into turn config', () async {
@@ -2111,9 +2212,20 @@ DatabaseHelper _createTestDatabaseHelper() {
   );
 }
 
+class _SubmissionFocusNode extends FocusNode {
+  int dismissals = 0;
+
+  @override
+  void unfocus({UnfocusDisposition disposition = UnfocusDisposition.scope}) {
+    dismissals++;
+    super.unfocus(disposition: disposition);
+  }
+}
+
 Future<ProviderContainer> _createContainer({
   required DatabaseHelper databaseHelper,
   required TurnHarness harness,
+  FocusNode? focusNode,
   SkillRuntimeService? skillRuntimeService,
   BaseLLM? llm,
   AppSettingsRepository? settingsRepository,
@@ -2145,7 +2257,7 @@ Future<ProviderContainer> _createContainer({
         ),
       scrollControllerProvider.overrideWith((ref) => ScrollController()),
       textControllerProvider.overrideWith((ref) => TextEditingController()),
-      focusNodeProvider.overrideWith((ref) => FocusNode()),
+      focusNodeProvider.overrideWith((ref) => focusNode ?? FocusNode()),
     ],
   );
 }
