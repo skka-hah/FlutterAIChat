@@ -1,4 +1,6 @@
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
+import 'package:ai_chat/services/prompt/prompt_stage.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_group.dart';
@@ -80,7 +82,9 @@ void main() {
       summary: '开始发送消息',
     );
 
+    const userRule = 'Use metric units.';
     final service = DebugTurnInspectorProjectionService(
+      systemPromptOverride: userRule,
       chatTurnRepository: turnRepository,
       chatEventRepository: eventRepository,
       sessionContextService: sessionContextService,
@@ -132,6 +136,17 @@ void main() {
         ],
       ),
     );
+    final resolved = projection.contextSections.singleWhere(
+      (section) => section.id == 'resolved-system-prompt',
+    );
+    expect(
+      resolved.rawText,
+      contains(const PromptBuilderService().buildSystemPrompt(
+        stage: PromptStage.planner,
+        userSystemPrompt: userRule,
+      )),
+    );
+    expect(resolved.rawText, contains(userRule));
     final runtimePreviewSection = projection.contextSections.firstWhere(
       (section) => section.title == 'Runtime Preview State',
     );
