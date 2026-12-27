@@ -279,7 +279,7 @@ To add or extend provider support:
 - When architecture changes, update `README.md` to reflect the current structure rather than the historical structure.
 - When project requirements, implementation rules, or team conventions change, update `AGENTS.md`.
 - Once spec/design/plan documentation is written, implementation may begin immediately unless the user explicitly asks for a pause.
-- Prefer continuing on the current `main` branch and in the current workspace unless the user explicitly requests a different branch or a separate worktree.
+- Until the current feature set is ready and merged into `main`, use `codex/concurrent-agent-runtime` as the shared integration branch. Keep working in the current workspace unless the user requests a different branch or worktree. After integration, resume using `main` by default.
 - New or updated spec/design/plan docs under `docs/superpowers/` must be written in Chinese.
 - When adding a new feature, explicitly consider whether logging coverage, automated tests, `README.md`, `AGENTS.md`, and backlog/todo docs also need updates.
 - Use `AppThemeSpec` and `AppComponentTheme` for palette and Material defaults. Reuse the app controls in `lib/widgets/shared/` across features. Keep model, routing, and provider decisions outside shared controls.
