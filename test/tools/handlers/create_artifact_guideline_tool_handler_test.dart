@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/artifact/artifact_guideline_contract.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/artifact/artifact_guideline_contract_builder.dart';
+import 'package:ai_chat/services/artifact/artifact_icons.dart';
 import 'package:ai_chat/services/artifact/artifact_theme_token_mapper.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
@@ -58,6 +59,7 @@ void main() {
         }
 
         final rules = (result.data['rendering_rules'] as List).cast<String>();
+        expect(text, contains(ArtifactIcons.guide));
         final photos = html
             .parseFragment(rules.join('\n'))
             .querySelectorAll('img[data-photo-id]');

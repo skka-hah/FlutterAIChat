@@ -5,6 +5,7 @@ import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/application/capabilities.dart';
 import '../../services/artifact/artifact_host_style_builder.dart';
+import '../../services/artifact/artifact_icons.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
@@ -70,8 +71,10 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
           'Design for a full-screen phone, including narrow widths, the keyboard and vertical scrolling. Use the user’s language. Keep the primary task immediately usable. Label inputs and provide touch targets of at least ${ArtifactHostStyleBuilder.touchTarget} CSS px.',
           'Use host theme variables such as var(--app-artifact-page-bg), var(--app-artifact-surface), var(--app-artifact-text-primary), var(--app-artifact-accent) and var(--app-artifact-border-subtle). Respect reduced motion.',
         ],
-        'rendering_rules': const [
-          'Restore saved state on open when needed. Trigger device actions only from explicit user choices. Keep work intact on cancellation or error and allow retry. Put user and device text into the DOM via textContent.',
+        'rendering_rules': [
+          ArtifactIcons.guide,
+          'Await saved state on open before rendering or changing it. A failed read is not an empty collection. Await writes before showing success. Check the same render path with new and restored data.',
+          'Trigger device actions only from explicit user choices. Keep work intact on cancellation or error and allow retry. Put user and device text into the DOM via textContent. An ImageRef cannot be used as an image URL.',
           'To retain data, Read then Edit the existing sourcePath. Editing cannot add permissions. If new modules are necessary, explain that a new creation has separate data.',
         ],
         'sdk': ApplicationCapabilities.guide(modules),

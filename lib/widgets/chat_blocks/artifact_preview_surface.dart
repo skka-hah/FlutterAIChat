@@ -5,6 +5,7 @@ import 'package:ai_chat/models/artifact/artifact_render_session_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/services/artifact/artifact_render_session_recorder.dart';
 import 'package:ai_chat/services/artifact/artifact_host_style_builder.dart';
+import 'package:ai_chat/services/artifact/artifact_icons.dart';
 import 'package:ai_chat/services/artifact/artifact_control_script.dart';
 import 'package:ai_chat/services/artifact/artifact_motion_script.dart';
 import 'package:ai_chat/services/artifact/artifact_label_layout_script.dart';
@@ -475,6 +476,7 @@ ${_artifactResourcePolicy(photos.values)}
 <base target="_self">
 <script>
   (function() {
+${ArtifactIcons.script}
 $_artifactReadoutScript
     const isFullDocumentSource = source => /$_documentStart/i.test(source);
     const applyManagedHead = (parsed) => {
@@ -550,6 +552,7 @@ ${_artifactViewportScript(lockScroll: lockScroll, isRuntimePreview: true)}
   })();
 </script>
 $hostStyles
+${ArtifactIcons.style}
 ${ArtifactHostStyleBuilder.controlPaint}
 <style>
 #artifact-root * { animation: none !important; transition: none !important; }
@@ -754,6 +757,7 @@ ${_artifactResourcePolicy(photoUrls)}
 <base target="_self">
 <script>
   (function() {
+${ArtifactIcons.script}
 $_artifactReadoutScript
 ${_motionPreferenceScript(reduceMotion)}
 $artifactMotionScript
@@ -846,6 +850,7 @@ ${_artifactViewportScript(lockScroll: lockScroll, isRuntimePreview: false)}
   })();
 </script>
 $hostStyles
+${ArtifactIcons.style}
 ${ArtifactHostStyleBuilder.controlPaint}
 ''';
 }

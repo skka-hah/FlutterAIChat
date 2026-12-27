@@ -10,6 +10,7 @@ import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
+import 'package:ai_chat/services/artifact/artifact_icons.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/prompt/prompt_stage.dart';
@@ -188,6 +189,7 @@ void main() {
       () async {
     final guide = await execute(_guide);
     final replay = _replay(guide);
+    expect(replay, contains(ArtifactIcons.guide));
     for (final identifier in [
       '#artifact-root',
       'window.artifact',

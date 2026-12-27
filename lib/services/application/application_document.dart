@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../artifact/artifact_host_style_builder.dart';
+import '../artifact/artifact_icons.dart';
 import '../artifact/artifact_motion_script.dart';
 import '../artifact/artifact_source_sanitizer.dart';
 import 'capabilities.dart';
@@ -32,8 +33,10 @@ String buildApplicationDocument({
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 $style
+${ArtifactIcons.style}
 <style>body{padding:16px;overflow-wrap:anywhere}input,select,textarea{max-width:100%;font:inherit}</style>
 <script>
+${ArtifactIcons.script}
 $artifactMotionScript
 (() => {
   const pending = new Map();

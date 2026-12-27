@@ -1,6 +1,7 @@
 import '../../models/artifact/artifact_guideline_contract.dart';
 import '../../theme/app_theme_spec.dart';
 import 'artifact_host_style_builder.dart';
+import 'artifact_icons.dart';
 import 'artifact_theme_token_mapper.dart';
 
 /// Describes the host capabilities available to model-authored visuals.
@@ -36,7 +37,8 @@ $hostStyles
         'Check the composition at a narrow phone width of 320 CSS px. For a full-width SVG, a 320-unit viewBox width makes one drawing unit correspond to one CSS pixel. The conversation handles vertical swipes. Avoid nested scrolling.',
         'The answer can grow vertically. Include the complete visual even when it extends below the fold. Fit the frame to the content with a small margin. Give distinct views their own space so they stay visible through the full range of motion.',
       ],
-      renderingRules: const <String>[
+      renderingRules: <String>[
+        ArtifactIcons.guide,
         'Choose a composition that reveals the subject and its relationships. Give the subject visual priority through scale and detail. Place short labels nearby on clear backgrounds. Keep at least 4.5:1 contrast between text and its actual background across states. Keep labels legible as the artwork changes opacity. Preserve meaningful positions, proportions and values. Mark approximations when precision matters.',
         'Close the first meaningful part of the markup early so it can appear during generation. A top-level SVG with viewBox fills the host width. For progressive SVG detail, use sibling <g> elements directly under <svg>. Put all scripts last.',
         'Check the initial content with scripts off. For SVG, include objects, labels, positions, transforms and values in the markup. If scripted, start from the same initial state. For Canvas, skip placeholders and draw on initialization.',
