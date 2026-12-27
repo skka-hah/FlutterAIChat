@@ -16,6 +16,7 @@ import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
 import 'package:ai_chat/services/latest_message_running_status_resolver.dart';
@@ -255,13 +256,17 @@ class _TimelinePreview {
                 includePartialHtml: false,
               );
         if (preview != null && preview.type == ArtifactType.html) {
+          // A backend can replace a snapshot with different markup of the
+          // same length. Compare the drawable prefix, excluding script tails.
+          final end =
+              RuntimeArtifactPreviewParser.htmlPreviewBoundary(block.text);
           _visible.add((
             preview.entryId,
             preview.artifactId,
             preview.providerCallId,
             preview.createdAt,
             preview.title,
-            RuntimeArtifactPreviewParser.htmlPreviewBoundary(block.text),
+            end < 0 ? '' : block.text.substring(0, end),
           ));
         } else {
           _visible.add(block);
@@ -281,38 +286,45 @@ class _TimelinePreview {
   int get hashCode => Object.hashAll(_visible);
 }
 
+// A message edit publishes a fresh list even when an individual message
+// object is reused. Preview-only updates should never re-read that history.
+final _timelineHistoryProvider = Provider<ProjectTimeline>((ref) {
+  return ref.watch(chatTimelineProjectionServiceProvider).prepareHistory(
+        groupId: ref.watch(currentGroupProvider.select((group) => group?.id)),
+        messages: ref.watch(messagesProvider),
+      );
+});
+
 /// Single projection snapshot used by timeline widgets and waiting-state
 /// providers so they consume one consistent derived view.
 final chatTimelineProjectionProvider = Provider<ChatTimelineProjection>((ref) {
-  final groupId = ref.watch(currentGroupProvider)?.id;
-  final messages = ref.watch(messagesProvider);
+  final project = ref.watch(_timelineHistoryProvider);
   final runtimeDraft = ref.watch(runtimeAssistantDraftProvider);
   final runtimePreviewState = ref
       .watch(
         runtimeStreamingPreviewStateProvider.select(_TimelinePreview.new),
       )
       .state;
-  return ref.watch(chatTimelineProjectionServiceProvider).build(
-        messages: messages,
-        groupId: groupId,
-        runtimeDraft: runtimeDraft,
-        runtimePreviewState: runtimePreviewState,
-      );
+  return project(
+    runtimeDraft: runtimeDraft,
+    runtimePreviewState: runtimePreviewState,
+  );
 });
 
 /// Returns the latest unresolved ask-user-question prompt so the timeline can
 /// render it as the active interactive card while older/resolved prompts stay
 /// compact.
 final activeAskUserQuestionMessageProvider = Provider<ChatMessage?>((ref) {
-  return ref.watch(chatTimelineProjectionProvider).activeAskUserQuestionMessage;
+  return ref.watch(chatTimelineProjectionProvider
+      .select((projection) => projection.activeAskUserQuestionMessage));
 });
 
 /// Returns the latest unresolved tool confirmation so the page can render a
 /// single bottom confirmation bar outside the timeline cards.
 final activePendingToolConfirmationProvider =
     Provider<PendingToolConfirmation?>((ref) {
-  final projected =
-      ref.watch(chatTimelineProjectionProvider).pendingToolConfirmation;
+  final projected = ref.watch(chatTimelineProjectionProvider
+      .select((projection) => projection.pendingToolConfirmation));
   if (projected == null) {
     return null;
   }

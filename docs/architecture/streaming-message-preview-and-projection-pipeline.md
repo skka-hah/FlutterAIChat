@@ -28,6 +28,8 @@
   - `chatSendStateProvider`
 - `ChatTimelineProjectionService` 汇聚这些状态并产出统一 timeline projection
 
+历史投影按会话、消息列表和投影服务的生命周期复用。消息有变更时必须发布新的列表。只有实时块的身份、排序依据和接管关系不变时才可沿用排列位置，已发布的投影必须保持不变。
+
 这条链路表达的是：
 
 - turn truth
