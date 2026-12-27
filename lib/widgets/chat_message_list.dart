@@ -27,6 +27,7 @@ import 'package:ai_chat/widgets/chat_timeline/message_draft_actions.dart';
 import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliverList;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -53,8 +54,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   static const Duration _floatingVisibilityExitGrace =
       Duration(milliseconds: 180);
   static const double _ghostHeaderHeight = 56;
-  bool _isLoadingOlderHistory = false;
-  final _historyViewport = HistoryViewport();
+  Object? _historyLoad;
+  final _historySliverKey = GlobalKey(debugLabel: 'history-sliver');
+  HistoryDestination? _destination;
   List<ChatTimelineItem> _items = const [];
   ChatHistoryTarget? _positioning;
   ChatHistoryTarget? _highlight;
@@ -69,7 +71,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   final GlobalKey _latestTimelineTailAnchorKey = GlobalKey(
     debugLabel: 'latest-timeline-tail-anchor',
   );
-  int _previousItemCount = 0;
   Timer? _floatingVisibilityGraceTimer;
   bool _layoutSyncScheduled = false;
   bool _refreshBottomButton = false;
@@ -93,6 +94,13 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     _scrollController.removeListener(_scrollListener);
     _floatingVisibilityGraceTimer?.cancel();
     super.dispose();
+  }
+
+  void _stopScrollActivity() {
+    if (_scrollController.hasClients &&
+        _scrollController.position.isScrollingNotifier.value) {
+      _scrollController.jumpTo(_scrollController.offset);
+    }
   }
 
   void _scrollListener() {
@@ -122,64 +130,32 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   }
 
   bool _shouldLoadOlderHistory(ScrollController scrollController) {
-    return !_isLoadingOlderHistory &&
+    return _historyLoad == null &&
         ref.read(chatHistoryTargetProvider) == null &&
         scrollController.position.extentBefore <= _anchorThreshold &&
         ref.read(hasMoreMessagesProvider);
   }
 
   Future<void> _loadOlderHistoryPreservingAnchor() async {
-    final scrollController = _scrollController;
-    if (!scrollController.hasClients) {
-      return;
-    }
-
-    _isLoadingOlderHistory = true;
-    final group = ref.read(currentGroupProvider)?.id;
-    final previousOffset = scrollController.offset;
-    final previousMaxScroll = scrollController.position.maxScrollExtent;
-
+    final load = _historyLoad = Object();
     try {
       await ref.read(chatControllerProvider).loadMoreMessages();
-      if (!mounted || !scrollController.hasClients) {
-        return;
+      // Until layout consumes the new rows, the previous top edge is stale.
+      if (mounted && identical(_historyLoad, load)) {
+        await WidgetsBinding.instance.endOfFrame;
       }
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted ||
-            !scrollController.hasClients ||
-            group != ref.read(currentGroupProvider)?.id ||
-            ref.read(chatHistoryTargetProvider) != null) {
-          return;
-        }
-        final newMaxScroll = scrollController.position.maxScrollExtent;
-        final extentDelta = newMaxScroll - previousMaxScroll;
-        if (extentDelta <= 0) {
-          return;
-        }
-        scrollController.jumpTo(previousOffset + extentDelta);
-        _scheduleLayoutSync();
-      });
     } finally {
-      _isLoadingOlderHistory = false;
+      if (identical(_historyLoad, load)) {
+        _historyLoad = null;
+        // A drag can end while the page is in flight. Layout corrections
+        // produce no synthetic scroll-end event to save the settled row.
+        if (mounted &&
+            _scrollController.hasClients &&
+            !_scrollController.position.isScrollingNotifier.value) {
+          _saveReadingPosition();
+        }
+      }
     }
-  }
-
-  void _scheduleScrollToLatest() {
-    final group = ref.read(currentGroupProvider)?.id;
-    bool canScroll() =>
-        mounted &&
-        _scrollController.hasClients &&
-        ref.read(currentGroupProvider)?.id == group &&
-        ref.read(chatHistoryTargetProvider) == null;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!canScroll()) return;
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!canScroll()) return;
-        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-      });
-    });
   }
 
   int? _messageId(ChatTimelineItem item) =>
@@ -192,7 +168,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     if (group?.id == null ||
         group?.backendId != localAgentBackendId ||
         !_scrollController.hasClients ||
-        _isLoadingOlderHistory ||
+        !_hasPositionedInitialHistory ||
+        _historyLoad != null ||
         ref.read(chatHistoryTargetProvider) != null ||
         ref.read(isInitializingProvider)) {
       return;
@@ -203,7 +180,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       reading.save(group!.id!, null);
       return;
     }
-    for (final row in _historyViewport.rows) {
+    final list = _historySliverKey.currentContext?.findRenderObject();
+    if (list is! RenderSliverList || !list.attached) return;
+    for (final row in HistoryViewport.rows(list, _headerInset)) {
       if (row.index >= _items.length ||
           row.bottom <= position.pixels + _headerInset) {
         continue;
@@ -216,42 +195,28 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     }
   }
 
-  Future<void> _reveal(ChatHistoryTarget target) async {
+  void _reveal(ChatHistoryTarget target) {
     _positioning = target;
-    // Re-read layout after each jump. Sliver estimates can change as long
-    // Markdown answers and disclosure rows enter the cache.
-    double? previous;
-    while (true) {
-      await WidgetsBinding.instance.endOfFrame;
+    final index =
+        _items.indexWhere((item) => _messageId(item) == target.messageId);
+    if (index >= 0 && !target.restoring) _highlight = target;
+    _destination = (request: target, slot: index < 0 ? null : index + 1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           !identical(target, ref.read(chatHistoryTargetProvider)) ||
           ref.read(currentGroupProvider)?.id != target.groupId) {
         return;
       }
-      final index =
-          _items.indexWhere((item) => _messageId(item) == target.messageId);
-      if (index < 0 || !_scrollController.hasClients) break;
-      final offset = _scrollController.offset;
-      final positioned =
-          _historyViewport.position(_scrollController, index, _headerInset);
-      if (positioned) {
-        if (!target.restoring) _highlight = target;
-        break;
-      }
-      if (_scrollController.offset == offset ||
-          previous == _scrollController.offset) {
-        break;
-      }
-      previous = offset;
-    }
-    ref.read(chatHistoryTargetProvider.notifier).state = null;
-    _saveReadingPosition();
+      ref.read(chatHistoryTargetProvider.notifier).state = null;
+      _saveReadingPosition();
+    });
   }
 
   void _resetInitialHistoryPosition({
     int? pendingGroupId,
     List<ChatMessage>? staleMessages,
   }) {
+    _destination = null;
     _hasPositionedInitialHistory = false;
     _pendingInitialHistoryGroupId = pendingGroupId;
     _groupSwitchStaleMessages = staleMessages;
@@ -277,14 +242,23 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     ref.listen<ChatGroup?>(currentGroupProvider, (previous, next) {
       if (previous?.id != next?.id) {
         _highlight = null;
+        _historyLoad = null;
         _resetDynamicInsetState();
         _resetInitialHistoryPosition(
           pendingGroupId: next?.id,
           staleMessages: ref.read(messagesProvider),
         );
+        // A cached session may replace the rows without detaching the list.
+        // Stop the old fling before the newly selected history is painted.
+        if (previous?.id != null) _stopScrollActivity();
       }
     });
 
+    ref.listen(scrollToLatestRequestProvider, (_, __) {
+      if (!_scrollController.hasClients) return;
+      _stopScrollActivity();
+      setState(() => _destination = (request: Object(), slot: null));
+    });
     final messages = ref.watch(messagesProvider);
     final timelineProjection = ref.watch(chatTimelineProjectionProvider);
     final activeTurnStatus = ref.watch(activeTurnStatusPresentationProvider);
@@ -355,6 +329,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       childIndexByKey.remove(key);
     }
     final currentGroupId = ref.read(currentGroupProvider)?.id;
+    final previousItems = _items;
     _items = timelineItems;
     _headerInset = topPinnedTargetInset;
     final target = ref.watch(chatHistoryTargetProvider);
@@ -362,13 +337,16 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         target.ready &&
         target.groupId == currentGroupId &&
         !identical(_positioning, target)) {
-      unawaited(_reveal(target));
+      _reveal(target);
     }
-    // Detect if new items were added (only animate the last item if count increased)
-    final previousItemCount = _previousItemCount;
-    final hasNewItems = timelineItems.length > previousItemCount;
-    _previousItemCount = timelineItems.length;
 
+    // The first history page and earlier pages contain existing content.
+    // Never remount the old tail in an entrance animation when they arrive.
+    final hasNewItems = previousItems.isNotEmpty &&
+        _hasPositionedInitialHistory &&
+        timelineItems.length > previousItems.length &&
+        previousItems.last.stableKey != timelineItems.last.stableKey &&
+        target == null;
     final isWaitingForGroupMessageBatch =
         _pendingInitialHistoryGroupId == currentGroupId &&
             identical(messages, _groupSwitchStaleMessages);
@@ -378,8 +356,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       _groupSwitchStaleMessages = null;
     }
 
-    if (timelineItems.length > 1 &&
-        (previousItemCount == 0 || _pendingInitialHistoryGroupId != null) &&
+    if (timelineItems.isNotEmpty &&
+        (target == null || target.ready) &&
         !_hasPositionedInitialHistory &&
         !isWaitingForGroupMessageBatch) {
       _hasPositionedInitialHistory = true;
@@ -388,7 +366,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       // A live reply can be the first batch after a draft gets its group ID.
       // Consume that batch now so finishing the reply cannot move the reader.
       if (sendPhase == ChatSendPhase.idle && target == null) {
-        _scheduleScrollToLatest();
+        _destination = (request: Object(), slot: null);
       }
     }
 
@@ -475,97 +453,106 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
           controller: _scrollController,
           physics: const ClampingScrollPhysics(),
           slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                spacing.sm,
-                topPinnedTargetInset,
-                spacing.sm,
-                bottomTimelineInset,
-              ),
-              sliver: SliverList(
-                key: _historyViewport.sliverKey,
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    if (index == 0) {
-                      return Center(
-                        key:
-                            const ValueKey('chat-message-list-load-older-slot'),
-                        child: hasMoreMessages
-                            ? const Padding(
-                                padding: EdgeInsets.all(8.0),
-                                child: CircularProgressIndicator(
-                                  key: ValueKey(
-                                    'chat-message-list-load-older-indicator',
-                                  ),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      );
-                    }
+            HistoryViewport(
+                groupId: currentGroupId,
+                rowKeys: [for (final item in timelineItems) item.stableKey],
+                destination: _destination,
+                followResizes: sendPhase == ChatSendPhase.idle &&
+                    activeTurnStatus == null &&
+                    extraBottomInset == 0 &&
+                    target == null,
+                sliver: SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    spacing.sm,
+                    topPinnedTargetInset,
+                    spacing.sm,
+                    bottomTimelineInset,
+                  ),
+                  sliver: SliverList(
+                    key: _historySliverKey,
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        if (index == 0) {
+                          return Center(
+                            key: const ValueKey(
+                                'chat-message-list-load-older-slot'),
+                            child: hasMoreMessages
+                                ? const Padding(
+                                    padding: EdgeInsets.all(8.0),
+                                    child: CircularProgressIndicator(
+                                      key: ValueKey(
+                                        'chat-message-list-load-older-indicator',
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          );
+                        }
 
-                    final timelineIndex = index - 1;
-                    final item = timelineItems[timelineIndex];
-                    final isLastItem =
-                        timelineIndex == timelineItems.length - 1;
-                    final shouldAnimate = hasNewItems && isLastItem;
+                        final timelineIndex = index - 1;
+                        final item = timelineItems[timelineIndex];
+                        final isLastItem =
+                            timelineIndex == timelineItems.length - 1;
+                        final shouldAnimate = hasNewItems && isLastItem;
 
-                    final highlight = _highlight;
-                    final row = _buildRowWithOptionalAnchor(
-                      item: item,
-                      child: ChatTimelineRow(
-                        item: item,
-                        blockBuilder: _blockBuilder,
-                        currentGroupId: currentGroupId,
-                        onLongPressMessage: _showMessageOptionMenu,
-                        shouldAnimate: shouldAnimate,
-                        onActiveStatusLayoutChanged: _scheduleLayoutSync,
-                      ),
-                    );
-                    return Align(
-                      key: ValueKey('timeline-block-${item.stableKey}'),
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: kIsWeb ? 860 : 720,
-                        ),
-                        child: Padding(
-                          padding: EdgeInsets.only(bottom: spacing.sm),
-                          child: highlight != null &&
-                                  _messageId(item) == highlight.messageId
-                              ? TweenAnimationBuilder<Color?>(
-                                  key: ObjectKey(highlight),
-                                  duration: context.motionDuration(
-                                      context.appThemeSpec.core.motion.sweep),
-                                  tween: ColorTween(
-                                    begin: context.appThemeSpec.workflowRunning
-                                        .withValues(alpha: .15),
-                                    end: Colors.transparent,
-                                  ),
-                                  onEnd: () {
-                                    if (identical(_highlight, highlight)) {
-                                      _highlight = null;
-                                    }
-                                  },
-                                  builder: (_, color, child) => ColoredBox(
-                                      color: color ?? Colors.transparent,
-                                      child: child),
-                                  child: row)
-                              : row,
-                        ),
-                      ),
-                    );
-                  },
-                  findChildIndexCallback: (key) {
-                    final keyValue = _stringValueKey(key);
-                    if (keyValue == null) {
-                      return null;
-                    }
-                    return childIndexByKey[keyValue];
-                  },
-                  childCount: itemCount,
-                ),
-              ),
-            ),
+                        final highlight = _highlight;
+                        final row = _buildRowWithOptionalAnchor(
+                          item: item,
+                          child: ChatTimelineRow(
+                            item: item,
+                            blockBuilder: _blockBuilder,
+                            currentGroupId: currentGroupId,
+                            onLongPressMessage: _showMessageOptionMenu,
+                            shouldAnimate: shouldAnimate,
+                            onActiveStatusLayoutChanged: _scheduleLayoutSync,
+                          ),
+                        );
+                        return Align(
+                          key: ValueKey('timeline-block-${item.stableKey}'),
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: kIsWeb ? 860 : 720,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: spacing.sm),
+                              child: highlight != null &&
+                                      _messageId(item) == highlight.messageId
+                                  ? TweenAnimationBuilder<Color?>(
+                                      key: ObjectKey(highlight),
+                                      duration: context.motionDuration(context
+                                          .appThemeSpec.core.motion.sweep),
+                                      tween: ColorTween(
+                                        begin: context
+                                            .appThemeSpec.workflowRunning
+                                            .withValues(alpha: .15),
+                                        end: Colors.transparent,
+                                      ),
+                                      onEnd: () {
+                                        if (identical(_highlight, highlight)) {
+                                          _highlight = null;
+                                        }
+                                      },
+                                      builder: (_, color, child) => ColoredBox(
+                                          color: color ?? Colors.transparent,
+                                          child: child),
+                                      child: row)
+                                  : row,
+                            ),
+                          ),
+                        );
+                      },
+                      findChildIndexCallback: (key) {
+                        final keyValue = _stringValueKey(key);
+                        if (keyValue == null) {
+                          return null;
+                        }
+                        return childIndexByKey[keyValue];
+                      },
+                      childCount: itemCount,
+                    ),
+                  ),
+                )),
           ],
         ),
       ),

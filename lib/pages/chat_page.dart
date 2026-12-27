@@ -62,11 +62,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     Navigator.of(context).popUntil((route) => route.isFirst);
     ref.read(chatReadingPositionProvider).save(groupId, null);
     await ref.read(chatControllerProvider).selectGroup(group);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || ref.read(currentGroupProvider)?.id != groupId) return;
-      final scroll = ref.read(scrollControllerProvider);
-      if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
-    });
+    if (mounted && ref.read(currentGroupProvider)?.id == groupId) {
+      ref.read(scrollToLatestRequestProvider.notifier).state++;
+    }
   }
 
   @override
@@ -342,28 +340,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                             if (!scrollController.hasClients) {
                                               return;
                                             }
+                                            ref
+                                                .read(scrollToLatestRequestProvider.notifier)
+                                                .state++;
                                             if (selectedGroupId != null) {
                                               ref
                                                   .read(chatReadingPositionProvider)
                                                   .save(selectedGroupId, null);
                                             }
-                                            scrollController.jumpTo(
-                                              scrollController
-                                                  .position.maxScrollExtent,
-                                            );
-                                            WidgetsBinding.instance
-                                                .addPostFrameCallback((_) {
-                                              if (!mounted ||
-                                                  ref.read(currentGroupProvider)?.id !=
-                                                      selectedGroupId ||
-                                                  !scrollController.hasClients) {
-                                                return;
-                                              }
-                                              scrollController.jumpTo(
-                                                scrollController
-                                                    .position.maxScrollExtent,
-                                              );
-                                            });
                                           },
                                         ),
                                     ],

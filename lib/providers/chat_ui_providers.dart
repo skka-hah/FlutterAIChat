@@ -74,6 +74,9 @@ final scrollControllerProvider = Provider<ScrollController>((ref) {
   return controller;
 });
 
+/// One-shot navigation signal observed only by the mounted timeline.
+final scrollToLatestRequestProvider = StateProvider.autoDispose<int>((ref) => 0);
+
 /// Measured height of the bottom overlay host that sits above the timeline.
 /// The message list consumes this to keep the latest content clear of the
 /// floating composer and any stacked bottom affordances.

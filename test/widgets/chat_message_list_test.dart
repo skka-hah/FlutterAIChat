@@ -1342,32 +1342,24 @@ void main() {
 
     testWidgets('newly appended assistant row uses restrained growth motion',
         (tester) async {
-      await _pumpMessageList(
-        tester,
-        messages: [
-          _buildMessage(
-            text: '先前消息',
-            role: MessageRole.assistant,
-            contentType: MessageContentType.plainText,
-          ),
-        ],
-      );
-
-      await _pumpMessageList(
-        tester,
-        messages: [
-          _buildMessage(
-            text: '先前消息',
-            role: MessageRole.assistant,
-            contentType: MessageContentType.plainText,
-          ),
-          _buildMessage(
-            text: '新消息',
-            role: MessageRole.assistant,
-            contentType: MessageContentType.plainText,
-          ),
-        ],
-      );
+      await _pumpMessageList(tester, messages: [
+        _buildMessage(
+          id: 1,
+          text: '先前消息',
+          role: MessageRole.assistant,
+          contentType: MessageContentType.plainText,
+        ),
+      ]);
+      expect(find.byType(MessageGrowthAnimation), findsNothing);
+      final container = ProviderScope.containerOf(
+          tester.element(find.byType(ChatMessageList)), listen: false);
+      container.read(selectedMessagesNotifierProvider).addMessage(_buildMessage(
+        id: 2,
+        text: '新消息',
+        role: MessageRole.assistant,
+        contentType: MessageContentType.plainText,
+      ));
+      await tester.pump();
 
       final animation = tester.widget<MessageGrowthAnimation>(
         find.byType(MessageGrowthAnimation).last,
@@ -2964,6 +2956,13 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+
+      // Start with the inline status offscreen. A restored history can
+      // already be at its final position on the very first frame.
+      scrollController.jumpTo(scrollController.position.minScrollExtent);
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(activeTurnStatusFloatingVisibilityProvider), isTrue);
 
       scrollController.jumpTo(scrollController.position.maxScrollExtent);
       await tester.pump();

@@ -288,6 +288,7 @@ bash scripts/android_install_debug.sh "$device"
 - `StreamingMessageEvent` 同时作为运行中 preview 的唯一正式出口，供 runtime preview projector / timeline projection 消费
 - 运行中 assistant 正文 / thinking / tool_use / artifact 现在统一由 `runtimeStreamingPreviewState` 投影到 timeline；旧的 generating assistant message 只保留最小兼容兜底，不再作为常规正文流式显示主路径
 - 流式更新复用同一次消息列表投影和已完成的 Markdown 段落。正文进入视口再记首次可见时间。交互组件保留本地输入，摘录和复制始终使用完整回答。
+- 首次加载会话时保留骨架，待会话选定并读完历史后显示内容。`ChatMessageList` 是唯一纵向滚动容器。`HistoryViewport` 在绘制前定位到保存的阅读行或末尾，向前翻页按消息标识保持阅读位置。停在末尾时适应输入区与已保存作品的高度变化，用户回滑后优先保持正在阅读的消息。当 WebView 名额已满，新建且尚未测量的缓存行会等布局完成后再参与排序。
 - 时间线投影完成后，`TurnPresentationPolicy` 按原顺序归组相邻的思考和工具步骤。显示偏好与单次展开状态由 Riverpod 管理，保留原始消息、工具记录和模型上下文。
 - `finalAnswer` 只负责最终 truth takeover：在落盘 completed assistant message 前清空对应 runtime preview，避免运行中 preview 与最终回答双轨并存
 - provider adapter / runtime / live capability matrix 的详细边界见 [docs/architecture/provider-adapter-runtime-and-live-matrix.md](./docs/architecture/provider-adapter-runtime-and-live-matrix.md)
