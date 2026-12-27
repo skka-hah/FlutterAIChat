@@ -80,13 +80,11 @@ class CreateApplicationToolHandler extends ToolHandler {
             ),
             'final_delivery': finalDeliveryProperty,
             'source': ToolArgumentProperty.string(
-              description:
-                  'Inner HTML of #artifact-root. Start directly with the task below the native title. Use host controls. For repeated content prefer app-list and details.app-detail with secondary actions collapsed. Put scripts last.',
+              description: _source,
               localizedDescription: LocalizedToolText(
-                english:
-                    'Inner HTML of #artifact-root. Start directly with the task below the native title. Use host controls. For repeated content prefer app-list and details.app-detail with secondary actions collapsed. Put scripts last.',
+                english: _source,
                 chinese:
-                    '填写 #artifact-root 内的 HTML。原生标题下直接呈现任务，使用宿主控件。重复条目优先用 app-list 和 details.app-detail，默认收起次要操作。脚本放在最后。',
+                    '填写原生标题下 #artifact-root 内的 HTML。按任务设计布局，沿用指南的主题和控件。脚本放在最后。',
               ),
             ),
           },
@@ -180,14 +178,37 @@ class CreateApplicationToolHandler extends ToolHandler {
   }
 }
 
+const _source =
+    'Inner HTML of #artifact-root below the native title. Choose a layout for this task using the guide’s theme and controls. Put scripts last.';
+
 const _english = '''
 Create a standalone HTML application the user can open full screen and return to, even when it needs no device access. Keep explanations and interactive illustrations in the reply.
-Read create_application__guideline before the first version. Declare only needed modules. When the user wants to bring results back to this conversation, offer an explicit action to place text in the chat draft. The user decides whether to send it.
+
+<authoring_protocol>
+- Read create_application__guideline before the first version. Apply its mobile design and SDK contract to the initial screen and subsequent states. Declare only needed modules.
+- When the user wants to bring results back to this conversation, offer an explicit action to place text in the chat draft. The user decides whether to send it.
+</authoring_protocol>
+
+<preflight_checklist>
+- Imagine opening this on a phone with real content. Can the user see what matters and act immediately? Spend visual detail on that focal point. Let ordinary controls recede.
+- Walk through the requested starting state, an interaction and reopening. Keep the working area clear of repeated chrome and management controls. Preserve input when interrupted.
+</preflight_checklist>
+
 Creation saves an entry. It runs only when opened. Each creation starts with independent data, even with the same id. Edit the existing sourcePath to keep data.
 ''';
 
 const _chinese = '''
 创建用户可以全屏打开、反复使用的独立 HTML 应用。应用也可以完全不需要设备能力。讲解和交互图示留在回复中。
-首次创建前先读取 create_application__guideline。仅声明所需模块。用户希望把结果带回本对话时，提供明确操作将文字放入对话草稿，由用户决定是否发送。
+
+<authoring_protocol>
+- 首次创建前先读取 create_application__guideline。首屏和后续状态都遵循其中的手机设计规范和 SDK 约定。仅声明所需模块。
+- 用户希望把结果带回本对话时，提供明确操作将文字放入对话草稿，由用户决定是否发送。
+</authoring_protocol>
+
+<preflight_checklist>
+- 想象在手机上打开已有真实内容的应用。用户能否一眼看出重点并直接操作？把视觉细节用在这个重点上，弱化常规控件。
+- 核对用户要求的初始内容、一次操作及重新打开后的状态。避免重复的外框和管理操作挤占工作区。操作中断时保留输入。
+</preflight_checklist>
+
 创建只保存入口，用户打开才运行。同一 id 再次创建也会拥有独立数据。保留原数据时请编辑已有 sourcePath。
 ''';

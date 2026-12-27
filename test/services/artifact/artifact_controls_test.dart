@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_chat/services/application/application_document.dart';
+import 'package:ai_chat/services/application/application_ui_guide.dart';
 import 'package:ai_chat/services/artifact/artifact_control_script.dart';
 import 'package:ai_chat/services/artifact/artifact_guideline_contract_builder.dart';
 import 'package:ai_chat/services/artifact/artifact_host_style_builder.dart';
@@ -34,6 +35,7 @@ const _sample = '''
   </div>
 </div>
 <dialog><p>Details</p></dialog>
+<details id="plain" style="font-size:15px"><summary>Options</summary>Extra information</details>
 <style>#custom { background: rgb(10, 22, 30); }</style>
 ''';
 
@@ -90,6 +92,14 @@ void main() {
     final wrapper = parse(app).querySelector('#artifact-root')!;
     final actual = parse(_app(theme)).querySelector('#artifact-root')!;
     expect(wrapper.localName, actual.localName);
+    for (final section in [
+      ...ApplicationUiGuide.layout,
+      ...ApplicationUiGuide.rendering,
+      ApplicationUiGuide.review,
+    ]) {
+      expect(app, contains(section));
+    }
+    expect(visual.renderingRules, isNot(contains(ApplicationUiGuide.review)));
     for (final guide in [app, visual.renderingRules.join('\n')]) {
       expect(
           guide, contains(ArtifactGuidelineContractBuilder.compositionGuide));
@@ -108,16 +118,27 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
     final html = File('${root.path}/test.html');
     // Exercise the markup the model sees inside the actual iframe document.
-    final list = parse(await applicationGuide()).querySelector('.app-list')!;
+    final patterns = parse(await applicationGuide());
+    final list = patterns.querySelector('.app-list')!;
+    list.querySelector('.app-actions')!.innerHtml =
+        '<button data-variant="quiet">Review</button>';
+    final stack = patterns.querySelector('.app-stack')!;
+    stack.querySelector('.app-value')!.text = '123456789012';
+    final field = patterns.querySelector('.app-field')!;
+    const hidden = '<section hidden class="app-stack">Hidden</section>';
     final page = _app(
         ArtifactThemeTokenMapper.fromSpec(AppThemeSpec.olivePaper()),
-        source: _sample + list.outerHtml);
+        source: _sample +
+            list.outerHtml +
+            stack.outerHtml +
+            field.outerHtml +
+            hidden);
     await html.writeAsString(page.replaceFirst('</body>', '''
 <style>html {font-size:32px} body {width:320px}</style>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   const style = el => getComputedStyle(el);
-  const summary = document.querySelector('summary');
+  const summary = document.querySelector('.app-detail summary');
   const detailAction = document.querySelector('details button');
   // A closed details element can retain descendant layout boxes in Chromium.
   const collapsed = !detailAction.checkVisibility();
@@ -127,7 +148,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const swatch = document.createElement('div');
   swatch.style.color = 'var(--app-artifact-action)';
   document.body.append(swatch);
+  const value = document.querySelector('.app-value');
+  const caption = document.querySelector('.app-stack .app-meta');
+  const field = document.querySelector('.app-field input');
   const result = {
+    nativeDisclosure: document.querySelector('#plain summary').offsetHeight>=44,
+    hierarchy: parseFloat(style(value).fontSize) > parseFloat(style(caption).fontSize),
+    spacing: value.offsetTop > caption.offsetTop + caption.offsetHeight,
+    field: field.labels.length===1 && field.offsetHeight>=44 && field.getBoundingClientRect().right<=320,
     disclosure: collapsed && summary.offsetHeight>=44 && detailAction.checkVisibility(),
     touch: all.every(e => e.offsetWidth>=44 && e.offsetHeight>=44),
     fits: document.body.scrollWidth<=320 && all.every(e => e.getBoundingClientRect().right<=320),

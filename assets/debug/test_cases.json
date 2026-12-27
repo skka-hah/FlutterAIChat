@@ -519,6 +519,94 @@
       }
     },
     {
+      "id": "application-trip-split",
+      "group": "visualization",
+      "title": "旅行分账",
+      "summary": "核对三人实际垫付与均摊差额，追加一笔再重开，检查结算对象和金额。",
+      "prompt": "帮我做个旅行分账小工具，这几天还要接着记。我们三个人，小林付了 480 元住宿，阿宁付了 156 元晚饭，我付了 84 元打车，都是三人平摊。先把这几笔记进去，随时能看最后谁该转给谁多少钱。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-packing",
+      "group": "visualization",
+      "title": "出差打包清单",
+      "summary": "勾选物品，增补和删除自定义项，重开后核对进度，再试下次出差重新打包。",
+      "prompt": "我总在出差时漏带东西。做个能反复用的打包清单吧，先帮我列好两天一夜坐高铁出差要带的东西。我自己能增删，收一件勾一件，下次出差还能重新勾。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-intervals",
+      "group": "visualization",
+      "title": "运动间歇计时",
+      "summary": "试跑短间隔，核对暂停、继续和阶段切换。修改时长，重开后检查设置。",
+      "prompt": "帮我做个在家跳绳用的间歇计时器，跳 45 秒歇 15 秒，一共 8 轮。我会把手机放在几步外看，还要能暂停和继续。时间、轮数都能调整，下次打开记得我的设置。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-split-answer",
+      "group": "visualization",
+      "title": "一次性分账",
+      "summary": "同样是分账，只核对结算对象和金额，直接阅读答案。",
+      "prompt": "小林付了 480 元住宿，阿宁付了 156 元晚饭，我付了 84 元打车，三人平摊。只用一句话告诉我谁转给谁多少钱。",
+      "tags": ["application-control", "text"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "application-reading",
       "group": "visualization",
       "title": "浇水记录的局限",

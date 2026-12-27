@@ -249,6 +249,27 @@ body {
 :where(#artifact-root h1) { font-size: 1.375rem; letter-spacing: -.02em; }
 :where(#artifact-root h2) { font-size: 1.125rem; }
 :where(#artifact-root h3) { font-size: 1rem; }
+/* Opt-in rhythm for sections and labelled fields, with room for controls
+   that have an intrinsic width. Leave unwrapped content to its author. */
+:where(.app-stack:not([hidden]), .app-field:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--app-artifact-space-5);
+  min-width: 0;
+}
+:where(.app-field) {
+  gap: var(--app-artifact-space-2);
+  font-size: .875rem;
+  font-weight: 500;
+}
+:where(.app-stack > p, .app-field > p) { margin-block: 0; }
+:where(.app-value) {
+  font-size: clamp(1.75rem, 9vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.025em;
+}
 :where(.app-meta) {
   color: var(--app-artifact-text-secondary);
   font-size: .875rem;
@@ -274,14 +295,16 @@ body {
 :where(.app-list > * + *) { border-block-start: 1px solid var(--app-artifact-border-subtle); }
 /* The summary is the tappable content. Native disclosure owns keyboard
    activation and open state, even before any application script runs. */
+:where(#artifact-root details > summary) {
+  min-height: ${touchTarget}px;
+  cursor: pointer;
+}
 :where(details.app-detail > summary:not([hidden])) {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--app-artifact-space-4);
-  min-height: ${touchTarget}px;
   list-style: none;
-  cursor: pointer;
 }
 :where(details.app-detail > summary)::-webkit-details-marker { display: none; }
 :where(details.app-detail > summary)::after {

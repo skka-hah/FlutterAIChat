@@ -108,7 +108,7 @@
 
 在 iOS 或 Android 的本地对话中，可以让助手做一个能反复打开的小工具。例如「做一个摘录本，拍一页书识别文字，我修改后可以把摘录带回这段对话」。从消息卡片或「对话文件」打开应用。创建、浏览历史和生成过程中均不运行应用脚本。只想阅读图解时，助手可以直接在正文中展示交互式可视化。
 
-- 两类成果各有独立的创建工具和创作指南，共享构图原则、HTML 文件发布、主题、按压反馈和减弱动态设置。HTML 按钮可通过 `data-variant` 选用主操作、轻量文字或图标样式。应用还能按需复用列表、空状态、操作区和对话框样式。例如用 `<details class="app-detail">` 让用户点开内容再查看次要操作。应用使用 HTML、CSS 和 JavaScript，打开时由宿主提供 `window.artifact`。业务布局和操作流程由生成的页面决定。详见[架构设计](docs/superpowers/specs/2026-12-27-html-applications.md)。
+- 两类成果各有独立的创建工具和创作指南，共享构图原则、HTML 文件发布、主题、按压反馈和减弱动态设置。HTML 按钮可通过 `data-variant` 选用主操作、轻量文字或图标样式。[应用设计指南](lib/services/application/application_ui_guide.dart)按主流手机上的实际任务组织首屏、交互和重开状态。页面可自由布局，按需复用分组、数值、输入、列表、折叠详情和对话框样式。应用使用 HTML、CSS 和 JavaScript，打开时由宿主提供 `window.artifact`。业务布局和操作流程由生成的页面决定。详见[架构设计](docs/superpowers/specs/2026-12-27-html-applications.md)。
 - HTML 可视化与应用共用[离线 Lucide 图标及许可](lib/services/artifact/artifact_icon_data.dart)。两份创作指南均可选传 `icon_queries`，每次最多 8 个英文名称或关键词，每项最多返回 3 个规范名。已知名称可直接写成 `<i data-lucide="camera">拍照</i>`。图标继承文字颜色和字号，支持动态更新和官方别名。纯图标按钮应有可读的无障碍名称及短文字后备。用 `python3 scripts/generate_lucide.py --check` 校验固定版本的全量图形、别名和索引。
 - 应用通过宿主读写每个实例最多 256 KiB 的本地 JSON 数据。编辑原文件会保留原实例及其能力范围。同名新建会从空数据开始。删除会话时清理该会话的应用数据。应用数据独立于 Agent 的文件目录。
 - 选图、拍照、单次扫码、复制、分享和带回草稿都由用户发起并在宿主界面确认。声明 `clipboard` 的应用可调用 `artifact.clipboard.writeText(text)`，仅写入成功时返回 `true`，取消返回 `null`，无法读取剪贴板。`share.text` 仅打开系统分享面板。带回的文字只追加到原对话草稿，按发送后才会提交。应用页只收到临时图片引用，识别接口返回文字或条码内容。iOS 使用 Vision，Android 使用随包提供的 ML Kit 模型。Android SDK 会收集设备信息和使用、性能指标，见 [Google 的数据说明](https://developers.google.com/ml-kit/android-data-disclosure)。
