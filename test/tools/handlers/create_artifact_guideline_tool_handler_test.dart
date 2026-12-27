@@ -80,7 +80,7 @@ void main() {
       }
     });
 
-    test('both locales expose a parameterless guideline for the host fragment',
+    test('both locales allow the full guide with or without icon discovery',
         () {
       final definition = CreateArtifactGuidelineToolHandler(
         activeThemeSpecProvider: () => AppThemeSpec.claude(),
@@ -90,8 +90,9 @@ void main() {
         final description = definition.resolveDescriptionForModel(locale);
         expect(description, contains('create_visualization'));
         expect(description, contains('#artifact-root'));
-        expect(definition.toPlannerJsonSchema(locale: locale)['required'],
-            isEmpty);
+        final schema = definition.toPlannerJsonSchema(locale: locale);
+        expect(schema['required'], isEmpty);
+        expect(schema['properties']['icon_queries']['items']['type'], 'string');
       }
     });
 

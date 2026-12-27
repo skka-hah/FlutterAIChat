@@ -1,6 +1,5 @@
 import '../../models/chat_message.dart';
 import '../../models/tool/localized_tool_text.dart';
-import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/application/capabilities.dart';
@@ -10,6 +9,7 @@ import '../../services/artifact/artifact_icons.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
+import 'artifact_icon_lookup.dart';
 
 /// Returns the current mobile application authoring contract and SDK index.
 class CreateApplicationGuidelineToolHandler extends ToolHandler {
@@ -38,7 +38,7 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
           chinese: _chinese,
         ),
         supportedPlatforms: ['android', 'ios'],
-        argumentSchema: ToolArgumentSchema(properties: {}),
+        argumentSchema: ArtifactIconLookup.schema,
       );
 
   @override
@@ -48,7 +48,7 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
     required List<ChatMessage> history,
     required DateTime now,
   }) async =>
-      ToolArgumentResolution.valid(const {});
+      ArtifactIconLookup.normalize(rawArguments);
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) async {
@@ -65,7 +65,7 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
       toolName: definition.name,
       status: ToolExecutionStatus.success,
       summary: '已读取应用创作指南',
-      data: {
+      data: ArtifactIconLookup.withMatches(context, {
         'usage':
             'For create_application write only the HTML inside #artifact-root, with inline CSS and plain JavaScript last. The host provides the page, title and exit. Work offline. No external requests, libraries, nested frames or browser storage. ${ArtifactGuidelineContractBuilder.authoringNote}',
         'layout_constraints': const [
@@ -79,7 +79,7 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
           'To retain data, Read then Edit the existing sourcePath. Editing cannot add permissions. If new modules are necessary, explain that a new creation has separate data.',
         ],
         'sdk': ApplicationCapabilities.guide(modules),
-      },
+      }),
     );
   }
 }

@@ -1,5 +1,4 @@
 import '../../models/tool/localized_tool_text.dart';
-import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/artifact/artifact_guideline_contract_builder.dart';
@@ -7,6 +6,7 @@ import '../../theme/app_theme_spec.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
+import 'artifact_icon_lookup.dart';
 
 /// Supplies the same theme and mobile authoring rules used by the preview.
 class CreateArtifactGuidelineToolHandler extends ToolHandler {
@@ -30,7 +30,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
         ),
         descriptionForModel: _englishDescription,
         supportedPlatforms: ['android', 'ios', 'macos'],
-        argumentSchema: ToolArgumentSchema(properties: {}),
+        argumentSchema: ArtifactIconLookup.schema,
         localizedDescriptionForModel: LocalizedToolText(
           english: _englishDescription,
           chinese: _chineseDescription,
@@ -44,7 +44,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
     required List history,
     required DateTime now,
   }) async {
-    return ToolArgumentResolution.valid(const <String, dynamic>{});
+    return ArtifactIconLookup.normalize(rawArguments);
   }
 
   @override
@@ -54,7 +54,7 @@ class CreateArtifactGuidelineToolHandler extends ToolHandler {
       toolName: 'create_visualization__guideline',
       status: ToolExecutionStatus.success,
       summary: '已读取可视化创作指南',
-      data: contract.toJson(),
+      data: ArtifactIconLookup.withMatches(context, contract.toJson()),
     );
   }
 }

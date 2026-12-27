@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'artifact_icon_data.dart';
 
 /// Shared, offline action icons for visualizations and standalone applications.
@@ -16,6 +14,10 @@ abstract final class ArtifactIcons {
 }
 :where(i[data-artifact-icon] > svg) { pointer-events: none; }
 :where(button, a[href]) :where(i[data-artifact-icon]) { pointer-events: none; }
+:where(i[data-artifact-label]:empty)::before {
+  content: attr(data-artifact-label);
+  font-style: normal;
+}
 </style>
 ''';
 
@@ -23,10 +25,16 @@ abstract final class ArtifactIcons {
   /// stays in place so updates keep its classes, listeners and button focus.
   /// A streaming host can also render an inert fragment before diffing it.
   static const script = '''
-/*! lucide-static 0.577.0
+/*! lucide-static $lucideVersion
 $lucideLicense*/
 (() => {
-  const icons = new Map(Object.entries($lucideGeometry));
+  // Plain charts never allocate the icon tables. Keep loading synchronous
+  // so authors can measure an icon in the same frame as createIcons().
+  let icons, aliases;
+  function loadCatalog() {
+    icons = new Map(Object.entries($lucideGeometry));
+    aliases = new Map(Object.entries($lucideAliases));
+  }
   const selector = 'i[data-lucide]';
   const templates = new Map();
   const mounted = new WeakMap();
@@ -37,7 +45,9 @@ $lucideLicense*/
   }
   function render(el) {
     if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
-    const name = el.getAttribute('data-lucide');
+    if (!icons) loadCatalog();
+    const key = el.getAttribute('data-lucide')?.trim().toLowerCase();
+    const name = aliases.get(key) || key;
     const old = mounted.get(el);
     if (old) {
       if (old.svg.parentNode === el) {
@@ -47,7 +57,17 @@ $lucideLicense*/
       el.removeAttribute('data-artifact-icon');
       mounted.delete(el);
     }
-    if (!icons.has(name) || el.firstElementChild) return;
+    el.removeAttribute('data-artifact-label');
+    if (el.firstElementChild) return;
+    if (!icons.has(name)) {
+      // Keep authored fallback text. An otherwise blank labelled control can
+      // display its own name instead of an unrelated or broken glyph.
+      const control = el.closest('button[aria-label], a[aria-label]');
+      if (key && control && !control.textContent.trim()) {
+        el.setAttribute('data-artifact-label', control.getAttribute('aria-label'));
+      }
+      return;
+    }
     if (!templates.has(name)) {
       const svg = shape('svg', {
         viewBox:'0 0 24 24', width:'100%', height:'100%', fill:'none',
@@ -92,14 +112,12 @@ $lucideLicense*/
 })();
 ''';
 
-  /// The authoring index and host renderer always use the same names.
-  static final String guide =
-      'Use icons sparingly. Use only listed Lucide names in plain HTML like '
-      '<i data-lucide="camera">Camera</i> (optional short text fallback for '
-      'unknown names, 1em, currentColor, automatic updates, no script needed). '
-      'Keep icons consistent in size. Label icon-only buttons with aria-label. '
-      'If no icon fits, use a short text label. Avoid emoji as interface icons '
-      'or decoration. Preserve symbols and emoji that are actual content. '
-      'Scope drawing styles and selectors to your own SVG. '
-      'Exact names: ${(jsonDecode(lucideGeometry) as Map).keys.join(', ')}.';
+  /// Search terms and geometry stay local even for a full-library install.
+  static const guide =
+      'Use offline Lucide $lucideVersion icons sparingly: <i data-lucide="camera">Camera</i> '
+      '(1em, currentColor, automatic updates). Use known kebab-case names directly. '
+      'If unsure, pass icon_queries to this guide for exact names. Give icon-only '
+      'buttons an aria-label and short fallback text inside i. Prefer text over '
+      'a guessed icon. Avoid emoji for controls, status and decoration, including '
+      'those made in JS. Preserve emoji in actual content. Scope SVG styles to your drawings.';
 }

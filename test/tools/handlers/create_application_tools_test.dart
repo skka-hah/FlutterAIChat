@@ -166,7 +166,10 @@ void main() {
           .buildSystemPrompt(stage: PromptStage.planner, locale: locale);
       expect(prompt, contains('create_visualization__guideline'));
       expect(prompt, contains(_guide));
-      expect(guide.toPlannerJsonSchema(locale: locale)['properties'], isEmpty);
+      final guideSchema = guide.toPlannerJsonSchema(locale: locale);
+      expect(guideSchema['required'], isEmpty);
+      expect(
+          guideSchema['properties']['icon_queries']['items']['type'], 'string');
       expect(app.resolveDescriptionForModel(locale), contains(_guide));
       expect(app.resolveDescriptionForModel(locale),
           isNot(contains('artifact.storage.get')));
@@ -185,6 +188,27 @@ void main() {
         expect(property['description'], isNotEmpty);
       }
     }
+  });
+
+  test(
+      'icon discovery survives the real tool transcript without expanding it to the catalog',
+      () async {
+    final result = await execute(_guide, {
+      'icon_queries': [
+        ' Sprout ',
+        'ship wheel',
+        'SPROUT',
+        'no-such-lucide-glyph'
+      ]
+    });
+    final matches = result.data['icon_matches'] as Map;
+    expect(matches.keys, ['sprout', 'ship wheel', 'no-such-lucide-glyph']);
+    expect(matches['no-such-lucide-glyph'], isEmpty);
+    final replay = _replay(result);
+    expect(replay, contains('sprout'));
+    expect(replay, contains('ship-wheel'));
+    expect(replay, contains('artifact.clipboard.writeText'));
+    expect(replay, isNot(contains('circle-question-mark')));
   });
 
   test(

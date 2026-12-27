@@ -57,6 +57,15 @@ class ToolResultContextProjector {
   // Preserve the contract as readable text without replaying UI or trace fields.
   String? _projectArtifactGuideline(ToolResult result) {
     final lines = <String>[];
+    final icons = result.data['icon_matches'];
+    if (icons is Map && icons.isNotEmpty) {
+      lines.add('Lucide matches (use exact names):');
+      for (final entry in icons.entries) {
+        if (entry.value is! List) continue;
+        final names = (entry.value as List).whereType<String>().join(', ');
+        lines.add('${entry.key}: ${names.isEmpty ? "no match" : names}');
+      }
+    }
     for (final key in const [
       'layout_constraints',
       'rendering_rules',
