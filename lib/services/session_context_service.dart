@@ -43,6 +43,13 @@ class SessionContextTurnSegment {
   });
 }
 
+/// One decision uses one freshly evaluated context. A compaction replaces the
+/// current turn, so its pre-boundary carriers must never reach the planner.
+typedef PlannerIteration = ({
+  List<PlannerContextCarrier> carriers,
+  ActiveTurnCompactionApplyResult? compaction,
+});
+
 class SessionContextBuildResult {
   final String modelName;
   final ResolvedModelBudget resolvedBudget;
@@ -295,6 +302,56 @@ class SessionContextService {
       currentTurnTranscript: currentTurnTranscript,
       config: config,
     );
+    return _projectCarriers(state, currentTurnId, currentTurnTranscript);
+  }
+
+  /// Check the budget and project the very same transcript for this decision.
+  /// Do not share state across a tool call, a user handoff or another session.
+  Future<PlannerIteration> preparePlannerIteration({
+    required int groupId,
+    required int currentTurnId,
+    required List<ChatEvent> currentTurnTranscript,
+    required ChatConfig config,
+  }) async {
+    final state = await buildPlannerContextState(
+      groupId: groupId,
+      currentTurnId: currentTurnId,
+      currentTurnTranscript: currentTurnTranscript,
+      config: config,
+    );
+    if (currentTurnTranscript.isNotEmpty &&
+        state.budgetEvaluation.shouldCompact) {
+      final last = currentTurnTranscript.last;
+      final boundary = last.id ?? last.sequence;
+      final prepared = await _prepareActiveTurnCompaction(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: currentTurnTranscript,
+        config: config,
+        boundaryEventId: boundary,
+        evaluated: state,
+      );
+      if (prepared != null) {
+        final result = await _persistActiveCompaction(
+          groupId: groupId,
+          currentTurnId: currentTurnId,
+          boundaryEventId: boundary,
+          prepared: prepared,
+        );
+        return (carriers: const <PlannerContextCarrier>[], compaction: result);
+      }
+    }
+    return (
+      carriers: _projectCarriers(state, currentTurnId, currentTurnTranscript),
+      compaction: null,
+    );
+  }
+
+  List<PlannerContextCarrier> _projectCarriers(
+    SessionContextBuildResult state,
+    int currentTurnId,
+    List<ChatEvent> currentTurnTranscript,
+  ) {
     final carriers = <PlannerContextCarrier>[];
 
     // (1) runtime user context (system / user messages, our-side synthesized)
@@ -364,13 +421,15 @@ class SessionContextService {
     required List<ChatEvent> currentTurnTranscript,
     required ChatConfig config,
     required int boundaryEventId,
+    SessionContextBuildResult? evaluated,
   }) async {
-    final state = await buildPlannerContextState(
-      groupId: groupId,
-      currentTurnId: currentTurnId,
-      currentTurnTranscript: currentTurnTranscript,
-      config: config,
-    );
+    final state = evaluated ??
+        await buildPlannerContextState(
+          groupId: groupId,
+          currentTurnId: currentTurnId,
+          currentTurnTranscript: currentTurnTranscript,
+          config: config,
+        );
     if (!state.budgetEvaluation.shouldCompact) {
       return null;
     }
@@ -427,6 +486,20 @@ class SessionContextService {
       boundaryEventId: boundaryEventId,
     );
     if (prepared == null) return null;
+    return _persistActiveCompaction(
+      groupId: groupId,
+      currentTurnId: currentTurnId,
+      boundaryEventId: boundaryEventId,
+      prepared: prepared,
+    );
+  }
+
+  Future<ActiveTurnCompactionApplyResult> _persistActiveCompaction({
+    required int groupId,
+    required int currentTurnId,
+    required int boundaryEventId,
+    required ({String userInput, String summaryText}) prepared,
+  }) async {
     final snapshot = SessionContextSnapshot(
       groupId: groupId,
       summaryText: prepared.summaryText,
@@ -497,25 +570,35 @@ class SessionContextService {
       return turn.status == ChatTurnStatus.completed;
     }).toList(growable: false);
 
-    final groupedHistoryEvents = await _loadHistoryEventsByTurn(
-      groupId: groupId,
-      allowedTurnIds: completedTurns.map((turn) => turn.id!).toSet(),
-    );
-    final historySegments = _buildHistorySegments(
-      historyTurns: completedTurns,
-      groupedEvents: groupedHistoryEvents,
-    );
+    // Read backwards until we have enough nonempty, projected turns. A
+    // status-only turn must not evict a real question from the recent window.
+    final window = compactionConfig.defaultRecentCompletedTurns;
+    final historySegments = <SessionContextTurnSegment>[];
+    var start = completedTurns.length;
+    while (start > 0 && historySegments.length < window) {
+      final end = start;
+      start = (end - window).clamp(0, end);
+      historySegments.insertAll(
+          0,
+          await _loadSegments(
+            groupId,
+            completedTurns.sublist(start, end),
+          ));
+    }
     final filteredCurrentTurnTranscript = _filterCurrentTurnTranscript(
       snapshot: snapshot,
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
     );
-    final userContextMessages = _userContextMessageBuilder.buildMessages(
-      memory:
-          await config.memory?.runtimeContext(filteredCurrentTurnTranscript),
-      snapshot:
-          await _runtimeUserContextService.buildSnapshot(groupId: groupId),
-    );
+    final runtimeSnapshot =
+        await _runtimeUserContextService.buildSnapshot(groupId: groupId);
+    Future<List<ChatMessage>> buildUserContext() async =>
+        _userContextMessageBuilder.buildMessages(
+          memory: await config.memory
+              ?.runtimeContext(filteredCurrentTurnTranscript),
+          snapshot: runtimeSnapshot,
+        );
+    var userContextMessages = await buildUserContext();
     final currentItems = <ModelContextItem>[
       ..._contextProjector.projectMessagesToContextItems(
         _extractRuntimeReminderMessages(currentTurn),
@@ -551,9 +634,9 @@ class SessionContextService {
     final resolvedSystemPrompt = _resolveSystemPrompt(config);
     final systemPromptTokens =
         _tokenBudgetService.estimateTextTokens(resolvedSystemPrompt);
-    final runtimeUserContextTokens =
+    var runtimeUserContextTokens =
         _tokenBudgetService.estimateMessagesTokens(userContextMessages);
-    final fixedPrefixTokens = systemPromptTokens + runtimeUserContextTokens;
+    int fixedPrefixTokens() => systemPromptTokens + runtimeUserContextTokens;
     final currentTurnTokens =
         _tokenBudgetService.estimateMessagesTokens(normalizedCurrentMessages);
 
@@ -567,34 +650,48 @@ class SessionContextService {
 
     var budget = _tokenBudgetService.evaluatePlannerBudgetForResolvedBudget(
       resolvedBudget: resolvedBudget,
-      fixedPrefixTokens: fixedPrefixTokens,
+      fixedPrefixTokens: fixedPrefixTokens(),
       summaryTokens: _resolveSnapshotTokens(activeSummary),
       recentTurnsTokens: _estimateSegmentsTokens(recentSegments),
       currentTurnTokens: currentTurnTokens,
     );
 
     if (budget.shouldCompact) {
+      // Compaction must cover all older completed turns after the snapshot.
+      if (start > 0) {
+        historySegments.insertAll(
+          0,
+          await _loadSegments(groupId, completedTurns.sublist(0, start)),
+        );
+      }
       final compactionResult = await _compactHistory(
         groupId: groupId,
         existingSnapshot: activeSummary,
         historySegments: historySegments,
         initialRecentSegments: recentSegments,
         resolvedBudget: resolvedBudget,
-        fixedPrefixTokens: fixedPrefixTokens,
+        fixedPrefixTokens: fixedPrefixTokens(),
         currentTurnTokens: currentTurnTokens,
         compactionConfig: compactionConfig,
       );
       activeSummary = compactionResult.snapshot;
       recentSegments = compactionResult.recentSegments;
       didCompactHistory = compactionResult.didCompactHistory;
+      // Summarization may outlive consent or the selected notes. Revalidate
+      // cached selections without another side request or history query.
+      if (config.memory != null) {
+        userContextMessages = await buildUserContext();
+        runtimeUserContextTokens =
+            _tokenBudgetService.estimateMessagesTokens(userContextMessages);
+      }
+      budget = _tokenBudgetService.evaluatePlannerBudgetForResolvedBudget(
+        resolvedBudget: resolvedBudget,
+        fixedPrefixTokens: fixedPrefixTokens(),
+        summaryTokens: _resolveSnapshotTokens(activeSummary),
+        recentTurnsTokens: _estimateSegmentsTokens(recentSegments),
+        currentTurnTokens: currentTurnTokens,
+      );
     }
-    budget = _tokenBudgetService.evaluatePlannerBudgetForResolvedBudget(
-      resolvedBudget: resolvedBudget,
-      fixedPrefixTokens: fixedPrefixTokens,
-      summaryTokens: _resolveSnapshotTokens(activeSummary),
-      recentTurnsTokens: _estimateSegmentsTokens(recentSegments),
-      currentTurnTokens: currentTurnTokens,
-    );
 
     return SessionContextBuildResult(
       modelName: modelName,
@@ -639,6 +736,17 @@ class SessionContextService {
     return text.toString();
   }
 
+  Future<List<SessionContextTurnSegment>> _loadSegments(
+    int groupId,
+    List<ChatTurn> turns,
+  ) async {
+    final events = await _loadHistoryEventsByTurn(
+      groupId: groupId,
+      allowedTurnIds: turns.map((turn) => turn.id!).toSet(),
+    );
+    return _buildHistorySegments(historyTurns: turns, groupedEvents: events);
+  }
+
   Future<Map<int, List<ChatEvent>>> _loadHistoryEventsByTurn({
     required int groupId,
     required Set<int> allowedTurnIds,
@@ -646,7 +754,8 @@ class SessionContextService {
     if (allowedTurnIds.isEmpty) {
       return const {};
     }
-    final events = await _chatEventRepository.listEventsByGroup(groupId);
+    final events =
+        await _chatEventRepository.listEventsForTurns(groupId, allowedTurnIds);
     final grouped = <int, List<ChatEvent>>{};
     for (final event in events) {
       if (!allowedTurnIds.contains(event.turnId)) {

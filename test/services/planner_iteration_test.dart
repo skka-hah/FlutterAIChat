@@ -1,0 +1,371 @@
+import 'dart:io';
+
+import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/context/planner_context_carrier.dart';
+import 'package:ai_chat/models/llm/base_llm.dart';
+import 'package:ai_chat/models/session/context_compaction_config.dart';
+import 'package:ai_chat/models/session/model_budget_profile.dart';
+import 'package:ai_chat/models/session/session_context_snapshot.dart';
+import 'package:ai_chat/repositories/chat_event_repository.dart';
+import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
+import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/file_tools/file_tool_budget_service.dart';
+import 'package:ai_chat/services/file_tools/file_tool_discovery_service.dart';
+import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
+import 'package:ai_chat/services/file_tools/file_tool_path_policy.dart';
+import 'package:ai_chat/services/file_tools/file_tool_read_formatter.dart';
+import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
+import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
+import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
+import 'package:ai_chat/services/memory/memory_session.dart';
+import 'package:ai_chat/services/memory/memory_store.dart';
+import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/session_context_projector.dart';
+import 'package:ai_chat/services/session_context_service.dart';
+import 'package:ai_chat/services/session_summary_service.dart';
+import 'package:ai_chat/services/session_token_budget_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  late int groupId;
+  late _CountingTurns turns;
+  late _CountingEvents events;
+  late SessionContextSnapshotRepository snapshots;
+  late SessionContextService service;
+  late List<List<String>> summaries;
+  Future<void> Function()? duringSummary;
+
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  setUp(() async {
+    final storage = DatabaseHelper(
+      databaseName:
+          'planner-iteration-${DateTime.now().microsecondsSinceEpoch}.db',
+    );
+    final db = await storage.database;
+    addTearDown(() async {
+      await db.close();
+      await databaseFactory.deleteDatabase(db.path);
+    });
+    groupId = await storage.insertGroup(ChatGroup(title: 'History'));
+    turns = _CountingTurns(storage);
+    events = _CountingEvents(storage);
+    snapshots = SessionContextSnapshotRepository(storage);
+    summaries = [];
+    duringSummary = null;
+    service = SessionContextService(
+      chatTurnRepository: turns,
+      chatEventRepository: events,
+      snapshotRepository: snapshots,
+      chatStorage: storage,
+      contextProjector: SessionContextProjector(),
+      tokenBudgetService: SessionTokenBudgetService(
+        modelBudgetRegistry: ModelBudgetRegistry(
+          fallbackProfile: const ModelBudgetProfile(
+            modelId: 'iteration-test',
+            maxContextTokens: 10000,
+            reservedOutputTokens: 500,
+            reasoningReserveTokens: 0,
+            safetyMarginTokens: 0,
+            compactionConfig: ContextCompactionConfig(
+              defaultRecentCompletedTurns: 2,
+              recentTurnsMaxRatio: 1,
+              autoCompactBufferTokens: 2000,
+            ),
+          ),
+        ),
+      ),
+      summaryService: SessionSummaryService(
+        summaryGenerator: (messages) async {
+          summaries.add(messages.map((m) => m.text).toList());
+          await duringSummary?.call();
+          return '<summary>updated digest</summary>';
+        },
+      ),
+      chatService: ChatService(llm: _Model()),
+    );
+  });
+
+  Future<int> add(String text,
+      {ChatTurnStatus status = ChatTurnStatus.completed}) async {
+    final id = await turns.createTurn(ChatTurn(
+      groupId: groupId,
+      status: status,
+      userInput: text,
+    ));
+    if (text.isNotEmpty) {
+      await events.appendUserMessage(
+          turnId: id, groupId: groupId, content: text);
+    }
+    return id;
+  }
+
+  Future<PlannerIteration> prepare(int current, {MemorySession? memory}) async {
+    return service.preparePlannerIteration(
+      groupId: groupId,
+      currentTurnId: current,
+      currentTurnTranscript: await events.listEventsByTurn(current),
+      config: ChatConfig(systemPrompt: '', memory: memory),
+    );
+  }
+
+  List<String> texts(PlannerIteration result) => result.carriers
+      .whereType<SyntheticCarrier>()
+      .map((c) => c.content)
+      .toList();
+
+  test(
+      'one history read per decision, including new tool evidence on the next step',
+      () async {
+    await add('outside window');
+    final first = await add('first');
+    await add('failed', status: ChatTurnStatus.failed);
+    final second = await add('second');
+    final current = await add('research', status: ChatTurnStatus.running);
+    await add('later turn');
+
+    final before = await prepare(current);
+    expect(turns.reads, 1);
+    expect(events.batches.single, {first, second});
+    expect(texts(before), containsAllInOrder(['first', 'second', 'research']));
+    expect(before.compaction, isNull);
+
+    await events.appendAssistantTurnSnapshot(
+      groupId: groupId,
+      turnId: current,
+      apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+      rawAssistantMessageJson: const {
+        'role': 'assistant',
+        'tool_calls': [
+          {
+            'id': 'call_1',
+            'type': 'function',
+            'function': {
+              'name': 'web_search',
+              'arguments': '{"query":"museum"}'
+            }
+          },
+        ],
+      },
+    );
+    await events.appendToolResult(
+      groupId: groupId,
+      turnId: current,
+      content: 'UI summary',
+      payloadJson: const {
+        'providerCallId': 'call_1',
+        'toolName': 'web_search',
+        'status': 'success',
+        'data': {
+          'results': [
+            {'title': 'Museum', 'snippet': 'Open on Sundays'}
+          ]
+        },
+      },
+    );
+    final after = await prepare(current);
+    expect(turns.reads, 2);
+    expect(events.batches, [
+      {first, second},
+      {first, second}
+    ]);
+    expect(after.carriers.length, before.carriers.length + 2);
+    expect(
+        after.carriers[after.carriers.length - 2], isA<RawAssistantCarrier>());
+    final tool = after.carriers.last as SyntheticCarrier;
+    expect(tool.role, SyntheticRole.toolResult);
+    expect(tool.toolCallId, 'call_1');
+    expect(tool.content, contains('Open on Sundays'));
+    expect(tool.content, isNot(contains('UI summary')));
+    expect(summaries, isEmpty);
+  });
+
+  test(
+      'empty and status-only turns trigger backfill until two useful turns are found',
+      () async {
+    await add('too old');
+    final previous = await add('previous');
+    final empty = await add('');
+    final statusOnly = await add('');
+    await events.appendTurnStatus(
+        turnId: statusOnly, groupId: groupId, content: 'done');
+    final last = await add('last');
+    final current = await add('continue', status: ChatTurnStatus.running);
+
+    final result = await prepare(current);
+    expect(texts(result), containsAllInOrder(['previous', 'last', 'continue']));
+    expect(events.batches.first, {statusOnly, last});
+    expect(events.batches.expand((ids) => ids),
+        unorderedEquals([previous, empty, statusOnly, last]));
+    expect(turns.reads, 1);
+    expect(summaries, isEmpty);
+  });
+
+  test(
+      'compaction includes the entire uncovered prefix exactly once, then advances the snapshot',
+      () async {
+    final covered = await add('already covered');
+    await snapshots.upsertLatest(SessionContextSnapshot(
+      groupId: groupId,
+      summaryText: 'earlier digest',
+      coveredUntilTurnId: covered,
+    ));
+    final older = await add('older');
+    await add('cancelled', status: ChatTurnStatus.cancelled);
+    final middle = await add('middle');
+    // 8k carrier tokens fit the recent-turn cap but trigger compaction.
+    final longText = 'history ' * 4000;
+    final boundary = await add(longText);
+    final kept = await add('keep');
+    final current = await add('current', status: ChatTurnStatus.running);
+
+    final result = await prepare(current);
+    expect(result.compaction, isNull);
+    expect(turns.reads, 1);
+    expect(events.batches.expand((ids) => ids),
+        unorderedEquals([older, middle, boundary, kept]));
+    expect(summaries.single.skip(1),
+        ['earlier digest', 'older', 'middle', longText.trim()]);
+    expect((await snapshots.getLatestByGroup(groupId))!.coveredUntilTurnId,
+        boundary);
+    expect(texts(result),
+        containsAllInOrder([contains('updated digest'), 'keep', 'current']));
+    expect(texts(result), isNot(contains('older')));
+
+    events.batches.clear();
+    final next = await prepare(current);
+    expect(events.batches.single, {kept});
+    expect(summaries, hasLength(1));
+    expect(texts(next),
+        containsAllInOrder([contains('updated digest'), 'keep', 'current']));
+  });
+
+  for (final change in ['pause', 'delete', 'unchanged']) {
+    test('memory during history summarization: $change', () async {
+      final store = await _memoryStore();
+      const note = 'Use metric units for hiking distances';
+      await store.save(
+        name: 'Hiking',
+        description: 'Route units',
+        type: 'user',
+        text: note,
+      );
+      final topic = (await store.list()).single;
+      var enabled = true;
+      var selections = 0;
+      final memory = MemorySession(
+        store: store,
+        canRecall: () async => enabled,
+        canSave: () async => false,
+        decide: (_, __) async {
+          selections++;
+          return '{"ignore":false,"ids":[0]}';
+        },
+      );
+      await add('history ' * 4000);
+      await add('keep');
+      final current = await add('Plan a hike', status: ChatTurnStatus.running);
+      // Interleave a settings action between recall and the summary response.
+      duringSummary = () async {
+        if (change == 'pause') enabled = false;
+        if (change == 'delete') await store.delete(topic);
+      };
+
+      final result = await prepare(current, memory: memory);
+      expect(selections, 1);
+      expect(summaries.single.join(), isNot(contains(note)));
+      expect(result.compaction, isNull);
+      expect(
+          texts(result),
+          containsAllInOrder(
+              [contains('updated digest'), 'keep', 'Plan a hike']));
+      expect(texts(result).join(),
+          change == 'unchanged' ? contains(note) : isNot(contains(note)));
+      expect(turns.reads, 1);
+    });
+  }
+
+  test(
+      'active-turn compaction reuses the evaluated state and records the exact event boundary',
+      () async {
+    final current =
+        await add('Summarize my notes', status: ChatTurnStatus.running);
+    final event = await events.appendUserMessage(
+      turnId: current,
+      groupId: groupId,
+      kind: ChatEventUserMessageKind.followUp,
+      content: 'x' * 11000,
+    );
+    final result = await prepare(current);
+    expect(turns.reads, 1);
+    expect(events.batches, isEmpty);
+    expect(result.carriers, isEmpty);
+    expect(result.compaction!.coveredUntilTurnId, current);
+    expect(result.compaction!.coveredUntilEventId, event.id);
+    expect((await snapshots.getLatestByGroup(groupId))!.coveredUntilEventId,
+        event.id);
+    expect(summaries, hasLength(1));
+  });
+}
+
+Future<MemoryStore> _memoryStore() async {
+  final directory = await Directory.systemTemp.createTemp('planner-memory-');
+  addTearDown(() => directory.delete(recursive: true));
+  final root = FileToolRootService(rootDirectory: directory);
+  final policy = FileToolPathPolicy(rootService: root);
+  final guard = FileToolSessionGuard();
+  return MemoryStore(FileToolHostAdapters(
+    rootService: root,
+    sessionGuard: guard,
+    pathPolicy: policy,
+    budgetService: const FileToolBudgetService(),
+    readFormatter: const FileToolReadFormatter(),
+    discoveryService:
+        FileToolDiscoveryService(rootService: root, pathPolicy: policy),
+    writeService: FileToolWriteService(rootService: root, sessionGuard: guard),
+  ));
+}
+
+class _CountingTurns extends ChatTurnRepository {
+  _CountingTurns(super.storage);
+
+  int reads = 0;
+
+  @override
+  Future<List<ChatTurn>> getTurnsByGroup(int groupId) {
+    reads++;
+    return super.getTurnsByGroup(groupId);
+  }
+}
+
+class _CountingEvents extends ChatEventRepository {
+  _CountingEvents(super.storage);
+
+  final batches = <Set<int>>[];
+
+  @override
+  Future<List<ChatEvent>> listEventsForTurns(int groupId, Set<int> turnIds) {
+    batches.add(Set.of(turnIds));
+    return super.listEventsForTurns(groupId, turnIds);
+  }
+
+  @override
+  Future<List<ChatEvent>> listEventsByGroup(int groupId) =>
+      throw StateError('Planner should not read every event in the group');
+}
+
+class _Model implements BaseLLM {
+  @override
+  String getModelName(ChatConfig config) => 'iteration-test';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}

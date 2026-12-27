@@ -5291,7 +5291,7 @@ class _StubSessionContextService extends SessionContextService {
   }
 
   @override
-  Future<List<PlannerContextCarrier>> buildPlannerCarriers({
+  Future<PlannerIteration> preparePlannerIteration({
     required int groupId,
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
@@ -5303,13 +5303,14 @@ class _StubSessionContextService extends SessionContextService {
       currentTurnTranscript: currentTurnTranscript,
       config: config,
     );
-    return messages
+    final carriers = messages
         .map(
           (message) => message.role == MessageRole.system
               ? SyntheticCarrier.system(message.text)
               : SyntheticCarrier.user(message.text),
         )
         .toList(growable: false);
+    return (carriers: carriers, compaction: null);
   }
 }
 

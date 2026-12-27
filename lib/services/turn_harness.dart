@@ -469,12 +469,18 @@ class TurnHarness {
         yield event;
       }
       final transcript = await _transcriptBuilderService.loadTranscript(turnId);
-      final compactionRestart = await _maybeAutoCompactAndRestart(
-        turn: currentTurn,
-        transcript: transcript,
+      final prepared = await _sessionContextService?.preparePlannerIteration(
+        groupId: currentTurn.groupId,
+        currentTurnId: turnId,
+        currentTurnTranscript: transcript,
         config: config,
       );
-      if (compactionRestart != null) {
+      if (prepared?.compaction case final compaction?) {
+        final compactionRestart = await _restartCompactedTurn(
+          turn: currentTurn,
+          compactionResult: compaction,
+          config: config,
+        );
         if (compactionRestart.boundaryEvent != null) {
           yield compactionRestart.boundaryEvent!;
         }
@@ -508,12 +514,7 @@ class TurnHarness {
       final steps = _stepRepository == null
           ? <ChatTurnStep>[]
           : await _stepRepository!.listSteps(turnId);
-      final carriers = await _buildPlannerCarriers(
-        groupId: currentTurn.groupId,
-        currentTurnId: turnId,
-        currentTurnTranscript: transcript,
-        config: config,
-      );
+      final carriers = prepared?.carriers ?? _fallbackPlannerCarriers(transcript);
       final group = await _chatStorage.getGroupById(currentTurn.groupId);
       if (group == null) {
         throw StateError(
@@ -908,32 +909,11 @@ class TurnHarness {
     ];
   }
 
-  Future<_AutoCompactionRestartResult?> _maybeAutoCompactAndRestart({
+  Future<_AutoCompactionRestartResult> _restartCompactedTurn({
     required ChatTurn turn,
-    required List<ChatEvent> transcript,
+    required ActiveTurnCompactionApplyResult compactionResult,
     required ChatConfig config,
   }) async {
-    final sessionContextService = _sessionContextService;
-    if (sessionContextService == null || transcript.isEmpty) {
-      return null;
-    }
-    final boundaryEventId = _resolveAutoCompactionBoundaryEventId(transcript);
-    if (boundaryEventId == null) {
-      return null;
-    }
-
-    final compactionResult =
-        await sessionContextService.applyActiveTurnCompaction(
-      groupId: turn.groupId,
-      currentTurnId: turn.id!,
-      currentTurnTranscript: transcript,
-      config: config,
-      boundaryEventId: boundaryEventId,
-    );
-    if (compactionResult == null) {
-      return null;
-    }
-
     await _turnRepository.markCompleted(
       turn.id!,
       stopReason: 'auto_compacted_continue',
@@ -961,14 +941,6 @@ class TurnHarness {
     );
   }
 
-  int? _resolveAutoCompactionBoundaryEventId(List<ChatEvent> transcript) {
-    if (transcript.isEmpty) {
-      return null;
-    }
-    final lastEvent = transcript.last;
-    return lastEvent.id ?? lastEvent.sequence;
-  }
-
   Map<String, dynamic>? _buildContinuationProviderState(ChatTurn turn) {
     final runtimeContext =
         turn.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
@@ -979,24 +951,6 @@ class TurnHarness {
       SessionRuntimeMarkerService.runtimeContextKey:
           Map<String, dynamic>.from(runtimeContext),
     };
-  }
-
-  Future<List<PlannerContextCarrier>> _buildPlannerCarriers({
-    required int groupId,
-    required int currentTurnId,
-    required List<ChatEvent> currentTurnTranscript,
-    required ChatConfig config,
-  }) async {
-    final sessionContextService = _sessionContextService;
-    if (sessionContextService != null) {
-      return sessionContextService.buildPlannerCarriers(
-        groupId: groupId,
-        currentTurnId: currentTurnId,
-        currentTurnTranscript: currentTurnTranscript,
-        config: config,
-      );
-    }
-    return _fallbackPlannerCarriers(currentTurnTranscript);
   }
 
   List<PlannerContextCarrier> _fallbackPlannerCarriers(
