@@ -38,7 +38,8 @@ abstract final class ApplicationCapabilities {
 
   /// Module names are scoped to the current policy, not OS permission grants.
   static Set<String> available(Set<String> blockedTools) => {
-        if (!blockedTools.contains('create_application'))
+        if (!blockedTools.contains('create_application') &&
+            !blockedTools.contains('create_application__guideline'))
           for (final module in modules)
             if (module != 'share' || !blockedTools.contains('share_result'))
               module,
@@ -57,7 +58,7 @@ abstract final class ApplicationCapabilities {
             'List needed modules in uses (storage and haptics are implicit). '
             'All methods below return Promises. Use user controls for device actions. '
             'Handle null on cancellation and catch errors by code (denied, unavailable, invalid_argument, busy, not_found, quota_exceeded, failed). '
-            'Storage keys are 1–128 characters. ImageRef is an opaque temporary id for OCR.',
+            'Use a fresh tap for each photo, scan, share or chat call. Text is limited to 24,000 characters. Storage keys are 1–128 characters. ImageRef is an opaque temporary id for OCR.',
         for (final name in methods(available))
           'artifact.$name${_signatures[name]}',
       ].join('\n');
