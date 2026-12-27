@@ -134,7 +134,8 @@ Prefer Android edge-to-edge guidance for this task.
       expect(result.data['instructionBody'], contains('# Workflow'));
     });
 
-    test('execute reuses duplicate skill invocation in the same turn by default',
+    test(
+        'execute reuses duplicate skill invocation in the same turn by default',
         () async {
       final result = await handler.execute(
         ToolExecutionContext(
@@ -164,7 +165,8 @@ Prefer Android edge-to-edge guidance for this task.
       );
 
       expect(result.status, ToolExecutionStatus.success);
-      expect(result.summary, 'Skill reused: edge-to-edge');
+      expect(result.summary, contains('edge-to-edge'));
+      expect(result.data, isNot(contains('instructionBody')));
       expect(result.data['skillId'], 'edge-to-edge');
       expect(result.data['duplicateInvocation'], isTrue);
       expect(result.data['reloadPerformed'], isFalse);
@@ -205,7 +207,8 @@ Prefer Android edge-to-edge guidance for this task.
       );
 
       expect(result.status, ToolExecutionStatus.success);
-      expect(result.summary, 'Skill reloaded: edge-to-edge');
+      expect(result.summary, contains('edge-to-edge'));
+      expect(result.data['instructionBody'], contains('# Workflow'));
       expect(result.data['skillId'], 'edge-to-edge');
       expect(result.data['duplicateInvocation'], isTrue);
       expect(result.data['reloadPerformed'], isTrue);
