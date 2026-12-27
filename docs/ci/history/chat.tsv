@@ -18,7 +18,7 @@ e42fbed,90d2ec7	提问卡内部列表吞掉时间线的滚动手势	test/widgets
 ce0617c	重复稳定键导致滚动列表复用错误行	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering ambiguous timeline keys cannot relocate a sliver child	冲突键不参与重定位，唯一键仍可定位到正确槽位
 e8f5eea,9c171b7,b73ebbb	新增回复时所有历史行一起重播入场动画	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering appending a reply animates only the new timeline row	追加消息后仅新增行启动动画
 32881ea,0117ba2,af9ecd2,1d6fd20	无有效消息的草稿也会持久化为空会话	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator only the first nonempty request persists and names a draft group	空白输入不建组，首条有效消息只新增一组并用其命名
-32881ea,0117ba2,af9ecd2,1d6fd20	新草稿在侧栏消失或排在已存会话之后	test/widgets/chat_drawer_test.dart	conversation list the selected draft precedes saved conversations only once	草稿只出现一次且在首位选中，切回已存会话后消失
+32881ea,0117ba2,af9ecd2,1d6fd20	新草稿在侧栏消失或排在已存会话之后	test/widgets/chat_drawer_test.dart	conversation list the selected draft precedes saved conversations only once	草稿只出现一次、排在已存会话前且有选中语义，切回已存会话后消失
 26d9541,4d4b6b8	流式推理在内存更新但重新打开后丢失	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator a completed reply persists all reasoning deltas across reload	重新读库后助手消息保留全部推理分段
 ee40331,f1fbe27	自动摘要误覆盖以新对话开头的自定义标题	test/controllers/chat_summary_controller_test.dart	DefaultChatSummaryController.isDefaultTitle rejects user-customized titles starting with 新对话	用户自定义前缀标题不匹配系统默认名称
 ee40331,f1fbe27,5fa3083	切换会话后摘要定时器影响其他对话	test/controllers/chat_summary_controller_test.dart	background summary timer renames only the originating group	A 到期只读取并重命名 A，单独取消 B 后不会继续摘要
@@ -44,9 +44,9 @@ cc9a0f5,c2c6d33	等待用户确认时发送事务提前结束	test/providers/cha
 6e2fb5e,8bbcd02	同一步骤下多个提供方调用被合为一张工具卡	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector a shared ledger step keeps different provider calls separate	共用步骤的两个调用各自保留，仅更新匹配的调用
 7c9747f,9e1ccdc,2446b43,a1255e4	连续写入不同文件误合并为同一条工作流	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector sequential writes to different files remain distinct	不同文件的写入分别保留展示块
 7e7dcdd,8d991d3	工具结果与已完成的工作流卡重复展示	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector result replaces the matching workflow block by default	结果默认替换对应工作流卡
-1746135,069f663	已完成工具名称继续出现在运行状态尾部	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering completed tool falls back to planning text instead of stale tool text	工具返回后显示下一步规划状态而非旧工具名称
+1746135,069f663	已完成工具名称继续出现在运行状态尾部	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering completed tool falls back to planning text instead of stale tool text	工具执行时状态可见，返回后切到规划状态并移除旧提示
 00f4b9b,5255841	网页读取卡片无法展开查看完整结果	test/widgets/tool_renderers/fetch_webpage_tool_cards_test.dart	fetch_webpage tool cards result card opens bottom sheet and shows markdown content sections	点击结果后打开详情并展示正文分区
-e8a2a13	多题确认时未作答就能进入下一题	test/widgets/interaction/ask_user_question_card_test.dart	selecting an option enables next question action	未作答时禁用下一步，选择答案后启用
+e8a2a13	多题确认时未作答就能进入下一题	test/widgets/interaction/ask_user_question_card_test.dart	selecting an option enables next question action	未作答点击仍停在首题，选答后可前进并保留答案
 d813ec3,fc283f7	已处理的问题仍在当前时间线等待作答	test/pages/chat_page_test.dart	resolved ask-user-question prompt does not stay active in timeline	已解决的提问不再展示活动输入卡
 9ae8b28,4101848,84e444e,3b43952	流式预览交接时同一段回答显示两次	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService hides runtime text preview once persisted final response carries same logicalId	相同逻辑标识的正式回答到达后移除预览
 9ae8b28,3b43952	流式内容移交时重新创建推理行	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering runtime reasoning preview reuses the same row element after truth takeover	正式记录接管时复用原推理行的元素

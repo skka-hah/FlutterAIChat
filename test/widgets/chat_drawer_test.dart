@@ -48,25 +48,24 @@ void main() {
       final scope = await pumpGroups(tester);
       final selection = scope.read(currentGroupProvider.notifier);
       final saved = selection.state!;
+      final savedGroups = scope.read(groupsProvider);
       selection.state = ChatGroup(title: 'Unsent question');
       await tester.pumpAndSettle();
       final draft = find.text('Unsent question');
-      final first = find.text(saved.title);
-      bool selected(Finder title) => tester
-          .widget<ListTile>(
-            find.ancestor(of: title, matching: find.byType(ListTile)),
-          )
-          .selected;
-
       expect(draft, findsOneWidget);
-      expect(
-          tester.getTopLeft(draft).dy, lessThan(tester.getTopLeft(first).dy));
-      expect(selected(draft), isTrue);
-      expect(selected(first), isFalse);
+      expect(tester.getSemantics(draft), containsSemantics(isSelected: true));
+      for (final group in savedGroups) {
+        final title = find.text(group.title);
+        expect(
+            tester.getTopLeft(draft).dy, lessThan(tester.getTopLeft(title).dy));
+        expect(
+            tester.getSemantics(title), containsSemantics(isSelected: false));
+      }
       selection.state = saved;
       await tester.pumpAndSettle();
       expect(draft, findsNothing);
-      expect(selected(first), isTrue);
+      expect(tester.getSemantics(find.text(saved.title)),
+          containsSemantics(isSelected: true));
     });
 
     testWidgets(

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
@@ -15,6 +17,7 @@ import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
@@ -1354,127 +1357,99 @@ void main() {
       );
     });
 
-    testWidgets(
-        'runtime preview block keeps the same timeline row key when updatedAt changes',
-        (tester) async {
-      const previewBlockId = 'preview_message:tool:call_preview_1';
-      final initialPreviewState = RuntimeStreamingPreviewState(
-        messages: [
-          RuntimeStreamingPreviewMessage(
-            messageId: 'preview_message',
-            createdAt: DateTime(2026, 5, 29, 14, 0, 0),
-            updatedAt: DateTime(2026, 5, 29, 14, 0, 0),
-            blocks: [
-              RuntimeStreamingPreviewBlock(
-                contentBlockId: previewBlockId,
-                blockType: StreamingContentBlockType.toolUse,
-                createdAt: DateTime(2026, 5, 29, 14, 0, 0),
-                updatedAt: DateTime(2026, 5, 29, 14, 0, 0),
-                toolUseId: 'call_preview_1',
-                toolName: 'create_artifact',
-                text:
-                    '{"id":"demo-artifact","type":"html","title":"Demo","source":"<div>1</div>"}',
-              ),
-            ],
-          ),
-        ],
-      );
+    RuntimeStreamingPreviewState previewForCall(
+      String call, {
+      int second = 0,
+      String source = '<div>1</div>',
+    }) {
+      final start = DateTime(2026, 5, 29, 14);
+      final updated = start.add(Duration(seconds: second));
+      return RuntimeStreamingPreviewState(messages: [
+        RuntimeStreamingPreviewMessage(
+          messageId: 'preview_message',
+          createdAt: start,
+          updatedAt: updated,
+          blocks: [
+            RuntimeStreamingPreviewBlock(
+              contentBlockId: 'preview_message:block:0',
+              blockType: StreamingContentBlockType.toolUse,
+              createdAt: start,
+              updatedAt: updated,
+              toolUseId: call,
+              toolName: 'create_artifact',
+              text: jsonEncode({
+                'id': 'demo',
+                'type': 'html',
+                'title': 'Demo',
+                'source': source,
+              }),
+            ),
+          ],
+        ),
+      ]);
+    }
 
+    Future<RuntimeStreamingPreviewController> pumpPreview(
+        WidgetTester tester) async {
       await _pumpMessageList(
         tester,
         messages: [
-          ChatMessage(
+          _buildMessage(
             id: 1,
             text: '做个 artifact',
             role: MessageRole.user,
-            status: MessageStatus.completed,
             contentType: MessageContentType.plainText,
           ),
         ],
-        runtimePreviewState: initialPreviewState,
+        runtimePreviewState: previewForCall('call_1'),
       );
+      return ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      ).read(selectedRuntimeStreamingPreviewNotifierProvider);
+    }
 
-      expect(
-        find.byKey(const ValueKey('timeline-block-artifact:call_preview_1')),
-        findsOneWidget,
-      );
+    testWidgets(
+        'runtime preview block keeps the same timeline row key when updatedAt changes',
+        (tester) async {
+      final notifier = await pumpPreview(tester);
+      final preview = find.byType(ArtifactPreviewSurface);
+      final row =
+          find.ancestor(of: preview, matching: find.byType(ChatTimelineRow));
+      final initialRow = tester.element(row);
+      final initialPreview = tester.element(preview);
 
-      final updatedPreviewState = RuntimeStreamingPreviewState(
-        messages: [
-          RuntimeStreamingPreviewMessage(
-            messageId: 'preview_message',
-            createdAt: DateTime(2026, 5, 29, 14, 0, 0),
-            updatedAt: DateTime(2026, 5, 29, 14, 0, 1),
-            blocks: [
-              RuntimeStreamingPreviewBlock(
-                contentBlockId: previewBlockId,
-                blockType: StreamingContentBlockType.toolUse,
-                createdAt: DateTime(2026, 5, 29, 14, 0, 0),
-                updatedAt: DateTime(2026, 5, 29, 14, 0, 1),
-                toolUseId: 'call_preview_1',
-                toolName: 'create_artifact',
-                text:
-                    '{"id":"demo-artifact","type":"html","title":"Demo","source":"<div>12</div>"}',
-              ),
-            ],
-          ),
-        ],
-      );
-
-      final element = tester.element(find.byType(ChatMessageList));
-      final container = ProviderScope.containerOf(element);
-      final notifier =
-          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
-      notifier.state = updatedPreviewState;
+      const update = '<div>12</div>';
+      notifier.state = previewForCall('call_1', second: 1, source: update);
       await tester.pump();
 
-      expect(
-        find.byKey(const ValueKey('timeline-block-artifact:call_preview_1')),
-        findsOneWidget,
-      );
+      expect(tester.widget<ArtifactPreviewSurface>(preview).source, update);
+      expect(tester.element(row), same(initialRow));
+      expect(tester.element(preview), same(initialPreview));
     });
 
     testWidgets(
         'runtime artifact preview row key uses provider call logical identity',
         (tester) async {
-      await _pumpMessageList(
-        tester,
-        messages: [
-          ChatMessage(
-            id: 1,
-            text: '做个 artifact',
-            role: MessageRole.user,
-            status: MessageStatus.completed,
-            contentType: MessageContentType.plainText,
-          ),
-        ],
-        runtimePreviewState: RuntimeStreamingPreviewState(
-          messages: [
-            RuntimeStreamingPreviewMessage(
-              messageId: 'preview_message',
-              createdAt: DateTime(2026, 5, 29, 14, 0, 0),
-              updatedAt: DateTime(2026, 5, 29, 14, 0, 0),
-              blocks: [
-                RuntimeStreamingPreviewBlock(
-                  contentBlockId: 'preview_message:tool:call_preview_1',
-                  blockType: StreamingContentBlockType.toolUse,
-                  createdAt: DateTime(2026, 5, 29, 14, 0, 0),
-                  updatedAt: DateTime(2026, 5, 29, 14, 0, 0),
-                  toolUseId: 'call_preview_1',
-                  toolName: 'create_artifact',
-                  text:
-                      '{"id":"demo-artifact","type":"html","title":"Demo","source":"<div>1</div>"}',
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
+      final notifier = await pumpPreview(tester);
+      final preview = find.byType(ArtifactPreviewSurface);
+      final row =
+          find.ancestor(of: preview, matching: find.byType(ChatTimelineRow));
+      final initialRow = tester.element(row);
+      expect(tester.widget<ArtifactPreviewSurface>(preview).providerCallId,
+          'call_1');
 
-      expect(
-        find.byKey(const ValueKey('timeline-block-artifact:call_preview_1')),
-        findsOneWidget,
-      );
+      notifier.state = previewForCall('call_1', second: 1);
+      await tester.pump();
+      expect(tester.element(row), same(initialRow));
+
+      // Identical document, block and timestamps from a different call.
+      notifier.state = previewForCall('call_2', second: 1);
+      await tester.pump();
+
+      expect(tester.widget<ArtifactPreviewSurface>(preview).providerCallId,
+          'call_2');
+      expect(tester.element(row), isNot(same(initialRow)));
     });
 
     testWidgets(
@@ -1983,7 +1958,19 @@ void main() {
               requiresConfirmation: false,
             ).toJson(),
           ),
-          _buildMessage(
+        ],
+        sendPhase: ChatSendPhase.executingTool,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      );
+      final running = container.read(activeTurnStatusPresentationProvider)!;
+      expect(running.phase, ActiveTurnStatusPhase.executingTool);
+      expect(running.toolName, 'web_search');
+      expect(find.textContaining(running.text), findsOneWidget);
+
+      container.read(selectedMessagesNotifierProvider).addMessage(_buildMessage(
             text: '已找到 5 条结果',
             role: MessageRole.assistant,
             contentType: MessageContentType.toolResult,
@@ -1992,15 +1979,17 @@ void main() {
               status: ToolExecutionStatus.success,
               summary: '已找到 5 条结果',
             ).toJson(),
-          ),
-        ],
-        sendPhase: ChatSendPhase.executingTool,
-      );
+          ));
+      await tester.pump();
+      final theme = Theme.of(tester.element(find.byType(ChatMessageList)));
+      await tester.pump(theme.extension<AppMotion>()!.standard);
 
-      expect(find.byKey(const ValueKey('latest-message-running-tail')),
-          findsOneWidget);
-      expect(find.text('正在规划下一步'), findsOneWidget);
-      expect(find.text('正在联网搜索'), findsNothing);
+      final next = container.read(activeTurnStatusPresentationProvider)!;
+      expect(next.phase, ActiveTurnStatusPhase.planning);
+      expect(next.text.trim(), isNotEmpty);
+      expect(next.text, isNot(running.text));
+      expect(find.textContaining(next.text), findsOneWidget);
+      expect(find.textContaining(running.text), findsNothing);
     });
 
     testWidgets('external action tool result renders as inline step row',
@@ -3156,28 +3145,50 @@ void main() {
     }
 
     testWidgets('copy feedback clears the bottom composer area', (tester) async {
+      const original = 'Copy  **this**\n  第二行';
+      const overlayHeight = 96.0;
       final messenger = tester.binding.defaultBinaryMessenger;
+      final writes = <String>[];
       messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes.add((call.arguments as Map)['text'] as String);
+        }
         return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(
           SystemChannels.platform, null));
       await _pumpMessageList(tester, messages: [
         _buildMessage(
-          text: 'Copy this message',
+          text: original,
           role: MessageRole.user,
           contentType: MessageContentType.plainText,
         ),
       ]);
-      await tester.longPress(find.text('Copy this message').first);
+      final timeline = find.byType(ChatMessageList);
+      final scope =
+          ProviderScope.containerOf(tester.element(timeline), listen: false);
+      scope.read(chatBottomOverlayHeightProvider.notifier).state =
+          overlayHeight;
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text(original));
       await tester.pumpAndSettle();
       await tester.tap(find.text('复制'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-      final feedback = find.text('已复制到剪贴板');
+      await tester.pumpAndSettle();
+
+      expect(writes, [original]);
+      final feedback = find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics && widget.properties.liveRegion == true,
+        ),
+        matching: find.textContaining(RegExp(r'\S'), findRichText: true),
+      );
       expect(feedback, findsOneWidget);
-      final bottom = tester.getBottomLeft(find.byType(Scaffold)).dy;
-      expect(tester.getBottomLeft(feedback).dy, lessThan(bottom - kToolbarHeight));
+      final visibleArea = tester.getRect(timeline);
+      final notice = tester.getRect(feedback);
+      expect(notice.top, greaterThanOrEqualTo(visibleArea.top));
+      expect(
+          notice.bottom, lessThanOrEqualTo(visibleArea.bottom - overlayHeight));
     });
 
     testWidgets('user anchor does not expose structured output action', (
