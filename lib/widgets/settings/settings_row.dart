@@ -16,6 +16,9 @@ class SettingsRow extends StatefulWidget {
   final EdgeInsetsGeometry? padding;
   final VoidCallback? onTap;
 
+  /// Direction of the disclosure, used only when the row has an action.
+  final IconData disclosureIcon;
+
   const SettingsRow({
     super.key,
     required this.title,
@@ -24,6 +27,7 @@ class SettingsRow extends StatefulWidget {
     this.leading,
     this.padding,
     this.onTap,
+    this.disclosureIcon = Icons.chevron_right_rounded,
   });
 
   /// Let the full row toggle the compact switch, with one focusable control.
@@ -78,7 +82,13 @@ class _SettingsRowState extends State<SettingsRow> {
     );
 
     final content = LayoutBuilder(builder: (context, constraints) {
-      final compact =
+      // A switch or a disclosure alone has a fixed width. Keep it next to
+      // the title at large type sizes and let only the text wrap.
+      final fixedTrailing = switch (widget.trailing) {
+        AppCompactSwitch() || SizedBox(width: 0, height: 0) => true,
+        _ => false,
+      };
+      final compact = !fixedTrailing &&
           constraints.maxWidth < MediaQuery.textScalerOf(context).scale(185);
       final detail = Row(
         mainAxisSize: MainAxisSize.min,
@@ -86,8 +96,7 @@ class _SettingsRowState extends State<SettingsRow> {
           Flexible(child: widget.trailing),
           if (isAction) ...[
             SizedBox(width: spacing.xs),
-            Icon(Icons.chevron_right_rounded,
-                size: 17, color: colors.secondaryText),
+            Icon(widget.disclosureIcon, size: 17, color: colors.secondaryText),
           ],
         ],
       );

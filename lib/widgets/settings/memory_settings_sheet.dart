@@ -34,7 +34,6 @@ class MemorySettingsRow extends ConsumerWidget {
       onTap: () => showAppBottomSheet<void>(
         context: context,
         title: '长期记忆',
-        subtitle: '默认手动管理。开启下方功能后，本轮用户文字与记忆索引会交给对话的辅助模型处理，可能产生额外费用。',
         mode: AppBottomSheetMode.adaptive,
         body: const _MemorySheet(),
       ),
@@ -60,7 +59,13 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
       mode: AppBottomSheetMode.adaptive,
       body: _Editor(store: _store, topic: topic),
     );
-    if (mounted && changed == true) setState(() => _topics = _store.list());
+    if (mounted && changed == true) _reload();
+  }
+
+  void _reload() {
+    setState(() {
+      _topics = _store.list();
+    });
   }
 
   Future<void> _access({bool? recall, bool? save}) async {
@@ -78,29 +83,31 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
     final muted = context.uiType(13, color: spec.secondaryText);
     return ListView(
       shrinkWrap: true,
-      padding: EdgeInsets.only(bottom: spacing.lg),
+      padding:
+          EdgeInsets.fromLTRB(spacing.lg, spacing.xxs, spacing.lg, spacing.lg),
       children: [
-        SettingsRow.toggle(
-          title: '跨对话使用',
-          trailing: AppCompactSwitch(
-              value: access.recall, onChanged: (v) => _access(recall: v)),
+        Material(
+          color: spec.structuredSurface.withValues(alpha: .68),
+          borderRadius: BorderRadius.circular(spec.core.radius.lg),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: [
+            SettingsRow.toggle(
+              title: '跨对话使用',
+              leading: Icon(Icons.forum_outlined, color: spec.workflowRunning),
+              trailing: AppCompactSwitch(
+                  value: access.recall, onChanged: (v) => _access(recall: v)),
+            ),
+            SettingsRow.toggle(
+              title: '自动整理',
+              leading: Icon(Icons.auto_awesome_outlined,
+                  color: spec.workflowRunning),
+              trailing: AppCompactSwitch(
+                  value: access.save, onChanged: (v) => _access(save: v)),
+            ),
+          ]),
         ),
-        SettingsRow.toggle(
-          title: '自动整理',
-          trailing: AppCompactSwitch(
-              value: access.save, onChanged: (v) => _access(save: v)),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-              spacing.lg, spacing.xs, spacing.lg, spacing.lg),
-          child: Text('跨对话使用会把相关记忆提供给对话模型。自动整理会在对话结束后保存或更新长期偏好。关闭开关会保留已存内容。',
-              style: muted),
-        ),
-        Padding(
-          padding: EdgeInsets.all(spacing.lg),
-          child:
-              Text('已保存', style: context.uiType(15, weight: FontWeight.w600)),
-        ),
+        const _MemoryDisclosure(),
+        SizedBox(height: spacing.sm),
         FutureBuilder<List<MemoryTopic>>(
           future: _topics,
           builder: (context, snapshot) {
@@ -111,61 +118,160 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
                 child: Row(children: [
                   const ActionMark(glyph: ActionGlyph.read, running: true),
                   SizedBox(width: spacing.xs),
-                  Text('正在读取…', style: muted),
+                  Flexible(child: Text('正在读取…', style: muted)),
                 ]),
               );
             }
+            if (snapshot.hasError) {
+              return Row(children: [
+                Expanded(child: Text('暂时无法读取记忆。', style: muted)),
+                TextButton(
+                  onPressed: _reload,
+                  child: const Text('重试'),
+                ),
+              ]);
+            }
             if (topics == null || topics.isEmpty) {
               return Padding(
-                padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-                child: Text(
-                  snapshot.hasError
-                      ? '暂时无法读取记忆。'
-                      : '还没有记忆。你也可以在聊天中直接告诉我需要记住什么。',
-                  style: muted,
-                ),
+                padding: EdgeInsets.symmetric(vertical: spacing.sm),
+                child: Center(child: Text('还没有保存的记忆', style: muted)),
               );
             }
             return Column(children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                    spacing.xxs, spacing.xxs, spacing.xxs, spacing.xs),
+                child: Row(children: [
+                  Expanded(
+                      child: Text('已保存',
+                          style: context.uiType(15, weight: FontWeight.w600))),
+                  Text('${topics.length} 条', style: muted),
+                ]),
+              ),
               for (final topic in topics)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                      spacing.lg, 0, spacing.lg, spacing.xs),
-                  child: Material(
-                    color: spec.structuredSurface.withValues(alpha: .7),
-                    borderRadius: BorderRadius.circular(spec.core.radius.lg),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(spec.core.radius.lg),
-                      onTap: () => _edit(topic),
-                      child: Padding(
-                        padding: EdgeInsets.all(spacing.lg),
-                        child: Row(children: [
-                          Expanded(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(topic.name,
-                                      style: context.uiType(14,
-                                          weight: FontWeight.w500)),
-                                  SizedBox(height: spacing.xs),
-                                  Text(topic.text,
-                                      style: muted,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis),
-                                ]),
-                          ),
-                          SizedBox(width: spacing.md),
-                          Icon(Icons.chevron_right_rounded,
-                              color: spec.secondaryText, size: 18),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
+                _MemoryEntry(topic: topic, onTap: () => _edit(topic)),
             ]);
           },
         ),
       ],
+    );
+  }
+}
+
+class _MemoryDisclosure extends StatefulWidget {
+  const _MemoryDisclosure();
+
+  @override
+  State<_MemoryDisclosure> createState() => _MemoryDisclosureState();
+}
+
+class _MemoryDisclosureState extends State<_MemoryDisclosure> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final motion = spec.core.motion;
+    final duration = context.motionDuration(motion.quick);
+    final muted = context.uiType(13, color: spec.secondaryText);
+    final details = _expanded
+        ? Padding(
+            padding: EdgeInsets.only(top: gap.sm),
+            child: Text(
+                '仅处理你本轮输入的文字和记忆索引，不包括附件和工具输出。跨对话使用会让对话模型参考相关记忆。自动整理会在每轮结束后更新长期偏好。关闭开关会保留已存内容。',
+                style: muted),
+          )
+        : const SizedBox.shrink();
+    return Semantics(
+      button: true,
+      expanded: _expanded,
+      hint: _expanded ? '收起使用说明' : '展开使用说明',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          borderRadius: BorderRadius.circular(spec.core.radius.md),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding:
+                EdgeInsets.symmetric(horizontal: gap.xxs, vertical: gap.xs),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Expanded(
+                        child: Text('启用后辅助模型处理文字和记忆索引，可能收费。', style: muted)),
+                    SizedBox(width: gap.sm),
+                    AnimatedRotation(
+                      turns: _expanded ? .5 : 0,
+                      duration: duration,
+                      curve: motion.easeOut,
+                      child: Icon(Icons.keyboard_arrow_down_rounded,
+                          color: spec.secondaryText, size: 18),
+                    ),
+                  ]),
+                  if (duration == Duration.zero)
+                    details
+                  else
+                    AnimatedSize(
+                      alignment: Alignment.topLeft,
+                      duration: duration,
+                      curve: motion.easeOut,
+                      child: details,
+                    ),
+                ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MemoryEntry extends StatelessWidget {
+  const _MemoryEntry({required this.topic, required this.onTap});
+  final MemoryTopic topic;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final radius = BorderRadius.circular(spec.core.radius.lg);
+    return Padding(
+      padding: EdgeInsets.only(bottom: gap.xxs),
+      child: Material(
+        color: spec.structuredSurface.withValues(alpha: .55),
+        borderRadius: radius,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.md),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(topic.name,
+                        style: context.uiType(14, weight: FontWeight.w500),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    SizedBox(height: gap.xxs),
+                    Text(topic.text,
+                        style: context.uiType(13, color: spec.secondaryText),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+              SizedBox(width: gap.md),
+              Icon(Icons.chevron_right_rounded,
+                  color: spec.secondaryText, size: 18),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -247,26 +353,38 @@ class _EditorState extends State<_Editor> {
               style: context.uiType(13,
                   color: Theme.of(context).colorScheme.error)),
         SizedBox(height: spacing.md),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () => _confirmDelete
-                    ? _submit(delete: true)
-                    : setState(() => _confirmDelete = true),
-            style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(_confirmDelete ? '确认删除' : '删除记忆'),
-          ),
-          FilledButton(
-            onPressed: _busy
-                ? null
-                : () => _confirmDelete
-                    ? setState(() => _confirmDelete = false)
-                    : _submit(),
-            child: Text(_confirmDelete ? '取消' : '保存'),
-          ),
-        ]),
+        if (_busy)
+          Semantics(
+            liveRegion: true,
+            child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              ActionMark(
+                  glyph:
+                      _confirmDelete ? ActionGlyph.delete : ActionGlyph.write,
+                  running: true),
+              SizedBox(width: spacing.sm),
+              Flexible(child: Text(_confirmDelete ? '正在删除…' : '正在保存…')),
+            ]),
+          )
+        else
+          Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: spacing.sm,
+              children: [
+                TextButton(
+                  onPressed: () => _confirmDelete
+                      ? _submit(delete: true)
+                      : setState(() => _confirmDelete = true),
+                  style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error),
+                  child: Text(_confirmDelete ? '确认删除' : '删除记忆'),
+                ),
+                FilledButton(
+                  onPressed: () => _confirmDelete
+                      ? setState(() => _confirmDelete = false)
+                      : _submit(),
+                  child: Text(_confirmDelete ? '取消' : '保存'),
+                ),
+              ]),
       ]),
     );
   }

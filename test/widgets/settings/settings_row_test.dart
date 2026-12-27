@@ -30,6 +30,45 @@ void main() {
     expect(changes, [true, false]);
   });
 
+  testWidgets(
+      'fixed trailing controls stay aligned with a large title on narrow screens',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Column(children: [
+            SettingsRow.toggle(
+              title: '跨对话使用',
+              leading: const Icon(Icons.forum_outlined),
+              trailing: AppCompactSwitch(value: false, onChanged: (_) {}),
+            ),
+            SettingsRow(
+              title: '远程连接',
+              leading: const Icon(Icons.link),
+              onTap: () {},
+              trailing: const SizedBox.shrink(),
+            ),
+          ]),
+        ),
+      ),
+    ));
+    for (final (title, target) in [
+      ('跨对话使用', find.byType(AppCompactSwitch)),
+      ('远程连接', find.byIcon(Icons.chevron_right_rounded)),
+    ]) {
+      final label = tester.getRect(find.text(title));
+      final control = tester.getRect(target);
+      expect(control.left, greaterThan(label.right));
+      expect(control.center.dy, closeTo(label.center.dy, 1));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('settings row prefers value badge over outlined chip styling', (
     tester,
   ) async {

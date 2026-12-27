@@ -7,8 +7,9 @@ import '../../providers/turn_presentation_providers.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../chat_timeline/turn_presentation_sheet.dart';
+import '../shared/app_chat_icons.dart';
+import '../shared/app_menu.dart';
 import 'settings_row.dart';
-import 'settings_segmented_control.dart';
 import 'settings_summary_group.dart';
 import 'speech_recognition_sheet.dart';
 
@@ -19,39 +20,10 @@ class ChatPreferencesPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.appThemeSpec;
-    final gap = colors.core.spacing;
-    final mode = ref.watch(followUpModeProvider);
     return SettingsSummaryGroup(
       title: '对话',
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(gap.lg, gap.xs, gap.lg, gap.sm),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('回答中发送', style: context.sectionTitle),
-              SizedBox(height: gap.sm),
-              SettingsSegmentedControl<SendMessageDispatchMode>(
-                value: mode,
-                options: const {
-                  SendMessageDispatchMode.queue: '排队',
-                  SendMessageDispatchMode.steer: '立即引导',
-                },
-                onChanged: ref.read(followUpModeProvider.notifier).setMode,
-              ),
-              SizedBox(height: gap.xs),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  mode == SendMessageDispatchMode.queue
-                      ? '答完后再处理新消息。'
-                      : '优先用新消息调整当前回答。',
-                  style: context.captionStyle,
-                ),
-              ),
-            ],
-          ),
-        ),
+        const _FollowUpRow(),
         SettingsRow(
           title: '对话过程',
           leading: const Icon(Icons.account_tree_outlined),
@@ -64,6 +36,76 @@ class ChatPreferencesPanel extends ConsumerWidget {
         if (ref.watch(appleSpeechSupportedPlatformProvider))
           const SpeechRecognitionSettingsRow(),
       ],
+    );
+  }
+}
+
+class _FollowUpRow extends ConsumerWidget {
+  const _FollowUpRow();
+
+  static const _options = {
+    SendMessageDispatchMode.queue: ('排队', '答完后再处理'),
+    SendMessageDispatchMode.steer: ('立即引导', '调整当前回答'),
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(followUpModeProvider);
+    final spec = context.appThemeSpec;
+    return SettingsRow(
+      title: '回答中发送',
+      leading: Icon(AppChatIcon.send.icon),
+      trailing: Text(_options[mode]!.$1,
+          style: context.uiType(13, color: spec.secondaryText)),
+      disclosureIcon: Icons.keyboard_arrow_down_rounded,
+      onTap: () async {
+        final overlay = Navigator.of(context)
+            .overlay!
+            .context
+            .findRenderObject()! as RenderBox;
+        final box = context.findRenderObject()! as RenderBox;
+        final selection = await showMenu<SendMessageDispatchMode>(
+          context: context,
+          semanticLabel: '回答中发送',
+          popUpAnimationStyle: appMenuAnimation(context),
+          positionBuilder: (_, __) {
+            final end = box.localToGlobal(box.size.bottomRight(Offset.zero),
+                ancestor: overlay);
+            return RelativeRect.fromSize(end & Size.zero, overlay.size);
+          },
+          items: [
+            for (final entry in _options.entries)
+              PopupMenuItem(
+                value: entry.key,
+                padding: EdgeInsets.symmetric(
+                    horizontal: spec.core.spacing.lg,
+                    vertical: spec.core.spacing.xs),
+                child: Semantics(
+                  selected: mode == entry.key,
+                  inMutuallyExclusiveGroup: true,
+                  child: Row(children: [
+                    Expanded(
+                        child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(entry.value.$1,
+                            style: context.uiType(14, weight: FontWeight.w500)),
+                        Text(entry.value.$2, style: context.captionStyle),
+                      ],
+                    )),
+                    SizedBox(width: spec.core.spacing.sm),
+                    Icon(mode == entry.key ? Icons.check_rounded : null,
+                        size: 18, color: spec.workflowRunning),
+                  ]),
+                ),
+              ),
+          ],
+        );
+        if (selection != null && context.mounted) {
+          await ref.read(followUpModeProvider.notifier).setMode(selection);
+        }
+      },
     );
   }
 }

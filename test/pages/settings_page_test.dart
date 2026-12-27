@@ -41,19 +41,31 @@ void main() {
         ProviderScope.containerOf(tester.element(find.byType(SettingsPage)));
     expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
     expect(find.byType(Divider), findsNothing);
+    final row = find.byKey(const ValueKey('settings-row-shell-回答中发送'));
+    expect(tester.getSize(row).height, inInclusiveRange(44, 56));
+    expect(find.text('排队'), findsOneWidget);
+    expect(find.text('立即引导'), findsNothing);
+    await tester.tap(find.text('回答中发送'));
+    await _settle(tester);
+    expect(find.text('调整当前回答'), findsOneWidget);
+    expect(find.text('答完后再处理'), findsOneWidget);
     await tester.tap(find.text('立即引导'));
     await _settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
     expect(scope.read(followUpModeProvider), SendMessageDispatchMode.steer);
-    expect(find.text('优先用新消息调整当前回答。'), findsOneWidget);
+    expect(find.text('立即引导'), findsOneWidget);
+    expect(find.text('调整当前回答'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await _pumpSettingsPage(tester, repository: repository, overrides: [
       sharedPreferencesProvider.overrideWithValue(preferences),
     ]);
-    expect(find.text('优先用新消息调整当前回答。'), findsOneWidget);
+    expect(find.text('立即引导'), findsOneWidget);
+    await tester.tap(find.text('立即引导'));
+    await _settle(tester);
     await tester.tap(find.text('排队'));
     await _settle(tester);
-    expect(find.text('答完后再处理新消息。'), findsOneWidget);
+    expect(find.text('排队'), findsOneWidget);
+    expect(find.text('立即引导'), findsNothing);
   });
 
   testWidgets('theme previews wrap for new palettes on narrow screens',
