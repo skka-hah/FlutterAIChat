@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -177,6 +179,63 @@ void main() {
       expect(find.text('Heading'), findsOneWidget);
       expect(find.text('item 1'), findsOneWidget);
       expect(find.textContaining('When the input node'), findsOneWidget);
+    });
+
+    testWidgets('saved page titles and previews are repaired only for display',
+        (tester) async {
+      const title = '海洋生态';
+      const preview = '潮间带\n物种  观察';
+      final storedTitle = latin1.decode(utf8.encode(title));
+      final storedPreview = latin1.decode(utf8.encode(preview));
+      final result = ToolResult(
+        toolName: 'fetch_webpage',
+        status: ToolExecutionStatus.success,
+        data: {
+          'url': 'https://example.org/ocean',
+          'title': storedTitle,
+          'resultPreview': storedPreview,
+          'rawExcerpt': storedPreview,
+        },
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(body: FetchWebpageToolResultCard(result: result)),
+      ));
+      expect(find.text(preview), findsOneWidget);
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(find.text('标题：$title'), findsOneWidget);
+      expect(find.text('原始摘录：$preview'), findsOneWidget);
+      expect(result.data['title'], storedTitle);
+      expect(result.data['resultPreview'], storedPreview);
+    });
+
+    testWidgets(
+        'unreadable titles fall back to host and long text stays intact',
+        (tester) async {
+      final article = latin1.decode(utf8.encode('例' * 180));
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: FetchWebpageToolResultCard(
+            result: ToolResult(
+              toolName: 'fetch_webpage',
+              status: ToolExecutionStatus.success,
+              data: {
+                'url': 'https://example.org/page',
+                'title': '坏�',
+                'processedContent': article,
+              },
+            ),
+          ),
+        ),
+      ));
+      expect(find.text(article), findsOneWidget);
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      expect(find.text('example.org'), findsNWidgets(2));
+      expect(find.textContaining('坏�'), findsNothing);
     });
   });
 }

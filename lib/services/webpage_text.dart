@@ -124,19 +124,24 @@ String? readableWebpageTitle(Object? value) {
   return text;
 }
 
+/// Repairs short saved previews without normalizing whitespace or scanning
+/// entire articles passed as a fallback when a preview is missing.
+String readableWebpagePreview(String text) =>
+    text.length > 512 ? text : _recoverUtf8(text);
+
 // Old pages could have been decoded as Latin-1 by the HTTP client. Reverse
-// that operation only when the entire title can be decoded as strict UTF-8.
-String _recoverUtf8(String title) {
-  if (!title.contains(RegExp(r'[\xc2-\xf4]'))) return title;
+// that operation only when the entire string can be decoded as strict UTF-8.
+String _recoverUtf8(String text) {
+  if (!text.contains(RegExp(r'[\xc2-\xf4]'))) return text;
   final bytes = <int>[];
-  for (final unit in title.codeUnits) {
+  for (final unit in text.codeUnits) {
     if (unit <= 0xff) {
       bytes.add(unit);
     } else {
       final index = _windowsC1.indexOf(String.fromCharCode(unit));
-      if (index < 0) return title;
+      if (index < 0) return text;
       bytes.add(0x80 + index);
     }
   }
-  return chinese.tryDecode(bytes, utf8) ?? title;
+  return chinese.tryDecode(bytes, utf8) ?? text;
 }

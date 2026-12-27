@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/tool/tool_result.dart';
+import '../../services/webpage_text.dart';
 import '../../theme/app_spacing.dart';
 import '../markdown/flutter_markdown_impl.dart';
 import '../shared/app_bottom_sheet.dart';
@@ -20,11 +21,10 @@ class FetchWebpageToolResultCard extends StatelessWidget {
     final url = (data['url'] ?? '').toString().trim();
     final host = _hostFromData(data, url);
     final prompt = (data['prompt'] ?? '').toString().trim();
-    final preview = (data['resultPreview'] ??
-            data['processedContent'] ??
-            result.summary)
-        .toString()
-        .trim();
+    final preview =
+        (data['resultPreview'] ?? data['processedContent'] ?? result.summary)
+            .toString()
+            .trim();
 
     return ResearchToolCardShell(
       toolName: result.toolName,
@@ -48,7 +48,7 @@ class FetchWebpageToolResultCard extends StatelessWidget {
             if (prompt.isNotEmpty)
               SizedBox(height: Theme.of(context).extension<AppSpacing>()!.xs),
             Text(
-              preview,
+              readableWebpagePreview(preview),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -67,11 +67,13 @@ class FetchWebpageToolResultCard extends StatelessWidget {
     required String url,
   }) async {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
+    final title = readableWebpageTitle(data['title']);
+    final host = _hostFromData(data, url);
 
     await showAppBottomSheet<void>(
       context: context,
       mode: AppBottomSheetMode.fixed80,
-      title: _sheetTitle(data, url),
+      title: title ?? (host.isEmpty ? '网页详情' : host),
       bodyPadding: EdgeInsets.fromLTRB(
         spacing.md,
         spacing.sm,
@@ -83,6 +85,7 @@ class FetchWebpageToolResultCard extends StatelessWidget {
           context,
           data: data,
           url: url,
+          title: title,
         ),
       ),
     );
@@ -92,17 +95,19 @@ class FetchWebpageToolResultCard extends StatelessWidget {
     BuildContext context, {
     required Map<String, dynamic> data,
     required String url,
+    required String? title,
   }) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final prompt = (data['prompt'] ?? '').toString().trim();
     final preview = (data['resultPreview'] ?? '').toString().trim();
     final processedContent =
-        (data['processedContent'] ?? preview).toString().trim();
+        (data['processedContent'] ?? readableWebpagePreview(preview))
+            .toString()
+            .trim();
     final finalUrl = (data['finalUrl'] ?? '').toString().trim();
     final redirectUrl = (data['redirectUrl'] ?? '').toString().trim();
     final rawExcerpt = (data['rawExcerpt'] ?? '').toString().trim();
     final failureReason = (data['failureReason'] ?? '').toString().trim();
-    final title = (data['title'] ?? '').toString().trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,13 +134,14 @@ class FetchWebpageToolResultCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (title.isNotEmpty) _DetailLine('标题', title),
+              if (title != null) _DetailLine('标题', title),
               if (url.isNotEmpty) _DetailLine('原始地址', url),
               if (finalUrl.isNotEmpty && finalUrl != url)
                 _DetailLine('最终地址', finalUrl),
               if (redirectUrl.isNotEmpty) _DetailLine('跳转地址', redirectUrl),
               if (failureReason.isNotEmpty) _DetailLine('失败原因', failureReason),
-              if (rawExcerpt.isNotEmpty) _DetailLine('原始摘录', rawExcerpt),
+              if (rawExcerpt.isNotEmpty)
+                _DetailLine('原始摘录', readableWebpagePreview(rawExcerpt)),
             ],
           ),
         ),
@@ -153,15 +159,6 @@ class FetchWebpageToolResultCard extends StatelessWidget {
       return url;
     }
     return parsed.host.trim();
-  }
-
-  String _sheetTitle(Map<String, dynamic> data, String url) {
-    final title = (data['title'] ?? '').toString().trim();
-    if (title.isNotEmpty) {
-      return title;
-    }
-    final host = _hostFromData(data, url);
-    return host.isEmpty ? '网页详情' : host;
   }
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/tool/tool_result.dart';
+import '../../services/webpage_text.dart';
 import '../../theme/app_theme_spec.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
@@ -49,7 +50,7 @@ class WebSearchToolResultCard extends StatelessWidget {
       ),
       statusLabel: result.statusLabel,
       statusColor: resultStatusColor(context, result),
-      footerHint: results.isEmpty ? null : '查看来源',
+      footerHint: results.isEmpty ? null : '查看搜索结果',
       onTap: results.isEmpty
           ? null
           : () => showResearchSources(context, query, results),
@@ -62,12 +63,12 @@ class WebSearchToolResultCard extends StatelessWidget {
   }) {
     final trimmedQuery = query.trim();
     if (trimmedQuery.isEmpty) {
-      return resultsCount <= 0 ? '搜索结果' : '$resultsCount 个来源';
+      return resultsCount <= 0 ? '搜索结果' : '$resultsCount 条结果';
     }
     if (resultsCount <= 0) {
       return trimmedQuery;
     }
-    return '$trimmedQuery · $resultsCount 个来源';
+    return '$trimmedQuery · $resultsCount 条结果';
   }
 
   List<Map<String, dynamic>> _normalizeResults(Object? value) {
@@ -78,7 +79,7 @@ class WebSearchToolResultCard extends StatelessWidget {
   }
 }
 
-/// The same source list is available from a search and from the final answer.
+/// Search candidates remain available even if the answer cited none of them.
 Future<void> showResearchSources(
   BuildContext context,
   String query,
@@ -90,7 +91,7 @@ Future<void> showResearchSources(
     context: context,
     mode: AppBottomSheetMode.fixed80,
     title: query.trim().isEmpty ? '联网搜索结果' : query.trim(),
-    subtitle: '${results.length} 个来源',
+    subtitle: '${results.length} 条结果',
     bodyPadding: EdgeInsets.fromLTRB(
       spacing.md,
       spacing.sm,
@@ -120,7 +121,7 @@ class _SearchResultItem extends StatelessWidget {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
     final host = _resolvedHost(item);
-    final title = (item['title'] ?? '').toString().trim();
+    final title = readableWebpageTitle(item['title']);
     final snippet = (item['snippet'] ?? '').toString().trim();
     final url = (item['url'] ?? '').toString().trim();
 
@@ -157,7 +158,7 @@ class _SearchResultItem extends StatelessWidget {
                   ),
               ],
             ),
-            if (title.isNotEmpty) ...[
+            if (title != null) ...[
               SizedBox(height: spacing.xxs),
               Text(
                 title,
@@ -171,7 +172,7 @@ class _SearchResultItem extends StatelessWidget {
             if (snippet.isNotEmpty) ...[
               SizedBox(height: spacing.xxs),
               Text(
-                snippet,
+                readableWebpagePreview(snippet),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(

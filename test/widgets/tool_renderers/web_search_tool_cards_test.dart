@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:ai_chat/models/chat/tool_phase_visibility.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
@@ -81,6 +83,7 @@ void main() {
         expect(find.text('海边日落'), findsOneWidget);
         expect(find.text(label), findsOneWidget);
         expect(find.text('查看来源'), findsNothing);
+        expect(find.text('查看搜索结果'), findsNothing);
         expect(find.byType(Image), findsNothing);
         expect(find.textContaining('example.org'), findsNothing);
         final mark = tester.widget<ActionMark>(find.byType(ActionMark));
@@ -159,19 +162,54 @@ void main() {
       );
 
       expect(find.textContaining('OpenAI latest'), findsOneWidget);
-      expect(find.textContaining('1 个来源'), findsOneWidget);
-      expect(find.text('查看来源'), findsOneWidget);
+      expect(find.textContaining('1 条结果'), findsOneWidget);
+      expect(find.text('查看搜索结果'), findsOneWidget);
+      expect(find.text('查看来源'), findsNothing);
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.webSearch);
       expect(mark.running, isFalse);
       expect(find.text('openai.com'), findsNothing);
       expect(find.text('OpenAI News'), findsNothing);
 
-      await tester.tap(find.text('查看来源'));
+      await tester.tap(find.text('查看搜索结果'));
       await tester.pumpAndSettle();
 
+      expect(find.text('1 条结果'), findsOneWidget);
       expect(find.text('OpenAI News'), findsOneWidget);
       expect(find.text('Latest OpenAI update'), findsOneWidget);
+    });
+
+    testWidgets('search candidates repair saved titles and multiline snippets',
+        (tester) async {
+      const snippet = '阿尔卑斯山\n欧洲  山地';
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: WebSearchToolResultCard(
+            result: ToolResult(
+              toolName: 'web_search',
+              status: ToolExecutionStatus.success,
+              data: {
+                'results': [
+                  {
+                    'title': latin1.decode(utf8.encode('山脉研究')),
+                    'snippet': latin1.decode(utf8.encode(snippet)),
+                    'url': 'https://example.org/mountains',
+                  },
+                  {'title': '无效�', 'url': 'https://example.com'},
+                ],
+              },
+            ),
+          ),
+        ),
+      ));
+      expect(find.text('2 条结果'), findsOneWidget);
+      await tester.tap(find.text('查看搜索结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('山脉研究'), findsOneWidget);
+      expect(find.text(snippet), findsOneWidget);
+      expect(find.text('example.com'), findsOneWidget);
+      expect(find.text('无效�'), findsNothing);
     });
   });
 }
