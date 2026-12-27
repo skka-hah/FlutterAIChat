@@ -95,7 +95,8 @@ class ProcessGroup extends ConsumerWidget {
             child: Row(children: [
               ActionMark(
                 glyph: calls == 0 ? ActionGlyph.thinking : ActionGlyph.process,
-                running: running,
+                // The live status already animates a reasoning-only turn.
+                running: running && (calls > 0 || buildStatus == null),
               ),
               SizedBox(width: gap.xs),
               Flexible(
@@ -174,7 +175,9 @@ class ProcessGroup extends ConsumerWidget {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final lines =
-        <({String text, String? tool, ToolWorkflowStepStatus? status})>[];
+        <({String text, String tool, ToolWorkflowStepStatus status})>[];
+    // The header covers reasoning and plans. Keep their original text in
+    // details and reserve preview space for structured tool activity.
     // Count the separate live line against the three-line preview limit.
     final limit = liveStep == null ? 3 : 2;
     for (final block in process.blocks.reversed) {
@@ -197,10 +200,9 @@ class ProcessGroup extends ConsumerWidget {
           tool: result.toolName,
           status: ToolWorkflowStepStatus.completed,
         ));
-      } else {
-        lines.add((text: _processText(block), tool: null, status: null));
       }
     }
+    if (lines.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: gap.sm),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -211,20 +213,16 @@ class ProcessGroup extends ConsumerWidget {
               SizedBox(
                   width: 18,
                   height: 19,
-                  child: line.tool == null
-                      ? Center(child: Container(width: 2, color: spec.divider))
-                      : Center(
-                          child: ActionMark(
-                            glyph: toolActionGlyph(line.tool),
-                            size: 16,
-                            running:
-                                line.status == ToolWorkflowStepStatus.running,
-                            color:
-                                line.status == ToolWorkflowStepStatus.completed
-                                    ? spec.workflowSuccess
-                                    : null,
-                          ),
-                        )),
+                  child: Center(
+                    child: ActionMark(
+                      glyph: toolActionGlyph(line.tool),
+                      size: 16,
+                      running: line.status == ToolWorkflowStepStatus.running,
+                      color: line.status == ToolWorkflowStepStatus.completed
+                          ? spec.workflowSuccess
+                          : null,
+                    ),
+                  )),
               SizedBox(width: gap.xs),
               Expanded(
                   child: Text(line.text,

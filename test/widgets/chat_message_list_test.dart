@@ -314,8 +314,7 @@ void main() {
       expect(find.text('这是运行中的正文'), findsOneWidget);
     });
 
-    testWidgets(
-        'runtime preview thinking block renders visible analysis without persisted assistant message',
+    testWidgets('runtime thinking is available on demand before persistence',
         (tester) async {
       await _pumpMessageList(
         tester,
@@ -349,11 +348,14 @@ void main() {
       );
 
       expect(find.text('思考过程'), findsOneWidget);
+      expect(find.text('先整理答案结构'), findsNothing);
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
       expect(find.text('先整理答案结构'), findsOneWidget);
     });
 
     testWidgets(
-        'runtime preview think-tagged text renders reasoning and visible content together',
+        'runtime think-tagged text keeps the answer visible and reasoning on demand',
         (tester) async {
       await _pumpMessageList(
         tester,
@@ -388,6 +390,10 @@ void main() {
 
       expect(_findStreamingFinalBlock(), findsOneWidget);
       expect(find.text('思考过程'), findsOneWidget);
+      expect(find.text('先整理答案结构'), findsNothing);
+      expect(find.text('这是运行中的正文'), findsOneWidget);
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
       expect(find.text('先整理答案结构'), findsOneWidget);
       expect(find.text('这是运行中的正文'), findsOneWidget);
     });
@@ -605,6 +611,7 @@ void main() {
       );
       expect(previewFinder, findsOneWidget);
       final previewElement = tester.element(previewFinder);
+      expect(find.text('用户想要我用 HTML 可视化介绍 iOS 架构。'), findsNothing);
 
       container.read(selectedMessagesNotifierProvider).setMessages([
         ChatMessage(
@@ -641,6 +648,9 @@ void main() {
         identical(previewElement, tester.element(truthFinder)),
         isTrue,
       );
+      expect(find.text('用户想要我用 HTML 可视化介绍 iOS 架构。'), findsNothing);
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
       expect(
         find.text('用户想要我用 HTML 可视化介绍 iOS 架构。'),
         findsOneWidget,
@@ -648,7 +658,7 @@ void main() {
     });
 
     testWidgets(
-        'runtime response preview can coexist with runtime create_visualization preview',
+        'runtime visualization stays visible while its tool plan is hidden without a response id',
         (tester) async {
       await _pumpMessageList(
         tester,
@@ -691,9 +701,94 @@ void main() {
         ),
       );
 
-      expect(_findStreamingFinalBlock(), findsOneWidget);
+      expect(_findStreamingFinalBlock(), findsNothing);
+      expect(find.text('先给你正文说明'), findsNothing);
+      expect(find.byType(ArtifactPreviewSurface), findsOneWidget);
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
       expect(find.text('先给你正文说明'), findsOneWidget);
       expect(find.byType(ArtifactPreviewSurface), findsOneWidget);
+    });
+
+    testWidgets(
+        'tool start moves only the matching streamed plan into details through final handoff',
+        (tester) async {
+      const plan = '我需要调用设备模块来处理照片。';
+      const answer = '设备模块的作用是读取你选中的照片。';
+      final question = ChatMessage(
+        id: 30,
+        text: '做个识图应用，并说明设备模块有什么用。',
+        role: MessageRole.user,
+        status: MessageStatus.completed,
+      );
+      await _pumpMessageList(tester, messages: [question]);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+      );
+      final stream =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      stream.publish(const StreamingContentBlockDeltaEvent(
+        messageId: 'plan',
+        providerMetadata: {'response_id': 'first'},
+        contentBlockId: 'text',
+        deltaType: StreamingContentDeltaType.text,
+        value: plan,
+      ));
+      await tester.pump();
+      // An unclassified text delta is still a possible direct answer.
+      expect(find.text(plan), findsOneWidget);
+
+      stream.publish(const StreamingContentBlockStartEvent(
+        messageId: 'tool',
+        providerMetadata: {'response_id': 'first'},
+        contentBlockId: 'call',
+        blockType: StreamingContentBlockType.toolUse,
+        toolUseId: 'call',
+        toolName: 'create_application',
+      ));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text(plan), findsNothing);
+      expect(find.text('思考过程'), findsOneWidget);
+
+      stream.publish(const StreamingContentBlockDeltaEvent(
+        messageId: 'next',
+        providerMetadata: {'response_id': 'second'},
+        contentBlockId: 'answer',
+        deltaType: StreamingContentDeltaType.text,
+        value: answer,
+      ));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text(answer), findsOneWidget);
+      expect(find.text(plan), findsNothing);
+
+      container.read(selectedMessagesNotifierProvider).setMessages([
+        question,
+        ChatMessage(
+          id: 31,
+          text: plan,
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          payloadJson: const {
+            'logicalId': 'toolText:first',
+            'isTerminal': false
+          },
+        ),
+        ChatMessage(
+          id: 32,
+          text: answer,
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          payloadJson: const {'logicalId': 'final:0_30', 'isFinalAnswer': true},
+        ),
+      ]);
+      stream.clear();
+      await tester.pumpAndSettle();
+      expect(find.text(answer), findsOneWidget);
+      expect(find.text(plan), findsNothing);
+      await tester.tap(find.text('思考过程'));
+      await tester.pumpAndSettle();
+      expect(find.text(plan), findsOneWidget);
+      expect(find.text(answer), findsOneWidget);
     });
 
     testWidgets('completed final-answer reasoning stays collapsed until tapped',
@@ -722,9 +817,7 @@ void main() {
       expect(find.text('先确认上下文，再给出答案。'), findsOneWidget);
     });
 
-    testWidgets(
-        'tool-use reasoning uses final reasoning style and stays expanded',
-        (tester) async {
+    testWidgets('tool-use reasoning is available on demand', (tester) async {
       await _pumpMessageList(
         tester,
         messages: [
@@ -739,11 +832,14 @@ void main() {
       );
 
       expect(find.text('思考过程'), findsOneWidget);
+      expect(find.text('需要先读取文件。'), findsNothing);
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
       expect(find.text('需要先读取文件。'), findsOneWidget);
       expect(find.text('Analysis'), findsNothing);
     });
 
-    testWidgets('streaming assistant reasoning content is visible', (
+    testWidgets('streaming answer shows reasoning only on demand', (
       tester,
     ) async {
       await _pumpMessageList(
@@ -761,6 +857,10 @@ void main() {
 
       expect(_findStreamingFinalBlock(), findsOneWidget);
       expect(find.text('思考过程'), findsOneWidget);
+      expect(find.text('正在整理依据。'), findsNothing);
+      expect(find.text('正在回答'), findsOneWidget);
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
       expect(find.text('正在整理依据。'), findsOneWidget);
       expect(find.text('正在回答'), findsOneWidget);
     });
@@ -3013,7 +3113,12 @@ void main() {
         isFalse,
       );
 
-      await tester.ensureVisible(find.text('思考过程', skipOffstage: false));
+      // Keep the compact header in the reading area below the top inset,
+      // so the viewport anchors the row being expanded instead of the answer.
+      await Scrollable.ensureVisible(
+        tester.element(find.text('思考过程', skipOffstage: false)),
+        alignment: .5,
+      );
       await tester.pump();
       await tester.tap(find.text('思考过程'));
       await tester.pump();
@@ -3121,6 +3226,8 @@ void main() {
         ],
       );
 
+      await tester.tap(find.text('思考过程'));
+      await tester.pumpAndSettle();
       await tester.longPress(find.text('需要先读取文件。').first);
       await tester.pumpAndSettle();
 

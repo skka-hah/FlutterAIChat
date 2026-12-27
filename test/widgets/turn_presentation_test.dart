@@ -1,7 +1,9 @@
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat/turn_presentation.dart';
+import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/turn_presentation_providers.dart';
@@ -67,6 +69,32 @@ void main() {
     expect(sections.map((s) => s.block).whereType<AssistantTurnBlock>(),
         blocks.sublist(2, 8));
     expect(sections.last.process!.blocks, [blocks.last]);
+  });
+
+  test('nonterminal marker cannot hide partial failures or attached work', () {
+    final block = _block(0).copyWith(
+      type: AssistantTurnBlockType.finalResponse,
+      text: '保留已生成的部分',
+      reasoningText: '',
+      payload: {'isTerminal': false},
+    );
+    final message = ChatMessage(text: block.text!, role: MessageRole.assistant);
+    for (final source in [
+      message.copyWith(status: MessageStatus.failed),
+      message.copyWith(status: MessageStatus.interrupted),
+      message.copyWith(attachments: [
+        ChatAttachment.image(
+          localId: 'photo',
+          fileName: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          status: ChatAttachmentStatus.ready,
+        ),
+      ]),
+    ]) {
+      final sections = _policy
+          .organize(blocks: [block], active: true, sourceFor: (_) => source);
+      expect(sections.single.block, same(block));
+    }
   });
 
   test('explicit answer with reasoning ends preview without changing source',
@@ -144,9 +172,11 @@ void main() {
                   builder: (_, running, __) => ProcessGroup(
                         identity: 'turn-1',
                         process: TurnProcess(previewing: running, blocks: [
-                          _block(1),
-                          _block(2),
-                          _block(3),
+                          _block(1, tool: 'Read'),
+                          _block(2, tool: 'Read'),
+                          _block(3, tool: 'Read'),
+                          _block(5).copyWith(
+                              text: '读取后按字段归并', payload: {'isTerminal': false}),
                           _block(4, tool: 'Read')
                         ]),
                         buildTool: (_, __, ___) => const Text('文件详情'),
@@ -159,6 +189,36 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('reasoning uses the live status without duplicating its motion',
+      (tester) async {
+    const status = ActiveTurnStatusPresentation(
+      phase: ActiveTurnStatusPhase.thinking,
+      sourceKind: ActiveTurnStatusSourceKind.toolEvent,
+      turnId: 'test',
+      allowFloating: true,
+      text: '正在思考',
+    );
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ProcessGroup(
+            identity: 'turn',
+            activeStatus: status,
+            process: TurnProcess(previewing: true, blocks: [_block(1)]),
+            buildTool: (_, __, ___) => const SizedBox.shrink(),
+            buildStatus: (_) => const UnifiedTurnStatusBar(status: status),
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('正在思考'), findsOneWidget);
+    expect(find.text('思考 1'), findsNothing);
+    final marks = tester.widgetList<ActionMark>(find.byType(ActionMark));
+    expect(marks.where((mark) => mark.running), hasLength(1));
+  });
 
   testWidgets('smart preview shares a live target with the status, then rests',
       (tester) async {
@@ -225,19 +285,21 @@ void main() {
   });
 
   testWidgets(
-      'smart shows three steps then collapses without moving the answer',
+      'smart shows only three recent actions and collapses without moving the answer',
       (tester) async {
     await mount(tester);
-    expect(find.text('思考 1'), findsNothing);
-    expect(find.text('思考 2'), findsOneWidget);
-    expect(find.text('思考 3'), findsOneWidget);
+    expect(find.textContaining('思考 5'), findsNothing);
+    expect(find.textContaining('读取后按字段归并'), findsNothing);
+    expect(find.textContaining(' · 1.md'), findsNothing);
+    expect(find.textContaining(' · 2.md'), findsOneWidget);
+    expect(find.textContaining(' · 3.md'), findsOneWidget);
     expect(find.textContaining(' · 4.md'), findsOneWidget);
     scroll.jumpTo(155);
     await tester.pumpAndSettle();
     final before = tester.getTopLeft(find.text('正文阅读位置')).dy;
     active.value = false;
     await tester.pumpAndSettle();
-    expect(find.text('思考 2'), findsNothing);
+    expect(find.textContaining(' · 4.md'), findsNothing);
     expect(tester.getTopLeft(find.text('正文阅读位置')).dy, closeTo(before, 1));
   });
 
@@ -249,7 +311,8 @@ void main() {
     await tester.pumpAndSettle();
     active.value = false;
     await tester.pumpAndSettle();
-    expect(find.text('文件详情'), findsOneWidget);
+    expect(find.text('文件详情'), findsNWidgets(4));
+    expect(find.text('思考 5\n读取后按字段归并'), findsOneWidget);
     await tester.tap(find.text('执行过程'));
     await tester.pumpAndSettle();
     expect(find.text('文件详情'), findsNothing);
@@ -257,7 +320,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('详细'));
     await tester.pumpAndSettle();
-    expect(find.text('文件详情'), findsOneWidget);
+    expect(find.text('文件详情'), findsNWidgets(4));
+    expect(find.text('思考 5\n读取后按字段归并'), findsOneWidget);
     expect(repository.turnPresentationMode, TurnPresentationMode.detailed);
     expect(container.read(processDisclosureProvider), isEmpty);
     await container

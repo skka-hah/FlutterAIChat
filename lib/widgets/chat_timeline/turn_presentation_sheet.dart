@@ -34,7 +34,7 @@ Future<void> showTurnPresentationSheet(
                       selected: mode == selected,
                       title: mode.label,
                       detail: mode == TurnPresentationMode.smart
-                          ? '预览最近三步，回答完成后自动收起'
+                          ? '预览最近三次工具调用，回答完成后自动收起'
                           : '展开思考和工具调用，回答完成后保留',
                       onSelect: () => Navigator.pop(sheet, mode),
                     ),

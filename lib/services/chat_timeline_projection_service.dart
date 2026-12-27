@@ -467,11 +467,19 @@ class ChatTimelineProjectionService {
       }
     }
 
+    // Text can arrive before the tool call, including in a sibling message.
+    // Once the response is known to be a tool decision, match the persisted
+    // planner message's presentation without changing its content.
+    final hasToolUse = responseScopedMessages.any(
+      (candidate) => candidate.blocks.any(
+        (block) => block.blockType == StreamingContentBlockType.toolUse,
+      ),
+    );
     var sequence = startSequence;
     if (reasoningBuffer != null && reasoningAnchor != null) {
       final reasoningLogicalId = _runtimePreviewAggregateLogicalId(
         message: message,
-        responseScopedMessages: responseScopedMessages,
+        hasToolUse: hasToolUse,
         turnId: turnId,
         blockKind: 'reasoning',
       );
@@ -490,6 +498,7 @@ class ChatTimelineProjectionService {
             blockKind: 'reasoning',
             anchorBlock: reasoningAnchor,
             logicalId: reasoningLogicalId,
+            hasToolUse: hasToolUse,
           ),
         ),
       );
@@ -502,7 +511,7 @@ class ChatTimelineProjectionService {
         textAnchor != null) {
       final textLogicalId = _runtimePreviewAggregateLogicalId(
         message: message,
-        responseScopedMessages: responseScopedMessages,
+        hasToolUse: hasToolUse,
         turnId: turnId,
         blockKind: 'text',
       );
@@ -522,6 +531,7 @@ class ChatTimelineProjectionService {
             blockKind: 'text',
             anchorBlock: textAnchor,
             logicalId: textLogicalId,
+            hasToolUse: hasToolUse,
           ),
         ),
       );
@@ -645,6 +655,7 @@ class ChatTimelineProjectionService {
     required String blockKind,
     required RuntimeStreamingPreviewBlock anchorBlock,
     required String? logicalId,
+    required bool hasToolUse,
   }) {
     return {
       ..._runtimePreviewPayload(
@@ -653,6 +664,7 @@ class ChatTimelineProjectionService {
         block: anchorBlock,
       ),
       'previewAggregateKind': blockKind,
+      if (hasToolUse) 'isTerminal': false,
       if (logicalId != null) 'logicalId': logicalId,
     };
   }
@@ -811,17 +823,12 @@ class ChatTimelineProjectionService {
 
   String? _runtimePreviewAggregateLogicalId({
     required RuntimeStreamingPreviewMessage message,
-    required List<RuntimeStreamingPreviewMessage> responseScopedMessages,
+    required bool hasToolUse,
     required String turnId,
     required String blockKind,
   }) {
     final responseId = message.responseId?.trim();
-    final hasToolUseInResponse = responseScopedMessages.any(
-      (candidate) => candidate.blocks.any(
-        (block) => block.blockType == StreamingContentBlockType.toolUse,
-      ),
-    );
-    if (hasToolUseInResponse && responseId != null && responseId.isNotEmpty) {
+    if (hasToolUse && responseId != null && responseId.isNotEmpty) {
       return switch (blockKind) {
         'reasoning' => 'toolReasoning:$responseId',
         'text' => 'toolText:$responseId',
