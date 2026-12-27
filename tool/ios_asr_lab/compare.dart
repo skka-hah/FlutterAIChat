@@ -11,11 +11,12 @@ import 'package:ai_chat/services/speech/aliyun_realtime_asr_client.dart';
 import 'package:ai_chat/services/speech/aliyun_speech_to_text_service.dart';
 import 'package:ai_chat/services/speech/apple_speech_to_text_service.dart';
 import 'package:ai_chat/services/speech/speech_to_text_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Measure both engines on the same physical device and the same paced PCM.
+/// Measure on-device recognition, optionally comparing the same PCM in Debug.
 Future<void> main() async {
   if (!const bool.fromEnvironment('RUN_SYNTHETIC_ASR') || !Platform.isIOS) {
     throw StateError('Opt-in iOS benchmark only');
@@ -40,16 +41,14 @@ Future<void> main() async {
   }
 
   try {
-    final input =
-        (await const AssetLlmLocalDefaultsLoader().load())?.speechInput;
-    if (input == null ||
-        !input.isValid ||
-        input.provider != 'aliyun' ||
-        Uri.parse(input.endpoint).scheme != 'wss' ||
-        Uri.parse(input.endpoint).host != 'dashscope.aliyuncs.com' ||
-        input.sampleRate != 16000) {
-      return await update('配置无效');
+    final input = await benchmarkInput(
+      loadDefaults:
+          kDebugMode ? const AssetLlmLocalDefaultsLoader().load : null,
+    );
+    if (input == null) {
+      return await update(kDebugMode ? '配置无效' : '云端对照仅支持 Debug');
     }
+    final localOnly = input.provider == 'apple';
     final list =
         jsonDecode(await File('${folder.path}/manifest.json').readAsString())
             as List;
@@ -63,7 +62,6 @@ Future<void> main() async {
     } else {
       await update('模型状态 $state');
     }
-    const localOnly = bool.fromEnvironment('LOCAL_ONLY');
     var index = 0;
     for (var round = 1; round <= 2; round++) {
       for (final sample in list.cast<Map<String, dynamic>>()) {
@@ -96,6 +94,29 @@ Future<void> main() async {
   } catch (error) {
     await update('中断 ${_code(error)}');
   }
+}
+
+/// Only an explicit cloud comparison in a build with a Debug loader reads keys.
+Future<SpeechInputConfig?> benchmarkInput({
+  required Future<LlmLocalDefaults?> Function()? loadDefaults,
+  bool localOnly = const bool.fromEnvironment('LOCAL_ONLY', defaultValue: true),
+}) async {
+  if (localOnly) return const SpeechInputConfig.apple();
+  if (loadDefaults == null) return null;
+  final input = (await loadDefaults())?.speechInput;
+  if (input == null ||
+      !input.isValid ||
+      input.provider != 'aliyun' ||
+      input.sampleRate != 16000) {
+    return null;
+  }
+  final endpoint = Uri.tryParse(input.endpoint);
+  if (endpoint == null ||
+      endpoint.scheme != 'wss' ||
+      endpoint.host != 'dashscope.aliyuncs.com') {
+    return null;
+  }
+  return input;
 }
 
 String _code(Object error) =>
