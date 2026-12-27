@@ -312,6 +312,38 @@ void main() {
       );
     });
 
+    test('a complete readable page reaches the planner without a side request',
+        () async {
+      const url = 'https://example.org/guide';
+      final content = '${'🌲' * 2999}尾';
+      final model = _CapturingRuntimeConfigurableLlm();
+      final fetch = buildDefaultWebpageFetcher(
+        client: _FakeHttpClient(responses: {
+          url: http.Response(
+            '<link rel="icon" href="/icon.png"><script>${'x' * 5000}</script>'
+            '<p>$content</p><img src="/tree.jpg" alt="林中树木">',
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          ),
+        }),
+        sideModelLlm: model,
+      );
+      final result = await fetch(groupId: 1, url: url, prompt: '核对末段');
+      expect(result.status, ToolExecutionStatus.success);
+      expect(model.capturedConfig, isNull);
+      expect(result.data['processedContent'], content);
+      expect(result.data['processedByModel'], isFalse);
+      expect(result.data.containsKey('inputTruncated'), isFalse);
+      expect(result.data['finalUrl'], url);
+      expect(result.data['iconUrl'], 'https://example.org/icon.png');
+      expect(result.data['images'], [
+        {'url': 'https://example.org/tree.jpg', 'description': '林中树木'},
+      ]);
+      final text = projector.projectToContextText(result)!;
+      expect(text, contains('readable text:\n$content'));
+      expect(text, isNot(contains('[page content truncated]')));
+    });
+
     test('long pages distinguish derived results from bounded readable text',
         () async {
       const url = 'https://example.org/long';
@@ -330,6 +362,7 @@ void main() {
       expect(text, isNot(contains('tail')));
       expect(raw.data['processedContent'], content);
       final summary = projector.projectToContextText(await fetch(llm))!;
+      expect(llm.capturedPage, 'a' * 11999);
       expect(summary, contains('processed with side runtime'));
       expect(summary, contains('source text truncated before processing'));
       expect(summary, isNot(contains('aaaa')));
@@ -359,16 +392,46 @@ void main() {
         'side processing timeout retains original text with correct provenance',
         () async {
       const url = 'https://example.org/readable';
+      final content = 'source' * 1000;
+      final model = _CapturingRuntimeConfigurableLlm(
+        process: () => Completer<String>().future,
+      );
       final fetch = buildDefaultWebpageFetcher(
         client: _FakeHttpClient(
-            responses: {url: http.Response('<p>source</p>', 200)}),
-        sideModelLlm: _SlowSideModel(),
+            responses: {url: http.Response('<p>$content</p>', 200)}),
+        sideModelLlm: model,
         processingTimeout: const Duration(milliseconds: 10),
       );
       final result = await fetch(groupId: 1, url: url, prompt: 'read');
+      expect(model.capturedPage, content);
       expect(result.status, ToolExecutionStatus.success);
       expect(result.data['processedByModel'], isFalse);
-      expect(result.data['processedContent'], 'source');
+      expect(result.data['processedContent'], content);
+    });
+
+    test('empty or failed extraction preserves long page evidence', () async {
+      const url = 'https://example.org/readable';
+      final content = 'source' * 2100;
+      for (final process in <Future<String> Function()>[
+        () async => '  ',
+        () async => throw StateError('failed to process private source'),
+      ]) {
+        final model = _CapturingRuntimeConfigurableLlm(process: process);
+        final fetch = buildDefaultWebpageFetcher(
+          client: _FakeHttpClient(
+              responses: {url: http.Response('<p>$content</p>', 200)}),
+          sideModelLlm: model,
+        );
+        final result = await fetch(groupId: 1, url: url, prompt: 'read');
+        expect(model.capturedPage, 'source' * 2000);
+        expect(result.status, ToolExecutionStatus.success);
+        expect(result.data['processedByModel'], isFalse);
+        expect(result.data.containsKey('inputTruncated'), isFalse);
+        expect(result.data['processedContent'], content);
+        final projected = projector.projectToContextText(result)!;
+        expect(projected, contains('readable text'));
+        expect(projected, contains('[page content truncated]'));
+      }
     });
 
     test('webpage fetcher returns failure for non-200 response', () async {
@@ -393,11 +456,12 @@ void main() {
     test('webpage fetcher uses side runtime override when llm supports it',
         () async {
       final llm = _CapturingRuntimeConfigurableLlm();
+      final content = '${'文' * 3000}🌳';
       final fetcher = buildDefaultWebpageFetcher(
         client: _FakeHttpClient(
           responses: {
             'https://example.com/article': http.Response(
-              '<html><body><p>Example page body.</p></body></html>',
+              '<html><body><p>$content</p></body></html>',
               200,
               headers: {'content-type': 'text/html; charset=utf-8'},
             ),
@@ -418,6 +482,9 @@ void main() {
       );
 
       expect(result.status, ToolExecutionStatus.success);
+      expect(result.data['processedByModel'], isTrue);
+      expect(result.data.containsKey('inputTruncated'), isFalse);
+      expect(llm.capturedPage, content);
       expect(llm.capturedConfig, isNotNull);
       expect(
         llm.capturedConfig!.sideRuntimeConfigOverride?.apiUrl,
@@ -828,7 +895,11 @@ void main() {
 
 class _CapturingRuntimeConfigurableLlm
     implements BaseLLM, RuntimeConfigurableBaseLlm {
+  _CapturingRuntimeConfigurableLlm({this.process});
+
+  final Future<String> Function()? process;
   ChatConfig? capturedConfig;
+  String? capturedPage;
 
   @override
   Map<String, dynamic> get config => const {};
@@ -851,6 +922,8 @@ class _CapturingRuntimeConfigurableLlm
     required ChatConfig config,
   }) async {
     capturedConfig = config;
+    capturedPage = webpageContent;
+    if (process != null) return process!();
     return 'processed with side runtime';
   }
 
@@ -953,14 +1026,4 @@ class _StallingPageClient extends http.BaseClient {
 
   @override
   void close() => closed = true;
-}
-
-class _SlowSideModel extends _CapturingRuntimeConfigurableLlm {
-  @override
-  Future<String> processWebpageContentWithConfig({
-    required String webpageContent,
-    required String prompt,
-    required ChatConfig config,
-  }) =>
-      Completer<String>().future;
 }

@@ -55,6 +55,35 @@ void main() {
         expect(schema['required'], unorderedEquals(['url', 'prompt']));
         expect(fields['url']['format'], 'uri');
         expect(fields['prompt']['type'], 'string');
+        expect(fields['extendedResearch']['type'], 'boolean');
+        final localized = handler.definition.argumentSchema!
+            .properties['extendedResearch']!.localizedDescription!;
+        expect(localized.chinese, isNot(localized.english));
+        expect(
+            fields['extendedResearch']['description'],
+            locale == PromptLocale.english
+                ? localized.english
+                : localized.chinese);
+      }
+    });
+
+    test('only an explicit boolean true opts into extended research', () async {
+      const base = {'url': url, 'prompt': 'Check dates.'};
+      for (final value in [true, false, 'true', 1, null]) {
+        final args = await handler.normalizeArguments(
+          rawArguments: {...base, 'extendedResearch': value},
+          userMessage: 'Read the page.',
+          history: const [],
+          now: now,
+        );
+        if (value is! bool) {
+          expect(args.isValid, isFalse);
+          expect(args.errorCode, 'invalid_extended_research');
+          continue;
+        }
+        expect(args.isValid, isTrue);
+        expect(args.normalizedArguments,
+            {...base, if (value) 'extendedResearch': true});
       }
     });
 
@@ -82,6 +111,7 @@ void main() {
           history: const [],
           now: now,
         );
+        expect(args.normalizedArguments, {'url': url, 'prompt': prompt});
         final result = await handler.execute(ToolExecutionContext(
           groupId: 17,
           toolName: 'fetch_webpage',

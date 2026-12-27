@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart';
 
 import 'tool_executor.dart';
+import 'tool_result_context_projector.dart';
 import 'web_search_images.dart';
 import 'webpage_images.dart';
 import 'webpage_text.dart';
@@ -449,6 +450,9 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
 
 /// Builds the default webpage fetch adapter used by the mobile tool pipeline.
 ///
+/// Return readable text directly when it fits in the planner's page excerpt.
+/// Longer pages can use [sideModelLlm] for a focused extraction.
+///
 /// Returned payload fields:
 /// - `url`: requested webpage address
 /// - `host`: host extracted from the requested url
@@ -523,20 +527,37 @@ WebpageFetcher buildDefaultWebpageFetcher({
         );
       }
 
-      final modelInput = _truncatePageText(content, maxLength: 12000);
-      final processedContent = await _processFetchedWebpageContentWithSideModel(
-        sideModelLlm: sideModelLlm,
-        prompt: prompt,
-        content: modelInput,
-        sideRuntimeConfigOverride: sideRuntimeConfigOverride,
-      ).timeout(processingTimeout, onTimeout: () {
-        Logger.w(_hostToolsTag, 'webpage.processing_timeout');
-        // The downloaded text is still evidence. Keep its real provenance.
-        return null;
-      });
-      final processedByModel = processedContent?.trim().isNotEmpty == true;
+      // Count at most one rune beyond the projection limit. Supplementary
+      // characters occupy two UTF-16 code units but only one excerpt position.
+      const limit = ToolResultContextProjector.readablePageRuneLimit;
+      final fits = content.length <= limit || content.runes.skip(limit).isEmpty;
+      final processing = Stopwatch()..start();
+      String? processedContent;
+      var inputTruncated = false;
+      if (!fits && sideModelLlm != null) {
+        final modelInput = _truncatePageText(content, maxLength: 12000);
+        inputTruncated = modelInput.length < content.length;
+        processedContent = await _processFetchedWebpageContentWithSideModel(
+          sideModelLlm: sideModelLlm,
+          prompt: prompt,
+          content: modelInput,
+          sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+        ).timeout(processingTimeout, onTimeout: () {
+          Logger.w(_hostToolsTag, 'webpage.processing_timeout');
+          return null;
+        });
+      }
+      final extraction = processedContent?.trim();
+      final processedByModel = extraction != null && extraction.isNotEmpty;
       final normalizedProcessedContent =
-          processedByModel ? processedContent!.trim() : content;
+          processedByModel ? extraction : content;
+      Logger.trace(_hostToolsTag, 'webpage.content', data: {
+        'groupId': groupId,
+        'mode':
+            fits ? 'direct' : (processedByModel ? 'side_model' : 'fallback'),
+        'sourceCodeUnits': content.length,
+        'processingMs': processing.elapsedMilliseconds,
+      });
       final images = extractWebpageImages(body, pageUri);
 
       return ToolResult(
@@ -549,8 +570,7 @@ WebpageFetcher buildDefaultWebpageFetcher({
           'prompt': prompt,
           'processedContent': normalizedProcessedContent,
           'processedByModel': processedByModel,
-          if (processedByModel && modelInput.length < content.length)
-            'inputTruncated': true,
+          if (processedByModel && inputTruncated) 'inputTruncated': true,
           'resultPreview':
               _pageExcerpt(normalizedProcessedContent, maxLength: 160),
           'rawExcerpt': _pageExcerpt(content, maxLength: 320),
@@ -616,15 +636,12 @@ Future<(http.Response, Uri)> _downloadPage(http.Client client, Uri uri) async {
 }
 
 Future<String?> _processFetchedWebpageContentWithSideModel({
-  required BaseLLM? sideModelLlm,
+  required BaseLLM sideModelLlm,
   required String prompt,
   required String content,
   LLMConfig? sideRuntimeConfigOverride,
 }) async {
   final llm = sideModelLlm;
-  if (llm == null) {
-    return null;
-  }
   try {
     if (llm is RuntimeConfigurableBaseLlm) {
       return await (llm as RuntimeConfigurableBaseLlm)
@@ -642,7 +659,8 @@ Future<String?> _processFetchedWebpageContentWithSideModel({
       prompt: prompt,
     );
   } catch (error) {
-    Logger.w(_hostToolsTag, '网页 side model 处理失败，回退原始正文: $error');
+    Logger.w(
+        _hostToolsTag, 'webpage.processing_failed type=${error.runtimeType}');
     return null;
   }
 }

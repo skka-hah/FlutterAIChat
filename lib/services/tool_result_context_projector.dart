@@ -7,6 +7,9 @@ import 'web_search_images.dart';
 /// Projects structured tool results into planner-visible context text.
 /// The transcript payload remains the semantic source; summary text is UI-only.
 class ToolResultContextProjector {
+  /// Maximum number of Unicode scalars of unprocessed webpage text to show.
+  static const readablePageRuneLimit = 3000;
+
   const ToolResultContextProjector({
     InvokedSkillReminderBuilder invokedSkillReminderBuilder =
         const InvokedSkillReminderBuilder(),
@@ -241,7 +244,9 @@ class ToolResultContextProjector {
       }
       // Raw pages may include navigation and repeated page furniture. Avoid
       // exhausting a turn's context when several pages fall back together.
-      final limit = result.data['processedByModel'] == false ? 3000 : 12000;
+      final limit = result.data['processedByModel'] == false
+          ? readablePageRuneLimit
+          : 12000;
       final excerpt = String.fromCharCodes(content.runes.take(limit));
       lines.add(excerpt);
       if (excerpt.length < content.length) {
