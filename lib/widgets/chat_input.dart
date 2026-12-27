@@ -401,7 +401,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
       _ => null,
     };
 
-    final bottomSafeArea = MediaQuery.of(context).padding.bottom;
+    // Scaffold already tracks the keyboard. The uncovered safe area changes
+    // with it, so keep the same gap above both resting surfaces.
+    final bottomGap = MediaQuery.paddingOf(context).bottom + spacing.xs;
     final view = View.of(context);
     final keyboardHeight = math.max(MediaQuery.viewInsetsOf(context).bottom,
         view.viewInsets.bottom / view.devicePixelRatio);
@@ -979,14 +981,14 @@ class _ChatInputState extends ConsumerState<ChatInput>
                 AnimatedPadding(
                   padding: EdgeInsets.fromLTRB(
                       expanded || !showPlus ? spacing.md : 44 + spacing.xxs,
-                      expanded ? spacing.xs : 0,
+                      expanded ? spacing.xs : 6,
                       expanded
                           ? spacing.md
                           : spacing.xxs +
                               (hasPending ? 58 : 0) +
                               (voiceInputController != null ? 44 : 0) +
                               (showPrimary ? 44 : 0),
-                      expanded ? 44 + spacing.xxs : 0),
+                      expanded ? 44 + spacing.xxs : 6),
                   duration: duration,
                   curve: motion.easeOut,
                   child: SingleChildScrollView(
@@ -995,8 +997,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
                         key: _composerShellKey,
                         child: Container(
                           key: const ValueKey('chat-input-composer-shell'),
-                          constraints:
-                              BoxConstraints(minHeight: expanded ? 32 : 44),
+                          // The animated insets above also center this line
+                          // in the 44-point toolbar when the field collapses.
+                          constraints: const BoxConstraints(minHeight: 32),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1100,8 +1103,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
       container: true,
       label: '聊天输入停靠区',
       child: Padding(
-        padding: EdgeInsets.fromLTRB(spacing.md, spacing.xxs, spacing.md,
-            keyboardHeight > 0 ? spacing.xxs : spacing.xs + bottomSafeArea),
+        padding: EdgeInsets.fromLTRB(
+            spacing.md, spacing.xxs, spacing.md, bottomGap),
         child: LayoutBuilder(builder: (context, constraints) {
           // Always leave a full tap target for the newest queued message
           // when a small keyboard and attachments compete for vertical space.
