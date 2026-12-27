@@ -96,23 +96,38 @@ void main() {
         final oldId = await add(MessageRole.user);
         final hit = await add(MessageRole.assistant);
         final questionId = await add(MessageRole.user);
-        for (var i = 0; i < 34; i++) {
-          await add(MessageRole.assistant);
+        final recent = [
+          questionId,
+          for (var i = 0; i < 6; i++) await add(MessageRole.assistant),
+        ];
+        // Both limits land inside the same turn. The cursor must keep it whole.
+        for (final limit in [1, recent.length - 1]) {
+          final page = await history.historyPage(group, limit: limit);
+          expect(page.messages.map((m) => m.id), recent);
+          expect(page.hasMore, isTrue);
         }
-        final page = await history.historyPage(group);
-        expect(page.messages, hasLength(35));
-        expect(page.messages.first.id, questionId);
-        expect(page.hasMore, isTrue);
-        await add(MessageRole.user);
-        final older =
-            await history.historyPage(group, before: page.messages.first);
+        final page = await history.historyPage(group, limit: 2);
+        final newest = await add(MessageRole.user);
+        final older = await history.historyPage(
+          group,
+          before: page.messages.first,
+          limit: 1,
+        );
         expect(older.messages.map((m) => m.id), [oldId, hit]);
         expect(older.hasMore, isFalse);
-        final through = await history.historyPage(group, throughMessageId: hit);
-        expect(through.messages.first.id, oldId);
-        expect(through.messages, hasLength(38));
-        final missing = await history.historyPage(group, throughMessageId: -1);
-        expect(missing.messages.first.id, questionId);
+        final through = await history.historyPage(
+          group,
+          throughMessageId: hit,
+          limit: 2,
+        );
+        expect(
+            through.messages.map((m) => m.id), [oldId, hit, ...recent, newest]);
+        final missing = await history.historyPage(
+          group,
+          throughMessageId: -1,
+          limit: 2,
+        );
+        expect(missing.messages.map((m) => m.id), [...recent, newest]);
         expect(missing.hasMore, isTrue);
       });
 
@@ -134,10 +149,11 @@ void main() {
         final other = await storage.insertGroup(ChatGroup(title: 'B'));
         await storage.insertMessage(
             ChatMessage(text: term, role: MessageRole.user), other);
-        for (var i = 0; i < 45; i++) {
+        final replies = List.generate(45, (i) => 'Later reply $i');
+        for (var i = 0; i < replies.length; i++) {
           await storage.insertMessage(
               ChatMessage(
-                text: 'Later reply $i',
+                text: replies[i],
                 role: MessageRole.assistant,
                 timestamp: DateTime(2026, 1, 1, 0, i),
               ),
@@ -160,9 +176,20 @@ void main() {
         expect(oldest.referenceJson, isNull);
         expect(oldest.reasoningContent, isNull);
         final page = await storage.getMessagesByGroup(group);
-        expect(page, hasLength(20));
-        expect(page.last.text, 'Later reply 44');
-        expect(page.first.text, 'Later reply 25');
+        expect(page, isNotEmpty);
+        final allText = [oldest.text, ...replies];
+        expect(page.map((m) => m.text),
+            allText.skip(allText.length - page.length));
+        // Prove the hit is outside an explicitly bounded history window.
+        for (final limit in [3, 11]) {
+          final window = await storage.getMessagesByGroupWithPagination(
+            groupId: group,
+            limit: limit,
+            offset: 0,
+          );
+          expect(
+              window.map((m) => m.text), replies.skip(replies.length - limit));
+        }
       });
 
       test('keeps identical prior questions and excludes the current turn',
