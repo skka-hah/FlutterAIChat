@@ -249,6 +249,53 @@ void main() {
     expect(scope.read(dshDebugConnectionProvider), isNull);
   });
 
+  testWidgets(
+      'slow startup and verification keep one accessible pending action',
+      (tester) async {
+    const channel = MethodChannel('ai_chat/dsh_android_host');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final started = Completer<Map<String, String>>();
+    final verified = Completer<void>();
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return started.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final scope = await pumpLabs(tester,
+        host: DshHostStatus.ready, verify: () => verified.future);
+    await tap(tester, overview);
+    final progress = find.byKey(const ValueKey('dsh-settings-progress'));
+    Future<void> expectPending(String label) async {
+      for (final ms in [16, 160, 800]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(find.bySemanticsLabel(RegExp(label)), findsWidgets);
+        expect(progress, findsOneWidget);
+        expect(calls, ['start']);
+        expect(tester.widget<AppCompactSwitch>(toggle).onChanged, isNull);
+        expect(scope.read(defaultChatBackendIdProvider), localAgentBackendId);
+      }
+    }
+
+    // Both taps can reach the same button before its first disabled frame.
+    await tester.tap(start);
+    await tester.tap(start);
+    await expectPending('正在启动端内 DSH');
+    expect(tester.widget<TextButton>(start).onPressed, isNull);
+    started.complete({
+      'launchUrl': 'http://127.0.0.1/?token=private-launch-token',
+      'hostId': 'test',
+    });
+    await tester.pump();
+    await expectPending('正在验证');
+    expect(find.bySemanticsLabel(RegExp('private-launch-token')), findsNothing);
+    verified.complete();
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(RegExp('已验证')), findsWidgets);
+    expect(progress, findsNothing);
+    expect(scope.read(dshDefaultForNewChatsProvider), isFalse);
+  });
+
   testWidgets('key editing is separate from starting and stopping the host',
       (tester) async {
     const channel = MethodChannel('ai_chat/dsh_android_host');
