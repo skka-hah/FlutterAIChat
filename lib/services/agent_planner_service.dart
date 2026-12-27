@@ -100,7 +100,16 @@ class AgentPlannerService {
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
+    final run = config.run;
+    final planner = run?.plannerRequest;
+    final cancellation =
+        planner?.cancellationRequested ?? run?.cancellationRequested;
+    bool isCancelled() =>
+        planner?.isCancellationRequested == true ||
+        run?.isCancellationRequested == true;
+    if (isCancelled()) return null;
     final visibleToolAccess = await _resolveVisibleToolAccess(turn.userInput);
+    if (isCancelled()) return null;
     final visibleTools = visibleToolAccess
         .map((access) => access.definition)
         .toList(growable: false);
@@ -121,14 +130,13 @@ class AgentPlannerService {
       ),
     );
     var hasRecordedFirstChunk = false;
-    final planner = config.run?.plannerRequest;
     final plannerRuntimeStreamListener =
         (_onPlannerRuntimeStream == null &&
                 _onPlannerRequestTrace == null &&
                 planner == null)
             ? null
             : (StreamingMessageEvent event) {
-                if (planner?.isCancellationRequested == true) return;
+                if (isCancelled()) return;
                 if (event is StreamingMessageStopEvent) planner?.finishStream();
                 if (!hasRecordedFirstChunk) {
                   hasRecordedFirstChunk = true;
@@ -172,24 +180,40 @@ class AgentPlannerService {
         _tag,
         'planner decision start turnId=${turn.id} iteration=${turn.iterationCount} toolCalls=${turn.toolCallCount} transcriptEvents=${transcript.length} stepCount=${steps.length} userInput=${_preview(turn.userInput)}',
       );
-      final decision = await _llm.planTurnDecision(
-        // Planner adapters serialize the carrier list, including the system
-        // prefix. Keep it out of the persisted transcript and provider replay.
-        carriers: [
-          SyntheticCarrier.system(plannerConfig.systemPrompt),
-          if (historyReminder != null &&
-              allowedToolNames.contains('search_chat_history'))
-            SyntheticCarrier.user(historyReminder),
-          ...(await _photoResolver?.forRequest(carriers) ?? carriers),
-        ],
-        activeApiStyle: activeApiStyle,
-        currentTurnRunning: currentTurnRunning,
-        config: plannerConfig,
-        availableTools: plannerToolOptions,
-        onRetryScheduled:
-            config.onPlannerRetryScheduled ?? _onPlannerRetryScheduled,
-      );
-      if (decision != null) {
+      final onRetry = config.onPlannerRetryScheduled ?? _onPlannerRetryScheduled;
+      Future<ModelTurnDecision?> request() async {
+        final resolved = await _photoResolver?.forRequest(carriers) ?? carriers;
+        if (isCancelled()) return null;
+        return _llm.planTurnDecision(
+          // Keep the system prefix out of the persisted transcript and replay.
+          carriers: [
+            SyntheticCarrier.system(plannerConfig.systemPrompt),
+            if (historyReminder != null &&
+                allowedToolNames.contains('search_chat_history'))
+              SyntheticCarrier.user(historyReminder),
+            ...resolved,
+          ],
+          activeApiStyle: activeApiStyle,
+          currentTurnRunning: currentTurnRunning,
+          config: plannerConfig,
+          availableTools: plannerToolOptions,
+          onRetryScheduled: onRetry == null
+              ? null
+              : (progress) {
+                  if (!isCancelled()) onRetry(progress);
+                },
+        );
+      }
+
+      // Only abandon the model wait. Tool execution and authorization must
+      // still settle under their own lifecycle in the turn harness.
+      final decision = cancellation == null
+          ? await request()
+          : await Future.any<ModelTurnDecision?>([
+              request(),
+              cancellation.then<ModelTurnDecision?>((_) => null),
+            ]);
+      if (decision != null && !isCancelled()) {
         _emitPlannerRequestTrace(
           PlannerRequestTraceEvent(
             turnId: turn.id!,
@@ -217,7 +241,7 @@ class AgentPlannerService {
           timestamp: DateTime.now(),
         ),
       );
-      if (planner?.isCancellationRequested == true) return null;
+      if (isCancelled()) return null;
       Logger.w(
         _tag,
         'native planner returned null, terminating turn with planner_request_failed',
@@ -233,6 +257,7 @@ class AgentPlannerService {
           timestamp: DateTime.now(),
         ),
       );
+      if (isCancelled()) return null;
       final detail = _preview(error.toString());
       Logger.w(
         _tag,

@@ -40,6 +40,7 @@ class _FakeRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     return ProtocolStreamExecutionResult(events: const Stream.empty());
   }

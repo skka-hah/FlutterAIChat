@@ -76,17 +76,19 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as ResponsesRequestSpec;
     final payload = spec.request.toJson();
     final streamedResponse = await (_httpClient ?? http.Client())
         .send(
-          http.Request(
+          http.AbortableRequest(
             'POST',
             ApiProtocolResolver().buildRequestUri(
               runtimeConfig.apiUrl,
               ApiStyle.responses,
             ),
+            abortTrigger: abortTrigger,
           )
             ..headers.addAll({
               'Content-Type': 'application/json',

@@ -63,6 +63,7 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as AnthropicMessagesRequestSpec;
     final payload = <String, dynamic>{
@@ -76,12 +77,13 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     };
     final streamedResponse = await (_httpClient ?? http.Client())
         .send(
-          http.Request(
+          http.AbortableRequest(
             'POST',
             ApiProtocolResolver().buildRequestUri(
               runtimeConfig.apiUrl,
               ApiStyle.anthropicMessages,
             ),
+            abortTrigger: abortTrigger,
           )
             ..headers.addAll(headers)
             ..body = jsonEncode(payload),

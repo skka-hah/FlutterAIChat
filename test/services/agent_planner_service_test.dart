@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
@@ -15,6 +17,7 @@ import 'package:ai_chat/models/tool/tool_argument_schema.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/prompt/prompt_catalog.dart';
@@ -27,6 +30,56 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AgentPlannerService', () {
+    test('stop abandons a blocked planner and ignores late tool calls',
+        () async {
+      final llm = _BlockedPlannerLLM();
+      final traces = <PlannerRequestTraceEvent>[];
+      final events = <StreamingMessageEvent>[];
+      final retries = <LlmRetryProgress>[];
+      final service = AgentPlannerService(
+        llm: llm,
+        onPlannerRuntimeStream: events.add,
+        onPlannerRequestTrace: traces.add,
+        onPlannerRetryScheduled: retries.add,
+      );
+      final manager = AgentRunManager();
+      final run = manager.start(
+        groupId: 1,
+        execute: (run) async {
+          run.beginPlannerRequest();
+          final decision = await service.planNextDecision(
+            turn: _turn(),
+            transcript: [_userEvent()],
+            steps: const [],
+            config: ChatConfig(systemPrompt: '', run: run),
+            limits: const AgentLoopLimits(),
+            carriers: const [],
+            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            currentTurnRunning: true,
+          );
+          expect(decision, isNull);
+          run.endPlannerRequest();
+          return AgentRunOutcome.cancelled;
+        },
+      )!;
+      await llm.started.future.timeout(const Duration(seconds: 3));
+      try {
+        expect(manager.cancel(run.runId), isTrue);
+        expect(await run.done.timeout(const Duration(milliseconds: 500)),
+            AgentRunOutcome.cancelled);
+      } finally {
+        llm.release.complete();
+      }
+      await pumpEventQueue();
+      expect(retries, isEmpty);
+      expect(events, isEmpty);
+      expect(traces.map((trace) => trace.stage), [
+        PlannerRequestTraceStage.requestStarted,
+        PlannerRequestTraceStage.requestCompleted,
+      ]);
+      expect(traces.last.toolName, isNull);
+    });
+
     test('history boundary is ephemeral and respects tool visibility', () async {
       const hint = 'Earlier history is outside the window.';
       final llm = _NativeDecisionLLM(
@@ -2697,6 +2750,46 @@ class _ThrowingNativePlannerLLM implements BaseLLM {
   @override
   Future<String> summarizeConversation(List<ChatMessage> messages) async =>
       'summary';
+}
+
+class _BlockedPlannerLLM extends Fake implements BaseLLM {
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<ModelTurnDecision?> planTurnDecision({
+    required List<PlannerContextCarrier> carriers,
+    required ChatTurnProviderStyle activeApiStyle,
+    required bool currentTurnRunning,
+    required ChatConfig config,
+    required List<PlannerToolOption> availableTools,
+    void Function(LlmRetryProgress progress)? onRetryScheduled,
+  }) async {
+    started.complete();
+    await release.future;
+    onRetryScheduled?.call(const LlmRetryProgress(
+      label: 'late',
+      attempt: 1,
+      maxAttempts: 2,
+      delay: Duration.zero,
+      error: 'late',
+    ));
+    config.onPlannerRuntimeStream?.call(
+      const StreamingMessageStopEvent(messageId: 'stale'),
+    );
+    return const ModelTurnDecision(
+      assistantMessage: null,
+      toolCalls: [
+        ModelToolCall(
+          toolName: 'fetch_webpage',
+          arguments: {'url': 'https://example.com'},
+          sequence: 0,
+        ),
+      ],
+      providerState: {},
+      isTerminal: false,
+    );
+  }
 }
 
 class _RuntimeStreamingDecisionLLM implements BaseLLM {

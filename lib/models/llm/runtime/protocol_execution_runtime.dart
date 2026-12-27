@@ -18,11 +18,14 @@ abstract class ProtocolExecutionRuntime {
     required Duration timeout,
   });
 
+  /// [abortTrigger] stops just this HTTP request, including any pending
+  /// headers and body reads, without closing a shared client.
   Future<ProtocolStreamExecutionResult> streamExecute({
     required ProtocolRequestSpec requestSpec,
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   });
 }
 

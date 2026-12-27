@@ -103,6 +103,84 @@ void main() {
   });
 
   group('ConfigurableHttpLLM.planTurnDecision', () {
+    for (final beforeHeaders in [true, false]) {
+      test(
+          'stop releases the planner while waiting for '
+          '${beforeHeaders ? 'headers' : 'a stalled SSE body'} and ignores late data',
+          () async {
+        final blocked = Completer<void>();
+        final release = Completer<void>();
+        final events = <StreamingMessageEvent>[];
+        final retries = <LlmRetryProgress>[];
+        Stream<List<int>> body() async* {
+          yield utf8.encode(
+            'data: {"id":"old","choices":[{"delta":{"content":"partial"}}]}\n\n',
+          );
+          blocked.complete();
+          await release.future;
+          yield utf8.encode(
+            'data: {"id":"old","choices":[{"delta":{"content":"late"}}]}\n\n'
+            'data: [DONE]\n\n',
+          );
+        }
+
+        final client = _RecordingHttpClient(handler: (_) async {
+          if (beforeHeaders) {
+            blocked.complete();
+            await release.future;
+            throw TimeoutException('late failure');
+          }
+          return http.StreamedResponse(
+            body(),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        });
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/chat/completions',
+          httpClient: client,
+          retryDelayBuilder: (_) => Duration.zero,
+        );
+        final manager = AgentRunManager();
+        final run = manager.start(
+          groupId: 7,
+          execute: (run) async {
+            run.beginPlannerRequest();
+            final decision = await llm.planTurnDecision(
+              carriers: const [SyntheticCarrier.user('继续')],
+              activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+              currentTurnRunning: true,
+              config: ChatConfig(
+                systemPrompt: '',
+                run: run,
+                onPlannerRuntimeStream: events.add,
+              ),
+              availableTools: const [],
+              onRetryScheduled: retries.add,
+            );
+            expect(decision, isNull);
+            run.endPlannerRequest();
+            return AgentRunOutcome.cancelled;
+          },
+        )!;
+        await blocked.future.timeout(const Duration(seconds: 3));
+        final countAtStop = events.length;
+        try {
+          expect(manager.cancel(run.runId), isTrue);
+          expect(await run.done.timeout(const Duration(milliseconds: 500)),
+              AgentRunOutcome.cancelled);
+          expect(manager.mainTurnForGroup(7), isNull);
+          expect(client.abortTrigger, isNotNull);
+          await client.abortTrigger!.timeout(const Duration(milliseconds: 500));
+        } finally {
+          release.complete();
+        }
+        await pumpEventQueue();
+        expect(events, hasLength(countAtStop));
+        expect(retries, isEmpty);
+      });
+    }
+
     test('steer cancels a stalled stream without accepting its partial answer',
         () async {
       final events = StreamController<StreamingMessageEvent>();
@@ -3013,9 +3091,11 @@ class _RecordingHttpClient extends http.BaseClient {
 
   http.Request? lastRequest;
   Map<String, dynamic>? lastRequestBody;
+  Future<void>? abortTrigger;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request is http.AbortableRequest) abortTrigger = request.abortTrigger;
     final recordedRequest = http.Request(request.method, request.url)
       ..headers.addAll(request.headers);
     final bytes = await request.finalize().toBytes();
@@ -3084,6 +3164,7 @@ class _CountingRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     streamExecuteCalls += 1;
     lastStreamRequestSpec = requestSpec;
