@@ -633,7 +633,7 @@ void main() {
         closeTo(scrollController.position.maxScrollExtent, 0.1));
   });
 
-  testWidgets('older-history loading indicator is pinned to timeline top',
+  testWidgets('history availability alone reserves no loading space',
       (tester) async {
     final scrollController = ScrollController();
     final container = ProviderContainer(
@@ -691,10 +691,12 @@ void main() {
     scrollController.jumpTo(scrollController.position.minScrollExtent);
     await tester.pump();
 
-    final loaderTop =
-        tester.getTopLeft(find.byType(CircularProgressIndicator)).dy;
-    final firstMessageTop = tester.getTopLeft(find.text('User message 20')).dy;
-    expect(loaderTop, lessThan(firstMessageTop));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    final first = find.text('User message 20');
+    final position = tester.getTopLeft(first);
+    container.read(hasMoreMessagesProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(first), position);
   });
 
   testWidgets('loading older history preserves viewport anchor',

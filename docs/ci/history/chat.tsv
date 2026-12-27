@@ -3,7 +3,7 @@
 3a7e957,4523761,8e9077e,0ad963e	首次加载从最早消息开始并一次读完历史	test/controllers/chat_controller_test.dart	opening history reads the latest page before loading older messages	首次加载长会话的最新一段，向前分页时核对每页连续且不重不漏，读完再停止
 0e9db58	Web 历史分页从旧消息开始取数	test/storage/web_chat_storage_test.dart	web storage uses latest-first pagination windows	同一会话两页从最新窗口向前读取
 0e9db58	翻到最早消息后仍继续加载	test/controllers/chat_controller_test.dart	loadMoreMessages prepends older page and clears exhausted pagination	较早消息前插且读完后关闭继续加载标记
-0e9db58	历史分页加载指示器出现在最新消息一侧	test/widgets/chat_message_list_interaction_test.dart	older-history loading indicator is pinned to timeline top	加载旧消息时指示器位于时间线顶部
+0e9db58	历史分页加载指示器出现在最新消息一侧	test/pages/chat_page_test.dart	history availability stays quiet and paging has one live indicator	加载旧消息时指示器位于时间线顶部
 24f2ecd,c099508,0e9db58	切换对话沿用上个对话的滚动位置	test/widgets/chat_message_list_interaction_test.dart	switching chat group resets scroll position to latest message	滚动后切换会话应显示新会话的最新消息
 0e9db58	切换会话期间短暂显示旧会话内容	test/controllers/chat_controller_test.dart	selectGroup clears stale messages before loading the next group	新历史尚未返回时先清除旧消息
 387b7c0	快速往返会话时第一次查询的旧历史覆盖新结果	test/controllers/chat_controller_test.dart	returning to A discards history from the first visit to A	从 A 转到 B 后再回 A，较早发出的 A 查询最后返回也不能覆盖当前记录

@@ -49,7 +49,11 @@ void main() {
     expect(find.text('正在加载消息'), findsNothing);
     scope.read(isLoadingMoreProvider.notifier).state = true;
     await tester.pump();
-    expect(find.text('正在加载消息'), findsOneWidget);
+    final progress = find.text('正在加载消息');
+    expect(progress, findsOneWidget);
+    final indicator = tester.getTopLeft(progress);
+    expect(indicator.dy, inInclusiveRange(kToolbarHeight, kToolbarHeight + 24));
+    expect(indicator.dy, lessThan(before.dy));
     expect(
         find.byWidgetPredicate((w) =>
             w is ActionMark && w.glyph == ActionGlyph.history && w.running),
