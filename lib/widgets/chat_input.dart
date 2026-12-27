@@ -531,6 +531,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
             ref.read(activeChatBackendPendingInteractionProvider) != null) {
           return false;
         }
+        if (deferIfTurnStopping(context, ref, hasDraft: true)) return false;
         final phase = ref.read(sendPhaseProvider);
         if (followUp == null) return phase == ChatSendPhase.idle;
         if (!canFollowUp ||
@@ -731,6 +732,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
           ref.read(activeChatBackendPendingInteractionProvider) != null) {
         return;
       }
+      if (deferIfTurnStopping(context, ref)) return;
       chatController.cancelStreamSubscription();
     }
 

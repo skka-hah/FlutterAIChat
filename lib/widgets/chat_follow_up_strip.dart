@@ -15,6 +15,23 @@ import 'animations/action_mark.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_press_feedback.dart';
 
+/// A stopped local turn still owns its queue until cleanup finishes. Check at
+/// the action boundary because cancellation doesn't change the send phase.
+bool deferIfTurnStopping(BuildContext context, WidgetRef ref,
+    {bool hasDraft = false}) {
+  final group = ref.read(currentGroupProvider);
+  final id = group?.id;
+  if (id == null || group?.backendId != localAgentBackendId) return false;
+  final run = ref.read(agentRunManagerProvider).mainTurnForGroup(id);
+  if (run?.isCancellationRequested != true) return false;
+  ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(hasDraft ? '正在停止回答，草稿已保留，请稍后再发送。' : '正在停止回答，请稍候。'),
+    ));
+  return true;
+}
+
 /// The latest three submissions above the editor, expandable in place.
 class ChatFollowUpStrip extends ConsumerWidget {
   const ChatFollowUpStrip({super.key});
@@ -206,7 +223,9 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
           entry: entry,
           onPromote: canSteer && entry.canPromote
               ? () {
-                  if (_owns(entry) && ref.read(_canSteer)) {
+                  if (_owns(entry) &&
+                      ref.read(_canSteer) &&
+                      !deferIfTurnStopping(context, ref)) {
                     widget.queue.promote(entry);
                   }
                 }

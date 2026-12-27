@@ -24,6 +24,8 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_picker_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
@@ -973,6 +975,206 @@ void main() {
 
     await tester.tap(find.byType(FilledButton));
     expect(cancelCount, 1);
+  });
+
+  group('local input while the owning turn is running', () {
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    final send = find.byKey(const ValueKey('chat-input-send-button'));
+    const groupId = 42;
+    late ProviderContainer scope;
+    late AgentRun run;
+    late FollowUpDispatchQueue queue;
+    late Completer<AgentRunOutcome> finish;
+
+    Future<void> pumpBusyInput(WidgetTester tester, ChatSendPhase phase) async {
+      scope = ProviderContainer();
+      addTearDown(scope.dispose);
+      scope.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: groupId, title: '本地长任务');
+      queue = scope.read(followUpDispatchQueueProvider(groupId));
+      // Hold just the active work. Send, backend dispatch, cancellation and
+      // queue ownership all use the production providers.
+      finish = Completer<AgentRunOutcome>();
+      run = scope.read(agentRunManagerProvider).start(
+            groupId: groupId,
+            execute: (owner) {
+              owner.bindTurn(91);
+              scope.read(selectedChatSendNotifierProvider).update(
+                    phase: phase,
+                    isGenerating: phase == ChatSendPhase.streamingResponse,
+                  );
+              return finish.future;
+            },
+          )!;
+      addTearDown(() {
+        if (!finish.isCompleted) finish.complete(AgentRunOutcome.completed);
+      });
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: ChatInput()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(minutes: 2));
+      expect(run.phase, AgentRunPhase.running);
+      expect(scope.read(sendPhaseProvider), phase);
+      expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+    }
+
+    for (final phase in [
+      ChatSendPhase.streamingResponse,
+      ChatSendPhase.executingTool,
+    ]) {
+      testWidgets(
+          'tap, keyboard, promotion and one-time steer during ${phase.name}',
+          (tester) async {
+        await pumpBusyInput(tester, phase);
+        await tester.enterText(field, '保留到下一轮');
+        await tester.pumpAndSettle();
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+        final first = queue.entriesForGroup(groupId).single;
+        expect(first.request.text, '保留到下一轮');
+        expect(first.stage, FollowUpStage.queued);
+
+        await tester.enterText(field, '优先核对');
+        await tester.pumpAndSettle();
+        await tester.testTextInput.receiveAction(TextInputAction.newline);
+        await tester.pump();
+        expect(queue.entriesForGroup(groupId), [first]);
+        expect(scope.read(textControllerProvider).text, '优先核对');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+        final second = queue.entriesForGroup(groupId).last;
+        expect(second.request.text, '优先核对');
+        expect(second.stage, FollowUpStage.queued);
+        expect(scope.read(textControllerProvider).text, isEmpty);
+
+        await tester.enterText(field, '先看第二段');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('立即引导').last);
+        await tester.pumpAndSettle();
+        expect(second.stage, FollowUpStage.waiting);
+        expect(scope.read(textControllerProvider).text, '先看第二段');
+        await tester.tap(find.byTooltip('更多操作'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('这次立即引导'));
+        await tester.pumpAndSettle();
+
+        expect(scope.read(textControllerProvider).text, isEmpty);
+        expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+        expect(queue.entriesForGroup(groupId).length, 3);
+        final claimed = queue.takeSteerForPlanner(groupId);
+        expect(claimed.map((item) => item.request.text), ['优先核对', '先看第二段']);
+        expect(first.stage, FollowUpStage.queued);
+        expect(run.isCancellationRequested, isFalse);
+        expect(scope.read(agentRunManagerProvider).mainTurnForGroup(groupId),
+            same(run));
+      });
+    }
+
+    testWidgets('a confirmation arriving under the menu blocks every send path',
+        (tester) async {
+      await pumpBusyInput(tester, ChatSendPhase.executingTool);
+      await tester.enterText(field, '仍在排队');
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '需要确认');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      scope
+          .read(selectedChatSendNotifierProvider)
+          .setPhase(ChatSendPhase.awaitingConfirmation);
+      await tester.pump();
+      await tester.tap(find.text('这次立即引导'));
+      await tester.pumpAndSettle();
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(queue.entriesForGroup(groupId).single.stage, FollowUpStage.queued);
+      expect(find.byTooltip('立即引导'), findsNothing);
+      expect(scope.read(textControllerProvider).text, '需要确认');
+      expect(run.isCancellationRequested, isFalse);
+    });
+
+    testWidgets('stop during the action menu blocks both ways to steer',
+        (tester) async {
+      await pumpBusyInput(tester, ChatSendPhase.executingTool);
+      await tester.enterText(field, '之前排队的输入');
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '正在编辑的输入');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      scope.read(agentRunManagerProvider).cancel(run.runId);
+      await tester.tap(find.text('这次立即引导'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('草稿已保留'), findsOneWidget);
+      expect(scope.read(textControllerProvider).text, '正在编辑的输入');
+      await tester.tap(find.byTooltip('立即引导'));
+      await tester.pumpAndSettle();
+      expect(queue.entriesForGroup(groupId).single.stage, FollowUpStage.queued);
+      expect(queue.takeSteerForPlanner(groupId), isEmpty);
+    });
+
+    testWidgets('a slow stop does not block another conversation',
+        (tester) async {
+      await pumpBusyInput(tester, ChatSendPhase.executingTool);
+      final manager = scope.read(agentRunManagerProvider);
+      final other =
+          manager.start(groupId: groupId + 1, execute: (_) => finish.future)!;
+      await tester.pump();
+      manager.cancel(other.runId);
+      expect(other.phase, AgentRunPhase.cancelling);
+      await tester.enterText(field, '仅发送到当前对话');
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(queue.entriesForGroup(groupId).single.request.text, '仅发送到当前对话');
+      expect(find.textContaining('正在停止'), findsNothing);
+    });
+
+    testWidgets('a slow stop keeps new text out of the retiring queue',
+        (tester) async {
+      await pumpBusyInput(tester, ChatSendPhase.streamingResponse);
+      await tester.tap(send);
+      await tester.pump(const Duration(seconds: 15));
+      expect(run.phase, AgentRunPhase.cancelling);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('正在停止'), findsOneWidget);
+      await tester.enterText(field, '停止后再发送');
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(queue.entriesForGroup(groupId), isEmpty);
+      expect(scope.read(textControllerProvider).text, '停止后再发送');
+      expect(find.textContaining('草稿已保留'), findsOneWidget);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(queue.entriesForGroup(groupId), isEmpty);
+      expect(scope.read(textControllerProvider).text, '停止后再发送');
+      finish.complete(AgentRunOutcome.completed);
+      await tester.pump();
+      expect(await run.done, AgentRunOutcome.cancelled);
+      scope.read(selectedChatSendNotifierProvider).update(
+            phase: ChatSendPhase.idle,
+            isGenerating: false,
+          );
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+      expect(scope.read(textControllerProvider).text, '停止后再发送');
+      expect(queue.entriesForGroup(groupId), isEmpty);
+    });
   });
 
   group('in-flight messages and failed drafts', () {
