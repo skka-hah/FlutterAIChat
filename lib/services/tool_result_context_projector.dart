@@ -213,6 +213,27 @@ class ToolResultContextProjector {
   }
 
   String? _projectSearchChatHistory(ToolResult result) {
+    final turns = result.data['turns'];
+    if (turns is List) {
+      final lines = [
+        'search_chat_history range: ${result.data['range']}',
+        if (turns.isEmpty)
+          'turns: empty'
+        else
+          'Historical excerpts of opening input and final response only. '
+              'Later edits and choices may be omitted. Newer instructions take precedence.',
+      ];
+      for (final turn in turns.whereType<Map>()) {
+        final question = _text(turn['question']);
+        final answer = _text(turn['answer']);
+        if (question == null || answer == null || turn['turnId'] is! int) {
+          continue;
+        }
+        lines.add('turnId: ${turn['turnId']}, timestamp: ${turn['timestamp']}\n'
+            'user: $question\nassistant: $answer');
+      }
+      return lines.join('\n');
+    }
     final query = _text(result.data['query']);
     final rawMatches = result.data['matches'];
     final matches = rawMatches is List ? rawMatches : const [];

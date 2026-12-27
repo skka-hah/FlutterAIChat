@@ -1102,6 +1102,67 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<HistoryTurn>> completedTextTurns(
+    int groupId, {
+    required int currentTurnId,
+    required int beforeMessageId,
+    required int limit,
+    int? beforeTurnId,
+  }) async {
+    final db = await database;
+    // Never select provider state, raw replies, references or reasoning.
+    final rows = await db.rawQuery('''
+      SELECT id, group_id, created_at,
+             substr(user_input, 1, 241) AS user_input,
+             substr(final_response_text, 1, 241) AS final_response_text
+      FROM chat_turns
+      WHERE group_id = ? AND status = 'completed' AND id < ?
+        AND trim(user_input, char(9, 10, 11, 12, 13, 32)) <> ''
+        AND trim(final_response_text, char(9, 10, 11, 12, 13, 32)) <> ''
+        AND id < (SELECT id FROM chat_turns WHERE group_id = ? AND id = ?)
+      ORDER BY id ${beforeTurnId == null ? 'ASC' : 'DESC'}
+      LIMIT ?
+    ''', [
+      groupId,
+      currentTurnId,
+      groupId,
+      beforeTurnId ?? currentTurnId,
+      limit
+    ]);
+    if (rows.isEmpty) return const [];
+    final batch = db.batch();
+    for (final row in rows) {
+      batch.query(
+        'chat_events',
+        columns: [
+          'turn_id',
+          'group_id',
+          'sequence',
+          'event_type',
+          'created_at',
+          'payload_json'
+        ],
+        where: "group_id = ? AND turn_id = ? AND payload_json IS NOT NULL "
+            "AND event_type IN ('userMessage', 'turnStatus')",
+        whereArgs: [groupId, row['id']],
+        orderBy: 'sequence ASC',
+        limit: 3,
+      );
+    }
+    final markers = await batch.commit();
+    return [
+      for (var i = 0; i < rows.length; i++)
+        if (LocalChatHistory.readHistoryTurn(
+          rows[i],
+          (markers[i] as List).cast<Map<String, dynamic>>(),
+          beforeMessageId,
+        )
+            case final turn?)
+          turn,
+    ];
+  }
+
+  @override
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     final db = await database;

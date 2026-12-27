@@ -1,6 +1,7 @@
 import '../models/llm/llm_config.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/chat_storage.dart';
+import '../storage/local_chat_history.dart';
 
 export '../models/tool/tool_result.dart';
 
@@ -126,6 +127,57 @@ class ToolExecutor {
         'query': _historyExcerpt(normalizedQuery, 0, normalizedQuery.length),
         'matchCount': matches.length,
         'matches': matches,
+      },
+    );
+  }
+
+  /// Read a bounded chronological list of opening questions and final answers.
+  /// The current request's message and turn boundaries come from the host.
+  Future<ToolResult> readChatHistoryRange({
+    required int groupId,
+    required int currentTurnId,
+    required int beforeMessageId,
+    required int maxResults,
+    int? beforeTurnId,
+  }) async {
+    final storage = _chatStorage;
+    if (storage is! LocalChatHistory) {
+      return _unsupportedToolResult('search_chat_history');
+    }
+    if (beforeMessageId <= 0 ||
+        currentTurnId <= 0 ||
+        (beforeTurnId != null &&
+            (beforeTurnId <= 0 || beforeTurnId >= currentTurnId))) {
+      return const ToolResult(
+        toolName: 'search_chat_history',
+        status: ToolExecutionStatus.failure,
+        summary: '无效的历史范围',
+        errorMessage: 'invalid_history_range',
+      );
+    }
+    final rows = await storage.completedTextTurns(
+      groupId,
+      currentTurnId: currentTurnId,
+      beforeMessageId: beforeMessageId,
+      beforeTurnId: beforeTurnId,
+      limit: maxResults.clamp(1, 3),
+    );
+    return ToolResult(
+      toolName: 'search_chat_history',
+      status: ToolExecutionStatus.success,
+      summary: '已查阅 ${rows.length} 组历史问答',
+      data: {
+        'range': beforeTurnId == null ? 'earliest' : 'earlier',
+        if (beforeTurnId != null) 'beforeTurnId': beforeTurnId,
+        'turns': [
+          for (final row in beforeTurnId == null ? rows : rows.reversed)
+            {
+              'turnId': row.turnId,
+              'timestamp': row.timestamp.toIso8601String(),
+              'question': _historyExcerpt(row.question, 0, 0),
+              'answer': _historyExcerpt(row.answer, 0, 0),
+            }
+        ],
       },
     );
   }

@@ -43,7 +43,10 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
           settingsRepository: appSettingsRepository,
         ),
       AskUserQuestionToolHandler(),
-      SearchChatHistoryToolHandler(searcher: toolExecutor.executeSearchChatHistory),
+      SearchChatHistoryToolHandler(
+        searcher: toolExecutor.executeSearchChatHistory,
+        rangeReader: toolExecutor.readChatHistoryRange,
+      ),
       WebSearchToolHandler(webSearcher: toolExecutor.executeWebSearch),
       ImageSearchToolHandler(webSearcher: toolExecutor.executeWebSearch),
       FetchWebpageToolHandler(

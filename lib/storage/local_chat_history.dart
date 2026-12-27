@@ -1,10 +1,19 @@
 import '../models/chat_group.dart';
+import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat_message.dart';
 import 'chat_storage.dart';
 
 /// A chronological page whose first turn includes its opening user message.
 typedef HistoryPage = ({List<ChatMessage> messages, bool hasMore});
+
+/// Opening text and delivered text from one completed turn, without tool state.
+typedef HistoryTurn = ({
+  int turnId,
+  DateTime timestamp,
+  String question,
+  String answer,
+});
 
 /// A match in a persisted, user-visible body. Excerpts exclude tool metadata.
 typedef HistoryHit = ({
@@ -17,6 +26,37 @@ typedef HistoryHit = ({
 /// The two local stores can scan text without loading attachment contents and
 /// can page by the oldest persisted row instead of a changing UI row count.
 mixin LocalChatHistory implements ChatStorage {
+  /// Fetch the first completed pairs or the closest pairs before a cursor.
+  /// Both the turn and its opening message must precede the active request.
+  Future<List<HistoryTurn>> completedTextTurns(
+    int groupId, {
+    required int currentTurnId,
+    required int beforeMessageId,
+    required int limit,
+    int? beforeTurnId,
+  });
+
+  /// An explicit skill reminder can precede the opening user event. A
+  /// compacted turn instead records its opening message on a status event.
+  static HistoryTurn? readHistoryTurn(
+    Map<String, dynamic> turn,
+    Iterable<Map<String, dynamic>> markers,
+    int beforeMessageId,
+  ) {
+    final first = ChatEvent.firstInputMessageId(
+        markers.map(ChatEvent.fromMap), turn['group_id'] as int);
+    if (first == null || first <= 0 || first >= beforeMessageId) return null;
+    final question = turn['user_input'] as String;
+    final answer = turn['final_response_text'] as String;
+    if (question.trim().isEmpty || answer.trim().isEmpty) return null;
+    return (
+      turnId: turn['id'] as int,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(turn['created_at'] as int),
+      question: question,
+      answer: answer,
+    );
+  }
+
   /// Exclude reasoning, references and attachment data from both searches.
   static const searchColumns = [
     'id',

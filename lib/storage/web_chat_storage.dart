@@ -647,6 +647,65 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<HistoryTurn>> completedTextTurns(
+    int groupId, {
+    required int currentTurnId,
+    required int beforeMessageId,
+    required int limit,
+    int? beforeTurnId,
+  }) async {
+    // The preferences arrays are append-only in ID order. Decode nested
+    // payloads only for opening markers of the requested turns.
+    final turns = await _readTurns();
+    final cursor = beforeTurnId ?? currentTurnId;
+    if (!turns.any((t) => t['group_id'] == groupId && t['id'] == cursor)) {
+      return const [];
+    }
+    final ordered = beforeTurnId == null ? turns : turns.reversed;
+    final selected = ordered
+        .where((turn) {
+          if (turn['group_id'] != groupId || turn['status'] != 'completed') {
+            return false;
+          }
+          final id = turn['id'] as int;
+          return id < currentTurnId &&
+              id < cursor &&
+              (turn['user_input'] as String).trim().isNotEmpty &&
+              (turn['final_response_text'] as String?)?.trim().isNotEmpty ==
+                  true;
+        })
+        .take(limit)
+        .toList(growable: false);
+    if (selected.isEmpty) return const [];
+    final markers = {
+      for (final row in selected) row['id']: <Map<String, dynamic>>[],
+    };
+    for (final event in await _readEvents()) {
+      final inputs = markers[event['turn_id']];
+      if (inputs == null ||
+          inputs.length >= 3 ||
+          event['group_id'] != groupId ||
+          event['payload_json'] == null) {
+        continue;
+      }
+      if (event['event_type'] == 'userMessage' ||
+          event['event_type'] == 'turnStatus') {
+        inputs.add(event);
+      }
+    }
+    return [
+      for (final row in selected)
+        if (LocalChatHistory.readHistoryTurn(
+          row,
+          markers[row['id']]!,
+          beforeMessageId,
+        )
+            case final turn?)
+          turn,
+    ];
+  }
+
+  @override
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     // Preferences stores all message rows in one JSON array. Decode it once,
