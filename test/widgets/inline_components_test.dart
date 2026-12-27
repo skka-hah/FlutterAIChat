@@ -167,6 +167,24 @@ void main() {
     await tester.pumpWidget(answer(body));
     expect(find.text('4 元'), findsOneWidget);
   });
+  for (final prefix in ['', '${'word ' * 82}\n\n']) {
+    testWidgets(
+        'control after ${prefix.length} characters retains input when prose arrives',
+        (tester) async {
+      final body = '$prefix${fence(budget)}';
+      await tester.pumpWidget(answer(body, streaming: true));
+      await tester.ensureVisible(find.text('高'));
+      await tester.tap(find.text('高'));
+      await tester.pumpAndSettle();
+      expect(find.text('10 元'), findsOneWidget);
+      final more = '$body\n${'more text ' * 100}';
+      await tester.pumpWidget(answer(more, streaming: true));
+      expect(find.text('10 元'), findsOneWidget);
+      await tester.pumpWidget(answer(more));
+      expect(find.text('10 元'), findsOneWidget);
+    });
+  }
+
   testWidgets('regular Markdown, nested examples and quotes stay inert',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

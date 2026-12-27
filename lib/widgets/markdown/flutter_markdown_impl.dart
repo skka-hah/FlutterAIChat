@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -33,6 +35,21 @@ class FlutterMarkdownImpl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final phase = embedded
+        ? null
+        : context.dependOnInheritedWidgetOfExactType<ComponentPhase>();
+    if (phase == null) return _body(context, data);
+    return _AnswerMarkdown(
+      source: data,
+      streaming: phase.streaming,
+      components: components,
+      selectable: selectable,
+      buildBody: _body,
+    );
+  }
+
+  Widget _body(BuildContext context, String data) {
+    final selectable = this.selectable;
     final theme = Theme.of(context);
     final reader = FlutterMarkdownReaderTokens.build(context);
 
@@ -41,22 +58,12 @@ class FlutterMarkdownImpl extends StatelessWidget {
         data: data,
         selectable: selectable,
         fitContent: false,
-        onTapLink:
-            embedded ? null : (text, href, title) => _launchUrl(text, href),
+        // A lone control must have the same parent after more prose arrives.
+        shrinkWrap: !components || !_hasComponentFence(data),
+        onTapLink: embedded ? null : _launchUrl,
         imageBuilder: embedded ? (uri, title, alt) => Text(alt ?? '') : null,
-        extensionSet: md.ExtensionSet(
-          [
-            const RichTableBlockSyntax(),
-            for (final s in md.ExtensionSet.gitHubFlavored.blockSyntaxes)
-              if (s is! md.TableSyntax) s,
-          ],
-          md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-        ),
-        blockSyntaxes: [
-          if (components) const ComponentSyntax(),
-          const MathBlockSyntax(),
-          const CalloutBlockSyntax(),
-        ],
+        extensionSet: _extensions,
+        blockSyntaxes: _blocks(components),
         inlineSyntaxes: [
           MathInlineSyntax(),
         ],
@@ -81,7 +88,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
           strong: reader.body.copyWith(fontWeight: FontWeight.w500),
           em: reader.body.copyWith(fontStyle: FontStyle.italic),
           textAlign: WrapAlignment.start,
-          blockSpacing: 10,
+          blockSpacing: _spacing,
           listIndent: 17,
           h1Padding: const EdgeInsets.only(top: 5, bottom: 6),
           h2Padding: const EdgeInsets.only(top: 15, bottom: 6),
@@ -113,11 +120,160 @@ class FlutterMarkdownImpl extends StatelessWidget {
     );
   }
 
-  Future<void> _launchUrl(String text, String? href) async {
+  static Future<void> _launchUrl(
+      String text, String? href, String title) async {
     String url = href ?? text;
     final Uri uri = Uri.parse(url);
     if (!await launchUrl(uri, mode: LaunchMode.platformDefault)) {
       throw Exception('无法打开链接: $url');
     }
+  }
+}
+
+// Keep interactive content in one MarkdownBody from the opening fence.
+// Moving a mounted control to a different segment would discard its input.
+final _componentOpening =
+    RegExp(const ComponentSyntax().pattern.pattern, multiLine: true);
+bool _hasComponentFence(String text) =>
+    text.contains('component') && _componentOpening.hasMatch(text);
+
+const double _spacing = 10;
+final _extensions = md.ExtensionSet(
+  [
+    const RichTableBlockSyntax(),
+    for (final s in md.ExtensionSet.gitHubFlavored.blockSyntaxes)
+      if (s is! md.TableSyntax) s,
+  ],
+  md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
+);
+
+List<md.BlockSyntax> _blocks(bool components) => [
+      if (components) const ComponentSyntax(),
+      const MathBlockSyntax(),
+      const CalloutBlockSyntax(),
+    ];
+
+/// A stream keeps its completed Markdown subtrees mounted. The tail uses
+/// the same renderer and spacing, including during final answer takeover.
+class _AnswerMarkdown extends StatefulWidget {
+  const _AnswerMarkdown({
+    required this.source,
+    required this.streaming,
+    required this.components,
+    required this.selectable,
+    required this.buildBody,
+  });
+
+  final String source;
+  final bool streaming;
+  final bool components;
+  final bool selectable;
+  final Widget Function(BuildContext, String) buildBody;
+
+  @override
+  State<_AnswerMarkdown> createState() => _AnswerMarkdownState();
+}
+
+class _AnswerMarkdownState extends State<_AnswerMarkdown> {
+  // Amortize the block scan across many short deltas. Never split a block
+  // to meet this target. The entire source stays available for selection.
+  static const _target = 768;
+  final _stable = <Widget>[];
+  int _offset = 0;
+  int _nextScan = _target;
+
+  // Reference definitions can change prior inline nodes. An unclosed math
+  // delimiter can consume earlier blank lines once its closing line arrives.
+  static final _wholeDocument =
+      RegExp(r'\r|\]:|^[ \t]*(?:\$\$|\\\[)[ \t]*$', multiLine: true);
+
+  void _reset() {
+    _stable.clear();
+    _offset = 0;
+    _nextScan = _target;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reset();
+  }
+
+  @override
+  void didUpdateWidget(_AnswerMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.components != widget.components ||
+        oldWidget.selectable != widget.selectable ||
+        !widget.source.startsWith(oldWidget.source)) {
+      _reset();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.source;
+    if ((_offset > 0 || widget.streaming && data.length >= _nextScan) &&
+        (_wholeDocument.hasMatch(data) ||
+            (widget.components && _hasComponentFence(data)))) {
+      _reset();
+    } else if (widget.streaming && data.length >= _nextScan) {
+      final tail = data.substring(_offset);
+      final cut = _breakBeforeTail(tail, widget.components);
+      if (cut >= _target ~/ 2) {
+        _stable.add(widget.buildBody(context, tail.substring(0, cut)));
+        _offset += cut;
+      }
+      _nextScan = data.length + (cut == 0 ? _target ~/ 2 : _target);
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: _spacing,
+      children: [
+        ..._stable,
+        widget.buildBody(context, data.substring(_offset)),
+      ],
+    );
+  }
+}
+
+/// Ask the same block parser that renders the answer where it consumed a
+/// top-level blank line. A fenced example, list, quote or component owns
+/// its internal newlines, regardless of their spelling or indentation.
+int _breakBeforeTail(String source, bool components) {
+  if (!source.contains('\n\n')) return 0;
+  final lines = const LineSplitter().convert(source).map(md.Line.new).toList();
+  final gap = _TopLevelGap(lines);
+  final parser = md.BlockParser(
+    lines,
+    md.Document(
+      blockSyntaxes: [gap, ..._blocks(components)],
+      extensionSet: _extensions,
+      encodeHtml: false,
+    ),
+  );
+  parser.parseLines();
+  if (gap.last == null) return 0;
+  var offset = 0;
+  for (final line in lines) {
+    offset += line.content.length + 1;
+    if (identical(line, gap.last)) return offset;
+  }
+  return 0;
+}
+
+class _TopLevelGap extends md.EmptyBlockSyntax {
+  _TopLevelGap(this.lines);
+  final List<md.Line> lines;
+  md.Line? last;
+
+  @override
+  md.Node? parse(md.BlockParser parser) {
+    if (identical(parser.lines, lines) &&
+        parser.parentSyntax == null &&
+        parser.next?.isBlankLine == false) {
+      last = parser.current;
+    }
+    return super.parse(parser);
   }
 }
