@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
-import '../../models/skill/skill_descriptor.dart';
+import '../../models/skill/skill_catalog_entry.dart';
 import '../../services/skills/github_skill_source_resolver.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
@@ -22,10 +22,10 @@ class SkillInstallSheet extends StatefulWidget {
   });
 
   /// Snapshot to update after each successful preference write.
-  final List<SkillDescriptor> skills;
+  final List<SkillCatalogEntry> skills;
 
   /// Persist a switch and return the refreshed list.
-  final Future<List<SkillDescriptor>> Function(String id, bool enabled)
+  final Future<List<SkillCatalogEntry>> Function(String id, bool enabled)
       onToggle;
 
   /// The same source validation used by the installer.
@@ -39,7 +39,7 @@ class SkillInstallSheet extends StatefulWidget {
 }
 
 class _SkillInstallSheetState extends State<SkillInstallSheet> {
-  late List<SkillDescriptor> _skills = widget.skills;
+  late List<SkillCatalogEntry> _skills = widget.skills;
   final _controller = TextEditingController();
   final _focus = FocusNode();
   String? _changing;
@@ -68,7 +68,7 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
     }
   }
 
-  Future<void> _toggle(SkillDescriptor skill, bool enabled) async {
+  Future<void> _toggle(SkillCatalogEntry skill, bool enabled) async {
     if (_changing != null) return;
     setState(() {
       _changing = skill.id;

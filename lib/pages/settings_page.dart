@@ -9,7 +9,7 @@ import '../constants/route_constant.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
-import '../models/skill/skill_descriptor.dart';
+import '../models/skill/skill_catalog_entry.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_model_selection_provider.dart';
@@ -53,7 +53,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       DuplicateSkillInvocationMode.reuse;
   List<String> _trustedToolNames = const [];
   List<String> _blockedToolNames = const [];
-  List<SkillDescriptor> _skills = const [];
+  List<SkillCatalogEntry> _skills = const [];
   String? _latestSkillInstallUrl;
   String? _chatCompletionsAdapterType;
   LlmProviderConfig? _currentProvider;
@@ -252,7 +252,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Future<List<SkillDescriptor>> _toggleSkill(String id, bool enabled) async {
+  Future<List<SkillCatalogEntry>> _toggleSkill(String id, bool enabled) async {
     final repository = ref.read(appSettingsRepositoryProvider);
     if (enabled) {
       await repository.enableSkillId(id);

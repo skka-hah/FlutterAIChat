@@ -8,6 +8,7 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/skills/skill_context_formatter.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
+import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/skill_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,51 @@ Prefer Android edge-to-edge guidance for this task.
 
       expect(resolution.isValid, isFalse);
       expect(resolution.errorCode, 'invalid_skill');
+    });
+
+    test('search discovers a skill outside the reminder and pages metadata',
+        () async {
+      for (var i = 0; i < 21; i++) {
+        final id = 'sample-${i.toString().padLeft(2, '0')}';
+        final directory = await storageService.skillDirectory(id);
+        await directory.create();
+        await File('${directory.path}/SKILL.md').writeAsString(
+          '---\nname: $id\ndescription: Inventory workflow $i\n'
+          '---\nInstructions for $id',
+        );
+      }
+      await settingsRepository.disableSkillId('sample-19');
+      Future<ToolResult> search(String query, {int offset = 0}) async {
+        final arguments = await handler.normalizeArguments(
+          rawArguments: {'catalog_query': query, 'offset': offset},
+          userMessage: 'Find a workflow',
+          history: const [],
+          now: DateTime(2026, 5, 9),
+        );
+        return handler.execute(ToolExecutionContext(
+          groupId: 1,
+          toolName: 'skill',
+          arguments: arguments.normalizedArguments,
+          history: const [],
+          now: DateTime(2026, 5, 9),
+        ));
+      }
+
+      final reminder = const SkillContextFormatter().formatCatalogReminder(
+        await runtimeService.listSkillCatalogEntries(),
+      );
+      expect(reminder, isNot(contains('sample-20')));
+      expect(reminder, contains('catalog_query'));
+      final first = await search('inventory');
+      expect(first.data['nextOffset'], 10);
+      expect(first.data['catalogEntries'], hasLength(10));
+      final second = await search('inventory', offset: 10);
+      expect(second.data['nextOffset'], isNull);
+      final seen =
+          const ToolResultContextProjector().projectToContextText(second);
+      expect(seen, contains('sample-20: Inventory workflow 20'));
+      expect(seen, isNot(contains('sample-19')));
+      expect(seen, isNot(contains('Instructions for')));
     });
 
     test('execution context exposes current turn events to skill handlers', () {

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../../models/skill/github_skill_source.dart';
+import '../../models/skill/skill_catalog_entry.dart';
 import 'github_skill_source_resolver.dart';
 import 'skill_frontmatter_parser.dart';
 import 'skill_storage_service.dart';
@@ -107,7 +108,7 @@ class SkillInstallerService {
       }
     }
     final parsed = _frontmatterParser.parse(utf8.decode(skillContent));
-    if (_normalizeSkillId(parsed.name).isEmpty) {
+    if (normalizeSkillId(parsed.name).isEmpty) {
       throw const SkillInstallerException('Skill name needs a usable ID.');
     }
     return SkillInstallPreview(
@@ -122,7 +123,7 @@ class SkillInstallerService {
     final source = _sourceResolver.resolve(input);
     final snapshot = await _fetcher.fetchSkillFiles(source);
     final preview = _validate(source, snapshot);
-    final skillId = _normalizeSkillId(preview.name);
+    final skillId = normalizeSkillId(preview.name);
     final staging = await _storageService.createInstallStagingDirectory();
     try {
       for (final entry in snapshot.files.entries) {
@@ -178,13 +179,5 @@ class SkillInstallerService {
     } on TypeError {
       return false;
     }
-  }
-
-  String _normalizeSkillId(String value) {
-    final lower = value.trim().toLowerCase();
-    final normalized = lower.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-    return normalized
-        .replaceAll(RegExp(r'-+'), '-')
-        .replaceAll(RegExp(r'^-|-$'), '');
   }
 }

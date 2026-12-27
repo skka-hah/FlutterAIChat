@@ -526,6 +526,14 @@ class ToolResultContextProjector {
   }
 
   String? _projectSkillResult(ToolResult result) {
+    if (result.data['catalogEntries'] case final List entries) {
+      return [
+        'Skill catalog found ${result.data['totalMatches']} matching entries.',
+        for (final entry in entries.whereType<String>()) '- $entry',
+        if (result.data['nextOffset'] case final int offset)
+          'For the next page, repeat the same catalog_query with offset $offset.',
+      ].join('\n');
+    }
     final name = result.data['name']?.toString().trim();
     final qualifiedPath = result.data['qualifiedPath']?.toString().trim();
     final baseDirectory = result.data['baseDirectory']?.toString().trim();
@@ -549,6 +557,7 @@ class ToolResultContextProjector {
         qualifiedPath: qualifiedPath,
         baseDirectory: baseDirectory,
         instructionBody: instructionBody,
+        compatibility: _text(result.data['compatibility']),
         instructionBodyTruncated:
             result.data['instructionBodyTruncated'] == true,
         originalInstructionLength:

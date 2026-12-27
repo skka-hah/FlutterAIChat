@@ -508,6 +508,7 @@ class DebugTurnInspectorProjectionService {
       final data = payload['data'] is Map
           ? Map<String, dynamic>.from(payload['data'] as Map<dynamic, dynamic>)
           : <String, dynamic>{};
+      if (data.containsKey('catalogEntries')) continue;
       final result = ToolResult.fromJson(payload);
       final projectedText = projector.projectToContextText(result);
       invokedSkills.add({

@@ -15,6 +15,9 @@ class InvokedSkillContext {
   /// Full instruction body loaded from the local `SKILL.md` file.
   final String instructionBody;
 
+  /// Author-declared environment requirements when supplied.
+  final String? compatibility;
+
   /// Whether the planner-visible skill instruction body was shortened.
   final bool instructionBodyTruncated;
 
@@ -27,6 +30,7 @@ class InvokedSkillContext {
     required this.qualifiedPath,
     required this.baseDirectory,
     required this.instructionBody,
+    this.compatibility,
     this.instructionBodyTruncated = false,
     this.originalInstructionLength,
   });
@@ -38,6 +42,7 @@ class InvokedSkillContext {
       'qualifiedPath': qualifiedPath,
       'baseDirectory': baseDirectory,
       'instructionBody': instructionBody,
+      if (compatibility != null) 'compatibility': compatibility,
       if (instructionBodyTruncated)
         'instructionBodyTruncated': instructionBodyTruncated,
       if (originalInstructionLength != null)

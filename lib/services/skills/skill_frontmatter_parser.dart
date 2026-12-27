@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:yaml/yaml.dart';
 
 /// Parsed metadata and body extracted from a `SKILL.md` file.
@@ -8,12 +10,16 @@ class SkillFrontmatterResult {
   /// Short user-facing description from frontmatter.
   final String description;
 
+  /// Optional description of the authoring environment or dependencies.
+  final String? compatibility;
+
   /// Markdown body content after the frontmatter block.
   final String body;
 
   const SkillFrontmatterResult({
     required this.name,
     required this.description,
+    this.compatibility,
     required this.body,
   });
 }
@@ -29,25 +35,31 @@ class SkillFrontmatterFormatException implements Exception {
 }
 
 class SkillFrontmatterParser {
+  static const maxFrontmatterBytes = 16 * 1024;
+  static final _delimiter = RegExp(r'^---[ \t]*\r?$', multiLine: true);
+
   const SkillFrontmatterParser();
 
   SkillFrontmatterResult parse(String source) {
     final trimmed = source.trimLeft();
-    if (!trimmed.startsWith('---')) {
+    final opening = _delimiter.matchAsPrefix(trimmed);
+    if (opening == null) {
       throw const SkillFrontmatterFormatException('Missing frontmatter block.');
     }
 
-    final firstSeparator = trimmed.indexOf('---');
-    final frontmatterStart = firstSeparator + 3;
-    final remainder = trimmed.substring(frontmatterStart);
-    final closingSeparatorIndex = remainder.indexOf('\n---');
-    if (closingSeparatorIndex < 0) {
-      throw const SkillFrontmatterFormatException('Unclosed frontmatter block.');
+    final remainder = trimmed.substring(opening.end);
+    final closing = _delimiter.firstMatch(remainder);
+    if (closing == null) {
+      throw const SkillFrontmatterFormatException(
+          'Unclosed frontmatter block.');
     }
 
-    final frontmatterText = remainder.substring(0, closingSeparatorIndex).trim();
-    final bodyStart = closingSeparatorIndex + 4;
-    final body = remainder.substring(bodyStart).trimLeft();
+    if (utf8.encode(trimmed.substring(0, opening.end + closing.end)).length >
+        maxFrontmatterBytes) {
+      throw const SkillFrontmatterFormatException('Frontmatter too large.');
+    }
+    final frontmatterText = remainder.substring(0, closing.start).trim();
+    final body = remainder.substring(closing.end).trimLeft();
 
     final dynamic decoded;
     try {
@@ -73,9 +85,13 @@ class SkillFrontmatterParser {
       throw const SkillFrontmatterFormatException('Missing description.');
     }
 
+    final compatibility = decoded['compatibility'];
     return SkillFrontmatterResult(
       name: name,
       description: description,
+      compatibility: compatibility is String && compatibility.trim().isNotEmpty
+          ? compatibility.trim()
+          : null,
       body: body,
     );
   }

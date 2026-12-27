@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_chat/services/skills/skill_frontmatter_parser.dart';
@@ -30,7 +31,7 @@ void main() {
 
       final result = await service.loadIndex();
 
-      expect(result.descriptors, isEmpty);
+      expect(result.entries, isEmpty);
       expect(result.invalidRecords, isEmpty);
     });
 
@@ -58,12 +59,12 @@ Use Android edge-to-edge guidance.
 
       final result = await service.loadIndex();
 
-      expect(result.descriptors, hasLength(1));
-      expect(result.descriptors.single.id, 'edge-to-edge');
-      expect(result.descriptors.single.name, 'edge-to-edge');
-      expect(result.descriptors.single.description,
+      expect(result.entries, hasLength(1));
+      expect(result.entries.single.id, 'edge-to-edge');
+      expect(result.entries.single.name, 'edge-to-edge');
+      expect(result.entries.single.description,
           'Improve Android edge-to-edge handling.');
-      expect(result.descriptors.single.isEnabled, isTrue);
+      expect(result.entries.single.isEnabled, isTrue);
       expect(result.invalidRecords, isEmpty);
     });
 
@@ -83,7 +84,7 @@ Use Android edge-to-edge guidance.
 
       final result = await service.loadIndex();
 
-      expect(result.descriptors, isEmpty);
+      expect(result.entries, isEmpty);
       expect(result.invalidRecords, hasLength(1));
       expect(result.invalidRecords.single.skillId, 'broken-skill');
       expect(result.invalidRecords.single.status.name, 'invalid');
@@ -112,11 +113,33 @@ Use Android edge-to-edge guidance.
 
       final result = await service.loadIndex();
 
-      expect(result.descriptors, hasLength(1));
-      expect(result.descriptors.single.id, 'android-edge-skill');
+      expect(result.entries, hasLength(1));
+      expect(result.entries.single.id, 'android-edge-skill');
     });
 
-    test('repo-local create artifact render analysis skill has valid frontmatter',
+    test('discovers valid metadata before decoding the selected body',
+        () async {
+      final storage =
+          SkillStorageService(rootDirectoryProvider: () async => tempDir);
+      final directory = await storage.skillDirectory('table-workflow');
+      await directory.create();
+      await File('${directory.path}/SKILL.md').writeAsBytes([
+        ...utf8.encode(
+          '---\nname: table-workflow\ndescription: Parse tables.\n'
+          'compatibility: Requires a spreadsheet tool.\n---\n',
+        ),
+        0xff,
+      ]);
+
+      final service = SkillIndexService(storageService: storage);
+      final index = await service.loadIndex();
+      final entry = index.entries.single;
+      expect(entry.compatibility, 'Requires a spreadsheet tool.');
+      expect(await service.loadSkill(entry), isNull);
+    });
+
+    test(
+        'repo-local create artifact render analysis skill has valid frontmatter',
         () async {
       final skillFile = File(
         '.agents/skills/create-artifact-render-analysis/SKILL.md',
@@ -132,7 +155,8 @@ Use Android edge-to-edge guidance.
         parsed.description,
         contains('create_visualization inline preview issues'),
       );
-      expect(parsed.body, contains('scripts/analyze_create_artifact_render.sh'));
+      expect(
+          parsed.body, contains('scripts/analyze_create_artifact_render.sh'));
     });
   });
 }

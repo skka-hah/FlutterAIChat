@@ -54,6 +54,7 @@ class ExplicitSkillInvocationParser {
       qualifiedPath: descriptor.skillRootPath,
       baseDirectory: descriptor.skillRootPath,
       instructionBody: descriptor.bodyText,
+      compatibility: descriptor.compatibility,
     );
   }
 }

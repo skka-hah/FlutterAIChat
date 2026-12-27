@@ -18,6 +18,8 @@ Agent 使用独立的文件根 `/`。原生平台由 [RuntimeHostServices](../..
 
 已安装 Skill 及其配套文件由宿主安装器维护，文件工具对 `/skills/` 只读。安装绑定一个 GitHub 提交，按原始字节准备完整包，通过校验后发布。同源重装替换整包，异源同名包不能覆盖，发布中断时恢复上一份完整包。见 [Skill 安装测试](../../test/services/skills/skill_installer_service_test.dart)。
 
+本地目录扫描只解析 Skill 的 frontmatter。模型先收到有预算上限的目录，可通过 `skill` 的 `catalog_query` 查找并分页，再按 ID 加载所选正文。长正文仍可通过 `Read` 分段读取。作者声明的 `compatibility` 随调用返回，实际可用能力由当前会话的工具与权限决定。
+
 ## 工作区与文件工具
 
 [WorkspaceBindingService](../../lib/services/workspace/workspace_binding_service.dart) 将空的 `ChatGroup.workspaceId` 解析为 `.default`。工作区只组织文件。会话、历史、摘要、运行与审批仍按各自的归属管理。当前工作区只进入运行时用户上下文及本轮变更提醒。

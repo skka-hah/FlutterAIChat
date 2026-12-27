@@ -125,13 +125,7 @@ class _WebSkillRuntimeService extends SkillRuntimeService {
   });
 
   @override
-  Future<List<SkillDescriptor>> listAvailableSkills() async => const [];
-
-  @override
-  Future<List<SkillDescriptor>> listInstalledSkills() async => const [];
-
-  @override
-  Future<List<SkillCatalogEntry>> listSkillCatalogEntries() async => const [];
+  Future<List<SkillCatalogEntry>> listInstalledSkills() async => const [];
 
   @override
   Future<SkillDescriptor?> loadSkillById(String skillId) async => null;

@@ -9,6 +9,9 @@ class SkillCatalogEntry {
   /// Short description displayed in the available skills reminder.
   final String description;
 
+  /// Optional environment requirements declared by the skill author.
+  final String? compatibility;
+
   /// Canonical agent path hint for resolving this installed skill.
   final String qualifiedPath;
 
@@ -19,7 +22,15 @@ class SkillCatalogEntry {
     required this.id,
     required this.name,
     required this.description,
+    this.compatibility,
     required this.qualifiedPath,
     required this.isEnabled,
   });
 }
+
+/// Normalizes an installed directory name or a user-supplied skill alias.
+String normalizeSkillId(String value) => value
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+    .replaceAll(RegExp(r'^-|-$'), '');
