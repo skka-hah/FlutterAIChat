@@ -1,0 +1,59 @@
+name: Regression checks
+
+'on':
+  pull_request:
+  push:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read repository Flutter version
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check repository and regression accounting
+        id: paths
+        run: |
+          python3 scripts/lint_private_paths.py --all
+          python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
+      - name: Resolve locked dependencies
+        id: lockfile
+        run: flutter pub get --enforce-lockfile
+      - name: Check types and lint rules
+        id: analyze
+        run: dart analyze analysis_options.yaml lib test integration_test scripts tool
+      - name: Run offline unit, widget and simulated integration tests
+        run: |
+          mkdir -p build/ci
+          flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
+            --file-reporter json:build/ci/tests.json -r expanded
+      - name: Compile and package Android
+        id: android
+        run: flutter build apk --debug --no-pub
+      - name: Verify historical regression coverage
+        run: |
+          python3 scripts/ci/check_history.py build/ci/tests.json --checks \
+            paths=${{ steps.paths.outcome }} lockfile=${{ steps.lockfile.outcome }} \
+            analyze=${{ steps.analyze.outcome }} android=${{ steps.android.outcome }}

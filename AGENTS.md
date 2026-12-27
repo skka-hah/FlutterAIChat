@@ -61,6 +61,9 @@ fvm flutter analyze
 ```
 
 ### Testing
+
+- Keep [historical regression checks](docs/ci/README.md) linked to the actual assertion. When moving or renaming a mapped test, verify the behavior is still asserted and update its suite path and full test name in `docs/ci/history/`. Mark any loss of coverage explicitly.
+
 ```bash
 # If active flutter == 3.35.7
 flutter test
