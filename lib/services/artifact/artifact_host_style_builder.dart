@@ -11,6 +11,10 @@ class ArtifactHostStyleBuilder {
   /// Native range thumb diameter used for painting and gesture endpoints.
   static const rangeThumbSize = 24;
 
+  /// The application host owns the outer inset. Visualization margins are
+  /// determined by the surrounding chat and the drawing's measured bounds.
+  static const applicationInset = 16;
+
   /// Match the same native sliders for styling and touch handling. Keep
   /// specificity at zero so the author's own control styles take precedence.
   static const rangeSelector =
@@ -160,6 +164,32 @@ $_buttons {
   background: var(--app-artifact-action);
   color: var(--app-artifact-on-action);
 }
+:where(#artifact-root button:is([data-variant=primary],[data-variant=quiet],[data-variant=icon]):not([hidden])) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--app-artifact-space-2);
+  width: auto;
+  min-width: ${touchTarget}px;
+  font-size: .9375rem;
+  font-weight: 500;
+  padding-inline: var(--app-artifact-space-4);
+  vertical-align: middle;
+}
+:where(#artifact-root button[data-variant=primary]) {
+  padding-inline: var(--app-artifact-space-5);
+  font-weight: 600;
+}
+:where(#artifact-root button[data-variant=icon]) {
+  flex: 0 0 auto;
+  padding: var(--app-artifact-space-2);
+  font-size: 1.125rem;
+  border-radius: var(--app-artifact-radius-md);
+}
+:where(#artifact-root button[data-variant=icon]:not([aria-pressed=true])) {
+  background: transparent;
+  color: var(--app-artifact-text-secondary);
+}
 :where(#artifact-root, .viz) :where(button, input, select, textarea):focus-visible {
   outline: var(--app-artifact-focus-width) solid var(--app-artifact-accent);
   outline-offset: 2px;
@@ -198,6 +228,115 @@ $_buttons {
   background: var(--app-artifact-panel);
   box-shadow: var(--app-artifact-shadow-soft);
 }
+''';
+
+  /// Lightweight application defaults. The layout helpers have zero
+  /// specificity so custom layouts and the native hidden attribute still work.
+  static const applicationStyle = '''
+<style>
+body {
+  padding: var(--app-artifact-space-5, ${applicationInset}px);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+:where(#artifact-root :is(input,select,textarea)) { font-size: 1rem; }
+:where(#artifact-root :is(h1,h2,h3)) {
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0;
+  text-wrap: balance;
+}
+:where(#artifact-root h1) { font-size: 1.375rem; letter-spacing: -.02em; }
+:where(#artifact-root h2) { font-size: 1.125rem; }
+:where(#artifact-root h3) { font-size: 1rem; }
+:where(.app-meta) {
+  color: var(--app-artifact-text-secondary);
+  font-size: .875rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+:where(.app-empty:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--app-artifact-space-4);
+  max-width: 26rem;
+  margin-inline: auto;
+  padding-block: clamp(2rem, 12vh, 7rem);
+  text-align: center;
+  text-wrap: pretty;
+}
+:where(.app-empty > p) { margin: 0; color: var(--app-artifact-text-secondary); }
+:where(.app-empty > :is(figure, svg, img)) { margin: 0; max-width: 100%; }
+:where(.app-list) { margin: 0; padding: 0; list-style: none; }
+:where(.app-list > *) { padding-block: var(--app-artifact-space-4); }
+:where(.app-list > * + *) { border-block-start: 1px solid var(--app-artifact-border-subtle); }
+/* The summary is the tappable content. Native disclosure owns keyboard
+   activation and open state, even before any application script runs. */
+:where(details.app-detail > summary:not([hidden])) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-artifact-space-4);
+  min-height: ${touchTarget}px;
+  list-style: none;
+  cursor: pointer;
+}
+:where(details.app-detail > summary)::-webkit-details-marker { display: none; }
+:where(details.app-detail > summary)::after {
+  content: "";
+  flex: 0 0 auto;
+  width: .4rem;
+  height: .4rem;
+  margin-inline-end: .5rem;
+  border: solid var(--app-artifact-text-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+:where(details.app-detail[open] > summary)::after { transform: rotate(225deg); }
+:where(details.app-detail .app-meta) { display: block; margin-top: .25rem; }
+:where(details.app-detail > .app-actions) { margin-top: var(--app-artifact-space-2); }
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-artifact-reduced-motion=true]) details.app-detail > summary)::after {
+    transition: transform var(--app-artifact-quick) var(--app-artifact-ease-out);
+  }
+}
+:where(.app-row:not([hidden]), .app-actions:not([hidden])) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-artifact-space-3);
+  min-width: 0;
+}
+:where(.app-actions:not([hidden])) {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-end;
+  gap: 0;
+}
+/* Keep compact targets together while leaving a readable column for text. */
+:where(.app-row > .app-actions) {
+  flex-shrink: 0;
+  max-width: calc(100% - 3em - var(--app-artifact-space-3));
+}
+:where(#artifact-root dialog) {
+  width: min(26rem, 100% - 2 * var(--app-artifact-space-5));
+  max-height: 85vh;
+  margin: auto;
+  overflow: auto;
+  padding: var(--app-artifact-space-6);
+  color: var(--app-artifact-text-primary);
+  background: var(--app-artifact-panel);
+  border: 0;
+  border-radius: var(--app-artifact-radius-lg);
+  box-shadow: var(--app-artifact-shadow-soft);
+}
+:where(#artifact-root dialog)::backdrop {
+  background: color-mix(in srgb, var(--app-artifact-text-primary) 24%, transparent);
+}
+</style>
 ''';
 
   /// Paint-only WebView details. Keep vendor selectors out of the model prompt.

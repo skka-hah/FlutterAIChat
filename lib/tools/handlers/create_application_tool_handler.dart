@@ -43,10 +43,11 @@ class CreateApplicationToolHandler extends ToolHandler {
           properties: {
             'id': ArtifactSourcePublisher.idProperty,
             'title': ToolArgumentProperty.string(
-              description: 'Short name shown on the application entry.',
+              description:
+                  'Short name shown on the entry and native title bar.',
               localizedDescription: LocalizedToolText(
-                english: 'Short name shown on the application entry.',
-                chinese: '应用入口显示的简短名称。',
+                english: 'Short name shown on the entry and native title bar.',
+                chinese: '应用入口和原生导航栏显示的简短名称。',
               ),
             ),
             'description': ToolArgumentProperty.string(
@@ -80,11 +81,12 @@ class CreateApplicationToolHandler extends ToolHandler {
             'final_delivery': finalDeliveryProperty,
             'source': ToolArgumentProperty.string(
               description:
-                  'Self-contained HTML fragment inside #artifact-root. Put scripts last.',
+                  'Inner HTML of #artifact-root. Start directly with the task below the native title. Use host controls. For repeated content prefer app-list and details.app-detail with secondary actions collapsed. Put scripts last.',
               localizedDescription: LocalizedToolText(
                 english:
-                    'Self-contained HTML fragment inside #artifact-root. Put scripts last.',
-                chinese: '放入 #artifact-root 的自包含 HTML 片段。脚本放在最后。',
+                    'Inner HTML of #artifact-root. Start directly with the task below the native title. Use host controls. For repeated content prefer app-list and details.app-detail with secondary actions collapsed. Put scripts last.',
+                chinese:
+                    '填写 #artifact-root 内的 HTML。原生标题下直接呈现任务，使用宿主控件。重复条目优先用 app-list 和 details.app-detail，默认收起次要操作。脚本放在最后。',
               ),
             ),
           },

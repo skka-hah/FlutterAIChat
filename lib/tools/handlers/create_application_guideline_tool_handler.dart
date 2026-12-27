@@ -67,14 +67,32 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
       summary: '已读取应用创作指南',
       data: ArtifactIconLookup.withMatches(context, {
         'usage':
-            'For create_application write only the HTML inside #artifact-root, with inline CSS and plain JavaScript last. The host provides the page, title and exit. Work offline. No external requests, libraries, nested frames or browser storage. ${ArtifactGuidelineContractBuilder.authoringNote}',
+            'Write only the inner HTML of #artifact-root. Start with the working interface. Reuse the UI patterns above. Use CSS only for what is unique to the task, then plain JavaScript last. Work offline without external requests, libraries, nested frames or browser storage. ${ArtifactGuidelineContractBuilder.authoringNote}',
+        'host_markup_contract': '''
+<!-- Already on screen: native back button and application title. Host supplies page background, font, ${ArtifactHostStyleBuilder.applicationInset}px insets and this wrapper. -->
+<main id="artifact-root"><!-- your fragment here --></main>
+Optional built-in patterns, also available for dynamic content. No CSS needed:
+<div class="app-empty"><p>…</p><button data-variant="primary">…</button></div>
+<div class="app-row"><span class="app-meta">…</span><button data-variant="quiet">…</button></div>
+<div class="app-list">
+  <details class="app-detail">
+    <summary><span>…<small class="app-meta">…</small></span></summary>
+    <div class="app-actions"><button data-variant="quiet">…</button></div>
+  </details>
+</div>
+Tap the content to reveal secondary actions. Native details supplies the chevron and behavior.
+''',
         'layout_constraints': const [
-          'Design for a full-screen phone, including narrow widths, the keyboard and vertical scrolling. Use the user’s language. Keep the primary task immediately usable. Label inputs and provide touch targets of at least ${ArtifactHostStyleBuilder.touchTarget} CSS px.',
-          'Use host theme variables such as var(--app-artifact-page-bg), var(--app-artifact-surface), var(--app-artifact-text-primary), var(--app-artifact-accent) and var(--app-artifact-border-subtle). Respect reduced motion.',
+          ArtifactGuidelineContractBuilder.compositionGuide,
+          'Use the user’s language and requested style. Design the returning user’s screen first. Show the actual work immediately. No marketing header, tutorial, invented metrics or unrequested features. Give text the reading width. Let graphics communicate real state or illustrate the subject.',
+          'For repeated items keep just the frequent action visible by default. Put occasional and destructive actions behind disclosure. Open editors on demand. Check first use, saved content, editing and recovery. In empty states offer the first action once.',
+          'Use inline UI or <dialog> with showModal() and close(). Sandbox blocks alert(), confirm() and prompt().',
+          'Use var(--app-artifact-text-primary), --app-artifact-text-secondary, --app-artifact-surface, --app-artifact-border-subtle and --app-artifact-chart-1 through -5. Pair --app-artifact-action with --app-artifact-on-action. Check contrast, 320px widths, long text and keyboard. Label fields. Targets ≥${ArtifactHostStyleBuilder.touchTarget}px. Respect reduced motion.',
         ],
         'rendering_rules': [
           ArtifactIcons.guide,
-          'Await saved state on open before rendering or changing it. A failed read is not an empty collection. Await writes before showing success. Check the same render path with new and restored data.',
+          ArtifactGuidelineContractBuilder.controlGuide,
+          'Await saved state on open before rendering or changing it. A failed read is not an empty collection. Await writes before showing success. Keep the main task available after restoring data.',
           'Trigger device actions only from explicit user choices. Keep work intact on cancellation or error and allow retry. Put user and device text into the DOM via textContent. An ImageRef cannot be used as an image URL.',
           'To retain data, Read then Edit the existing sourcePath. Editing cannot add permissions. If new modules are necessary, explain that a new creation has separate data.',
         ],
