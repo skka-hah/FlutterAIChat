@@ -160,6 +160,8 @@ flowchart TD
 
 带端内载荷的 Android arm64 调试构建会在「设置 → DSH 后端」显示「端内 DSH」。App 启动回环 Gateway，聊天仍通过同一 DSH 后端处理。新对话通过全局开关选择 DSH，已有会话按宿主身份绑定。端内数据存放在 App 私有目录，重启宿主后可继续读取。载荷构建与调试步骤见 [Android 端内 DSH 调试接入计划](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)。
 
+Android 双产品仍在规划中。Standard 面向应用内任务，Labs 将先承接现有 DSH，再逐步验证 Linux 工具环境与经授权的手机操作。当前构建方式不变。详见[双产品架构设计](docs/superpowers/specs/2026-12-27-standard-labs-architecture.md)和[分阶段实施计划](docs/superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。
+
 工具执行结果通过 [ToolResultContextProjector](lib/services/tool_result_context_projector.dart) 进入下一次规划。`Read` 保留行号、正文和分页边界，目录和搜索工具保留命中或空结果。提醒、日历和分享使用宿主实际确认的状态，区分打开应用、已复制、发起分享、用户取消和已创建。作品和生成图可供展示时，提示模型结合图文完成交付，是否已成功渲染需要单独验证。
 
 ## 文件沙盒
