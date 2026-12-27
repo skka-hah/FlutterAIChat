@@ -42,7 +42,8 @@ void main() {
       expect(selected.finalAnswerSegment!.modelStreamingDurationMs, 700);
     });
 
-    test('falls back to final takeover when uiFirstVisible never arrived', () {
+    test('takeover supplies timing without proving that the UI was visible',
+        () {
       const log = '''
 2026-06-08T11:00:00.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_97_stream turnId=97 stage=turnStarted elapsedMsFromStart=0 userMessagePreview=帮我可视化Android架构
 2026-06-08T11:00:00.100000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_97_stream turnId=97 stage=modelRequestStarted elapsedMsFromStart=100 phase=final_answer
@@ -58,10 +59,11 @@ void main() {
       expect(selected, isNotNull);
       expect(selected!.firstVisibleAtMs, isNull);
       expect(selected.effectiveFirstVisibleAtMs, 4000);
-      expect(selected.summarySignals, contains('visible_only_at_takeover'));
+      expect(selected.summarySignals,
+          contains('takeover_without_visibility_event'));
       expect(
         selected.summarySignals,
-        contains('first_visible_in_final_second'),
+        isNot(contains('first_visible_in_final_second')),
       );
     });
 

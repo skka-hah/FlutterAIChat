@@ -54,8 +54,9 @@ Do not infer render incidents from scattered raw lines by hand when these analyz
 - `Remount evidence` is the fast signal for whether this was one clean mount or several restarts/remounts.
 - `Primary attempt` is the attempt to inspect first when judging whether UI rendered progressively or only at the end.
 - `signals` under the primary attempt are the structured per-attempt clues to prioritize before reading raw log lines.
-- `firstSuccessfulRenderAtMs` near the tail of a long `durationMs` is the signature for “streamed for a long time, then rendered all at once at the end”.
-- `effectiveFirstVisibleAtMs` near the tail of a long `totalElapsedMs` is the timeline signature for “tool-call/final-answer streamed, but UI only appeared at the end”.
+- `firstSuccessfulRenderAtMs` marks a nonempty runtime DOM commit with finite positive height. A background or decoration may qualify. Check a recording of the same run to establish when the main content was readable.
+- Read `firstVisibleAtMs` and `firstVisibleSource` together. Compare `artifactFirstVisibleAtMs` with `finalResponseFirstVisibleAtMs` to distinguish preview from answer text.
+- If `uiFirstVisible` is missing, `effectiveFirstVisibleAtMs` can use `finalTakeover`. A `takeover_without_visibility_event` signal means the first visible time is unknown. Do not infer a late first paint from that fallback or its `tailWindowMs`.
 
 ## Useful Variants
 
