@@ -222,9 +222,9 @@ fvm flutter build ios
 - Planner-visible context is composed from:
   - runtime user context
   - latest snapshot summary
-  - recent completed turns after the snapshot boundary
+  - recent completed turns and bounded, read-only interrupted history after the snapshot boundary
   - current turn transcript
-- Keep `history summary`, `recent completed turns`, and `current turn transcript` mutually exclusive.
+- Keep `history summary`, `recent history`, and `current turn transcript` mutually exclusive. In both planning and compaction, mark stopped requests as unfinished. Never replay their native tool chains, assume unconfirmed outcomes, or carry forward prior authorization.
 - Do not treat UI `messages` as the direct model input source.
 - Do not persist compression summaries into UI timeline messages.
 - Compression boundaries should prefer completed turns / interactions, not arbitrary event slices.

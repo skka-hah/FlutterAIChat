@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:ai_chat/controllers/agent_event_processor.dart';
 import 'package:ai_chat/database/database_helper.dart';
@@ -36,6 +37,8 @@ import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_backends/local_agent_session_backend.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
+import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
@@ -681,6 +684,188 @@ void main() {
           hasLength(1));
       expect(
           (await database.getMessagesByGroup(a.id!)).last.text, 'A complete');
+    });
+
+    test(
+        'manual stop keeps verified progress for the next request in this chat only',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final a = await database.insertGroup(ChatGroup(title: '路线'));
+      final b = await database.insertGroup(ChatGroup(title: '书单'));
+      const goal = '找出我定的集合地点，再创建出发提醒。';
+      const evidence = '集合点定在银杏路 17 号。';
+      const followUp = '刚刚查到了什么？提醒已经建好了吗？';
+      const unrelated = '推荐几本科幻小说。';
+      const ignoredAnswer = '已创建出发提醒。';
+      const calls = [
+        ModelToolCall(
+          sequence: 0,
+          providerCallId: 'lookup',
+          toolName: 'search_chat_history',
+          arguments: {'query': '集合地点'},
+        ),
+        // This tool isn't exposed. The real planner must close the call as
+        // not executed and the next request must not turn it into success.
+        ModelToolCall(
+          sequence: 1,
+          providerCallId: 'reminder',
+          toolName: 'create_reminder',
+          arguments: {'title': '出发'},
+        ),
+      ];
+      final ready = Completer<void>();
+      final llm = _QueuedDecisionLLM([
+        ModelTurnDecision(
+          toolCalls: calls,
+          assistantMessage: '我先核对地点。',
+          providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          providerState: {
+            'raw_assistant_message': {
+              'role': 'assistant',
+              'content': '我先核对地点。',
+              'tool_calls': [
+                for (final call in calls)
+                  {
+                    'id': call.providerCallId,
+                    'type': 'function',
+                    'function': {
+                      'name': call.toolName,
+                      'arguments': jsonEncode(call.arguments),
+                    },
+                  },
+              ],
+            },
+          },
+          isTerminal: false,
+        ),
+        for (final text in [ignoredAnswer, '书单', '进展说明'])
+          ModelTurnDecision(
+            toolCalls: const [],
+            assistantMessage: text,
+            providerState: const {},
+            isTerminal: true,
+          ),
+      ]);
+      llm.beforeReply = (config) async {
+        if (llm.capturedMessages.length != 2) return;
+        ready.complete();
+        await config.run!.cancellationRequested;
+      };
+      final policy = await _createToolPolicyService();
+      late ProviderContainer container;
+      container = await _createContainer(
+        databaseHelper: database,
+        runtimeContext: RuntimeUserContextService(),
+        harnessFactory: (_) => _createHarness(
+          databaseHelper: database,
+          sessionContextService: container.read(sessionContextServiceProvider),
+          planner: AgentPlannerService(
+            llm: llm,
+            toolPolicyService: policy,
+            availableTools: const [_searchChatHistoryDefinition],
+          ),
+          toolCallService: _QueuedToolCallService(
+            chatStorage: database,
+            definitions: const {
+              'search_chat_history': _searchChatHistoryDefinition,
+            },
+            queuedResultsByTool: {
+              'search_chat_history': Queue.of([
+                const ToolPreparationResult(
+                  toolResult: ToolResult(
+                    toolName: 'search_chat_history',
+                    status: ToolExecutionStatus.success,
+                    summary: '查到一条记录',
+                    data: {
+                      'query': '集合地点',
+                      'matches': [
+                        {'text': evidence},
+                      ],
+                    },
+                  ),
+                ),
+              ]),
+            },
+          ),
+        ),
+      );
+      addTearDown(container.dispose);
+      final chat = container.read(chatControllerProvider);
+      await chat.selectGroup((await database.getGroupById(a))!);
+      final active = chat.sendMessage(goal);
+      await ready.future.timeout(const Duration(seconds: 5));
+      chat.cancelStreamSubscription();
+      await active;
+      final stopped = (await database.getTurnsByGroup(a)).single;
+      expect(stopped.status, ChatTurnStatus.cancelled);
+      expect(stopped.stopReason, 'cancelled_by_user');
+      final events = await database.getEventsByTurn(stopped.id!);
+      expect(events.where((e) => e.eventType == ChatEventType.finalAnswer),
+          isEmpty);
+      expect(
+          events
+              .where((e) => e.eventType == ChatEventType.toolResult)
+              .single
+              .payloadJson?['providerCallId'],
+          'lookup');
+      expect(
+          events
+              .where((e) => e.eventType == ChatEventType.toolError)
+              .single
+              .payloadJson?['errorMessage'],
+          'tool_not_executed');
+
+      await chat.selectGroup((await database.getGroupById(b))!);
+      await chat.sendMessage(unrelated);
+      await chat.selectGroup((await database.getGroupById(a))!);
+      await chat.sendMessage(followUp);
+
+      // The live planner had a native call and both paired results. After
+      // stop, this evidence belongs in history only, never a live tool chain.
+      final requests = llm.capturedCarriers;
+      expect(requests, hasLength(4));
+      final live = requests[1];
+      expect(live.whereType<RawAssistantCarrier>(), hasLength(1));
+      expect(
+        live.whereType<SyntheticCarrier>().map((c) => c.toolCallId).nonNulls,
+        ['lookup', 'reminder'],
+      );
+      final other = requests[2]
+          .whereType<SyntheticCarrier>()
+          .map((c) => c.content)
+          .join('\n');
+      expect(other, contains(unrelated));
+      expect(other, isNot(contains(goal)));
+      expect(other, isNot(contains(evidence)));
+      expect(other, isNot(contains('<interrupted-turn')));
+
+      final next = requests[3];
+      expect(next.whereType<RawAssistantCarrier>(), isEmpty);
+      final synthetic = next.whereType<SyntheticCarrier>();
+      expect(
+          synthetic.where((c) => c.role == SyntheticRole.toolResult), isEmpty);
+      final text = synthetic.map((c) => c.content).toList();
+      expect(text.join('\n'), isNot(contains(unrelated)));
+      expect(text.join('\n'), isNot(contains(ignoredAnswer)));
+      expect(text, contains(followUp));
+      final history = text.where((part) => part.contains('<interrupted-turn'));
+      expect(history, hasLength(1));
+      expect(history.single, contains('</interrupted-turn>'));
+      expect(history.single, contains(goal));
+      expect(history.single, contains(evidence));
+      expect(history.single, contains('tool_not_executed'));
+      expect(history.single, isNot(contains(followUp)));
+      expect(text.indexOf(history.single), lessThan(text.indexOf(followUp)));
+      expect(text.where((part) => part.contains(goal)), hasLength(1));
+      final turns = await database.getTurnsByGroup(a);
+      expect(turns.map((turn) => turn.status),
+          [ChatTurnStatus.cancelled, ChatTurnStatus.completed]);
+      final freshEvents = await database.getEventsByTurn(turns.last.id!);
+      expect(
+          freshEvents.where((event) =>
+              event.eventType == ChatEventType.assistantToolCall ||
+              event.eventType == ChatEventType.toolExecutionStarted),
+          isEmpty);
     });
 
     test('sessions overlap, switching retains preview and stop targets one run',
@@ -2224,12 +2409,14 @@ TurnHarness _createHarness({
   required AgentPlannerService planner,
   required ToolCallService toolCallService,
   FollowUpDispatchQueue? followUps,
+  SessionContextService? sessionContextService,
   AgentLoopLimits limits = const AgentLoopLimits(maxIterations: 6),
 }) {
   final eventRepository = ChatEventRepository(databaseHelper);
   return TurnHarness(
     plannerService: planner,
     followUpDispatchQueue: followUps,
+    sessionContextService: sessionContextService,
     turnRepository: ChatTurnRepository(databaseHelper),
     eventRepository: eventRepository,
     transcriptBuilderService: TranscriptBuilderService(
@@ -2246,6 +2433,7 @@ Future<ProviderContainer> _createContainer({
   required DatabaseHelper databaseHelper,
   TurnHarness? harness,
   TurnHarness Function(int groupId)? harnessFactory,
+  RuntimeUserContextService? runtimeContext,
   List<ChatSessionBackend> additionalBackends = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -2257,6 +2445,8 @@ Future<ProviderContainer> _createContainer({
   return ProviderContainer(
     overrides: [
       databaseProvider.overrideWith((ref) => databaseHelper),
+      if (runtimeContext != null)
+        runtimeUserContextServiceProvider.overrideWithValue(runtimeContext),
       sharedPreferencesProvider.overrideWith((ref) => preferences),
       appSettingsRepositoryProvider.overrideWith((ref) => settingsRepository),
       turnHarnessFactoryProvider.overrideWith(
@@ -2505,6 +2695,7 @@ class _QueuedDecisionLLM extends BaseLLM {
       : _decisions = Queue.of(decisions);
 
   final Queue<ModelTurnDecision> _decisions;
+  final List<List<PlannerContextCarrier>> capturedCarriers = [];
   final List<List<ChatMessage>> capturedMessages = [];
   Future<void> Function(ChatConfig config)? beforeReply;
 
@@ -2523,6 +2714,7 @@ class _QueuedDecisionLLM extends BaseLLM {
     required List availableTools,
     void Function(LlmRetryProgress progress)? onRetryScheduled,
   }) async {
+    capturedCarriers.add(List.unmodifiable(carriers));
     capturedMessages.add(List<ChatMessage>.unmodifiable([
       for (final c in carriers)
         if (c is SyntheticCarrier)

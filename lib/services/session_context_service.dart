@@ -21,6 +21,7 @@ import '../repositories/session_runtime_config_repository.dart';
 import '../storage/chat_storage.dart';
 import '../utils/logger.dart';
 import 'chat_service.dart';
+import 'interrupted_turn_context.dart';
 import 'prompt/prompt_locale.dart';
 import 'prompt/runtime_user_context_service.dart';
 import 'prompt/user_context_message_builder.dart';
@@ -245,7 +246,7 @@ class SessionContextService {
     final existingSnapshot =
         await _snapshotRepository.getLatestByGroup(groupId);
     final allTurns = await _chatTurnRepository.getTurnsByGroup(groupId);
-    final completedTurns = allTurns.where((turn) {
+    final historyTurns = allTurns.where((turn) {
       final turnId = turn.id;
       if (turnId == null) {
         return false;
@@ -254,9 +255,10 @@ class SessionContextService {
           turnId <= existingSnapshot.coveredUntilTurnId) {
         return false;
       }
-      return turn.status == ChatTurnStatus.completed;
+      return turn.status == ChatTurnStatus.completed ||
+          InterruptedTurnContext.supports(turn);
     }).toList(growable: false);
-    if (completedTurns.length <= 1) {
+    if (historyTurns.length <= 1) {
       return ManualSessionCompactionResult(
         snapshot: existingSnapshot,
         didCompactHistory: false,
@@ -265,10 +267,10 @@ class SessionContextService {
 
     final groupedHistoryEvents = await _loadHistoryEventsByTurn(
       groupId: groupId,
-      allowedTurnIds: completedTurns.map((turn) => turn.id!).toSet(),
+      allowedTurnIds: historyTurns.map((turn) => turn.id!).toSet(),
     );
     final historySegments = _buildHistorySegments(
-      historyTurns: completedTurns,
+      historyTurns: historyTurns,
       groupedEvents: groupedHistoryEvents,
     );
     if (historySegments.length <= 1) {
@@ -683,7 +685,7 @@ class SessionContextService {
     final compactionConfig = profile.compactionConfig;
 
     final allTurns = await _chatTurnRepository.getTurnsByGroup(groupId);
-    final completedTurns = allTurns.where((turn) {
+    final historyTurns = allTurns.where((turn) {
       final turnId = turn.id;
       if (turnId == null || turnId >= currentTurnId) {
         return false;
@@ -691,14 +693,15 @@ class SessionContextService {
       if (snapshot != null && turnId <= snapshot.coveredUntilTurnId) {
         return false;
       }
-      return turn.status == ChatTurnStatus.completed;
+      return turn.status == ChatTurnStatus.completed ||
+          InterruptedTurnContext.supports(turn);
     }).toList(growable: false);
 
     // Read backwards until we have enough nonempty, projected turns. A
     // status-only turn must not evict a real question from the recent window.
     final window = compactionConfig.defaultRecentCompletedTurns;
     final historySegments = <SessionContextTurnSegment>[];
-    var start = completedTurns.length;
+    var start = historyTurns.length;
     while (start > 0 && historySegments.length < window) {
       final end = start;
       start = (end - window).clamp(0, end);
@@ -706,7 +709,8 @@ class SessionContextService {
           0,
           await _loadSegments(
             groupId,
-            completedTurns.sublist(start, end),
+            historyTurns.sublist(start, end),
+            config.promptLocale,
           ));
     }
     final filteredCurrentTurnTranscript = _filterCurrentTurnTranscript(
@@ -794,7 +798,8 @@ class SessionContextService {
       if (start > 0) {
         historySegments.insertAll(
           0,
-          await _loadSegments(groupId, completedTurns.sublist(0, start)),
+          await _loadSegments(
+              groupId, historyTurns.sublist(0, start), config.promptLocale),
         );
       }
       final compactionResult = await _compactHistory(
@@ -902,12 +907,14 @@ class SessionContextService {
   Future<List<SessionContextTurnSegment>> _loadSegments(
     int groupId,
     List<ChatTurn> turns,
+    PromptLocale locale,
   ) async {
     final events = await _loadHistoryEventsByTurn(
       groupId: groupId,
       allowedTurnIds: turns.map((turn) => turn.id!).toSet(),
     );
-    return _buildHistorySegments(historyTurns: turns, groupedEvents: events);
+    return _buildHistorySegments(
+        historyTurns: turns, groupedEvents: events, locale: locale);
   }
 
   Future<Map<int, List<ChatEvent>>> _loadHistoryEventsByTurn({
@@ -932,6 +939,7 @@ class SessionContextService {
   List<SessionContextTurnSegment> _buildHistorySegments({
     required List<ChatTurn> historyTurns,
     required Map<int, List<ChatEvent>> groupedEvents,
+    PromptLocale locale = PromptLocale.english,
   }) {
     final projected = <SessionContextTurnSegment>[];
     for (final turn in historyTurns) {
@@ -940,6 +948,25 @@ class SessionContextService {
         continue;
       }
       final events = groupedEvents[turnId] ?? const <ChatEvent>[];
+      if (InterruptedTurnContext.supports(turn)) {
+        final text = InterruptedTurnContext(_contextProjector)
+            .build(turn, events, locale);
+        if (text == null) continue;
+        final carriers = [SyntheticCarrier.user(text)];
+        projected.add(SessionContextTurnSegment(
+          turnId: turnId,
+          messages: [
+            ChatMessage(
+                text: text,
+                role: MessageRole.user,
+                timestamp: turn.updatedAt,
+                status: MessageStatus.completed)
+          ],
+          carriers: carriers,
+          estimatedTokens: _tokenBudgetService.estimateCarriersTokens(carriers),
+        ));
+        continue;
+      }
       final messages = _contextProjector.projectEventsToContext(events);
       final carriers = _eventsToCarriers(events);
       if (messages.isEmpty && carriers.isEmpty) {
