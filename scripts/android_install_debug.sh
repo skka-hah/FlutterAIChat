@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXPECTED_FLUTTER_VERSION="3.35.7"
-APK_PATH="$ROOT_DIR/build/app/outputs/flutter-apk/app-debug.apk"
+PRODUCT="${ANDROID_PRODUCT:-standard}"
 
 usage() {
   cat <<'EOF'
@@ -18,7 +18,9 @@ Arguments:
                physical device is connected, that device is used.
 
 Environment:
-  ANDROID_DEBUG_TARGET    Optional Dart entry point for a debug smoke test.
+  ANDROID_PRODUCT         standard (default) or labs
+  ANDROID_DEBUG_TARGET    Registered smoke-test entry for this product
+  DSH_ANDROID_BUNDLE_DIR  Optional staged Android payload for Labs
 EOF
 }
 
@@ -35,7 +37,8 @@ resolve_flutter_cmd() {
     return
   fi
 
-  echo "flutter"
+  echo "Flutter $EXPECTED_FLUTTER_VERSION or fvm is required." >&2
+  return 1
 }
 
 resolve_device_id() {
@@ -77,26 +80,22 @@ main() {
     exit 0
   fi
 
-  local device_id flutter_cmd
+  local device_id flutter_cmd target apk_path
+  target="$(python3 "$ROOT_DIR/scripts/android_product.py" target)"
   device_id="$(resolve_device_id "${1:-}")"
   flutter_cmd="$(resolve_flutter_cmd)"
 
   echo "Using Flutter command: $flutter_cmd"
   echo "Target Android device: $device_id"
   echo "Building latest debug APK..."
-  local -a build_args=(build apk --debug)
-  if [[ -n "${ANDROID_DEBUG_TARGET:-}" ]]; then
-    build_args+=(--target "$ANDROID_DEBUG_TARGET")
-  fi
-  (cd "$ROOT_DIR" && $flutter_cmd "${build_args[@]}")
-
-  if [[ ! -f "$APK_PATH" ]]; then
-    echo "Expected APK not found: $APK_PATH" >&2
-    exit 1
-  fi
+  # Flutter copies a fresh APK to this exact name after a successful assemble.
+  # Never accept an older output if the copy step was skipped.
+  rm -f "$ROOT_DIR/build/app/outputs/flutter-apk/app-$PRODUCT-debug.apk"
+  (cd "$ROOT_DIR" && $flutter_cmd build apk --debug --flavor "$PRODUCT" --target "$target")
+  apk_path="$(python3 "$ROOT_DIR/scripts/android_product.py" verify)"
 
   echo "Installing debug APK with adb overwrite install (-r -t)..."
-  adb -s "$device_id" install -r -t "$APK_PATH"
+  adb -s "$device_id" install -r -t "$apk_path"
   echo "Installation completed at: $(date '+%Y-%m-%d %H:%M:%S')"
 }
 

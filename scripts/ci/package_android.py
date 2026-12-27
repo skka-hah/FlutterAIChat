@@ -2,51 +2,29 @@
 
 import argparse
 import base64
-import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
-from zipfile import ZipFile
+
+from android_policy import Product, version
+from audit_android import audit, build_tools, digest
 
 
-APP_ID = 'com.example.ai_chat'
-SOURCE = Path('build/app/outputs/flutter-apk/app-release.apk')
+SOURCE = Product('standardRelease').path
 DESTINATION = Path('build/distribution')
-CONFIG = 'assets/flutter_assets/config/'
 
 
-def check_assets(apk):
-    """The Flutter asset directory can include ignored, machine-local settings."""
-    with ZipFile(apk) as archive:
-        for entry in archive.namelist():
-            if entry.startswith(CONFIG) and entry != CONFIG + 'local_defaults.example.json':
-                raise ValueError('Unexpected configuration in APK')
-            if Path(entry).name.lower() in {'key.properties', 'local_defaults.json', '.env'} \
-                    or entry.lower().endswith(('.jks', '.keystore', '.p12')):
-                raise ValueError('Private configuration or signing material in APK')
-
-
-def check_manifest(badging, version, code, release, tag):
-    """Check the compiled Android metadata against the requested channel."""
-    app_id = APP_ID if release else APP_ID + '.ci'
-    expected = f"package: name='{app_id}' versionCode='{code}' versionName='{version}'"
-    if not badging.startswith(expected) or 'application-debuggable' in badging.splitlines():
-        raise ValueError('Unexpected Android package, version or debug flag')
-    if release and tag != 'v' + version:
+def validate_channel(channel, name, tag):
+    """No Labs, profile or ad-hoc delivery paths are allowed."""
+    if channel not in ('preview', 'unsigned', 'release'):
+        raise ValueError('Unknown Android delivery channel')
+    if channel != 'preview' and tag != 'v' + name:
         raise ValueError('Release tag must match the version in pubspec.yaml')
-
-
-def check_certificate(report, fingerprint):
-    """Require exactly one pinned non-debug signing certificate for releases."""
-    expected = fingerprint.lower().replace(':', '').strip()
-    actual = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]+)$', report, re.M)
-    if not re.fullmatch(r'[a-f0-9]{64}', expected) or actual != [expected]:
-        raise ValueError('Unexpected Android signing certificate')
-    if 'cn=android debug' in report.lower():
-        raise ValueError('Refusing an Android debug certificate for release')
+    if channel != 'release' and os.environ.get('ORG_GRADLE_PROJECT_androidDelivery') != channel:
+        raise ValueError('Build and delivery channel do not match')
 
 
 def sign(signer, source, destination):
@@ -65,48 +43,48 @@ def sign(signer, source, destination):
         ], check=True)
 
 
-def stage(apk, name):
+def stage(apk, name, expected):
     """Use the exact same basename in the checksum, download and job outputs."""
     DESTINATION.mkdir(parents=True, exist_ok=True)
     target = DESTINATION / (name + '.apk')
     shutil.copyfile(apk, target)
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    target.with_suffix('.apk.sha256').write_text(f'{digest}  {target.name}\n')
+    checksum = digest(target)
+    if checksum != expected:
+        raise ValueError('Staged APK changed after inspection')
+    target.with_suffix('.apk.sha256').write_text(f'{checksum}  {target.name}\n')
     if 'GITHUB_OUTPUT' in os.environ:
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            print(f'name={name}\napk={target}\nsha256={digest}', file=output)
-    print(f'{target.name}  SHA-256 {digest}')
+            print(f'name={name}\napk={target}\nsha256={checksum}', file=output)
+    print(f'{target.name}  SHA-256 {checksum}')
 
 
 def package(channel):
-    release = channel != 'preview'
-    match = re.search(
-        r'^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$', Path('pubspec.yaml').read_text(), re.M
-    )
-    if not match:
-        raise ValueError('Expected version X.Y.Z+build in pubspec.yaml')
-    version, code = match.groups()
+    """Only Standard Release may cross the signing and upload boundaries."""
+    name, code = version()
+    validate_channel(channel, name, os.environ.get('GITHUB_REF_NAME'))
     sha = os.environ['GITHUB_SHA']
     if not re.fullmatch('[0-9a-f]{40}', sha):
         raise ValueError('Missing commit identity')
-    sdk = Path(os.environ['ANDROID_HOME']) / 'build-tools'
-    tools = max((d for d in sdk.iterdir() if re.fullmatch(r'\d+\.\d+\.\d+', d.name)),
-                key=lambda d: tuple(map(int, d.name.split('.'))))
-    signer = tools / 'apksigner'
-    check_assets(SOURCE)
-    badging = subprocess.check_output([tools / 'aapt', 'dump', 'badging', SOURCE], text=True)
-    check_manifest(badging, version, code, release, os.environ.get('GITHUB_REF_NAME'))
-    if channel == 'unsigned':
-        return
-    with tempfile.TemporaryDirectory() as temp:
-        apk = SOURCE
-        if release:
+    product = Product('preview' if channel == 'preview' else 'standardRelease')
+    target = f'FlutterAIChat-{name}+{code}-{sha[:12]}-{channel}'
+    if channel == 'release':
+        expected = os.environ.get('CANDIDATE_SHA256')
+        if not expected or digest(SOURCE) != expected:
+            raise ValueError('Downloaded APK differs from the checked candidate')
+        if audit(product, SOURCE, source=False) != expected:
+            raise ValueError('Checked APK changed before signing')
+        with tempfile.TemporaryDirectory() as temp:
             apk = Path(temp) / 'signed.apk'
-            sign(signer, SOURCE, apk)
-        report = subprocess.check_output([signer, 'verify', '--print-certs', apk], text=True)
-        if release:
-            check_certificate(report, os.environ['ANDROID_CERT_SHA256'])
-        stage(apk, f'FlutterAIChat-{version}+{code}-{sha[:12]}-{channel}')
+            sign(build_tools() / 'apksigner', SOURCE, apk)
+            signed = audit(Product('release'), apk, source=False)
+            stage(apk, target, signed)
+        return
+    checked = audit(product, SOURCE)
+    if channel == 'preview':
+        stage(SOURCE, target, checked)
+    elif 'GITHUB_OUTPUT' in os.environ:
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print(f'sha256={checked}\napk={SOURCE}', file=output)
 
 
 if __name__ == '__main__':

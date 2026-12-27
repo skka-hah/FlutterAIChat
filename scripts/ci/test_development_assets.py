@@ -1,0 +1,77 @@
+"""Verify asset staging without Xcode, live credentials or a Flutter toolchain."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+
+
+class DevelopmentAssetTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.build = self.root / 'build'
+        for name in ('ios', 'scripts', 'assets/debug', 'config', 'web/config', 'lib'):
+            (self.root / name).mkdir(parents=True)
+        (self.root / 'config/local_defaults.json').write_text('test-only')
+        (self.root / 'assets/debug/test_cases.json').write_text('public cases')
+
+    def test_apple_debug_ci_and_release_rebuild_only_touch_phase_outputs(self):
+        for resources in ('Runner.app', 'My App.app/Contents/Resources'):
+            dest = self.build / resources / 'DebugAssets'
+            for configuration, ci in [('Debug', ''), ('Debug', '1'), ('Debug', ''),
+                                      ('Release', ''), ('Debug', ''), ('Profile', '')]:
+                with self.subTest(resources=resources, configuration=configuration, ci=ci):
+                    env = dict(os.environ, TARGET_BUILD_DIR=str(self.build), SRCROOT=str(self.root / 'ios'),
+                               UNLOCALIZED_RESOURCES_FOLDER_PATH=resources, CONFIGURATION=configuration,
+                               CI=ci, FLUTTER_BUILD_MODE=configuration.lower())
+                    subprocess.run(['sh', SCRIPTS / 'apple_debug_assets.sh'], env=env, check=True)
+                    self.assertEqual((dest / 'assets/debug/test_cases.json').exists(),
+                                     configuration == 'Debug')
+                    self.assertEqual((dest / 'config/local_defaults.json').exists(),
+                                     configuration == 'Debug' and not ci)
+            self.assertEqual((self.root / 'config/local_defaults.json').read_text(), 'test-only')
+
+    def test_web_release_uses_only_selected_sources_and_rejects_contamination(self):
+        # Run an offline stand-in for Flutter in an unrelated, temporary Git repository.
+        script = self.root / 'scripts/build_web_release.sh'
+        shutil.copyfile(SCRIPTS / script.name, script)
+        for item in ('pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
+                     'web/config/local_defaults.json', 'web/index.html', 'lib/main.dart',
+                     'lib/main_labs.dart', 'web/private.jks'):
+            (self.root / item).write_text('fixture')
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        flutter = self.root / 'flutter'
+        flutter.write_text("""#!/bin/sh
+set -eu
+case "$1" in
+  --version) echo 'Flutter 3.35.7 stable' ;;
+  pub) test "$*" = 'pub get --enforce-lockfile' ;;
+  build)
+    test "$*" = 'build web --release --no-pub -t lib/main.dart'
+    for private in web/config config/local_defaults.json web/private.jks assets/debug lib/main_labs.dart; do
+      test ! -e "$private"
+    done
+    test -f lib/main.dart
+    mkdir -p build/web/assets/config
+    cp config/local_defaults.example.json build/web/assets/config/
+    cp web/index.html build/web/
+    echo "$WEB_MARKER" > build/web/main.dart.js
+    ;;
+  *) exit 1 ;;
+esac
+""")
+        flutter.chmod(0o755)
+        for marker in ('public', 'config/local_defaults.json', 'assets/debug/test_cases.json'):
+            env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'], WEB_MARKER=marker)
+            result = subprocess.run(['bash', script], env=env, cwd=self.root, capture_output=True)
+            self.assertEqual(result.returncode == 0, marker == 'public')
+        self.assertEqual(len(list((self.build / 'distribution').glob('web-release-*'))), 1)
+        self.assertFalse(list(self.build.glob('.web-stage.*')))
+        self.assertEqual((self.root / 'web/config/local_defaults.json').read_text(), 'fixture')

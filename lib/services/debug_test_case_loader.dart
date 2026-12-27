@@ -3,22 +3,21 @@ import 'dart:convert';
 import 'package:ai_chat/models/debug/debug_test_case.dart';
 import 'package:flutter/services.dart';
 
+import 'debug_assets.dart';
+
 abstract class DebugTestCaseLoader {
   Future<DebugTestCaseLibrary> load();
 }
 
 class AssetDebugTestCaseLoader implements DebugTestCaseLoader {
-  static const String assetPath = 'assets/debug/test_cases.json';
+  final AssetBundle? _assetBundle;
 
-  final AssetBundle _assetBundle;
-
-  AssetDebugTestCaseLoader({
-    AssetBundle? assetBundle,
-  }) : _assetBundle = assetBundle ?? rootBundle;
+  AssetDebugTestCaseLoader({AssetBundle? assetBundle})
+      : _assetBundle = assetBundle;
 
   @override
   Future<DebugTestCaseLibrary> load() async {
-    final rawJson = await _assetBundle.loadString(assetPath);
+    final rawJson = await DebugAsset.cases.read(bundle: _assetBundle);
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Debug test case root 必须是对象');

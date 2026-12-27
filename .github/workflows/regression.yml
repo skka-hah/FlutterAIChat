@@ -16,9 +16,10 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75
     outputs:
       candidate: ${{ steps.candidate.outputs.artifact-id }}
+      sha256: ${{ steps.unsigned.outputs.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -45,30 +46,91 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - name: Check types and lint rules
         id: analyze
-        run: dart analyze analysis_options.yaml lib test integration_test scripts tool
+        run: |
+          dart analyze analysis_options.yaml lib test integration_test scripts tool
+          dart run tool/check_product_imports.dart
       - name: Run offline unit, widget and simulated integration tests
         run: |
           mkdir -p build/ci
           flutter test --no-pub --exclude-tags 'live-llm || live-headless-agent' \
             --file-reporter json:build/ci/tests.json -r expanded
-      - name: Compile and package Android
+      - name: Compile and inspect Standard Debug with an invalid Labs path
         id: android
-        run: flutter build apk --debug --no-pub
+        env:
+          DSH_ANDROID_BUNDLE_DIR: build/absent-labs-payload
+        run: |
+          flutter build apk --debug --no-pub --flavor standard -t lib/main.dart
+          python3 -B scripts/ci/audit_android.py standardDebug
+          android/gradlew -p android :app:testStandardDebugUnitTest -Ptarget=lib/main.dart
       - name: Verify historical regression coverage
         run: |
           python3 scripts/ci/check_history.py build/ci/tests.json --checks \
             paths=${{ steps.paths.outcome }} lockfile=${{ steps.lockfile.outcome }} \
             analyze=${{ steps.analyze.outcome }} android=${{ steps.android.outcome }}
+      - name: Compile and inspect Labs without a payload in the same checkout
+        run: |
+          flutter build apk --debug --no-pub --flavor labs -t lib/main_labs.dart
+          python3 -B scripts/ci/audit_android.py labsDebug
+          android/gradlew -p android :app:testLabsDebugUnitTest -Ptarget=lib/main_labs.dart
+          # Flutter regenerates the registrant without dev-only plugins.
+          DSH_ANDROID_BUNDLE_DIR=build/absent-labs-payload \
+            flutter build apk --release --flavor labs -t lib/main_labs.dart
+          python3 -B scripts/ci/audit_android.py labsRelease
+      - name: Reject wrong entry points and Labs delivery tasks
+        run: |
+          reject_variant() {
+            local variant=$1 target=$2 reason=$3
+            shift 3
+            if android/gradlew -p android --offline --dry-run ":app:assemble$variant" \
+              "-Ptarget=$target" "$@" > build/ci/wrong-variant.log 2>&1; then
+              echo "Unexpectedly accepted $variant and $target"
+              return 1
+            fi
+            grep -F "$reason" build/ci/wrong-variant.log
+          }
+          reject_variant StandardDebug lib/main_labs.dart 'Dart entry point'
+          reject_variant LabsDebug lib/main.dart 'Dart entry point'
+          reject_variant StandardProfile integration_test/application_runtime_test.dart 'Dart entry point'
+          for delivery in preview unsigned; do
+            reject_variant LabsRelease lib/main_labs.dart 'androidDelivery' "-PandroidDelivery=$delivery"
+          done
+      - name: Reject incomplete and corrupt Labs payloads
+        run: |
+          export DSH_ANDROID_BUNDLE_DIR="$(mktemp -d)"
+          reject_payload() {
+            if android/gradlew -p android --offline :app:prepareLabsDebugPayload \
+              -Ptarget=lib/main_labs.dart > build/ci/wrong-payload.log 2>&1; then
+              echo "Unexpectedly accepted an invalid Labs payload"
+              return 1
+            fi
+            grep -F "$1" build/ci/wrong-payload.log
+          }
+          mkdir -p "$DSH_ANDROID_BUNDLE_DIR/assets"
+          reject_payload 'staged arm64'
+          mkdir -p "$DSH_ANDROID_BUNDLE_DIR/jniLibs/arm64-v8a"
+          echo broken > "$DSH_ANDROID_BUNDLE_DIR/assets/dsh-android.zip"
+          echo broken > "$DSH_ANDROID_BUNDLE_DIR/assets/dsh-android.sha256"
+          echo broken > "$DSH_ANDROID_BUNDLE_DIR/jniLibs/arm64-v8a/libdsh_node.so"
+          reject_payload 'checksum mismatch'
+      - name: Inspect Standard store bundle and delivery APK after Labs
+        env:
+          ORG_GRADLE_PROJECT_androidDelivery: unsigned
+        run: |
+          flutter build appbundle --release --flavor standard -t lib/main.dart
+          python3 -B scripts/ci/audit_android.py standardBundle
+          flutter build apk --release --flavor standard -t lib/main.dart
+          git diff --exit-code -- pubspec.lock
+          python3 -B scripts/ci/audit_android.py standardRelease
       - name: Build isolated Android preview
         id: preview
         if: github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           ORG_GRADLE_PROJECT_androidDelivery: preview
         run: |
-          # Flutter regenerates the registrant without dev-only plugins.
-          flutter build apk --release
+          mv build/app/outputs/flutter-apk/app-standard-release.apk build/ci/unsigned-standard.apk
+          flutter build apk --release --flavor standard -t lib/main.dart
           git diff --exit-code -- pubspec.lock
-          python3 scripts/ci/package_android.py preview
+          python3 -B scripts/ci/package_android.py preview
       - name: Upload APK and checksum
         id: upload
         if: steps.preview.outcome == 'success'
@@ -90,22 +152,19 @@ jobs:
           echo "### [Android preview · $GITHUB_SHA]($LINK)" >> "$GITHUB_STEP_SUMMARY"
           echo "APK SHA-256 \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build and check unsigned tag candidate
+      - name: Check unsigned Standard APK against the release tag
         id: unsigned
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           ORG_GRADLE_PROJECT_androidDelivery: unsigned
-        run: |
-          flutter build apk --release
-          git diff --exit-code -- pubspec.lock
-          python3 scripts/ci/package_android.py unsigned
+        run: python3 -B scripts/ci/package_android.py unsigned
       - name: Transfer checked APK to the signing job
         if: steps.unsigned.outcome == 'success'
         id: candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-${{ github.sha }}-${{ github.run_attempt }}
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ steps.unsigned.outputs.apk }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -123,8 +182,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts/ci
+            /scripts/ci/
+            /scripts/android_targets.json
+            /config/local_defaults.example.json
+            /pubspec.yaml
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           artifact-ids: ${{ needs.verify.outputs.candidate }}
@@ -137,6 +200,7 @@ jobs:
       - name: Sign and verify the tagged APK
         id: package
         env:
+          CANDIDATE_SHA256: ${{ needs.verify.outputs.sha256 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}

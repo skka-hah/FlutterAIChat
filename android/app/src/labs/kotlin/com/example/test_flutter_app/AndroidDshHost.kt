@@ -16,7 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
-/** Owns the debug APK's single loopback DSH process for the Android app process. */
+/** Owns the Labs app's single loopback DSH process. */
 internal object AndroidDshHost {
     private const val asset = "dsh-android.zip"
     private val worker = Executors.newSingleThreadExecutor()
@@ -25,7 +25,7 @@ internal object AndroidDshHost {
     private var connection: Map<String, String>? = null
 
     fun handle(context: Context, call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("isAvailable", "start", "stop")) {
+        if (call.method !in setOf("status", "start", "stop")) {
             result.notImplemented()
             return
         }
@@ -33,7 +33,7 @@ internal object AndroidDshHost {
         worker.execute {
             try {
                 val value = when (call.method) {
-                    "isAvailable" -> available(context)
+                    "status" -> status(context)
                     "start" -> start(context, key)
                     else -> {
                         stop()
@@ -51,12 +51,25 @@ internal object AndroidDshHost {
     private fun executable(context: Context) =
         File(context.applicationInfo.nativeLibraryDir, "libdsh_node.so")
 
-    private fun available(context: Context): Boolean =
-        Build.VERSION.SDK_INT >= 30 && executable(context).canExecute() &&
-            runCatching { context.assets.open("dsh-android.sha256").use {} }.isSuccess
+    // Probe only installed files. Full digest verification happens during extraction.
+    private fun status(context: Context): String {
+        if (Build.VERSION.SDK_INT < 30 || "arm64-v8a" !in Build.SUPPORTED_ABIS ||
+            !android.os.Process.is64Bit()
+        ) return "unsupported"
+        val node = executable(context)
+        val archive = runCatching { context.assets.open(asset).use { it.read() != -1 } }.getOrNull()
+        val digest = runCatching {
+            context.assets.open("dsh-android.sha256").bufferedReader().use { it.readText().trim() }
+        }.getOrNull()
+        if (!node.exists() && archive == null && digest == null) return "missing"
+        if (!node.isFile || !node.canExecute() || archive != true ||
+            digest?.matches(Regex("[a-f0-9]{64}")) != true
+        ) return "invalid"
+        return "ready"
+    }
 
     private fun start(context: Context, key: String?): Map<String, String> {
-        if (!available(context)) throw HostFailure("runtime_unavailable")
+        if (status(context) != "ready") throw HostFailure("runtime_unavailable")
         if (process?.isAlive == true && key.isNullOrBlank()) {
             connection?.let { return it }
         }

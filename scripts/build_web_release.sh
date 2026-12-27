@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Build from an allowlist so Flutter never sees this checkout's private web/ files.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build/distribution
+stage="$(mktemp -d build/.web-stage.XXXXXXXX)"
+trap 'rm -rf -- "$stage"' EXIT
+
+python3 - "$stage" <<'PY'
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+
+stage = Path(sys.argv[1])
+sources = subprocess.check_output([
+    'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+    '.fvmrc', 'pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
+    'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf',
+    'web/index.html', 'web/manifest.json', 'web/favicon.png', 'web/icons/*.png',
+])
+for raw in sources.split(b'\0'):
+    if not raw:
+        continue
+    item = Path(os.fsdecode(raw))
+    if item.is_relative_to('lib/labs') or item == Path('lib/main_labs.dart'):
+        continue
+    if item.resolve() != item.absolute():
+        raise SystemExit('Refusing a symlink in Web release sources')
+    if item.is_file():
+        (stage / item).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(item, stage / item)
+PY
+
+if [[ "$(flutter --version 2>/dev/null | head -1 || true)" == *"Flutter 3.35.7 "* ]]; then
+  sdk=(flutter)
+else
+  sdk=(fvm flutter)
+fi
+(
+  cd "$stage"
+  "${sdk[@]}" pub get --enforce-lockfile
+  "${sdk[@]}" build web --release --no-pub -t lib/main.dart
+)
+
+python3 - "$stage/build/web" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+example = 'assets/config/local_defaults.example.json'
+for required in ('index.html', 'main.dart.js', example):
+    if not (root / required).is_file():
+        raise SystemExit(f'Missing Web release output {required}')
+for item in root.rglob('*'):
+    name = item.relative_to(root).as_posix()
+    if (item.is_symlink() or item.name in {'local_defaults.json', 'test_cases.json',
+                                          '.env', 'key.properties', 'dsh-android.zip'}
+            or item.suffix.lower() in {'.jks', '.keystore', '.p12', '.apk', '.aab'}
+            or name.startswith(('debug/', 'config/', 'assets/assets/debug/'))
+            or name.startswith('assets/config/') and name != example):
+        raise SystemExit('Unexpected Web release resource')
+code = (root / 'main.dart.js').read_bytes()
+if any(value in code for value in (b'config/local_defaults.json', b'assets/debug/test_cases.json',
+                                   b'ai_chat/dsh_android_host')):
+    raise SystemExit('Debug code path present in compiled Web release')
+PY
+
+# Use a fresh output each time; prior builds and build/web may contain unrelated data.
+destination="build/distribution/web-release-${stage##*.}"
+mv "$stage/build/web" "$destination"
+printf 'Verified Web release: %s\n' "$destination"

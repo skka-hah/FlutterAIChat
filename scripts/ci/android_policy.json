@@ -1,0 +1,78 @@
+{
+  "channels": {
+    "standardDebug": {"variant": "standardDebug", "label": "ai_chat", "signing": "debug"},
+    "labsDebug": {"variant": "labsDebug", "label": "AI Chat Labs", "signing": "debug", "optionalPayload": true},
+    "labsRelease": {"variant": "labsRelease", "label": "AI Chat Labs", "signing": "unsigned"},
+    "standardRelease": {"variant": "standardRelease", "label": "ai_chat", "signing": "unsigned"},
+    "standardBundle": {"variant": "standardRelease", "label": "ai_chat", "signing": "unsigned", "bundle": true},
+    "preview": {"variant": "standardRelease", "label": "Flutter AI Chat (CI)", "suffix": ".ci", "signing": "debug"},
+    "release": {"variant": "standardRelease", "label": "ai_chat", "signing": "pinned"}
+  },
+  "permissions": ["RECORD_AUDIO", "POST_NOTIFICATIONS", "INTERNET", "ACCESS_NETWORK_STATE"],
+  "labsPermissions": ["READ_MEDIA_IMAGES", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE"],
+  "components": {
+    "activity": {
+      "com.example.ai_chat.MainActivity": {"exported": true},
+      "io.flutter.plugins.urllauncher.WebViewActivity": {},
+      "com.google.android.gms.common.api.GoogleApiActivity": {}
+    },
+    "provider": {
+      "io.flutter.plugins.imagepicker.ImagePickerFileProvider": {"authority": ".flutter.image_provider"},
+      "dev.fluttercommunity.plus.share.ShareFileProvider": {"authority": ".flutter.share_provider"},
+      "androidx.startup.InitializationProvider": {"authority": ".androidx-startup"},
+      "com.google.mlkit.common.internal.MlKitInitProvider": {"authority": ".mlkitinitprovider"}
+    },
+    "receiver": {
+      "dev.fluttercommunity.plus.share.SharePlusPendingIntent": {},
+      "androidx.profileinstaller.ProfileInstallReceiver": {"exported": true, "permission": "android.permission.DUMP"},
+      "com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver": {}
+    },
+    "service": {
+      "com.google.android.gms.metadata.ModuleDependencies": {},
+      "com.google.mlkit.common.internal.MlKitComponentDiscoveryService": {},
+      "com.google.android.datatransport.runtime.backends.TransportBackendDiscovery": {},
+      "com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService": {"permission": "android.permission.BIND_JOB_SERVICE"}
+    }
+  },
+  "plugins": [
+    "flutter_plugin_android_lifecycle", "flutter_tts", "image_picker_android",
+    "jni", "jni_flutter", "permission_handler_android", "photo_manager",
+    "record_android", "share_plus", "shared_preferences_android", "sqflite_android",
+    "url_launcher_android", "webview_flutter_android"
+  ],
+  "debugPlugins": ["integration_test"],
+  "runtimeGroups": [
+    "com.getkeepsafe.relinker", "com.github.bumptech.glide", "com.google.android.datatransport",
+    "com.google.android.gms", "com.google.android.odml", "com.google.firebase", "com.google.guava",
+    "com.google.mlkit", "com.squareup.okio", "com.tom-roush", "io.flutter", "javax.inject",
+    "org.bouncycastle", "org.jetbrains", "org.jetbrains.kotlin", "org.jetbrains.kotlinx", "org.jspecify"
+  ],
+  "debugRuntimeGroups": [
+    "com.google.code.findbugs", "com.google.errorprone", "com.google.j2objc", "com.squareup",
+    "junit", "net.sf.kxml", "org.checkerframework", "org.codehaus.mojo", "org.hamcrest"
+  ],
+  "abis": ["arm64-v8a", "armeabi-v7a", "x86_64"],
+  "libraries": [
+    "libflutter.so", "libdartjni.so", "libdatastore_shared_counter.so",
+    "libbarhopper_v3.so", "libmlkit_google_ocr_pipeline.so"
+  ],
+  "flutterAssets": [
+    "AssetManifest.bin", "AssetManifest.json", "FontManifest.json", "NativeAssetsManifest.json",
+    "NOTICES.Z", "shaders/ink_sparkle.frag", "config/local_defaults.example.json",
+    "fonts/*.ttf", "fonts/*.otf", "packages/cupertino_icons/assets/CupertinoIcons.ttf",
+    "packages/flutter_math_fork/lib/katex_fonts/fonts/*.ttf",
+    "packages/record_web/assets/js/record.fixwebmduration.js",
+    "packages/record_web/assets/js/record.worklet.js"
+  ],
+  "debugAssets": [
+    "assets/debug/test_cases.json", "config/local_defaults.json",
+    "kernel_blob.bin", "vm_snapshot_data", "isolate_snapshot_data"
+  ],
+  "androidAssets": [
+    "dexopt/baseline.prof", "dexopt/baseline.profm", "com/tom_roush/*",
+    "mlkit-google-ocr-models/*", "mlkit_barcode_models/*"
+  ],
+  "payload": [
+    "assets/dsh-android.zip", "assets/dsh-android.sha256", "lib/arm64-v8a/libdsh_node.so"
+  ]
+}

@@ -1,14 +1,10 @@
 package com.example.ai_chat
 
-import android.content.ContentValues
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.AlarmClock
 import android.provider.CalendarContract
-import android.provider.MediaStore
 import android.util.Log
-import java.io.File
-import java.io.FileInputStream
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -43,7 +39,7 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
-    private var dshHostChannel: MethodChannel? = null
+    private val productChannels = ProductChannels()
     private var inlineWebViewTouches: InlineWebViewTouches? = null
 
     override fun onNewIntent(intent: Intent) {
@@ -62,15 +58,7 @@ class MainActivity : FlutterActivity() {
         conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
         inlineWebViewTouches = InlineWebViewTouches(flutterEngine)
 
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            dshHostChannel = MethodChannel(
-                flutterEngine.dartExecutor.binaryMessenger, "ai_chat/dsh_android_host"
-            ).also { channel ->
-                channel.setMethodCallHandler { call, result ->
-                    AndroidDshHost.handle(applicationContext, call, result)
-                }
-            }
-        }
+        productChannels.attach(flutterEngine.dartExecutor.binaryMessenger) { applicationContext }
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -84,15 +72,16 @@ class MainActivity : FlutterActivity() {
             val payload = call.arguments as? Map<*, *>
             val action = payload?.get("action") as? String
             val arguments = payload?.get("arguments") as? Map<*, *> ?: emptyMap<String, Any?>()
-            Log.i(
-                HOST_TOOLS_LOG_TAG,
-                "launchHostIntent action=$action arguments=$arguments"
-            )
+            Log.i(HOST_TOOLS_LOG_TAG, "launchHostIntent action=$action")
 
             val launchResult = when (action) {
                 "create_reminder" -> launchReminderIntent(arguments)
                 "create_calendar_event" -> launchCalendarEventIntent(arguments)
-                "save_image_to_gallery" -> saveImageToGallery(arguments)
+                "save_image_to_gallery" -> {
+                    conversationFileSave?.saveImage(arguments, result)
+                        ?: result.error("detached", null, null)
+                    return@setMethodCallHandler
+                }
                 else -> mapOf(
                     "status" to "failed",
                     "message" to "unsupported_action"
@@ -108,8 +97,7 @@ class MainActivity : FlutterActivity() {
         taskNotifications = null
         inlineWebViewTouches?.dispose()
         inlineWebViewTouches = null
-        dshHostChannel?.setMethodCallHandler(null)
-        dshHostChannel = null
+        productChannels.detach()
         applicationVision?.dispose()
         applicationVision = null
         mobileInput?.dispose()
@@ -199,58 +187,12 @@ class MainActivity : FlutterActivity() {
         return launchIntent(intent)
     }
 
-    private fun saveImageToGallery(arguments: Map<*, *>): Map<String, String> {
-        val sourcePath = arguments["sourcePath"] as? String
-            ?: return mapOf("status" to "failed", "message" to "missing_source_path")
-        val fileName = arguments["fileName"] as? String
-            ?: return mapOf("status" to "failed", "message" to "missing_file_name")
-        val mimeType = arguments["mimeType"] as? String ?: "image/png"
-
-        val sourceFile = File(sourcePath)
-        if (!sourceFile.exists()) {
-            return mapOf("status" to "failed", "message" to "source_file_missing")
-        }
-
-        return try {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-            }
-
-            val resolver = applicationContext.contentResolver
-            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val targetUri = resolver.insert(collection, values)
-                ?: return mapOf("status" to "failed", "message" to "insert_failed")
-
-            resolver.openOutputStream(targetUri)?.use { outputStream ->
-                FileInputStream(sourceFile).use { inputStream ->
-                    inputStream.copyTo(outputStream)
-                }
-            } ?: return mapOf("status" to "failed", "message" to "open_output_stream_failed")
-
-            Log.i(
-                HOST_TOOLS_LOG_TAG,
-                "saveImageToGallery success source=$sourcePath target=$targetUri"
-            )
-            mapOf(
-                "status" to "launched",
-                "message" to "image_saved"
-            )
-        } catch (error: Exception) {
-            Log.e(HOST_TOOLS_LOG_TAG, "saveImageToGallery failed source=$sourcePath", error)
-            mapOf(
-                "status" to "failed",
-                "message" to (error.message ?: "gallery_save_failed")
-            )
-        }
-    }
-
     private fun launchIntent(intent: Intent): Map<String, String> {
         return try {
             val resolved = intent.resolveActivity(packageManager)
             Log.i(
                 HOST_TOOLS_LOG_TAG,
-                "launchIntent action=${intent.action} resolved=${resolved?.flattenToShortString()} extras=${intent.extras}"
+                "launchIntent action=${intent.action} resolved=${resolved?.flattenToShortString()}"
             )
             if (resolved == null) {
                 return mapOf(
