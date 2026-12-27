@@ -2,9 +2,10 @@ import 'package:ai_chat/constants/route_constant.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
-import 'package:ai_chat/widgets/shared/app_surface.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,6 +17,7 @@ import '../providers/chat_providers.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_list_placement_provider.dart';
 import '../providers/memory_providers.dart';
+import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
 import 'conversation_actions_sheet.dart';
 import 'conversation_files_sheet.dart';
@@ -23,7 +25,10 @@ import 'shared/app_toolbar_button.dart';
 
 /// Conversation titles and matching local user or final-answer excerpts.
 class ChatDrawer extends ConsumerStatefulWidget {
-  const ChatDrawer({super.key});
+  const ChatDrawer({super.key, this.persistent = false});
+
+  /// A desktop sidebar stays mounted alongside the conversation.
+  final bool persistent;
 
   @override
   ConsumerState<ChatDrawer> createState() => _ChatDrawerState();
@@ -33,6 +38,10 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   final _search = TextEditingController();
   bool _showArchive = false;
 
+  void _close() {
+    if (!widget.persistent) Scaffold.maybeOf(context)?.closeDrawer();
+  }
+
   @override
   void dispose() {
     _search.dispose();
@@ -41,7 +50,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
 
   @override
   Widget build(BuildContext context) {
-    // 获取所需状态
     final groups = ref.watch(groupsProvider);
     final currentGroup = ref.watch(currentGroupProvider);
     final isLocalBackend = currentGroup?.backendId == localAgentBackendId;
@@ -49,7 +57,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     final sendPhase = ref.watch(sendPhaseProvider);
     final isSendInFlight = sendPhase != ChatSendPhase.idle;
 
-    // 获取控制器
     final chatController = ref.read(chatControllerProvider);
 
     final ThemeData theme = Theme.of(context);
@@ -78,94 +85,108 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
         setState(() => _showArchive = false);
       }
     });
-    final mediaQuery = MediaQuery.of(context);
-    final screenWidth = mediaQuery.size.width;
-    final isWideScreen = mediaQuery.size.shortestSide >= 600;
-    final drawerWidth = screenWidth * (isWideScreen ? 0.4 : 0.8);
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = MediaQuery.textScalerOf(context).scale(14) > 19;
+    void newConversation() {
+      _close();
+      chatController.createNewGroup();
+    }
 
-    return Drawer(
-      width: drawerWidth,
-      backgroundColor: colors.chatBackground,
-      child: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  spacing.lg,
-                  spacing.lg,
-                  spacing.lg,
-                  spacing.md,
-                ),
-                children: [
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        'AI 助手',
-                        style: TextStyle(
-                          color: colors.primaryText,
-                          fontSize: 23,
-                          fontWeight: FontWeight.w600,
-                          height: 1.05,
-                        ),
-                      ),
-                      if (isLocalBackend && currentGroup?.id != null)
-                        TextButton.icon(
-                          icon: const Icon(Icons.folder_open_rounded, size: 19),
-                          label: const Text('对话文件'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: colors.secondaryText,
-                            textStyle:
-                                context.uiType(14, weight: FontWeight.w500),
-                          ),
-                          onPressed: () {
-                            Scaffold.maybeOf(context)?.closeDrawer();
-                            showConversationFiles(context, currentGroup!.id!);
-                          },
-                        ),
-                    ],
+    void files() {
+      _close();
+      showConversationFiles(context, currentGroup!.id!);
+    }
+
+    final content = SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                spacing.xl, spacing.sm, spacing.md, spacing.sm),
+            child: Row(
+              children: [
+                Expanded(
+                    child: Text('对话',
+                        style: context.uiType(22, weight: FontWeight.w600))),
+                if (compact)
+                  AppToolbarButton(
+                    icon: CupertinoIcons.square_pencil,
+                    tooltip: '新建对话',
+                    onPressed: newConversation,
+                    secondary: true,
+                  )
+                else
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.workflowRunning,
+                      backgroundColor:
+                          colors.workflowRunning.withValues(alpha: .1),
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(0, 44),
+                      padding: EdgeInsets.symmetric(horizontal: spacing.lg),
+                    ),
+                    onPressed: newConversation,
+                    child: const Text('新建对话'),
                   ),
-                  SizedBox(height: spacing.lg),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: chatController.createNewGroup,
-                      icon: const Icon(Icons.add),
-                      label: const Text('新建对话'),
-                      style: FilledButton.styleFrom(
-                        padding: EdgeInsets.symmetric(vertical: spacing.md),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(radius.md),
-                        ),
+                if (!widget.persistent)
+                  AppToolbarButton(
+                    icon: Icons.close_rounded,
+                    tooltip: '收起侧栏',
+                    secondary: true,
+                    onPressed: _close,
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                  spacing.md, spacing.xxs, spacing.md, spacing.md),
+              children: [
+                if (groups.isNotEmpty || _search.text.isNotEmpty) ...[
+                  TextField(
+                    key: const ValueKey('chat-drawer-search'),
+                    controller: _search,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (_) => setState(() {}),
+                    style: context.uiType(14),
+                    decoration: InputDecoration(
+                      hintText: archivedOnly
+                          ? '搜索已归档对话'
+                          : compact
+                              ? '搜索对话'
+                              : '搜索标题和本地消息',
+                      hintStyle:
+                          context.uiType(14, color: colors.secondaryText),
+                      filled: true,
+                      fillColor: colors.structuredSurface,
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(radius.pill),
+                        borderSide: BorderSide.none,
                       ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(radius.pill),
+                        borderSide: BorderSide(
+                            color: colors.semantic.interaction.focus),
+                      ),
+                      contentPadding:
+                          EdgeInsets.symmetric(vertical: spacing.md),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清除搜索',
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: () => setState(_search.clear),
+                            ),
                     ),
                   ),
-                  SizedBox(height: spacing.lg),
-                  if (groups.isNotEmpty || _search.text.isNotEmpty) ...[
-                    TextField(
-                      key: const ValueKey('chat-drawer-search'),
-                      controller: _search,
-                      textInputAction: TextInputAction.search,
-                      onChanged: (_) => setState(() {}),
-                      style: context.uiType(14),
-                      decoration: InputDecoration(
-                        hintText: archivedOnly ? '搜索已归档对话' : '搜索标题和本地消息',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                        suffixIcon: _search.text.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: '清除搜索',
-                                icon: const Icon(Icons.close_rounded, size: 18),
-                                onPressed: () => setState(_search.clear),
-                              ),
-                      ),
-                    ),
-                    SizedBox(height: spacing.xs),
-                  ],
-                  if (archiveCount > 0)
-                    Row(children: [
+                  SizedBox(height: spacing.xs),
+                ],
+                if (groups.isNotEmpty || showDraftGroup)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    child: Row(children: [
                       Expanded(
                         child: Padding(
                           padding: EdgeInsets.only(left: spacing.md),
@@ -173,7 +194,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                             archivedOnly
                                 ? '已归档'
                                 : query.isEmpty
-                                    ? '对话'
+                                    ? '最近'
                                     : '搜索结果',
                             style: context.captionStyle,
                             maxLines: 1,
@@ -181,186 +202,207 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                           ),
                         ),
                       ),
-                      TextButton.icon(
-                        key: const ValueKey('drawer-archive-filter'),
-                        onPressed: () =>
-                            setState(() => _showArchive = !archivedOnly),
-                        icon: Icon(
-                            archivedOnly
-                                ? Icons.chevron_left_rounded
-                                : Icons.archive_outlined,
-                            size: 16),
-                        label:
-                            Text(archivedOnly ? '返回列表' : '已归档 · $archiveCount'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: colors.secondaryText,
-                          textStyle:
-                              context.uiType(13, weight: FontWeight.w500),
+                      if (archiveCount > 0)
+                        TextButton(
+                          key: const ValueKey('drawer-archive-filter'),
+                          onPressed: () =>
+                              setState(() => _showArchive = !archivedOnly),
+                          style: TextButton.styleFrom(
+                            foregroundColor: colors.secondaryText,
+                            textStyle:
+                                context.uiType(13, weight: FontWeight.w500),
+                          ),
+                          child: Text(
+                              archivedOnly ? '返回列表' : '已归档 · $archiveCount'),
                         ),
-                      ),
                     ]),
-                  if (query.isNotEmpty &&
-                      visibleGroups.isEmpty &&
-                      hits.isEmpty &&
-                      results?.isLoading != true &&
-                      results?.hasError != true &&
-                      !showDraftGroup)
-                    Padding(
-                      padding: EdgeInsets.all(spacing.md),
-                      child: Text('没有匹配的对话', style: context.captionStyle),
-                    ),
-                  ...List.generate(
-                      visibleGroups.length + (showDraftGroup ? 1 : 0), (
-                    index,
-                  ) {
-                    if (index == 0 && showDraftGroup) {
-                      return _DrawerGroupTile(
-                        groupId: null,
-                        title: currentGroup.title,
-                        subtitle: '新对话',
-                        providerLabel: isLocalBackend
+                  ),
+                if (query.isNotEmpty &&
+                    visibleGroups.isEmpty &&
+                    hits.isEmpty &&
+                    results?.isLoading != true &&
+                    results?.hasError != true &&
+                    !showDraftGroup)
+                  Padding(
+                    padding: EdgeInsets.all(spacing.md),
+                    child: Text('没有匹配的对话', style: context.captionStyle),
+                  ),
+                ...List.generate(
+                    visibleGroups.length + (showDraftGroup ? 1 : 0), (
+                  index,
+                ) {
+                  if (index == 0 && showDraftGroup) {
+                    return _DrawerGroupTile(
+                      groupId: null,
+                      title: currentGroup.title,
+                      subtitle: '新对话',
+                      providerLabel: isLocalBackend
+                          ? _runtimeLabelFromProviderId(
+                              currentRuntime?.providerId,
+                            )
+                          : currentGroup.backendId.toUpperCase(),
+                      isSelected: true,
+                      enabled: false,
+                    );
+                  }
+
+                  final adjustedIndex = showDraftGroup ? index - 1 : index;
+                  final group = visibleGroups[adjustedIndex];
+                  final isSelected = currentGroup?.id == group.id;
+                  final isExternal = group.backendId != localAgentBackendId;
+
+                  return _DrawerGroupTile(
+                    key: ValueKey('drawer-chat-${group.id}'),
+                    groupId: group.id,
+                    title: group.title,
+                    placement: placements[group.id] ?? ChatPlacement.recent,
+                    subtitle: _formatDateTime(group.lastMessageAt),
+                    providerLabel: isExternal
+                        ? group.backendId.toUpperCase()
+                        : isSelected
                             ? _runtimeLabelFromProviderId(
                                 currentRuntime?.providerId,
                               )
-                            : currentGroup.backendId.toUpperCase(),
-                        isSelected: true,
-                        enabled: false,
-                      );
-                    }
-
-                    final adjustedIndex = showDraftGroup ? index - 1 : index;
-                    final group = visibleGroups[adjustedIndex];
-                    final isSelected = currentGroup?.id == group.id;
-                    final isExternal = group.backendId != localAgentBackendId;
-
-                    return _DrawerGroupTile(
-                      key: ValueKey('drawer-chat-${group.id}'),
-                      groupId: group.id,
-                      title: group.title,
-                      placement: placements[group.id] ?? ChatPlacement.recent,
-                      subtitle: _formatDateTime(group.lastMessageAt),
-                      providerLabel: isExternal
-                          ? group.backendId.toUpperCase()
-                          : isSelected
-                              ? _runtimeLabelFromProviderId(
-                                  currentRuntime?.providerId,
-                                )
-                              : null,
-                      isSelected: isSelected,
-                      enabled: true,
-                      onTap: () {
-                        chatController.selectGroup(group);
-                        Navigator.pop(context);
-                      },
-                      onLongPress: () =>
-                          showConversationActions(context, ref, group),
-                    );
-                  }),
-                  if (query.isNotEmpty &&
-                      (hits.isNotEmpty ||
-                          results?.isLoading == true ||
-                          results?.hasError == true))
-                    Padding(
-                      padding: EdgeInsets.all(spacing.md),
-                      child: results?.isLoading == true
-                          ? Row(
-                              children: [
-                                const ActionMark(
-                                  glyph: ActionGlyph.history,
-                                  running: true,
-                                  size: 16,
-                                ),
-                                SizedBox(width: spacing.xs),
-                                Flexible(
-                                  child: Text('正在搜索本地消息…',
-                                      style: context.captionStyle),
-                                ),
-                              ],
-                            )
-                          : Text(
-                              results?.hasError == true ? '暂时无法搜索本地消息' : '本地消息',
-                              style: context.captionStyle,
-                            ),
-                    ),
-                  for (final hit in hits)
-                    ListTile(
-                      key: ValueKey('history-hit-${hit.messageId}'),
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: spacing.md),
-                      title: Text(
-                          '${placements[hit.group.id] == ChatPlacement.archived ? '已归档 · ' : ''}${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
-                          style: context.captionStyle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis),
-                      subtitle: Text(hit.excerpt,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(14)),
-                      onTap: () async {
-                        final locator = ref.read(chatHistoryLocatorProvider);
-                        final messenger = ScaffoldMessenger.of(context);
-                        Navigator.pop(context);
-                        final found =
-                            await locator.openMessage(hit.group, hit.messageId);
-                        if (!found && messenger.mounted) {
-                          messenger.showSnackBar(
-                              const SnackBar(content: Text('这条消息已不可用')));
-                        }
-                      },
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                spacing.lg,
-                spacing.sm,
-                spacing.lg,
-                spacing.md,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Divider(height: 1),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ListTile(
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: spacing.md),
-                          leading: Icon(Icons.settings_outlined,
-                              size: 21, color: colors.secondaryText),
-                          title: const Text('设置'),
-                          enabled: !isSendInFlight,
-                          onTap: isSendInFlight
-                              ? null
-                              : () {
-                                  Navigator.pop(context);
-                                  Navigator.pushNamed(
-                                      context, RouteConstant.settingsPage);
-                                },
-                        ),
-                      ),
-                      AppToolbarButton(
-                        icon: Icons.bug_report_outlined,
-                        secondary: true,
-                        tooltip: '调试中心',
-                        onPressed: isSendInFlight
-                            ? null
-                            : () {
-                                Navigator.pop(context);
-                                Navigator.pushNamed(
-                                    context, RouteConstant.debugHubPage);
-                              },
-                      ),
-                    ],
+                            : null,
+                    isSelected: isSelected,
+                    enabled: true,
+                    onTap: () {
+                      chatController.selectGroup(group);
+                      _close();
+                    },
+                    onLongPress: () =>
+                        showConversationActions(context, ref, group),
+                  );
+                }),
+                if (query.isNotEmpty &&
+                    (hits.isNotEmpty ||
+                        results?.isLoading == true ||
+                        results?.hasError == true))
+                  Padding(
+                    padding: EdgeInsets.all(spacing.md),
+                    child: results?.isLoading == true
+                        ? Row(
+                            children: [
+                              const ActionMark(
+                                glyph: ActionGlyph.history,
+                                running: true,
+                                size: 16,
+                              ),
+                              SizedBox(width: spacing.xs),
+                              Flexible(
+                                child: Text('正在搜索本地消息…',
+                                    style: context.captionStyle),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            results?.hasError == true ? '暂时无法搜索本地消息' : '本地消息',
+                            style: context.captionStyle,
+                          ),
                   ),
-                ],
+                for (final hit in hits)
+                  ListTile(
+                    key: ValueKey('history-hit-${hit.messageId}'),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: spacing.md),
+                    title: Text(
+                        '${placements[hit.group.id] == ChatPlacement.archived ? '已归档 · ' : ''}${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
+                        style: context.captionStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    subtitle: Text(hit.excerpt,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.uiType(14)),
+                    onTap: () async {
+                      final locator = ref.read(chatHistoryLocatorProvider);
+                      final messenger = ScaffoldMessenger.of(context);
+                      _close();
+                      final found =
+                          await locator.openMessage(hit.group, hit.messageId);
+                      if (!found && messenger.mounted) {
+                        messenger.showSnackBar(
+                            const SnackBar(content: Text('这条消息已不可用')));
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                spacing.md, spacing.xs, spacing.md, spacing.md),
+            child: Material(
+              color: colors.paper,
+              surfaceTintColor: Colors.transparent,
+              elevation: 3,
+              shadowColor: colors.core.elevation.shadowColor,
+              borderRadius: BorderRadius.circular(radius.lg + spacing.xxs),
+              child: Padding(
+                padding: EdgeInsets.all(spacing.xxs),
+                child: Row(children: [
+                  Expanded(
+                      child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.primaryText,
+                      backgroundColor: colors.structuredSurface,
+                      minimumSize: const Size(0, 46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(radius.lg)),
+                    ),
+                    onPressed: () {
+                      _close();
+                      Navigator.pushNamed(context, RouteConstant.settingsPage);
+                    },
+                    child: const Text('设置'),
+                  )),
+                  if (isLocalBackend && currentGroup?.id != null)
+                    if (compact)
+                      AppToolbarButton(
+                        icon: Icons.folder_open_outlined,
+                        tooltip: '对话文件',
+                        secondary: true,
+                        onPressed: files,
+                      )
+                    else
+                      Expanded(
+                          child: TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor: colors.primaryText),
+                        onPressed: files,
+                        child: const Text('对话文件'),
+                      )),
+                  AppToolbarButton(
+                    icon: Icons.bug_report_outlined,
+                    secondary: true,
+                    tooltip: '调试中心',
+                    onPressed: isSendInFlight
+                        ? null
+                        : () {
+                            _close();
+                            Navigator.pushNamed(
+                                context, RouteConstant.debugHubPage);
+                          },
+                  ),
+                ]),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+    if (widget.persistent) {
+      return Material(color: colors.chatBackground, child: content);
+    }
+    return Drawer(
+      width: (width * .86).clamp(0, 364),
+      backgroundColor: colors.chatBackground,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.horizontal(
+            right: Radius.circular(radius.lg + spacing.sm)),
+      ),
+      child: content,
     );
   }
 
@@ -423,134 +465,81 @@ class _DrawerGroupTile extends ConsumerWidget {
     this.onLongPress,
   });
 
-  // Never infer an active run from old tool records or transient status text.
-  Widget? _activity(WidgetRef ref, int id, ChatSendPhase phase) {
-    switch (phase) {
-      case ChatSendPhase.queued:
-        return const AppBadge(label: '排队中', tone: AppBadgeTone.active);
-      case ChatSendPhase.preparing:
-        return const AppBadge(label: '准备中', tone: AppBadgeTone.active);
-      case ChatSendPhase.executingTool:
-        return const AppBadge(label: '执行中', tone: AppBadgeTone.active);
-      case ChatSendPhase.streamingResponse:
-        return const AppBadge(label: '生成中', tone: AppBadgeTone.active);
-      case ChatSendPhase.awaitingConfirmation:
-        final hasQuestions = ref.watch(
-            chatBackendPendingInteractionsForSessionProvider(id).select(
-                (pending) =>
-                    pending.any((entry) => entry.questions.isNotEmpty)));
-        return AppBadge(
-            label: hasQuestions ? '待回答' : '待确认', tone: AppBadgeTone.warning);
-      case ChatSendPhase.idle:
-        // A local question releases the execution slot while retaining the turn.
-        final latest = ref.watch(messagesForGroupProvider(id)
-            .select((messages) => messages.lastOrNull));
-        if (latest == null) {
-          // Restored checkpoints may not have loaded their history yet.
-          final run = ref.watch(agentRunManagerProvider).mainTurnForGroup(id);
-          return run?.phase == AgentRunPhase.suspended
-              ? const AppBadge(label: '待处理', tone: AppBadgeTone.warning)
-              : null;
-        }
-        if (!latest.isAssistant) return null;
-        if (latest.contentType == MessageContentType.askUserQuestionPrompt &&
-            latest.payloadJson?['agentTurnId'] is int) {
-          final status = latest.payloadJson?['status'];
-          return status == null ||
-                  status == QuestionCardPayloadStatus.awaitingResponse.name
-              ? const AppBadge(label: '待回答', tone: AppBadgeTone.warning)
-              : null;
-        }
-        if (latest.contentType != MessageContentType.plainText) return null;
-        return switch (latest.status) {
-          MessageStatus.failed =>
-            const AppBadge(label: '失败', tone: AppBadgeTone.warning),
-          MessageStatus.interrupted => const AppBadge(label: '已中断'),
-          _ => null,
-        };
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    final colors = context.appThemeSpec;
+    final spacing = colors.core.spacing;
     final id = groupId;
-    final phase = id == null
-        ? ChatSendPhase.idle
-        : ref.watch(chatSendStateForGroupProvider(id).select((s) => s.phase));
-    final activity = id == null ? null : _activity(ref, id, phase);
+    final compact = MediaQuery.textScalerOf(context).scale(14) > 19;
     final paused = id != null &&
         ref.watch(canPauseMemoryProvider) &&
         ref.watch(memoryPausedProvider(id));
-    // Running status takes priority over the static placement indicator.
-    final glyph = switch (phase) {
-      ChatSendPhase.queued || ChatSendPhase.preparing => ActionGlyph.thinking,
-      ChatSendPhase.executingTool => ActionGlyph.process,
-      ChatSendPhase.streamingResponse => ActionGlyph.writing,
-      ChatSendPhase.awaitingConfirmation || ChatSendPhase.idle => null,
-    };
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: spacing.xxs),
+      padding: EdgeInsets.symmetric(vertical: spacing.xxs / 2),
       child: Material(
-        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(colors.core.radius.lg),
+        animationDuration: context.motionDuration(colors.core.motion.quick),
+        color: isSelected ? colors.userBubbleSurface : Colors.transparent,
         child: ListTile(
-          contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(colors.core.radius.lg)),
+          contentPadding: EdgeInsets.only(left: spacing.md, right: spacing.xxs),
           selected: isSelected,
-          selectedTileColor: colors.userBubbleSurface,
-          horizontalTitleGap: spacing.sm,
-          minLeadingWidth: 20,
+          selectedTileColor: Colors.transparent,
+          horizontalTitleGap: spacing.xxs,
           minVerticalPadding: spacing.sm,
-          leading: glyph != null
-              ? ActionMark(glyph: glyph, running: true, size: 20)
-              : switch (placement) {
-                  ChatPlacement.pinned => Icon(Icons.push_pin_rounded,
-                      semanticLabel: '已置顶',
-                      size: 18,
-                      color: colors.secondaryText),
-                  ChatPlacement.archived => Icon(Icons.archive_outlined,
-                      semanticLabel: '已归档',
-                      size: 18,
-                      color: colors.secondaryText),
-                  ChatPlacement.recent => null,
-                },
           trailing: onLongPress == null
               ? null
-              : AppToolbarButton(
-                  buttonKey: ValueKey('drawer-actions-$id'),
-                  tooltip: '管理对话',
-                  secondary: true,
-                  icon: Icons.more_horiz_rounded,
-                  onPressed: onLongPress,
-                ),
+              : Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (id != null && !compact) _Activity(groupId: id),
+                  AppToolbarButton(
+                    buttonKey: ValueKey('drawer-actions-$id'),
+                    tooltip: '管理对话',
+                    secondary: true,
+                    icon: Icons.more_horiz_rounded,
+                    onPressed: onLongPress,
+                  ),
+                ]),
           title: Text(
             title,
-            style: TextStyle(
-              color: colors.primaryText,
-              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-            ),
+            style: context.uiType(15,
+                weight: isSelected ? FontWeight.w600 : FontWeight.w400),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Wrap(
-            spacing: spacing.xs,
-            runSpacing: spacing.xxs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (activity != null) activity,
-              if (paused)
-                Tooltip(
-                  message: '自动记忆已暂停',
-                  child: Icon(Icons.pause_circle_outline_rounded,
-                      size: 15, color: colors.secondaryText),
-                ),
-              Text(
-                subtitle,
-                style: context.uiType(12,
-                    color: colors.secondaryText, weight: FontWeight.w500),
-              ),
-              if (providerLabel != null) AppBadge(label: providerLabel!),
-            ],
+          subtitle: Padding(
+            padding: EdgeInsets.only(top: spacing.xxs),
+            child: Wrap(
+              spacing: spacing.xs,
+              runSpacing: spacing.xxs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (placement == ChatPlacement.pinned)
+                  Icon(Icons.push_pin_rounded,
+                      semanticLabel: '已置顶',
+                      size: 14,
+                      color: colors.secondaryText),
+                if (placement == ChatPlacement.archived)
+                  Icon(Icons.archive_outlined,
+                      semanticLabel: '已归档',
+                      size: 15,
+                      color: colors.secondaryText),
+                if (paused)
+                  Tooltip(
+                    message: '自动记忆已暂停',
+                    child: Icon(Icons.pause_circle_outline_rounded,
+                        size: 15, color: colors.secondaryText),
+                  ),
+                Text(subtitle,
+                    style: context.uiType(12, color: colors.secondaryText)),
+                if (id != null && compact) _Activity(groupId: id),
+                if (providerLabel != null)
+                  Text(providerLabel!,
+                      style: context.uiType(12,
+                          color: colors.secondaryText,
+                          weight: FontWeight.w600)),
+              ],
+            ),
           ),
           enabled: enabled,
           onTap: onTap,
@@ -558,5 +547,107 @@ class _DrawerGroupTile extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+/// A running operation and questions can coexist. Only the live tail of this
+/// conversation can supply local question counts, never the reader's old page.
+class _Activity extends ConsumerWidget {
+  const _Activity({required this.groupId});
+  final int groupId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.appThemeSpec;
+    final gap = colors.core.spacing;
+    final phase = ref
+        .watch(chatSendStateForGroupProvider(groupId).select((s) => s.phase));
+    // The radial activity mark stays distinct from the nearby ellipsis menu.
+    final running = switch (phase) {
+      ChatSendPhase.queued => (ActionGlyph.history, '排队中'),
+      ChatSendPhase.preparing => (ActionGlyph.thinking, '准备中'),
+      ChatSendPhase.executingTool => (ActionGlyph.process, '执行中'),
+      ChatSendPhase.streamingResponse => (ActionGlyph.thinking, '生成中'),
+      ChatSendPhase.awaitingConfirmation || ChatSendPhase.idle => null,
+    };
+    final latest = ref.watch(messagesForGroupProvider(groupId)
+        .select((messages) => messages.lastOrNull));
+    final backend =
+        ref.watch(chatBackendPendingInteractionsForSessionProvider(groupId));
+    final hasQuestion = latest != null &&
+        latest.isAssistant &&
+        latest.contentType == MessageContentType.askUserQuestionPrompt &&
+        latest.payloadJson?['agentTurnId'] is int &&
+        (latest.payloadJson?['status'] == null ||
+            latest.payloadJson?['status'] ==
+                QuestionCardPayloadStatus.awaitingResponse.name);
+    final restored = latest == null &&
+        phase == ChatSendPhase.idle &&
+        ref.watch(agentRunManagerProvider).mainTurnForGroup(groupId)?.phase ==
+            AgentRunPhase.suspended;
+    final waiting = phase == ChatSendPhase.awaitingConfirmation;
+    final count = countPendingDecisions(
+      question: hasQuestion ? latest : null,
+      toolConfirmation: waiting && backend.isEmpty && !hasQuestion,
+      backend: backend,
+    );
+    final hasPending = count > 0 || restored || hasQuestion;
+    final pendingLabel =
+        hasQuestion || backend.any((e) => e.questions.isNotEmpty)
+            ? '待回答'
+            : restored
+                ? '待处理'
+                : '待确认';
+    final terminal = running == null &&
+            !hasPending &&
+            latest?.isAssistant == true &&
+            latest?.contentType == MessageContentType.plainText
+        ? latest?.status
+        : null;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (running != null)
+        Tooltip(
+          message: running.$2,
+          child: ActionMark(glyph: running.$1, running: true, size: 19),
+        ),
+      if (running != null && hasPending) SizedBox(width: gap.xs),
+      if (hasPending)
+        Tooltip(
+          message: count > 0 ? '$pendingLabel · $count' : pendingLabel,
+          child: ExcludeSemantics(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.workflowWarning.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(colors.core.radius.pill),
+              ),
+              child: Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: gap.xs, vertical: gap.xxs),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.help_outline_rounded,
+                      size: 15, color: colors.workflowWarning),
+                  if (count > 0) ...[
+                    SizedBox(width: gap.xxs),
+                    Text('$count',
+                        style: context.uiType(12,
+                            color: colors.workflowWarning,
+                            weight: FontWeight.w600)),
+                  ],
+                ]),
+              ),
+            ),
+          ),
+        ),
+      if (terminal == MessageStatus.failed)
+        Tooltip(
+            message: '失败',
+            child: Icon(Icons.error_outline_rounded,
+                color: colors.semantic.state.error, size: 18)),
+      if (terminal == MessageStatus.interrupted)
+        Tooltip(
+            message: '已中断',
+            child: Icon(Icons.pause_circle_outline_rounded,
+                color: colors.secondaryText, size: 18)),
+    ]);
   }
 }

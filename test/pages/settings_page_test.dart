@@ -7,6 +7,9 @@ import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/follow_up_mode_provider.dart';
+import 'package:ai_chat/widgets/settings/settings_theme_selector.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/providers/dsh_connection_providers.dart';
 import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
@@ -26,6 +29,59 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('the inline follow-up default persists without a dialog',
+      (tester) async {
+    final repository = await _buildRepository();
+    final preferences = await SharedPreferences.getInstance();
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      sharedPreferencesProvider.overrideWithValue(preferences),
+    ]);
+    final scope =
+        ProviderScope.containerOf(tester.element(find.byType(SettingsPage)));
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+    expect(find.byType(Divider), findsNothing);
+    await tester.tap(find.text('立即引导'));
+    await _settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.steer);
+    expect(find.text('优先用新消息调整当前回答。'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      sharedPreferencesProvider.overrideWithValue(preferences),
+    ]);
+    expect(find.text('优先用新消息调整当前回答。'), findsOneWidget);
+    await tester.tap(find.text('排队'));
+    await _settle(tester);
+    expect(find.text('答完后再处理新消息。'), findsOneWidget);
+  });
+
+  testWidgets('theme previews wrap for new palettes on narrow screens',
+      (tester) async {
+    final themes = AppThemeSpec.builtInThemes();
+    final third =
+        themes.first.copyWith(id: 'third', displayName: '第三套') as AppThemeSpec;
+    String? selected;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark(),
+      home: Scaffold(
+        body: SizedBox(
+            width: 320,
+            child: SettingsThemeSelector(
+              themes: [...themes, third],
+              activeTheme: themes.first,
+              onThemeSelected: (id) => selected = id,
+            )),
+      ),
+    ));
+    final last = find.byKey(const ValueKey('theme-option-third'));
+    final first = find.byKey(ValueKey('theme-option-${themes.first.id}'));
+    expect(tester.getRect(last).top, greaterThan(tester.getRect(first).bottom));
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(selected, third.id);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('settings page uses immersive floating header shell',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 1200));
@@ -59,7 +115,7 @@ void main() {
     expect(find.text('工具与安全'), findsOneWidget);
     expect(find.text('扩展能力'), findsOneWidget);
     expect(find.text('外观与兼容'), findsOneWidget);
-    expect(find.text('当前 Provider'), findsOneWidget);
+    expect(find.text('模型提供方'), findsOneWidget);
     expect(find.text('主题'), findsOneWidget);
     expect(find.text('模型管理'), findsOneWidget);
     expect(find.text('管理 Skills'), findsOneWidget);
@@ -83,7 +139,7 @@ void main() {
     final headerBottom = tester
         .getRect(find.byKey(const ValueKey('settings-floating-header')))
         .bottom;
-    final firstSectionTop = tester.getTopLeft(find.text('模型与运行时')).dy;
+    final firstSectionTop = tester.getTopLeft(find.text('对话')).dy;
 
     expect(firstSectionTop, greaterThan(headerBottom + 12));
   });
@@ -213,7 +269,7 @@ void main() {
 
     expect(
       find.descendant(
-        of: find.byKey(const ValueKey('settings-row-display-当前 Provider')),
+        of: find.byKey(const ValueKey('settings-row-display-模型提供方')),
         matching: find.byType(SettingsValueBadge),
       ),
       findsNothing,
@@ -231,7 +287,7 @@ void main() {
 
     expect(
       find.descendant(
-        of: find.byKey(const ValueKey('settings-row-display-当前 Model')),
+        of: find.byKey(const ValueKey('settings-row-display-默认模型')),
         matching: find.byType(SettingsValueBadge),
       ),
       findsNothing,
@@ -257,7 +313,7 @@ void main() {
     await _pumpSettingsPage(tester, repository: repository);
 
     final providerRowHeight = tester
-        .getSize(find.byKey(const ValueKey('settings-row-display-当前 Provider')))
+        .getSize(find.byKey(const ValueKey('settings-row-display-模型提供方')))
         .height;
     final connectivityRowHeight = tester
         .getSize(find.byKey(const ValueKey('settings-row-display-连通测试')))
@@ -314,6 +370,7 @@ void main() {
             .overrideWith((ref) => verified.future),
       ],
     );
+    await tester.ensureVisible(find.text('点击启动'));
     await tester.tap(find.text('点击启动'));
     await tester.pump();
     final mark = find.byType(ActionMark);
@@ -516,8 +573,8 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
-    final providerTitle = tester.widget<Text>(find.text('当前 Provider'));
-    final modelTitle = tester.widget<Text>(find.text('当前 Model'));
+    final providerTitle = tester.widget<Text>(find.text('模型提供方'));
+    final modelTitle = tester.widget<Text>(find.text('默认模型'));
     expect(providerTitle.style?.fontWeight, FontWeight.w400);
     expect(modelTitle.style?.fontWeight, FontWeight.w400);
     expect(providerTitle.style?.fontSize, 14);

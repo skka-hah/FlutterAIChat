@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/chat/turn_presentation.dart';
 import '../../providers/turn_presentation_providers.dart';
-import '../../theme/app_control_style.dart';
+import '../shared/app_choice_tile.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/app_bottom_sheet.dart';
 
@@ -21,30 +21,23 @@ Future<void> showTurnPresentationSheet(
     context: context,
     mode: AppBottomSheetMode.adaptive,
     title: '对话过程',
-    bodyPadding: EdgeInsets.fromLTRB(gap.xs, 0, gap.xs, gap.lg),
+    bodyPadding: EdgeInsets.fromLTRB(gap.lg, 0, gap.lg, gap.lg),
     body: Builder(
         builder: (sheet) => ListView(
               shrinkWrap: true,
               padding: EdgeInsets.zero,
               children: [
                 for (final mode in TurnPresentationMode.values)
-                  ListTile(
-                    selected: mode == selected,
-                    shape: RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(spec.core.radius.md)),
-                    title: Text(mode.label,
-                        style: context.uiType(15, weight: FontWeight.w500)),
-                    subtitle: Text(
-                        mode == TurnPresentationMode.smart
-                            ? '预览最近三步，回答完成后自动收起'
-                            : '展开思考和工具调用，回答完成后保留',
-                        style: context.uiType(13, color: spec.secondaryText)),
-                    trailing: mode == selected
-                        ? Icon(Icons.check_rounded,
-                            color: spec.workflowRunning, size: 20)
-                        : null,
-                    onTap: () => Navigator.pop(sheet, mode),
+                  Padding(
+                    padding: EdgeInsets.only(top: gap.xs),
+                    child: AppChoiceTile(
+                      selected: mode == selected,
+                      title: mode.label,
+                      detail: mode == TurnPresentationMode.smart
+                          ? '预览最近三步，回答完成后自动收起'
+                          : '展开思考和工具调用，回答完成后保留',
+                      onSelect: () => Navigator.pop(sheet, mode),
+                    ),
                   ),
               ],
             )),

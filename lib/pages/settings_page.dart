@@ -9,13 +9,13 @@ import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/skill/skill_descriptor.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
+import '../providers/chat_model_selection_provider.dart';
 import '../providers/task_notifications.dart';
-import '../providers/turn_presentation_providers.dart';
 import '../providers/memory_providers.dart';
-import '../providers/speech_recognition_providers.dart';
+import '../widgets/settings/chat_preferences_panel.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
-import '../widgets/settings/speech_recognition_sheet.dart';
-import '../widgets/chat_timeline/turn_presentation_sheet.dart';
+import '../widgets/shared/app_choice_tile.dart';
+import '../widgets/settings/settings_theme_selector.dart';
 import '../providers/dsh_connection_providers.dart';
 import '../services/llm_model_test_service.dart';
 import '../theme/app_motion.dart';
@@ -385,6 +385,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
       ),
     );
+    if (!mounted) return;
+    ref.invalidate(chatModelSelectionProvider);
     await _loadSettings();
   }
 
@@ -508,7 +510,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       context: context,
       mode: AppBottomSheetMode.adaptive,
       title: '执行模式',
-      subtitle: '当前页只做轻量切换，详细说明保留在工具与安全分组中。',
       bodyPadding: const EdgeInsets.fromLTRB(0, 8, 0, 16),
       body: _SelectionListSheet<ToolExecutionMode>(
         sheetKey: const ValueKey('tool-execution-mode-picker-sheet'),
@@ -552,6 +553,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final enabledSkillCount = _skills.where((skill) => skill.isEnabled).length;
     final showCompatibilityAdapter =
         (_chatCompletionsAdapterType ?? 'sdk').toLowerCase() != 'sdk';
+    final sendInProgress = ref.watch(sendPhaseProvider) != ChatSendPhase.idle;
+    final lockBackend = sendInProgress || _changingAndroidDshHost;
     final dshConnection = dshDebugConnectionSupported
         ? ref.watch(dshDebugConnectionProvider)
         : null;
@@ -573,7 +576,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       headerStyle: SettingsHeaderStyle.root,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: MediaQuery.disableAnimationsOf(context)
+                  ? Text('正在载入设置…', style: context.captionStyle)
+                  : const CircularProgressIndicator(semanticsLabel: '正在载入设置'),
+            )
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
@@ -582,84 +589,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   headerStyle: SettingsHeaderStyle.root,
                 ),
                 spacing.lg,
-                spacing.xl,
+                spacing.xl + MediaQuery.paddingOf(context).bottom,
               ),
               child: Column(
                 children: [
-                  if (dshDebugConnectionSupported)
-                    SettingsSummaryGroup(
-                      title: androidDshAvailable ? 'DSH 后端' : '远端后端',
-                      children: [
-                        if (androidDshAvailable)
-                          SettingsRow(
-                            title: 'DeepSeek API Key',
-                            leading: const Icon(Icons.key_outlined),
-                            subtitle: ref.watch(dshApiKeyProvider).isEmpty
-                                ? '未设置'
-                                : dshConnection?.isEmbedded == true
-                                    ? '已设置，重启后生效'
-                                    : '已设置',
-                            onTap: _changingAndroidDshHost
-                                ? null
-                                : _configureAndroidDshApiKey,
-                            trailing: const _StaticValue(label: '配置'),
-                          ),
-                        if (androidDshAvailable)
-                          SettingsRow(
-                            title: '端内 DSH',
-                            leading: _changingAndroidDshHost
-                                ? working
-                                : const Icon(Icons.smartphone_outlined),
-                            onTap: _changingAndroidDshHost
-                                ? null
-                                : _toggleAndroidDshHost,
-                            trailing: _StaticValue(
-                              label: _changingAndroidDshHost
-                                  ? '处理中'
-                                  : dshConnection?.isEmbedded == true
-                                      ? '点击停止'
-                                      : '点击启动',
-                            ),
-                          ),
-                        SettingsRow(
-                          title: 'DSH 调试连接',
-                          leading: dshVerification?.isLoading == true
-                              ? working
-                              : const Icon(Icons.link),
-                          onTap: _changingAndroidDshHost ? null : _configureDsh,
-                          subtitle: dshConnection?.isEmbedded == true
-                              ? '当前使用端内宿主'
-                              : dshConnection?.origin.host,
-                          trailing: _StaticValue(
-                            label: dshVerification?.when(
-                                  data: (_) => '已验证',
-                                  error: (_, __) => '已配置 · 验证失败',
-                                  loading: () => '已配置 · 验证中',
-                                  skipLoadingOnReload: false,
-                                  skipLoadingOnRefresh: false,
-                                ) ??
-                                '未配置',
-                          ),
-                        ),
-                        if (dshConnection != null)
-                          SettingsRow(
-                            title: '新对话使用 DSH',
-                            leading: const Icon(Icons.chat_bubble_outline),
-                            trailing: AppCompactSwitch(
-                              value: ref.watch(dshDefaultForNewChatsProvider),
-                              onChanged: (value) => ref
-                                  .read(dshDefaultForNewChatsProvider.notifier)
-                                  .state = value,
-                            ),
-                          ),
-                      ],
-                    ),
-                  if (dshDebugConnectionSupported) SizedBox(height: spacing.xl),
+                  const ChatPreferencesPanel(),
+                  SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
                     title: '模型与运行时',
                     children: [
                       SettingsRow(
-                        title: '当前 Provider',
+                        title: '模型提供方',
                         leading: const Icon(Icons.hub_outlined),
                         trailing: _StaticValue(
                           label: provider?.name ?? '未配置',
@@ -667,7 +607,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                       ),
                       SettingsRow(
-                        title: '当前 Model',
+                        title: '默认模型',
                         leading: const Icon(Icons.chat_bubble_outline_rounded),
                         trailing: _StaticValue(
                           label: model?.displayName ?? '未配置',
@@ -692,8 +632,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         onTap: _openModelManagement,
                         trailing: const SizedBox.shrink(),
                       ),
-                      if (ref.watch(appleSpeechSupportedPlatformProvider))
-                        const SpeechRecognitionSettingsRow(),
+                    ],
+                  ),
+                  SizedBox(height: spacing.xl),
+                  SettingsSummaryGroup(
+                    title: '外观与兼容',
+                    children: [
+                      SettingsThemeSelector(
+                        activeTheme: activeTheme,
+                        themes: AppThemeSpec.builtInThemes(),
+                        onThemeSelected: (themeId) => ref
+                            .read(appThemeControllerProvider.notifier)
+                            .setTheme(themeId),
+                      ),
+                      if (showCompatibilityAdapter)
+                        SettingsRow(
+                          title: '兼容适配器',
+                          leading: const Icon(Icons.sync_alt_rounded),
+                          trailing: _TrailingTextValue(
+                            label: (_chatCompletionsAdapterType ?? 'sdk')
+                                .toUpperCase(),
+                            emphasize: true,
+                          ),
+                        ),
                     ],
                   ),
                   SizedBox(height: spacing.xl),
@@ -703,7 +664,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       if (ref.watch(memoryStoreProvider) != null)
                         const MemorySettingsRow(),
                       if (supportsTaskNotifications)
-                        SettingsRow(
+                        SettingsRow.toggle(
                           title: '后台任务提醒',
                           subtitle: '离开应用后，任务完成或需要你回应时提醒。',
                           leading: const Icon(Icons.notifications_none_rounded),
@@ -715,9 +676,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   .enable(enabled);
                               if (!context.mounted || saved) return;
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(enabled
-                                    ? '未能开启提醒，请检查系统通知权限'
-                                    : '未能更新提醒设置')),
+                                SnackBar(
+                                    content: Text(enabled
+                                        ? '未能开启提醒，请检查系统通知权限'
+                                        : '未能更新提醒设置')),
                               );
                             },
                           ),
@@ -760,13 +722,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         onTap: _openSkillManagement,
                         trailing: const SizedBox.shrink(),
                       ),
-                      SettingsRow(
+                      SettingsRow.toggle(
                         title: '重复调用时重载',
                         leading: const Icon(Icons.refresh_rounded),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: spacing.lg,
-                          vertical: spacing.xs,
-                        ),
                         trailing: AppCompactSwitch(
                           key: const ValueKey(
                             'duplicate-invocation-toggle',
@@ -785,43 +743,79 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                   SizedBox(height: spacing.xl),
-                  SettingsSummaryGroup(
-                    title: '外观与兼容',
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          spacing.md,
-                          spacing.md,
-                          spacing.md,
-                          spacing.xs,
-                        ),
-                        child: _ThemeSelectorBlock(
-                          activeThemeId: activeTheme.id,
-                          onThemeSelected: (themeId) => ref
-                              .read(appThemeControllerProvider.notifier)
-                              .setTheme(themeId),
-                        ),
-                      ),
-                      SettingsRow(
-                        title: '对话过程',
-                        leading: const Icon(Icons.account_tree_outlined),
-                        trailing: _TrailingTextValue(
-                          label: ref.watch(turnPresentationModeProvider).label,
-                        ),
-                        onTap: () => showTurnPresentationSheet(context, ref),
-                      ),
-                      if (showCompatibilityAdapter)
+                  if (dshDebugConnectionSupported)
+                    SettingsSummaryGroup(
+                      title: androidDshAvailable ? 'DSH 后端' : '远端后端',
+                      children: [
+                        if (sendInProgress)
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: spacing.lg, vertical: spacing.xs),
+                            child: Text('当前任务结束后可更换连接。',
+                                style: context.captionStyle),
+                          ),
+                        if (androidDshAvailable)
+                          SettingsRow(
+                            title: 'DeepSeek API Key',
+                            leading: const Icon(Icons.key_outlined),
+                            subtitle: ref.watch(dshApiKeyProvider).isEmpty
+                                ? '未设置'
+                                : dshConnection?.isEmbedded == true
+                                    ? '已设置，重启后生效'
+                                    : '已设置',
+                            onTap:
+                                lockBackend ? null : _configureAndroidDshApiKey,
+                            trailing: const _StaticValue(label: '配置'),
+                          ),
+                        if (androidDshAvailable)
+                          SettingsRow(
+                            title: '端内 DSH',
+                            leading: _changingAndroidDshHost
+                                ? working
+                                : const Icon(Icons.smartphone_outlined),
+                            onTap: lockBackend ? null : _toggleAndroidDshHost,
+                            trailing: _StaticValue(
+                              label: _changingAndroidDshHost
+                                  ? '处理中'
+                                  : dshConnection?.isEmbedded == true
+                                      ? '点击停止'
+                                      : '点击启动',
+                            ),
+                          ),
                         SettingsRow(
-                          title: '兼容适配器',
-                          leading: const Icon(Icons.sync_alt_rounded),
-                          trailing: _TrailingTextValue(
-                            label: (_chatCompletionsAdapterType ?? 'sdk')
-                                .toUpperCase(),
-                            emphasize: true,
+                          title: 'DSH 调试连接',
+                          leading: dshVerification?.isLoading == true
+                              ? working
+                              : const Icon(Icons.link),
+                          onTap: lockBackend ? null : _configureDsh,
+                          subtitle: dshConnection?.isEmbedded == true
+                              ? '当前使用端内宿主'
+                              : dshConnection?.origin.host,
+                          trailing: _StaticValue(
+                            label: dshVerification?.when(
+                                  data: (_) => '已验证',
+                                  error: (_, __) => '已配置 · 验证失败',
+                                  loading: () => '已配置 · 验证中',
+                                  skipLoadingOnReload: false,
+                                  skipLoadingOnRefresh: false,
+                                ) ??
+                                '未配置',
                           ),
                         ),
-                    ],
-                  ),
+                        if (dshConnection != null)
+                          SettingsRow.toggle(
+                            title: '新对话使用 DSH',
+                            leading: const Icon(Icons.chat_bubble_outline),
+                            trailing: AppCompactSwitch(
+                              value: ref.watch(dshDefaultForNewChatsProvider),
+                              onChanged: (value) => ref
+                                  .read(dshDefaultForNewChatsProvider.notifier)
+                                  .state = value,
+                            ),
+                          ),
+                      ],
+                    ),
+                  if (dshDebugConnectionSupported) SizedBox(height: spacing.xl),
                 ],
               ),
             ),
@@ -900,7 +894,6 @@ class _PermissionOverviewBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
     return Column(
       children: [
         _PermissionBucket(
@@ -911,7 +904,6 @@ class _PermissionOverviewBlock extends StatelessWidget {
           removeKeyBuilder: (toolName) => ValueKey('remove-trusted-$toolName'),
           onRemove: onRemoveTrusted,
         ),
-        Divider(height: 1, indent: spacing.md, endIndent: spacing.md),
         _PermissionBucket(
           title: '已阻止工具',
           icon: Icons.block_rounded,
@@ -1083,300 +1075,6 @@ class _SettingsToolChipState extends State<_SettingsToolChip> {
   }
 }
 
-class _ThemeSelectorBlock extends StatelessWidget {
-  const _ThemeSelectorBlock({
-    required this.activeThemeId,
-    required this.onThemeSelected,
-  });
-
-  final String activeThemeId;
-  final ValueChanged<String> onThemeSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final activeTheme =
-        AppThemeSpec.resolveById(activeThemeId) ?? AppThemeSpec.light();
-    final themes = AppThemeSpec.builtInThemes();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(0, 0, 0, spacing.sm),
-          child: Row(
-            children: [
-              Text(
-                '主题',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const Spacer(),
-              Text(
-                activeTheme.displayName,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context)
-                          .extension<AppThemeSpec>()!
-                          .secondaryText,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ],
-          ),
-        ),
-        Row(
-          children: [
-            for (final theme in themes) ...[
-              Expanded(
-                child: _ThemeOptionCard(
-                  themeId: theme.id,
-                  title: theme.displayName,
-                  previewTheme: theme,
-                  selected: theme.id == activeThemeId,
-                  onTap: () => onThemeSelected(theme.id),
-                ),
-              ),
-              if (theme != themes.last) SizedBox(width: spacing.sm),
-            ],
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _ThemeOptionCard extends StatefulWidget {
-  const _ThemeOptionCard({
-    required this.themeId,
-    required this.title,
-    required this.previewTheme,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String themeId;
-  final String title;
-  final AppThemeSpec previewTheme;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_ThemeOptionCard> createState() => _ThemeOptionCardState();
-}
-
-class _ThemeOptionCardState extends State<_ThemeOptionCard> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return AnimatedScale(
-      scale: _pressed ? 0.985 : 1,
-      duration: context.motionDuration(motion.instant),
-      curve: motion.easeOut,
-      child: InkWell(
-        key: ValueKey('theme-option-${widget.themeId}'),
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(radius.lg),
-        onHighlightChanged: (value) {
-          if (_pressed != value) {
-            setState(() {
-              _pressed = value;
-            });
-          }
-        },
-        child: AnimatedContainer(
-          duration: context.motionDuration(motion.quick),
-          curve: motion.easeOut,
-          constraints: const BoxConstraints(minHeight: 124),
-          padding: EdgeInsets.fromLTRB(
-            spacing.sm,
-            spacing.sm,
-            spacing.sm,
-            spacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? colors.assistantSurface
-                : colors.chatBackground
-                    .withValues(alpha: _pressed ? 0.98 : 0.92),
-            borderRadius: BorderRadius.circular(radius.lg),
-            border: Border.all(
-              color: widget.selected
-                  ? colors.workflowRunning.withValues(alpha: 0.76)
-                  : colors.divider.withValues(alpha: 0.7),
-              width: widget.selected ? 1.2 : 1,
-            ),
-            boxShadow: widget.selected
-                ? [
-                    BoxShadow(
-                      color: colors.core.elevation.shadowColor
-                          .withValues(alpha: 0.06),
-                      blurRadius: 12,
-                      spreadRadius: -8,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 1.45,
-                child: _ThemePreviewSwatch(
-                  selected: widget.selected,
-                  previewTheme: widget.previewTheme,
-                ),
-              ),
-              SizedBox(height: spacing.xs),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: widget.selected
-                                ? colors.workflowRunning
-                                : colors.primaryText,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
-                  if (widget.selected)
-                    Icon(
-                      Icons.check_rounded,
-                      size: 14,
-                      color: colors.workflowRunning,
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ThemePreviewSwatch extends StatelessWidget {
-  const _ThemePreviewSwatch({
-    required this.selected,
-    required this.previewTheme,
-  });
-
-  final bool selected;
-  final AppThemeSpec previewTheme;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = previewTheme;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final isOlivePaper = previewTheme.id == 'olive-paper';
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: selected
-            ? colors.chatBackground.withValues(alpha: 0.98)
-            : colors.assistantSurface.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(radius.md),
-        border: Border.all(
-          color: colors.divider.withValues(alpha: 0.46),
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(spacing.xs + 1),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: isOlivePaper ? 24 : 28,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colors.secondaryText.withValues(
-                            alpha: isOlivePaper ? 0.55 : 0.72,
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                      SizedBox(height: spacing.xxs + 2),
-                      Container(
-                        width: isOlivePaper ? 30 : 22,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colors.secondaryText.withValues(
-                            alpha: isOlivePaper ? 0.32 : 0.45,
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: isOlivePaper
-                        ? colors.workflowRunning.withValues(alpha: 0.82)
-                        : colors.workflowWarning.withValues(alpha: 0.86),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: spacing.xs),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: (isOlivePaper
-                              ? colors.toolWorkflowSurface
-                              : colors.structuredSurface)
-                          .withValues(alpha: isOlivePaper ? 0.78 : 0.72),
-                      borderRadius: BorderRadius.circular(radius.sm),
-                    ),
-                  ),
-                ),
-                SizedBox(width: spacing.xxs + 2),
-                Container(
-                  width: 24,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: (isOlivePaper
-                            ? colors.structuredSurface
-                            : colors.toolWorkflowSurface)
-                        .withValues(alpha: isOlivePaper ? 0.72 : 0.8),
-                    borderRadius: BorderRadius.circular(radius.sm),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _SelectionListItem<T> {
   const _SelectionListItem({
     required this.value,
@@ -1412,14 +1110,11 @@ class _SelectionListSheet<T> extends StatelessWidget {
       itemBuilder: (context, index) {
         final item = items[index];
         final selected = item.value == selectedValue;
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(item.title),
-          subtitle: Text(item.subtitle),
-          trailing: selected
-              ? const Icon(Icons.check_rounded)
-              : const SizedBox(width: 20),
-          onTap: () => Navigator.of(context).pop(item.value),
+        return AppChoiceTile(
+          selected: selected,
+          title: item.title,
+          detail: item.subtitle,
+          onSelect: () => Navigator.of(context).pop(item.value),
         );
       },
       separatorBuilder: (_, __) => SizedBox(height: spacing.xs),

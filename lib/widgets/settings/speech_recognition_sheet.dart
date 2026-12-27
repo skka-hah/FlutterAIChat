@@ -132,21 +132,21 @@ class _SpeechRecognitionSheetState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          MergeSemantics(
-            child: InkWell(
-              excludeFromSemantics: true,
-              onTap: canChange ? () => _select(!localOnly) : null,
-              child: SettingsRow(
-                title: '仅在本机识别',
-                trailing: AppCompactSwitch(
-                  value: localOnly,
-                  onChanged: canChange ? _select : null,
-                ),
-              ),
+          SettingsRow.toggle(
+            title: '仅在本机识别',
+            trailing: AppCompactSwitch(
+              value: localOnly,
+              onChanged: canChange ? _select : null,
             ),
           ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: gap.lg),
+          Container(
+            width: double.infinity,
+            margin: EdgeInsets.symmetric(horizontal: gap.lg),
+            padding: EdgeInsets.all(gap.md),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(spec.core.radius.lg),
+              color: spec.structuredSurface.withValues(alpha: .7),
+            ),
             child: Semantics(
               liveRegion: true,
               child: Column(

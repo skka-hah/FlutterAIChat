@@ -1,5 +1,4 @@
 import 'package:ai_chat/theme/app_control_style.dart';
-import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/app_motion.dart';
@@ -49,24 +48,18 @@ class SettingsSummaryGroup extends StatelessWidget {
             ],
           ),
         ),
-        AppSurface(
+        Material(
+          color: colors.paper,
+          surfaceTintColor: Colors.transparent,
+          elevation: 2,
+          shadowColor: colors.core.elevation.shadowColor,
+          borderRadius:
+              BorderRadius.circular(colors.core.radius.lg + spacing.xxs),
           child: Padding(
-            padding: EdgeInsets.symmetric(vertical: spacing.xxs),
+            padding: EdgeInsets.symmetric(vertical: spacing.xs),
             child: Column(
-              children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0)
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: spacing.md),
-                      child: Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: colors.divider,
-                      ),
-                    ),
-                  children[i],
-                ],
-              ],
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
             ),
           ),
         ),

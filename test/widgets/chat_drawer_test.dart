@@ -10,6 +10,7 @@ import 'package:ai_chat/pages/debug_hub_page.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:flutter/material.dart';
@@ -84,30 +85,88 @@ void main() {
       third.setPhase(ChatSendPhase.awaitingConfirmation);
       await tester.pump();
       Finder status(String title, String text) => find.descendant(
-          of: find.widgetWithText(ListTile, title), matching: find.text(text));
+          of: find.widgetWithText(ListTile, title),
+          matching: find.byTooltip(text));
       Finder activity(String title) => find.descendant(
           of: find.widgetWithText(ListTile, title),
           matching: find.byType(ActionMark));
       expect(status('Calendar', '生成中'), findsOneWidget);
       expect(status('行程', '排队中'), findsOneWidget);
-      expect(status('Notes', '待确认'), findsOneWidget);
+      expect(status('Notes', '待确认 · 1'), findsOneWidget);
       expect(tester.widget<ActionMark>(activity('Calendar')).glyph,
-          ActionGlyph.writing);
+          ActionGlyph.thinking);
       expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);
       expect(activity('Notes'), findsNothing);
       first.update(phase: ChatSendPhase.idle, statusText: '过期进度');
       second.setPhase(ChatSendPhase.executingTool);
       await tester.pump();
-      expect(find.text('生成中'), findsNothing);
+      expect(find.byTooltip('生成中'), findsNothing);
       expect(find.text('过期进度'), findsNothing);
       expect(status('行程', '执行中'), findsOneWidget);
-      expect(status('Notes', '待确认'), findsOneWidget);
+      expect(status('Notes', '待确认 · 1'), findsOneWidget);
       expect(activity('Calendar'), findsNothing);
       expect(
           tester.widget<ActionMark>(activity('行程')).glyph, ActionGlyph.process);
       second.setPhase(ChatSendPhase.preparing);
       await tester.pump();
       expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);
+    });
+
+    testWidgets('the running mark and a combined decision count can coexist',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final scope = await pumpGroups(tester);
+      final phase = scope.read(chatSendStateForGroupProvider(1).notifier);
+      final requests = scope
+          .read(chatBackendPendingInteractionsForSessionProvider(1).notifier);
+      phase.setPhase(ChatSendPhase.streamingResponse);
+      requests.state = const [
+        ChatBackendPendingInteraction(
+          reference: ChatBackendInteractionReference(
+            backendId: 'remote',
+            executionId: 'r',
+            interactionId: 'q',
+            kind: 'question',
+          ),
+          title: '可选项',
+          prompt: '',
+          questions: [
+            ChatBackendQuestion(id: 'one', prompt: '问题一'),
+            ChatBackendQuestion(id: 'two', prompt: '问题二'),
+          ],
+        ),
+        ChatBackendPendingInteraction(
+          reference: ChatBackendInteractionReference(
+            backendId: 'remote',
+            executionId: 'r',
+            interactionId: 'a',
+            kind: 'permission',
+          ),
+          title: '授权',
+          prompt: '需要确认',
+        ),
+      ];
+      await tester.pump();
+      expect(find.byTooltip('生成中'), findsOneWidget);
+      expect(find.text('生成中'), findsNothing);
+      expect(find.byTooltip('待回答 · 3'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      final question = find.byIcon(Icons.help_outline_rounded);
+      final spec = AppThemeSpec.of(tester.element(question));
+      expect(tester.widget<Icon>(question).color, spec.workflowWarning);
+      expect(spec.workflowWarning, isNot(spec.workflowRunning));
+      phase.setPhase(ChatSendPhase.awaitingConfirmation);
+      await tester.pump();
+      expect(find.byType(ActionMark), findsNothing);
+      expect(find.byTooltip('待回答 · 3'), findsOneWidget);
+      requests.state = [];
+      phase.setPhase(ChatSendPhase.idle);
+      await tester.pump();
+      expect(question, findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('an old question or failure cannot label a later turn',
@@ -123,24 +182,24 @@ void main() {
       );
       messages.addMessage(question);
       await tester.pump();
-      expect(find.text('待回答'), findsOneWidget);
+      expect(find.byTooltip('待回答'), findsOneWidget);
       expect(find.byType(ActionMark), findsNothing);
       messages.replaceMessage(question.copyWith(
           contentType: MessageContentType.askUserQuestionResult,
           payloadJson: {'agentTurnId': 2, 'status': 'submitted'}));
       await tester.pump();
-      expect(find.text('待回答'), findsNothing);
+      expect(find.byTooltip('待回答'), findsNothing);
       messages.addMessage(ChatMessage(
           id: 2,
           role: MessageRole.assistant,
           text: '失败原因',
           status: MessageStatus.failed));
       await tester.pump();
-      expect(find.text('失败'), findsOneWidget);
+      expect(find.byTooltip('失败'), findsOneWidget);
       messages
           .addMessage(ChatMessage(id: 3, role: MessageRole.user, text: '下一轮'));
       await tester.pump();
-      expect(find.text('失败'), findsNothing);
+      expect(find.byTooltip('失败'), findsNothing);
     });
 
     testWidgets('conversations expose their titles without storage controls',

@@ -6,6 +6,7 @@ import '../../providers/memory_providers.dart';
 import '../../services/memory/memory_store.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import '../animations/action_mark.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../shared/app_compact_switch.dart';
 import '../shared/app_fields.dart';
@@ -79,12 +80,12 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
       shrinkWrap: true,
       padding: EdgeInsets.only(bottom: spacing.lg),
       children: [
-        SettingsRow(
+        SettingsRow.toggle(
           title: '跨对话使用',
           trailing: AppCompactSwitch(
               value: access.recall, onChanged: (v) => _access(recall: v)),
         ),
-        SettingsRow(
+        SettingsRow.toggle(
           title: '自动整理',
           trailing: AppCompactSwitch(
               value: access.save, onChanged: (v) => _access(save: v)),
@@ -95,7 +96,6 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
           child: Text('跨对话使用会把相关记忆提供给对话模型。自动整理会在对话结束后保存或更新长期偏好。关闭开关会保留已存内容。',
               style: muted),
         ),
-        Divider(height: 1, color: spec.divider),
         Padding(
           padding: EdgeInsets.all(spacing.lg),
           child:
@@ -105,45 +105,61 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
           future: _topics,
           builder: (context, snapshot) {
             final topics = snapshot.data;
+            if (topics == null && !snapshot.hasError) {
+              return Padding(
+                padding: EdgeInsets.all(spacing.lg),
+                child: Row(children: [
+                  const ActionMark(glyph: ActionGlyph.read, running: true),
+                  SizedBox(width: spacing.xs),
+                  Text('正在读取…', style: muted),
+                ]),
+              );
+            }
             if (topics == null || topics.isEmpty) {
               return Padding(
                 padding: EdgeInsets.symmetric(horizontal: spacing.lg),
                 child: Text(
                   snapshot.hasError
                       ? '暂时无法读取记忆。'
-                      : topics == null
-                          ? '正在读取…'
-                          : '还没有记忆。你也可以在聊天中直接告诉我需要记住什么。',
+                      : '还没有记忆。你也可以在聊天中直接告诉我需要记住什么。',
                   style: muted,
                 ),
               );
             }
             return Column(children: [
               for (final topic in topics)
-                InkWell(
-                  onTap: () => _edit(topic),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                        spacing.lg, spacing.sm, spacing.lg, spacing.md),
-                    child: Row(children: [
-                      Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(topic.name,
-                                  style: context.uiType(14,
-                                      weight: FontWeight.w500)),
-                              SizedBox(height: spacing.xs),
-                              Text(topic.text,
-                                  style: muted,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis),
-                            ]),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      spacing.lg, 0, spacing.lg, spacing.xs),
+                  child: Material(
+                    color: spec.structuredSurface.withValues(alpha: .7),
+                    borderRadius: BorderRadius.circular(spec.core.radius.lg),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(spec.core.radius.lg),
+                      onTap: () => _edit(topic),
+                      child: Padding(
+                        padding: EdgeInsets.all(spacing.lg),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(topic.name,
+                                      style: context.uiType(14,
+                                          weight: FontWeight.w500)),
+                                  SizedBox(height: spacing.xs),
+                                  Text(topic.text,
+                                      style: muted,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis),
+                                ]),
+                          ),
+                          SizedBox(width: spacing.md),
+                          Icon(Icons.chevron_right_rounded,
+                              color: spec.secondaryText, size: 18),
+                        ]),
                       ),
-                      SizedBox(width: spacing.md),
-                      Icon(Icons.chevron_right_rounded,
-                          color: spec.secondaryText, size: 18),
-                    ]),
+                    ),
                   ),
                 ),
             ]);

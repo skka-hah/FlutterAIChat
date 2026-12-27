@@ -1,10 +1,35 @@
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('a full row toggles its switch once from either target',
+      (tester) async {
+    final changes = <bool>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: StatefulBuilder(
+            builder: (_, setState) => SettingsRow.toggle(
+                  title: '后台任务提醒',
+                  trailing: AppCompactSwitch(
+                    value: changes.lastOrNull ?? false,
+                    onChanged: (next) => setState(() => changes.add(next)),
+                  ),
+                )),
+      ),
+    ));
+    await tester.tap(find.text('后台任务提醒'));
+    await tester.pumpAndSettle();
+    expect(changes, [true]);
+    await tester.tap(find.byType(AppCompactSwitch));
+    await tester.pumpAndSettle();
+    expect(changes, [true, false]);
+  });
+
   testWidgets('settings row prefers value badge over outlined chip styling', (
     tester,
   ) async {

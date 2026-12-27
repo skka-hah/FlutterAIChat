@@ -8,6 +8,7 @@ import '../providers/memory_providers.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'confirm_dialog.dart';
+import 'shared/app_action_tile.dart';
 import 'shared/app_bottom_sheet.dart';
 
 enum _Action { pin, unpin, archive, restore, rename, pause, resume, delete }
@@ -25,6 +26,7 @@ Future<void> showConversationActions(
   final action = await showAppBottomSheet<_Action>(
     context: context,
     mode: AppBottomSheetMode.adaptive,
+    title: group.title,
     body: _ConversationActions(group),
   );
   if (!context.mounted || action == null) return;
@@ -99,57 +101,85 @@ class _ConversationActions extends ConsumerWidget {
     final gap = colors.core.spacing;
     final busy = ref.watch(chatSendStateForGroupProvider(id)
         .select((s) => s.phase != ChatSendPhase.idle));
-    Widget row(_Action action, IconData icon, String name,
-        {String? detail, bool enabled = true}) {
-      final destructive = action == _Action.delete && enabled;
-      final color =
-          destructive ? colors.semantic.state.error : colors.primaryText;
-      return ListTile(
-        enabled: enabled,
-        minLeadingWidth: 22,
-        horizontalTitleGap: gap.md,
-        contentPadding: EdgeInsets.symmetric(horizontal: gap.lg),
-        leading:
-            Icon(icon, size: 20, color: enabled ? color : colors.secondaryText),
-        title: Text(name,
-            style: context.uiType(16,
-                color: enabled ? color : colors.secondaryText)),
-        subtitle:
-            detail == null ? null : Text(detail, style: context.captionStyle),
-        onTap: enabled ? () => Navigator.pop(context, action) : null,
-      );
-    }
-
+    void select(_Action action) => Navigator.pop(context, action);
+    final radius = BorderRadius.circular(colors.core.radius.lg);
     return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(gap.lg, gap.xs, gap.lg, gap.lg),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(gap.lg, gap.xs, gap.lg, gap.sm),
-          child: Text(group.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.uiType(14,
-                  weight: FontWeight.w500, color: colors.secondaryText)),
+        AppActionGroup(children: [
+          if (placement == ChatPlacement.pinned)
+            AppActionTile(
+                icon: Icons.push_pin_rounded,
+                label: '取消置顶',
+                emphasized: true,
+                onPressed: () => select(_Action.unpin))
+          else if (placement != ChatPlacement.archived)
+            AppActionTile(
+                icon: Icons.push_pin_outlined,
+                label: '置顶',
+                onPressed: () => select(_Action.pin)),
+          AppActionTile(
+              icon: Icons.edit_outlined,
+              label: external ? '在本机重命名' : '重命名',
+              onPressed: () => select(_Action.rename)),
+          if (placement == ChatPlacement.archived)
+            AppActionTile(
+                icon: Icons.unarchive_outlined,
+                label: '移回对话列表',
+                onPressed: () => select(_Action.restore))
+          else
+            AppActionTile(
+                icon: Icons.archive_outlined,
+                label: '归档',
+                onPressed: () => select(_Action.archive)),
+        ]),
+        if (placement != ChatPlacement.archived) ...[
+          SizedBox(height: gap.xs),
+          Text('归档后仍可搜索和恢复。', style: context.captionStyle),
+        ],
+        if (showMemory) ...[
+          SizedBox(height: gap.lg),
+          Material(
+            color: colors.structuredSurface.withValues(alpha: .65),
+            borderRadius: radius,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: () => select(paused ? _Action.resume : _Action.pause),
+              child: Padding(
+                padding: EdgeInsets.all(gap.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(paused ? '恢复自动记忆' : '暂停自动记忆',
+                        style: context.uiType(15, weight: FontWeight.w500)),
+                    SizedBox(height: gap.xxs),
+                    Text(
+                        paused
+                            ? '从下一次提问起沿用全局记忆设置。'
+                            : '仅本对话停止自动读取和保存长期记忆，对话记录照常保留。',
+                        style: context.captionStyle),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+        SizedBox(height: gap.lg),
+        TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: colors.semantic.state.error,
+            backgroundColor:
+                busy ? colors.structuredSurface : colors.toolExceptionSurface,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            minimumSize: const Size(0, 48),
+          ),
+          onPressed: busy ? null : () => select(_Action.delete),
+          child: Text(external ? '从此设备移除对话' : '删除对话'),
         ),
-        if (placement == ChatPlacement.pinned)
-          row(_Action.unpin, Icons.push_pin_outlined, '取消置顶')
-        else if (placement != ChatPlacement.archived)
-          row(_Action.pin, Icons.push_pin_outlined, '置顶'),
-        row(_Action.rename, Icons.edit_outlined, external ? '在本机重命名' : '重命名'),
-        if (placement == ChatPlacement.archived)
-          row(_Action.restore, Icons.unarchive_outlined, '移回对话列表')
-        else
-          row(_Action.archive, Icons.archive_outlined, '归档',
-              detail: '从列表收起，仍可搜索和恢复'),
-        if (showMemory)
-          row(paused ? _Action.resume : _Action.pause,
-              Icons.psychology_outlined, paused ? '恢复自动记忆' : '暂停自动记忆',
-              detail:
-                  paused ? '从下一次提问起沿用全局记忆设置' : '仅本对话停止自动读取和保存长期记忆，对话记录照常保留'),
-        Divider(indent: gap.lg, endIndent: gap.lg, height: gap.sm),
-        row(_Action.delete, Icons.delete_outline_rounded,
-            external ? '从此设备移除对话' : '删除对话',
-            enabled: !busy, detail: busy ? '请先结束本对话的任务' : null),
-        SizedBox(height: gap.sm),
+        if (busy) ...[
+          SizedBox(height: gap.xs),
+          Text('请先结束本对话的任务', style: context.captionStyle),
+        ],
       ]),
     );
   }
