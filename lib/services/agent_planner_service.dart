@@ -96,6 +96,7 @@ class AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -171,6 +172,9 @@ class AgentPlannerService {
         // prefix. Keep it out of the persisted transcript and provider replay.
         carriers: [
           SyntheticCarrier.system(plannerConfig.systemPrompt),
+          if (historyReminder != null &&
+              allowedToolNames.contains('search_chat_history'))
+            SyntheticCarrier.user(historyReminder),
           ...(await _photoResolver?.forRequest(carriers) ?? carriers),
         ],
         activeApiStyle: activeApiStyle,

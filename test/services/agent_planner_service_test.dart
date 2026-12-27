@@ -27,6 +27,47 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AgentPlannerService', () {
+    test('history boundary is ephemeral and respects tool visibility', () async {
+      const hint = 'Earlier history is outside the window.';
+      final llm = _NativeDecisionLLM(
+        decision: const ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: 'ok',
+          providerState: {},
+          isTerminal: true,
+        ),
+      );
+      const carriers = [SyntheticCarrier.user('What was the original limit?')];
+      for (final blocked in [true, false]) {
+        final service = AgentPlannerService(
+          llm: llm,
+          toolPolicyService: _HistoryPolicy(blocked),
+          availableTools: const [
+            ToolDefinition(
+              name: 'search_chat_history',
+              title: 'History',
+              descriptionForModel: 'Find missing history.',
+            ),
+          ],
+        );
+        await service.planNextDecision(
+          turn: _turn(),
+          transcript: [_userEvent()],
+          steps: const [],
+          config: ChatConfig(systemPrompt: ''),
+          limits: const AgentLoopLimits(),
+          carriers: carriers,
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: true,
+          historyReminder: hint,
+        );
+        expect(llm.lastMessages.where((m) => m.text == hint),
+            hasLength(blocked ? 0 : 1));
+        expect(llm.lastCarriers.last, same(carriers.single));
+        expect(llm.lastToolOptions, hasLength(blocked ? 0 : 1));
+      }
+    });
+
     test(
         'planNextDecision uses a minimal planner prompt instead of rendering tool policies',
         () async {
@@ -2468,6 +2509,16 @@ Future<ToolPolicyService> _createToolPolicyService() async {
       localDefaultsLoader: () async => null,
     ),
   );
+}
+
+class _HistoryPolicy extends Fake implements ToolPolicyService {
+  _HistoryPolicy(this.blocked);
+  final bool blocked;
+
+  @override
+  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
+      ToolAccessSnapshot.fromLegacyDefinition(
+          definition: tool, isBlocked: blocked);
 }
 
 class _AllowPlannerTools extends Fake implements ToolPolicyService {

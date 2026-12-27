@@ -248,7 +248,7 @@ void main() {
       expect(snapshot, isNull);
       expect(
         plannerMessages.map((message) => message.text).join('\n'),
-        isNot(contains('completed-turn-1')),
+        contains('completed-turn-1'),
       );
       expect(
         plannerMessages.map((message) => message.text).join('\n'),

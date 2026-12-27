@@ -24,6 +24,7 @@ import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
 import 'package:ai_chat/services/memory/memory_session.dart';
 import 'package:ai_chat/services/memory/memory_store.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -45,8 +46,40 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
+  late DatabaseHelper storage;
+  SessionContextService withWindow(
+      DatabaseHelper storage, ContextCompactionConfig policy) {
+    return SessionContextService(
+      chatTurnRepository: turns,
+      chatEventRepository: events,
+      snapshotRepository: snapshots,
+      chatStorage: storage,
+      contextProjector: SessionContextProjector(),
+      tokenBudgetService: SessionTokenBudgetService(
+        modelBudgetRegistry: ModelBudgetRegistry(
+          fallbackProfile: ModelBudgetProfile(
+            modelId: 'iteration-test',
+            maxContextTokens: 10000,
+            reservedOutputTokens: 500,
+            reasoningReserveTokens: 0,
+            safetyMarginTokens: 0,
+            compactionConfig: policy,
+          ),
+        ),
+      ),
+      summaryService: SessionSummaryService(
+        summaryGenerator: (messages) async {
+          summaries.add(messages.map((m) => m.text).toList());
+          await duringSummary?.call();
+          return '<summary>updated digest</summary>';
+        },
+      ),
+      chatService: ChatService(llm: _Model()),
+    );
+  }
+
   setUp(() async {
-    final storage = DatabaseHelper(
+    storage = DatabaseHelper(
       databaseName:
           'planner-iteration-${DateTime.now().microsecondsSinceEpoch}.db',
     );
@@ -61,37 +94,13 @@ void main() {
     snapshots = SessionContextSnapshotRepository(storage);
     summaries = [];
     duringSummary = null;
-    service = SessionContextService(
-      chatTurnRepository: turns,
-      chatEventRepository: events,
-      snapshotRepository: snapshots,
-      chatStorage: storage,
-      contextProjector: SessionContextProjector(),
-      tokenBudgetService: SessionTokenBudgetService(
-        modelBudgetRegistry: ModelBudgetRegistry(
-          fallbackProfile: const ModelBudgetProfile(
-            modelId: 'iteration-test',
-            maxContextTokens: 10000,
-            reservedOutputTokens: 500,
-            reasoningReserveTokens: 0,
-            safetyMarginTokens: 0,
-            compactionConfig: ContextCompactionConfig(
-              defaultRecentCompletedTurns: 2,
-              recentTurnsMaxRatio: 1,
-              autoCompactBufferTokens: 2000,
-            ),
-          ),
-        ),
-      ),
-      summaryService: SessionSummaryService(
-        summaryGenerator: (messages) async {
-          summaries.add(messages.map((m) => m.text).toList());
-          await duringSummary?.call();
-          return '<summary>updated digest</summary>';
-        },
-      ),
-      chatService: ChatService(llm: _Model()),
-    );
+    service = withWindow(
+        storage,
+        const ContextCompactionConfig(
+          defaultRecentCompletedTurns: 2,
+          recentTurnsMaxRatio: 1,
+          autoCompactBufferTokens: 2000,
+        ));
   });
 
   Future<int> add(String text,
@@ -122,6 +131,103 @@ void main() {
       .map((c) => c.content)
       .toList();
 
+  test('short answers can refer to the beginning without summary or lookup',
+      () async {
+    service = withWindow(
+        storage, const ContextCompactionConfig(autoCompactBufferTokens: 2000));
+    const first = 'Do not use a car.';
+    const correction = 'A rental car is now fine.';
+    await add(first);
+    for (var i = 0; i < 9; ++i) {
+      await add('Question $i');
+    }
+    await add(correction);
+    final current = await add('Use our original constraints',
+        status: ChatTurnStatus.running);
+    final result = await prepare(current);
+    expect(
+        texts(result),
+        containsAllInOrder(
+            [first, 'Question 8', correction, 'Use our original constraints']));
+    expect(result.historyReminder, isNull);
+    expect(summaries, isEmpty);
+    expect(turns.reads, 1);
+  });
+
+  test('long provider output cannot slip into the extended text window',
+      () async {
+    service = withWindow(
+        storage, const ContextCompactionConfig(autoCompactBufferTokens: 2000));
+    final earlier = await add('Brief request');
+    await events.appendAssistantTurnSnapshot(
+      turnId: earlier,
+      groupId: groupId,
+      apiStyle: ChatTurnProviderStyle.openaiResponses,
+      rawAssistantMessageJson: {
+        'output': [
+          {
+            'type': 'message',
+            'role': 'assistant',
+            'content': [
+              {'type': 'output_text', 'text': 'long output ' * 2000},
+            ],
+          },
+        ],
+      },
+    );
+    for (var i = 0; i < 6; ++i) {
+      await add('Chapter $i');
+    }
+    final current = await add('Continue', status: ChatTurnStatus.running);
+    final result = await prepare(current);
+    expect(texts(result), isNot(contains('Brief request')));
+    expect(result.carriers.whereType<RawAssistantCarrier>(), isEmpty);
+    expect(texts(result),
+        containsAllInOrder(['Chapter 0', 'Chapter 5', 'Continue']));
+    expect(result.historyReminder, isNotNull);
+    expect(summaries, isEmpty);
+  });
+
+  test(
+      'an oversized earlier turn stops expansion with a localized, scoped boundary',
+      () async {
+    service = withWindow(
+        storage, const ContextCompactionConfig(autoCompactBufferTokens: 2000));
+    await add('old document');
+    await add('z' * 5000);
+    final included = await add('the new format');
+    for (var i = 0; i < 6; ++i) {
+      await add('Section $i');
+    }
+    final current = await add('按开头的要求继续', status: ChatTurnStatus.running);
+    final result = await service.preparePlannerIteration(
+        groupId: groupId,
+        currentTurnId: current,
+        currentTurnTranscript: await events.listEventsByTurn(current),
+        config:
+            ChatConfig(systemPrompt: '', promptLocale: PromptLocale.chinese));
+    expect(texts(result), isNot(contains('old document')));
+    expect(texts(result), contains('the new format'));
+    expect(result.historyReminder, contains('轮次 $included'));
+    expect(texts(result).join(), isNot(contains('轮次 $included')));
+    expect(summaries, isEmpty);
+  });
+
+  test('spare turns cannot start an otherwise unnecessary summary', () async {
+    service = withWindow(
+        storage, const ContextCompactionConfig(autoCompactBufferTokens: 2000));
+    await add('x' * 3300);
+    for (var i = 0; i < 6; ++i) {
+      await add('note $i');
+    }
+    final current = await add('a' * 6950, status: ChatTurnStatus.running);
+    final result = await prepare(current);
+    expect(texts(result), contains('note 0'));
+    expect(texts(result), isNot(contains('x' * 3300)));
+    expect(summaries, isEmpty);
+    expect(result.compaction, isNull);
+  });
+
   test(
       'one history read per decision, including new tool evidence on the next step',
       () async {
@@ -135,6 +241,7 @@ void main() {
     final before = await prepare(current);
     expect(turns.reads, 1);
     expect(events.batches.single, {first, second});
+    expect(before.historyReminder, contains('turn $first'));
     expect(texts(before), containsAllInOrder(['first', 'second', 'research']));
     expect(before.compaction, isNull);
 
@@ -243,6 +350,8 @@ void main() {
     events.batches.clear();
     final next = await prepare(current);
     expect(events.batches.single, {kept});
+    expect(result.historyReminder, isNull);
+    expect(next.historyReminder, isNull);
     expect(summaries, hasLength(1));
     expect(texts(next),
         containsAllInOrder([contains('updated digest'), 'keep', 'current']));

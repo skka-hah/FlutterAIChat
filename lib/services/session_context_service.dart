@@ -70,6 +70,7 @@ class SessionContextTurnSegment {
 typedef PlannerIteration = ({
   List<PlannerContextCarrier> carriers,
   ActiveTurnCompactionApplyResult? compaction,
+  String? historyReminder,
 });
 
 class SessionContextBuildResult {
@@ -89,6 +90,9 @@ class SessionContextBuildResult {
   final SessionPlannerBudgetEvaluation budgetEvaluation;
   final bool didCompactHistory;
 
+  /// A conditional runtime hint, never part of the transcript or summary.
+  final String? historyReminder;
+
   /// A failed optional summary can wait while the selected input still fits.
   final bool deferActiveCompaction;
 
@@ -105,6 +109,7 @@ class SessionContextBuildResult {
     required this.currentTurnMessages,
     required this.budgetEvaluation,
     required this.didCompactHistory,
+    this.historyReminder,
     this.deferActiveCompaction = false,
   });
 
@@ -377,12 +382,17 @@ class SessionContextService {
           boundaryEventId: boundary,
           prepared: prepared,
         );
-        return (carriers: const <PlannerContextCarrier>[], compaction: result);
+        return (
+          carriers: const <PlannerContextCarrier>[],
+          compaction: result,
+          historyReminder: null
+        );
       }
     }
     return (
       carriers: _projectCarriers(state, currentTurnId, currentTurnTranscript),
       compaction: null,
+      historyReminder: state.historyReminder,
     );
   }
 
@@ -755,9 +765,17 @@ class SessionContextService {
         _tokenBudgetService.estimateMessagesTokens(normalizedCurrentMessages);
 
     var activeSummary = snapshot;
+    final prefixBudget =
+        _tokenBudgetService.evaluatePlannerBudgetForResolvedBudget(
+      resolvedBudget: resolvedBudget,
+      fixedPrefixTokens: fixedPrefixTokens(),
+      summaryTokens: _resolveSnapshotTokens(activeSummary),
+      recentTurnsTokens: 0,
+      currentTurnTokens: currentTurnTokens,
+    );
     var recentSegments = _selectRecentCompletedTurns(
       historySegments: historySegments,
-      usableInputBudget: resolvedBudget.policy.usableInputBudget,
+      prefix: prefixBudget,
       compactionConfig: compactionConfig,
     );
     var didCompactHistory = false;
@@ -819,6 +837,23 @@ class SessionContextService {
       );
     }
 
+    String? historyReminder;
+    // A successful roll-up has already covered the entire excluded prefix.
+    // Do not invite an extra lookup for an empty turn or a covered snapshot.
+    if (!didCompactHistory &&
+        recentSegments.isNotEmpty &&
+        (start > 0 || historySegments.length > recentSegments.length)) {
+      final hint = _userContextMessageBuilder.historyWindowReminder(
+        recentSegments.first.turnId,
+        config.promptLocale,
+      );
+      if (budget.totalInputTokens +
+              _tokenBudgetService.estimateTextTokens(hint) <
+          budget.autoCompactTriggerTokens) {
+        historyReminder = hint;
+      }
+    }
+
     return SessionContextBuildResult(
       modelName: modelName,
       resolvedBudget: resolvedBudget,
@@ -833,6 +868,7 @@ class SessionContextService {
       budgetEvaluation: budget,
       didCompactHistory: didCompactHistory,
       deferActiveCompaction: deferActiveCompaction,
+      historyReminder: historyReminder,
     );
   }
 
@@ -1119,27 +1155,37 @@ class SessionContextService {
 
   List<SessionContextTurnSegment> _selectRecentCompletedTurns({
     required List<SessionContextTurnSegment> historySegments,
-    required int usableInputBudget,
+    required SessionPlannerBudgetEvaluation prefix,
     required ContextCompactionConfig compactionConfig,
   }) {
-    if (historySegments.isEmpty) {
-      return const [];
+    final maxHistory =
+        (prefix.effectiveInputBudget * compactionConfig.recentTurnsMaxRatio)
+            .floor();
+    final headroom = prefix.autoCompactTriggerTokens - prefix.totalInputTokens;
+    final selected = <SessionContextTurnSegment>[];
+    var tokens = 0;
+    for (final segment in historySegments.reversed) {
+      if (selected.length >= compactionConfig.defaultRecentCompletedTurns) {
+        break;
+      }
+      final next = tokens + segment.estimatedTokens;
+      if (selected.length >= compactionConfig.minRecentCompletedTurns &&
+          next > maxHistory) {
+        break;
+      }
+      // Only extend a contiguous text window. Image costs are not included
+      // in the text estimate and reopening old media can trigger file I/O.
+      if (selected.length >= ContextCompactionConfig.baselineTurns &&
+          (next >= headroom ||
+              segment.carriers
+                  .whereType<SyntheticCarrier>()
+                  .any((carrier) => carrier.attachments.isNotEmpty))) {
+        break;
+      }
+      selected.add(segment);
+      tokens = next;
     }
-
-    final startIndex = historySegments.length >
-            compactionConfig.defaultRecentCompletedTurns
-        ? historySegments.length - compactionConfig.defaultRecentCompletedTurns
-        : 0;
-    final selected = historySegments.sublist(startIndex).toList(growable: true);
-    final maxRecentTokens =
-        (usableInputBudget * compactionConfig.recentTurnsMaxRatio).floor();
-
-    while (selected.length > compactionConfig.minRecentCompletedTurns &&
-        _estimateSegmentsTokens(selected) > maxRecentTokens) {
-      selected.removeAt(0);
-    }
-
-    return selected.toList(growable: false);
+    return selected.reversed.toList(growable: false);
   }
 
   Future<_CompactionResult?> _compactHistory({

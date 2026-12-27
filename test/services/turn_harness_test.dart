@@ -4261,6 +4261,7 @@ class _FakePlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -4308,6 +4309,7 @@ class _NativeDecisionPlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -4341,6 +4343,7 @@ class _RecordingDecisionPlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -4396,6 +4399,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -4406,6 +4410,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
       config: config,
       limits: limits,
       carriers: carriers,
+      historyReminder: historyReminder,
       activeApiStyle: activeApiStyle,
       currentTurnRunning: currentTurnRunning,
     );
@@ -5461,7 +5466,7 @@ class _StubSessionContextService extends SessionContextService {
               : SyntheticCarrier.user(message.text),
         )
         .toList(growable: false);
-    return (carriers: carriers, compaction: null);
+    return (carriers: carriers, compaction: null, historyReminder: null);
   }
 }
 
