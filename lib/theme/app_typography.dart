@@ -9,6 +9,7 @@ import 'document_font_preview_scope.dart';
 class AppTypography {
   static const String uiFontFamily = 'AnthropicSans';
   static const String codeFontFamily = 'JetBrainsMono';
+  static const String _welcomeFontFamily = 'AIChatWelcomeSerif';
 
   /// Project-safe packaged CJK family used as the durable production fallback.
   static const String documentPackagedCjkFamily = 'NotoSansCJKSC';
@@ -39,6 +40,24 @@ class AppTypography {
         documentFontFallback;
   }
 
+  /// Display face for the new-conversation greeting.
+  ///
+  /// The bundled serif includes the current greeting. Missing characters use
+  /// the standard UI families so revised copy remains readable.
+  static TextStyle welcomeStyle(BuildContext context, {required Color color}) {
+    return TextStyle(
+      fontFamily: _welcomeFontFamily,
+      fontFamilyFallback: [
+        resolveUiFontFamily(context),
+        ...resolveDocumentFontFallback(context),
+      ],
+      color: color,
+      fontSize: 30,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+    );
+  }
+
   static TextStyle documentStyle({
     BuildContext? context,
     required Color color,
@@ -48,9 +67,8 @@ class AppTypography {
     FontStyle fontStyle = FontStyle.normal,
   }) {
     return TextStyle(
-      fontFamily: context == null
-          ? uiFontFamily
-          : resolveDocumentFontFamily(context),
+      fontFamily:
+          context == null ? uiFontFamily : resolveDocumentFontFamily(context),
       fontFamilyFallback: context == null
           ? documentFontFallback
           : resolveDocumentFontFallback(context),
@@ -72,8 +90,7 @@ class AppTypography {
     double? letterSpacing,
   }) {
     return TextStyle(
-      fontFamily:
-          context == null ? uiFontFamily : resolveUiFontFamily(context),
+      fontFamily: context == null ? uiFontFamily : resolveUiFontFamily(context),
       fontFamilyFallback: context == null
           ? documentFontFallback
           : resolveDocumentFontFallback(context),

@@ -105,6 +105,7 @@ flutter:
 
   assets:
     - config/local_defaults.example.json
+    - fonts/AIChatWelcomeSerif-OFL.txt
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
@@ -149,6 +150,10 @@ flutter:
           weight: 400
         - asset: fonts/NotoSansCJKsc-Medium.otf
           weight: 500
+    - family: AIChatWelcomeSerif
+      fonts:
+        - asset: fonts/AIChatWelcomeSerif-Semibold.ttf
+          weight: 600
     - family: HarmonyOSSansSC
       fonts:
         - asset: fonts/HarmonyOSSansSC-Regular.ttf

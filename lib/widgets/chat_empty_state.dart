@@ -1,6 +1,7 @@
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 
 import 'animations/welcome_art.dart';
@@ -80,6 +81,10 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
     final onSelect = widget.onSuggestionSelected;
+    final titleStyle = AppTypography.welcomeStyle(
+      context,
+      color: colors.primaryText,
+    );
     // Give the greeting and shortcuts priority when the keyboard takes space.
     final room = available.maxHeight >=
         WelcomeArt.extent.height +
@@ -87,7 +92,8 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
             2 * spacing.md +
             spacing.xl +
             48 +
-            MediaQuery.textScalerOf(context).scale(23) * 1.22;
+            MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *
+                titleStyle.height!;
     return Align(
       alignment: const Alignment(0, -.10),
       child: ConstrainedBox(
@@ -148,10 +154,13 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
                   _illustration(context, colors),
                   SizedBox(height: spacing.xs),
                 ],
-                Text(
-                  '今天想聊点什么？',
-                  textAlign: TextAlign.center,
-                  style: context.uiType(23, weight: FontWeight.w600),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    '今天想聊点什么？',
+                    textAlign: TextAlign.center,
+                    style: titleStyle,
+                  ),
                 ),
                 SizedBox(height: spacing.xl),
                 Wrap(

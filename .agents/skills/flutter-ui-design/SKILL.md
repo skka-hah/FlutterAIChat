@@ -21,6 +21,7 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 - 沿用 Claude 风格的微暖白阅读面与 shadcn/ui 的组件分工。用排版、组内紧凑与组间留白、表面明度和少量强调色建立层次。不要仅靠换色、嵌套卡片、厚描边、重阴影或装饰性模糊做改版。
 - 从 `context.appThemeSpec` 读取语义色和 `AppSpacing`、`AppRadius`、`AppMotion`。公共默认值在 `AppComponentTheme` 组装。主题预览按目录生成，内置 Claude 和 Olive Paper 都是浅色。不得写死主题数量或按主题名称分支。新增语义先补主题定义。
 - 排版用 `AppTypography` 的 `documentStyle`、`uiStyle`、`codeStyle`。沿用打包的 Anthropic Sans、Noto Sans CJK SC 和 JetBrains Mono，尊重系统字号。长文本、混排、空值和错误都要看实际换行。
+- 展示字体适用于新对话问候等少量关键标题。首页用 `AppTypography.welcomeStyle`。保留真实文字、标题语义和系统字号，文字颜色随主题。按钮、设置与长文继续使用各自的常规字体。扩展展示文案时检查字体子集覆盖范围、授权和回退。
 - 优先复用 `lib/widgets/shared/`，共享控件只收数据和回调。会话、权限、路由、模型和任务调度交给对应页面、provider 或 controller。系统 Liquid Glass 仅用于支持它的 iOS 浮动导航，内容保持可读实底。
 
 ## 操作与图标
