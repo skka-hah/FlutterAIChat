@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_chat/labs/dsh/dsh_connection_providers.dart';
+import 'package:ai_chat/labs/dsh/dsh_settings_controller.dart';
 import 'package:ai_chat/main_labs.dart' as app;
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/pages/chat_page.dart';
@@ -91,11 +92,23 @@ void main() {
 
       stage = 'start and authenticate embedded host';
       await tapVisible(embedded);
-      await waitFor(
-          tester,
-          () =>
-              container.read(dshVerifiedProvider) &&
-              find.text('已验证').evaluate().isNotEmpty);
+      // The first launch unpacks tens of thousands of files on the device.
+      // Only that step gets a longer deadline. Surface real host errors early.
+      await waitFor(tester, () {
+        if (container.read(dshSettingsControllerProvider) ==
+            DshSettingsAction.startFailed) {
+          fail('Embedded host startup failed');
+        }
+        if (container.read(dshDebugConnectionProvider) != null &&
+            container.read(dshConnectionVerificationProvider).hasError) {
+          fail('Gateway verification failed');
+        }
+        return container.read(dshVerifiedProvider) &&
+            find.text('已验证').evaluate().isNotEmpty;
+      },
+          timeout: restoring
+              ? const Duration(seconds: 55)
+              : const Duration(minutes: 6));
       expect(container.read(dshDebugConnectionProvider)?.isEmbedded, isTrue);
       expect(container.read(dshDefaultForNewChatsProvider), isFalse);
       if (restoreKey != null) {
@@ -286,9 +299,10 @@ void main() {
   });
 }
 
-Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+Future<void> waitFor(WidgetTester tester, bool Function() ready,
+    {Duration timeout = const Duration(seconds: 55)}) async {
   final watch = Stopwatch()..start();
-  while (!ready() && watch.elapsed < const Duration(seconds: 55)) {
+  while (!ready() && watch.elapsed < timeout) {
     await tester.pump(const Duration(milliseconds: 100));
   }
   expect(ready(), isTrue);
