@@ -131,6 +131,59 @@ void main() {
       .map((c) => c.content)
       .toList();
 
+  test(
+      'repeat advice is temporary, follows the receipts and works outside search',
+      () async {
+    final id = await add('check status', status: ChatTurnStatus.running);
+    for (var i = 1; i <= 3; i++) {
+      final call = {'toolName': 'Read', 'providerCallId': 'r$i', 'stepId': i};
+      await events.appendAssistantTurnSnapshot(
+        groupId: groupId,
+        turnId: id,
+        apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        rawAssistantMessageJson: {
+          'role': 'assistant',
+          'tool_calls': [
+            {
+              'id': 'r$i',
+              'type': 'function',
+              'function': {'name': 'Read', 'arguments': '{"path":"status"}'}
+            }
+          ]
+        },
+      );
+      const args = {'path': 'status'};
+      await events.appendToolCall(
+          turnId: id,
+          groupId: groupId,
+          toolName: 'Read',
+          arguments: args,
+          summary: 'reading',
+          payloadJson: {...call, 'arguments': args});
+      await events.appendToolResult(
+          turnId: id,
+          groupId: groupId,
+          content: 'read',
+          payloadJson: {
+            ...call,
+            'status': 'success',
+            'data': {'content': 'waiting'}
+          });
+      final messages = (await prepare(id)).carriers;
+      final last = messages.last as SyntheticCarrier;
+      if (i < 3) {
+        expect(last.role, SyntheticRole.toolResult);
+      } else {
+        expect(last.role, SyntheticRole.user);
+        expect(last.content, startsWith('<system-reminder>'));
+        expect((messages[messages.length - 2] as SyntheticCarrier).toolCallId,
+            'r3');
+        expect((await events.listEventsByTurn(id)).last.eventType,
+            ChatEventType.toolResult);
+      }
+    }
+  });
+
   test('short answers can refer to the beginning without summary or lookup',
       () async {
     service = withWindow(
