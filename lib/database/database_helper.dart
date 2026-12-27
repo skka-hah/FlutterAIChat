@@ -14,9 +14,10 @@ import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
 import '../storage/local_chat_history.dart';
+import '../storage/turn_event_reader.dart';
 import '../utils/logger.dart';
 
-class DatabaseHelper with LocalChatHistory {
+class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   static const String _tag = 'DatabaseHelper';
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
@@ -769,13 +770,34 @@ class DatabaseHelper with LocalChatHistory {
   }
 
   @override
-  Future<List<ChatEvent>> getEventsByGroup(int groupId) async {
+  Future<List<ChatEvent>> getEventsByGroup(int groupId) =>
+      _queryGroupEvents(groupId);
+
+  @override
+  Future<List<ChatEvent>> getEventsForTurns(
+      int groupId, Set<int> turnIds) async {
+    if (turnIds.isEmpty) return const [];
+    // Leave room for group_id on devices with a small SQLite bind limit.
+    const chunkSize = 400;
+    final ids = turnIds.toList(growable: false);
+    if (ids.length <= chunkSize) return _queryGroupEvents(groupId, ids);
+    final events = <ChatEvent>[];
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final chunk = ids.skip(i).take(chunkSize).toList(growable: false);
+      events.addAll(await _queryGroupEvents(groupId, chunk));
+    }
+    return events..sort(TurnEventReader.compare);
+  }
+
+  Future<List<ChatEvent>> _queryGroupEvents(int groupId, [List<int>? ids]) async {
     try {
       final db = await database;
       final maps = await db.query(
         'chat_events',
-        where: 'group_id = ?',
-        whereArgs: [groupId],
+        where: ids == null
+            ? 'group_id = ?'
+            : "group_id = ? AND turn_id IN (${List.filled(ids.length, '?').join(',')})",
+        whereArgs: [groupId, ...?ids],
         orderBy: 'created_at ASC, sequence ASC, id ASC',
       );
       return maps.map(ChatEvent.fromMap).toList(growable: false);

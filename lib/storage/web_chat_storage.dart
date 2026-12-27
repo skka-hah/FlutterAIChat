@@ -17,8 +17,9 @@ import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
 import '../utils/logger.dart';
 import 'local_chat_history.dart';
+import 'turn_event_reader.dart';
 
-class WebChatStorage with LocalChatHistory {
+class WebChatStorage with LocalChatHistory implements TurnEventReader {
   static const String _tag = 'WebChatStorage';
   static const String _eventsKey = 'web.chat_events';
   static const String _groupsKey = 'web.chat_groups';
@@ -421,24 +422,24 @@ class WebChatStorage with LocalChatHistory {
   }
 
   @override
-  Future<List<ChatEvent>> getEventsByGroup(int groupId) async {
+  Future<List<ChatEvent>> getEventsByGroup(int groupId) =>
+      _queryGroupEvents(groupId);
+
+  @override
+  Future<List<ChatEvent>> getEventsForTurns(int groupId, Set<int> turnIds) =>
+      turnIds.isEmpty ? Future.value(const []) : _queryGroupEvents(groupId, turnIds);
+
+  Future<List<ChatEvent>> _queryGroupEvents(int groupId, [Set<int>? ids]) async {
+    // Preferences contains one array. Decode nested payloads only for rows
+    // that belong to both the selected group and the requested turns.
     final events = await _readEvents();
-    final filtered =
-        events.where((event) => event['group_id'] == groupId).toList()
-          ..sort((a, b) {
-            final createdComparison =
-                (a['created_at'] as int).compareTo(b['created_at'] as int);
-            if (createdComparison != 0) {
-              return createdComparison;
-            }
-            final sequenceComparison =
-                (a['sequence'] as int).compareTo(b['sequence'] as int);
-            if (sequenceComparison != 0) {
-              return sequenceComparison;
-            }
-            return (a['id'] as int).compareTo(b['id'] as int);
-          });
-    return filtered.map(ChatEvent.fromMap).toList();
+    return events
+        .where((row) =>
+            row['group_id'] == groupId &&
+            (ids == null || ids.contains(row['turn_id'])))
+        .map(ChatEvent.fromMap)
+        .toList()
+      ..sort(TurnEventReader.compare);
   }
 
   @override
