@@ -94,11 +94,10 @@ class AliyunRealtimeAsrMessageParser {
   }
 }
 
-typedef AliyunWebSocketConnector =
-    Future<WebSocket> Function(
-      String url, {
-      Map<String, dynamic>? headers,
-    });
+typedef AliyunWebSocketConnector = Future<WebSocket> Function(
+  String url, {
+  Map<String, dynamic>? headers,
+});
 
 class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
   final SpeechInputConfig _config;
@@ -113,6 +112,8 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
   StreamSubscription<dynamic>? _socketSubscription;
   WebSocket? _socket;
   String? _taskId;
+  Completer<void>? _ack;
+  String? _waitingFor;
   bool _isClosed = false;
 
   DashScopeAliyunRealtimeAsrClient({
@@ -136,9 +137,9 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
       return;
     }
     _isClosed = true;
-    await _socketSubscription?.cancel();
-    await _socket?.close();
-    _socket = null;
+    final ack = _ack;
+    if (ack != null && !ack.isCompleted) ack.complete();
+    await _disconnect();
     await _eventController.close();
     await _errorController.close();
   }
@@ -164,38 +165,48 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
     }
     _socket = socket;
     _socketSubscription = socket.listen(
-      _handleSocketMessage,
-      onError: _errorController.add,
+      (data) {
+        if (identical(socket, _socket)) _handleSocketMessage(data);
+      },
+      onError: (Object error) {
+        if (identical(socket, _socket)) _fail(error);
+      },
       onDone: () {
-        if (!_isClosed) {
-          _errorController.add(StateError('aliyun_asr_socket_closed'));
+        if (identical(socket, _socket) && _waitingFor != 'finished') {
+          _fail(StateError('aliyun_asr_socket_closed'));
         }
       },
-      cancelOnError: false,
     );
 
     _taskId = _generateTaskId();
-    socket.add(
-      jsonEncode({
-        'header': {
-          'action': 'run-task',
-          'task_id': _taskId,
-          'streaming': 'duplex',
-        },
-        'payload': {
-          'task_group': 'audio',
-          'task': 'asr',
-          'function': 'recognition',
-          'model': 'paraformer-realtime-v2',
-          'parameters': {
-            'format': 'pcm',
-            'sample_rate': _config.sampleRate,
-            'language_hints': _config.languageHints,
+    try {
+      await _sendAndWait(
+          socket,
+          'task-started',
+          {
+            'header': {
+              'action': 'run-task',
+              'task_id': _taskId,
+              'streaming': 'duplex',
+            },
+            'payload': {
+              'task_group': 'audio',
+              'task': 'asr',
+              'function': 'recognition',
+              'model': 'paraformer-realtime-v2',
+              'parameters': {
+                'format': 'pcm',
+                'sample_rate': _config.sampleRate,
+                'language_hints': _config.languageHints,
+              },
+              'input': {},
+            },
           },
-          'input': {},
-        },
-      }),
-    );
+          const Duration(seconds: 8));
+    } catch (_) {
+      await _disconnect();
+      rethrow;
+    }
   }
 
   @override
@@ -205,18 +216,63 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
     if (socket == null || taskId == null) {
       return;
     }
-    socket.add(
-      jsonEncode({
-        'header': {
-          'action': 'finish-task',
-          'task_id': taskId,
-          'streaming': 'duplex',
-        },
-        'payload': {
-          'input': {},
-        },
-      }),
-    );
+    try {
+      await _sendAndWait(
+          socket,
+          'task-finished',
+          {
+            'header': {
+              'action': 'finish-task',
+              'task_id': taskId,
+              'streaming': 'duplex',
+            },
+            'payload': {
+              'input': {},
+            },
+          },
+          const Duration(seconds: 4));
+    } finally {
+      await _disconnect();
+    }
+  }
+
+  // A successful socket write does not acknowledge the task. In particular,
+  // final sentences may arrive between finish-task and task-finished.
+  Future<void> _sendAndWait(WebSocket socket, String event,
+      Map<String, Object> message, Duration limit) async {
+    _waitingFor = event;
+    final ack = _ack = Completer<void>();
+    try {
+      socket.add(jsonEncode(message));
+      await ack.future.timeout(limit);
+    } finally {
+      _ack = null;
+      _waitingFor = null;
+    }
+  }
+
+  void _fail(Object error) {
+    if (_isClosed || _socket == null) return;
+    final ack = _ack;
+    if (ack != null && !ack.isCompleted) {
+      ack.completeError(error);
+    } else {
+      _errorController.add(error);
+    }
+    unawaited(_disconnect());
+  }
+
+  Future<void> _disconnect() async {
+    final socket = _socket;
+    final subscription = _socketSubscription;
+    _socketSubscription = null;
+    _socket = null;
+    _taskId = null;
+    await subscription?.cancel();
+    if (socket != null) {
+      // Retire the old socket without waiting for a peer close handshake.
+      unawaited(socket.close().then<void>((_) {}, onError: (_) {}));
+    }
   }
 
   @override
@@ -229,13 +285,14 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
   }
 
   String _generateTaskId() {
-    final randomHex = List<String>.generate(
-      24,
-      (_) => _random.nextInt(16).toRadixString(16),
-      growable: false,
-    ).join();
-    final millis = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
-    return '$millis$randomHex';
+    // Paraformer echoes the same UUID in all events from a single task.
+    final bytes = List.generate(16, (_) => _random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex =
+        bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   void _handleSocketMessage(dynamic rawMessage) {
@@ -251,8 +308,19 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
       final header = decoded['header'];
       if (header is Map) {
         final eventName = (header['event'] as String? ?? '').trim();
+        if (header['task_id'] != _taskId) return;
+        final ack = _ack;
+        if (eventName == _waitingFor && ack != null && !ack.isCompleted) {
+          if (eventName == 'task-finished') _waitingFor = 'finished';
+          ack.complete();
+          return;
+        }
+        if (eventName == 'task-finished' && _waitingFor != 'finished') {
+          _fail(StateError('aliyun_asr_task_ended_early'));
+          return;
+        }
         if (eventName == 'task-failed') {
-          _errorController.add(
+          _fail(
             StateError(
               (header['error_message'] as String? ?? 'aliyun_asr_task_failed')
                   .trim(),
@@ -274,7 +342,14 @@ class DashScopeAliyunRealtimeAsrClient implements AliyunRealtimeAsrClient {
   static Future<WebSocket> _defaultConnector(
     String url, {
     Map<String, dynamic>? headers,
-  }) {
-    return WebSocket.connect(url, headers: headers);
+  }) async {
+    final connection = WebSocket.connect(url, headers: headers);
+    try {
+      return await connection.timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      unawaited(
+          connection.then<void>((socket) => socket.close(), onError: (_) {}));
+      rethrow;
+    }
   }
 }

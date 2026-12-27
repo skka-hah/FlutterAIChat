@@ -2,10 +2,36 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:ai_chat/services/audio/audio_capture_service.dart';
+import 'package:ai_chat/services/audio/record_audio_capture_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:record/record.dart';
 
 void main() {
   group('AudioCaptureService contract', () {
+    test(
+        'forwards microphone interruption once and stays quiet on explicit stop',
+        () async {
+      final recorder = _Recorder();
+      final capture = RecordAudioCaptureService(recorder: recorder);
+      addTearDown(capture.dispose);
+      final errors = <Object>[];
+      final sub = capture.audioFrames.listen((_) {}, onError: errors.add);
+      addTearDown(sub.cancel);
+      await capture.start(sampleRate: 16000);
+      recorder.frames.addError(StateError('input route changed'));
+      await Future<void>.delayed(Duration.zero);
+      expect(errors, hasLength(1));
+      await capture.stop();
+      await capture.start(sampleRate: 16000);
+      await recorder.frames.close();
+      await Future<void>.delayed(Duration.zero);
+      expect(errors, hasLength(2));
+      await capture.stop();
+      await capture.start(sampleRate: 16000);
+      await capture.stop();
+      expect(errors, hasLength(2));
+    });
+
     test('fake implementation can grant permission and publish frames',
         () async {
       final service = _FakeAudioCaptureService();
@@ -28,6 +54,25 @@ void main() {
       await subscription.cancel();
     });
   });
+}
+
+class _Recorder extends Fake implements AudioRecorder {
+  late StreamController<Uint8List> frames;
+
+  @override
+  Future<Stream<Uint8List>> startStream(RecordConfig config) async {
+    frames = StreamController<Uint8List>();
+    return frames.stream;
+  }
+
+  @override
+  Future<String?> stop() async {
+    await frames.close();
+    return null;
+  }
+
+  @override
+  Future<void> dispose() async {}
 }
 
 class _FakeAudioCaptureService implements AudioCaptureService {

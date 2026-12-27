@@ -138,6 +138,18 @@ void main() {
       expect(conversation.phase, VoiceConversationPhase.ready);
     });
 
+    test('recognition failure cancels a pending automatic send', () async {
+      initialize();
+      await conversation.start();
+      speech.emitFinal('不要自动发出去');
+      await Future<void>.delayed(Duration.zero);
+      speech._errorController.add(StateError('offline'));
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(sent, isEmpty);
+      expect(conversation.phase, VoiceConversationPhase.ready);
+      expect(audio.stopCallCount, 1);
+    });
+
     test('a silent microphone times out and needs an explicit restart',
         () async {
       initialize(limit: const Duration(milliseconds: 20));
@@ -295,7 +307,7 @@ void main() {
       );
     });
 
-    test('restores original text when released without final transcript',
+    test('keeps unconfirmed words editable without marking them as final',
         () async {
       final speech = _FakeSpeechToTextService();
       final audio = _FakeAudioCaptureService(permissionGranted: true);
@@ -323,8 +335,107 @@ void main() {
       await controller.releaseStop();
       await Future<void>.delayed(Duration.zero);
 
-      expect(textController.text, '会前 ');
+      expect(textController.text, '会前 提醒大家');
       expect(controller.state.draftText, isEmpty);
+      expect(controller.state.committedText, isEmpty);
+      expect(controller.state.errorMessage, 'speech_input_incomplete');
+      textController.text = '手动修改';
+      speech.emitFinal('上一轮的迟到结果');
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.state.phase, SpeechInputPhase.idle);
+      expect(textController.text, '手动修改');
+
+      await controller.pressStart();
+      speech.emitFinal('再说一句');
+      await controller.releaseStop();
+      expect(textController.text, '手动修改再说一句');
+      expect(controller.state.errorMessage, isNull);
+      expect(speech.finishCallCount, 2);
+    });
+
+    test('stop before permission or connection completes cannot start capture',
+        () async {
+      final permission = Completer<bool>();
+      final audio = _FakeAudioCaptureService(permissionGranted: true)
+        ..permission = permission;
+      final speech = _FakeSpeechToTextService();
+      final text = TextEditingController(text: '修订正文')
+        ..selection = const TextSelection(baseOffset: 4, extentOffset: 2);
+      final controller = _dictation(speech, audio, text);
+      final starting = controller.pressStart();
+      await controller.releaseStop();
+      permission.complete(true);
+      await starting;
+      expect(speech.startCallCount, 0);
+      expect(audio.startCallCount, 0);
+      expect(
+          text.selection, const TextSelection(baseOffset: 4, extentOffset: 2));
+
+      final gate = speech.connecting = Completer<void>();
+      final next = controller.pressStart();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.state.phase, SpeechInputPhase.connecting);
+      final stopping = controller.releaseStop();
+      await controller.releaseStop();
+      gate.complete();
+      await Future.wait([next, stopping]);
+      expect(speech.finishCallCount, 1);
+      expect(audio.startCallCount, 0);
+      expect(controller.state.phase, SpeechInputPhase.idle);
+    });
+
+    test('stop drains a delayed final once without reopening listening',
+        () async {
+      final speech = _FakeSpeechToTextService();
+      final audio = _FakeAudioCaptureService(permissionGranted: true);
+      final text = TextEditingController(text: '替换旧字之后')
+        ..selection = const TextSelection(baseOffset: 4, extentOffset: 2);
+      final controller = _dictation(speech, audio, text);
+      final gate = speech.finishing = Completer<void>();
+      await controller.pressStart();
+      await controller.pressStart();
+      speech.emitPartial('暂时');
+      final stop = controller.releaseStop();
+      await Future<void>.delayed(Duration.zero);
+      speech.emitFinal('完成');
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.state.phase, SpeechInputPhase.finalizing);
+      await controller.releaseStop();
+      gate.complete();
+      await stop;
+      expect(text.text, '替换完成之后');
+      expect(text.selection.baseOffset, 4);
+      expect(controller.state.committedText, '完成');
+      expect(audio.startCallCount, 1);
+      expect(speech.finishCallCount, 1);
+
+      await controller.pressStart();
+      speech.emitPartial('备注');
+      await Future<void>.delayed(Duration.zero);
+      text.text = '手动改写';
+      speech.emitFinal('迟到的备注');
+      await controller.releaseStop();
+      expect(text.text, '手动改写');
+    });
+
+    test('disconnect after a confirmed segment keeps the provisional tail',
+        () async {
+      final speech = _FakeSpeechToTextService();
+      final audio = _FakeAudioCaptureService(permissionGranted: true);
+      final text = TextEditingController(text: '已输入');
+      final controller = _dictation(speech, audio, text);
+      await controller.pressStart();
+      speech.emitFinal('第一句');
+      await Future<void>.delayed(Duration.zero);
+      speech.emitPartial('第二句');
+      await Future<void>.delayed(Duration.zero);
+      speech._errorController.add(StateError('offline'));
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(text.text, '已输入第一句第二句');
+      expect(controller.state.committedText, '第一句');
+      expect(controller.state.phase, SpeechInputPhase.error);
+      expect(audio.stopCallCount, 1);
     });
 
     test('closing while permission is pending never opens the microphone',
@@ -382,7 +493,28 @@ void main() {
   });
 }
 
+VoiceInputController _dictation(_FakeSpeechToTextService speech,
+    _FakeAudioCaptureService audio, TextEditingController text) {
+  final controller = VoiceInputController(
+    textController: text,
+    speechInputConfig: const SpeechInputConfig(
+      enabled: true,
+      provider: 'aliyun',
+      endpoint: 'wss://speech.example/ws',
+      apiKey: 'test',
+      sampleRate: 16000,
+      languageHints: ['zh'],
+    ),
+    speechToTextService: speech,
+    audioCaptureService: audio,
+  );
+  addTearDown(controller.close);
+  return controller;
+}
+
 class _FakeSpeechToTextService implements SpeechToTextService {
+  Completer<void>? connecting;
+  Completer<void>? finishing;
   final StreamController<String> _partialController =
       StreamController<String>.broadcast();
   final StreamController<String> _finalController =
@@ -423,6 +555,7 @@ class _FakeSpeechToTextService implements SpeechToTextService {
   @override
   Future<void> finishSession() async {
     finishCallCount += 1;
+    await finishing?.future;
   }
 
   @override
@@ -433,6 +566,7 @@ class _FakeSpeechToTextService implements SpeechToTextService {
   @override
   Future<void> startSession() async {
     startCallCount += 1;
+    await connecting?.future;
   }
 }
 

@@ -263,6 +263,59 @@ void main() {
     );
   });
 
+  testWidgets('backgrounding stops dictation and preserves the visible draft',
+      (tester) async {
+    final harness = _VoiceControllerHarness.create();
+    final frames = StreamController<Uint8List>(onCancel: () async {});
+    harness.audio.audioFrames = frames.stream;
+    final editor = harness.controller.textController
+      ..text = '改成三点出发'
+      ..selection = const TextSelection(baseOffset: 2, extentOffset: 4);
+    final container = ProviderContainer(overrides: [
+      textControllerProvider.overrideWithValue(editor),
+      voiceInputControllerProvider.overrideWithValue(harness.controller),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      harness.controller.dispose();
+      await harness.controller.close();
+      await frames.close();
+    });
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: ChatInput()),
+      ),
+    ));
+    final send = find.byKey(const ValueKey('chat-input-send-button'));
+    expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+    await harness.controller.pressStart();
+    harness.speech.emitPartial('五点');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(send).onPressed, isNull);
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    expect(harness.speech.finishCallCount, 1);
+    expect(harness.controller.state.isSessionActive, isFalse);
+    expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+    expect(editor.text, '改成五点出发');
+    expect(container.read(composerDocumentControllerProvider).exportPlainText(),
+        editor.text);
+    expect(find.text('已保留听写草稿，请核对后再发送'), findsOneWidget);
+  });
+
   testWidgets('chat input updates the shared text field while listening', (
     tester,
   ) async {
@@ -2314,7 +2367,7 @@ class _VoiceControllerHarness {
     final speech = _FakeSpeechToTextService();
     final audio = _FakeAudioCaptureService();
     final controller = VoiceInputController(
-      textController: TextEditingController(),
+      textController: ComposerTextEditingController(),
       speechInputConfig: const SpeechInputConfig(
         enabled: true,
         provider: 'aliyun',

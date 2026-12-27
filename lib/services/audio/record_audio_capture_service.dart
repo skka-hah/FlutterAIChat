@@ -44,7 +44,16 @@ class RecordAudioCaptureService implements AudioCaptureService {
         sampleRate: sampleRate,
       ),
     );
-    _recordingSubscription = stream.listen(_audioFramesController.add);
+    // A normal stop cancels this subscription first. A device-side interruption
+    // must stop recognition too, otherwise an earlier sentence could auto-send.
+    _recordingSubscription = stream.listen(
+      _audioFramesController.add,
+      onError: _audioFramesController.addError,
+      onDone: () => _audioFramesController.addError(
+        StateError('audio_capture_interrupted'),
+      ),
+      cancelOnError: true,
+    );
   }
 
   @override

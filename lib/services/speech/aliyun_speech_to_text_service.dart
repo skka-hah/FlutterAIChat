@@ -50,7 +50,11 @@ class AliyunSpeechToTextService implements SpeechToTextService {
     if (!_sessionStarted || _isClosed) {
       return;
     }
-    await _client.finish();
+    try {
+      await _client.finish();
+    } finally {
+      _sessionStarted = false;
+    }
   }
 
   @override
@@ -70,8 +74,8 @@ class AliyunSpeechToTextService implements SpeechToTextService {
       return;
     }
 
-    _eventSubscription = _client.events.listen(_handleEvent);
-    _errorSubscription = _client.errors.listen(_errorController.add);
+    _eventSubscription ??= _client.events.listen(_handleEvent);
+    _errorSubscription ??= _client.errors.listen(_errorController.add);
     await _client.connect();
     _sessionStarted = true;
   }

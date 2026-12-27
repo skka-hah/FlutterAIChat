@@ -88,7 +88,10 @@ class VoiceConversationController extends ChangeNotifier {
           : '识别中断，请重新开始。'));
       return;
     }
-    if (!state.isListening) return;
+    if (!state.isListening) {
+      _silence?.cancel();
+      return;
+    }
     _show(VoiceConversationPhase.listening, state.draftText);
     _silence?.cancel();
     // Partial text is preview-only. A later partial cancels the send timer.

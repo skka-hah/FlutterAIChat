@@ -23,7 +23,12 @@ class VoiceInputController extends ChangeNotifier {
   String _pendingFinalText = '';
   final List<String> _finalizedSegments = <String>[];
   TextSelection? _speechInsertionSelection;
-  String _speechOriginalText = '';
+  TextEditingValue _original = TextEditingValue.empty;
+  String _lastPreview = '';
+  int _attempt = 0;
+  Future<void>? _starting;
+  bool _capturing = false;
+  bool _failed = false;
   bool _isClosed = false;
   bool _resourcesReleased = false;
 
@@ -45,13 +50,14 @@ class VoiceInputController extends ChangeNotifier {
   String get confirmedTranscript => _pendingFinalText.trim();
 
   /// Restore this edit if the owning conversation changes during recognition.
-  TextEditingValue? get inputBeforeRecording =>
-      _speechInsertionSelection == null || !_state.isSessionActive
-          ? null
-          : TextEditingValue(
-              text: _speechOriginalText,
-              selection: _speechInsertionSelection!,
-            );
+  TextEditingValue? get inputBeforeRecording {
+    if (_speechInsertionSelection == null || !_state.isSessionActive) {
+      return null;
+    }
+    return textController.text == _lastPreview
+        ? _original
+        : textController.value;
+  }
 
   @override
   void notifyListeners() {
@@ -79,14 +85,24 @@ class VoiceInputController extends ChangeNotifier {
     if (_isClosed) {
       throw StateError('voice_input_controller_closed');
     }
+    if (_state.isSessionActive) return;
+    final attempt = ++_attempt;
+    _failed = false;
+    final starting = _starting = _startRecording(attempt);
     try {
-      await _startRecording();
+      await starting;
     } catch (_) {
-      if (!_isClosed) rethrow;
+      if (!_isClosed && attempt == _attempt) {
+        _failed = true;
+        _starting = null;
+        await releaseStop();
+      }
+    } finally {
+      if (_starting == starting) _starting = null;
     }
   }
 
-  Future<void> _startRecording() async {
+  Future<void> _startRecording(int attempt) async {
     final config = _speechInputConfig;
     if (config == null || !config.isValid) {
       _state = _state.copyWith(
@@ -98,6 +114,11 @@ class VoiceInputController extends ChangeNotifier {
       return;
     }
 
+    _original = textController.value;
+    _lastPreview = _original.text;
+    _speechInsertionSelection = _original.selection.isValid
+        ? _original.selection
+        : TextSelection.collapsed(offset: _original.text.length);
     _state = _state.copyWith(
       phase: SpeechInputPhase.requestingPermission,
       clearErrorMessage: true,
@@ -109,13 +130,8 @@ class VoiceInputController extends ChangeNotifier {
     notifyListeners();
     _pendingFinalText = '';
     _finalizedSegments.clear();
-    _speechOriginalText = textController.text;
-    _speechInsertionSelection = textController.selection.isValid
-        ? textController.selection
-        : TextSelection.collapsed(offset: textController.text.length);
-
     final granted = await _audioCaptureService.requestPermission();
-    if (_isClosed) return;
+    if (_isClosed || attempt != _attempt) return;
     if (!granted) {
       _state = _state.copyWith(
         phase: SpeechInputPhase.error,
@@ -137,51 +153,35 @@ class VoiceInputController extends ChangeNotifier {
     await _finalSubscription?.cancel();
     await _errorSubscription?.cancel();
     await _audioFrameSubscription?.cancel();
-    if (_isClosed) return;
+    if (_isClosed || _state.phase != SpeechInputPhase.connecting) return;
 
     _partialSubscription = _speechToTextService.partialResults.listen((text) {
-      if (_isClosed) return;
-      final draftText = _composeDraftText(partialText: text);
-      _state = _state.copyWith(
-        phase: SpeechInputPhase.listening,
-        draftText: draftText,
-      );
-      _applySpeechTextToComposer(draftText);
-      notifyListeners();
+      if (_isClosed || attempt != _attempt) return;
+      _showPreview(_composeDraftText(partialText: text));
     });
-
     _finalSubscription = _speechToTextService.finalResults.listen((text) {
-      if (_isClosed) return;
+      if (_isClosed || attempt != _attempt) return;
       final normalized = text.trim();
-      if (normalized.isEmpty) {
-        return;
-      }
+      if (normalized.isEmpty) return;
       _finalizedSegments.add(normalized);
       _pendingFinalText = _finalizedSegments.join();
-      _state = _state.copyWith(
-        phase: SpeechInputPhase.listening,
-        draftText: _pendingFinalText,
-      );
-      _applySpeechTextToComposer(_pendingFinalText);
-      notifyListeners();
+      _showPreview(_pendingFinalText);
     });
-
     _errorSubscription = _speechToTextService.errors.listen((_) {
-      _state = _state.copyWith(
-        phase: SpeechInputPhase.error,
-        errorMessage: 'speech_input_failed',
-      );
-      notifyListeners();
+      _interrupt(attempt);
     });
 
     await _speechToTextService.startSession();
-    if (_isClosed) return;
+    if (_isClosed || _state.phase != SpeechInputPhase.connecting) return;
     _audioFrameSubscription = _audioCaptureService.audioFrames.listen((frame) {
-      if (_isClosed) return;
-      unawaited(_speechToTextService.sendAudioFrame(frame));
-    });
+      if (_isClosed || attempt != _attempt) return;
+      unawaited(_speechToTextService.sendAudioFrame(frame).catchError(
+            (Object error) => _interrupt(attempt),
+          ));
+    }, onError: (Object error) => _interrupt(attempt));
+    _capturing = true;
     await _audioCaptureService.start(sampleRate: config.sampleRate);
-    if (_isClosed) return;
+    if (_isClosed || _state.phase != SpeechInputPhase.connecting) return;
     _state = _state.copyWith(
       phase: SpeechInputPhase.listening,
       clearErrorMessage: true,
@@ -189,45 +189,86 @@ class VoiceInputController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _interrupt(int attempt) {
+    if (_isClosed || attempt != _attempt) return;
+    _failed = true;
+    unawaited(releaseStop());
+  }
+
+  void _showPreview(String text) {
+    // Ignore callbacks after another action has replaced this draft.
+    if (textController.text != _lastPreview) return;
+    _state = _state.copyWith(draftText: text);
+    _applySpeechTextToComposer(text);
+    notifyListeners();
+  }
+
   Future<void> releaseStop() async {
-    if (_isClosed) return;
-    if (_state.phase != SpeechInputPhase.listening &&
-        _state.phase != SpeechInputPhase.connecting &&
-        _state.phase != SpeechInputPhase.finalizing) {
+    if (_isClosed ||
+        !_state.isSessionActive ||
+        _state.phase == SpeechInputPhase.finalizing) {
+      return;
+    }
+    if (_state.phase == SpeechInputPhase.requestingPermission) {
+      _commitFinalTranscript();
       return;
     }
 
     _state = _state.copyWith(phase: SpeechInputPhase.finalizing);
     notifyListeners();
     try {
-      await _audioCaptureService.stop();
-      await _audioFrameSubscription?.cancel();
-      _audioFrameSubscription = null;
-      if (_isClosed) return;
-      await _speechToTextService.finishSession();
-      await Future<void>.delayed(Duration.zero);
-      if (!_isClosed) _commitFinalTranscript();
+      // A stop during connection must not open the microphone afterwards.
+      await _starting;
     } catch (_) {
-      if (!_isClosed) rethrow;
+      _failed = true;
     }
+    if (_isClosed) return;
+    if (_capturing) {
+      _capturing = false;
+      try {
+        await _audioCaptureService.stop();
+      } catch (_) {
+        _failed = true;
+      }
+    }
+    await _audioFrameSubscription?.cancel();
+    _audioFrameSubscription = null;
+    if (_isClosed) return;
+    try {
+      await _speechToTextService.finishSession();
+    } catch (_) {
+      _failed = true;
+    }
+    // Flush any confirmed sentence already queued on the service streams.
+    await Future<void>.delayed(Duration.zero);
+    if (!_isClosed) _commitFinalTranscript();
   }
 
   void _commitFinalTranscript() {
-    final finalText = _pendingFinalText.trim();
-    if (finalText.isEmpty) {
-      _restoreOriginalComposerText();
+    _attempt++;
+    final unchanged = textController.text == _lastPreview;
+    final finalText = unchanged ? _pendingFinalText.trim() : '';
+    final needsReview = unchanged && _state.draftText != finalText;
+    if (unchanged && _state.draftText.isEmpty) {
+      textController.value = _original;
     }
 
     _pendingFinalText = '';
     _finalizedSegments.clear();
-    _speechOriginalText = '';
+    _original = TextEditingValue.empty;
+    _lastPreview = '';
     _speechInsertionSelection = null;
     _state = _state.copyWith(
-      phase: SpeechInputPhase.idle,
+      phase: _failed ? SpeechInputPhase.error : SpeechInputPhase.idle,
       draftText: '',
       committedText: finalText,
       clearDraftRange: true,
-      clearErrorMessage: true,
+      errorMessage: needsReview
+          ? 'speech_input_incomplete'
+          : _failed
+              ? 'speech_input_failed'
+              : null,
+      clearErrorMessage: !_failed && !needsReview,
     );
     notifyListeners();
   }
@@ -246,7 +287,8 @@ class VoiceInputController extends ChangeNotifier {
     await _errorSubscription?.cancel();
     _errorSubscription = null;
     if (closeServices) {
-      await Future.wait([_audioCaptureService.dispose(), _speechToTextService.close()]);
+      await Future.wait(
+          [_audioCaptureService.dispose(), _speechToTextService.close()]);
     }
   }
 
@@ -267,35 +309,21 @@ class VoiceInputController extends ChangeNotifier {
       return;
     }
 
-    final start = selection.start.clamp(0, _speechOriginalText.length);
-    final end = selection.end.clamp(0, _speechOriginalText.length);
+    final start = selection.start.clamp(0, _original.text.length);
+    final end = selection.end.clamp(0, _original.text.length);
     final normalizedStart = start <= end ? start : end;
     final normalizedEnd = start <= end ? end : start;
-    final nextText = _speechOriginalText.replaceRange(
-        normalizedStart, normalizedEnd, speechText);
+    final nextText =
+        _original.text.replaceRange(normalizedStart, normalizedEnd, speechText);
     final caretOffset = normalizedStart + speechText.length;
     _state = _state.copyWith(
       draftRangeStart: normalizedStart,
       draftRangeEnd: normalizedStart + speechText.length,
     );
+    _lastPreview = nextText;
     textController.value = TextEditingValue(
       text: nextText,
       selection: TextSelection.collapsed(offset: caretOffset),
-    );
-  }
-
-  void _restoreOriginalComposerText() {
-    final selection = _speechInsertionSelection;
-    if (selection == null) {
-      textController.text = _speechOriginalText;
-      textController.selection = TextSelection.collapsed(
-        offset: _speechOriginalText.length,
-      );
-      return;
-    }
-    textController.value = TextEditingValue(
-      text: _speechOriginalText,
-      selection: TextSelection.collapsed(offset: selection.start),
     );
   }
 }

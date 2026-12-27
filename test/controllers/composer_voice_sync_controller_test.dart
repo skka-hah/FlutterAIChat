@@ -16,10 +16,10 @@ void main() {
   group('ComposerVoiceSyncController', () {
     test('keeps persisted plain text stable while voice draft is active',
         () async {
-      final voiceHarness = _VoiceHarness.create();
       final textController = ComposerTextEditingController()
         ..text = '帮我安排一下今天'
         ..selection = const TextSelection.collapsed(offset: 6);
+      final voiceHarness = _VoiceHarness.create(textController);
       final composerController = ComposerDocumentController()
         ..setPlainText(textController.text);
       final syncController = ComposerVoiceSyncController(
@@ -37,17 +37,20 @@ void main() {
 
       expect(composerController.plainText, '帮我安排一下今天');
       expect(
-        composerController.nodes.whereType<SpeechComposerNode>().single.visibleText,
+        composerController.nodes
+            .whereType<SpeechComposerNode>()
+            .single
+            .visibleText,
         '明天下午三点',
       );
     });
 
     test('commits final speech transcript into plain text after session ends',
         () async {
-      final voiceHarness = _VoiceHarness.create();
       final textController = ComposerTextEditingController()
         ..text = '帮我安排一下今天'
         ..selection = const TextSelection.collapsed(offset: 6);
+      final voiceHarness = _VoiceHarness.create(textController);
       final composerController = ComposerDocumentController()
         ..setPlainText(textController.text);
       final syncController = ComposerVoiceSyncController(
@@ -85,11 +88,11 @@ class _VoiceHarness {
     required this.audio,
   });
 
-  factory _VoiceHarness.create() {
+  factory _VoiceHarness.create(ComposerTextEditingController textController) {
     final speech = _FakeSpeechToTextService();
     final audio = _FakeAudioCaptureService();
     final controller = VoiceInputController(
-      textController: ComposerTextEditingController(),
+      textController: textController,
       speechInputConfig: const SpeechInputConfig(
         enabled: true,
         provider: 'aliyun',

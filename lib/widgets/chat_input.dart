@@ -50,7 +50,8 @@ class ChatInput extends ConsumerStatefulWidget {
   ConsumerState<ChatInput> createState() => _ChatInputState();
 }
 
-class _ChatInputState extends ConsumerState<ChatInput> {
+class _ChatInputState extends ConsumerState<ChatInput>
+    with WidgetsBindingObserver {
   final GlobalKey _modelChipKey = GlobalKey();
   final GlobalKey _composerShellKey = GlobalKey();
   static const double _modelChipFontSize = 12.2;
@@ -77,6 +78,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _listenedController = ref.read(textControllerProvider);
     if (_listenedController != null) {
       ref
@@ -133,7 +135,20 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final voice = _listenedVoiceController;
+    if (voice is! VoiceInputController || !voice.state.isSessionActive) return;
+    if (state == AppLifecycleState.resumed ||
+        (state == AppLifecycleState.inactive &&
+            voice.state.phase == SpeechInputPhase.requestingPermission)) {
+      return;
+    }
+    unawaited(voice.releaseStop());
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     MobileInput.listen(null);
     _removeSlashSuggestionsOverlay();
     _listenedController?.removeListener(_handleTextChanged);
@@ -187,6 +202,17 @@ class _ChatInputState extends ConsumerState<ChatInput> {
           textController: controller,
           voiceController: voiceController,
         ).syncFromVoiceState();
+        final notice = switch (voiceController.state.errorMessage) {
+          'microphone_permission_denied' => '未获得麦克风权限，请检查系统设置',
+          'speech_input_failed' => '听写中断，请检查草稿后重试',
+          'speech_input_incomplete' => '已保留听写草稿，请核对后再发送',
+          _ => null,
+        };
+        if (notice != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(notice)),
+          );
+        }
       }
     }
     if (mounted) {
@@ -507,7 +533,8 @@ class _ChatInputState extends ConsumerState<ChatInput> {
             ? '等待工具确认'
             : '发送消息';
     final isSendButtonEnabled = isBootstrapReady &&
-        (isCancellablePhase || (!isBlockingPhase && !isAwaitingConfirmation));
+        (isCancellablePhase ||
+            (isComposerEditable && !isBlockingPhase && !isAwaitingConfirmation));
     _activeSlashSuggestions = isLocalBackend
         ? _resolveActiveSlashSuggestions(
             text: textController.text,
