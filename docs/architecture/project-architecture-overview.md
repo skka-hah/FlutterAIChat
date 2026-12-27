@@ -32,7 +32,7 @@ Android 两个产品有独立应用 ID、私有存储和系统授权。公共 Ac
 1. **确认归属。** [ChatController](../../lib/controllers/chat_controller.dart) 通过[注册表](../../lib/services/chat_backends/chat_backend_registry.dart)按会话绑定派发命令。发送、恢复、停止、分页和审批必须使用原会话及当前有效连接。切换页面只改变正在查看的会话。
 2. **预留本地主任务。** [AgentRunManager](../../lib/services/agent_run_manager.dart) 按会话保留主任务，默认允许两个执行尝试并发。[ChatSendCoordinator](../../lib/controllers/chat_send_coordinator.dart) 处理发送事务与终态。等待用户决定时保留任务、释放执行额度。恢复使用新的 `runId` 和执行依赖。详见[本地执行边界](agent-loop-boundaries-and-decoupling.md)。
 3. **准备决策。** [TurnHarness](../../lib/services/turn_harness.dart) 按当前轮次重建[模型上下文](session-context-management.md)，调用 `planNextDecision()`。主模型的 API 风格优先使用显式配置，缺省时按 URL 解析。协议转换和传输由[模型适配与运行时](provider-adapter-runtime-and-live-matrix.md)负责。
-4. **执行或挂起。** [工具注册表](../../lib/tools/default_tool_runtime_registry.dart)提供工具与能力信息。[执行器](../../lib/services/decision_tool_call_executor.dart)处理调用、授权和交互。普通工具结果回到下一轮决策。仅当满足明确请求、结果验证和结束条件时，才可直接以工具产物完成交付。最终文本经过 [TurnVerifier](../../lib/services/turn_verifier.dart) 检查。
+4. **执行或挂起。** [工具注册表](../../lib/tools/default_tool_runtime_registry.dart)提供工具与能力信息。[执行器](../../lib/services/decision_tool_call_executor.dart)按[工具批量调用与并发边界](tool-batching.md)处理调用、授权和交互。普通工具结果回到下一轮决策。仅当满足明确请求、结果验证和结束条件时，才可直接以工具产物完成交付。最终文本经过 [TurnVerifier](../../lib/services/turn_verifier.dart) 检查。
 5. **持久化与展示。** [事件和步骤](append-only-transcript.md)保留调用、结果、追问与最终回答的区别。[事件处理器](../../lib/controllers/agent_event_processor.dart)推动[流式预览](streaming-message-preview-and-projection-pipeline.md)和[工具展示](tool-presentation-event-boundary.md)。中断后只恢复可编辑内容或明确待决的交互，禁止自动重放外部动作。
 
 ## 数据与能力的归属
