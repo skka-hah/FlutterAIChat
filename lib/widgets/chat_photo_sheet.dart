@@ -143,7 +143,6 @@ class _PhotoSheetState extends State<_PhotoSheet> {
     final gap = spec.core.spacing;
     final radius = BorderRadius.circular(spec.core.radius.md);
     final photos = _photos;
-    final palette = Theme.of(context).colorScheme;
     void finish(_Choice choice) => Navigator.pop(context, choice);
     Widget action(String label, IconData icon, _Choice choice) => AppActionTile(
           icon: icon,
@@ -211,80 +210,19 @@ class _PhotoSheetState extends State<_PhotoSheet> {
                       itemBuilder: (_, i) {
                         final photo = photos[i];
                         final n = _picked.indexOf(photo) + 1;
-                        return Semantics(
-                            button: true,
-                            selected: n > 0,
-                            label: '照片 ${i + 1}',
-                            child: GestureDetector(
-                                onTap: () => setState(() {
-                                      if (n > 0) {
-                                        _picked.remove(photo);
-                                      } else {
-                                        _picked.add(photo);
-                                      }
-                                    }),
-                                child: ClipRRect(
-                                    borderRadius: radius,
-                                    child: SizedBox.square(
-                                        dimension: 110,
-                                        child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              ColoredBox(
-                                                  color: palette
-                                                      .surfaceContainerHighest,
-                                                  child: _RecentThumb(
-                                                      key: ValueKey(photo.id),
-                                                      photo: photo)),
-                                              AnimatedContainer(
-                                                  duration: context
-                                                      .motionDuration(spec
-                                                          .core.motion.quick),
-                                                  decoration: BoxDecoration(
-                                                      borderRadius: radius,
-                                                      border: n > 0
-                                                          ? Border.all(
-                                                              color: palette
-                                                                  .primary,
-                                                              width: 3)
-                                                          : null,
-                                                      color: n > 0
-                                                          ? palette.scrim
-                                                              .withValues(
-                                                                  alpha: .18)
-                                                          : null)),
-                                              Positioned(
-                                                  top: gap.xs,
-                                                  right: gap.xs,
-                                                  child: Container(
-                                                      width: 23,
-                                                      height: 23,
-                                                      alignment:
-                                                          Alignment.center,
-                                                      decoration: BoxDecoration(
-                                                          shape:
-                                                              BoxShape.circle,
-                                                          color: n > 0
-                                                              ? palette.primary
-                                                              : palette.scrim
-                                                                  .withValues(
-                                                                      alpha:
-                                                                          .2),
-                                                          border: Border.all(
-                                                              color: palette
-                                                                  .onPrimary,
-                                                              width: 1.5)),
-                                                      child: n > 0
-                                                          ? Text('$n',
-                                                              style: context.uiType(
-                                                                  12,
-                                                                  color: palette
-                                                                      .onPrimary,
-                                                                  weight:
-                                                                      FontWeight
-                                                                          .w600))
-                                                          : null)),
-                                            ])))));
+                        return RecentPhotoTile(
+                          index: i,
+                          order: n,
+                          onTap: () => setState(() {
+                            if (n > 0) {
+                              _picked.remove(photo);
+                            } else {
+                              _picked.add(photo);
+                            }
+                          }),
+                          thumbnail: _RecentThumb(
+                              key: ValueKey(photo.id), photo: photo),
+                        );
                       }))
             else if (_busy)
               Padding(
@@ -336,6 +274,94 @@ class _PhotoSheetState extends State<_PhotoSheet> {
           ] else if (widget.canAttach)
             action('添加附件', Icons.attach_file_rounded, const _Choice()),
         ]));
+  }
+}
+
+/// A recent image in the composer. The whole thumbnail toggles selection.
+class RecentPhotoTile extends StatelessWidget {
+  const RecentPhotoTile({
+    super.key,
+    required this.index,
+    required this.order,
+    required this.onTap,
+    required this.thumbnail,
+  });
+
+  /// Zero-based position in the original photo strip.
+  final int index;
+
+  /// One-based attachment order, or zero when unselected.
+  final int order;
+  final VoidCallback onTap;
+  final Widget thumbnail;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final colors = Theme.of(context).colorScheme;
+    final selected = order > 0;
+    final radius = BorderRadius.circular(spec.core.radius.md);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '照片 ${index + 1}',
+      value: selected ? '选取顺序 $order' : null,
+      child: SizedBox.square(
+        dimension: 110,
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(fit: StackFit.expand, children: [
+            ExcludeSemantics(
+              child: ColoredBox(
+                color: colors.surfaceContainerHighest,
+                child: thumbnail,
+              ),
+            ),
+            AnimatedContainer(
+              duration: context.motionDuration(spec.core.motion.quick),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: selected
+                    ? Border.all(color: colors.primary, width: 3)
+                    : null,
+                color: selected ? colors.scrim.withValues(alpha: .18) : null,
+              ),
+            ),
+            Positioned(
+              top: spec.core.spacing.xs,
+              right: spec.core.spacing.xs,
+              child: ExcludeSemantics(
+                child: Container(
+                  constraints:
+                      const BoxConstraints(minWidth: 23, minHeight: 23),
+                  padding:
+                      EdgeInsets.symmetric(horizontal: spec.core.spacing.xs),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(spec.core.radius.pill),
+                    color: selected
+                        ? colors.primary
+                        : colors.scrim.withValues(alpha: .2),
+                    border: Border.all(color: colors.onPrimary, width: 1.5),
+                  ),
+                  child: selected
+                      ? Center(
+                          widthFactor: 1,
+                          heightFactor: 1,
+                          child: Text('$order',
+                              maxLines: 1,
+                              style: context.uiType(12,
+                                  color: colors.onPrimary,
+                                  weight: FontWeight.w600)))
+                      : null,
+                ),
+              ),
+            ),
+            Material(
+                type: MaterialType.transparency, child: InkWell(onTap: onTap)),
+          ]),
+        ),
+      ),
+    );
   }
 }
 
