@@ -7,6 +7,7 @@ import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,7 +72,10 @@ class PendingDecisionButton extends ConsumerWidget {
 /// A nonmodal bottom panel anchored to the page. The conversation remains
 /// scrollable behind it. Only the current decision enters the widget tree.
 class PendingDecisionPanel extends ConsumerStatefulWidget {
-  const PendingDecisionPanel({super.key});
+  const PendingDecisionPanel({super.key, this.controlsOpacity});
+
+  /// Tracks when the chat controls are visible behind the drawer.
+  final ValueListenable<double>? controlsOpacity;
 
   @override
   ConsumerState<PendingDecisionPanel> createState() =>
@@ -81,8 +85,27 @@ class PendingDecisionPanel extends ConsumerStatefulWidget {
 class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   final _focusNode = FocusNode();
   final _panel = GlobalKey();
+  late final AppLifecycleListener _lifecycle;
+  int? _groupId;
   Object? _selection;
+  bool _automaticOpen = false;
+  final _offered = <Object>{};
   final _submissions = <Object, DecisionSubmission>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () => setState(() {}));
+    widget.controlsOpacity?.addListener(_controlsChanged);
+  }
+
+  @override
+  void didUpdateWidget(PendingDecisionPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controlsOpacity == widget.controlsOpacity) return;
+    oldWidget.controlsOpacity?.removeListener(_controlsChanged);
+    widget.controlsOpacity?.addListener(_controlsChanged);
+  }
 
   DecisionSubmission _submissionFor(Object request) {
     _submissions
@@ -102,8 +125,45 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
 
   @override
   void dispose() {
+    widget.controlsOpacity?.removeListener(_controlsChanged);
+    _lifecycle.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  bool get _controlsVisible => (widget.controlsOpacity?.value ?? 1) == 1;
+
+  void _controlsChanged() {
+    if (_controlsVisible) _offerPendingDecision(_groupId);
+  }
+
+  void _offerPendingDecision(int? groupId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_controlsVisible ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          ref.read(currentGroupProvider)?.id != groupId ||
+          ref.read(pendingDecisionExpandedProvider)) {
+        return;
+      }
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+      final drafting = ref.read(focusNodeProvider).hasFocus &&
+          ref.read(textControllerProvider).text.isNotEmpty;
+      final dictating =
+          ref.read(voiceInputControllerProvider)?.state.isSessionActive ??
+              false;
+      if (drafting || dictating) return;
+
+      final next = ref
+          .read(pendingDecisionBatchesProvider)
+          .where((batch) => !_offered.contains(batch.key))
+          .firstOrNull;
+      if (next == null) return;
+      _selection = next.key;
+      _automaticOpen = true;
+      ref.read(pendingDecisionExpandedProvider.notifier).state = true;
+    });
   }
 
   void _measure() {
@@ -123,7 +183,8 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   double _verticalTravel = 0;
 
   void _collapse() {
-    FocusManager.instance.primaryFocus?.unfocus();
+    _focusNode.unfocus();
+    _automaticOpen = false;
     ref.read(pendingDecisionExpandedProvider.notifier).state = false;
   }
 
@@ -147,13 +208,43 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final groupId = ref.watch(
+      currentGroupProvider.select((group) => group?.id),
+    );
+    if (_groupId != groupId) {
+      _groupId = groupId;
+      _selection = null;
+      _automaticOpen = false;
+      _offered.clear();
+    }
     final visible = ref.watch(pendingDecisionExpandedProvider);
-    if (!visible) return const SizedBox.expand();
     final batches = ref.watch(pendingDecisionBatchesProvider);
+    _offered.retainAll(batches.map((batch) => batch.key));
+    if (!visible) _automaticOpen = false;
     if (batches.isEmpty) return const SizedBox.expand();
+    if (!visible) {
+      if (ModalRoute.isCurrentOf(context) == false ||
+          batches.every((batch) => _offered.contains(batch.key))) {
+        return const SizedBox.expand();
+      }
+      final voice = ref.watch(voiceInputControllerProvider);
+      return ListenableBuilder(
+        listenable: Listenable.merge([
+          ref.watch(focusNodeProvider),
+          ref.watch(textControllerProvider),
+          voice,
+        ]),
+        builder: (_, __) {
+          _offerPendingDecision(groupId);
+          return const SizedBox.expand();
+        },
+      );
+    }
+    _offered.addAll(batches.map((batch) => batch.key));
     final total = ref.watch(pendingDecisionCountProvider);
     final batch = batches.firstWhere((b) => b.key == _selection,
         orElse: () => batches.first);
+    _selection = batch.key;
     final withinBatch = ref
         .watch(questionCardDraftsProvider.select(
           (drafts) => drafts[batch.key]?.currentQuestionIndex ?? 0,
@@ -169,9 +260,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final motion = spec.core.motion;
     final duration = context.motionDuration(motion.quick);
     final corners = BorderRadius.circular(spec.core.radius.lg + gap.md);
-    final groupId =
-        ref.watch(currentGroupProvider.select((group) => group?.id));
-
+    final primaryFocus = FocusManager.instance.primaryFocus;
     // Reconnecting may reuse the same display key. The controller accepts
     // only the live reference, so never carry a busy state to a replacement.
     final request = (
@@ -280,7 +369,9 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
         ),
         clipBehavior: Clip.antiAlias,
         child: Focus(
-          autofocus: true,
+          autofocus: !_automaticOpen ||
+              primaryFocus == null ||
+              primaryFocus is FocusScopeNode,
           focusNode: _focusNode,
           onKeyEvent: (node, event) {
             if (event is! KeyDownEvent) return KeyEventResult.ignored;

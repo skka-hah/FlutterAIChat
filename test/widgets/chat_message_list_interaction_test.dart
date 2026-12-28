@@ -58,10 +58,7 @@ void main() {
       ),
     );
 
-    expect(find.byType(AskUserQuestionCard), findsNothing);
-    await tester.tap(find.byType(PendingDecisionButton));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.text('Details from DSH'), findsOneWidget);
     expect(find.text('取消问答'), findsOneWidget);
@@ -134,10 +131,7 @@ void main() {
       ),
     );
 
-    expect(find.byType(AskUserQuestionCard), findsNothing);
-    await tester.tap(find.byType(PendingDecisionButton));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.byType(AskUserQuestionTimelineCard), findsNothing);
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
@@ -835,9 +829,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.byType(AskUserQuestionCard), findsNothing);
-    await tester.tap(find.byType(PendingDecisionButton));
-    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.byType(AskUserQuestionTimelineCard), findsNothing);
@@ -924,10 +915,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.byType(AskUserQuestionCard), findsNothing);
-    await tester.tap(find.byType(PendingDecisionButton));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     final panel = find.byKey(const ValueKey('pending-decision-panel'));
     final panelScroll = tester.state<ScrollableState>(

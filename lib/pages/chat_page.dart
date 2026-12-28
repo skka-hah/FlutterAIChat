@@ -467,7 +467,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     ),
                   FadeTransition(
                     opacity: _controls,
-                    child: const PendingDecisionPanel(),
+                    child:
+                        PendingDecisionPanel(controlsOpacity: _controlsOpacity),
                   ),
                 ],
               )),

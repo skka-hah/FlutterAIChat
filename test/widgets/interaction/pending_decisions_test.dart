@@ -85,41 +85,128 @@ void main() {
         .state = const [_form, _approval];
   });
 
-  Future<void> mount(WidgetTester tester,
-      {bool reduce = false, double? scale}) async {
+  Future<void> mount(
+    WidgetTester tester, {
+    bool reduce = false,
+    double? scale,
+    Widget? editor,
+  }) async {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       container.dispose();
     });
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        theme: reduce ? AppTheme.dark() : AppTheme.light(),
-        home: MediaQuery(
-          data: MediaQueryData.fromView(tester.view).copyWith(
-            disableAnimations: reduce,
-            textScaler: TextScaler.linear(scale ?? (reduce ? 1.4 : 1)),
-          ),
-          child: const Scaffold(
-            body: Stack(children: [
-              Align(
-                  alignment: Alignment.bottomRight,
-                  child: PendingDecisionButton()),
-              PendingDecisionPanel(),
-            ]),
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: reduce ? AppTheme.dark() : AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData.fromView(tester.view).copyWith(
+              disableAnimations: reduce,
+              textScaler: TextScaler.linear(scale ?? (reduce ? 1.4 : 1)),
+            ),
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  if (editor != null) editor,
+                  const Align(
+                    alignment: Alignment.bottomRight,
+                    child: PendingDecisionButton(),
+                  ),
+                  const PendingDecisionPanel(),
+                ],
+              ),
+            ),
           ),
         ),
       ),
-    ));
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('pending questions open without a tap and can be collapsed', (
+    tester,
+  ) async {
+    await mount(tester);
+    expect(panel, findsOneWidget);
+    expect(find.text('更想沿着哪种街道走？'), findsOneWidget);
+    expect(open, findsNothing);
+    await tester.tap(find.byTooltip('收起待处理事项'));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
     expect(find.byTooltip('待处理 3 项'), findsOneWidget);
     expect(tester.getSize(open).shortestSide, greaterThanOrEqualTo(44));
     final icon = tester.widget<Icon>(find.byIcon(AppChatIcon.pending.icon));
     expect(icon.size, AppChatIcon.pending.size);
-    expect(panel, findsNothing);
-    await tester.tap(open);
+
+    // A refreshed list of the same requests does not undo dismissal.
+    final pending = container.read(
+      chatBackendPendingInteractionsForSessionProvider(1).notifier,
+    );
+    pending.state = [_form, _approval];
     await tester.pumpAndSettle();
-    expect(open, findsNothing);
-  }
+    expect(panel, findsNothing);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('a new approval opens after the user finishes editing a draft', (
+    tester,
+  ) async {
+    final pending = container.read(
+      chatBackendPendingInteractionsForSessionProvider(1).notifier,
+    );
+    pending.state = const [];
+    final focus = container.read(focusNodeProvider);
+    final editor = container.read(textControllerProvider);
+    await mount(
+      tester,
+      editor: TextField(focusNode: focus, controller: editor),
+    );
+    await tester.enterText(find.byType(TextField), '另一个草稿');
+    await tester.pump();
+    pending.state = const [_approval];
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(focus.hasFocus, isTrue);
+    expect(open, findsOneWidget);
+
+    focus.unfocus();
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    expect(find.text('仅本次允许'), findsOneWidget);
+    expect(editor.text, '另一个草稿');
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('a different request opens after a manually dismissed question',
+      (tester) async {
+    final pending = container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier);
+    pending.state = const [_form];
+    await mount(tester);
+    await tester.tap(find.byTooltip('收起待处理事项'));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+
+    pending.state = const [_form, _approval];
+    await tester.pumpAndSettle();
+    expect(find.text('仅本次允许'), findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('only offers pending requests in the selected conversation', (
+    tester,
+  ) async {
+    final group = container.read(currentGroupProvider.notifier);
+    group.state = ChatGroup(id: 2, backendId: 'dsh', title: '另一对话');
+    await mount(tester);
+    expect(panel, findsNothing);
+
+    group.state = ChatGroup(id: 1, backendId: 'dsh', title: '路线');
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
 
   testWidgets('arrow keys move the caret without changing the current question',
       (tester) async {
@@ -432,9 +519,7 @@ void main() {
     container.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 1, backendId: 'dsh', title: '路线');
     await tester.pumpAndSettle();
-    expect(panel, findsNothing);
-    await tester.tap(open);
-    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
     expect(find.text('早晨'), findsOneWidget);
     expect(recorder.actions, isEmpty);
   });

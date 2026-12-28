@@ -12,6 +12,7 @@
 | 长对话 | 对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估大库正文扫描、单轮超长内容及分页慢帧。Web 仍需解码整份本地记录。 |
 | 可视化与小应用 | 复查 `create_visualization` 从流式预览到最终展示时的加载闪烁和 WebView 底部留白。对照[小应用设计](superpowers/specs/2026-12-27-html-applications.md)，检查 `create_application` 打开后的控件和两类成果的样式一致性。 |
 | 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |
+| 聊天工具与待办展示 | 在真机复核写入和编辑结果默认收起，以及当前会话待办自动打开、编辑与收音时延后、手动收起和跨会话恢复。见[聊天交互规范](../.agents/skills/flutter-ui-design/references/chat-interaction-standard.md)。 |
 
 ## 后续设计与评估
 
@@ -19,7 +20,6 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 
 | 方向 | 待评估项 |
 | --- | --- |
-| 聊天工具与待办展示 | 按[交互优化提案](superpowers/specs/2026-12-28-development-proposals.md#聊天工具与待办展示)将写入和编辑结果默认收起，将权限申请和待回答问题默认弹出。 |
 | Labs Android OS Agent | 按 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)验证 Android 真机跨 App 任务、用户接管和结果回执。计算环境继续按 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)独立评估。 |
 | 附件 | iOS 已支持系统文件打开，独立分享扩展和扫描件 OCR 仍待评估。 |
 | 跨任务证据复用 | 本地任务内的补充保留同轮网页来源，失败后的接续草稿以已提交输入和步骤记录为准。跨任务复用仍需评估时效性、重复执行与上下文开销。 |

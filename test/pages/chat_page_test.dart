@@ -21,7 +21,6 @@ import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
-import 'package:ai_chat/widgets/interaction/pending_decisions.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -973,7 +972,7 @@ void main() {
     );
   });
 
-  testWidgets('chat page opens active question outside timeline from composer',
+  testWidgets('chat page automatically opens a question outside the timeline',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -1032,9 +1031,6 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(AskUserQuestionCard), findsNothing);
-    await tester.tap(find.byType(PendingDecisionButton));
-    await tester.pump();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
   });
@@ -1115,7 +1111,7 @@ void main() {
   });
 
   testWidgets(
-      'chat page opens tool confirmation from composer',
+      'chat page automatically opens the tool confirmation',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -1162,9 +1158,6 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(ToolConfirmationBottomBar), findsNothing);
-    await tester.tap(find.byType(PendingDecisionButton));
-    await tester.pump();
     expect(find.byType(ToolConfirmationBottomBar), findsOneWidget);
     expect(
         find.descendant(
