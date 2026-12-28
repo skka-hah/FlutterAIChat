@@ -18,6 +18,8 @@ CLI = Path("node_modules/@deepseek-ai/dsh/lib/bin.js")
 SYSTEM = Path("node_modules/@deepseek-ai/node-addon-system/lib")
 JSONL = Path("node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib")
 LOADER = Path("node_modules/node-addon-require-builtin/lib/index.js")
+WEB_PRESETS = Path("node_modules/@deepseek-ai/dsh-web-app/presets")
+BASE_PATCH = Path("node_modules/@deepseek-ai/dsh-base/cordis.patch.yml")
 
 
 def digest(path):
@@ -89,6 +91,33 @@ function publishAndroid(source, destination) {{
     return contents.encode()
 
 
+def restricted_preset(path, name):
+    """Use a small, reviewed tool catalog for the Labs stability experiment."""
+    original = path.read_text()
+    if f"id: preset-{name}" not in original or f"id: {name}\n" not in original:
+        raise ValueError(f"Unexpected DSH preset: {name}")
+    return f"""- insert:
+    - id: preset-{name}
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: {name}
+        order: 1
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a helpful assistant powered by the {{{{model}}}} model.
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: false
+""".encode()
+
+
 def stage(args):
     flock_source, payload, node, headers = (
         path.resolve(strict=True) for path in
@@ -144,7 +173,19 @@ def stage(args):
             JSONL / "worker.cjs": patch_jsonl(payload / JSONL / "worker.cjs", worker=True),
             SYSTEM / "system-android-arm64.node": (work / "system-android-arm64.node").read_bytes(),
             JSONL / "publish-android.node": (work / "publish-android.node").read_bytes(),
+            BASE_PATCH: replace_exact(
+                payload / BASE_PATCH,
+                "    - id: plugin-manager\n"
+                "      name: '@deepseek-ai/dsh-plugin-manager'\n"
+                '      disabled: !!js "!ctx.get(\'profileContext\')"',
+                "    - id: plugin-manager\n"
+                "      name: '@deepseek-ai/dsh-plugin-manager'\n"
+                "      disabled: true",
+            ).encode(),
         }
+        for name in ("standard", "ptc", "minimal", "cordis"):
+            preset = WEB_PRESETS / f"{name}.patch.yml"
+            overlays[preset] = restricted_preset(payload / preset, name)
         archive = work / "dsh-android.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
             for source in files(payload, payload / "node_modules"):

@@ -10,9 +10,11 @@ internal class ProductChannels {
 
     fun attach(messenger: BinaryMessenger, context: () -> Context) {
         detach()
-        channel = MethodChannel(messenger, "ai_chat/dsh_android_host").also {
-            it.setMethodCallHandler { call, result ->
-                AndroidDshHost.handle(context(), call, result)
+        val current = MethodChannel(messenger, "ai_chat/dsh_android_host")
+        channel = current
+        current.setMethodCallHandler { call, result ->
+            AndroidDshHost.handle(context(), call, result) { runId ->
+                if (channel === current) current.invokeMethod("hostExited", runId)
             }
         }
     }

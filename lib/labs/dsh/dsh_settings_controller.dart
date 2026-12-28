@@ -1,4 +1,5 @@
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'dsh_connection_providers.dart';
@@ -43,6 +44,7 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
   DshSettingsController(this._ref) : super(DshSettingsAction.idle);
 
   final Ref _ref;
+  int _startAttempt = 0;
 
   DshDebugConnection? get _connection => _ref.read(dshDebugConnectionProvider);
 
@@ -68,17 +70,35 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
             DshHostStatus.ready) {
       return;
     }
+    final attempt = ++_startAttempt;
     state = DshSettingsAction.starting;
     final DshDebugConnection config;
     try {
-      config = await startAndroidDshHost(_ref.read(dshApiKeyProvider));
+      final key = await _ref.read(dshApiKeyProvider.future);
+      if (!mounted || attempt != _startAttempt) return;
+      config = await startAndroidDshHost(key);
     } on Exception {
-      if (mounted) state = DshSettingsAction.startFailed;
+      if (mounted && attempt == _startAttempt) {
+        state = DshSettingsAction.startFailed;
+      }
       return;
     }
-    if (!mounted) return;
+    if (!mounted || attempt != _startAttempt) return;
     state = DshSettingsAction.idle;
     await connect(config);
+  }
+
+  /// Cancels preparation without accepting a late startup response.
+  Future<void> cancelStart() async {
+    if (state != DshSettingsAction.starting) return;
+    ++_startAttempt;
+    state = DshSettingsAction.stopping;
+    try {
+      await stopAndroidDshHost();
+      if (mounted) state = DshSettingsAction.idle;
+    } on Exception {
+      if (mounted) state = DshSettingsAction.stopFailed;
+    }
   }
 
   /// A change of host always requires an explicit disconnect first.
@@ -86,6 +106,7 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
     if (state.pending || _connection != null) return;
     state = DshSettingsAction.idle;
     _ref.read(dshDebugConnectionProvider.notifier).replace(config);
+    if (!identical(_connection, config)) return;
     await _verifyAndRefresh(config);
   }
 
@@ -100,13 +121,18 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
   }
 
   Future<void> _verifyAndRefresh(DshDebugConnection config) async {
+    final elapsed = Stopwatch()..start();
     final attempt = _ref.read(dshConnectionVerificationProvider.future);
     try {
       await attempt;
     } catch (_) {
+      Logger.trace('DshHost', 'gateway.verify.failed',
+          data: {'elapsedMs': elapsed.elapsedMilliseconds});
       // The provider exposes the error. Never display a raw endpoint failure.
       return;
     }
+    Logger.trace('DshHost', 'gateway.verify.ready',
+        data: {'elapsedMs': elapsed.elapsedMilliseconds});
     if (!mounted ||
         !identical(config, _connection) ||
         !identical(

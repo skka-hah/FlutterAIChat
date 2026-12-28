@@ -31,7 +31,7 @@ void main() {
       overrides: [
         dshAndroidHostStatusProvider.overrideWith((ref) async =>
             embedded ? DshHostStatus.ready : DshHostStatus.unsupported),
-        dshApiKeyProvider.overrideWithValue(''),
+        dshApiKeyProvider.overrideWith((ref) async => ''),
         dshHostBusyProvider.overrideWithValue(busy),
         dshConnectionVerificationProvider
             .overrideWith((ref) async => verify?.call()),

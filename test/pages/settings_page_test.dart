@@ -396,9 +396,14 @@ void main() {
     final start = Completer<void>();
     final verified = Completer<void>();
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readCredential') return '';
       expect(call.method, 'start');
       await start.future;
-      return {'launchUrl': 'http://127.0.0.1/?token=test', 'hostId': 'test'};
+      return {
+        'launchUrl': 'http://127.0.0.1/?token=test',
+        'hostId': 'test',
+        'runId': 'run-test'
+      };
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await _pumpSettingsPage(
@@ -453,7 +458,7 @@ void main() {
       expect(await frame(), isNot(orderedEquals(next)));
     }
 
-    expect(tester.widget<TextButton>(startButton).onPressed, isNull);
+    expect(tester.widget<TextButton>(startButton).onPressed, isNotNull);
     await expectRunning('端内 DSH');
 
     start.complete();

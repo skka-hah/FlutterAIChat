@@ -58,6 +58,7 @@ final _statusProvider = Provider((ref) {
     connection == null ? null : ref.watch(dshConnectionVerificationProvider),
     ref.watch(dshSettingsControllerProvider),
     ref.watch(dshVerifiedProvider),
+    ref.watch(dshHostExitedProvider),
   );
 });
 
@@ -65,7 +66,7 @@ final _statusProvider = Provider((ref) {
 /// the management sheet is dismissed while the Android host is starting.
 class _Status {
   const _Status(this.connection, this.host, this.verification, this.action,
-      this.verified);
+      this.verified, this.exited);
   final DshDebugConnection? connection;
   final AsyncValue<DshHostStatus> host;
   final AsyncValue<void>? verification;
@@ -73,6 +74,7 @@ class _Status {
 
   bool get embedded => connection?.isEmbedded == true;
   final bool verified;
+  final bool exited;
   bool get verifying => verification?.isLoading == true;
   bool get working => action.pending || verifying || host.isLoading;
   String? get hostIssue => host.isLoading
@@ -103,8 +105,14 @@ class _Status {
 
   String get summary {
     if (actionMessage != null) return actionMessage!;
-    if (connection == null) return hostIssue ?? 'DSH 未连接';
-    final origin = embedded ? '端内 DSH' : '远端 DSH · ${connection!.origin.host}';
+    if (connection == null) {
+      return exited ? '端内 DSH 已退出，请重新启动' : hostIssue ?? 'DSH 未连接';
+    }
+    final origin = embedded
+        ? connection!.usedFallback
+            ? '端内 DSH · 已回退版本'
+            : '端内 DSH'
+        : '远端 DSH · ${connection!.origin.host}';
     return '$origin · $verificationLabel';
   }
 }

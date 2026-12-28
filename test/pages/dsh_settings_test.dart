@@ -37,6 +37,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final scope = ProviderContainer(overrides: [
       ...labsOverrides(),
+      dshSettingsRepositoryProvider
+          .overrideWithValue(_MemoryDshSettingsRepository()),
       sharedPreferencesProvider
           .overrideWithValue(await SharedPreferences.getInstance()),
       dshAndroidHostStatusProvider.overrideWith((ref) async => host),
@@ -281,10 +283,13 @@ void main() {
     await tester.tap(start);
     await tester.tap(start);
     await expectPending('正在启动端内 DSH');
-    expect(tester.widget<TextButton>(start).onPressed, isNull);
+    expect(tester.widget<TextButton>(start).onPressed, isNotNull);
+    expect(
+        find.descendant(of: start, matching: find.text('取消')), findsOneWidget);
     started.complete({
       'launchUrl': 'http://127.0.0.1/?token=private-launch-token',
       'hostId': 'test',
+      'runId': 'run-test',
     });
     await tester.pump();
     await expectPending('正在验证');
@@ -294,6 +299,37 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('已验证')), findsWidgets);
     expect(progress, findsNothing);
     expect(scope.read(dshDefaultForNewChatsProvider), isFalse);
+  });
+
+  testWidgets('cancelling startup ignores a late host response',
+      (tester) async {
+    const channel = MethodChannel('ai_chat/dsh_android_host');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final started = Completer<Map<String, String>>();
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'start') return started.future;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final scope = await pumpLabs(tester, host: DshHostStatus.ready);
+    await tap(tester, overview);
+    await tester.tap(start);
+    await tester.pump();
+    await tester.pump();
+    expect(calls, ['start']);
+    await tester.tap(start);
+    await tester.pump();
+    started.complete({
+      'launchUrl': 'http://127.0.0.1/?token=test',
+      'hostId': 'test',
+      'runId': 'late-run',
+    });
+    await tester.pumpAndSettle();
+    expect(calls, ['start', 'stop']);
+    expect(scope.read(dshDebugConnectionProvider), isNull);
+    expect(scope.read(dshSettingsControllerProvider), DshSettingsAction.idle);
   });
 
   testWidgets('key editing is separate from starting and stopping the host',
@@ -306,7 +342,11 @@ void main() {
       if (call.method == 'stop') return null;
       expect(call.arguments, {'apiKey': 'test-key'});
       if (calls.length == 1) throw PlatformException(code: 'start_failed');
-      return {'launchUrl': 'http://127.0.0.1/?token=test', 'hostId': 'test'};
+      return {
+        'launchUrl': 'http://127.0.0.1/?token=test',
+        'hostId': 'test',
+        'runId': 'run-test'
+      };
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final scope = await pumpLabs(tester, host: DshHostStatus.ready);
@@ -314,7 +354,7 @@ void main() {
     await tap(tester, find.text('DeepSeek API Key'));
     await tester.enterText(find.byType(TextField), ' test-key ');
     await tap(tester, find.text('保存'));
-    expect(scope.read(dshApiKeyProvider), 'test-key');
+    expect(await scope.read(dshApiKeyProvider.future), 'test-key');
     expect(calls, isEmpty);
     await tap(tester, start);
     expect(find.text('端内 DSH 启动失败，请重试'), findsWidgets);
@@ -324,8 +364,18 @@ void main() {
     await tap(tester, disconnect);
     expect(calls, ['start', 'start', 'stop']);
     expect(scope.read(dshDebugConnectionProvider), isNull);
-    expect(scope.read(dshApiKeyProvider), 'test-key');
+    expect(await scope.read(dshApiKeyProvider.future), 'test-key');
   });
+}
+
+class _MemoryDshSettingsRepository implements DshSettingsRepository {
+  String _key = '';
+
+  @override
+  Future<String> getDshApiKey() async => _key;
+
+  @override
+  Future<void> setDshApiKey(String apiKey) async => _key = apiKey;
 }
 
 class _HistoryProbe extends Fake implements ChatController {

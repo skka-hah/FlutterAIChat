@@ -71,7 +71,7 @@ void main() {
       if (key != null) {
         stage = 'configure embedded test credential';
         final repository = container.read(dshSettingsRepositoryProvider);
-        final original = repository.getDshApiKey();
+        final original = await repository.getDshApiKey();
         restoreKey = () => repository.setDshApiKey(original);
         await tapVisible(find.text('DeepSeek API Key'));
         final input =
@@ -85,7 +85,7 @@ void main() {
             tester,
             () =>
                 input.evaluate().isEmpty &&
-                container.read(dshApiKeyProvider) == key &&
+                container.read(dshApiKeyProvider).valueOrNull == key &&
                 embedded.evaluate().isNotEmpty &&
                 tester.widget<TextButton>(embedded).onPressed != null);
       }
@@ -110,6 +110,8 @@ void main() {
               ? const Duration(seconds: 55)
               : const Duration(minutes: 6));
       expect(container.read(dshDebugConnectionProvider)?.isEmbedded, isTrue);
+      expect(container.read(dshDebugConnectionProvider)?.usedFallback, isFalse,
+          reason: 'The current bundle must pass verification');
       expect(container.read(dshDefaultForNewChatsProvider), isFalse);
       if (restoreKey != null) {
         await restoreKey();

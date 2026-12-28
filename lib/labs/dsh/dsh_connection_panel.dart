@@ -25,6 +25,9 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
     final gap = spec.core.spacing;
     final motion = spec.core.motion;
     final active = status.connection;
+    final credential = status.host.valueOrNull == DshHostStatus.ready
+        ? ref.watch(dshApiKeyProvider)
+        : null;
     final canChoose = status.verified && !status.action.pending;
     final editor = _editor;
     final editing = editor != null && active == null;
@@ -32,7 +35,7 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
         ? _CredentialForm(
             editor: editor,
             initial:
-                editor == _Editor.remote ? '' : ref.read(dshApiKeyProvider),
+                editor == _Editor.remote ? '' : credential?.valueOrNull ?? '',
             onCancel: () => _edit(null),
             onConnect: (connection) {
               _edit(null);
@@ -47,7 +50,7 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (active == null)
-                ..._availableHosts(status, actions)
+                ..._availableHosts(status, actions, credential)
               else
                 _activeHost(status, actions, active),
               SizedBox(height: gap.xs),
@@ -87,7 +90,8 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
     );
   }
 
-  List<Widget> _availableHosts(_Status status, DshSettingsController actions) {
+  List<Widget> _availableHosts(_Status status, DshSettingsController actions,
+      AsyncValue<String>? credential) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final available = !status.action.pending;
@@ -121,26 +125,48 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
             trailing: status.hostIssue == null
                 ? TextButton(
                     key: const ValueKey('dsh-embedded-start'),
-                    onPressed: available ? actions.start : null,
+                    onPressed: status.action == DshSettingsAction.starting
+                        ? actions.cancelStart
+                        : available &&
+                                credential?.hasValue == true &&
+                                credential?.hasError == false
+                            ? actions.start
+                            : null,
                     style: TextButton.styleFrom(
                       foregroundColor: spec.workflowRunning,
                       backgroundColor: spec.paper,
                     ),
-                    child: const Text('启动'),
+                    child: Text(status.action == DshSettingsAction.starting
+                        ? '取消'
+                        : '启动'),
                   )
                 : const SizedBox.shrink(),
           ),
           if (status.hostIssue == null)
             SettingsRow(
               title: 'DeepSeek API Key',
-              subtitle: keyMessage ? status.actionMessage : null,
+              subtitle: credential?.hasError == true
+                  ? '无法读取密钥，点击重试'
+                  : keyMessage
+                      ? status.actionMessage
+                      : null,
               leading: status.action == DshSettingsAction.saving
                   ? _working
                   : const Icon(Icons.key_rounded),
               trailing: Text(
-                  ref.watch(dshApiKeyProvider).isEmpty ? '未设置' : '已设置',
+                  credential?.isLoading == true
+                      ? '读取中'
+                      : credential?.hasError == true
+                          ? '读取失败'
+                          : (credential?.valueOrNull ?? '').isEmpty
+                              ? '未设置'
+                              : '已设置',
                   style: context.captionStyle),
-              onTap: available ? () => _edit(_Editor.apiKey) : null,
+              onTap: !available || credential?.isLoading == true
+                  ? null
+                  : credential?.hasError == true
+                      ? () => ref.invalidate(dshApiKeyProvider)
+                      : () => _edit(_Editor.apiKey),
             ),
         ],
       ),
@@ -162,7 +188,11 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
         children: [
           SettingsRow(
             title: status.verificationLabel,
-            subtitle: status.embedded ? '端内 DSH' : connection.origin.toString(),
+            subtitle: status.embedded
+                ? connection.usedFallback
+                    ? '端内 DSH · 已回退版本'
+                    : '端内 DSH'
+                : connection.origin.toString(),
             leading:
                 status.verifying && status.action != DshSettingsAction.stopping
                     ? _working

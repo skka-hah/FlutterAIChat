@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'dsh_endpoint_policy.dart';
+
 /// Named arguments and JSON objects returned by DSH Gateway.
 typedef DshJson = Map<String, dynamic>;
 
@@ -38,8 +40,7 @@ final class DshGatewayTransport implements DshTransport {
   DshGatewayTransport({required Uri origin, required String token})
       : _origin = origin,
         _token = token {
-    if (!{'http', 'https'}.contains(origin.scheme) ||
-        origin.host.isEmpty ||
+    if (!isAllowedDshOrigin(origin) ||
         origin.userInfo.isNotEmpty ||
         (origin.path.isNotEmpty && origin.path != '/') ||
         origin.hasQuery ||
