@@ -19,6 +19,7 @@ React、Three.js、DSH 深入接入、Subagent、Personal Agent、Skill 和 MCP 
 
 | 方向 | 待评估项 |
 | --- | --- |
+| 聊天工具与待办展示 | 按[交互优化提案](superpowers/specs/2026-12-28-development-proposals.md#聊天工具与待办展示)将写入和编辑结果默认收起，将权限申请和待回答问题默认弹出。 |
 | Labs Linux 与设备操作 | 按 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)分别评估计算环境与经授权的设备操作。 |
 | 附件 | iOS 已支持系统文件打开，独立分享扩展和扫描件 OCR 仍待评估。 |
 | 跨任务证据复用 | 本地任务内的补充保留同轮网页来源，失败后的接续草稿以已提交输入和步骤记录为准。跨任务复用仍需评估时效性、重复执行与上下文开销。 |
