@@ -11,25 +11,49 @@ import UserNotifications
 
   override func application(_ app: UIApplication, open url: URL,
       options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-    if mobileInput?.receive(url) == true { return true }
+    if receiveFile(url) { return true }
     return super.application(app, open: url, options: options)
   }
 
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
-    if let registrar = registrar(forPlugin: "ChatNavigationButtons") {
+  /// Install channels after the scene has created its Flutter view controller.
+  func configureFlutter(_ controller: FlutterViewController) {
+    GeneratedPluginRegistrant.register(with: controller)
+    if let registrar = controller.registrar(forPlugin: "ChatNavigationButtons") {
       ChatNavigationButtons.register(with: registrar)
     }
-    if let controller = window?.rootViewController as? FlutterViewController {
-      taskNotifications = TaskNotifications(controller)
-      mobileInput = MobileInput(controller)
-      applicationVision = ApplicationVision(controller)
-      speechBridge = AppleSpeechBridge(controller)
+    taskNotifications = TaskNotifications(controller)
+    mobileInput = MobileInput(controller)
+    applicationVision = ApplicationVision(controller)
+    speechBridge = AppleSpeechBridge(controller)
+  }
+
+  /// Accept system document handoffs through either application or scene callbacks.
+  func receiveFile(_ url: URL) -> Bool {
+    mobileInput?.receive(url) == true
+  }
+}
+
+/// Own the Flutter window and forward scene lifecycle events to Flutter.
+@objc class SceneDelegate: FlutterSceneDelegate {
+  override func scene(
+    _ scene: UIScene, willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+    guard let app = UIApplication.shared.delegate as? AppDelegate,
+          let controller = window?.rootViewController as? FlutterViewController else { return }
+    app.configureFlutter(controller)
+    for context in connectionOptions.urlContexts {
+      _ = app.receiveFile(context.url)
     }
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    let app = UIApplication.shared.delegate as? AppDelegate
+    let remaining = URLContexts.filter { app?.receiveFile($0.url) != true }
+    if !remaining.isEmpty {
+      super.scene(scene, openURLContexts: Set(remaining))
+    }
   }
 }
 
