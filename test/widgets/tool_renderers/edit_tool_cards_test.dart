@@ -45,7 +45,7 @@ void main() {
       expect(find.text('300 -> 316 字符'), findsNothing);
       expect(find.text('已编辑文件：lib/main.dart'), findsNothing);
       expect(find.text('查看详情'), findsNothing);
-      expect(find.byType(FileChangePreview), findsOneWidget);
+      expect(find.byType(FileChangePreview), findsNothing);
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.edit);
       expect(mark.running, isFalse);
@@ -141,6 +141,8 @@ void main() {
       expect(find.text('已修改'), findsOneWidget);
       expect(find.text('lib/main.dart'), findsOneWidget);
       expect(find.text('EDIT'), findsNothing);
+      await tester.tap(find.byTooltip('展开文件更改'));
+      await tester.pumpAndSettle();
       expect(find.byType(FileChangePreview), findsOneWidget);
       expect(find.text('-'), findsWidgets);
       expect(find.text('+'), findsWidgets);

@@ -52,7 +52,15 @@ void main() {
       expect(find.text('查看详情'), findsNothing);
       expect(find.text('postWriteData'), findsNothing);
       expect(find.text('formatted: true'), findsNothing);
+      expect(find.byType(FileChangePreview), findsNothing);
+      final expand = find.byTooltip('展开文件更改');
+      expect(tester.getSize(expand).height, greaterThanOrEqualTo(44));
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
       expect(find.byType(FileChangePreview), findsOneWidget);
+      await tester.tap(find.byTooltip('收起文件更改'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FileChangePreview), findsNothing);
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.write);
       expect(mark.running, isFalse);
@@ -151,6 +159,8 @@ void main() {
 
       expect(find.text('已写入'), findsOneWidget);
       expect(find.text('docs/plan.md'), findsOneWidget);
+      await tester.tap(find.byTooltip('展开文件更改'));
+      await tester.pumpAndSettle();
       expect(find.byType(FileChangePreview), findsOneWidget);
       expect(_findCode('header 1'), findsOneWidget);
       expect(_findCode('const oldValue = 1;'), findsOneWidget);
