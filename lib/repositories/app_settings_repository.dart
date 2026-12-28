@@ -14,6 +14,7 @@ import '../models/llm/llm_provider_model.dart';
 import '../models/llm/llm_selection_state.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/speech/speech_input_config.dart';
+import '../services/model_profile_resolver.dart';
 import 'llm_local_defaults.dart';
 
 class AppSettingsRepository {
@@ -412,7 +413,8 @@ class AppSettingsRepository {
 
   /// Only the reading preference persists, never a particular turn's disclosure.
   TurnPresentationMode get turnPresentationMode =>
-      _preferences.getString(_turnPresentationKey) == TurnPresentationMode.detailed.name
+      _preferences.getString(_turnPresentationKey) ==
+              TurnPresentationMode.detailed.name
           ? TurnPresentationMode.detailed
           : TurnPresentationMode.smart;
 
@@ -574,6 +576,7 @@ class AppSettingsRepository {
       apiUrl: resolvedProvider.baseUrl,
       model: resolvedModel.id,
       apiStyle: resolvedApiStyle,
+      modelSettings: resolvedModel,
       additionalConfig: {
         ...additionalConfig,
         'llm.selected_provider_id': resolvedProvider.id,
@@ -581,7 +584,7 @@ class AppSettingsRepository {
         'llm.selected_api_style': resolvedApiStyle.name,
         'llm.selected_base_url': resolvedProvider.baseUrl,
         'llm.selected_model_supports_image_input':
-            resolvedModel.supportsImageInput,
+            ModelProfileResolver.supportsImageInput(resolvedModel),
         'llm.runtime_selected_model_supports_image_input':
             await getRuntimeImageInputSupport(
           providerId: resolvedProvider.id,

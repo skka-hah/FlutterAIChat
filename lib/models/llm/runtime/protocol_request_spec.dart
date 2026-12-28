@@ -28,20 +28,34 @@ class JsonProtocolRequestSpec extends ProtocolRequestSpec {
 class ChatCompletionsRequestSpec extends ProtocolRequestSpec {
   const ChatCompletionsRequestSpec({
     required this.request,
+    this.additionalFields = const {},
   });
 
   /// Typed chat completions request passed directly to `openai_dart`.
   final oai.ChatCompletionCreateRequest request;
+
+  /// Native fields not yet represented by the SDK.
+  final Map<String, dynamic> additionalFields;
+
+  Map<String, dynamic> get payload =>
+      {...request.toJson(), ...additionalFields};
 }
 
 /// Request spec for OpenAI Responses SDK execution.
 class ResponsesRequestSpec extends ProtocolRequestSpec {
   const ResponsesRequestSpec({
     required this.request,
+    this.additionalFields = const {},
   });
 
   /// Typed responses request passed directly to `openai_dart`.
   final oai.CreateResponseRequest request;
+
+  /// Native fields not yet represented by the SDK.
+  final Map<String, dynamic> additionalFields;
+
+  Map<String, dynamic> get payload =>
+      {...request.toJson(), ...additionalFields};
 }
 
 /// Request spec for Anthropic Messages SDK execution.

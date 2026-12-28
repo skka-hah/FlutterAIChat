@@ -113,6 +113,8 @@ ImageGenerator buildOpenAIImageGenerator({
     required String? model,
     required String size,
     required String? quality,
+    String? format,
+    String? background,
     String? provider,
     String? apiKey,
     String? baseUrl,
@@ -131,7 +133,7 @@ ImageGenerator buildOpenAIImageGenerator({
     final resolvedModel =
         (model == null || model.trim().isEmpty) ? 'gpt-image-2' : model.trim();
     final resolvedQuality =
-        (quality == null || quality.trim().isEmpty) ? 'low' : quality.trim();
+        (quality == null || quality.trim().isEmpty) ? 'medium' : quality.trim();
 
     final endpoint = _resolveOpenAIImagesEndpoint(baseUrl);
     if (endpoint == null) {
@@ -156,6 +158,8 @@ ImageGenerator buildOpenAIImageGenerator({
           'prompt': prompt,
           'size': size,
           'quality': resolvedQuality,
+          if (format != null) 'output_format': format,
+          if (background != null) 'background': background,
         }),
       );
 
@@ -196,10 +200,16 @@ ImageGenerator buildOpenAIImageGenerator({
           if (b64 is! String || b64.trim().isEmpty) {
             continue;
           }
-          final fileName = 'generated-image-${i + 1}.png';
+          final extension = switch (format) {
+            'jpeg' => 'jpeg',
+            'webp' => 'webp',
+            _ => 'png',
+          };
+          final mimeType = 'image/$extension';
+          final fileName = 'generated-image-${i + 1}.$extension';
           final localId =
               'generated-image-${DateTime.now().microsecondsSinceEpoch}-$i';
-          final dataUrl = 'data:image/png;base64,${b64.trim()}';
+          final dataUrl = 'data:$mimeType;base64,${b64.trim()}';
           final metadata = {
             'model': resolvedModel,
             'prompt': prompt,
@@ -213,13 +223,13 @@ ImageGenerator buildOpenAIImageGenerator({
                 ? ChatAttachment.generatedImage(
                     localId: localId,
                     fileName: fileName,
-                    mimeType: 'image/png',
+                    mimeType: mimeType,
                     dataUrl: dataUrl,
                     providerFileRefJson: metadata)
                 : await storage.persistGeneratedImageDataUrl(
                     localId: localId,
                     fileName: fileName,
-                    mimeType: 'image/png',
+                    mimeType: mimeType,
                     dataUrl: dataUrl,
                     providerFileRefJson: metadata);
             images.add(attachment.toJson());

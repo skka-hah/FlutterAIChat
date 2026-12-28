@@ -13,6 +13,7 @@ import '../streaming_message_event.dart';
 import 'chat_completions_stream_event_adapter.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';
+import 'native_json_request.dart';
 
 /// SDK-backed runtime for the Chat Completions protocol.
 class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
@@ -34,6 +35,15 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
     required Duration timeout,
   }) async {
     final spec = requestSpec as ChatCompletionsRequestSpec;
+    if (spec.additionalFields.isNotEmpty) {
+      return executeNativeJsonRequest(
+        client: _httpClient,
+        config: runtimeConfig,
+        style: ApiStyle.chatCompletions,
+        payload: spec.payload,
+        timeout: timeout,
+      );
+    }
     final client = _buildClient(runtimeConfig, timeout: timeout);
     try {
       final response = await client.chat.completions.create(spec.request);
@@ -64,7 +74,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
   }) async {
     final spec = requestSpec as ChatCompletionsRequestSpec;
     final payload = <String, dynamic>{
-      ...spec.request.toJson(),
+      ...spec.payload,
       'stream': true,
     };
     final client = _httpClient ?? _streamClientFactory?.call() ?? http.Client();

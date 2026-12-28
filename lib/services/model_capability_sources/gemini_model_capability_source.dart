@@ -54,15 +54,9 @@ class GeminiModelCapabilitySource implements ProviderModelCapabilitySource {
     }
     final maxInputTokens = readIntValue(decoded['inputTokenLimit']);
     final maxOutputTokens = readIntValue(decoded['outputTokenLimit']);
-    final contextWindowTotal = _inferContextWindowTotal(
-      maxInputTokens: maxInputTokens,
-      maxOutputTokens: maxOutputTokens,
-    );
-
     return buildResolvedCapability(
       config: config,
       source: ModelCapabilitySourceKind.providerMetadata,
-      contextWindowTotal: contextWindowTotal,
       maxInputTokens: maxInputTokens,
       maxOutputTokens: maxOutputTokens,
     );
@@ -93,17 +87,5 @@ class GeminiModelCapabilitySource implements ProviderModelCapabilitySource {
       return '/$first';
     }
     return '/v1beta';
-  }
-
-  int? _inferContextWindowTotal({
-    required int? maxInputTokens,
-    required int? maxOutputTokens,
-  }) {
-    if (maxInputTokens == null) {
-      return null;
-    }
-    return maxOutputTokens == null
-        ? maxInputTokens
-        : maxInputTokens + maxOutputTokens;
   }
 }

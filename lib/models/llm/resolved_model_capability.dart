@@ -1,5 +1,6 @@
 import 'api_protocol_resolver.dart';
 import 'model_capability_source_kind.dart';
+import 'model_features.dart';
 
 /// Resolved capability facts for one runtime provider/model pair.
 class ResolvedModelCapability {
@@ -11,6 +12,10 @@ class ResolvedModelCapability {
   final int? maxInputTokens;
   final int? maxOutputTokens;
   final ModelCapabilitySourceKind source;
+  final ModelFeatures features;
+
+  /// Source of each resolved field, including individual image fields.
+  final Map<String, ModelCapabilitySourceKind> fieldSources;
 
   const ResolvedModelCapability({
     required this.providerId,
@@ -21,13 +26,15 @@ class ResolvedModelCapability {
     this.maxInputTokens,
     this.maxOutputTokens,
     required this.source,
+    this.features = const ModelFeatures(),
+    this.fieldSources = const {},
   });
 
   factory ResolvedModelCapability.fromJson(Map<String, dynamic> json) {
     return ResolvedModelCapability(
       providerId: (json['providerId'] as String? ?? '').trim(),
-      providerStyle: _readApiStyle(json['providerStyle']) ??
-          ApiStyle.chatCompletions,
+      providerStyle:
+          _readApiStyle(json['providerStyle']) ?? ApiStyle.chatCompletions,
       baseUrlFingerprint: (json['baseUrlFingerprint'] as String? ?? '').trim(),
       modelId: (json['modelId'] as String? ?? '').trim(),
       contextWindowTotal: _readInt(
@@ -38,6 +45,16 @@ class ResolvedModelCapability {
       maxOutputTokens:
           _readInt(json['maxOutputTokens'] ?? json['max_output_tokens']),
       source: _readSource(json['source']) ?? ModelCapabilitySourceKind.catalog,
+      features: json['features'] is Map
+          ? ModelFeatures.fromJson(
+              Map<String, dynamic>.from(json['features'] as Map))
+          : const ModelFeatures(),
+      fieldSources: {
+        if (json['fieldSources'] is Map)
+          for (final entry in (json['fieldSources'] as Map).entries)
+            if (_readSource(entry.value) != null)
+              entry.key.toString(): _readSource(entry.value)!,
+      },
     );
   }
 
@@ -51,6 +68,10 @@ class ResolvedModelCapability {
       if (maxInputTokens != null) 'maxInputTokens': maxInputTokens,
       if (maxOutputTokens != null) 'maxOutputTokens': maxOutputTokens,
       'source': source.name,
+      if (features.toJson().isNotEmpty) 'features': features.toJson(),
+      if (fieldSources.isNotEmpty)
+        'fieldSources':
+            fieldSources.map((key, value) => MapEntry(key, value.name)),
     };
   }
 

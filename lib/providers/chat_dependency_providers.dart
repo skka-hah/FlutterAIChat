@@ -30,7 +30,7 @@ import 'package:ai_chat/services/latest_message_running_status_resolver.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
-import 'package:ai_chat/services/model_capability_sources/catalog_model_capability_source.dart';
+import 'package:ai_chat/services/model_capability_sources/deepseek_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/gemini_model_capability_source.dart';
 import 'package:ai_chat/repositories/session_runtime_config_repository.dart';
 import 'package:ai_chat/repositories/session_runtime_marker_repository.dart';
@@ -259,8 +259,8 @@ final followUpDispatchQueueProvider =
 
 /// A new conversation can receive input while its first database write waits.
 /// Keep separate drafts isolated until the coordinator transfers the queue.
-final draftFollowUpDispatchQueueProvider =
-    Provider.autoDispose.family<FollowUpDispatchQueue, DateTime>((ref, createdAt) {
+final draftFollowUpDispatchQueueProvider = Provider.autoDispose
+    .family<FollowUpDispatchQueue, DateTime>((ref, createdAt) {
   return FollowUpDispatchQueue();
 });
 
@@ -518,9 +518,9 @@ final modelCapabilityResolverProvider =
     budgetRegistry: ref.watch(modelBudgetRegistryProvider),
     providerSources: [
       AnthropicModelCapabilitySource(),
+      DeepSeekModelCapabilitySource(),
       GeminiModelCapabilitySource(),
     ],
-    catalogSource: CatalogModelCapabilitySource(),
   );
 });
 

@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
-import 'package:ai_chat/services/model_capability_sources/catalog_model_capability_source.dart';
+import 'package:ai_chat/services/model_capability_sources/deepseek_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/gemini_model_capability_source.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
@@ -156,9 +156,9 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           budgetRegistry: _modelBudgetRegistry,
           providerSources: [
             AnthropicModelCapabilitySource(),
+            DeepSeekModelCapabilitySource(),
             GeminiModelCapabilitySource(),
           ],
-          catalogSource: CatalogModelCapabilitySource(),
         );
   }
 
@@ -389,8 +389,9 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         carriers: carriers,
         config: config,
         modelName: modelName,
-        availableTools: availableTools,
-        parallelToolCalls: true,
+        availableTools:
+            requestOptions.supportsTools == false ? const [] : availableTools,
+        parallelToolCalls: requestOptions.allowParallelTools,
         runtimeConfig: runtimeConfig,
         requestOptions: requestOptions,
       );
@@ -575,6 +576,15 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     final streamingPayload = _requestSpecToJsonMap(requestSpec);
     final fallbackJson = execution.nonStreamingFallbackJson;
     if (fallbackJson != null) {
+      final error = fallbackJson['error'];
+      final status = fallbackJson['_http_status'];
+      if (error != null || (status is int && status >= 400)) {
+        final message = error is Map ? error['message'] : null;
+        throw StateError(
+          '模型服务返回错误${status is int ? ' (HTTP $status)' : ''}'
+          '${message is String ? '：${_previewBody(message)}' : ''}',
+        );
+      }
       Logger.i(
         _tag,
         'native planner streaming fallback 响应体: ${jsonEncode(fallbackJson)}',
@@ -844,11 +854,28 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     final resolvedBudget = _modelCapabilityResolver.resolveCachedOrFallback(
       runtimeConfig,
     );
+    final features = resolvedBudget.capability.features;
+    final requestedEffort = runtimeConfig.modelSettings?.reasoningEffort;
+    final effort = requestedEffort != null &&
+            ((features.reasoningLevels?.contains(requestedEffort) ?? false) ||
+                (requestedEffort == 'none' &&
+                    features.canDisableThinking == true))
+        ? requestedEffort
+        : null;
     return LlmRequestOptions(
-      maxOutputTokens: _resolveMaxOutputTokens(
-        budget: resolvedBudget,
-        purpose: purpose,
-      ),
+      reasoningEffort: effort,
+      adaptiveThinking: features.adaptiveThinking == true,
+      chatThinkingToggle: features.chatThinkingToggle == true,
+      allowParallelTools: features.parallelTools != false,
+      supportsTools: features.tools,
+      maxOutputTokens: purpose == LlmRequestPurpose.planner &&
+              effort != null &&
+              effort != 'none'
+          ? resolvedBudget.summaryMaxOutputTokens
+          : _resolveMaxOutputTokens(
+              budget: resolvedBudget,
+              purpose: purpose,
+            ),
       allowReasoning: true,
       cache: _defaultCacheOptionsFor(apiStyle),
     );
@@ -978,6 +1005,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       if (value is List) return value.map(scrub).toList();
       return value;
     }
+
     return jsonEncode(scrub(payload));
   }
 
@@ -1343,10 +1371,10 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     switch (requestSpec) {
       case JsonProtocolRequestSpec(:final payload):
         return payload;
-      case ChatCompletionsRequestSpec(:final request):
-        return request.toJson();
-      case ResponsesRequestSpec(:final request):
-        return request.toJson();
+      case ChatCompletionsRequestSpec(:final payload):
+        return payload;
+      case ResponsesRequestSpec(:final payload):
+        return payload;
       case AnthropicMessagesRequestSpec(:final request):
         return request.toJson();
     }

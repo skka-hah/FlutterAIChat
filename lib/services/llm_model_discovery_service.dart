@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'model_metadata_parser.dart';
+
 import 'package:http/http.dart' as http;
 
 import '../models/llm/api_protocol_resolver.dart';
@@ -22,7 +24,7 @@ class LlmModelDiscoveryService {
     _validateProvider(provider);
 
     final response = await _httpClient.get(
-      _buildModelsUri(provider.baseUrl),
+      _buildModelsUri(provider),
       headers: _buildHeaders(provider),
     );
 
@@ -51,11 +53,29 @@ class LlmModelDiscoveryService {
     }
   }
 
-  Uri _buildModelsUri(String baseUrl) {
-    return _protocolResolver.buildModelsUri(baseUrl);
+  ApiStyle _style(LlmProviderConfig provider) =>
+      provider.apiStyle ?? _protocolResolver.resolveStyle(provider.baseUrl);
+
+  Uri _buildModelsUri(LlmProviderConfig provider) {
+    final uri = _protocolResolver.buildModelsUri(provider.baseUrl);
+    if (_style(provider) != ApiStyle.anthropicMessages) return uri;
+    final path = uri.path.endsWith('/v1/models')
+        ? uri.path
+        : '${uri.path.substring(0, uri.path.length - '/models'.length)}/v1/models';
+    return uri.replace(path: path, queryParameters: {
+      ...uri.queryParameters,
+      'limit': '1000',
+    });
   }
 
   Map<String, String> _buildHeaders(LlmProviderConfig provider) {
+    if (_style(provider) == ApiStyle.anthropicMessages) {
+      return {
+        'Content-Type': 'application/json',
+        'x-api-key': provider.apiKey,
+        'anthropic-version': '2023-06-01',
+      };
+    }
     return {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ${provider.apiKey}',
@@ -76,10 +96,17 @@ class LlmModelDiscoveryService {
         .whereType<Map>()
         .map((item) => Map<String, dynamic>.from(item))
         .map(
-          (item) => LlmProviderModel(
-            id: (item['id'] as String? ?? '').trim(),
-            name: '',
-          ),
+          (item) {
+            final metadata = ModelMetadataParser.parse(item);
+            return LlmProviderModel(
+              id: (item['id'] as String? ?? '').trim(),
+              name: (item['name'] as String? ??
+                      item['display_name'] as String? ??
+                      '')
+                  .trim(),
+              discoveredMetadata: metadata.isEmpty ? null : metadata,
+            );
+          },
         )
         .where((item) => item.id.isNotEmpty)
         .toList(growable: false);

@@ -582,6 +582,43 @@ void main() {
     expect(modelNameField.controller?.text, 'gpt-4o-mini');
   });
 
+  testWidgets('model effort selection is saved with its capability profile',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = await _createRepository();
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        initialProvider: const LlmProviderConfig(
+          id: 'p',
+          name: 'Provider',
+          apiKey: 'test',
+          baseUrl: 'https://example.test/v1/responses',
+          models: [LlmProviderModel(id: 'gpt-5.4', name: '')],
+        ),
+        repository: repository,
+        discoveryService: _FakeDiscoveryService(),
+        testService: _FakeModelTestService(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('模型能力与参数'));
+    await tester.tap(find.text('模型能力与参数'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('推理强度'));
+    await tester.tap(find.text('推理强度'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('high'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+        (await repository.getProviders()).single.models.single.reasoningEffort,
+        'high');
+  });
+
   testWidgets('model row saves image generation capability checkbox',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));

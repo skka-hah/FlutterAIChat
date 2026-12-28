@@ -8,12 +8,32 @@ class LlmRequestOptions {
   /// Whether provider-side hidden thinking / reasoning should stay enabled.
   final bool allowReasoning;
 
+  /// Validated native effort, or null to use the service default.
+  final String? reasoningEffort;
+
+  /// Whether the selected model supports adaptive thinking.
+  final bool adaptiveThinking;
+
+  /// Whether Chat Completions uses a thinking object for the off setting.
+  final bool chatThinkingToggle;
+
+  /// Whether parallel tool calls are supported by this model.
+  final bool allowParallelTools;
+
+  /// Null means the model's tool support is unknown.
+  final bool? supportsTools;
+
   /// Cache-related request controls for this call.
   final LlmCacheRequestOptions cache;
 
   const LlmRequestOptions({
     this.maxOutputTokens,
     this.allowReasoning = true,
+    this.reasoningEffort,
+    this.adaptiveThinking = false,
+    this.chatThinkingToggle = false,
+    this.allowParallelTools = true,
+    this.supportsTools,
     this.cache = const LlmCacheRequestOptions(),
   });
 }

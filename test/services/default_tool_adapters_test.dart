@@ -639,7 +639,8 @@ void main() {
         expect(projected, isNot(contains(images.single['localPath'])));
       });
 
-      test('uses low quality and default image model when omitted', () async {
+      test('uses medium quality and default image model when omitted',
+          () async {
         final client = _FakeHttpClient(
           responses: {
             'https://api.openai.com/v1/images/generations': http.Response(
@@ -671,9 +672,9 @@ void main() {
 
         expect(result.status, ToolExecutionStatus.success);
         expect(client.singleJsonBody['model'], 'gpt-image-2');
-        expect(client.singleJsonBody['quality'], 'low');
+        expect(client.singleJsonBody['quality'], 'medium');
         expect(result.data['model'], 'gpt-image-2');
-        expect(result.data['quality'], 'low');
+        expect(result.data['quality'], 'medium');
       });
 
       test('returns stable failure when image api key is missing', () async {

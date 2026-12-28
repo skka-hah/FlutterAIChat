@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../../models/llm/api_protocol_resolver.dart';
 import '../../models/llm/llm_config.dart';
 import '../../models/llm/model_capability_source_kind.dart';
+import '../../models/llm/model_features.dart';
 import '../../models/llm/resolved_model_capability.dart';
 
 abstract class ModelCapabilitySource {
@@ -69,6 +70,7 @@ ResolvedModelCapability buildResolvedCapability({
   int? contextWindowTotal,
   int? maxInputTokens,
   int? maxOutputTokens,
+  ModelFeatures features = const ModelFeatures(),
 }) {
   final providerId = readSelectedProviderId(config) ?? 'unknown-provider';
   final baseUrlFingerprint =
@@ -81,6 +83,7 @@ ResolvedModelCapability buildResolvedCapability({
     contextWindowTotal: contextWindowTotal,
     maxInputTokens: maxInputTokens,
     maxOutputTokens: maxOutputTokens,
+    features: features,
     source: source,
   );
 }

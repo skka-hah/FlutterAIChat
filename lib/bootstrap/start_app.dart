@@ -37,7 +37,7 @@ import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
-import 'package:ai_chat/services/model_capability_sources/catalog_model_capability_source.dart';
+import 'package:ai_chat/services/model_capability_sources/deepseek_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/gemini_model_capability_source.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
@@ -104,9 +104,9 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       budgetRegistry: modelBudgetRegistry,
       providerSources: [
         AnthropicModelCapabilitySource(),
+        DeepSeekModelCapabilitySource(),
         GeminiModelCapabilitySource(),
       ],
-      catalogSource: CatalogModelCapabilitySource(),
     );
     final llm = LLMFactory.createLLM(
       LLMType.configurable,

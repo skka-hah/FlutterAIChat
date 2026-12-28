@@ -94,7 +94,7 @@ void main() {
       );
       expect(
         config.additionalConfig['llm.selected_model_supports_image_input'],
-        isFalse,
+        isTrue,
       );
     });
 

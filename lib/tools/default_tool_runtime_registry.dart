@@ -112,6 +112,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
           required model,
           required size,
           required quality,
+          format,
+          background,
           provider,
           apiKey,
           baseUrl,
@@ -139,6 +141,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
             size: size,
             quality:
                 _resolveOptionalString(quality) ?? imageConfig.qualityDefault,
+            format: format,
+            background: background,
             provider:
                 _resolveOptionalString(provider) ?? imageConfig.providerId,
             apiKey: apiKey ?? imageConfig.apiKey,

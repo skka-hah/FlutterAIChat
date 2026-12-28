@@ -1,4 +1,7 @@
 import '../models/llm/llm_provider_config.dart';
+import '../models/llm/model_features.dart';
+import 'model_profile_resolver.dart';
+import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_model.dart';
 
 /// Runtime image generation provider configuration resolved outside the active
@@ -19,12 +22,21 @@ class ImageGenerationRuntimeConfig {
   /// Default generation quality when the tool call omits `quality`.
   final String qualityDefault;
 
+  final String sizeDefault;
+  final String? formatDefault;
+  final String? backgroundDefault;
+  final ImageModelFeatures? features;
+
   const ImageGenerationRuntimeConfig({
     required this.providerId,
     required this.apiKey,
     required this.baseUrl,
     required this.model,
     required this.qualityDefault,
+    this.sizeDefault = 'auto',
+    this.formatDefault,
+    this.backgroundDefault,
+    this.features,
   });
 }
 
@@ -67,17 +79,36 @@ class ImageGenerationConfigResolver {
         candidate.provider.baseUrl.trim().isEmpty) {
       return null;
     }
+    final features = ModelProfileResolver.resolve(
+      providerId: candidate.provider.id,
+      baseUrl: candidate.provider.baseUrl,
+      style: candidate.provider.apiStyle ?? ApiStyle.chatCompletions,
+      modelId: candidate.model.id,
+      model: candidate.model,
+    ).features.image;
+    final prefs = candidate.model.imagePreferences;
+    final requestedQuality = prefs?.quality ??
+        _readConfigString(
+          additionalConfig,
+          dottedKey: 'image_generation.quality_default',
+          nestedKey: 'quality_default',
+        ) ??
+        'medium';
     return ImageGenerationRuntimeConfig(
       providerId: candidate.provider.id,
       apiKey: candidate.provider.apiKey,
       baseUrl: candidate.provider.baseUrl.trim(),
       model: candidate.model.id,
-      qualityDefault: _readConfigString(
-            additionalConfig,
-            dottedKey: 'image_generation.quality_default',
-            nestedKey: 'quality_default',
-          ) ??
-          'low',
+      qualityDefault: features?.qualities?.isNotEmpty == true &&
+              features!.qualities!.contains(requestedQuality) == false
+          ? (features.qualities!.contains('auto')
+              ? 'auto'
+              : features.qualities!.first)
+          : requestedQuality,
+      sizeDefault: prefs?.size ?? 'auto',
+      formatDefault: prefs?.format,
+      backgroundDefault: prefs?.background,
+      features: features,
     );
   }
 

@@ -4,6 +4,7 @@ import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/session/session_runtime_config.dart';
 import '../repositories/app_settings_repository.dart';
+import 'model_profile_resolver.dart';
 
 class SessionLlmConfigResolver {
   SessionLlmConfigResolver(this._settingsRepository);
@@ -35,13 +36,15 @@ class SessionLlmConfigResolver {
       apiUrl: provider.baseUrl,
       model: model.id,
       apiStyle: apiStyle,
+      modelSettings: model,
       additionalConfig: {
         'llm.selected_provider_id': provider.id,
         'llm.selected_model_id': model.id,
         'llm.selected_api_style': apiStyle.name,
         'llm.selected_base_url': provider.baseUrl,
         'llm.runtime_slot': slot.name,
-        'llm.selected_model_supports_image_input': model.supportsImageInput,
+        'llm.selected_model_supports_image_input':
+            ModelProfileResolver.supportsImageInput(model),
         'llm.runtime_selected_model_supports_image_input':
             await _settingsRepository.getRuntimeImageInputSupport(
           providerId: provider.id,

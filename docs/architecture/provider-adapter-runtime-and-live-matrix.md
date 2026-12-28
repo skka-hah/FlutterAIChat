@@ -39,9 +39,16 @@
 
 [ModelCapabilityResolver](../../lib/services/model_capability_resolver.dart) 解析能力事实，[ModelBudgetRegistry](../../lib/services/model_budget_registry.dart) 提供预算策略。请求和上下文压缩对同一运行配置使用 [ResolvedModelBudget](../../lib/models/llm/resolved_model_budget.dart) 的一致口径。
 
+- [ModelProfileResolver](../../lib/services/model_profile_resolver.dart) 按字段合并保守预算、[内置模型资料](../../lib/models/llm/builtin_model_catalog.dart)、已保存的供应商发现资料、运行时供应商资料和本地覆盖。后者优先。未声明的能力保持未知。
+- 内置资料必须使用明确的模型 ID，附官方来源和核对日期。移动别名的行为可能随上游变化。第三方目录不得自动参与运行时解析。
+- 输入上限、输出上限与总上下文分别记录。只有输入上限时不得将其与输出上限相加推导总窗口。预算策略可以保守估算可用输入量。
+- 供应商发现按所选协议发送认证信息。运行时官方资料按服务与模型缓存，失败时保留已有资料。更改服务地址或模型 ID 后必须清除对应的发现资料。
+- 推理强度必须属于该模型声明的档位。未指定时保留上游默认值。适配器负责将选项映射为对应协议字段。工具不可用时不得向模型发布工具。
+- 生图能力与图片输入能力分别记录。生图使用显式选定的供应商和模型，质量、尺寸、格式和背景受该模型的约束。当前生成入口使用 OpenAI Images 接口。资料中的编辑能力不代表应用已经提供编辑工具。
+
 | 请求用途 | 输出上限来源 |
 | --- | --- |
-| `planner` | `plannerMaxOutputTokens` |
+| `planner` | 默认使用 `plannerMaxOutputTokens`，显式启用推理档位时使用 `summaryMaxOutputTokens` |
 | `summary`、`webpageProcessing`、`sideTask` | `summaryMaxOutputTokens` |
 
 适配器接收 `LlmRequestOptions.maxOutputTokens` 并转换成协议字段。上下文窗口、预留区与压缩阈值见[会话上下文管理](session-context-management.md)。提供方对流格式、超时和 SDK 路由的差异不得影响工具授权或轮次停止条件。

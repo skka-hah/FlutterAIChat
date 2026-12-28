@@ -2,7 +2,9 @@ import 'package:http/http.dart' as http;
 
 import '../../models/llm/llm_config.dart';
 import '../../models/llm/model_capability_source_kind.dart';
+import '../../models/llm/model_features.dart';
 import '../../models/llm/resolved_model_capability.dart';
+import '../model_metadata_parser.dart';
 import 'provider_model_capability_source.dart';
 
 class AnthropicModelCapabilitySource implements ProviderModelCapabilitySource {
@@ -15,7 +17,9 @@ class AnthropicModelCapabilitySource implements ProviderModelCapabilitySource {
   @override
   bool supports(LLMConfig config) {
     final providerId = readSelectedProviderId(config);
-    return providerId == 'anthropic';
+    return providerId == 'anthropic' ||
+        Uri.tryParse(readSelectedBaseUrl(config) ?? '')?.host ==
+            'api.anthropic.com';
   }
 
   @override
@@ -34,7 +38,7 @@ class AnthropicModelCapabilitySource implements ProviderModelCapabilitySource {
     }
 
     final response = await _httpClient.get(
-      baseUri.replace(path: '/v1/models', queryParameters: null),
+      baseUri.replace(path: '/v1/models', queryParameters: {'limit': '1000'}),
       headers: {
         'content-type': 'application/json',
         'x-api-key': config.apiKey,
@@ -66,36 +70,15 @@ class AnthropicModelCapabilitySource implements ProviderModelCapabilitySource {
       return null;
     }
 
-    final maxInputTokens = readIntValue(
-      match['max_input_tokens'] ?? match['input_token_limit'],
-    );
-    final maxOutputTokens = readIntValue(
-      match['max_output_tokens'] ?? match['max_tokens'],
-    );
-    final contextWindowTotal = readIntValue(match['context_window']) ??
-        _inferContextWindowTotal(
-          maxInputTokens: maxInputTokens,
-          maxOutputTokens: maxOutputTokens,
-        );
+    final metadata = ModelMetadataParser.parse(match);
 
     return buildResolvedCapability(
       config: config,
       source: ModelCapabilitySourceKind.providerMetadata,
-      contextWindowTotal: contextWindowTotal,
-      maxInputTokens: maxInputTokens,
-      maxOutputTokens: maxOutputTokens,
+      contextWindowTotal: metadata.contextWindowTotal,
+      maxInputTokens: metadata.maxInputTokens,
+      maxOutputTokens: metadata.maxOutputTokens,
+      features: metadata.features ?? const ModelFeatures(),
     );
-  }
-
-  int? _inferContextWindowTotal({
-    required int? maxInputTokens,
-    required int? maxOutputTokens,
-  }) {
-    if (maxInputTokens == null) {
-      return null;
-    }
-    return maxOutputTokens == null
-        ? maxInputTokens
-        : maxInputTokens + maxOutputTokens;
   }
 }

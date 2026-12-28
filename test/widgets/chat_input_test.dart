@@ -14,6 +14,8 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_override.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
@@ -1622,9 +1624,11 @@ void main() {
     expect(textField.controller?.text, '/verify ');
 
     const draft = '/verify\nReview the changes\nKeep the summary short';
-    await tester.enterText(find.byKey(const ValueKey('chat-input-field')), draft);
+    await tester.enterText(
+        find.byKey(const ValueKey('chat-input-field')), draft);
     await tester.pump();
-    expect(find.byKey(const ValueKey('chat-input-skill-suggestions')), findsNothing);
+    expect(find.byKey(const ValueKey('chat-input-skill-suggestions')),
+        findsNothing);
     expect(textField.controller?.text, draft);
   });
 
@@ -1996,7 +2000,9 @@ void main() {
               LlmProviderModel(
                 id: 'gpt-5.4',
                 name: 'gpt-5.4',
-                supportsImageInput: false,
+                capabilityOverride: ModelCapabilityOverride(
+                  features: ModelFeatures(inputModalities: ['text']),
+                ),
               ),
             ],
           ),

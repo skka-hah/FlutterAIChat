@@ -1,4 +1,5 @@
 import 'api_protocol_resolver.dart';
+import 'llm_provider_model.dart';
 
 class LLMConfig {
   final String apiKey;
@@ -6,6 +7,7 @@ class LLMConfig {
   final String model;
   final ApiStyle? apiStyle;
   final Map<String, dynamic> additionalConfig;
+  final LlmProviderModel? modelSettings;
 
   const LLMConfig({
     required this.apiKey,
@@ -13,5 +15,6 @@ class LLMConfig {
     required this.model,
     this.apiStyle,
     this.additionalConfig = const {},
+    this.modelSettings,
   });
 }

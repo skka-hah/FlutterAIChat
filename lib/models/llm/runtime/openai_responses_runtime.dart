@@ -13,12 +13,13 @@ import '../streaming_message_event.dart';
 import 'responses_stream_event_adapter.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';
+import 'native_json_request.dart';
 
-typedef OpenAiResponsesStreamRequestExecutor =
-    Stream<oai.ResponseStreamEvent> Function({
-      required oai.CreateResponseRequest request,
-      required http.StreamedResponse streamedResponse,
-    });
+typedef OpenAiResponsesStreamRequestExecutor = Stream<oai.ResponseStreamEvent>
+    Function({
+  required oai.CreateResponseRequest request,
+  required http.StreamedResponse streamedResponse,
+});
 
 /// SDK-backed runtime for the OpenAI Responses protocol.
 class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
@@ -47,6 +48,15 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     required Duration timeout,
   }) async {
     final spec = requestSpec as ResponsesRequestSpec;
+    if (spec.additionalFields.isNotEmpty) {
+      return executeNativeJsonRequest(
+        client: _httpClient,
+        config: runtimeConfig,
+        style: ApiStyle.responses,
+        payload: spec.payload,
+        timeout: timeout,
+      );
+    }
     final client = _buildClient(runtimeConfig, timeout: timeout);
     try {
       final response = await client.responses.create(spec.request);
@@ -59,7 +69,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
       Logger.trace(
         'OpenAiResponsesRuntime',
         'extractedUsage: inputTokens=${extractedUsage?.inputTokens}, '
-        'cachedInputTokens=${extractedUsage?.cachedInputTokens}',
+            'cachedInputTokens=${extractedUsage?.cachedInputTokens}',
       );
       return ProtocolExecutionResult(
         rawResponseJson: responseJson,
@@ -79,7 +89,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as ResponsesRequestSpec;
-    final payload = spec.request.toJson();
+    final payload = spec.payload;
     final streamedResponse = await (_httpClient ?? http.Client())
         .send(
           http.AbortableRequest(
@@ -111,7 +121,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         Logger.w(
           'OpenAiResponsesRuntime',
           'responses stream returned non-SSE empty body '
-          'status=$statusCode reason=${reasonPhrase ?? ''}',
+              'status=$statusCode reason=${reasonPhrase ?? ''}',
         );
         return ProtocolStreamExecutionResult(
           events: const Stream.empty(),
@@ -127,7 +137,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         Logger.w(
           'OpenAiResponsesRuntime',
           'responses stream returned non-SSE error '
-          'status=$statusCode reason=${reasonPhrase ?? ''} body=$responseText',
+              'status=$statusCode reason=${reasonPhrase ?? ''} body=$responseText',
         );
       }
       final fallbackUsage = decoded is Map<String, dynamic>
@@ -228,8 +238,10 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
           final usage = LlmUsageExtractor.extract(response);
           if (usage != null && onUsageExtracted != null) {
             onUsageExtracted(usage);
-            Logger.trace('OpenAiResponsesRuntime', 'stream usage extracted: inputTokens=${usage.inputTokens}, '
-                'cachedInputTokens=${usage.cachedInputTokens}');
+            Logger.trace(
+                'OpenAiResponsesRuntime',
+                'stream usage extracted: inputTokens=${usage.inputTokens}, '
+                    'cachedInputTokens=${usage.cachedInputTokens}');
           }
         }
       }
@@ -261,9 +273,9 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         Logger.e(
           'OpenAiResponsesRuntime',
           'responses.stream.typed_event_parse_failed '
-          'type=${type ?? 'unknown'} '
-          'rawEvent=${_previewJson(rawEvent)} '
-          'normalizedEvent=${_previewJson(normalizedJson)}',
+              'type=${type ?? 'unknown'} '
+              'rawEvent=${_previewJson(rawEvent)} '
+              'normalizedEvent=${_previewJson(normalizedJson)}',
           error,
         );
         rethrow;
@@ -324,9 +336,8 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     }
 
     if (type == 'response.output_text.delta') {
-      normalized['content_index'] = normalized['content_index'] is int
-          ? normalized['content_index']
-          : 0;
+      normalized['content_index'] =
+          normalized['content_index'] is int ? normalized['content_index'] : 0;
     }
 
     if (type == 'response.output_item.added') {
@@ -340,11 +351,11 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
       final normalizedItem = normalized['item'];
       if (normalizedItem is Map<String, dynamic> &&
           normalizedItem['type'] == 'function_call') {
-        final outputIndex = normalized['output_index'] as int? ?? fallbackOutputIndex;
+        final outputIndex =
+            normalized['output_index'] as int? ?? fallbackOutputIndex;
         normalized['item'] = <String, dynamic>{
           'id': normalizedItem['id'] ?? 'fc_$outputIndex',
-          'call_id':
-              normalizedItem['call_id'] ??
+          'call_id': normalizedItem['call_id'] ??
               normalizedItem['id'] ??
               'fc_$outputIndex',
           'name': normalizedItem['name'] ?? '',
@@ -376,7 +387,8 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     }
 
     if (type == 'response.function_call_arguments.done') {
-      final outputIndex = normalized['output_index'] as int? ?? fallbackOutputIndex;
+      final outputIndex =
+          normalized['output_index'] as int? ?? fallbackOutputIndex;
       normalized['arguments'] = normalized['arguments'] ??
           latestToolArgumentsByOutputIndex[outputIndex] ??
           '';
@@ -422,7 +434,6 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     }
     return '${encoded.substring(0, _streamEventPreviewMaxChars - 3)}...';
   }
-
 }
 
 class _SdkCompatibleResponsesHttpClient extends http.BaseClient {
@@ -605,7 +616,13 @@ class _SdkCompatibleResponsesNormalizer {
 
   static Map<String, dynamic> _normalizeAnnotation(dynamic rawEntry) {
     if (rawEntry is! Map) {
-      return const <String, dynamic>{'type': 'url_citation', 'start_index': 0, 'end_index': 0, 'url': '', 'title': ''};
+      return const <String, dynamic>{
+        'type': 'url_citation',
+        'start_index': 0,
+        'end_index': 0,
+        'url': '',
+        'title': ''
+      };
     }
     final entry = Map<String, dynamic>.from(rawEntry);
     final type = _nonEmptyString(entry['type']) ?? 'url_citation';

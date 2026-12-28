@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
+import '../models/llm/image_generation_preferences.dart';
+import '../models/llm/model_capability_override.dart';
+import '../models/llm/model_features.dart';
+import '../models/llm/model_capability_source_kind.dart';
+import '../models/llm/builtin_model_catalog.dart';
+import '../services/model_profile_resolver.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
@@ -57,6 +63,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   Key _catalogSearchKey = UniqueKey();
   final _editorKey = GlobalKey();
   _FormAction? _action;
+  late String _metadataEndpoint;
   bool get _busy => _action != null;
 
   bool get _isEdit => widget.initialProvider != null;
@@ -71,7 +78,9 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     _apiKeyController =
         TextEditingController(text: _maskedApiKey(_apiKeyValue));
     _apiKeyFocusNode = FocusNode()..addListener(_handleApiKeyFocusChange);
-    _selectedApiStyle = _resolvedApiStyleForInput(provider?.baseUrl ?? '');
+    _selectedApiStyle = provider?.apiStyle ??
+        _resolvedApiStyleForInput(provider?.baseUrl ?? '');
+    _metadataEndpoint = _normalizedBaseUrlForSelectedStyle();
     _selectedSideModelId = provider?.sideModelId;
     _baseUrlController.addListener(_syncApiStyleFromBaseUrlInput);
     _models = provider?.models.map(_EditableModelRow.fromModel).toList() ?? [];
@@ -147,6 +156,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 
   void _syncApiStyleFromBaseUrlInput() {
+    final endpoint = _normalizedBaseUrlForSelectedStyle();
+    if (endpoint != _metadataEndpoint) {
+      _metadataEndpoint = endpoint;
+      for (final row in _models) {
+        row.discoveredMetadata = null;
+      }
+    }
     final detectedStyle = _tryDetectExplicitStyle(_baseUrlController.text);
     if (detectedStyle == null ||
         detectedStyle == _selectedApiStyle ||
@@ -192,6 +208,9 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     final normalizedUrl = _normalizedBaseUrlFor(selected);
     setState(() {
       _selectedApiStyle = selected;
+      for (final row in _models) {
+        row.discoveredMetadata = null;
+      }
       if (normalizedUrl != null) {
         _baseUrlController.value = _baseUrlController.value.copyWith(
           text: normalizedUrl,
@@ -297,7 +316,14 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   void _showModels(List<LlmProviderModel> models) {
     _modelQuery = '';
     _catalogSearchKey = UniqueKey();
-    _models.addAll(models.map(_EditableModelRow.fromModel));
+    for (final model in models) {
+      final row = _EditableModelRow.fromModel(model);
+      if (BuiltinModelCatalog.lookup(model.id)?.features.image?.generation ==
+          true) {
+        row.supportsImageGeneration = true;
+      }
+      _models.add(row);
+    }
     _editing = _models.length == 1 ? _models.single : null;
   }
 
@@ -665,6 +691,33 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     }
   }
 
+  Future<void> _refreshCapabilities(_EditableModelRow row) async {
+    if (_busy || !_validate()) return;
+    setState(() => _action = _FormAction.discover);
+    try {
+      final models = await widget.discoveryService.discoverModels(
+        provider: _buildProvider(),
+      );
+      final matching =
+          models.where((model) => model.id == row.idController.text.trim());
+      if (matching.isEmpty) throw StateError('model_not_found');
+      if (!mounted) return;
+      setState(
+          () => row.discoveredMetadata = matching.first.discoveredMetadata);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('模型资料已刷新，请保存配置')),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('刷新失败，请检查模型列表和连接配置')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _action = null);
+    }
+  }
+
   Iterable<Widget> _catalogEntries() sync* {
     var found = false;
     for (final entry in _models.asMap().entries) {
@@ -701,6 +754,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               setState(() => row.supportsImageGeneration = value),
           onTestImageGeneration: () => _testImageGenerationModel(row),
           action: _action,
+          onSettingsChanged: () => setState(() {}),
+          onRefreshCapabilities: () => _refreshCapabilities(row),
         );
       }
     }
@@ -865,6 +920,369 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 }
 
+/// Displays resolved capabilities and edits only the user's overrides.
+class _ModelCapabilitiesEditor extends StatelessWidget {
+  const _ModelCapabilitiesEditor({
+    required this.row,
+    required this.busy,
+    required this.onChanged,
+    required this.onRefresh,
+  });
+
+  final _EditableModelRow row;
+  final bool busy;
+  final VoidCallback onChanged;
+  final VoidCallback onRefresh;
+
+  Future<void> _choose(
+    BuildContext context, {
+    required String title,
+    required List<String> values,
+    required String? selected,
+    required ValueChanged<String?> onSelect,
+  }) async {
+    final value = await showAppBottomSheet<String>(
+      context: context,
+      title: title,
+      mode: AppBottomSheetMode.adaptive,
+      body: ListView(
+        shrinkWrap: true,
+        children: [
+          AppChoiceTile(
+            title: '自动',
+            selected: selected == null,
+            onSelect: () => Navigator.of(context).pop(''),
+          ),
+          for (final item in values)
+            AppChoiceTile(
+              title: item,
+              selected: item == selected,
+              onSelect: () => Navigator.of(context).pop(item),
+            ),
+        ],
+      ),
+    );
+    if (value == null) return;
+    onSelect(value.isEmpty ? null : value);
+    onChanged();
+  }
+
+  Future<void> _editReasoningLevels(BuildContext context) async {
+    final local =
+        row.capabilityOverride?.features?.toJson() ?? <String, dynamic>{};
+    final selected = <String>{
+      ...?row.capabilityOverride?.features?.reasoningLevels,
+    };
+    final result =
+        await showAppBottomSheet<({bool automatic, List<String> levels})>(
+      context: context,
+      title: '推理档位覆盖',
+      mode: AppBottomSheetMode.adaptive,
+      body: StatefulBuilder(
+        builder: (context, setSheetState) => ListView(
+          shrinkWrap: true,
+          children: [
+            for (final level in const [
+              'none',
+              'minimal',
+              'low',
+              'medium',
+              'high',
+              'xhigh',
+              'max'
+            ])
+              CheckboxListTile(
+                title: Text(level),
+                value: selected.contains(level),
+                onChanged: (checked) => setSheetState(() {
+                  if (checked == true) {
+                    selected.add(level);
+                  } else {
+                    selected.remove(level);
+                  }
+                }),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(context)
+                  .pop((automatic: true, levels: <String>[])),
+              child: const Text('使用资料'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context)
+                  .pop((automatic: false, levels: selected.toList())),
+              child: const Text('应用档位'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null) return;
+    if (result.automatic) {
+      local.remove('reasoningLevels');
+    } else {
+      local['reasoningLevels'] = result.levels;
+    }
+    row.updateFeatures(ModelFeatures.fromJson(local));
+    onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = row.model;
+    final resolved = ModelProfileResolver.resolve(
+      providerId: '',
+      baseUrl: '',
+      style: ApiStyle.chatCompletions,
+      modelId: model.id,
+      model: model,
+    );
+    final features = resolved.features;
+    final levels = <String>[
+      if (features.canDisableThinking == true) 'none',
+      ...?features.reasoningLevels?.where((level) => level != 'none'),
+      if (features.reasoningLevels?.contains('none') == true &&
+          features.canDisableThinking != true)
+        'none',
+    ];
+    final source = resolved.fieldSources['contextWindowTotal'];
+    String sourceLabel(ModelCapabilitySourceKind? kind) => switch (kind) {
+          ModelCapabilitySourceKind.localOverride => '手动设置',
+          ModelCapabilitySourceKind.providerMetadata => '供应商接口',
+          ModelCapabilitySourceKind.builtinCatalog => '内置资料',
+          ModelCapabilitySourceKind.catalog => '第三方目录',
+          ModelCapabilitySourceKind.builtInFallback => '保守预算',
+          null => '未知',
+        };
+    final input = features.inputModalities;
+    String modalityLabel(String value) =>
+        const {
+          'text': '文本',
+          'image': '图片',
+          'audio': '音频',
+          'video': '视频',
+        }[value] ??
+        value;
+    final imageInput = input?.contains('image');
+    final image = features.image;
+    final prefs = row.imagePreferences ?? const ImageGenerationPreferences();
+    void imageSetting(String key, String? value) {
+      row.imagePreferences = ImageGenerationPreferences(
+        quality: key == 'quality' ? value : prefs.quality,
+        size: key == 'size' ? value : prefs.size,
+        format: key == 'format' ? value : prefs.format,
+        background: key == 'background' ? value : prefs.background,
+      );
+    }
+
+    Widget booleanOverride(String title, String key, bool? effective) {
+      final local =
+          row.capabilityOverride?.features?.toJson() ?? <String, dynamic>{};
+      return SettingsRow(
+        title: title,
+        trailing: Text(
+          effective == null ? '未知' : (effective ? '支持' : '不支持'),
+          style: context.captionStyle,
+        ),
+        onTap: busy
+            ? null
+            : () => _choose(
+                  context,
+                  title: '$title覆盖',
+                  values: const ['支持', '不支持'],
+                  selected: local[key] == null
+                      ? null
+                      : (local[key] == true ? '支持' : '不支持'),
+                  onSelect: (value) {
+                    if (value == null) {
+                      local.remove(key);
+                    } else {
+                      local[key] = value == '支持';
+                    }
+                    row.updateFeatures(ModelFeatures.fromJson(local));
+                  },
+                ),
+      );
+    }
+
+    Widget choice(
+            String title, String key, List<String>? values, String? selected) =>
+        SettingsRow(
+          title: title,
+          trailing: Text(selected ?? '自动', style: context.captionStyle),
+          onTap: busy || values == null || values.isEmpty
+              ? null
+              : () => _choose(
+                    context,
+                    title: title,
+                    values: values,
+                    selected: selected,
+                    onSelect: (value) => imageSetting(key, value),
+                  ),
+        );
+    Widget limit(String label, TextEditingController controller) =>
+        TextFormField(
+          controller: controller,
+          enabled: !busy,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(labelText: label, hintText: '自动'),
+          validator: (text) {
+            final value = text?.trim() ?? '';
+            return value.isEmpty || (int.tryParse(value) ?? 0) > 0
+                ? null
+                : '请输入正整数';
+          },
+          onChanged: (_) {
+            row.updateLimits();
+            onChanged();
+          },
+        );
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('模型能力与参数'),
+      subtitle: Text(
+        resolved.contextWindowTotal == null
+            ? '上下文未知'
+            : '上下文 ${resolved.contextWindowTotal} tokens · ${sourceLabel(source)}',
+        style: context.captionStyle,
+      ),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            '输入模态 · ${features.inputModalities?.map(modalityLabel).join('、') ?? '未知'}',
+            style: context.captionStyle,
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            '输出模态 · ${features.outputModalities?.map(modalityLabel).join('、') ?? '未知'}',
+            style: context.captionStyle,
+          ),
+        ),
+        SettingsRow(
+          title: '图片输入',
+          trailing: Text(
+              imageInput == null
+                  ? '未知'
+                  : imageInput
+                      ? '支持'
+                      : '不支持',
+              style: context.captionStyle),
+          onTap: busy
+              ? null
+              : () => _choose(
+                    context,
+                    title: '图片输入覆盖',
+                    values: const ['支持', '不支持'],
+                    selected:
+                        row.capabilityOverride?.features?.inputModalities ==
+                                null
+                            ? null
+                            : imageInput == true
+                                ? '支持'
+                                : '不支持',
+                    onSelect: (value) {
+                      final json = row.capabilityOverride?.features?.toJson() ??
+                          <String, dynamic>{};
+                      if (value == null) {
+                        json.remove('inputModalities');
+                      } else {
+                        final modalities = <String>{...?(input), 'text'}
+                          ..remove('image');
+                        if (value == '支持') modalities.add('image');
+                        json['inputModalities'] = modalities.toList();
+                      }
+                      row.updateFeatures(ModelFeatures.fromJson(json));
+                    },
+                  ),
+        ),
+        booleanOverride('工具调用', 'tools', features.tools),
+        booleanOverride('并行工具调用', 'parallelTools', features.parallelTools),
+        SettingsRow(
+          title: '推理档位覆盖',
+          trailing: Text(
+            row.capabilityOverride?.features?.reasoningLevels == null
+                ? '使用资料'
+                : (row.capabilityOverride!.features!.reasoningLevels!.isEmpty
+                    ? '无档位'
+                    : row.capabilityOverride!.features!.reasoningLevels!
+                        .join('、')),
+            style: context.captionStyle,
+          ),
+          onTap: busy ? null : () => _editReasoningLevels(context),
+        ),
+        if (levels.isNotEmpty)
+          SettingsRow(
+            title: '推理强度',
+            trailing:
+                Text(row.reasoningEffort ?? '自动', style: context.captionStyle),
+            onTap: busy
+                ? null
+                : () => _choose(
+                      context,
+                      title: '推理强度',
+                      values: levels,
+                      selected: row.reasoningEffort,
+                      onSelect: (value) => row.reasoningEffort = value,
+                    ),
+          ),
+        if (row.supportsImageGeneration || image?.generation == true) ...[
+          if (image?.qualities == null || image?.sizes == null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text('部分生图参数未知，请核对供应商支持的选项。', style: context.captionStyle),
+            ),
+          choice(
+              '生图质量',
+              'quality',
+              image?.qualities ?? const ['auto', 'low', 'medium', 'high'],
+              prefs.quality),
+          choice(
+              '生图尺寸',
+              'size',
+              [
+                ...(image?.sizes ??
+                    const ['1024x1024', '1536x1024', '1024x1536']),
+              ],
+              prefs.size),
+          choice('输出格式', 'format',
+              image?.formats ?? const ['png', 'jpeg', 'webp'], prefs.format),
+          choice(
+              '背景',
+              'background',
+              image?.backgrounds ?? const ['auto', 'opaque', 'transparent'],
+              prefs.background),
+        ],
+        for (final entry in const {
+          'maxInputTokens': '输入上限',
+          'maxOutputTokens': '输出上限',
+          'tools': '工具调用',
+          'reasoningLevels': '推理强度',
+        }.entries)
+          if (resolved.fieldSources[entry.key] != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  '${entry.value} · ${sourceLabel(resolved.fieldSources[entry.key])}',
+                  style: context.captionStyle),
+            ),
+        if (BuiltinModelCatalog.lookup(model.id) case final spec?)
+          Align(
+            alignment: Alignment.centerLeft,
+            child:
+                Text('内置资料核对日期 ${spec.checkedOn}', style: context.captionStyle),
+          ),
+        TextButton(
+            onPressed: busy ? null : onRefresh, child: const Text('刷新供应商资料')),
+        limit('总上下文上限覆盖', row.contextController),
+        limit('输入上限覆盖', row.inputController),
+        limit('输出上限覆盖', row.outputController),
+      ],
+    );
+  }
+}
+
 class _ModelEditorSection extends StatelessWidget {
   const _ModelEditorSection({
     super.key,
@@ -875,6 +1293,8 @@ class _ModelEditorSection extends StatelessWidget {
     required this.onSetAsGlobalImageGenerationModel,
     required this.onImageGenerationChanged,
     required this.onTestImageGeneration,
+    required this.onSettingsChanged,
+    required this.onRefreshCapabilities,
     required this.action,
   });
 
@@ -885,6 +1305,8 @@ class _ModelEditorSection extends StatelessWidget {
   final VoidCallback onSetAsGlobalImageGenerationModel;
   final ValueChanged<bool> onImageGenerationChanged;
   final VoidCallback onTestImageGeneration;
+  final VoidCallback onSettingsChanged;
+  final VoidCallback onRefreshCapabilities;
   final _FormAction? action;
   bool get busy => action != null;
 
@@ -922,6 +1344,7 @@ class _ModelEditorSection extends StatelessWidget {
         TextFormField(
           enabled: !busy,
           controller: row.idController,
+          onChanged: (_) => onSettingsChanged(),
           decoration: const InputDecoration(
             labelText: '模型 ID',
             hintText: 'gpt-4o-mini',
@@ -930,6 +1353,12 @@ class _ModelEditorSection extends StatelessWidget {
               (value?.trim().isEmpty ?? true) ? '请输入模型 ID' : null,
         ),
         SizedBox(height: spacing.sm),
+        _ModelCapabilitiesEditor(
+          row: row,
+          busy: busy,
+          onChanged: onSettingsChanged,
+          onRefresh: onRefreshCapabilities,
+        ),
         SettingsRow.toggle(
           title: '支持生图',
           trailing: AppCompactSwitch(
@@ -1087,13 +1516,52 @@ class _SideModelSelectionSheetState extends State<_SideModelSelectionSheet> {
 class _EditableModelRow {
   final LlmProviderModel? _source;
 
+  ModelCapabilityOverride? discoveredMetadata;
+  ModelCapabilityOverride? capabilityOverride;
+  String? reasoningEffort;
+  ImageGenerationPreferences? imagePreferences;
+  late final TextEditingController contextController = TextEditingController(
+      text: capabilityOverride?.contextWindowTotal?.toString() ?? '');
+  late final TextEditingController inputController = TextEditingController(
+      text: capabilityOverride?.maxInputTokens?.toString() ?? '');
+  late final TextEditingController outputController = TextEditingController(
+      text: capabilityOverride?.maxOutputTokens?.toString() ?? '');
+
   LlmProviderModel get model => LlmProviderModel(
         id: idController.text.trim(),
         name: nameController.text.trim(),
         supportsImageGeneration: supportsImageGeneration,
-        supportsImageInput: _source?.supportsImageInput ?? false,
-        capabilityOverride: _source?.capabilityOverride,
+        supportsImageInput: _source?.id == idController.text.trim() &&
+            _source!.supportsImageInput,
+        capabilityOverride: capabilityOverride,
+        discoveredMetadata: discoveredMetadata,
+        reasoningEffort: reasoningEffort,
+        imagePreferences: imagePreferences,
       );
+
+  void updateLimits() {
+    int? read(TextEditingController controller) {
+      final value = int.tryParse(controller.text.trim());
+      return value != null && value > 0 ? value : null;
+    }
+
+    final updated = ModelCapabilityOverride(
+      contextWindowTotal: read(contextController),
+      maxInputTokens: read(inputController),
+      maxOutputTokens: read(outputController),
+      features: capabilityOverride?.features,
+    );
+    capabilityOverride = updated.isEmpty ? null : updated;
+  }
+
+  void updateFeatures(ModelFeatures features) {
+    capabilityOverride = ModelCapabilityOverride(
+      contextWindowTotal: capabilityOverride?.contextWindowTotal,
+      maxInputTokens: capabilityOverride?.maxInputTokens,
+      maxOutputTokens: capabilityOverride?.maxOutputTokens,
+      features: features,
+    );
+  }
 
   factory _EditableModelRow.fromModel(LlmProviderModel item) =>
       _EditableModelRow.synced(
@@ -1109,6 +1577,7 @@ class _EditableModelRow {
   bool supportsImageGeneration;
   bool _syncNameWithId;
   bool _isUpdatingNameFromId = false;
+  late String _lastModelId;
   late final VoidCallback _idListener;
   late final VoidCallback _nameListener;
 
@@ -1119,8 +1588,26 @@ class _EditableModelRow {
     required bool syncNameWithId,
     this.supportsImageGeneration = false,
   })  : _source = source,
+        discoveredMetadata = source?.discoveredMetadata,
+        capabilityOverride = source?.capabilityOverride,
+        reasoningEffort = source?.reasoningEffort,
+        imagePreferences = source?.imagePreferences,
         _syncNameWithId = syncNameWithId {
+    _lastModelId = idController.text.trim();
     _idListener = () {
+      final id = idController.text.trim();
+      if (id != _lastModelId) {
+        _lastModelId = id;
+        discoveredMetadata = null;
+        capabilityOverride = null;
+        reasoningEffort = null;
+        imagePreferences = null;
+        contextController.clear();
+        inputController.clear();
+        outputController.clear();
+        supportsImageGeneration =
+            BuiltinModelCatalog.lookup(id)?.features.image?.generation == true;
+      }
       if (!_syncNameWithId) {
         return;
       }
@@ -1162,5 +1649,8 @@ class _EditableModelRow {
     nameController.removeListener(_nameListener);
     idController.dispose();
     nameController.dispose();
+    contextController.dispose();
+    inputController.dispose();
+    outputController.dispose();
   }
 }

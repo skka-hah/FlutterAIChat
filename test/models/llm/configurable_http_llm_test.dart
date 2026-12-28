@@ -19,6 +19,7 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/llm_request_purpose.dart';
 import 'package:ai_chat/models/llm/llm_request_options.dart';
 import 'package:ai_chat/models/llm/model_capability_override.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_choice.dart';
 import 'package:ai_chat/models/llm/adapters/sdk_anthropic_messages_adapter.dart';
@@ -465,6 +466,54 @@ void main() {
       expect(decision?.assistantMessage, 'fallback response');
     });
 
+    test('planner applies model effort and suppresses unsupported tools',
+        () async {
+      final client = _RecordingHttpClient(
+        handler: (_) => http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'role': 'assistant', 'content': 'Hello'}
+              }
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      final llm = await _buildLlm(
+        baseUrl: 'https://planner.example/v1/chat/completions',
+        httpClient: client,
+      );
+      await llm.planTurnDecision(
+        carriers: const [SyntheticCarrier.user('Hello')],
+        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        currentTurnRunning: false,
+        config: ChatConfig(
+          systemPrompt: '',
+          runtimeConfigOverride: const LLMConfig(
+            apiKey: 'test',
+            apiUrl: 'https://planner.example/v1/chat/completions',
+            model: 'deepseek-v4-pro',
+            apiStyle: ApiStyle.chatCompletions,
+            modelSettings: LlmProviderModel(
+              id: 'deepseek-v4-pro',
+              name: '',
+              reasoningEffort: 'max',
+              capabilityOverride: ModelCapabilityOverride(
+                features: ModelFeatures(tools: false),
+              ),
+            ),
+          ),
+        ),
+        availableTools: const [
+          PlannerToolOption(name: 'read', description: 'Read', inputSchema: {}),
+        ],
+      );
+      expect(client.lastRequestBody?['reasoning_effort'], 'max');
+      expect(client.lastRequestBody?.containsKey('tools'), isFalse);
+    });
+
     test('anthropic streaming planner assembles completed tool call decision',
         () async {
       final client = _RecordingHttpClient(
@@ -511,7 +560,7 @@ void main() {
       );
 
       expect(client.lastRequestBody?['stream'], isTrue);
-      expect(client.lastRequestBody?['thinking'], const {'type': 'disabled'});
+      expect(client.lastRequestBody?.containsKey('thinking'), isFalse);
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
       expect(decision.toolCalls.single.providerCallId, 'toolu_1');
@@ -2279,22 +2328,29 @@ void main() {
   });
 
   group('image input payloads', () {
-    test('chat completions keeps every photo in planner and direct sends in order', () {
+    test(
+        'chat completions keeps every photo in planner and direct sends in order',
+        () {
       final photos = [
         for (final name in ['b', 'a'])
-          ChatAttachment.image(localId: name, fileName: '$name.png',
-              mimeType: 'image/png', status: ChatAttachmentStatus.ready,
+          ChatAttachment.image(
+              localId: name,
+              fileName: '$name.png',
+              mimeType: 'image/png',
+              status: ChatAttachmentStatus.ready,
               localPath: 'https://example.com/$name.png'),
       ];
       const adapter = SdkChatCompletionsAdapter();
       final config = ChatConfig(systemPrompt: '');
       final planner = adapter.buildPlannerPayloadFromCarriers(
           carriers: [SyntheticCarrier.user('', attachments: photos)],
-          config: config, modelName: 'vision', availableTools: const [],
+          config: config,
+          modelName: 'vision',
+          availableTools: const [],
           parallelToolCalls: false);
-      final direct = adapter.buildChatPayload(
-          messages: [ChatMessage(text: '', role: MessageRole.user, attachments: photos)],
-          config: config, modelName: 'vision', stream: false);
+      final direct = adapter.buildChatPayload(messages: [
+        ChatMessage(text: '', role: MessageRole.user, attachments: photos)
+      ], config: config, modelName: 'vision', stream: false);
       for (final payload in [planner, direct]) {
         final parts = (payload['messages'] as List).last['content'] as List;
         expect(parts.map((part) => part['image_url']['url']),
@@ -2940,7 +2996,6 @@ void main() {
 
       expect(result, '网页核心结论');
     });
-
   });
 
   group('request budget', () {
@@ -2999,8 +3054,7 @@ void main() {
       }
     });
 
-    test('getModelName prefers runtime config override',
-        () async {
+    test('getModelName prefers runtime config override', () async {
       final llm = await _buildLlm(
         baseUrl: 'https://api.openai.com/v1/responses',
         modelId: 'global-model',

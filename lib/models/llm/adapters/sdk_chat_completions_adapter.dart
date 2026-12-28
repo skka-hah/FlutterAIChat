@@ -36,12 +36,16 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
   Object _userContent(String text, List<ChatAttachment> attachments) {
     final images = ChatAttachmentPayloadCodec.imageAttachments(attachments)
         .map(ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime)
-        .whereType<String>().toList();
+        .whereType<String>()
+        .toList();
     if (images.isEmpty) return text;
     return [
       if (text.trim().isNotEmpty) {'type': 'text', 'text': text},
       for (final image in images)
-        {'type': 'image_url', 'image_url': {'url': image}},
+        {
+          'type': 'image_url',
+          'image_url': {'url': image}
+        },
     ];
   }
 
@@ -81,7 +85,10 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       modelName: modelName,
       requestOptions: requestOptions,
     );
-    return ChatCompletionsRequestSpec(request: request);
+    return ChatCompletionsRequestSpec(
+      request: request,
+      additionalFields: _effortFields(requestOptions),
+    );
   }
 
   @override
@@ -99,8 +106,19 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       requestOptions: requestOptions,
     );
     // Serialize via toJson and strip null fields for clean payload
-    return cleanNullsFromJson(request.toJson());
+    return cleanNullsFromJson(
+        {...request.toJson(), ..._effortFields(requestOptions)});
   }
+
+  // The SDK does not represent native "max" or the thinking toggle.
+  Map<String, dynamic> _effortFields(LlmRequestOptions options) =>
+      options.chatThinkingToggle && options.reasoningEffort == 'none'
+          ? const {
+              'thinking': {'type': 'disabled'}
+            }
+          : options.reasoningEffort == 'max'
+              ? const {'reasoning_effort': 'max'}
+              : const {};
 
   oai.ChatCompletionCreateRequest _buildChatRequest({
     required List<ChatMessage> messages,
@@ -134,8 +152,7 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
         sdkMessages.add(
           switch (m.role) {
             MessageRole.user => oai.ChatMessage.user(m.text),
-            MessageRole.assistant =>
-              oai.ChatMessage.assistant(content: m.text),
+            MessageRole.assistant => oai.ChatMessage.assistant(content: m.text),
             MessageRole.system => oai.ChatMessage.system(m.text),
           },
         );
@@ -147,6 +164,10 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       'messages': sdkMessages.map((message) => message.toJson()).toList(),
       if (requestOptions.maxOutputTokens != null)
         'max_completion_tokens': requestOptions.maxOutputTokens,
+      if (requestOptions.reasoningEffort != null &&
+          !(requestOptions.chatThinkingToggle &&
+              requestOptions.reasoningEffort == 'none'))
+        'reasoning_effort': requestOptions.reasoningEffort,
     };
     _applyCacheHints(payload, requestOptions.cache);
     return oai.ChatCompletionCreateRequest.fromJson(payload);
@@ -200,7 +221,8 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
   @override
   ModelTurnDecision? parseDecision(Map<String, dynamic> payload) {
     final providerState = <String, dynamic>{
-      if (payload['id'] is String && (payload['id'] as String).trim().isNotEmpty)
+      if (payload['id'] is String &&
+          (payload['id'] as String).trim().isNotEmpty)
         'response_id': payload['id'],
     };
     final rawMessage = extractRawAssistantMessage(payload);
@@ -292,6 +314,7 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     );
     return ChatCompletionsRequestSpec(
       request: oai.ChatCompletionCreateRequest.fromJson(payload),
+      additionalFields: _effortFields(requestOptions),
     );
   }
 
@@ -318,10 +341,10 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
           });
 
         case SyntheticCarrier(
-              role: SyntheticRole.toolResult,
-              :final toolCallId,
-              :final content,
-            ):
+            role: SyntheticRole.toolResult,
+            :final toolCallId,
+            :final content,
+          ):
           messages.add({
             'role': 'tool',
             'tool_call_id': toolCallId,
@@ -351,12 +374,17 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       'messages': messages,
       if (requestOptions.maxOutputTokens != null)
         'max_completion_tokens': requestOptions.maxOutputTokens,
+      if (requestOptions.reasoningEffort != null &&
+          !(requestOptions.chatThinkingToggle &&
+              requestOptions.reasoningEffort == 'none'))
+        'reasoning_effort': requestOptions.reasoningEffort,
       if (tools.isNotEmpty) ...{
         'tools': tools,
         'tool_choice': 'auto',
       },
       if (includeParallel) 'parallel_tool_calls': parallelToolCalls,
     };
+    payload.addAll(_effortFields(requestOptions));
     _applyCacheHints(payload, requestOptions.cache);
     return payload;
   }
@@ -519,7 +547,6 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     r'<think>([\s\S]*?)</think>',
     caseSensitive: false,
   );
-
 }
 
 class _ContentParts {

@@ -43,7 +43,7 @@ void main() {
           contextWindowTotal: 1000000,
           maxInputTokens: 256000,
           maxOutputTokens: 32000,
-          source: ModelCapabilitySourceKind.catalog,
+          source: ModelCapabilitySourceKind.providerMetadata,
         ),
       );
       final service = SessionTokenBudgetService(
@@ -87,7 +87,8 @@ void main() {
 
       expect(result.effectiveInputBudget, 256000);
       expect(result.maxContextTokens, 1000000);
-      expect(result.capabilitySource, ModelCapabilitySourceKind.catalog);
+      expect(
+          result.capabilitySource, ModelCapabilitySourceKind.providerMetadata);
     });
 
     test('uses smaller provider input cap when deriving effective input budget',

@@ -175,7 +175,8 @@ void main() {
     );
   });
 
-  test('generate_image uses configured image provider instead of the seeded chat provider',
+  test(
+      'generate_image uses configured image provider instead of the seeded chat provider',
       () async {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
@@ -223,6 +224,8 @@ void main() {
           required model,
           required size,
           required quality,
+          format,
+          background,
           provider,
           apiKey,
           baseUrl,
@@ -265,7 +268,7 @@ void main() {
       'prompt': 'A paper-cut orange fox',
       'model': 'gpt-image-2',
       'size': '1024x1024',
-      'quality': 'low',
+      'quality': 'medium',
       'provider': 'beehears',
       'apiKey': 'image-key',
       'baseUrl': 'https://ai.beehears.com/v1',
@@ -306,6 +309,8 @@ void main() {
           required model,
           required size,
           required quality,
+          format,
+          background,
           provider,
           apiKey,
           baseUrl,
@@ -376,7 +381,8 @@ void main() {
     );
   });
 
-  test('default runtime registry exposes create_visualization guideline when wired',
+  test(
+      'default runtime registry exposes create_visualization guideline when wired',
       () {
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
