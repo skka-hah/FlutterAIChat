@@ -39,6 +39,10 @@
 
 [ApplicationPage](../../lib/pages/application_page.dart) 在用户主动打开后核验所属会话、已保存的创建结果、实例、源文件与声明模块。[ApplicationSession](../../lib/services/application/application_session.dart) 核对当前前台页面、请求身份和能力策略，按操作要求获取用户确认。失效回调不得继续操作。重新创建同名应用拥有独立实例，编辑既有源文件保留原实例。
 
+[ApplicationLifecycle](../../lib/services/application/application_lifecycle.dart) 从所属会话的成功结果恢复应用身份。对原路径的成功 Edit 或 Write 在当前回复显示入口，同一轮多次修改合并为最后一项。较早入口收为历史记录，打开时读取当前源码。删除源文件后入口显示不可用，重建同一路径不得恢复原身份。
+
+仅显式指定 `replaces_source_path` 且通过所属会话当前应用校验的创建可以替代旧实例。旧入口指向仍可用的最终替代实例，旧源码和私有数据保留，旧应用仍可从对话文件主动打开。新实例使用独立数据空间。不得按名称或 ID 推断替代关系。时间线必须使用完整会话的生命周期状态，避免分页导致旧入口恢复为当前入口。
+
 ## 仅交付成果的结束条件
 
 `final_delivery` 表示模型显式请求以工具成果结束本轮。保留提供方原始调用用于回放，执行工具前移除该控制字段。满足以下条件时，[TurnDelivery](../../lib/services/turn_delivery.dart) 与 [TurnHarness](../../lib/services/turn_harness.dart) 才允许省去额外正文轮次。
@@ -52,4 +56,5 @@
 ## 验证要求
 
 - [阶段投影](../../test/services/tool_presentation_block_projector_test.dart) 与[过程展示](../../test/widgets/turn_presentation_test.dart) 核对交错调用、缺失标识、中断、失败可见性和展开行为。
+- [应用生命周期](../../test/services/application/application_lifecycle_test.dart)与[创建工具](../../test/tools/handlers/create_application_tools_test.dart)核对更新合并、替代归属和删除。
 - [仅交付成果](../../test/services/turn_delivery_test.dart)、[作品解析](../../test/services/artifact/artifact_turn_resolver_test.dart)、[应用打开](../../test/pages/application_page_test.dart)及[宿主会话](../../test/services/application/application_session_test.dart) 核对结果配对、回放、拒绝和会话失效。

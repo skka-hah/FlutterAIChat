@@ -179,6 +179,54 @@ void main() {
     expect(find.byType(ArtifactDetailPage), findsNothing);
   });
 
+  testWidgets('application history is compact and opens the current target',
+      (tester) async {
+    final original = ArtifactTurnProjection(
+      artifactId: 'notes',
+      turnId: '7_1',
+      groupId: 7,
+      instanceId: '11111111111111111111111111111111',
+      title: '笔记',
+      type: ArtifactType.html,
+      sourcePath: '/workspaces/shared/artifacts/notes.html',
+      source: null,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    final replacement = ArtifactTurnProjection(
+      artifactId: 'notes',
+      turnId: '7_3',
+      groupId: 7,
+      instanceId: '22222222222222222222222222222222',
+      title: '新版笔记',
+      type: ArtifactType.html,
+      sourcePath: '/workspaces/shared/artifacts/new.html',
+      source: null,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    final old = original.withApplicationEntry(
+      turnId: '7_1',
+      messageId: 2,
+      time: DateTime(2026),
+      isUpdate: false,
+      state: ApplicationEntryState.replaced,
+      replacement: replacement,
+    );
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: ArtifactBlock(projection: old)),
+      ),
+    ));
+    expect(find.text('已被替代 · 查看新版'), findsOneWidget);
+    await tester.tap(find.text('已被替代 · 查看新版'));
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<ApplicationPage>(find.byType(ApplicationPage)).projection,
+        same(replacement));
+  });
+
   testWidgets('only the final visual can open the detail page', (tester) async {
     await tester.pumpWidget(buildExample(streaming: true));
     expect(find.text('生成中'), findsOneWidget);

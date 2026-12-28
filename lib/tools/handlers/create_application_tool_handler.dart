@@ -78,6 +78,15 @@ class CreateApplicationToolHandler extends ToolHandler {
                 ),
               ),
             ),
+            'replaces_source_path': ToolArgumentProperty.string(
+              description:
+                  'Optional exact sourcePath of an application in this conversation that this new independent instance explicitly replaces. Omit for a separate app. Edit the existing source to preserve its data.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional exact sourcePath of an application in this conversation that this new independent instance explicitly replaces. Omit for a separate app. Edit the existing source to preserve its data.',
+                chinese: '可选，明确由新实例替代的本对话应用的完整 sourcePath。独立应用省略。保留数据时编辑原源码。',
+              ),
+            ),
             'final_delivery': finalDeliveryProperty,
             'source': ToolArgumentProperty.string(
               description: _source,
@@ -131,8 +140,15 @@ class CreateApplicationToolHandler extends ToolHandler {
           'source', 'Provide the HTML fragment inside #artifact-root.');
     }
 
+    final replaces = rawArguments['replaces_source_path'];
+    if (replaces != null && (replaces is! String || replaces.trim().isEmpty)) {
+      return invalid('replaces_source_path',
+          'Provide an exact existing sourcePath or omit it.');
+    }
+
     return ToolArgumentResolution.valid({
       'id': id.trim(),
+      if (replaces is String) 'replaces_source_path': replaces.trim(),
       'title': title.trim(),
       if (description is String && description.trim().isNotEmpty)
         'description': description.trim(),
@@ -159,6 +175,26 @@ class CreateApplicationToolHandler extends ToolHandler {
         },
       );
     }
+    String? replacesInstanceId;
+    final replaces = context.arguments['replaces_source_path'] as String?;
+    if (replaces != null) {
+      final lifecycle = await _publisher.artifactRepository
+          .applicationLifecycle(context.groupId);
+      final prior = lifecycle.currentAtPath(replaces);
+      if (prior == null) {
+        return ToolResult(
+          toolName: definition.name,
+          status: ToolExecutionStatus.failure,
+          summary: '无法替代此应用',
+          errorMessage: 'invalid_application_replacement',
+          data: {
+            'message':
+                'Provide the exact sourcePath of a current application in this conversation, or omit replaces_source_path.'
+          },
+        );
+      }
+      replacesInstanceId = prior.instanceId;
+    }
     // The caller cannot choose or resume a data namespace by reusing an ID.
     final random = Random.secure();
     final instanceId = List.generate(
@@ -169,6 +205,7 @@ class CreateApplicationToolHandler extends ToolHandler {
       context,
       type: ArtifactType.html,
       source: context.arguments['source'] as String,
+      replacesInstanceId: replacesInstanceId,
       application: (
         instanceId: instanceId,
         description: context.arguments['description'] as String? ?? '',
@@ -194,7 +231,7 @@ Create a standalone HTML application the user can open full screen and return to
 - Walk through the requested starting state, an interaction and reopening. Keep the working area clear of repeated chrome and management controls. Preserve input when interrupted.
 </preflight_checklist>
 
-Creation saves an entry. It runs only when opened. Each creation starts with independent data, even with the same id. Edit the existing sourcePath to keep data.
+For changes to an existing app, Read and Edit its sourcePath to retain its data. Use replaces_source_path only when the user explicitly wants a new independent instance to replace an existing one. The old data remains separate. Creation saves an entry. It runs only when opened. Each creation starts with independent data, even with the same id. Edit the existing sourcePath to keep data.
 ''';
 
 const _chinese = '''
@@ -210,5 +247,5 @@ const _chinese = '''
 - 核对用户要求的初始内容、一次操作及重新打开后的状态。避免重复的外框和管理操作挤占工作区。操作中断时保留输入。
 </preflight_checklist>
 
-创建只保存入口，用户打开才运行。同一 id 再次创建也会拥有独立数据。保留原数据时请编辑已有 sourcePath。
+修改已有应用时先 Read 再 Edit 原 sourcePath 以保留数据。用户明确要求用独立新实例替代旧应用时才填写 replaces_source_path，旧数据仍独立保留。创建只保存入口，用户打开才运行。同一 id 再次创建也会拥有独立数据。保留原数据时请编辑已有 sourcePath。
 ''';

@@ -261,7 +261,10 @@ class _FileRowState extends ConsumerState<_FileRow> {
         : file.uploaded
             ? '已上传'
             : file.application != null
-                ? '应用'
+                ? file.application!.applicationState ==
+                        ApplicationEntryState.replaced
+                    ? '已被替代的应用'
+                    : '应用'
                 : 'AI 生成';
     return '$label  ·  $when';
   }

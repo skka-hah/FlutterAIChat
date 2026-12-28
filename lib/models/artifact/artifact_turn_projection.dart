@@ -1,5 +1,8 @@
 import 'artifact_type.dart';
 
+/// Presentation of an application reference in the conversation history.
+enum ApplicationEntryState { current, earlier, replaced, unavailable }
+
 /// Read-model snapshot for rendering one artifact reference inside a turn.
 class ArtifactTurnProjection {
   final String artifactId;
@@ -9,6 +12,15 @@ class ArtifactTurnProjection {
 
   /// Host-issued identity of a saved application. Absent for visualizations.
   final String? instanceId;
+
+  /// Whether this entry describes a source modification.
+  final bool isApplicationUpdate;
+
+  /// Earlier entries remain visible in a compact form.
+  final ApplicationEntryState applicationState;
+
+  /// Explicit replacement to open from an older entry, when still available.
+  final ArtifactTurnProjection? replacement;
 
   /// Conversation owning the application and its return-to-chat actions.
   final int? groupId;
@@ -47,6 +59,9 @@ class ArtifactTurnProjection {
     required this.title,
     required this.type,
     this.instanceId,
+    this.isApplicationUpdate = false,
+    this.applicationState = ApplicationEntryState.current,
+    this.replacement,
     this.groupId,
     this.description,
     this.uses = const [],
@@ -59,4 +74,33 @@ class ArtifactTurnProjection {
     required this.updatedAt,
     this.sourceMessageId,
   });
+
+  /// Derive a timeline entry while retaining the host-issued identity.
+  ArtifactTurnProjection withApplicationEntry({
+    required String turnId,
+    required int? messageId,
+    required DateTime time,
+    required bool isUpdate,
+    required ApplicationEntryState state,
+    ArtifactTurnProjection? replacement,
+  }) =>
+      ArtifactTurnProjection(
+        artifactId: artifactId,
+        turnId: turnId,
+        title: title,
+        type: type,
+        instanceId: instanceId,
+        groupId: groupId,
+        description: description,
+        uses: uses,
+        providerCallId: providerCallId,
+        sourcePath: sourcePath,
+        source: null,
+        sourceMessageId: messageId,
+        createdAt: time,
+        updatedAt: time,
+        isApplicationUpdate: isUpdate,
+        applicationState: state,
+        replacement: replacement,
+      );
 }

@@ -181,55 +181,86 @@ class _ApplicationCard extends StatelessWidget {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final description = application.description;
+    final state = application.applicationState;
+    final compact = state != ApplicationEntryState.current;
+    final target = state == ApplicationEntryState.replaced
+        ? application.replacement
+        : state == ApplicationEntryState.unavailable
+            ? null
+            : application;
+    final status = switch (state) {
+      ApplicationEntryState.current =>
+        application.isApplicationUpdate ? '已更新' : null,
+      ApplicationEntryState.earlier => '较早记录 · 查看最新',
+      ApplicationEntryState.replaced => target == null ? '已被替代' : '已被替代 · 查看新版',
+      ApplicationEntryState.unavailable => '源文件已移除',
+    };
+    void open() {
+      if (target == null) return;
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => ApplicationPage(projection: target)),
+      );
+    }
+
     return Padding(
       padding: EdgeInsets.only(bottom: gap.sm),
       child: Semantics(
-        button: true,
-        hint: '打开应用',
+        button: target != null,
+        hint: target == null ? null : '打开应用',
         child: Material(
-          color: spec.toolWorkflowSurface,
+          color: compact ? Colors.transparent : spec.toolWorkflowSurface,
           borderRadius: BorderRadius.circular(spec.core.radius.md),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onLongPress: onLongPress,
-            onTap: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => ApplicationPage(projection: application),
-              ),
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(gap.md),
-              child: Row(
-                children: [
-                  Icon(Icons.widgets_outlined, color: spec.workflowRunning),
-                  SizedBox(width: gap.md),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          application.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(16, weight: FontWeight.w600),
-                        ),
-                        if (description != null && description.isNotEmpty) ...[
-                          SizedBox(height: gap.xxs),
-                          Text(
-                            description,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style:
-                                context.uiType(13, color: spec.secondaryText),
-                          ),
+            onTap: target == null ? null : open,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: EdgeInsets.all(compact ? gap.xs : gap.md),
+                child: Row(
+                  children: [
+                    Icon(Icons.widgets_outlined,
+                        color: compact
+                            ? spec.secondaryText
+                            : spec.workflowRunning),
+                    SizedBox(width: gap.md),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(application.title,
+                              maxLines: compact ? 1 : 2,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  context.uiType(16, weight: FontWeight.w600)),
+                          if (status != null) ...[
+                            SizedBox(height: gap.xxs),
+                            Text(status,
+                                style: context.uiType(13,
+                                    color: spec.secondaryText)),
+                          ],
+                          if (!compact &&
+                              description != null &&
+                              description.isNotEmpty) ...[
+                            SizedBox(height: gap.xxs),
+                            Text(description,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiType(13,
+                                    color: spec.secondaryText)),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  SizedBox(width: gap.xs),
-                  Icon(Icons.chevron_right_rounded, color: spec.secondaryText),
-                ],
+                    if (target != null) ...[
+                      SizedBox(width: gap.xs),
+                      Icon(Icons.chevron_right_rounded,
+                          color: spec.secondaryText),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),

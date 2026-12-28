@@ -11,6 +11,7 @@ import '../models/response/message_content_type.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/local_chat_history.dart';
 import 'artifact/artifact_turn_resolver.dart';
+import 'application/application_lifecycle.dart';
 import 'file_tools/file_tool_models.dart';
 import 'file_tools/file_tool_path_policy.dart';
 import 'file_tools/file_tool_root_service.dart';
@@ -156,6 +157,8 @@ Future<List<ConversationFile>> loadConversationFiles(
 
   // Replay only successful mutations in stable chronological order. An edit
   // retains a visual's title. A delete followed by recreation starts afresh.
+  final lifecycle =
+      ApplicationLifecycle.resolve(operations.reversed.toList(), groupId);
   final files = <String, ConversationFile>{};
   for (final message in operations.reversed) {
     final result = ToolResult.fromJson(message.payloadJson!);
@@ -184,6 +187,17 @@ Future<List<ConversationFile>> loadConversationFiles(
           turnId: '${groupId}_${message.id}',
         );
         if (application == null) continue;
+        final current = lifecycle.instances[application.instanceId];
+        if (current != null) {
+          application = application.withApplicationEntry(
+            turnId: application.turnId,
+            messageId: application.sourceMessageId,
+            time: application.createdAt,
+            isUpdate: false,
+            state: current.applicationState,
+            replacement: current.replacement,
+          );
+        }
         metadata = null;
       } else {
         metadata = (id: id, type: type, callId: result.providerCallId);

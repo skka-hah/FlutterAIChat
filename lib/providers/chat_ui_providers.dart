@@ -12,6 +12,7 @@ import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/conversation_files_provider.dart';
 import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
@@ -75,7 +76,8 @@ final scrollControllerProvider = Provider<ScrollController>((ref) {
 });
 
 /// One-shot navigation signal observed only by the mounted timeline.
-final scrollToLatestRequestProvider = StateProvider.autoDispose<int>((ref) => 0);
+final scrollToLatestRequestProvider =
+    StateProvider.autoDispose<int>((ref) => 0);
 
 /// Measured height of the bottom overlay host that sits above the timeline.
 /// The message list consumes this to keep the latest content clear of the
@@ -303,8 +305,13 @@ class _TimelinePreview {
 // A message edit publishes a fresh list even when an individual message
 // object is reused. Preview-only updates should never re-read that history.
 final _timelineHistoryProvider = Provider<ProjectTimeline>((ref) {
+  final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
+  final lifecycle = groupId == null
+      ? null
+      : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
   return ref.watch(chatTimelineProjectionServiceProvider).prepareHistory(
-        groupId: ref.watch(currentGroupProvider.select((group) => group?.id)),
+        groupId: groupId,
+        applicationLifecycle: lifecycle,
         messages: ref.watch(messagesProvider),
       );
 });
@@ -331,8 +338,13 @@ final visibleTimelineProjectionProvider =
     Provider.autoDispose<ChatTimelineProjection>((ref) {
   final window = ref.watch(readingWindowProvider);
   if (window == null) return ref.watch(chatTimelineProjectionProvider);
+  final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
+  final lifecycle = groupId == null
+      ? null
+      : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
   return ref.watch(savedTimelineServiceProvider).build(
-        groupId: ref.watch(currentGroupProvider.select((group) => group?.id)),
+        groupId: groupId,
+        applicationLifecycle: lifecycle,
         messages: window.messages,
       );
 });

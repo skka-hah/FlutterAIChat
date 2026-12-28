@@ -14,6 +14,7 @@ import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/services/artifact/artifact_search_photos.dart';
 import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
@@ -52,11 +53,15 @@ class ChatTimelineProjectionService {
   ChatTimelineProjection build({
     required List<ChatMessage> messages,
     int? groupId,
+    ApplicationLifecycle? applicationLifecycle,
     RuntimeAssistantDraft? runtimeDraft,
     RuntimeStreamingPreviewState runtimePreviewState =
         const RuntimeStreamingPreviewState(),
   }) =>
-      prepareHistory(messages: messages, groupId: groupId)(
+      prepareHistory(
+          messages: messages,
+          groupId: groupId,
+          applicationLifecycle: applicationLifecycle)(
         runtimeDraft: runtimeDraft,
         runtimePreviewState: runtimePreviewState,
       );
@@ -66,6 +71,7 @@ class ChatTimelineProjectionService {
   ProjectTimeline prepareHistory({
     required List<ChatMessage> messages,
     int? groupId,
+    ApplicationLifecycle? applicationLifecycle,
   }) {
     final latestTurnId = _latestUserTurnId(messages, groupId);
     final question = _findActiveAskUserQuestion(messages);
@@ -86,6 +92,7 @@ class ChatTimelineProjectionService {
     final artifactBlocks = _buildArtifactBlocks(
       messages: messages,
       groupId: groupId,
+      applicationLifecycle: applicationLifecycle,
     );
     final resolvedArtifactProviderCallIds = artifactBlocks
         .where((block) => block.artifactProjection?.isApplication != true)
@@ -307,25 +314,29 @@ class ChatTimelineProjectionService {
   List<AssistantTurnBlock> _buildArtifactBlocks({
     required List<ChatMessage> messages,
     required int? groupId,
+    ApplicationLifecycle? applicationLifecycle,
   }) {
     final resolver = _artifactTurnResolver;
     if (resolver == null) {
       return const <AssistantTurnBlock>[];
     }
-    final projections = resolver.resolve(messages: messages, groupId: groupId);
+    final projections = resolver.resolve(
+        messages: messages,
+        groupId: groupId,
+        applicationLifecycle: applicationLifecycle);
     return projections.map((projection) {
       // Applications never have a preview. Give each saved instance its own
       // row even if a tool call or a human-readable artifact id is reused.
       final instance = projection.instanceId;
       final logicalId = instance != null
-          ? 'application:$instance'
+          ? 'application:$instance:${projection.sourceMessageId}'
           : _artifactLogicalId(
               providerCallId: projection.providerCallId,
               turnId: projection.turnId,
               artifactId: projection.artifactId,
             );
       return AssistantTurnBlock(
-        id: '${projection.turnId}-artifact-${instance ?? projection.artifactId}',
+        id: '${projection.turnId}-artifact-${instance == null ? projection.artifactId : '$instance-${projection.sourceMessageId}'}',
         turnId: projection.turnId,
         type: AssistantTurnBlockType.artifact,
         sequence: 100000,

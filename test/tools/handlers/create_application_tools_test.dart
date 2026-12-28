@@ -5,6 +5,8 @@ import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
@@ -176,8 +178,14 @@ void main() {
       final schema = app.toPlannerJsonSchema(locale: locale);
       expect(schema['required'], unorderedEquals(_args.keys));
       final fields = schema['properties'] as Map;
-      expect(fields.keys,
-          unorderedEquals([..._args.keys, 'description', 'final_delivery']));
+      expect(
+          fields.keys,
+          unorderedEquals([
+            ..._args.keys,
+            'description',
+            'final_delivery',
+            'replaces_source_path'
+          ]));
       expect(fields['uses']['type'], 'array');
       expect(fields['uses']['items']['type'], 'string');
       expect(fields['uses']['items']['enum'],
@@ -324,6 +332,40 @@ void main() {
     final latest = await publisher.artifactRepository
         .findByGroupAndArtifactId(groupId: groupId, artifactId: 'journal');
     expect(latest!.sourcePath, secondPath);
+  });
+
+  test('replacement must name a current application in this conversation',
+      () async {
+    Future<void> persist(ToolResult result, int owner) async {
+      await storage.insertMessage(
+          ChatMessage(
+            text: '',
+            role: MessageRole.assistant,
+            status: MessageStatus.completed,
+            contentType: MessageContentType.toolResult,
+            payloadJson: result.toJson(),
+          ),
+          owner);
+    }
+
+    final first = await execute(_app, _args);
+    final path = first.data['sourcePath'] as String;
+    final foreign = await storage.insertGroup(ChatGroup(title: 'Other'));
+    await persist(first, foreign);
+    final denied =
+        await execute(_app, {..._args, 'replaces_source_path': path});
+    expect(denied.errorMessage, 'invalid_application_replacement');
+
+    await persist(first, groupId);
+    final replacement =
+        await execute(_app, {..._args, 'replaces_source_path': path});
+    expect(replacement.status, ToolExecutionStatus.success);
+    expect(replacement.data['replacesInstanceId'], first.data['instanceId']);
+    expect(replacement.data['instanceId'], isNot(first.data['instanceId']));
+    await persist(replacement, groupId);
+    final retired =
+        await execute(_app, {..._args, 'replaces_source_path': path});
+    expect(retired.errorMessage, 'invalid_application_replacement');
   });
 
   test('new creations cannot take over a deleted application file', () async {

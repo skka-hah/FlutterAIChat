@@ -48,6 +48,7 @@ class ArtifactSourcePublisher {
     ToolExecutionContext context, {
     required ArtifactType type,
     required String source,
+    String? replacesInstanceId,
     ({String instanceId, String description, List<String> uses})? application,
   }) async {
     final toolName = context.toolName;
@@ -109,6 +110,8 @@ class ArtifactSourcePublisher {
           'instanceId': application.instanceId,
           'description': application.description,
           'uses': application.uses,
+          if (replacesInstanceId != null)
+            'replacesInstanceId': replacesInstanceId,
         },
         if (transition != null) 'workspaceId': transition.workspace.workspaceId,
         if ((transition?.reminderMessage ?? '').isNotEmpty)
