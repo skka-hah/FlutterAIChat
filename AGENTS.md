@@ -27,9 +27,9 @@ Keep [historical regression checks](docs/ci/README.md) linked to their actual as
 
 ### Run and debug
 
-- Default to debug builds. Prefer a physical Android device for end-to-end checks when connected. For send-flow regressions combine manual device checks with Flutter, integration and relevant opt-in live suites. Only run release or profile on Android devices when explicitly requested.
+- Default to signed Release builds for iOS. Install on a connected iPhone or iPad with `bash scripts/ios_install_release.sh`, which rebuilds, installs, verifies, and copies local defaults into private app storage. Use iOS debug builds only when explicitly requested or required by a specific debugging or integration test workflow. Default to debug builds on other platforms unless the user requests otherwise. Prefer a physical Android device for end-to-end checks when connected. For send-flow regressions combine manual device checks with Flutter, integration and relevant opt-in live suites. Only run release or profile on Android devices when explicitly requested.
 - Always use the script below for Android debug installation. It rebuilds, verifies the product and package, then runs `adb install -r -t`. Never use `flutter install`, uninstall, wipe data, use an unflavored or stale APK, or retry a failed overwrite with a clean install. Inspect the error while preserving the original installation.
-- Standard is the default. Only use registered `ANDROID_DEBUG_TARGET` entry points. Supply `DSH_ANDROID_BUNDLE_DIR` only for embedded Labs testing. Other platforms use Standard via `flutter run -d` with a specific device.
+- Standard is the default. Only use registered `ANDROID_DEBUG_TARGET` entry points. Supply `DSH_ANDROID_BUNDLE_DIR` only for embedded Labs testing. iOS uses the signed Release installation script by default. Other platforms use Standard via `flutter run -d` with a specific device.
 
 ```bash
 bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
@@ -75,6 +75,9 @@ Prefer `flutter run -d web-server --release --web-hostname 127.0.0.1 --web-port 
 # Android. Prefix Flutter commands with fvm when using another active SDK.
 flutter build apk --debug --flavor standard -t lib/main.dart
 flutter build apk --debug --flavor labs -t lib/main_labs.dart
+
+# Install the signed iOS Standard Release on the connected device.
+bash scripts/ios_install_release.sh "$IOS_DEVICE_ID"
 
 # Inspect the unsigned iOS Standard build without integration_test or local defaults.
 bash scripts/build_ios_release.sh

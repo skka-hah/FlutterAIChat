@@ -55,11 +55,11 @@ resolve_device_id() {
 
   local devices=()
   while IFS= read -r device; do
-    if [[ -n "$device" ]]; then
+    if [[ -n "$device" && "$device" != "No matching devices found." ]]; then
       devices+=("$device")
     fi
   done < <(xcrun devicectl list devices \
-    --filter "State CONTAINS 'available'" \
+    --filter "State == 'connected' OR State CONTAINS 'available'" \
     --hide-default-columns \
     --columns Identifier \
     --hide-headers)
