@@ -15,12 +15,14 @@
 
 ## 后续设计与评估
 
+React、Three.js、DSH 深入接入、Subagent、Personal Agent、Skill 和 MCP 的候选范围与验证入口见[后续开发提案](superpowers/specs/2026-12-28-development-proposals.md)。
+
 | 方向 | 待评估项 |
 | --- | --- |
-| Labs | 按[分阶段实施计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)继续完善端内 DSH，评估 Linux 计算任务与设备操作。 |
+| Labs Linux 与设备操作 | 按 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)分别评估计算环境与经授权的设备操作。 |
 | 附件 | iOS 已支持系统文件打开，独立分享扩展和扫描件 OCR 仍待评估。 |
 | 跨任务证据复用 | 本地任务内的补充保留同轮网页来源，失败后的接续草稿以已提交输入和步骤记录为准。跨任务复用仍需评估时效性、重复执行与上下文开销。 |
-| 小应用扩展（低优先级） | 已有共享样式和控件。评估 React 支持与更完整的内置 UI 工具包。 |
+| 小应用控件（低优先级） | 基于现有共享样式和控件，评估补齐内置 UI 工具包。 |
 
 ## 已实现的能力
 
