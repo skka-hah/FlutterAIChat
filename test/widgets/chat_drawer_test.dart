@@ -217,7 +217,7 @@ void main() {
       await tester.pump();
 
       expect(find.text(bound.title), findsOneWidget);
-      expect(find.byTooltip('对话文件'), findsOneWidget);
+      expect(find.byTooltip('对话文件'), findsNothing);
       expect(find.text('工作区'), findsNothing);
       expect(find.textContaining(storageId), findsNothing);
       expect(find.byTooltip(storageId), findsNothing);
@@ -352,7 +352,7 @@ void main() {
 
   for (final persistent in [false, true]) {
     testWidgets(
-        'drawer keeps only the two leading shortcuts and header (persistent: $persistent)',
+        'drawer keeps settings at the bottom right (persistent: $persistent)',
         (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(persistent ? 1200 : 320, 780);
@@ -411,11 +411,11 @@ void main() {
       }
 
       final settings = shortcut(AppChatIcon.settings);
-      final files = shortcut(AppChatIcon.conversationFiles);
-      expect(settings.left, lessThanOrEqualTo(tester.getTopLeft(heading).dx));
-      expect(settings.center.dy, files.center.dy);
-      expect(settings.right, lessThanOrEqualTo(files.left));
-      expect(files.right, lessThan(130));
+      final drawer = tester.getRect(find.byType(ChatDrawer));
+      expect(settings.center.dx, greaterThan(drawer.center.dx));
+      expect(settings.center.dy, greaterThan(drawer.center.dy));
+      expect(drawer.right - settings.right, lessThanOrEqualTo(24));
+      expect(find.byTooltip(AppChatIcon.conversationFiles.label), findsNothing);
       expect(tester.takeException(), isNull);
 
       if (!persistent) {

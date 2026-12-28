@@ -54,7 +54,11 @@ void main() {
     ));
     tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('设置'));
+    final settings = find.byTooltip('设置');
+    expect(tester.getCenter(settings).dx,
+        greaterThan(tester.getCenter(find.byType(Drawer)).dx));
+    expect(tester.getSize(settings).shortestSide, greaterThanOrEqualTo(44));
+    await tester.tap(settings);
     await tester.pumpAndSettle();
     expect(find.text('destination'), findsOneWidget);
     Navigator.pop(tester.element(find.text('destination')));

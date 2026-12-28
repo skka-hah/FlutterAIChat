@@ -6,6 +6,7 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/pages/application_page.dart';
+import 'package:ai_chat/pages/chat_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/conversation_files_provider.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
@@ -15,7 +16,7 @@ import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
-import 'package:ai_chat/widgets/chat_drawer.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,7 +39,9 @@ void main() {
   late WebChatStorage storage;
   late ChatGroup group;
   late ProviderContainer container;
-  final drawer = GlobalKey<ScaffoldState>();
+
+  Finder inFiles(Finder matching) => find.descendant(
+      of: find.byType(AppBottomSheetScaffold), matching: matching);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -48,7 +51,7 @@ void main() {
     group = (await storage.getGroupById(id))!;
   });
 
-  Future<void> openDrawer(
+  Future<void> openChat(
     WidgetTester tester, {
     bool dark = false,
     bool reduce = false,
@@ -61,6 +64,8 @@ void main() {
     addTearDown(tester.view.reset);
     container = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(storage),
+      sharedPreferencesProvider
+          .overrideWithValue(await SharedPreferences.getInstance()),
       ...overrides,
     ]);
     addTearDown(container.dispose);
@@ -75,29 +80,36 @@ void main() {
               disableAnimations: reduce, textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
-        home: Scaffold(
-            key: drawer, drawer: const ChatDrawer(), body: const Text('正文')),
+        home: const ChatPage(title: 'AI Chat'),
       ),
     ));
-    drawer.currentState!.openDrawer();
     await tester.pumpAndSettle();
+    if (selected != null) {
+      container.read(currentGroupProvider.notifier).state = selected;
+      await tester.pumpAndSettle();
+    }
     expect(find.textContaining(internal), findsNothing);
   }
 
-  testWidgets('opening files keeps the local chat and closes its drawer',
+  testWidgets('opening files from chat navigation keeps the drawer closed',
       (tester) async {
-    await openDrawer(tester);
+    await openChat(tester);
     expect(container.exists(conversationFilesProvider(group.id!)), isFalse);
-    await tester.tap(find.byTooltip('对话文件'));
+    final files = find.byKey(const ValueKey('header-conversation-files'));
+    expect(tester.getSize(files).shortestSide, greaterThanOrEqualTo(44));
+    expect(tester.getCenter(find.byKey(const ValueKey('chat-top-model-chip'))).dx,
+        160);
+    await tester.tap(files);
     await tester.pumpAndSettle();
-    expect(drawer.currentState!.isDrawerOpen, isFalse);
+    expect(tester.state<ScaffoldState>(find.byType(Scaffold).first).isDrawerOpen,
+        isFalse);
     expect(find.text('这段对话里还没有文件'), findsOneWidget);
     expect(find.textContaining(internal), findsNothing);
     expect(container.read(currentGroupProvider)?.id, group.id);
     expect(container.read(currentGroupProvider)?.workspaceId, internal);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('正文'), findsOneWidget);
+    expect(files, findsOneWidget);
     expect(container.exists(conversationFilesProvider(group.id!)), isFalse);
   });
 
@@ -146,7 +158,7 @@ void main() {
     WebViewPlatform.instance = platform;
     final settings =
         AppSettingsRepository(await SharedPreferences.getInstance());
-    await openDrawer(tester, overrides: [
+    await openChat(tester, overrides: [
       fileToolRootServiceProvider.overrideWithValue(root),
       appSettingsRepositoryProvider.overrideWithValue(settings),
     ]);
@@ -178,13 +190,13 @@ void main() {
     expect(controller.loadedHtmlStrings.single, isNot(contains('Initial')));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('正文'), findsOneWidget);
+    expect(find.byTooltip('对话文件'), findsOneWidget);
     expect(find.text('计时器.html'), findsNothing);
   });
 
   testWidgets('a draft and an external conversation have no local file menu',
       (tester) async {
-    await openDrawer(tester, selected: ChatGroup(title: '草稿'));
+    await openChat(tester, selected: ChatGroup(title: '草稿'));
     expect(find.byTooltip('对话文件'), findsNothing);
     container.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 123, title: '远程对话', backendId: 'remote');
@@ -196,7 +208,7 @@ void main() {
       'delayed file discovery has active feedback only until it completes',
       (tester) async {
     final wait = Completer<List<ConversationFile>>();
-    await openDrawer(tester, overrides: [
+    await openChat(tester, overrides: [
       conversationFilesProvider(group.id!).overrideWith((_) => wait.future),
     ]);
     await tester.tap(find.byTooltip('对话文件'));
@@ -214,7 +226,7 @@ void main() {
       (tester) async {
     final retry = Completer<List<ConversationFile>>();
     var calls = 0;
-    await openDrawer(tester, overrides: [
+    await openChat(tester, overrides: [
       conversationFilesProvider(group.id!).overrideWith((_) async {
         if (++calls == 1) throw StateError('missing');
         return retry.future;
@@ -250,13 +262,13 @@ void main() {
             mimeType: 'image/png'),
       ]);
     });
-    await openDrawer(tester, scale: 2, dark: true, overrides: [
+    await openChat(tester, scale: 2, dark: true, overrides: [
       chatAttachmentGallerySaveServiceProvider.overrideWithValue(gallery),
     ]);
     await tester.tap(find.byTooltip('对话文件'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
+    expect(inFiles(find.byIcon(Icons.broken_image_outlined)), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('图片已失效')), findsWidgets);
     final menu = find.byTooltip('图片操作');
     expect(tester.getSize(menu).shortestSide, greaterThanOrEqualTo(44));
@@ -297,12 +309,12 @@ void main() {
             providerFileRefJson: const {'text': '第一页内容', 'truncated': true}),
       ]);
     });
-    await openDrawer(tester, dark: true, reduce: true);
+    await openChat(tester, dark: true, reduce: true);
     await tester.tap(find.byTooltip('对话文件'));
     await tester.pumpAndSettle();
     expect(find.textContaining('文字节选'), findsOneWidget);
     expect(find.byTooltip('文件操作'), findsNothing);
-    await tester.tap(find.text('参会资料.pdf'));
+    await tester.tap(inFiles(find.text('参会资料.pdf')));
     await tester.pumpAndSettle();
     expect(find.text('第一页内容'), findsOneWidget);
     expect(find.text('仅保留发送的文字节选'), findsOneWidget);
@@ -325,12 +337,13 @@ void main() {
         .read(messagesForGroupProvider(group.id).notifier)
         .addMessage(output);
     await tester.pumpAndSettle();
-    expect(find.text('会议摘要.md'), findsOneWidget);
-    await tester.tap(find.text('会议摘要.md'));
+    final outputTitle = inFiles(find.text('会议摘要.md'));
+    expect(outputTitle, findsOneWidget);
+    await tester.tap(outputTitle);
     await tester.pumpAndSettle();
     expect(find.textContaining('无法打开文件'), findsOneWidget);
     expect(find.textContaining(internal), findsNothing);
-    expect(find.byType(ActionMark), findsNothing);
+    expect(inFiles(find.byType(ActionMark)), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

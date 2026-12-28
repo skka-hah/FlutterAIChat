@@ -20,6 +20,7 @@ import '../widgets/chat_drawer.dart';
 import '../widgets/chat_drawer_gestures.dart';
 import '../widgets/chat_top_bar_button.dart';
 import '../widgets/chat_top_navigation.dart';
+import '../widgets/conversation_files_sheet.dart';
 import '../widgets/debug/debug_test_case_sheet.dart';
 import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
@@ -418,6 +419,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           },
                           onNewChatPressed:
                               ref.read(chatControllerProvider).createNewGroup,
+                          onConversationFilesPressed:
+                              selectedGroupId != null &&
+                                      selectedGroup?.isLocal == true
+                                  ? () => showConversationFiles(
+                                      context, selectedGroupId)
+                                  : null,
                           onDebugCasesPressed: kDebugMode
                               ? () => _showDebugTestCases(context)
                               : null,

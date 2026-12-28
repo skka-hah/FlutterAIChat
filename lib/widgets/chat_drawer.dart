@@ -18,7 +18,6 @@ import '../providers/memory_providers.dart';
 import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
 import 'conversation_actions_sheet.dart';
-import 'conversation_files_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
@@ -85,11 +84,6 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     });
     final width = MediaQuery.sizeOf(context).width;
     final compact = MediaQuery.textScalerOf(context).scale(14) > 19;
-    void files() {
-      _close();
-      showConversationFiles(context, currentGroup!.id!);
-    }
-
     final content = SafeArea(
       child: Column(
         children: [
@@ -300,20 +294,16 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
           Padding(
             padding: EdgeInsets.fromLTRB(
                 spacing.md, spacing.xxs, spacing.md, spacing.xs),
-            child: Row(children: [
-              _DrawerShortcut(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _DrawerShortcut(
                 action: AppChatIcon.settings,
                 onPressed: () {
                   _close();
                   Navigator.pushNamed(context, RouteConstant.settingsPage);
                 },
               ),
-              if (isLocalBackend && currentGroup?.id != null)
-                _DrawerShortcut(
-                  action: AppChatIcon.conversationFiles,
-                  onPressed: files,
-                ),
-            ]),
+            ),
           ),
         ],
       ),

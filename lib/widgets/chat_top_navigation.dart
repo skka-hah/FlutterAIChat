@@ -15,6 +15,7 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
     required this.scrollController,
     required this.onMenuPressed,
     required this.onNewChatPressed,
+    this.onConversationFilesPressed,
     this.onDebugCasesPressed,
     this.onDebugInspectorPressed,
     this.onDebugInspectorLongPressed,
@@ -23,6 +24,9 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final VoidCallback onMenuPressed;
   final VoidCallback onNewChatPressed;
+
+  /// Opens files belonging to the selected, persisted local conversation.
+  final VoidCallback? onConversationFilesPressed;
   final VoidCallback? onDebugCasesPressed;
   final VoidCallback? onDebugInspectorPressed;
   final VoidCallback? onDebugInspectorLongPressed;
@@ -83,6 +87,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
     final nativeGlass =
         ref.watch(chatNavigationGlassProvider).valueOrNull == true;
     final gap = context.appThemeSpec.core.spacing;
+    final files = widget.onConversationFilesPressed;
+    final filesWidth = files == null ? 0.0 : ChatTopBarButton.extent + gap.xxs;
     const transitionDistance = 40.0;
     Widget? settledHeader;
     return Padding(
@@ -91,7 +97,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         key: const ValueKey('ghost-header'),
         height: 56,
         child: LayoutBuilder(builder: (context, constraints) {
-          final inlineDebug = _hasDebugActions && constraints.maxWidth >= 660;
+          final inlineDebug =
+              _hasDebugActions && constraints.maxWidth - 2 * filesWidth >= 660;
           return AnimatedBuilder(
             animation: widget.scrollController,
             child: Center(child: ChatTopModelPicker(nativeGlass: nativeGlass)),
@@ -122,7 +129,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                   ),
                   Expanded(
                     child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: gap.sm),
+                      padding: EdgeInsets.only(
+                          left: gap.sm + filesWidth, right: gap.sm),
                       child: Stack(alignment: Alignment.center, children: [
                         picker!,
                         if (inlineDebug)
@@ -133,6 +141,17 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                       ]),
                     ),
                   ),
+                  if (files != null) ...[
+                    ChatTopBarButton(
+                      buttonKey: const ValueKey('header-conversation-files'),
+                      action: AppChatIcon.conversationFiles,
+                      nativeGlass: nativeGlass,
+                      tooltip: AppChatIcon.conversationFiles.label,
+                      onPressed: files,
+                      motion: motion,
+                    ),
+                    SizedBox(width: gap.xxs),
+                  ],
                   ChatTopBarButton(
                     shellKey: const ValueKey('header-new-chat-button-shell'),
                     buttonKey: const ValueKey('header-new-chat-button'),
