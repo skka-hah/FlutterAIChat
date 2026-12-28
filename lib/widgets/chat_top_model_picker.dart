@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/llm/llm_provider_config.dart';
+import '../models/llm/model_features.dart';
 import '../pages/model_management_page.dart';
 import '../providers/chat_model_selection_provider.dart';
 import '../providers/chat_providers.dart';
@@ -16,6 +17,7 @@ import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_choice_tile.dart';
 import 'shared/model_search_field.dart';
+import 'settings/settings_row.dart';
 
 /// The same selector serves both direct navigation and model recovery actions.
 class ChatTopModelPicker extends ConsumerStatefulWidget {
@@ -55,7 +57,7 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
         return;
       }
 
-      final result = await showAppBottomSheet<_Choice>(
+      final result = await showAppBottomSheet<Object>(
         context: context,
         mode: AppBottomSheetMode.adaptive,
         body: _ModelSheet(
@@ -68,12 +70,18 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
           !identical(ref.read(textControllerProvider), controller)) {
         return;
       }
-      await current.select(result.providerId, result.modelId);
+      if (result is _EffortChange) {
+        await current.setReasoningEffort(result.effort);
+      } else if (result is _Choice &&
+          (result.providerId != current.provider?.id ||
+              result.modelId != current.model?.id)) {
+        await current.select(result.providerId, result.modelId);
+      }
     } catch (_) {
       if (!mounted) return;
       ref.invalidate(chatModelSelectionProvider);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('暂时无法切换模型，请检查模型设置。')),
+        const SnackBar(content: Text('暂时无法更新模型设置，请检查模型配置。')),
       );
     } finally {
       _presenting = false;
@@ -126,6 +134,23 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
 
 typedef _Choice = ({String providerId, String modelId});
 
+class _EffortChange {
+  const _EffortChange(this.effort);
+  final String effort;
+}
+
+String _effortLabel(String value) => switch (value) {
+      'auto' => '自动',
+      'none' => '关闭 · none',
+      'minimal' => '极低 · minimal',
+      'low' => '低 · low',
+      'medium' => '中 · medium',
+      'high' => '高 · high',
+      'xhigh' => '很高 · xhigh',
+      'max' => '最高 · max',
+      _ => value,
+    };
+
 class _ModelSheet extends ConsumerStatefulWidget {
   const _ModelSheet({super.key, required this.selection});
   final ChatModelSelection selection;
@@ -138,6 +163,47 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   late LlmProviderConfig _provider = widget.selection.provider!;
   bool _choosingProvider = false;
   String _query = '';
+
+  Future<void> _chooseEffort() async {
+    final selection = widget.selection;
+    final levels = selection.reasoningLevels;
+    final result = await showAppBottomSheet<String>(
+      context: context,
+      title: '推理强度',
+      subtitle: '仅用于当前会话，下一次发送生效',
+      mode: AppBottomSheetMode.adaptive,
+      bodyPadding: EdgeInsets.fromLTRB(
+        context.appThemeSpec.core.spacing.lg,
+        0,
+        context.appThemeSpec.core.spacing.lg,
+        context.appThemeSpec.core.spacing.md,
+      ),
+      body: ListView(
+        shrinkWrap: true,
+        children: [
+          if (levels == null)
+            Padding(
+              padding: EdgeInsets.all(context.appThemeSpec.core.spacing.md),
+              child:
+                  Text('供应商尚未声明支持的档位，请选择已确认支持的值。', style: context.captionStyle),
+            ),
+          for (final level in [
+            'auto',
+            ...(levels ?? ModelFeatures.standardReasoningLevels),
+          ])
+            AppChoiceTile(
+              compact: true,
+              title: _effortLabel(level),
+              selected: selection.reasoningEffort == level,
+              onSelect: () => Navigator.of(context).pop(level),
+            ),
+        ],
+      ),
+    );
+    if (result != null && mounted) {
+      Navigator.of(context).pop(_EffortChange(result));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +224,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       for (final model in _provider.models)
         if (!names.add(model.displayName)) model.displayName,
     };
-    final controls = Wrap(
+    final providerControls = Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: gap.xs,
@@ -211,11 +277,34 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           ),
       ],
     );
+    final controls = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        providerControls,
+        if (showModels &&
+            _provider.id == selection.provider?.id &&
+            selection.model != null)
+          SettingsRow(
+            title: '推理强度',
+            subtitle: selection.reasoningLevels == null ? '档位支持情况未知' : null,
+            trailing: Text(
+              selection.reasoningLevels?.isEmpty == true
+                  ? '不支持'
+                  : _effortLabel(selection.reasoningEffort),
+              style: context.captionStyle,
+            ),
+            disclosureIcon: Icons.keyboard_arrow_down_rounded,
+            onTap: selection.reasoningLevels?.isEmpty == true
+                ? null
+                : _chooseEffort,
+          ),
+      ],
+    );
     return LayoutBuilder(builder: (context, constraints) {
       // In landscape or while the keyboard retreats, keep at least one
       // choice reachable. Only the close control must stay pinned then.
       final scrollControls = constraints.maxHeight <
-          3 * 44 + MediaQuery.textScalerOf(context).scale(52);
+          4 * 44 + MediaQuery.textScalerOf(context).scale(52);
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: gap.lg),
         child: Column(

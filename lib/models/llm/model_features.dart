@@ -1,5 +1,15 @@
 /// Capabilities declared for a particular model and service. Null means unknown.
 class ModelFeatures {
+  /// Standard choices offered when a provider has not published its levels.
+  static const standardReasoningLevels = [
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+  ];
   const ModelFeatures({
     this.inputModalities,
     this.outputModalities,
@@ -29,6 +39,16 @@ class ModelFeatures {
   final bool? temperature;
   final bool? topP;
   final ImageModelFeatures? image;
+
+  /// Null means the service has not declared its supported effort levels.
+  List<String>? get availableReasoningLevels {
+    if (reasoningLevels == null && canDisableThinking != true) return null;
+    return [
+      if (canDisableThinking == true) 'none',
+      ...?reasoningLevels
+          ?.where((level) => level != 'none' || canDisableThinking != true),
+    ];
+  }
 
   factory ModelFeatures.fromJson(Map<String, dynamic> json) => ModelFeatures(
         inputModalities: _strings(json['inputModalities']),

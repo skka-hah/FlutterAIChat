@@ -14,6 +14,42 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
+  test('version 19 runtime settings survive the effort column upgrade',
+      () async {
+    final name = 'effort-upgrade-${DateTime.now().microsecondsSinceEpoch}.db';
+    final path = p.join(await getDatabasesPath(), name);
+    final legacy =
+        await openDatabase(path, version: 19, onCreate: (db, _) async {
+      await db.execute('''CREATE TABLE session_runtime_configs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL UNIQUE,
+        provider_id TEXT NOT NULL, model_id TEXT NOT NULL, provider_style TEXT NOT NULL,
+        side_provider_id TEXT, side_model_id TEXT, side_provider_style TEXT,
+        updated_at INTEGER NOT NULL)''');
+      await db.execute(
+          'CREATE TABLE messages (id INTEGER PRIMARY KEY, group_id INTEGER, timestamp INTEGER)');
+      await db.insert('session_runtime_configs', {
+        'group_id': 42,
+        'provider_id': 'openai',
+        'model_id': 'gpt-5.4',
+        'provider_style': 'openaiResponses',
+        'updated_at': 1,
+      });
+    });
+    await legacy.close();
+    final helper = DatabaseHelper(databaseName: name);
+    final db = await helper.database;
+    addTearDown(() async {
+      await db.close();
+      await databaseFactory.deleteDatabase(path);
+    });
+    final runtime = (await helper.getSessionRuntimeConfigByGroup(42))!;
+    expect(runtime.reasoningEffort, isNull);
+    await helper
+        .updateSessionRuntimeConfig(runtime.copyWith(reasoningEffort: 'high'));
+    expect((await helper.getSessionRuntimeConfigByGroup(42))!.reasoningEffort,
+        'high');
+  });
+
   test('version 18 sessions upgrade without losing existing local data',
       () async {
     final databaseName =

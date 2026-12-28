@@ -1,9 +1,12 @@
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
+import '../models/llm/model_features.dart';
+import '../models/llm/model_capability_source_kind.dart';
 import '../models/session/session_runtime_config.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/session_runtime_config_repository.dart';
+import 'model_profile_resolver.dart';
 
 class SessionRuntimeConfigService {
   static const int draftGroupId = -1;
@@ -74,6 +77,8 @@ class SessionRuntimeConfigService {
     required int groupId,
     required String providerId,
     required String modelId,
+    String? reasoningEffort,
+    SessionRuntimeConfig? currentRuntime,
   }) async {
     final settingsRepository = _settingsRepository;
     if (settingsRepository == null) {
@@ -91,17 +96,55 @@ class SessionRuntimeConfigService {
     );
     final apiStyle = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
+    if (reasoningEffort != null && reasoningEffort != 'auto') {
+      final cached = settingsRepository.getModelCapabilityCacheSync(
+        providerId: provider.id,
+        providerStyle: apiStyle,
+        baseUrlFingerprint: provider.baseUrl.trim(),
+        modelId: model.id,
+      );
+      final levels = ModelProfileResolver.resolve(
+        providerId: provider.id,
+        baseUrl: provider.baseUrl,
+        style: apiStyle,
+        modelId: model.id,
+        model: model,
+        provider: cached?.source == ModelCapabilitySourceKind.providerMetadata
+            ? cached
+            : null,
+      ).features.availableReasoningLevels;
+      if (!(levels ?? ModelFeatures.standardReasoningLevels)
+          .contains(reasoningEffort)) {
+        throw ArgumentError.value(reasoningEffort, 'reasoningEffort');
+      }
+    }
     final sideModel = _resolveExplicitSideModel(provider);
-    final runtime = SessionRuntimeConfig(
-      groupId: groupId,
-      providerId: provider.id,
-      modelId: model.id,
-      providerStyle: apiStyle.toChatTurnProviderStyle(),
-      sideProviderId: sideModel == null ? null : provider.id,
-      sideModelId: sideModel?.id,
-      sideProviderStyle:
-          sideModel == null ? null : apiStyle.toChatTurnProviderStyle(),
-    );
+    var existing = currentRuntime;
+    if (reasoningEffort != null && groupId != draftGroupId) {
+      existing =
+          await _runtimeConfigRepository?.getByGroup(groupId) ?? existing;
+    }
+    if (reasoningEffort != null &&
+        existing != null &&
+        (existing.groupId != groupId ||
+            existing.providerId != providerId ||
+            existing.modelId != modelId)) {
+      throw StateError('会话模型已更改，请重新选择推理强度');
+    }
+    final canUpdateExisting = reasoningEffort != null && existing != null;
+    final runtime = canUpdateExisting
+        ? existing.copyWith(reasoningEffort: reasoningEffort)
+        : SessionRuntimeConfig(
+            groupId: groupId,
+            providerId: provider.id,
+            modelId: model.id,
+            providerStyle: apiStyle.toChatTurnProviderStyle(),
+            reasoningEffort: reasoningEffort,
+            sideProviderId: sideModel == null ? null : provider.id,
+            sideModelId: sideModel?.id,
+            sideProviderStyle:
+                sideModel == null ? null : apiStyle.toChatTurnProviderStyle(),
+          );
 
     if (groupId != draftGroupId) {
       await _runtimeConfigRepository?.upsert(runtime);

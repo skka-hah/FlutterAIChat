@@ -48,7 +48,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
       return await openDatabase(
         path,
-        version: 19,
+        version: 20,
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) => db.execute(
           'CREATE INDEX IF NOT EXISTS idx_messages_group_time '
@@ -151,6 +151,17 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await db.execute(
               'ALTER TABLE chat_groups ADD COLUMN backend_session_id TEXT',
             );
+          }
+          if (oldVersion < 20) {
+            await _createSessionRuntimeConfigTable(db);
+            final columns =
+                await db.rawQuery('PRAGMA table_info(session_runtime_configs)');
+            if (!columns
+                .any((column) => column['name'] == 'reasoning_effort')) {
+              await db.execute(
+                'ALTER TABLE session_runtime_configs ADD COLUMN reasoning_effort TEXT',
+              );
+            }
           }
         },
       );
@@ -267,6 +278,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         side_provider_id TEXT,
         side_model_id TEXT,
         side_provider_style TEXT,
+        reasoning_effort TEXT,
         updated_at INTEGER NOT NULL,
         FOREIGN KEY (group_id) REFERENCES chat_groups (id) ON DELETE CASCADE
       )
@@ -794,7 +806,8 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     return events..sort(TurnEventReader.compare);
   }
 
-  Future<List<ChatEvent>> _queryGroupEvents(int groupId, [List<int>? ids]) async {
+  Future<List<ChatEvent>> _queryGroupEvents(int groupId,
+      [List<int>? ids]) async {
     try {
       final db = await database;
       final maps = await db.query(

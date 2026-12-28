@@ -603,9 +603,6 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('模型能力与参数'));
-    await tester.tap(find.text('模型能力与参数'));
-    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('推理强度'));
     await tester.tap(find.text('推理强度'));
     await tester.pumpAndSettle();

@@ -9,6 +9,9 @@ class LLMConfig {
   final Map<String, dynamic> additionalConfig;
   final LlmProviderModel? modelSettings;
 
+  /// Session override. `auto` explicitly requests the provider default.
+  final String? sessionReasoningEffort;
+
   const LLMConfig({
     required this.apiKey,
     required this.apiUrl,
@@ -16,5 +19,6 @@ class LLMConfig {
     this.apiStyle,
     this.additionalConfig = const {},
     this.modelSettings,
+    this.sessionReasoningEffort,
   });
 }

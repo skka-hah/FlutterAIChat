@@ -4,6 +4,9 @@ import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/session_runtime_config_service.dart';
+import '../services/model_profile_resolver.dart';
+import '../models/llm/api_protocol_resolver.dart';
+import '../models/llm/model_capability_source_kind.dart';
 import 'chat_collection_providers.dart';
 import 'chat_dependency_providers.dart';
 
@@ -15,6 +18,9 @@ class ChatModelSelection {
     required this.model,
     required this.label,
     required this.select,
+    required this.reasoningEffort,
+    required this.reasoningLevels,
+    required this.setReasoningEffort,
   });
 
   /// Local providers in the user's configured order.
@@ -31,6 +37,15 @@ class ChatModelSelection {
 
   /// Assign a specific model to the conversation that opened the picker.
   final Future<void> Function(String providerId, String modelId) select;
+
+  /// The session value, falling back to the model default and then `auto`.
+  final String reasoningEffort;
+
+  /// Null means the provider has not declared its levels.
+  final List<String>? reasoningLevels;
+
+  /// Updates only the conversation that opened the picker.
+  final Future<void> Function(String effort) setReasoningEffort;
 }
 
 /// Refresh on session, runtime or settings changes, not on every draft edit.
@@ -60,11 +75,51 @@ final chatModelSelectionProvider =
   final missing =
       runtime != null && (provider?.id != runtime.providerId || exact == null);
   final model = missing ? null : exact ?? provider?.models.firstOrNull;
+  final style = provider == null
+      ? null
+      : provider.apiStyle ??
+          const ApiProtocolResolver().resolveStyle(provider.baseUrl);
+  final cached = model == null || provider == null || style == null
+      ? null
+      : repository.getModelCapabilityCacheSync(
+          providerId: provider.id,
+          providerStyle: style,
+          baseUrlFingerprint: provider.baseUrl.trim(),
+          modelId: model.id,
+        );
+  final levels = model == null || provider == null || style == null
+      ? null
+      : ModelProfileResolver.resolve(
+          providerId: provider.id,
+          baseUrl: provider.baseUrl,
+          style: style,
+          modelId: model.id,
+          model: model,
+          provider: cached?.source == ModelCapabilitySourceKind.providerMetadata
+              ? cached
+              : null,
+        ).features.availableReasoningLevels;
   return ChatModelSelection._(
     providers: providers,
     provider: provider,
     model: model,
     label: missing ? '${runtime.modelId} · 不可用' : model?.displayName ?? '未配置模型',
+    reasoningEffort:
+        runtime?.reasoningEffort ?? model?.reasoningEffort ?? 'auto',
+    reasoningLevels: levels,
+    setReasoningEffort: (effort) async {
+      if (!active || provider == null || model == null) return;
+      final updated =
+          await ref.read(sessionRuntimeConfigServiceProvider).updateRuntime(
+                groupId: owner.$1 ?? SessionRuntimeConfigService.draftGroupId,
+                providerId: provider.id,
+                modelId: model.id,
+                reasoningEffort: effort,
+                currentRuntime: runtime,
+              );
+      if (!active) return;
+      ref.read(currentSessionRuntimeConfigProvider.notifier).state = updated;
+    },
     select: (providerId, modelId) async {
       if (!active) return;
       final updated =

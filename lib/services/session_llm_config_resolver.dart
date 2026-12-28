@@ -37,6 +37,9 @@ class SessionLlmConfigResolver {
       model: model.id,
       apiStyle: apiStyle,
       modelSettings: model,
+      sessionReasoningEffort: slot == SessionRuntimeSlot.primary
+          ? runtimeConfig.reasoningEffort
+          : null,
       additionalConfig: {
         'llm.selected_provider_id': provider.id,
         'llm.selected_model_id': model.id,

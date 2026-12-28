@@ -36,6 +36,7 @@ import 'llm_config.dart';
 import 'llm_request_purpose.dart';
 import 'llm_request_options.dart';
 import 'llm_usage_extractor.dart';
+import 'model_features.dart';
 import 'planner_invariant_validator.dart';
 import 'streaming_decision_accumulator.dart';
 import 'streaming_message_event.dart';
@@ -855,11 +856,18 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       runtimeConfig,
     );
     final features = resolvedBudget.capability.features;
-    final requestedEffort = runtimeConfig.modelSettings?.reasoningEffort;
+    final sessionEffort = runtimeConfig.sessionReasoningEffort;
+    final requestedEffort = sessionEffort == null
+        ? runtimeConfig.modelSettings?.reasoningEffort
+        : sessionEffort == 'auto'
+            ? null
+            : sessionEffort;
+    final levels = features.availableReasoningLevels;
     final effort = requestedEffort != null &&
-            ((features.reasoningLevels?.contains(requestedEffort) ?? false) ||
-                (requestedEffort == 'none' &&
-                    features.canDisableThinking == true))
+            ((levels?.contains(requestedEffort) ?? false) ||
+                (levels == null &&
+                    ModelFeatures.standardReasoningLevels
+                        .contains(requestedEffort)))
         ? requestedEffort
         : null;
     return LlmRequestOptions(

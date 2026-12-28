@@ -47,12 +47,14 @@ void main() {
         providerId: 'anthropic',
         modelId: 'claude-sonnet-4-5',
         providerStyle: ChatTurnProviderStyle.anthropicMessages,
+        reasoningEffort: 'high',
       ),
     );
 
     expect(config.apiKey, 'anthropic-key');
     expect(config.apiUrl, 'https://gateway.example/v1');
     expect(config.model, 'claude-sonnet-4-5');
+    expect(config.sessionReasoningEffort, 'high');
     expect(config.apiStyle, ApiStyle.anthropicMessages);
     expect(config.additionalConfig['llm.selected_api_style'],
         ApiStyle.anthropicMessages.name);

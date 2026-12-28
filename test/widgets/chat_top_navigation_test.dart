@@ -131,6 +131,50 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('reasoning effort can be changed directly for the current draft',
+      (tester) async {
+    const defaults = LlmLocalDefaults(
+      defaultProviderId: 'openai',
+      defaultModelId: 'gpt-5.4',
+      providers: [
+        LlmProviderConfig(
+          id: 'openai',
+          name: 'OpenAI',
+          apiKey: 'test',
+          baseUrl: 'https://api.openai.com/v1/responses',
+          models: [LlmProviderModel(id: 'gpt-5.4', name: '')],
+        ),
+      ],
+    );
+    final scope = await _pump(tester, defaults: defaults);
+    await _tap(tester, _picker);
+    await _tap(tester, find.text('推理强度'));
+    await _tap(tester, find.text('高 · high'));
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'high');
+    await _tap(tester, _picker);
+    expect(find.text('高 · high'), findsOneWidget);
+    await _tap(tester, find.text('推理强度'));
+    await _tap(tester, find.text('自动'));
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'auto');
+  });
+
+  testWidgets(
+      'unknown effort is labeled and a stale picker cannot change a new session',
+      (tester) async {
+    final scope = await _pump(tester);
+    await _tap(tester, _picker);
+    expect(find.text('档位支持情况未知'), findsOneWidget);
+    await _tap(tester, find.text('推理强度'));
+    expect(find.text('供应商尚未声明支持的档位，请选择已确认支持的值。'), findsOneWidget);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 19, title: '其他对话');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('高 · high'));
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+  });
+
   testWidgets('a failed model catalog allows retry without selecting a model',
       (tester) async {
     await _pump(tester, failOnce: true);
@@ -167,6 +211,9 @@ void main() {
     final origin = tester.getRect(close);
     final position = tester.getRect(provider);
     await tester.drag(find.byType(ListView), const Offset(0, -1100));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('模型 29'), 250,
+        scrollable: find.byType(Scrollable).last);
     await tester.pumpAndSettle();
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     expect(tester.getRect(close), origin);

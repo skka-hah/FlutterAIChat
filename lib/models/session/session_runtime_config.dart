@@ -14,6 +14,9 @@ class SessionRuntimeConfig {
   final String? sideProviderId;
   final String? sideModelId;
   final ChatTurnProviderStyle? sideProviderStyle;
+
+  /// Session override. `auto` uses the upstream default, null inherits model settings.
+  final String? reasoningEffort;
   final DateTime updatedAt;
 
   SessionRuntimeConfig({
@@ -25,6 +28,7 @@ class SessionRuntimeConfig {
     this.sideProviderId,
     this.sideModelId,
     this.sideProviderStyle,
+    this.reasoningEffort,
     DateTime? updatedAt,
   }) : updatedAt = updatedAt ?? DateTime.now();
 
@@ -38,6 +42,7 @@ class SessionRuntimeConfig {
       'side_provider_id': sideProviderId,
       'side_model_id': sideModelId,
       'side_provider_style': sideProviderStyle?.name,
+      'reasoning_effort': reasoningEffort,
       'updated_at': updatedAt.millisecondsSinceEpoch,
     };
   }
@@ -55,6 +60,7 @@ class SessionRuntimeConfig {
       sideProviderId: _normalizeOptional(map['side_provider_id']),
       sideModelId: _normalizeOptional(map['side_model_id']),
       sideProviderStyle: _readProviderStyle(map['side_provider_style']),
+      reasoningEffort: _normalizeOptional(map['reasoning_effort']),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updated_at'] as int),
     );
   }
@@ -68,6 +74,7 @@ class SessionRuntimeConfig {
     String? sideProviderId,
     String? sideModelId,
     ChatTurnProviderStyle? sideProviderStyle,
+    String? reasoningEffort,
     bool clearSideProviderId = false,
     bool clearSideModelId = false,
     bool clearSideProviderStyle = false,
@@ -85,6 +92,7 @@ class SessionRuntimeConfig {
       sideProviderStyle: clearSideProviderStyle
           ? null
           : sideProviderStyle ?? this.sideProviderStyle,
+      reasoningEffort: reasoningEffort ?? this.reasoningEffort,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }

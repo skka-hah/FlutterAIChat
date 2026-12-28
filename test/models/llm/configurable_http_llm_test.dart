@@ -514,6 +514,48 @@ void main() {
       expect(client.lastRequestBody?.containsKey('tools'), isFalse);
     });
 
+    test('session effort overrides the model default, including auto',
+        () async {
+      for (final effort in ['high', 'auto']) {
+        final client = _RecordingHttpClient(
+          handler: (_) => http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'role': 'assistant', 'content': 'Hello'}
+                  }
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'}),
+        );
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/chat/completions',
+          httpClient: client,
+        );
+        await llm.planTurnDecision(
+          carriers: const [SyntheticCarrier.user('Hello')],
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: false,
+          config: ChatConfig(
+            systemPrompt: '',
+            runtimeConfigOverride: LLMConfig(
+              apiKey: 'test',
+              apiUrl: 'https://planner.example/v1/chat/completions',
+              model: 'custom-model',
+              apiStyle: ApiStyle.chatCompletions,
+              modelSettings: const LlmProviderModel(
+                  id: 'custom-model', name: '', reasoningEffort: 'low'),
+              sessionReasoningEffort: effort,
+            ),
+          ),
+          availableTools: const [],
+        );
+        expect(client.lastRequestBody?['reasoning_effort'],
+            effort == 'auto' ? isNull : effort);
+      }
+    });
+
     test('anthropic streaming planner assembles completed tool call decision',
         () async {
       final client = _RecordingHttpClient(

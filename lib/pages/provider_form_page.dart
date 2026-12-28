@@ -937,6 +937,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
   Future<void> _choose(
     BuildContext context, {
     required String title,
+    String? subtitle,
     required List<String> values,
     required String? selected,
     required ValueChanged<String?> onSelect,
@@ -944,17 +945,26 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
     final value = await showAppBottomSheet<String>(
       context: context,
       title: title,
+      subtitle: subtitle,
       mode: AppBottomSheetMode.adaptive,
+      bodyPadding: EdgeInsets.fromLTRB(
+        context.appThemeSpec.core.spacing.lg,
+        0,
+        context.appThemeSpec.core.spacing.lg,
+        context.appThemeSpec.core.spacing.md,
+      ),
       body: ListView(
         shrinkWrap: true,
         children: [
           AppChoiceTile(
+            compact: true,
             title: '自动',
             selected: selected == null,
             onSelect: () => Navigator.of(context).pop(''),
           ),
           for (final item in values)
             AppChoiceTile(
+              compact: true,
               title: item,
               selected: item == selected,
               onSelect: () => Navigator.of(context).pop(item),
@@ -978,6 +988,12 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
       context: context,
       title: '推理档位覆盖',
       mode: AppBottomSheetMode.adaptive,
+      bodyPadding: EdgeInsets.fromLTRB(
+        context.appThemeSpec.core.spacing.lg,
+        0,
+        context.appThemeSpec.core.spacing.lg,
+        context.appThemeSpec.core.spacing.md,
+      ),
       body: StatefulBuilder(
         builder: (context, setSheetState) => ListView(
           shrinkWrap: true,
@@ -991,11 +1007,13 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
               'xhigh',
               'max'
             ])
-              CheckboxListTile(
-                title: Text(level),
-                value: selected.contains(level),
-                onChanged: (checked) => setSheetState(() {
-                  if (checked == true) {
+              AppChoiceTile(
+                compact: true,
+                multiSelect: true,
+                title: level,
+                selected: selected.contains(level),
+                onSelect: () => setSheetState(() {
+                  if (!selected.contains(level)) {
                     selected.add(level);
                   } else {
                     selected.remove(level);
@@ -1022,6 +1040,9 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
     } else {
       local['reasoningLevels'] = result.levels;
     }
+    if (!result.automatic && !result.levels.contains(row.reasoningEffort)) {
+      row.reasoningEffort = null;
+    }
     row.updateFeatures(ModelFeatures.fromJson(local));
     onChanged();
   }
@@ -1037,13 +1058,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
       model: model,
     );
     final features = resolved.features;
-    final levels = <String>[
-      if (features.canDisableThinking == true) 'none',
-      ...?features.reasoningLevels?.where((level) => level != 'none'),
-      if (features.reasoningLevels?.contains('none') == true &&
-          features.canDisableThinking != true)
-        'none',
-    ];
+    final levels = features.availableReasoningLevels;
     final source = resolved.fieldSources['contextWindowTotal'];
     String sourceLabel(ModelCapabilitySourceKind? kind) => switch (kind) {
           ModelCapabilitySourceKind.localOverride => '手动设置',
@@ -1119,165 +1134,208 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
                     onSelect: (value) => imageSetting(key, value),
                   ),
         );
-    Widget limit(String label, TextEditingController controller) =>
-        TextFormField(
-          controller: controller,
-          enabled: !busy,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(labelText: label, hintText: '自动'),
-          validator: (text) {
-            final value = text?.trim() ?? '';
-            return value.isEmpty || (int.tryParse(value) ?? 0) > 0
-                ? null
-                : '请输入正整数';
-          },
-          onChanged: (_) {
-            row.updateLimits();
-            onChanged();
-          },
+    Widget limit(String label, TextEditingController controller) => Padding(
+          padding:
+              EdgeInsets.only(bottom: context.appThemeSpec.core.spacing.sm),
+          child: TextFormField(
+            controller: controller,
+            enabled: !busy,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: label, hintText: '自动'),
+            validator: (text) {
+              final value = text?.trim() ?? '';
+              return value.isEmpty || (int.tryParse(value) ?? 0) > 0
+                  ? null
+                  : '请输入正整数';
+            },
+            onChanged: (_) {
+              row.updateLimits();
+              onChanged();
+            },
+          ),
         );
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      title: const Text('模型能力与参数'),
-      subtitle: Text(
-        resolved.contextWindowTotal == null
-            ? '上下文未知'
-            : '上下文 ${resolved.contextWindowTotal} tokens · ${sourceLabel(source)}',
-        style: context.captionStyle,
-      ),
+    Widget sectionHeading(String title) => Padding(
+          padding: EdgeInsets.only(
+              top: context.appThemeSpec.core.spacing.md,
+              bottom: context.appThemeSpec.core.spacing.xs),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child:
+                Text(title, style: context.uiType(14, weight: FontWeight.w600)),
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            '输入模态 · ${features.inputModalities?.map(modalityLabel).join('、') ?? '未知'}',
-            style: context.captionStyle,
-          ),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            '输出模态 · ${features.outputModalities?.map(modalityLabel).join('、') ?? '未知'}',
-            style: context.captionStyle,
-          ),
-        ),
         SettingsRow(
-          title: '图片输入',
+          title: '推理强度',
+          subtitle: levels == null ? '档位支持情况未知' : null,
           trailing: Text(
-              imageInput == null
-                  ? '未知'
-                  : imageInput
-                      ? '支持'
-                      : '不支持',
-              style: context.captionStyle),
-          onTap: busy
+            levels?.isEmpty == true ? '不支持' : row.reasoningEffort ?? '自动',
+            style: context.captionStyle,
+          ),
+          disclosureIcon: Icons.keyboard_arrow_down_rounded,
+          onTap: busy || levels?.isEmpty == true
               ? null
               : () => _choose(
                     context,
-                    title: '图片输入覆盖',
-                    values: const ['支持', '不支持'],
-                    selected:
-                        row.capabilityOverride?.features?.inputModalities ==
-                                null
-                            ? null
-                            : imageInput == true
-                                ? '支持'
-                                : '不支持',
-                    onSelect: (value) {
-                      final json = row.capabilityOverride?.features?.toJson() ??
-                          <String, dynamic>{};
-                      if (value == null) {
-                        json.remove('inputModalities');
-                      } else {
-                        final modalities = <String>{...?(input), 'text'}
-                          ..remove('image');
-                        if (value == '支持') modalities.add('image');
-                        json['inputModalities'] = modalities.toList();
-                      }
-                      row.updateFeatures(ModelFeatures.fromJson(json));
-                    },
+                    title: '推理强度',
+                    subtitle:
+                        levels == null ? '供应商尚未声明支持的档位，请选择已确认支持的值。' : null,
+                    values: levels ?? ModelFeatures.standardReasoningLevels,
+                    selected: row.reasoningEffort,
+                    onSelect: (value) => row.reasoningEffort = value,
                   ),
         ),
-        booleanOverride('工具调用', 'tools', features.tools),
-        booleanOverride('并行工具调用', 'parallelTools', features.parallelTools),
-        SettingsRow(
-          title: '推理档位覆盖',
-          trailing: Text(
-            row.capabilityOverride?.features?.reasoningLevels == null
-                ? '使用资料'
-                : (row.capabilityOverride!.features!.reasoningLevels!.isEmpty
-                    ? '无档位'
-                    : row.capabilityOverride!.features!.reasoningLevels!
-                        .join('、')),
+        ExpansionTile(
+          tilePadding: EdgeInsets.symmetric(
+              horizontal: context.appThemeSpec.core.spacing.lg),
+          childrenPadding: EdgeInsets.fromLTRB(
+            context.appThemeSpec.core.spacing.lg,
+            0,
+            context.appThemeSpec.core.spacing.lg,
+            context.appThemeSpec.core.spacing.md,
+          ),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: Text('模型能力与参数', style: context.uiType(14)),
+          subtitle: Text(
+            resolved.contextWindowTotal == null
+                ? '上下文未知'
+                : '上下文 ${resolved.contextWindowTotal} tokens · ${sourceLabel(source)}',
             style: context.captionStyle,
           ),
-          onTap: busy ? null : () => _editReasoningLevels(context),
-        ),
-        if (levels.isNotEmpty)
-          SettingsRow(
-            title: '推理强度',
-            trailing:
-                Text(row.reasoningEffort ?? '自动', style: context.captionStyle),
-            onTap: busy
-                ? null
-                : () => _choose(
-                      context,
-                      title: '推理强度',
-                      values: levels,
-                      selected: row.reasoningEffort,
-                      onSelect: (value) => row.reasoningEffort = value,
-                    ),
-          ),
-        if (row.supportsImageGeneration || image?.generation == true) ...[
-          if (image?.qualities == null || image?.sizes == null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text('部分生图参数未知，请核对供应商支持的选项。', style: context.captionStyle),
-            ),
-          choice(
-              '生图质量',
-              'quality',
-              image?.qualities ?? const ['auto', 'low', 'medium', 'high'],
-              prefs.quality),
-          choice(
-              '生图尺寸',
-              'size',
-              [
-                ...(image?.sizes ??
-                    const ['1024x1024', '1536x1024', '1024x1536']),
-              ],
-              prefs.size),
-          choice('输出格式', 'format',
-              image?.formats ?? const ['png', 'jpeg', 'webp'], prefs.format),
-          choice(
-              '背景',
-              'background',
-              image?.backgrounds ?? const ['auto', 'opaque', 'transparent'],
-              prefs.background),
-        ],
-        for (final entry in const {
-          'maxInputTokens': '输入上限',
-          'maxOutputTokens': '输出上限',
-          'tools': '工具调用',
-          'reasoningLevels': '推理强度',
-        }.entries)
-          if (resolved.fieldSources[entry.key] != null)
+          children: [
+            sectionHeading('模态与工具'),
             Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                  '${entry.value} · ${sourceLabel(resolved.fieldSources[entry.key])}',
-                  style: context.captionStyle),
+                '输入模态 · ${features.inputModalities?.map(modalityLabel).join('、') ?? '未知'}',
+                style: context.captionStyle,
+              ),
             ),
-        if (BuiltinModelCatalog.lookup(model.id) case final spec?)
-          Align(
-            alignment: Alignment.centerLeft,
-            child:
-                Text('内置资料核对日期 ${spec.checkedOn}', style: context.captionStyle),
-          ),
-        TextButton(
-            onPressed: busy ? null : onRefresh, child: const Text('刷新供应商资料')),
-        limit('总上下文上限覆盖', row.contextController),
-        limit('输入上限覆盖', row.inputController),
-        limit('输出上限覆盖', row.outputController),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '输出模态 · ${features.outputModalities?.map(modalityLabel).join('、') ?? '未知'}',
+                style: context.captionStyle,
+              ),
+            ),
+            SettingsRow(
+              title: '图片输入',
+              trailing: Text(
+                  imageInput == null
+                      ? '未知'
+                      : imageInput
+                          ? '支持'
+                          : '不支持',
+                  style: context.captionStyle),
+              onTap: busy
+                  ? null
+                  : () => _choose(
+                        context,
+                        title: '图片输入覆盖',
+                        values: const ['支持', '不支持'],
+                        selected:
+                            row.capabilityOverride?.features?.inputModalities ==
+                                    null
+                                ? null
+                                : imageInput == true
+                                    ? '支持'
+                                    : '不支持',
+                        onSelect: (value) {
+                          final json =
+                              row.capabilityOverride?.features?.toJson() ??
+                                  <String, dynamic>{};
+                          if (value == null) {
+                            json.remove('inputModalities');
+                          } else {
+                            final modalities = <String>{...?(input), 'text'}
+                              ..remove('image');
+                            if (value == '支持') modalities.add('image');
+                            json['inputModalities'] = modalities.toList();
+                          }
+                          row.updateFeatures(ModelFeatures.fromJson(json));
+                        },
+                      ),
+            ),
+            booleanOverride('工具调用', 'tools', features.tools),
+            booleanOverride('并行工具调用', 'parallelTools', features.parallelTools),
+            SettingsRow(
+              title: '推理档位覆盖',
+              trailing: Text(
+                row.capabilityOverride?.features?.reasoningLevels == null
+                    ? '使用资料'
+                    : (row.capabilityOverride!.features!.reasoningLevels!
+                            .isEmpty
+                        ? '无档位'
+                        : row.capabilityOverride!.features!.reasoningLevels!
+                            .join('、')),
+                style: context.captionStyle,
+              ),
+              onTap: busy ? null : () => _editReasoningLevels(context),
+            ),
+            if (row.supportsImageGeneration || image?.generation == true) ...[
+              sectionHeading('生图参数'),
+              if (image?.qualities == null || image?.sizes == null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('部分生图参数未知，请核对供应商支持的选项。',
+                      style: context.captionStyle),
+                ),
+              choice(
+                  '生图质量',
+                  'quality',
+                  image?.qualities ?? const ['auto', 'low', 'medium', 'high'],
+                  prefs.quality),
+              choice(
+                  '生图尺寸',
+                  'size',
+                  [
+                    ...(image?.sizes ??
+                        const ['1024x1024', '1536x1024', '1024x1536']),
+                  ],
+                  prefs.size),
+              choice(
+                  '输出格式',
+                  'format',
+                  image?.formats ?? const ['png', 'jpeg', 'webp'],
+                  prefs.format),
+              choice(
+                  '背景',
+                  'background',
+                  image?.backgrounds ?? const ['auto', 'opaque', 'transparent'],
+                  prefs.background),
+            ],
+            sectionHeading('资料来源'),
+            for (final entry in const {
+              'maxInputTokens': '输入上限',
+              'maxOutputTokens': '输出上限',
+              'tools': '工具调用',
+              'reasoningLevels': '推理强度',
+            }.entries)
+              if (resolved.fieldSources[entry.key] != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                      '${entry.value} · ${sourceLabel(resolved.fieldSources[entry.key])}',
+                      style: context.captionStyle),
+                ),
+            if (BuiltinModelCatalog.lookup(model.id) case final spec?)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('内置资料核对日期 ${spec.checkedOn}',
+                    style: context.captionStyle),
+              ),
+            TextButton(
+                onPressed: busy ? null : onRefresh,
+                child: const Text('刷新供应商资料')),
+            sectionHeading('上下文上限覆盖'),
+            limit('总上下文上限覆盖', row.contextController),
+            limit('输入上限覆盖', row.inputController),
+            limit('输出上限覆盖', row.outputController),
+          ],
+        ),
       ],
     );
   }
