@@ -19,7 +19,7 @@
 
 由模型选择工具或根据中间结果继续规划的任务，无论是否有界面，都必须进入 `TurnHarness`。同一循环通过 `AgentPlannerService.planNextDecision` 请求模型决策，再运行获准的工具并处理后续规划。业务入口只负责装配输入、工具和预算，以及交付结果。连接和协议探测、摘要、记忆判断与网页内容提取等固定用途请求使用各自的既有入口，由宿主确定请求和结果校验规则。
 
-[无界面模型推荐](../../lib/services/model_recommendation_runner.dart)也从 `TurnHarness.runTurn` 进入。任务装配独立的存储、运行管理器、工具集合与截止时间，复用规划、工具批次和 transcript。报告从任务轮次中已记录的成功工具结果取得。配置保存属于显式用户操作。
+[模型推荐](../../lib/services/model_recommendation_runner.dart)也从 `TurnHarness.runTurn` 进入，使用任务私有存储、工具集合和截止时间。[应用级控制器](../../lib/services/model_recommendation_controller.dart)按供应商保留任务状态，经 `AgentRunManager.startDetached` 与聊天共用执行槽位。任务使用独立身份，不占用聊天会话的主轮次归属。报告从任务轮次中已记录的成功工具结果取得。显式保存时按当前目录版本和供应商配置校验。
 
 ## 发送、挂起与恢复
 

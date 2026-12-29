@@ -12,6 +12,7 @@ import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
+import '../providers/model_recommendation_provider.dart';
 import '../providers/chat_model_selection_provider.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
@@ -204,6 +205,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       MaterialPageRoute(
         builder: (_) => ModelManagementPage(
           repository: ref.read(appSettingsRepositoryProvider),
+          recommendations: ref.read(modelRecommendationControllerProvider),
         ),
       ),
     );

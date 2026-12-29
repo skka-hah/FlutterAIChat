@@ -40,6 +40,7 @@ class PlannerRequest {
 class AgentRun {
   final int runId;
   final int groupId;
+  final bool _detached;
   AgentRunExecutor? _executor;
   AgentRun? _previousSuspension;
   final _completion = Completer<AgentRunOutcome>();
@@ -48,7 +49,9 @@ class AgentRun {
   int? _turnId;
   AgentRunPhase _phase = AgentRunPhase.queued;
 
-  AgentRun._(this.runId, this.groupId, this._turnId, this._executor);
+  AgentRun._(this.runId, this.groupId, this._turnId, this._executor,
+      {bool detached = false})
+      : _detached = detached;
 
   /// Persisted turn identity, assigned after a fresh request creates its turn.
   int? get turnId => _turnId;
@@ -111,6 +114,8 @@ class AgentRunManager {
   final _mainTurns = <int, AgentRun>{};
   final _ready = Queue<AgentRun>();
   int _nextRunId = 0;
+  // -1 is reserved for the unsent chat draft. Persisted groups are positive.
+  int _nextDetachedGroupId = -1;
   int _runningCount = 0;
 
   /// Includes queued, executing and suspended main turns for this group.
@@ -133,6 +138,12 @@ class AgentRunManager {
       return null;
     }
     return _enqueue(groupId, null, execute);
+  }
+
+  /// Schedules an in-process task on the same execution quota as chat turns.
+  /// Detached runs have no saved chat owner and cannot suspend for interaction.
+  AgentRun startDetached({required AgentRunExecutor execute}) {
+    return _enqueue(--_nextDetachedGroupId, null, execute, detached: true);
   }
 
   /// Schedules a new attempt for the matching suspended turn.
@@ -187,10 +198,12 @@ class AgentRunManager {
     return true;
   }
 
-  AgentRun _enqueue(int groupId, int? turnId, AgentRunExecutor execute) {
-    final run = AgentRun._(++_nextRunId, groupId, turnId, execute);
+  AgentRun _enqueue(int groupId, int? turnId, AgentRunExecutor execute,
+      {bool detached = false}) {
+    final run =
+        AgentRun._(++_nextRunId, groupId, turnId, execute, detached: detached);
     _runs[run.runId] = run;
-    _mainTurns[groupId] = run;
+    if (!detached) _mainTurns[groupId] = run;
     _ready.addLast(run);
     scheduleMicrotask(_drain);
     return run;
@@ -213,7 +226,8 @@ class AgentRunManager {
       final result = await execute(run);
       final outcome =
           run.isCancellationRequested ? AgentRunOutcome.cancelled : result;
-      if (outcome == AgentRunOutcome.suspended && run.turnId == null) {
+      if (outcome == AgentRunOutcome.suspended &&
+          (run.turnId == null || run._detached)) {
         throw StateError('Run ${run.runId} suspended without a persisted turn');
       }
       _finish(run, outcome);
@@ -233,7 +247,7 @@ class AgentRunManager {
       run._phase = AgentRunPhase.suspended;
     } else {
       run._phase = AgentRunPhase.finished;
-      _mainTurns.remove(run.groupId);
+      if (!run._detached) _mainTurns.remove(run.groupId);
     }
   }
 }

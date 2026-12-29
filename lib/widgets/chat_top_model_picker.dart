@@ -8,6 +8,7 @@ import '../models/llm/model_features.dart';
 import '../pages/model_management_page.dart';
 import '../providers/chat_model_selection_provider.dart';
 import '../providers/chat_providers.dart';
+import '../providers/model_recommendation_provider.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'chat_top_bar_button.dart';
@@ -54,7 +55,10 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
       if (current.providers.isEmpty) {
         final repository = ref.read(appSettingsRepositoryProvider);
         await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => ModelManagementPage(repository: repository),
+          builder: (_) => ModelManagementPage(
+            repository: repository,
+            recommendations: ref.read(modelRecommendationControllerProvider),
+          ),
         ));
         if (mounted) ref.invalidate(chatModelSelectionProvider);
         return;

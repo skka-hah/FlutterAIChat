@@ -20,8 +20,8 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 
 | 方向 | 待评估项 |
 | --- | --- |
-| 模型能力探测与推荐 | [无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)已复用 `TurnHarness`。待验证真实供应商和搜索效果、两档预算、设置页接入与系统后台恢复。 |
-| Labs Android OS Agent | 按 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)验证 Android 真机跨 App 任务、用户接管和结果回执。计算环境继续按 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)独立评估。 |
+| 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`。待实测真实供应商、两档搜索预算、锁屏和进程恢复。 |
+| Labs Android OS Agent | 暂缓。验证范围保留在 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)与 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。 |
 | 附件 | iOS 已支持系统文件打开，独立分享扩展和扫描件 OCR 仍待评估。 |
 | 跨任务证据复用 | 本地任务内的补充保留同轮网页来源，失败后的接续草稿以已提交输入和步骤记录为准。跨任务复用仍需评估时效性、重复执行与上下文开销。 |
 | 小应用控件（低优先级） | 基于现有共享样式和控件，评估补齐内置 UI 工具包。 |

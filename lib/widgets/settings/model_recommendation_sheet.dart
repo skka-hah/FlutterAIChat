@@ -1,0 +1,292 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../models/llm/llm_provider_model.dart';
+import '../../services/model_recommendation_controller.dart';
+import '../../services/model_recommendation_service.dart';
+import '../../services/prompt/prompt_locale.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_theme_context.dart';
+import '../shared/app_bottom_sheet.dart';
+import '../shared/app_choice_tile.dart';
+import '../shared/app_fields.dart';
+import 'model_catalog.dart';
+import 'settings_activity.dart';
+
+/// Presents an app-owned recommendation task and its explicit save action.
+class ModelRecommendationSheet extends StatefulWidget {
+  const ModelRecommendationSheet({
+    super.key,
+    required this.controller,
+    required this.providerId,
+    required this.existingIds,
+    required this.onApplied,
+  });
+
+  final ModelRecommendationController controller;
+  final String providerId;
+  final Set<String> existingIds;
+  final Future<void> Function() onApplied;
+
+  @override
+  State<ModelRecommendationSheet> createState() =>
+      _ModelRecommendationSheetState();
+}
+
+class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
+  final _purpose = TextEditingController(text: '日常对话，兼顾图片理解和生图');
+  late Future<ModelRecommendationInputs?> _inputs;
+  ModelRecommendationAnalyst? _analyst;
+  bool _allowWeb = false;
+  bool _restarting = false;
+  String? _applyError;
+
+  @override
+  void initState() {
+    super.initState();
+    _inputs = widget.controller.prepare(widget.providerId);
+  }
+
+  @override
+  void dispose() {
+    _purpose.dispose();
+    super.dispose();
+  }
+
+  void _restart() => setState(() {
+        _restarting = true;
+        _applyError = null;
+        _analyst = null;
+        _allowWeb = false;
+        _inputs = widget.controller.prepare(widget.providerId);
+      });
+
+  Future<void> _selectAnalyst(
+    List<ModelRecommendationAnalyst> analysts,
+    ModelRecommendationAnalyst? selected,
+  ) async {
+    final analyst = await showAppBottomSheet<ModelRecommendationAnalyst>(
+      context: context,
+      title: '选择分析模型',
+      mode: AppBottomSheetMode.adaptive,
+      body: ListView.builder(
+        shrinkWrap: true,
+        itemCount: analysts.length,
+        itemBuilder: (context, index) {
+          final option = analysts[index];
+          return AppChoiceTile(
+            title: option.modelName,
+            detail: option.providerName,
+            selected: option == selected,
+            compact: true,
+            onSelect: () => Navigator.of(context).pop(option),
+          );
+        },
+      ),
+    );
+    if (mounted && analyst != null) setState(() => _analyst = analyst);
+  }
+
+  Widget _setup(bool failed) => FutureBuilder<ModelRecommendationInputs?>(
+        future: _inputs,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: SettingsActivity(label: '正在读取模型配置'));
+          }
+          final inputs = snapshot.data;
+          if (inputs == null) {
+            return _form([
+              const Text('无法读取已保存的 Provider。'),
+              OutlinedButton(onPressed: _restart, child: const Text('重试')),
+            ]);
+          }
+          final selected =
+              _analyst ?? inputs.selectedAnalyst ?? inputs.analysts.firstOrNull;
+          return _form([
+            if (failed) const Text('推荐未完成，请检查模型连接后重试。'),
+            AppTextInputField(
+              label: '用途',
+              hintText: '例如处理截图、写代码或生成图片',
+              controller: _purpose,
+              onChanged: (_) => setState(() {}),
+            ),
+            AppSelectField(
+              label: '分析模型',
+              valueText: selected == null
+                  ? null
+                  : '${selected.modelName} · ${selected.providerName}',
+              placeholder: '请先配置可调用的模型',
+              enabled: inputs.analysts.length > 1,
+              onTap: () => _selectAnalyst(inputs.analysts, selected),
+            ),
+            if (inputs.searchConfigured)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('允许查询公开网页'),
+                value: _allowWeb,
+                onChanged: (value) => setState(() => _allowWeb = value == true),
+              ),
+            FilledButton(
+              onPressed: selected == null || _purpose.text.trim().isEmpty
+                  ? null
+                  : () {
+                      FocusScope.of(context).unfocus();
+                      setState(() => _restarting = false);
+                      unawaited(widget.controller.start(
+                        providerId: widget.providerId,
+                        analyst: selected,
+                        purpose: _purpose.text.trim(),
+                        allowWebResearch: inputs.searchConfigured && _allowWeb,
+                        promptLocale: PromptLocale.chinese,
+                      ));
+                    },
+              child: Text(failed ? '重试推荐' : '开始推荐'),
+            ),
+          ]);
+        },
+      );
+
+  Widget _form(List<Widget> children) {
+    final gap = context.appThemeSpec.core.spacing;
+    return ListView(
+      padding: EdgeInsets.all(gap.lg),
+      shrinkWrap: true,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: gap.md,
+          children: children,
+        ),
+      ],
+    );
+  }
+
+  Future<bool> _apply(
+    ModelRecommendationReport report,
+    List<LlmProviderModel> selected,
+  ) async {
+    final onApplied = widget.onApplied;
+    setState(() => _applyError = null);
+    final result = await widget.controller.apply(
+      providerId: widget.providerId,
+      catalogRevision: report.catalogRevision,
+      selectedModelIds: selected.map((model) => model.id),
+    );
+    if (result == ModelRecommendationApplyResult.applied) {
+      await onApplied();
+      return true;
+    }
+    if (mounted) {
+      setState(() => _applyError = switch (result) {
+            ModelRecommendationApplyResult.stale => 'Provider 配置已更新，请重新分析。',
+            ModelRecommendationApplyResult.invalidSelection => '所选模型已失效，请重新选择。',
+            ModelRecommendationApplyResult.noChanges => '所选模型已添加。',
+            _ => '保存失败，请重试。',
+          });
+    }
+    return false;
+  }
+
+  Widget _result(ModelRecommendationReport report, bool isApplying) {
+    final byId = {for (final model in report.catalog.models) model.id: model};
+    final summaries = <String, String>{};
+    final json = report.toJson();
+    final facts = {
+      for (final item in (json['models'] as List).whereType<Map>())
+        item['modelId']: item['features'],
+    };
+    for (final choice in (json['recommendations'] as List).whereType<Map>()) {
+      final id = choice['modelId'];
+      if (id is! String || !byId.containsKey(id)) continue;
+      final role = switch (choice['role']) {
+        'primary' => '主模型候选',
+        'side' => '辅助模型候选',
+        'imageGeneration' => '生图候选',
+        _ => '推荐',
+      };
+      final reason = choice['reason'];
+      final note = reason is String ? '$role · $reason' : role;
+      summaries.update(id, (previous) => '$previous\n$note',
+          ifAbsent: () => note);
+    }
+    for (final id in summaries.keys.toList()) {
+      final features = facts[id];
+      if (features is! Map) continue;
+      final input = features['inputModalities'];
+      final output = features['outputModalities'];
+      final image = features['image'];
+      final capabilities = [
+        if (input is List && input.contains('image')) '图片输入',
+        if (input is List && input.contains('audio')) '音频输入',
+        if (input is List && input.contains('video')) '视频输入',
+        if (output is List && output.contains('audio')) '音频输出',
+        if (image is Map && image['generation'] == true) '生图',
+        if (image is Map && image['editing'] == true) '图像编辑',
+      ];
+      if (capabilities.isNotEmpty) {
+        summaries[id] = '${summaries[id]}\n已知能力 · ${capabilities.join('、')}';
+      }
+    }
+    final status = switch (report.status) {
+      ModelRecommendationStatus.complete => null,
+      ModelRecommendationStatus.budgetReached => '已达预算，以下为当前结果。',
+      ModelRecommendationStatus.incomplete => '分析未完整结束，已保留可用结果。',
+      ModelRecommendationStatus.noCatalog => '未读取到模型目录，请检查连接后重试。',
+    };
+    final summary = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (byId.isNotEmpty)
+          Text(
+            summaries.isEmpty
+                ? '暂无推荐 · ${byId.length} 个目录模型'
+                : '${summaries.length} 个推荐优先显示 · ${byId.length} 个目录模型',
+            style: context.uiType(14, weight: FontWeight.w500),
+          ),
+        if (status != null) Text(status, style: context.captionStyle),
+        if (byId.isNotEmpty && !report.catalog.isComplete)
+          Text('目录只读取了部分模型。', style: context.captionStyle),
+        if (summaries.isNotEmpty)
+          Text('候选能力与当前连接可用性仍需核验。', style: context.captionStyle),
+        if (_applyError case final error?)
+          Semantics(liveRegion: true, child: Text(error)),
+        TextButton(
+            onPressed: isApplying ? null : _restart, child: const Text('重新分析')),
+      ],
+    );
+    if (byId.isEmpty) return _form([summary]);
+    return ModelDiscoverySheet(
+      key: ValueKey(report.catalogRevision),
+      models: [
+        for (final id in summaries.keys) byId[id]!,
+        for (final model in byId.values)
+          if (!summaries.containsKey(model.id)) model,
+      ],
+      existingIds: widget.existingIds,
+      notes: summaries,
+      summary: summary,
+      confirmLabel: '保存所选模型',
+      onConfirm: (selected) => _apply(report, selected),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: widget.controller,
+        builder: (context, _) {
+          final state = widget.controller.stateFor(widget.providerId);
+          if (state.phase == ModelRecommendationPhase.running) {
+            return _form([
+              const SettingsActivity(label: '正在分析模型目录'),
+              Text('可以关闭面板，稍后回来查看结果。', style: context.captionStyle),
+            ]);
+          }
+          if (state.report case final report? when !_restarting) {
+            return _result(report, state.isApplying);
+          }
+          return _setup(
+              !_restarting && state.phase == ModelRecommendationPhase.failure);
+        },
+      );
+}

@@ -8,6 +8,7 @@ import '../models/llm/llm_selection_state.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
+import '../services/model_recommendation_controller.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_context.dart';
@@ -15,18 +16,23 @@ import '../theme/app_theme_spec.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_group_section.dart';
 import '../widgets/settings/settings_activity.dart';
+import '../widgets/settings/model_recommendation_sheet.dart';
+import '../widgets/shared/app_bottom_sheet.dart';
 import 'provider_form_page.dart';
 
 class ModelManagementPage extends StatefulWidget {
   final AppSettingsRepository repository;
   final LlmModelTestService? testService;
   final LlmModelDiscoveryService? discoveryService;
+  /// App-owned recommendations that remain available after leaving settings.
+  final ModelRecommendationController? recommendations;
 
   const ModelManagementPage({
     super.key,
     required this.repository,
     this.testService,
     this.discoveryService,
+    this.recommendations,
   });
 
   @override
@@ -107,6 +113,22 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     }
     await widget.repository.deleteProvider(provider.id);
     await _load();
+  }
+
+  Future<void> _openRecommendation(LlmProviderConfig provider) async {
+    final controller = widget.recommendations;
+    if (controller == null) return;
+    await showAppBottomSheet<List<LlmProviderModel>>(
+      context: context,
+      mode: AppBottomSheetMode.fixed80,
+      title: 'AI 推荐 · ${provider.name}',
+      body: ModelRecommendationSheet(
+        controller: controller,
+        providerId: provider.id,
+        existingIds: {for (final model in provider.models) model.id},
+        onApplied: _load,
+      ),
+    );
   }
 
   LlmProviderConfig? get _currentProvider {
@@ -255,6 +277,9 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                                 isDefault: provider.id ==
                                     _selection.selectedProviderId,
                                 onEdit: () => _openProviderForm(provider),
+                                onRecommend: widget.recommendations == null
+                                    ? null
+                                    : () => _openRecommendation(provider),
                                 onDelete: () => _deleteProvider(provider),
                               ),
                             ],
@@ -321,12 +346,14 @@ class _ProviderListTile extends StatelessWidget {
     required this.provider,
     required this.isDefault,
     required this.onEdit,
+    required this.onRecommend,
     required this.onDelete,
   });
 
   final LlmProviderConfig provider;
   final bool isDefault;
   final VoidCallback onEdit;
+  final VoidCallback? onRecommend;
   final VoidCallback onDelete;
 
   // Keep credentials, deployment paths and query parameters out of summaries.
@@ -396,6 +423,7 @@ class _ProviderListTile extends StatelessWidget {
                   size: 18, color: colors.secondaryText),
               onSelected: (action) => switch (action) {
                 _ProviderAction.edit => onEdit(),
+                _ProviderAction.recommend => onRecommend?.call(),
                 _ProviderAction.delete => onDelete(),
               },
               popUpAnimationStyle: appMenuAnimation(context),
@@ -405,6 +433,11 @@ class _ProviderListTile extends StatelessWidget {
                     value: _ProviderAction.edit,
                     icon: Icons.edit_outlined,
                     label: '编辑'),
+                if (onRecommend != null)
+                  appMenuItem(context,
+                      value: _ProviderAction.recommend,
+                      icon: Icons.auto_awesome_outlined,
+                      label: 'AI 推荐模型'),
                 appMenuItem(context,
                     value: _ProviderAction.delete,
                     icon: Icons.delete_outline_rounded,
@@ -419,4 +452,4 @@ class _ProviderListTile extends StatelessWidget {
   }
 }
 
-enum _ProviderAction { edit, delete }
+enum _ProviderAction { edit, recommend, delete }

@@ -12,6 +12,7 @@ import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/model_recommendation_provider.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
@@ -452,7 +453,11 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
             onConfigureModel: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => ModelManagementPage(repository: repository!),
+                  builder: (_) => ModelManagementPage(
+                    repository: repository!,
+                    recommendations:
+                        ref.read(modelRecommendationControllerProvider),
+                  ),
                 ),
               );
             },

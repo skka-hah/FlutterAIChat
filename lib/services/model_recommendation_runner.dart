@@ -44,8 +44,8 @@ import 'turn_verifier.dart';
 /// Runs one headless attempt using the explicitly selected analyst model.
 /// The settings repository supplies policy and existing metadata. The caller
 /// previews the returned draft before using any settings write entry point.
-Future<({ModelRecommendationReport report, ModelRecommendationDraft draft})>
-    runModelRecommendation({
+/// Pass the current detached [execution] when an app task already owns a slot.
+Future<ModelRecommendationResult> runModelRecommendation({
   required AppSettingsRepository repository,
   required LlmProviderConfig provider,
   required LLMConfig analyst,
@@ -54,8 +54,56 @@ Future<({ModelRecommendationReport report, ModelRecommendationDraft draft})>
   required bool allowWebResearch,
   PromptLocale promptLocale = PromptLocale.english,
   http.Client Function()? createClient,
+  ({AgentRunManager manager, AgentRun run})? execution,
 }) async {
   if (purpose.trim().isEmpty) throw ArgumentError('Missing model purpose');
+
+  Future<ModelRecommendationResult> execute(
+      AgentRunManager manager, AgentRun run) async {
+    return _runModelRecommendation(
+      repository: repository,
+      provider: provider,
+      analyst: analyst,
+      purpose: purpose,
+      budget: budget,
+      allowWebResearch: allowWebResearch,
+      promptLocale: promptLocale,
+      createClient: createClient,
+      run: run,
+      cancelRun: () => manager.cancel(run.runId),
+    );
+  }
+
+  if (execution != null) return execute(execution.manager, execution.run);
+
+  final manager = AgentRunManager(maxConcurrentRuns: 1);
+  late ModelRecommendationResult result;
+  final run = manager.startDetached(execute: (owner) async {
+    result = await execute(manager, owner);
+    return AgentRunOutcome.completed;
+  });
+  await run.done;
+  return result;
+}
+
+/// The retained report and its provider-bound configuration draft.
+typedef ModelRecommendationResult = ({
+  ModelRecommendationReport report,
+  ModelRecommendationDraft draft,
+});
+
+Future<ModelRecommendationResult> _runModelRecommendation({
+  required AppSettingsRepository repository,
+  required LlmProviderConfig provider,
+  required LLMConfig analyst,
+  required String purpose,
+  required ModelRecommendationBudget budget,
+  required bool allowWebResearch,
+  required PromptLocale promptLocale,
+  required http.Client Function()? createClient,
+  required AgentRun run,
+  required void Function() cancelRun,
+}) async {
   final startingConfig = jsonEncode(provider.toJson());
   final timer = Stopwatch()..start();
   final client = (createClient ?? http.Client.new)();
@@ -66,6 +114,7 @@ Future<({ModelRecommendationReport report, ModelRecommendationDraft draft})>
     client.close();
   }
 
+  unawaited(run.cancellationRequested.then((_) => closeClient()));
   try {
     final catalogLimit = budget.timeLimit - budget.requestTimeout;
     final catalog =
@@ -82,8 +131,9 @@ Future<({ModelRecommendationReport report, ModelRecommendationDraft draft})>
       catalog: catalog,
       maxRecommendations: budget.maxRecommendations,
     );
-    final result = catalog.models.isEmpty
-        ? const _RecommendationTurnResult()
+    final cancelled = run.isCancellationRequested;
+    final result = catalog.models.isEmpty || cancelled
+        ? _RecommendationTurnResult(budgetReached: cancelled)
         : await _runRecommendationTurn(
             repository: repository,
             analyst: analyst,
@@ -91,7 +141,8 @@ Future<({ModelRecommendationReport report, ModelRecommendationDraft draft})>
             purpose: purpose,
             budget: budget,
             client: client,
-            closeClient: closeClient,
+            run: run,
+            cancelRun: cancelRun,
             allowWebResearch: allowWebResearch,
             timer: timer,
             promptLocale: promptLocale,
@@ -130,7 +181,8 @@ Future<_RecommendationTurnResult> _runRecommendationTurn({
   required String purpose,
   required ModelRecommendationBudget budget,
   required http.Client client,
-  required void Function() closeClient,
+  required AgentRun run,
+  required void Function() cancelRun,
   required bool allowWebResearch,
   required Stopwatch timer,
   required PromptLocale promptLocale,
@@ -151,10 +203,8 @@ Future<_RecommendationTurnResult> _runRecommendationTurn({
     repository: repository,
     timeLeft: timeLeft,
   );
-  final manager = AgentRunManager(maxConcurrentRuns: 1);
   final style = analyst.apiStyle ??
       const ApiProtocolResolver().resolveStyle(analyst.apiUrl);
-  late final AgentRun run;
   bool isActive() => !run.isCancellationRequested && timeLeft() > Duration.zero;
   final web =
       allowWebResearch && budget.maxSearches > 0 && budget.maxPagesRead > 0
@@ -211,66 +261,53 @@ Future<_RecommendationTurnResult> _runRecommendationTurn({
     ),
   );
 
-  run = manager.start(
+  final deadline = Timer(timeLeft(), cancelRun);
+  final turn = ChatTurn(
     groupId: groupId,
-    execute: (owner) async {
-      final turn = ChatTurn(
-        groupId: groupId,
-        status: ChatTurnStatus.running,
-        userInput: task.inputFor(purpose),
-        providerStyle: style.toChatTurnProviderStyle(),
-        modelName: analyst.model,
-      );
-      final id = await turnRepository.createTurn(turn);
-      owner.bindTurn(id);
-      if (!owner.isCancellationRequested) {
-        await harness
-            .runTurn(
-              turn: turn.copyWith(id: id),
-              config: ChatConfig(
-                systemPrompt: _taskInstructions.resolve(promptLocale),
-                promptLocale: promptLocale,
-                runtimeConfigOverride: analyst,
-                run: owner,
-              ),
-            )
-            .drain<void>();
-      }
-      if (owner.isCancellationRequested &&
-          (await turnRepository.getTurn(id))?.status ==
-              ChatTurnStatus.running) {
-        await turnRepository.markCancelled(id,
-            stopReason: 'max_duration_reached');
-      }
-      return AgentRunOutcome.completed;
-    },
-  )!;
-
-  final deadline = Timer(timeLeft(), () {
-    if (manager.cancel(run.runId)) closeClient();
-  });
+    status: ChatTurnStatus.running,
+    userInput: task.inputFor(purpose),
+    providerStyle: style.toChatTurnProviderStyle(),
+    modelName: analyst.model,
+  );
+  final int turnId;
   try {
-    await run.done;
+    turnId = await turnRepository.createTurn(turn);
+    run.bindTurn(turnId);
+    if (!run.isCancellationRequested) {
+      await harness
+          .runTurn(
+            turn: turn.copyWith(id: turnId),
+            config: ChatConfig(
+              systemPrompt: _taskInstructions.resolve(promptLocale),
+              promptLocale: promptLocale,
+              runtimeConfigOverride: analyst,
+              run: run,
+            ),
+          )
+          .drain<void>();
+    }
+    if (run.isCancellationRequested &&
+        (await turnRepository.getTurn(turnId))?.status ==
+            ChatTurnStatus.running) {
+      await turnRepository.markCancelled(turnId,
+          stopReason: 'max_duration_reached');
+    }
   } finally {
     deadline.cancel();
   }
   final expired = run.isCancellationRequested || timeLeft() <= Duration.zero;
-  final turnId = run.turnId;
-  if (turnId == null) {
-    return _RecommendationTurnResult(budgetReached: expired, web: web);
-  }
-  final turn = await turnRepository.getTurn(turnId);
+  final savedTurn = await turnRepository.getTurn(turnId);
   final submission = _lastSubmission(await events.listEventsByTurn(turnId));
   return _RecommendationTurnResult(
     submission: submission,
-    completed: turn?.status == ChatTurnStatus.completed,
+    completed: savedTurn?.status == ChatTurnStatus.completed,
     budgetReached: expired ||
         web?.budgetReached == true ||
         const {
           'max_duration_reached',
           'max_iterations_reached',
           'max_tool_calls_reached'
-        }.contains(turn?.errorMessage),
+        }.contains(savedTurn?.errorMessage),
     web: web,
   );
 }

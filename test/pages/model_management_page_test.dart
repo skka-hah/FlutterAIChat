@@ -1,17 +1,114 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/llm_selection_state.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
+import 'package:ai_chat/services/model_recommendation_controller.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets(
+      'recommendation survives leaving settings and saves chosen models',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => null,
+    );
+    await repository.saveProvider(const LlmProviderConfig(
+      id: 'demo',
+      name: '示例',
+      apiKey: 'mock-key',
+      baseUrl: 'https://api.example.org/v1/chat/completions',
+      apiStyle: ApiStyle.chatCompletions,
+      models: [LlmProviderModel(id: 'analyst', name: '分析模型 A')],
+    ));
+    final catalog = Completer<http.Response>();
+    var modelRequests = 0;
+    final controller = ModelRecommendationController(
+      repository: repository,
+      runManager: AgentRunManager(),
+      createClient: () => MockClient((request) async {
+        if (request.url.path == '/v1/models') return catalog.future;
+        expect(request.url.path, '/v1/chat/completions');
+        modelRequests++;
+        return _recommendationDecision(modelRequests);
+      }),
+    );
+    addTearDown(controller.dispose);
+
+    Future<void> showPage() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: ModelManagementPage(
+          repository: repository,
+          recommendations: controller,
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openRecommendations() async {
+      await tester.tap(find.byTooltip('示例 的更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('AI 推荐模型'));
+      await tester.pumpAndSettle();
+    }
+
+    await showPage();
+    await openRecommendations();
+    expect(find.text('分析模型 A · 示例'), findsOneWidget);
+    await tester.tap(find.text('开始推荐'));
+    await tester.pump();
+    expect(find.text('正在分析模型目录'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    catalog.complete(http.Response(
+      '{"data":[{"id":"analyst"},{"id":"vision-model"}]}',
+      200,
+    ));
+    for (var i = 0;
+        i < 20 &&
+            controller.stateFor('demo').phase ==
+                ModelRecommendationPhase.running;
+        i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    expect(controller.stateFor('demo').phase, ModelRecommendationPhase.ready);
+    expect((await repository.getProviders()).single.models, hasLength(1));
+
+    await showPage();
+    await openRecommendations();
+    expect(find.textContaining('主模型候选'), findsOneWidget);
+    await tester.tap(find.text('vision-model'));
+    await tester.pumpAndSettle();
+    expect((await repository.getProviders()).single.models, hasLength(1));
+    await tester.tap(find.textContaining('保存所选模型'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 个模型'), findsOneWidget);
+    expect((await repository.getProviders()).single.models.map((m) => m.id),
+        ['analyst', 'vision-model']);
+    expect(modelRequests, 2);
+  });
+
   testWidgets(
       'provider summaries show origins and never echo errors or credentials',
       (tester) async {
@@ -327,6 +424,51 @@ void main() {
     expect(providers.single.models, hasLength(2));
     expect(selection.selectedModelId, 'gpt-4o-mini');
   });
+}
+
+http.Response _recommendationDecision(int round) {
+  final submit = round == 1;
+  final event = jsonEncode({
+    'id': 'recommendation-$round',
+    'object': 'chat.completion.chunk',
+    'created': 1,
+    'model': 'analyst',
+    'choices': [
+      {
+        'index': 0,
+        'delta': {
+          'role': 'assistant',
+          if (submit)
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'recommendation-tool',
+                'type': 'function',
+                'function': {
+                  'name': 'submit_model_recommendation',
+                  'arguments': jsonEncode({
+                    'recommendations': [
+                      {
+                        'modelId': 'vision-model',
+                        'role': 'primary',
+                        'reason': '适合本次用途',
+                        'evidenceIds': [],
+                      },
+                    ],
+                    'observations': [],
+                  }),
+                },
+              },
+            ]
+          else
+            'content': '已提交推荐。',
+        },
+        'finish_reason': submit ? 'tool_calls' : 'stop',
+      },
+    ],
+  });
+  return http.Response('data: $event\n\ndata: [DONE]\n\n', 200,
+      headers: {'content-type': 'text/event-stream; charset=utf-8'});
 }
 
 class _FakeDiscoveryService extends LlmModelDiscoveryService {

@@ -4,6 +4,34 @@ import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('detached attempts use unique owners on the shared quota', () async {
+    final manager = AgentRunManager(maxConcurrentRuns: 1);
+    final finishChat = Completer<AgentRunOutcome>();
+    final chat = manager.start(groupId: 1, execute: (_) => finishChat.future)!;
+    final first = manager.startDetached(execute: (run) async {
+      run.bindTurn(1);
+      return AgentRunOutcome.completed;
+    });
+    final second = manager.startDetached(execute: (run) async {
+      run.bindTurn(1);
+      return AgentRunOutcome.suspended;
+    });
+    final rejected = expectLater(second.done, throwsStateError);
+    expect(first.groupId, lessThan(-1));
+    expect(second.groupId, isNot(first.groupId));
+    expect(first.phase, AgentRunPhase.queued);
+    expect(second.phase, AgentRunPhase.queued);
+    expect(manager.mainTurnForGroup(first.groupId), isNull);
+    expect(manager.mainTurnForGroup(second.groupId), isNull);
+    expect(manager.mainTurnForGroup(1), same(chat));
+
+    finishChat.complete(AgentRunOutcome.completed);
+    expect(await first.done, AgentRunOutcome.completed);
+    await rejected;
+    expect(manager.mainTurnForGroup(first.groupId), isNull);
+    expect(manager.mainTurnForGroup(second.groupId), isNull);
+  });
+
   test('a finished stream ignores late steering but still honors stop',
       () async {
     final manager = AgentRunManager();

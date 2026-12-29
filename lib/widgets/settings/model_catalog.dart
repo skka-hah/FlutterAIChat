@@ -4,6 +4,7 @@ import '../../models/llm/llm_provider_model.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/model_search_field.dart';
+import 'settings_activity.dart';
 
 /// Compact catalog entry. Full names and distinct IDs wrap at large type sizes.
 class ModelCatalogRow extends StatelessWidget {
@@ -14,6 +15,7 @@ class ModelCatalogRow extends StatelessWidget {
     this.expanded,
     this.selected,
     this.added = false,
+    this.caption,
   }) : assert((expanded == null) != (selected == null));
 
   final LlmProviderModel model;
@@ -28,6 +30,9 @@ class ModelCatalogRow extends StatelessWidget {
   /// Existing entries stay read-only in discovery.
   final bool added;
 
+  /// Optional detail describing this model without changing selection behavior.
+  final String? caption;
+
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
@@ -35,6 +40,7 @@ class ModelCatalogRow extends StatelessWidget {
     final radius = BorderRadius.circular(spec.core.radius.md);
     final name = model.displayName;
     final showId = name.toLowerCase() != model.id.toLowerCase();
+    final detail = caption?.trim();
     final active = expanded == true || selected == true;
     final icon = added
         ? Icons.done_all_rounded
@@ -45,12 +51,29 @@ class ModelCatalogRow extends StatelessWidget {
                 ? Icons.keyboard_arrow_up_rounded
                 : Icons.keyboard_arrow_down_rounded,
           };
+    final identity = Wrap(
+      spacing: gap.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(name,
+            style: context.uiType(15,
+                weight: FontWeight.w500,
+                color: added ? spec.secondaryText : spec.primaryText)),
+        if (showId)
+          Text(model.id, style: context.uiType(13, color: spec.secondaryText)),
+      ],
+    );
     return Semantics(
       enabled: onTap != null,
       checked: added ? true : selected,
       expanded: expanded,
       button: expanded != null,
-      label: [name, if (showId) model.id, if (added) '已添加'].join('，'),
+      label: [
+        name,
+        if (showId) model.id,
+        if (detail != null && detail.isNotEmpty) detail,
+        if (added) '已添加',
+      ].join('，'),
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -67,20 +90,19 @@ class ModelCatalogRow extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xs),
             child: Row(children: [
               Expanded(
-                  child: Wrap(
-                spacing: gap.sm,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(name,
-                      style: context.uiType(15,
-                          weight: FontWeight.w500,
-                          color:
-                              added ? spec.secondaryText : spec.primaryText)),
-                  if (showId)
-                    Text(model.id,
-                        style: context.uiType(13, color: spec.secondaryText)),
-                ],
-              )),
+                child: detail == null || detail.isEmpty
+                    ? identity
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          identity,
+                          Text(detail,
+                              style: context.uiType(13,
+                                  color: spec.secondaryText)),
+                        ],
+                      ),
+              ),
               SizedBox(width: gap.sm),
               Icon(icon,
                   size: 19,
@@ -100,14 +122,34 @@ class ModelCatalogRow extends StatelessWidget {
 
 /// Select additions locally. No changes to the form until the user confirms.
 class ModelDiscoverySheet extends StatefulWidget {
-  const ModelDiscoverySheet(
-      {super.key, required this.models, required this.existingIds});
+  const ModelDiscoverySheet({
+    super.key,
+    required this.models,
+    required this.existingIds,
+    this.notes = const {},
+    this.summary,
+    this.onConfirm,
+    this.confirmLabel = '添加',
+  });
 
   /// Unique models in server order.
   final List<LlmProviderModel> models;
 
   /// Existing or unsaved rows that should not be overwritten.
   final Set<String> existingIds;
+
+  /// Visible captions keyed by exact model ID.
+  final Map<String, String> notes;
+
+  /// Optional information placed above the search field.
+  final Widget? summary;
+
+  /// Return true to close the sheet or false to keep the current selection.
+  /// The caller reports any error represented by false.
+  final Future<bool> Function(List<LlmProviderModel>)? onConfirm;
+
+  /// Primary action label, displayed with the current selection count.
+  final String confirmLabel;
 
   @override
   State<ModelDiscoverySheet> createState() => _ModelDiscoverySheetState();
@@ -118,13 +160,26 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
   // Keep text and focus when a small keyboard viewport needs a scrollable footer.
   final _searchKey = GlobalKey();
   String _query = '';
+  bool _confirming = false;
 
-  void _confirm() {
-    if (ModalRoute.isCurrentOf(context) != true) return;
-    Navigator.of(context).pop([
+  Future<void> _confirm() async {
+    if (_confirming || ModalRoute.isCurrentOf(context) != true) return;
+    final selected = [
       for (final model in widget.models)
         if (_selected.contains(model.id)) model,
-    ]);
+    ];
+    final onConfirm = widget.onConfirm;
+    if (onConfirm != null) {
+      setState(() => _confirming = true);
+      try {
+        if (!await onConfirm(List.unmodifiable(selected))) return;
+      } finally {
+        if (mounted) setState(() => _confirming = false);
+      }
+    }
+    if (mounted && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.of(context).pop(selected);
+    }
   }
 
   @override
@@ -144,7 +199,7 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
       spacing: gap.xs,
       children: [
         TextButton(
-          onPressed: available.isEmpty
+          onPressed: _confirming || available.isEmpty
               ? null
               : () => setState(() {
                     if (all) {
@@ -160,8 +215,12 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
                   : '全选结果'),
         ),
         FilledButton(
-          onPressed: _selected.isEmpty ? null : _confirm,
-          child: Text(_selected.isEmpty ? '添加' : '添加 ${_selected.length}'),
+          onPressed: _confirming || _selected.isEmpty ? null : _confirm,
+          child: _confirming
+              ? const SettingsActivity(label: '正在保存')
+              : Text(_selected.isEmpty
+                  ? widget.confirmLabel
+                  : '${widget.confirmLabel} ${_selected.length}'),
         ),
       ],
     );
@@ -179,7 +238,8 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
         model: model,
         added: added,
         selected: selected,
-        onTap: added
+        caption: widget.notes[model.id],
+        onTap: _confirming || added
             ? null
             : () => setState(() {
                   if (selected) {
@@ -191,7 +251,7 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
       );
     }
 
-    return Padding(
+    final sheet = Padding(
       padding: EdgeInsets.symmetric(horizontal: gap.lg),
       child: LayoutBuilder(builder: (context, constraints) {
         final short =
@@ -203,30 +263,48 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
                 key: _searchKey,
                 onChanged: (value) => setState(() => _query = value))
             : const SizedBox.shrink();
+        final summary = widget.summary;
+        final summaryHeader = summary == null
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  summary,
+                  SizedBox(height: gap.sm),
+                  header,
+                ],
+              );
         if (short) {
           return ListView(
             children: [
-              header,
+              summaryHeader ?? header,
               for (var i = 0; i < count; i++) entry(context, i),
               actions
             ],
           );
         }
+        // Keep an optional summary scrollable at large type sizes.
+        final headerItems = summaryHeader == null ? 0 : 1;
         return Column(mainAxisSize: MainAxisSize.min, children: [
-          header,
+          if (summaryHeader == null) header,
           SizedBox(height: gap.xs),
           Flexible(
               child: ListView.builder(
             key: ValueKey(_query),
             shrinkWrap: !search,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            itemCount: count,
-            itemBuilder: entry,
+            itemCount: count + headerItems,
+            itemBuilder: (context, i) => summaryHeader != null && i == 0
+                ? summaryHeader
+                : entry(context, i - headerItems),
           )),
           Padding(
               padding: EdgeInsets.symmetric(vertical: gap.sm), child: actions),
         ]);
       }),
     );
+    return widget.onConfirm == null
+        ? sheet
+        : PopScope<Object?>(canPop: !_confirming, child: sheet);
   }
 }

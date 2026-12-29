@@ -156,35 +156,69 @@ class AppSettingsRepository {
     return null;
   }
 
-  Future<void> saveProvider(LlmProviderConfig provider) async {
-    final providers = [...await getProviders()];
-    final index = providers.indexWhere((item) => item.id == provider.id);
-    if (index >= 0) {
-      providers[index] = provider;
-    } else {
-      providers.add(provider);
-    }
+  Future<void> saveProvider(LlmProviderConfig provider) =>
+      _writes.run(() async {
+        final providers = [...await getProviders()];
+        final index = providers.indexWhere((item) => item.id == provider.id);
+        if (index >= 0) {
+          providers[index] = provider;
+        } else {
+          providers.add(provider);
+        }
 
-    await _writeProviders(providers);
+        await _writeProviders(providers);
 
-    final selection = await _normalizeSelection(
-      await getSelectionState(),
-      providers: providers,
-    );
-    await _writeSelection(selection);
-  }
+        final selection = await _normalizeSelection(
+          await getSelectionState(),
+          providers: providers,
+        );
+        await _writeSelection(selection);
+      });
 
-  Future<void> deleteProvider(String providerId) async {
-    final providers = (await getProviders())
-        .where((item) => item.id != providerId)
-        .toList(growable: false);
-    await _writeProviders(providers);
-    final selection = await _normalizeSelection(
-      await getSelectionState(),
-      providers: providers,
-    );
-    await _writeSelection(selection);
-  }
+  Future<void> deleteProvider(String providerId) => _writes.run(() async {
+        final providers = (await getProviders())
+            .where((item) => item.id != providerId)
+            .toList(growable: false);
+        await _writeProviders(providers);
+        final selection = await _normalizeSelection(
+          await getSelectionState(),
+          providers: providers,
+        );
+        await _writeSelection(selection);
+      });
+
+  /// Adds models to the latest saved provider in the same write queue as
+  /// settings edits and deletion. [buildAdditions] may reject a stale provider.
+  /// Returns false when the selected models are already present.
+  Future<bool> appendProviderModels({
+    required String providerId,
+    required Iterable<LlmProviderModel> Function(LlmProviderConfig current)
+        buildAdditions,
+  }) =>
+      _writes.run(() async {
+        final providers = _readProvidersFromPreferences();
+        final index = providers.indexWhere((item) => item.id == providerId);
+        if (index < 0) throw StateError('Provider no longer exists');
+        final current = providers[index];
+        final existingIds = current.models.map((model) => model.id).toSet();
+        final additions = buildAdditions(current)
+            .where((model) => existingIds.add(model.id))
+            .toList(growable: false);
+        if (additions.isEmpty) return false;
+        providers[index] = LlmProviderConfig(
+          id: current.id,
+          name: current.name,
+          apiKey: current.apiKey,
+          baseUrl: current.baseUrl,
+          apiStyle: current.apiStyle,
+          models: [...current.models, ...additions],
+          sideModelId: current.sideModelId,
+        );
+        if (!await _writeProviders(providers)) {
+          throw Exception('Could not save provider models');
+        }
+        return true;
+      });
 
   Future<LlmSelectionState> getSelectionState() async {
     await ensureSeededProviders();
@@ -598,60 +632,63 @@ class AppSettingsRepository {
     required String apiKey,
     required String baseUrl,
     required String model,
-  }) async {
-    final trimmedApiKey = apiKey.trim();
-    final trimmedBaseUrl = baseUrl.trim();
-    final trimmedModel = model.trim();
-    final providers = [...await getProviders()];
-    final selection = await getSelectionState();
-    final provider = _resolveProvider(
-          providers,
-          selection.selectedProviderId,
-        ) ??
-        LlmProviderConfig(
-          id: _defaultProviderId,
-          name: 'Default Provider',
+  }) =>
+      _writes.run(() async {
+        final trimmedApiKey = apiKey.trim();
+        final trimmedBaseUrl = baseUrl.trim();
+        final trimmedModel = model.trim();
+        final providers = [...await getProviders()];
+        final selection = await getSelectionState();
+        final provider = _resolveProvider(
+              providers,
+              selection.selectedProviderId,
+            ) ??
+            LlmProviderConfig(
+              id: _defaultProviderId,
+              name: 'Default Provider',
+              apiKey: trimmedApiKey,
+              baseUrl: trimmedBaseUrl,
+              models: [
+                LlmProviderModel(id: trimmedModel, name: trimmedModel),
+              ],
+            );
+
+        final updatedModels = [...provider.models];
+        if (trimmedModel.isNotEmpty &&
+            updatedModels.every((item) => item.id != trimmedModel)) {
+          updatedModels
+              .add(LlmProviderModel(id: trimmedModel, name: trimmedModel));
+        }
+
+        final updatedProvider = LlmProviderConfig(
+          id: provider.id,
+          name: provider.name,
           apiKey: trimmedApiKey,
           baseUrl: trimmedBaseUrl,
-          models: [
-            LlmProviderModel(id: trimmedModel, name: trimmedModel),
-          ],
+          models: updatedModels,
         );
 
-    final updatedModels = [...provider.models];
-    if (trimmedModel.isNotEmpty &&
-        updatedModels.every((item) => item.id != trimmedModel)) {
-      updatedModels.add(LlmProviderModel(id: trimmedModel, name: trimmedModel));
-    }
+        final index =
+            providers.indexWhere((item) => item.id == updatedProvider.id);
+        if (index >= 0) {
+          providers[index] = updatedProvider;
+        } else {
+          providers.add(updatedProvider);
+        }
 
-    final updatedProvider = LlmProviderConfig(
-      id: provider.id,
-      name: provider.name,
-      apiKey: trimmedApiKey,
-      baseUrl: trimmedBaseUrl,
-      models: updatedModels,
-    );
+        await _writeProviders(providers);
+        await saveSelectionState(
+          selection.copyWith(
+            selectedProviderId: updatedProvider.id,
+            selectedModelId:
+                trimmedModel.isEmpty ? _defaultModelName : trimmedModel,
+          ),
+        );
 
-    final index = providers.indexWhere((item) => item.id == updatedProvider.id);
-    if (index >= 0) {
-      providers[index] = updatedProvider;
-    } else {
-      providers.add(updatedProvider);
-    }
-
-    await _writeProviders(providers);
-    await saveSelectionState(
-      selection.copyWith(
-        selectedProviderId: updatedProvider.id,
-        selectedModelId:
-            trimmedModel.isEmpty ? _defaultModelName : trimmedModel,
-      ),
-    );
-
-    await _preferences.remove(_legacyApiKeyKey);
-    await _preferences.remove(_legacyBaseUrlKey);
-    await _preferences.remove(_legacyModelKey);
-  }
+        await _preferences.remove(_legacyApiKeyKey);
+        await _preferences.remove(_legacyBaseUrlKey);
+        await _preferences.remove(_legacyModelKey);
+      });
 
   Future<String?> getToolExecutionModeName() async {
     final value = _preferences.getString(_toolExecutionModeKey)?.trim();
@@ -791,13 +828,12 @@ class AppSettingsRepository {
     await _preferences.setString(_duplicateSkillInvocationModeKey, mode.name);
   }
 
-  Future<void> _writeProviders(List<LlmProviderConfig> providers) async {
-    await _preferences.setString(
-      _providersJsonKey,
-      jsonEncode(
-          providers.map((item) => item.toJson()).toList(growable: false)),
-    );
-  }
+  Future<bool> _writeProviders(List<LlmProviderConfig> providers) =>
+      _preferences.setString(
+        _providersJsonKey,
+        jsonEncode(
+            providers.map((item) => item.toJson()).toList(growable: false)),
+      );
 
   Future<void> _writeSelection(LlmSelectionState selection) async {
     await _preferences.setString(
