@@ -11,6 +11,7 @@ enum AppChatIcon {
   model(CupertinoIcons.chevron_down, '选择模型',
       size: 12, sfSymbol: 'chevron.down', sfSize: 10),
   settings(CupertinoIcons.gear_alt, '设置'),
+  library(CupertinoIcons.square_grid_2x2, '作品与小应用'),
   conversationFiles(CupertinoIcons.folder, '对话文件',
       sfSymbol: 'folder', sfSize: 16),
   latest(CupertinoIcons.arrow_down, '滑动到底部',

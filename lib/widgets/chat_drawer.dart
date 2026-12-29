@@ -12,6 +12,7 @@ import '../models/chat_group.dart';
 import '../models/chat_message.dart';
 import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
+import '../pages/artifact_library_page.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_list_placement_provider.dart';
@@ -408,15 +409,27 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
           Padding(
             padding: EdgeInsets.fromLTRB(
                 spacing.md, spacing.xxs, spacing.md, spacing.xs),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: _DrawerShortcut(
-                action: AppChatIcon.settings,
-                onPressed: () {
-                  _close();
-                  Navigator.pushNamed(context, RouteConstant.settingsPage);
-                },
-              ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (ref.watch(artifactLibraryAvailableProvider))
+                  _DrawerShortcut(
+                    action: AppChatIcon.library,
+                    onPressed: () {
+                      _close();
+                      Navigator.of(context).push<void>(MaterialPageRoute(
+                        builder: (_) => const ArtifactLibraryPage(),
+                      ));
+                    },
+                  ),
+                _DrawerShortcut(
+                  action: AppChatIcon.settings,
+                  onPressed: () {
+                    _close();
+                    Navigator.pushNamed(context, RouteConstant.settingsPage);
+                  },
+                ),
+              ],
             ),
           ),
         ],

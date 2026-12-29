@@ -16,17 +16,27 @@ bool matchesModel(LlmProviderModel model, String query) {
 }
 
 /// A local catalog filter. Typing never selects a model or sends a query.
-class ModelSearchField extends StatefulWidget {
-  const ModelSearchField({super.key, required this.onChanged});
+class ModelSearchField extends AppSearchField {
+  const ModelSearchField({super.key, required super.onChanged})
+      : super(hintText: '搜索模型名称或 ID');
+}
+
+/// A clearable search field for a local catalog.
+class AppSearchField extends StatefulWidget {
+  const AppSearchField(
+      {super.key, required this.hintText, required this.onChanged});
+
+  /// Describes the fields matched by the catalog.
+  final String hintText;
 
   /// Called on input and on explicit clear.
   final ValueChanged<String> onChanged;
 
   @override
-  State<ModelSearchField> createState() => _ModelSearchFieldState();
+  State<AppSearchField> createState() => _AppSearchFieldState();
 }
 
-class _ModelSearchFieldState extends State<ModelSearchField> {
+class _AppSearchFieldState extends State<AppSearchField> {
   final _controller = TextEditingController();
 
   @override
@@ -50,7 +60,7 @@ class _ModelSearchFieldState extends State<ModelSearchField> {
       textInputAction: TextInputAction.search,
       style: context.uiType(14),
       decoration: InputDecoration(
-        hintText: '搜索模型名称或 ID',
+        hintText: widget.hintText,
         filled: true,
         isDense: true,
         fillColor: spec.structuredSurface,

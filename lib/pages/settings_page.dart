@@ -40,6 +40,8 @@ import '../widgets/settings/settings_row.dart';
 import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
+import '../widgets/shared/app_chat_icons.dart';
+import 'artifact_library_page.dart';
 import 'model_management_page.dart';
 import 'personal_tasks_page.dart';
 import 'skill_catalog_page.dart';
@@ -584,6 +586,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   SettingsSummaryGroup(
                     title: '扩展能力',
                     children: [
+                      if (ref.watch(artifactLibraryAvailableProvider))
+                        SettingsRow(
+                          title: AppChatIcon.library.label,
+                          leading: Icon(AppChatIcon.library.icon),
+                          trailing: const SizedBox.shrink(),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const ArtifactLibraryPage(),
+                            ),
+                          ),
+                        ),
                       if (ref.watch(_personalTaskSupportProvider).valueOrNull ==
                           true)
                         SettingsRow(

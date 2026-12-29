@@ -22,6 +22,7 @@ typedef ConversationVisual = ({
   String id,
   ArtifactType type,
   String? callId,
+  int creationMessageId,
 });
 
 /// A persisted attachment or a file produced in this conversation.
@@ -118,14 +119,14 @@ bool _isFilePath(String path) {
       !parts.skip(2).any((s) => s.isEmpty || s == '.' || s == '..');
 }
 
-const _fileToolNames = {
+const _artifactToolNames = {
   'create_visualization',
   'create_application',
-  'generate_image',
   'Write',
   'Edit',
   'Delete',
 };
+const _fileToolNames = {..._artifactToolNames, 'generate_image'};
 
 /// A persisted row that can change the conversation's file list.
 bool affectsConversationFiles(ChatMessage message) {
@@ -152,11 +153,12 @@ Stream<_FileOperation> _fileOperations(
   LocalChatHistory history,
   int groupId, {
   Set<String> payloadValues = const {},
+  Set<String> toolNames = _fileToolNames,
   bool Function()? cancelled,
 }) async* {
   await for (final row in history.historyToolResults(
     groupId,
-    toolNames: _fileToolNames,
+    toolNames: toolNames,
     payloadValues: payloadValues,
   )) {
     if (cancelled?.call() == true) return;
@@ -173,12 +175,14 @@ Future<List<ConversationFile>> loadConversationFiles(
   LocalChatHistory history,
   int groupId, {
   bool Function()? cancelled,
+  bool artifactsOnly = false,
 }) async {
   if ((await history.getGroupById(groupId))?.isLocal != true) return const [];
   final operations = <_FileOperation>[];
   final generated = <int>{};
-  await for (final operation
-      in _fileOperations(history, groupId, cancelled: cancelled)) {
+  await for (final operation in _fileOperations(history, groupId,
+      toolNames: artifactsOnly ? _artifactToolNames : _fileToolNames,
+      cancelled: cancelled)) {
     if (operation.result.toolName == 'generate_image') {
       generated.add(operation.message.id!);
     } else {
@@ -190,6 +194,19 @@ Future<List<ConversationFile>> loadConversationFiles(
       operations.map((op) => op.message).toList(), groupId);
   final files =
       _replayFileOperations(operations, groupId, lifecycle: lifecycle);
+  if (artifactsOnly) {
+    // The library never needs attachment rows or source bytes. Older app
+    // versions remain accessible through the original conversation's files.
+    return files.values.where((file) {
+      if (file.visual != null) return true;
+      final app = file.application;
+      if (app == null) return false;
+      final current = lifecycle.instances[app.instanceId];
+      return current?.applicationState == ApplicationEntryState.current &&
+          current?.sourcePath == file.agentPath &&
+          current?.sourceMessageId == file.messageId;
+    }).toList();
+  }
   final attachments = <String, ConversationFile>{};
   for (final row in await history.conversationAttachmentRows(groupId)) {
     if (cancelled?.call() == true) return const [];
@@ -292,7 +309,12 @@ Map<String, ConversationFile> _replayFileOperations(
         }
         metadata = null;
       } else {
-        metadata = (id: id, type: type, callId: result.providerCallId);
+        metadata = (
+          id: id,
+          type: type,
+          callId: result.providerCallId,
+          creationMessageId: message.id!,
+        );
         application = null;
       }
       final title = workspaceDisplayPath(data['title']?.toString().trim() ?? '')
