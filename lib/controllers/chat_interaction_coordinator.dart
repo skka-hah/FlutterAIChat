@@ -59,8 +59,9 @@ class DefaultChatInteractionCoordinator implements ChatInteractionCoordinator {
       selectedOptionLabelsByQuestionId: selectedByQuestionId,
       freeTextAnswersByQuestionId: freeTextByQuestionId,
     );
+    // A stale or duplicate submission can return without accepting the form.
+    // The owning turn clears its draft when it records the answer.
     await _submitQuestionToBackend(message, response);
-    _ref.read(questionCardDraftsProvider.notifier).clearDraft(messageId);
   }
 
   @override

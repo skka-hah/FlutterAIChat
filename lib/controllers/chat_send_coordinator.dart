@@ -1966,6 +1966,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
             message: resultMessage,
             dbHelper: dbHelper,
           );
+          _ref
+              .read(questionCardDraftsProvider.notifier)
+              .clearDraft(sourceMessage.id!);
           return true;
         },
       ),

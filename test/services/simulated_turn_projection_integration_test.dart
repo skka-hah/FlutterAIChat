@@ -799,24 +799,51 @@ void main() {
         freeTextAnswersByQuestionId: {},
       );
 
+      final interaction = container.read(chatInteractionCoordinatorProvider);
+      final messageId = prompt.id!;
+      container.read(questionCardDraftsProvider.notifier)
+        ..selectOption(
+            messageId: messageId,
+            questionId: 'choice',
+            label: 'Other',
+            multiSelect: false)
+        ..setOtherText(
+            messageId: messageId, questionId: 'choice', value: 'Only in A');
+      final draft = container.read(questionCardDraftsProvider)[messageId]!;
+
+      // Switch while the original submission checks its persisted owner. A
+      // duplicate can also return early without accepting the first answer.
+      final pending = interaction.submitQuestionAnswers(prompt);
+      final duplicate = interaction.submitQuestionAnswers(prompt);
       await chat.selectGroup(b);
+      await Future.wait([pending, duplicate]);
+      expect(
+          container.read(questionCardDraftsProvider)[messageId], same(draft));
+      expect((await database.getTurn(originalRun.turnId!))?.status,
+          ChatTurnStatus.awaitingUserInteraction);
+      expect(
+          (await database.getEventsByTurn(originalRun.turnId!))
+              .where((e) => e.eventType == ChatEventType.userInteractionResult),
+          isEmpty);
       await coordinator.submitQuestionAnswers(prompt, response: answer);
       await chat.sendMessage('Start B');
       expect(
           (await database.getMessagesByGroup(b.id!)).last.text, 'B complete');
       await chat.selectGroup(a);
       await Future.wait([
-        coordinator.submitQuestionAnswers(prompt, response: answer),
-        coordinator.submitQuestionAnswers(prompt, response: answer),
+        interaction.submitQuestionAnswers(prompt),
+        interaction.submitQuestionAnswers(prompt),
       ]);
 
+      expect(container.read(questionCardDraftsProvider)[messageId], isNull);
       final aTurn = (await database.getTurnsByGroup(a.id!)).single;
       expect(aTurn.id, originalRun.turnId);
       final events = await database.getEventsByTurn(aTurn.id!);
-      expect(
-          events.where((event) =>
-              event.eventType == ChatEventType.userInteractionResult),
-          hasLength(1));
+      final results = events.where(
+          (event) => event.eventType == ChatEventType.userInteractionResult);
+      expect(results, hasLength(1));
+      expect(results.single.payloadJson?['freeTextAnswersByQuestionId'],
+          {'choice': 'Only in A'});
       expect(
           (await database.getMessagesByGroup(a.id!)).last.text, 'A complete');
     });
