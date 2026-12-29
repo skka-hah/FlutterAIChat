@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-enum ChatAttachmentKind { image }
+enum ChatAttachmentKind { image, document }
 
 enum ChatAttachmentSource { localFile, providerFile, remoteUrl }
 
@@ -110,6 +110,12 @@ class ChatAttachment {
   final Map<String, dynamic>? providerFileRefJson;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  /// Text reviewed in the attachment preview and passed to the planner.
+  String get documentText => providerFileRefJson?['text'] as String? ?? '';
+
+  /// True when extraction only covers the start of the file.
+  bool get documentTruncated => providerFileRefJson?['truncated'] == true;
 
   ChatAttachment copyWith({
     String? localId,

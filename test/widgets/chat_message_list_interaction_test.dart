@@ -2,7 +2,6 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
@@ -10,20 +9,74 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
+import 'package:ai_chat/widgets/interaction/pending_decisions.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_timeline_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('external question uses the shared decision panel', (tester) async {
+    const reference = ChatBackendInteractionReference(
+      backendId: 'dsh',
+      executionId: 'session-a',
+      interactionId: 'question-a',
+      kind: 'question',
+      appSessionId: 12,
+    );
+    final container = ProviderContainer();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+    });
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 12, title: 'DSH', backendId: 'dsh');
+    container.read(chatBackendPendingInteractionsForSessionProvider(12).notifier).state = [
+      const ChatBackendPendingInteraction(
+        reference: reference,
+        title: 'Question',
+        prompt: '',
+        actions: ['cancel'],
+        questions: [
+          ChatBackendQuestion(
+            id: 'color',
+            prompt: 'Choose a color',
+            detail: 'Details from DSH',
+            allowCustom: false,
+            options: [ChatBackendQuestionOption(label: 'Blue')],
+          ),
+        ],
+      ),
+    ];
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const _DecisionHost(),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.byType(AskUserQuestionCard), findsOneWidget);
+    expect(find.text('Details from DSH'), findsOneWidget);
+    expect(find.text('取消问答'), findsOneWidget);
+    expect(find.text('其他'), findsNothing);
+    expect(find.text('跳过'), findsNothing);
+    await tester.tap(find.text('Blue'));
+    await tester.pump();
+    expect(container.read(questionCardDraftsProvider)[reference.presentationKey]
+        ?.selectedOptionLabelsByQuestionId['color'], ['Blue']);
+  });
+
   testWidgets(
-      'active ask user question prompt renders full card in message list',
+      'active question is answered outside the message list',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.idle,
               isGenerating: false,
@@ -39,7 +92,7 @@ void main() {
       container.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: '需要更多信息',
@@ -73,11 +126,12 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
 
+    await tester.pumpAndSettle();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.byType(AskUserQuestionTimelineCard), findsNothing);
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
@@ -90,8 +144,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.streamingResponse,
               isGenerating: true,
@@ -105,7 +158,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 30; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -151,8 +204,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.streamingResponse,
               isGenerating: true,
@@ -166,7 +218,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 30; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -212,8 +264,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.streamingResponse,
               isGenerating: true,
@@ -227,7 +278,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 30; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -283,7 +334,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith((ref) => sendState),
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => sendState),
       ],
     );
     addTearDown(() async {
@@ -292,7 +343,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: '请写一篇长一点的说明',
@@ -301,7 +352,7 @@ void main() {
         contentType: MessageContentType.plainText,
       ),
     ]);
-    container.read(runtimeStreamingPreviewStateProvider.notifier).state =
+    container.read(selectedRuntimeStreamingPreviewNotifierProvider).state =
         RuntimeStreamingPreviewState(
       messages: [
         RuntimeStreamingPreviewMessage(
@@ -373,8 +424,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.idle,
               isGenerating: false,
@@ -388,7 +438,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 30; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -438,8 +488,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.idle,
               isGenerating: false,
@@ -453,7 +502,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 30; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -494,8 +543,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.idle,
               isGenerating: false,
@@ -513,7 +561,7 @@ void main() {
       id: 1,
       title: 'First group',
     );
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 30; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -555,7 +603,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 50; i++) ...[
         ChatMessage(
           id: 1000 + i * 2 + 1,
@@ -579,7 +627,7 @@ void main() {
         closeTo(scrollController.position.maxScrollExtent, 0.1));
   });
 
-  testWidgets('older-history loading indicator is pinned to timeline top',
+  testWidgets('history availability alone reserves no loading space',
       (tester) async {
     final scrollController = ScrollController();
     final container = ProviderContainer(
@@ -588,8 +636,7 @@ void main() {
         hasMoreMessagesProvider.overrideWith((ref) => true),
         chatControllerProvider
             .overrideWith((ref) => _PassiveChatController(ref)),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.idle,
               isGenerating: false,
@@ -603,7 +650,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 20; i < 40; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -638,10 +685,12 @@ void main() {
     scrollController.jumpTo(scrollController.position.minScrollExtent);
     await tester.pump();
 
-    final loaderTop =
-        tester.getTopLeft(find.byType(CircularProgressIndicator)).dy;
-    final firstMessageTop = tester.getTopLeft(find.text('User message 20')).dy;
-    expect(loaderTop, lessThan(firstMessageTop));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    final first = find.text('User message 20');
+    final position = tester.getTopLeft(first);
+    container.read(hasMoreMessagesProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(first), position);
   });
 
   testWidgets('loading older history preserves viewport anchor',
@@ -652,8 +701,7 @@ void main() {
       overrides: [
         scrollControllerProvider.overrideWith((ref) => scrollController),
         hasMoreMessagesProvider.overrideWith((ref) => true),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.idle,
               isGenerating: false,
@@ -671,7 +719,7 @@ void main() {
       scrollController.dispose();
     });
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 20; i < 40; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -720,8 +768,7 @@ void main() {
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.streamingResponse,
               isGenerating: true,
@@ -746,7 +793,7 @@ void main() {
       },
     );
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1001,
         text: 'Long list question',
@@ -775,33 +822,32 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
     expect(find.byType(AskUserQuestionTimelineCard), findsNothing);
-    final outerOffsetBefore = scrollController.offset;
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(scrollController.offset, greaterThanOrEqualTo(outerOffsetBefore));
+    expect(find.descendant(
+      of: find.byType(ChatMessageList),
+      matching: find.byType(AskUserQuestionCard),
+    ), findsNothing);
+    expect(find.byType(CustomScrollView), findsOneWidget);
   });
 
   testWidgets(
-      'dragging inside active ask user question moves the outer timeline',
+      'dragging history beside the active decision panel scrolls only the timeline',
       (tester) async {
     final scrollController = ScrollController();
     final container = ProviderContainer(
       overrides: [
         hasMoreMessagesProvider.overrideWith((ref) => false),
         scrollControllerProvider.overrideWith((ref) => scrollController),
-        chatSendStateProvider.overrideWith(
-          (ref) => ChatSendStateNotifier()
+        chatSendStateForGroupProvider.overrideWith((ref, groupId) => ChatSendStateNotifier()
             ..update(
               phase: ChatSendPhase.streamingResponse,
               isGenerating: true,
@@ -826,7 +872,14 @@ void main() {
       },
     );
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
+      for (var i = 1; i < 40; i++)
+        ChatMessage(
+          id: i,
+          text: 'Earlier message $i',
+          role: MessageRole.user,
+          status: MessageStatus.completed,
+        ),
       ChatMessage(
         id: 2001,
         text: 'Long list question',
@@ -855,21 +908,49 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const Scaffold(body: ChatMessageList()),
+          home: const _DecisionHost(),
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
+    await tester.pumpAndSettle();
     expect(find.byType(AskUserQuestionCard), findsOneWidget);
-    final outerOffsetBefore = scrollController.offset;
-    await tester.drag(find.text('Option 3'), const Offset(0, -400));
+    final panel = find.byKey(const ValueKey('pending-decision-panel'));
+    final panelScroll = tester.state<ScrollableState>(
+      find.descendant(of: panel, matching: find.byType(Scrollable)),
+    ).position;
+    scrollController.jumpTo(0);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
+    final outerOffsetBefore = scrollController.offset;
+    await tester.dragFrom(const Offset(50, 110), const Offset(0, -90));
+    await tester.pump();
     expect(scrollController.offset, greaterThan(outerOffsetBefore));
+    expect(panelScroll.pixels, 0);
+
+    scrollController.jumpTo(0);
+    await tester.pump();
+    await tester.drag(find.text('Option 3'), const Offset(0, -150));
+    await tester.pump();
+    expect(scrollController.offset, 0);
+    expect(panelScroll.pixels, greaterThan(0));
   });
+}
+
+class _DecisionHost extends StatelessWidget {
+  const _DecisionHost();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Stack(children: [
+        Positioned.fill(child: ChatMessageList()),
+        Align(alignment: Alignment.bottomRight, child: PendingDecisionButton()),
+        PendingDecisionPanel(),
+      ]),
+    );
+  }
 }
 
 class _NoopChatInteractionCoordinator implements ChatInteractionCoordinator {
@@ -897,9 +978,9 @@ class _LoadMoreChatController extends ChatController {
         );
 
   @override
-  Future<void> loadMoreMessages() async {
+  Future<void> loadMoreMessages({bool newer = false}) async {
     loadMoreCalls += 1;
-    _ref.read(messagesProvider.notifier).insertMessages(0, [
+    _ref.read(selectedMessagesNotifierProvider).insertMessages(0, [
       for (var i = 0; i < 10; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -981,13 +1062,10 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMessages() async {}
 
   @override
-  Future<void> loadMoreMessages() async {}
+  Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}
-
-  @override
-  Future<void> syncDraftGroupProviderStyle() async {}
 
   @override
   Future<void> updateCurrentGroupWorkspace(String? workspaceId) async {}
@@ -995,10 +1073,10 @@ class _NoopChatSessionCoordinator implements ChatSessionCoordinator {
 
 class _NoopChatSummaryController implements ChatSummaryController {
   @override
-  void cancelAutoSummaryTimer() {}
+  void cancelAutoSummaryTimer({int? groupId}) {}
 
   @override
-  void scheduleAutoSummary() {}
+  void scheduleAutoSummary({int? groupId}) {}
 
   @override
   Future<String?> summarizeAndUpdateTitle() async => null;

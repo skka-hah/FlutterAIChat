@@ -3,8 +3,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFAULT_PACKAGE="com.example.ai_chat"
-APP_PACKAGE="${APP_PACKAGE:-$DEFAULT_PACKAGE}"
 APP_DATA_DIR_TEMPLATE="/data/user/0/__APP_PACKAGE__"
 LOG_RELATIVE_PATH="files/logs/app.log"
 OUTPUT_DIR="$ROOT_DIR/build/artifact-debug"
@@ -29,8 +27,8 @@ Arguments:
                 connected device is available, that device is used.
 
 Environment:
-  APP_PACKAGE   Override the Android application id
-                (default: com.example.ai_chat)
+  ANDROID_PRODUCT  standard (default) or labs
+  APP_PACKAGE      Explicit registered application ID, must agree with ANDROID_PRODUCT
 EOF
 }
 
@@ -91,7 +89,7 @@ clear_log() {
   local log_dir
   log_dir="${log_path%/*}"
   run_in_app_args "$device_id" mkdir -p "$log_dir"
-  run_in_app_args "$device_id" rm -f "$log_path"
+  run_in_app_args "$device_id" rm -f "$log_path" "$log_path.1"
   run_in_app_args "$device_id" touch "$log_path"
   echo "Cleared $LOG_RELATIVE_PATH for package $APP_PACKAGE on device $device_id"
 }
@@ -122,6 +120,7 @@ main() {
     exit 0
   fi
 
+  APP_PACKAGE="$(python3 "$ROOT_DIR/scripts/android_product.py" log-package)"
   case "$command" in
     clear)
       local device_id

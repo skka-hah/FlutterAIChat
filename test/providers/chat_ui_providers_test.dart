@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
@@ -40,7 +41,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(messagesProvider.notifier).setMessages([
+      container.read(selectedMessagesNotifierProvider).setMessages([
         ChatMessage(
           id: 1,
           text: '旧确认',
@@ -80,7 +81,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(messagesProvider.notifier).setMessages([
+      container.read(selectedMessagesNotifierProvider).setMessages([
         ChatMessage(
           id: 1,
           text: '已运行',
@@ -109,7 +110,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(messagesProvider.notifier).setMessages([
+      container.read(selectedMessagesNotifierProvider).setMessages([
         ChatMessage(
           id: 11,
           text: '旧问题',
@@ -171,7 +172,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(messagesProvider.notifier).setMessages([
+      container.read(selectedMessagesNotifierProvider).setMessages([
         ChatMessage(
           id: 30,
           text: '做个 artifact',
@@ -180,7 +181,7 @@ void main() {
       ]);
 
       final notifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
       notifier.publish(
         const StreamingMessageStartEvent(messageId: 'preview_1'),
       );
@@ -190,7 +191,7 @@ void main() {
           contentBlockId: 'preview_1:tool:call_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
       );
       notifier.publish(
@@ -215,12 +216,102 @@ void main() {
       );
     });
 
+    test('streaming application markup cannot create or rebuild a chat row',
+        () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      final time = DateTime(2026);
+      void publish(String text, {bool done = false}) {
+        notifier.replaceSnapshot(RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'answer',
+            createdAt: time,
+            updatedAt: time,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'application',
+                blockType: StreamingContentBlockType.toolUse,
+                toolName: 'create_application',
+                text: text,
+                isCompleted: done,
+                createdAt: time,
+                updatedAt: time,
+              ),
+            ],
+          ),
+        ]));
+      }
+
+      publish('');
+      final first = container.read(chatTimelineProjectionProvider);
+      expect(first.assistantBlocks, isEmpty);
+      const arguments =
+          '{"title":"Demo","type":"html","source":"<p>Ready</p>"}';
+      publish(arguments);
+      expect(container.read(chatTimelineProjectionProvider), same(first));
+      publish(arguments, done: true);
+      final done = container.read(chatTimelineProjectionProvider);
+      expect(done, isNot(same(first)));
+      expect(done.assistantBlocks, isEmpty);
+    });
+
+    test('HTML updates the timeline before JSON closes and skips script deltas',
+        () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(selectedMessagesNotifierProvider).setMessages([
+        ChatMessage(id: 30, text: '画图', role: MessageRole.user),
+      ]);
+      final notifier =
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
+      notifier.publish(const StreamingMessageStartEvent(messageId: 'm'));
+      notifier.publish(const StreamingContentBlockStartEvent(
+        messageId: 'm',
+        contentBlockId: 'm:tool:c',
+        blockType: StreamingContentBlockType.toolUse,
+        toolUseId: 'c',
+        toolName: 'create_visualization',
+      ));
+      Future<void> append(String value) async {
+        notifier.publish(StreamingContentBlockDeltaEvent(
+          messageId: 'm',
+          contentBlockId: 'm:tool:c',
+          deltaType: StreamingContentDeltaType.inputJson,
+          value: value,
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+
+      await append(
+          '{"id":"diagram","type":"html","title":"Demo","source":"<div>');
+      final first = container.read(chatTimelineProjectionProvider);
+      await append('first</div>');
+      final visible = container.read(chatTimelineProjectionProvider);
+      expect(visible, isNot(same(first)));
+      expect(visible.assistantBlocks.single.artifactProjection?.source,
+          '<div>first</div>');
+      await append('<script>const starts = 1;');
+      await append('if (starts > 0) {');
+      expect(container.read(chatTimelineProjectionProvider), same(visible));
+      expect(
+          container
+              .read(runtimeStreamingPreviewStateProvider)
+              .messages
+              .single
+              .blocks
+              .single
+              .text,
+          endsWith('if (starts > 0) {'));
+    });
+
     test('reading timeline projection does not mutate streaming trace state',
         () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(messagesProvider.notifier).setMessages([
+      container.read(selectedMessagesNotifierProvider).setMessages([
         ChatMessage(
           id: 30,
           text: '做个 artifact',
@@ -229,7 +320,7 @@ void main() {
       ]);
 
       final notifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
       notifier.publish(
         const StreamingMessageStartEvent(
           messageId: 'preview_trace_1',
@@ -267,7 +358,7 @@ void main() {
 
       expect(container.read(streamingTraceSnapshotProvider), isNotNull);
 
-      container.read(streamingTraceRecorderProvider.notifier).clear();
+      container.read(selectedStreamingTraceNotifierProvider).clear();
       expect(container.read(streamingTraceSnapshotProvider), isNull);
 
       container.read(chatTimelineProjectionProvider);
@@ -287,7 +378,7 @@ void main() {
       addTearDown(container.dispose);
 
       final notifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
 
       notifier.publish(
         const StreamingMessageStartEvent(messageId: 'preview_2'),
@@ -298,7 +389,7 @@ void main() {
           contentBlockId: 'preview_2:tool:call_2',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_2',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
       );
       notifier.publish(
@@ -321,7 +412,15 @@ void main() {
         ),
       );
 
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      for (var attempt = 0; attempt < 20; attempt += 1) {
+        final preview = container.read(runtimeStreamingPreviewStateProvider);
+        if (preview.messages.isNotEmpty &&
+            preview.messages.single.blocks.isNotEmpty &&
+            preview.messages.single.blocks.single.text.contains('</div>')) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
 
       final state = container.read(runtimeStreamingPreviewStateProvider);
       expect(state.messages, hasLength(1));
@@ -339,7 +438,7 @@ void main() {
       addTearDown(container.dispose);
 
       final notifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
 
       notifier.publish(
         const StreamingMessageStartEvent(
@@ -356,7 +455,7 @@ void main() {
           contentBlockId: 'preview_tool_trace_1:tool:call_tool_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'call_tool_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
           runtimeMetadata: {
             'streamTraceId': 'trace_tool_1',
             'streamTurnId': 'turn_tool_1',
@@ -405,7 +504,7 @@ void main() {
                   entry.stage == StreamingTraceStage.toolCallStreamStarted ||
                   entry.stage == StreamingTraceStage.toolCallStreamCompleted,
             )
-            .every((entry) => entry.details['toolName'] == 'create_artifact'),
+            .every((entry) => entry.details['toolName'] == 'create_visualization'),
         isTrue,
       );
     });

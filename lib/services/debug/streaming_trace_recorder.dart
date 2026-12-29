@@ -30,13 +30,18 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
     required DateTime timestamp,
     Map<String, dynamic> details = const <String, dynamic>{},
   }) {
-    final current = state;
-    final startedAt =
-        current?.traceId == traceId ? current!.startedAt : timestamp;
+    final current = state?.traceId == traceId ? state : null;
+    // A post-frame callback from an old answer cannot reopen a finished trace
+    // or replace the trace for the next request.
+    if ((stage == StreamingTraceStage.uiFirstVisible ||
+            stage == StreamingTraceStage.uiUpdated) &&
+        state != null &&
+        current?.status != StreamingTraceLifecycleStatus.running) {
+      return;
+    }
+    final startedAt = current?.startedAt ?? timestamp;
     final entries = List<StreamingTraceEntry>.from(
-      current?.traceId == traceId
-          ? current!.entries
-          : const <StreamingTraceEntry>[],
+      current?.entries ?? const <StreamingTraceEntry>[],
       growable: true,
     );
     if (_shouldSkipDuplicateStage(
@@ -157,6 +162,10 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
         stage != StreamingTraceStage.toolCallStreamStarted) {
       return false;
     }
+    if (last.details['stepId'] != details['stepId'] ||
+        last.details['providerCallId'] != details['providerCallId']) {
+      return false;
+    }
     final lastToolName = last.details['toolName'];
     final nextToolName = details['toolName'];
     return lastToolName is String &&
@@ -172,6 +181,9 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
       case StreamingTraceStage.modelRequestCompleted:
       case StreamingTraceStage.toolCallStreamStarted:
       case StreamingTraceStage.toolCallStreamCompleted:
+      case StreamingTraceStage.waitingForConfirmation:
+      case StreamingTraceStage.waitingForInput:
+      case StreamingTraceStage.interactionResumed:
       case StreamingTraceStage.toolCallStarted:
       case StreamingTraceStage.toolCallCompleted:
       case StreamingTraceStage.toolCallFailed:

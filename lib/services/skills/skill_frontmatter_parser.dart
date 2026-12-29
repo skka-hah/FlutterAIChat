@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:yaml/yaml.dart';
 
 /// Parsed metadata and body extracted from a `SKILL.md` file.
@@ -8,12 +10,24 @@ class SkillFrontmatterResult {
   /// Short user-facing description from frontmatter.
   final String description;
 
+  /// Optional description of the authoring environment or dependencies.
+  final String? compatibility;
+
+  /// Whether the skill may be selected by the model.
+  final bool modelInvocable;
+
+  /// Whether the skill may be explicitly selected by the user.
+  final bool userInvocable;
+
   /// Markdown body content after the frontmatter block.
   final String body;
 
   const SkillFrontmatterResult({
     required this.name,
     required this.description,
+    this.compatibility,
+    required this.modelInvocable,
+    required this.userInvocable,
     required this.body,
   });
 }
@@ -29,25 +43,31 @@ class SkillFrontmatterFormatException implements Exception {
 }
 
 class SkillFrontmatterParser {
+  static const maxFrontmatterBytes = 16 * 1024;
+  static final _delimiter = RegExp(r'^---[ \t]*\r?$', multiLine: true);
+
   const SkillFrontmatterParser();
 
   SkillFrontmatterResult parse(String source) {
     final trimmed = source.trimLeft();
-    if (!trimmed.startsWith('---')) {
+    final opening = _delimiter.matchAsPrefix(trimmed);
+    if (opening == null) {
       throw const SkillFrontmatterFormatException('Missing frontmatter block.');
     }
 
-    final firstSeparator = trimmed.indexOf('---');
-    final frontmatterStart = firstSeparator + 3;
-    final remainder = trimmed.substring(frontmatterStart);
-    final closingSeparatorIndex = remainder.indexOf('\n---');
-    if (closingSeparatorIndex < 0) {
-      throw const SkillFrontmatterFormatException('Unclosed frontmatter block.');
+    final remainder = trimmed.substring(opening.end);
+    final closing = _delimiter.firstMatch(remainder);
+    if (closing == null) {
+      throw const SkillFrontmatterFormatException(
+          'Unclosed frontmatter block.');
     }
 
-    final frontmatterText = remainder.substring(0, closingSeparatorIndex).trim();
-    final bodyStart = closingSeparatorIndex + 4;
-    final body = remainder.substring(bodyStart).trimLeft();
+    if (utf8.encode(trimmed.substring(0, opening.end + closing.end)).length >
+        maxFrontmatterBytes) {
+      throw const SkillFrontmatterFormatException('Frontmatter too large.');
+    }
+    final frontmatterText = remainder.substring(0, closing.start).trim();
+    final body = remainder.substring(closing.end).trimLeft();
 
     final dynamic decoded;
     try {
@@ -73,10 +93,25 @@ class SkillFrontmatterParser {
       throw const SkillFrontmatterFormatException('Missing description.');
     }
 
+    final compatibility = decoded['compatibility'];
     return SkillFrontmatterResult(
       name: name,
       description: description,
+      compatibility: compatibility is String && compatibility.trim().isNotEmpty
+          ? compatibility.trim()
+          : null,
+      modelInvocable: !_readFlag(decoded, 'disable-model-invocation', false),
+      userInvocable: _readFlag(decoded, 'user-invocable', true),
       body: body,
     );
+  }
+
+  bool _readFlag(YamlMap input, String key, bool defaultValue) {
+    if (!input.containsKey(key)) return defaultValue;
+    return switch (input[key]?.toString().trim().toLowerCase()) {
+      'true' || 'yes' || 'on' || '1' => true,
+      'false' || 'no' || 'off' || '0' => false,
+      _ => throw SkillFrontmatterFormatException('Invalid boolean for $key.'),
+    };
   }
 }

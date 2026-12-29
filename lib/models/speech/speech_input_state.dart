@@ -72,10 +72,28 @@ class SpeechInputState {
       committedText: committedText ?? this.committedText,
       draftRangeStart:
           clearDraftRange ? null : draftRangeStart ?? this.draftRangeStart,
-      draftRangeEnd: clearDraftRange ? null : draftRangeEnd ?? this.draftRangeEnd,
-      errorMessage: clearErrorMessage ? null : errorMessage ?? this.errorMessage,
+      draftRangeEnd:
+          clearDraftRange ? null : draftRangeEnd ?? this.draftRangeEnd,
+      errorMessage:
+          clearErrorMessage ? null : errorMessage ?? this.errorMessage,
       isConfigured: isConfigured ?? this.isConfigured,
       hasPermission: hasPermission ?? this.hasPermission,
     );
   }
 }
+
+/// Actionable feedback for the inline microphone.
+String? voiceInputFailureMessage(String? code) => switch (code) {
+      'microphone_permission_denied' => '未获得麦克风权限，请检查系统设置',
+      'speech_connection_failed' => '连接语音识别服务失败，请检查网络后重试',
+      'speech_capture_failed' => '录音中断，请检查麦克风或耳机后重试',
+      'speech_no_audio' => '没有收到声音，请检查麦克风或耳机后重试',
+      'speech_no_match' => '未识别出文字，请等显示「正在聆听」后再说话',
+      'speech_input_failed' => '听写中断，请检查草稿后重试',
+      'speech_input_incomplete' => '已保留听写草稿，请核对后再发送',
+      'apple_downloadable' || 'apple_downloading' => '请在设置的「语音识别」中完成中文语音模型下载',
+      'apple_denied' => '请在系统设置中允许语音识别',
+      'apple_unsupported' => '此设备无法离线识别中文，请联网并在设置中允许在线识别',
+      'apple_failed' => '语音识别中断，请检查草稿后重试',
+      _ => null,
+    };

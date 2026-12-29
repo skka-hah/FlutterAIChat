@@ -8,6 +8,17 @@ import 'file_tool_models.dart';
 import 'file_tool_path_policy.dart';
 import 'file_tool_root_service.dart';
 
+/// A failed directory lookup carries only the agent-visible path.
+class FileToolDiscoveryException implements Exception {
+  const FileToolDiscoveryException(this.code, [this.agentPath]);
+
+  /// Stable reason for an invalid scope or a missing directory.
+  final String code;
+
+  /// The resolved path when validation succeeded before lookup failed.
+  final String? agentPath;
+}
+
 class FileToolDiscoveryService {
   FileToolDiscoveryService({
     required FileToolRootService rootService,
@@ -26,19 +37,8 @@ class FileToolDiscoveryService {
     required String cwd,
     List<String> ignore = const [],
   }) async {
-    final resolution = _pathPolicy.normalizeDirectoryPath(
-      pathValue,
-      cwd: cwd,
-    );
-    if (!resolution.isValid || resolution.absolutePath == null) {
-      return const [];
-    }
-
+    final resolution = _requireDirectory(pathValue, cwd);
     final directory = Directory(resolution.absolutePath!);
-    if (!directory.existsSync()) {
-      return const [];
-    }
-
     final entries = <FileToolDirectoryEntry>[];
     final ignoreMatchers = ignore.map(_compileGlob).toList(growable: false);
     await for (final entity
@@ -69,19 +69,8 @@ class FileToolDiscoveryService {
     String? pathValue,
     required String cwd,
   }) async {
-    final resolution = _pathPolicy.normalizeDirectoryPath(
-      pathValue,
-      cwd: cwd,
-    );
-    if (!resolution.isValid || resolution.absolutePath == null) {
-      return const [];
-    }
-
+    final resolution = _requireDirectory(pathValue, cwd);
     final directory = Directory(resolution.absolutePath!);
-    if (!directory.existsSync()) {
-      return const [];
-    }
-
     final matcher = _compileGlob(pattern);
     final baseRelativePath = resolution.relativePath ?? '';
     final matches = <String>[];
@@ -113,29 +102,8 @@ class FileToolDiscoveryService {
     bool caseInsensitive = false,
     bool lineNumbers = false,
   }) async {
-    final resolution = _pathPolicy.normalizeDirectoryPath(
-      pathValue,
-      cwd: cwd,
-    );
-    if (!resolution.isValid || resolution.absolutePath == null) {
-      return const {
-        'mode': 'files_with_matches',
-        'files': [],
-        'matches': [],
-        'counts': {},
-      };
-    }
-
+    final resolution = _requireDirectory(pathValue, cwd);
     final directory = Directory(resolution.absolutePath!);
-    if (!directory.existsSync()) {
-      return const {
-        'mode': 'files_with_matches',
-        'files': [],
-        'matches': [],
-        'counts': {},
-      };
-    }
-
     final contentMatcher = RegExp(
       pattern,
       multiLine: multiline,
@@ -225,10 +193,29 @@ class FileToolDiscoveryService {
     files.sort();
     return {
       'mode': outputMode,
+      'path': resolution.agentPath,
       'files': files,
       'matches': contentMatches.map((item) => item.toJson()).toList(),
       'counts': counts,
+      // Reaching head_limit stops scanning. It does not prove there are
+      // additional matches. The character budget can shorten known matches.
+      if (limitedMatches != null && matches.length >= headLimit)
+        'headLimitReached': true,
+      if (limitedMatches?.truncated == true) 'truncated': true,
     };
+  }
+
+  FileToolPathResolution _requireDirectory(String? pathValue, String cwd) {
+    final resolution = _pathPolicy.normalizeDirectoryPath(pathValue, cwd: cwd);
+    if (!resolution.isValid || resolution.absolutePath == null) {
+      throw FileToolDiscoveryException(
+          resolution.errorCode ?? 'invalid_directory_path');
+    }
+    if (!Directory(resolution.absolutePath!).existsSync()) {
+      throw FileToolDiscoveryException(
+          'directory_not_found', resolution.agentPath);
+    }
+    return resolution;
   }
 
   String _agentPathFor(String absolutePath) {

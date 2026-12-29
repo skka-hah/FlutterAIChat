@@ -5,10 +5,8 @@ import '../../models/chat_message.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/tool_ui_renderer_registry.dart';
 import '../../theme/app_theme_spec.dart';
-import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
-import 'tool_running_effects.dart';
-import 'tool_status_badge.dart';
+import 'tool_activity_line.dart';
 
 typedef CompactToolRowWorkflowMapper = CompactToolRowModel Function(
     List<ToolWorkflowStep> steps);
@@ -34,6 +32,7 @@ class CompactToolRowModel {
     required this.statusLabel,
     required this.status,
     this.isRunning = false,
+    this.targetHint,
   });
 
   /// Low-noise verb that tells the user what kind of tool action happened.
@@ -41,6 +40,9 @@ class CompactToolRowModel {
 
   /// Core target text shown after the action label.
   final String primaryText;
+
+  /// Optional readable label for a target that can be truncated on mobile.
+  final String? targetHint;
 
   /// Compact state label shown on the right side of the row.
   final String statusLabel;
@@ -68,90 +70,32 @@ Color compactToolRowStatusColor(
   }
 }
 
-/// 紧凑行右侧 status badge 的 icon 选择。running 没有终态，icon 留给
-/// 左侧呼吸点说话；completed 用勾号，warning 用空心警示号。
-IconData? _statusIcon(CompactToolRowStatus status) {
-  switch (status) {
-    case CompactToolRowStatus.running:
-      return null;
-    case CompactToolRowStatus.success:
-      return Icons.check_rounded;
-    case CompactToolRowStatus.warning:
-      return Icons.error_outline_rounded;
-  }
-}
-
 class CompactToolRow extends StatelessWidget {
   const CompactToolRow({
     super.key,
     required this.model,
+    required this.toolName,
   });
 
   final CompactToolRowModel model;
 
+  /// Tool identity is independent of workspace path formatting.
+  final String toolName;
+
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final statusColor = compactToolRowStatusColor(context, model.status);
-
-    return SubtleRunningBreathingSurface(
-      isRunning: model.isRunning,
-      baseColor: colors.toolWorkflowSurface.withValues(alpha: 0.85),
-      borderRadius: BorderRadius.circular(radius.sm + 1),
-      child: Container(
-        width: double.infinity,
-        padding: EdgeInsets.symmetric(
-          horizontal: spacing.sm + spacing.xxs,
-          vertical: spacing.xs,
-        ),
-        child: Row(
-          children: [
-            RunningStatusDot(
-              color: statusColor,
-              isRunning: model.isRunning,
-              size: 7,
-            ),
-            SizedBox(width: spacing.sm),
-            Expanded(
-              child: Row(
-                children: [
-                  Text(
-                    model.actionLabel,
-                    style: TextStyle(
-                      color: colors.secondaryText,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.25,
-                    ),
-                  ),
-                  SizedBox(width: spacing.xs),
-                  Expanded(
-                    child: Text(
-                      model.primaryText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.primaryText,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.25,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(width: spacing.sm),
-            ToolStatusBadge(
-              label: model.statusLabel,
-              statusColor: statusColor,
-              icon: _statusIcon(model.status),
-              isRunning: model.isRunning,
-            ),
-          ],
-        ),
+    return Padding(
+      padding:
+          EdgeInsets.symmetric(horizontal: spacing.sm, vertical: spacing.xs),
+      child: ToolActivityLine(
+        action: model.actionLabel,
+        target: model.primaryText,
+        targetHint: model.targetHint,
+        toolName: toolName,
+        status: model.statusLabel,
+        statusColor: compactToolRowStatusColor(context, model.status),
+        running: model.isRunning,
       ),
     );
   }
@@ -174,7 +118,8 @@ class CompactToolRowToolUiRenderer extends ToolUiRenderer {
     required ToolResult result,
     required ChatMessage? sourceMessage,
   }) {
-    return CompactToolRow(model: resultMapper(result));
+    return CompactToolRow(
+        toolName: result.toolName, model: resultMapper(result));
   }
 
   @override
@@ -185,7 +130,7 @@ class CompactToolRowToolUiRenderer extends ToolUiRenderer {
     required bool isExpanded,
     required VoidCallback? onTap,
   }) {
-    return CompactToolRow(model: workflowMapper(steps));
+    return CompactToolRow(toolName: toolName, model: workflowMapper(steps));
   }
 
   @override

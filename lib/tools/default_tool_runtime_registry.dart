@@ -1,19 +1,29 @@
+import '../services/application/capabilities.dart';
 import '../services/tool_executor.dart';
 import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../repositories/app_settings_repository.dart';
+import 'core/request_limiter.dart';
 import 'core/tool_runtime_registry.dart';
+import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
+import 'handlers/create_application_guideline_tool_handler.dart';
+import 'handlers/create_application_tool_handler.dart';
 import 'handlers/create_calendar_event_tool_handler.dart';
 import 'handlers/create_artifact_tool_handler.dart';
 import 'handlers/create_artifact_guideline_tool_handler.dart';
 import 'handlers/create_reminder_tool_handler.dart';
+import 'handlers/create_personal_task_tool_handler.dart';
+import 'handlers/create_skill_tool_handler.dart';
+import 'handlers/deep_wiki_structure_tool_handler.dart';
 import 'handlers/delete_tool_handler.dart';
+import 'handlers/delegate_readonly_tool_handler.dart';
 import 'handlers/edit_tool_handler.dart';
 import 'handlers/fetch_webpage_tool_handler.dart';
 import 'handlers/generate_image_tool_handler.dart';
 import 'handlers/glob_tool_handler.dart';
 import 'handlers/grep_tool_handler.dart';
+import 'handlers/image_search_tool_handler.dart';
 import 'handlers/ls_tool_handler.dart';
 import 'handlers/read_tool_handler.dart';
 import 'handlers/search_chat_history_tool_handler.dart';
@@ -24,18 +34,63 @@ import 'handlers/write_tool_handler.dart';
 
 /// Builds the default runtime registry by wiring built-in tool handlers to the
 /// host adapters exposed by [ToolExecutor].
+/// [maxConcurrentSearchRequests] limits outgoing requests across single,
+/// batched and image searches in this execution.
 ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   required ToolExecutor toolExecutor,
+  int maxConcurrentSearchRequests = 10,
   SkillRuntimeService? skillRuntimeService,
   AppSettingsRepository? appSettingsRepository,
   CreateArtifactToolHandler? createArtifactHandler,
   CreateArtifactGuidelineToolHandler? createArtifactGuidelineHandler,
+  ArtifactSourcePublisher? applicationPublisher,
+  bool? applicationPlatformSupported,
+  DelegateReadonlyToolHandler? delegateReadonlyHandler,
+  DeepWikiStructureToolHandler? deepWikiStructureHandler,
+  CreatePersonalTaskToolHandler? createPersonalTaskHandler,
+  CreateSkillToolHandler? createSkillHandler,
 }) {
+  // Omit both handlers at the registry boundary so a stale call also cannot
+  // execute without a supported host, a policy source and local storage.
+  final supportsApps =
+      applicationPlatformSupported ?? ApplicationCapabilities.platformSupported;
+  Future<Set<String>> availableModules() async =>
+      ApplicationCapabilities.available(
+          await appSettingsRepository!.getBlockedToolNames());
+
+  // Count each provider request, including individual queries inside a batch.
+  // The batch's own lower cap leaves capacity for independent single lookups.
+  final searchSlots = RequestLimiter(maxConcurrentSearchRequests);
+  Future<ToolResult> search({
+    required String query,
+    int? maxResults,
+    bool includeImages = false,
+  }) =>
+      searchSlots.run(() => toolExecutor.executeWebSearch(
+            query: query,
+            maxResults: maxResults,
+            includeImages: includeImages,
+          ));
+
   return ToolRuntimeRegistry(
     handlers: [
+      if (delegateReadonlyHandler != null) delegateReadonlyHandler,
+      if (deepWikiStructureHandler != null) deepWikiStructureHandler,
+      if (createPersonalTaskHandler != null) createPersonalTaskHandler,
+      if (createSkillHandler != null) createSkillHandler,
       if (createArtifactGuidelineHandler != null)
         createArtifactGuidelineHandler,
       if (createArtifactHandler != null) createArtifactHandler,
+      if (supportsApps &&
+          applicationPublisher != null &&
+          appSettingsRepository != null) ...[
+        CreateApplicationGuidelineToolHandler(
+            availableModules: availableModules),
+        CreateApplicationToolHandler(
+          publisher: applicationPublisher,
+          availableModules: availableModules,
+        ),
+      ],
       if (skillRuntimeService != null)
         SkillToolHandler(
           skillRuntimeService: skillRuntimeService,
@@ -43,29 +98,12 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
         ),
       AskUserQuestionToolHandler(),
       SearchChatHistoryToolHandler(
-        searcher: ({
-          required groupId,
-          required query,
-          required maxResults,
-        }) {
-          return toolExecutor.executeSearchChatHistory(
-            groupId: groupId,
-            query: query,
-            maxResults: maxResults,
-          );
-        },
+        searcher: toolExecutor.executeSearchChatHistory,
+        rangeReader: toolExecutor.readChatHistoryRange,
+        sourcesReader: toolExecutor.readChatHistorySources,
       ),
-      WebSearchToolHandler(
-        webSearcher: ({
-          required query,
-          maxResults,
-        }) {
-          return toolExecutor.executeWebSearch(
-            query: query,
-            maxResults: maxResults,
-          );
-        },
-      ),
+      WebSearchToolHandler(webSearcher: search),
+      ImageSearchToolHandler(webSearcher: search),
       FetchWebpageToolHandler(
         webpageFetcher: ({
           required groupId,
@@ -87,6 +125,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
           required model,
           required size,
           required quality,
+          format,
+          background,
           provider,
           apiKey,
           baseUrl,
@@ -114,7 +154,10 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
             size: size,
             quality:
                 _resolveOptionalString(quality) ?? imageConfig.qualityDefault,
-            provider: _resolveOptionalString(provider) ?? imageConfig.providerId,
+            format: format,
+            background: background,
+            provider:
+                _resolveOptionalString(provider) ?? imageConfig.providerId,
             apiKey: apiKey ?? imageConfig.apiKey,
             baseUrl: baseUrl ?? imageConfig.baseUrl,
           );
@@ -135,8 +178,10 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
       GrepToolHandler(),
       ReadToolHandler(),
       DeleteToolHandler(),
-      WriteToolHandler(),
-      EditToolHandler(),
+      WriteToolHandler(
+          applicationPublisher: supportsApps ? applicationPublisher : null),
+      EditToolHandler(
+          applicationPublisher: supportsApps ? applicationPublisher : null),
       CreateReminderToolHandler(
         reminderCreator: ({
           required title,

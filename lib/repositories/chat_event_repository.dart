@@ -6,6 +6,7 @@ import '../models/interaction/ask_user_question_request.dart';
 import '../models/interaction/ask_user_question_response.dart';
 import '../models/tool/tool_invocation.dart';
 import '../storage/chat_storage.dart';
+import '../storage/turn_event_reader.dart';
 import '../utils/logger.dart';
 
 class ChatEventRepository {
@@ -334,6 +335,7 @@ class ChatEventRepository {
     required int turnId,
     required int groupId,
     required String content,
+    int? continuedFromMessageId,
   }) {
     return _appendEvent(
       turnId: turnId,
@@ -341,6 +343,9 @@ class ChatEventRepository {
       eventType: ChatEventType.turnStatus,
       role: MessageRole.system,
       content: content,
+      payloadJson: continuedFromMessageId == null
+          ? null
+          : {'continuedFromMessageId': continuedFromMessageId},
     );
   }
 
@@ -350,6 +355,20 @@ class ChatEventRepository {
 
   Future<List<ChatEvent>> listEventsByGroup(int groupId) {
     return _storage.getEventsByGroup(groupId);
+  }
+
+  /// Fetch only the requested turns without expanding the rest of the group.
+  Future<List<ChatEvent>> listEventsForTurns(int groupId, Set<int> turnIds) async {
+    if (turnIds.isEmpty) return const [];
+    final requested = Set<int>.unmodifiable(turnIds);
+    final storage = _storage;
+    if (storage is TurnEventReader) {
+      return storage.getEventsForTurns(groupId, requested);
+    }
+    final events = await listEventsByGroup(groupId);
+    return events
+        .where((e) => e.groupId == groupId && requested.contains(e.turnId))
+        .toList(growable: false);
   }
 
   Future<ChatEvent> _appendEvent({

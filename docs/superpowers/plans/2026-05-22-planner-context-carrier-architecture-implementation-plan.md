@@ -2587,7 +2587,7 @@ testWidgets('当前 group 锁定 provider 时切换控件 disabled', (tester) as
 
 ```bash
 fvm flutter test test/pages/settings_page_test.dart
-fvm flutter run -d 37b534c2 --debug
+bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 # 操作：开新会话 → 试图改 provider → 应该 disabled
 git add lib/pages/settings_page.dart lib/widgets/ test/pages/
 git commit -m "feat(ui): disable provider switcher when current group is locked"
@@ -2606,7 +2606,7 @@ git commit -m "feat(ui): disable provider switcher when current group is locked"
 ```bash
 FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn \
 PUB_HOSTED_URL=https://pub.flutter-io.cn \
-bash scripts/android_install_debug.sh 37b534c2
+bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ```
 
 - [ ] **Step 22.2：场景 1 —— 单工具调用**

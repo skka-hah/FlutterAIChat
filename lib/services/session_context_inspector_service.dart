@@ -10,6 +10,7 @@ import 'chat_service.dart';
 import 'session_context_service.dart';
 import 'session_token_budget_service.dart';
 import 'tool_result_context_projector.dart';
+import 'workspace/workspace_display_path.dart';
 
 class SessionContextInspectorService {
   SessionContextInspectorService({
@@ -435,9 +436,15 @@ class SessionContextInspectorService {
 
   String _resolveTopItemObjectLabel(ToolResult result) {
     final data = result.data;
+    String? pathLabel(String key) {
+      final value = data[key];
+      return value is String ? workspaceDisplayPath(value) : null;
+    }
+
     final toolName = result.toolName.trim();
     switch (toolName) {
       case 'web_search':
+      case 'image_search':
         return _firstNonEmpty([
               data['query'],
               data['title'],
@@ -454,11 +461,12 @@ class SessionContextInspectorService {
       case 'Write':
       case 'Edit':
       case 'Delete':
-      case 'create_artifact':
+      case 'create_visualization':
+      case 'create_application':
         return _firstNonEmpty([
-              data['filePath'],
-              data['path'],
-              data['sourcePath'],
+              pathLabel('filePath'),
+              pathLabel('path'),
+              pathLabel('sourcePath'),
               data['title'],
             ]) ??
             'file result';
@@ -466,17 +474,17 @@ class SessionContextInspectorService {
       case 'Glob':
       case 'Grep':
         return _firstNonEmpty([
-              data['path'],
+              pathLabel('path'),
               data['pattern'],
               data['title'],
             ]) ??
-            'workspace result';
+            '文件';
       default:
         return _firstNonEmpty([
               data['title'],
               data['name'],
               data['url'],
-              data['path'],
+              pathLabel('path'),
               data['message'],
               data['id'],
             ]) ??

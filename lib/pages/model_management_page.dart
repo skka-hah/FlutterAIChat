@@ -1,3 +1,5 @@
+import 'package:ai_chat/widgets/shared/app_menu.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 
 import '../models/llm/llm_provider_config.dart';
@@ -6,13 +8,16 @@ import '../models/llm/llm_selection_state.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
-import '../widgets/settings/settings_group_section.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_value_badge.dart';
-import '../theme/app_radius.dart';
+import '../services/model_recommendation_controller.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_spacing.dart';
+import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
+import '../widgets/settings/immersive_settings_scaffold.dart';
+import '../widgets/settings/settings_group_section.dart';
+import '../widgets/settings/settings_activity.dart';
+import '../widgets/settings/model_recommendation_sheet.dart';
+import '../widgets/shared/app_bottom_sheet.dart';
 import 'provider_form_page.dart';
 
 class ModelManagementPage extends StatefulWidget {
@@ -20,11 +25,15 @@ class ModelManagementPage extends StatefulWidget {
   final LlmModelTestService? testService;
   final LlmModelDiscoveryService? discoveryService;
 
+  /// App-owned recommendations that remain available after leaving settings.
+  final ModelRecommendationController? recommendations;
+
   const ModelManagementPage({
     super.key,
     required this.repository,
     this.testService,
     this.discoveryService,
+    this.recommendations,
   });
 
   @override
@@ -82,6 +91,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     final shouldDelete = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
+            scrollable: true,
             title: const Text('删除 Provider'),
             content: Text('确定删除 ${provider.name} 吗？'),
             actions: [
@@ -91,6 +101,8 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
+                style: FilledButton.styleFrom(
+                    backgroundColor: context.appThemeSpec.semantic.state.error),
                 child: const Text('删除'),
               ),
             ],
@@ -102,6 +114,22 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     }
     await widget.repository.deleteProvider(provider.id);
     await _load();
+  }
+
+  Future<void> _openRecommendation(LlmProviderConfig provider) async {
+    final controller = widget.recommendations;
+    if (controller == null) return;
+    await showAppBottomSheet<List<LlmProviderModel>>(
+      context: context,
+      mode: AppBottomSheetMode.fixed80,
+      title: 'AI 推荐 · ${provider.name}',
+      body: ModelRecommendationSheet(
+        controller: controller,
+        providerId: provider.id,
+        existingIds: {for (final model in provider.models) model.id},
+        onApplied: _load,
+      ),
+    );
   }
 
   LlmProviderConfig? get _currentProvider {
@@ -119,14 +147,16 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
       return null;
     }
     for (final model in provider.models) {
-      if (model.id == _selection.selectedModelId) {
+      if (model.id == _selection.selectedModelId &&
+          widget.repository.canUseModelForChat(provider, model)) {
         return model;
       }
     }
-    return provider.models.isEmpty ? null : provider.models.first;
+    return null;
   }
 
   Future<void> _testCurrentModel() async {
+    if (_isTestingCurrentModel) return;
     final provider = _currentProvider;
     final model = _currentModel;
     if (provider == null || model == null) {
@@ -141,20 +171,19 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     });
 
     try {
-      final result =
-          await _testService.testModel(provider: provider, model: model);
+      await _testService.testModel(provider: provider, model: model);
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试成功: $result')),
+        const SnackBar(content: Text('模型连接正常')),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试失败: $error')),
+        const SnackBar(content: Text('连接失败，请检查网络、地址和密钥')),
       );
     } finally {
       if (mounted) {
@@ -176,7 +205,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
       headerStyle: SettingsHeaderStyle.nested,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: SettingsActivity(label: '正在载入模型'))
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
@@ -185,96 +214,81 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                   headerStyle: SettingsHeaderStyle.nested,
                 ),
                 spacing.lg,
-                spacing.lg,
+                spacing.lg + MediaQuery.paddingOf(context).bottom,
               ),
-              child: Column(
-                children: [
-                  SettingsGroupSection(
-                  title: '当前接入',
-                  summary: '一级设置页负责总览，这里只保留当前连接状态与管理动作。',
-                  child: Column(
-                    children: [
-                      SettingsRow(
-                        title: '当前 Provider',
-                        subtitle: '主对话默认使用的连接来源',
-                        trailing: SettingsValueBadge(
-                          label: currentProvider?.name ?? '未配置',
-                          tone: currentProvider == null
-                              ? SettingsValueBadgeTone.warning
-                              : SettingsValueBadgeTone.active,
+              child: currentProvider == null
+                  ? _EmptyProviderState(onCreateProvider: _openProviderForm)
+                  : Column(
+                      children: [
+                        SettingsGroupSection(
+                          title: '当前接入',
+                          child: OverflowBar(
+                            alignment: MainAxisAlignment.spaceBetween,
+                            spacing: spacing.sm,
+                            overflowSpacing: spacing.xs,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(currentModel?.displayName ?? '未配置模型',
+                                      style: context.sectionTitle),
+                                  SizedBox(height: spacing.xxs),
+                                  Text(currentProvider.name,
+                                      style: context.captionStyle),
+                                ],
+                              ),
+                              TextButton(
+                                onPressed: currentModel == null ||
+                                        _isTestingCurrentModel
+                                    ? null
+                                    : _testCurrentModel,
+                                child: _isTestingCurrentModel
+                                    ? const SettingsActivity(label: '正在测试模型')
+                                    : const Text('测试当前模型'),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      SizedBox(height: spacing.xs),
-                      SettingsRow(
-                        title: '当前 Model',
-                        subtitle: '本次会话的默认主模型',
-                        trailing: SettingsValueBadge(
-                          label: currentModel?.displayName ?? '未配置',
-                          tone: currentModel == null
-                              ? SettingsValueBadgeTone.warning
-                              : SettingsValueBadgeTone.neutral,
-                        ),
-                      ),
-                      SizedBox(height: spacing.sm),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton(
+                        SizedBox(height: spacing.lg),
+                        OverflowBar(
+                          alignment: MainAxisAlignment.spaceBetween,
+                          spacing: spacing.xs,
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.only(left: spacing.xs),
+                              child: Text('Provider 列表',
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                            ),
+                            TextButton(
                               onPressed: _openProviderForm,
                               child: const Text('新增 Provider'),
                             ),
-                          ),
-                          SizedBox(width: spacing.sm),
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: _isTestingCurrentModel
-                                  ? null
-                                  : _testCurrentModel,
-                              child: _isTestingCurrentModel
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Text('测试当前模型'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                  SizedBox(height: spacing.lg),
-                  if (_providers.isEmpty)
-                    _EmptyProviderState(onCreateProvider: _openProviderForm),
-                  if (_providers.isNotEmpty)
-                    SettingsGroupSection(
-                    title: 'Provider 列表',
-                    summary: '按 Provider 管理连接与模型。先维护连接，再在对象内探测或补充模型。',
-                    child: Column(
-                      children: [
-                        for (var index = 0; index < _providers.length; index++)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              bottom:
-                                  index == _providers.length - 1 ? 0 : spacing.md,
-                            ),
-                            child: _ProviderListTile(
-                              provider: _providers[index],
-                              isDefault: _providers[index].id ==
-                                  _selection.selectedProviderId,
-                              onEdit: () => _openProviderForm(_providers[index]),
-                              onDelete: () =>
-                                  _deleteProvider(_providers[index]),
-                            ),
-                          ),
+                          ],
+                        ),
+                        AppSurface(
+                          child: Column(children: [
+                            for (final provider in _providers) ...[
+                              if (provider != _providers.first)
+                                Divider(
+                                    height: 1,
+                                    indent: spacing.lg,
+                                    endIndent: spacing.lg),
+                              _ProviderListTile(
+                                provider: provider,
+                                isDefault: provider.id ==
+                                    _selection.selectedProviderId,
+                                onEdit: () => _openProviderForm(provider),
+                                onRecommend: widget.recommendations == null
+                                    ? null
+                                    : () => _openRecommendation(provider),
+                                onDelete: () => _deleteProvider(provider),
+                              ),
+                            ],
+                          ]),
+                        ),
                       ],
                     ),
-                  ),
-                ],
-              ),
             ),
     );
   }
@@ -288,22 +302,10 @@ class _EmptyProviderState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
+
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.settingsPanelBackground.withValues(alpha: 0.82),
-        borderRadius: BorderRadius.circular(radius.lg),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor.withValues(alpha: 0.05),
-            blurRadius: 18,
-            spreadRadius: -10,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+    return AppSurface(
       child: Padding(
         padding: EdgeInsets.all(spacing.xl),
         child: Column(
@@ -317,12 +319,12 @@ class _EmptyProviderState extends StatelessWidget {
             Text(
               '暂无 Provider，请先新增',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
             ),
             SizedBox(height: spacing.xs),
             Text(
-              '统一在这里管理 API Key、Base URL 和模型列表。建议先保存连接信息，再执行模型探测。',
+              '填入连接信息后，可自动探测或手动添加模型。',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: colors.secondaryText,
@@ -346,170 +348,101 @@ class _ProviderListTile extends StatelessWidget {
     required this.provider,
     required this.isDefault,
     required this.onEdit,
+    required this.onRecommend,
     required this.onDelete,
   });
 
   final LlmProviderConfig provider;
   final bool isDefault;
   final VoidCallback onEdit;
+  final VoidCallback? onRecommend;
   final VoidCallback onDelete;
 
+  // Keep credentials, deployment paths and query parameters out of summaries.
+  String get _origin {
+    final uri = Uri.tryParse(provider.baseUrl.trim());
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return '请检查连接地址';
+    }
+    return uri.origin;
+  }
+
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.chatBackground.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(radius.lg),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor.withValues(alpha: 0.04),
-            blurRadius: 14,
-            spreadRadius: -8,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
+    final colors = context.appThemeSpec;
+    final hasKey = provider.apiKey.trim().isNotEmpty;
+    final meta = context.uiType(12, color: colors.secondaryText);
+    return InkWell(
+      onTap: onEdit,
+      borderRadius: BorderRadius.circular(colors.core.radius.lg),
       child: Padding(
-        padding: EdgeInsets.all(spacing.md + spacing.xxs),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding:
+            EdgeInsets.fromLTRB(spacing.lg, spacing.md, spacing.xs, spacing.md),
+        child: Row(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              provider.name,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          if (isDefault) ...[
-                            SizedBox(width: spacing.xs),
-                            Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: spacing.xs,
-                                vertical: spacing.xxs,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.workflowRunning
-                                    .withValues(alpha: 0.14),
-                                borderRadius:
-                                    BorderRadius.circular(radius.pill),
-                              ),
-                              child: Text(
-                                '默认',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelSmall
-                                    ?.copyWith(
-                                      color: colors.workflowRunning,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      SizedBox(height: spacing.xs),
-                      Text(
-                        provider.baseUrl,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.secondaryText,
-                            ),
-                      ),
+                      Flexible(
+                          child: Text(provider.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  context.uiType(16, weight: FontWeight.w600))),
+                      if (isDefault) ...[
+                        SizedBox(width: spacing.xs),
+                        const AppBadge(label: '默认', tone: AppBadgeTone.active),
+                      ],
                     ],
                   ),
-                ),
-                SizedBox(width: spacing.sm),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: isDefault
-                        ? colors.workflowRunning.withValues(alpha: 0.12)
-                        : colors.assistantSurface.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(radius.lg),
+                  SizedBox(height: spacing.xxs),
+                  Text(_origin,
+                      style: context.uiType(13, color: colors.secondaryText),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                  SizedBox(height: spacing.xs),
+                  Wrap(
+                    spacing: spacing.md,
+                    runSpacing: spacing.xxs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('${provider.models.length} 个模型', style: meta),
+                      Text(hasKey ? '已填写 API Key' : '未填写 API Key', style: meta),
+                    ],
                   ),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: spacing.sm,
-                      vertical: spacing.sm,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          '${provider.models.length}',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        Text(
-                          '个模型',
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: colors.secondaryText,
-                                  ),
-                        ),
-                        Text(
-                          '${provider.models.length} 个模型',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                color:
-                                    colors.secondaryText.withValues(alpha: 0.0),
-                                fontSize: 1,
-                                height: 0.1,
-                              ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-            SizedBox(height: spacing.md),
-            Wrap(
-              spacing: spacing.sm,
-              runSpacing: spacing.sm,
-              children: [
-                _MetaTag(
-                  icon: Icons.key_outlined,
-                  label: provider.apiKey.trim().isEmpty
-                      ? '未填写 API Key'
-                      : '已填写 API Key',
-                ),
-              ],
-            ),
-            SizedBox(height: spacing.md),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: onEdit,
-                    child: const Text('编辑'),
-                  ),
-                ),
-                SizedBox(width: spacing.sm),
-                Expanded(
-                  child: TextButton(
-                    onPressed: onDelete,
-                    child: const Text('删除'),
-                  ),
-                ),
+            AppMenuButton<_ProviderAction>(
+              tooltip: '${provider.name} 的更多操作',
+              icon: Icon(Icons.more_horiz_rounded,
+                  size: 18, color: colors.secondaryText),
+              onSelected: (action) => switch (action) {
+                _ProviderAction.edit => onEdit(),
+                _ProviderAction.recommend => onRecommend?.call(),
+                _ProviderAction.delete => onDelete(),
+              },
+              items: [
+                const AppMenuItem(
+                    value: _ProviderAction.edit,
+                    icon: Icons.edit_outlined,
+                    label: '编辑'),
+                if (onRecommend != null)
+                  const AppMenuItem(
+                      value: _ProviderAction.recommend,
+                      icon: Icons.auto_awesome_outlined,
+                      label: 'AI 推荐模型'),
+                const AppMenuItem(
+                    value: _ProviderAction.delete,
+                    icon: Icons.delete_outline_rounded,
+                    label: '删除',
+                    destructive: true),
               ],
             ),
           ],
@@ -519,43 +452,4 @@ class _ProviderListTile extends StatelessWidget {
   }
 }
 
-class _MetaTag extends StatelessWidget {
-  const _MetaTag({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.assistantSurface.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(radius.pill),
-      ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: spacing.sm,
-          vertical: spacing.xxs + 2,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: colors.secondaryText),
-            SizedBox(width: spacing.xxs + 2),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: colors.primaryText,
-                    fontWeight: FontWeight.w600,
-                  ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+enum _ProviderAction { edit, recommend, delete }

@@ -1,7 +1,8 @@
-import '../models/chat_message.dart';
 import '../models/llm/llm_config.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/chat_storage.dart';
+import '../storage/local_chat_history.dart';
+import 'chat_history_sources.dart';
 
 export '../models/tool/tool_result.dart';
 
@@ -13,10 +14,11 @@ typedef WebpageFetcher = Future<ToolResult> Function({
   LLMConfig? sideRuntimeConfigOverride,
 });
 
-/// Searches the web and returns a normalized result list payload.
+/// Searches the web, optionally requesting described image candidates.
 typedef WebSearcher = Future<ToolResult> Function({
   required String query,
   int? maxResults,
+  bool includeImages,
 });
 
 /// Creates a reminder entry in the host platform and returns a tool result.
@@ -47,6 +49,8 @@ typedef ImageGenerator = Future<ToolResult> Function({
   required String? model,
   required String size,
   required String? quality,
+  String? format,
+  String? background,
   String? provider,
   String? apiKey,
   String? baseUrl,
@@ -77,41 +81,171 @@ class ToolExecutor {
   final ResultSharer? _resultSharer;
   final ImageGenerator? _imageGenerator;
 
-  /// Searches messages in the current group and returns compact match previews.
+  /// Bound the number of literal matchers per history scan.
+  static const maxHistoryQueries = 4;
+
+  /// Scan only this group's earlier messages. A single term returns the
+  /// newest excerpts. Multiple terms share a limit, with one result per term
+  /// before seconds. queryIndices point into the ordered queryOutcomes list.
   Future<ToolResult> executeSearchChatHistory({
     required int groupId,
-    required String query,
+    required List<String> queries,
     int maxResults = 3,
+    int? beforeMessageId,
   }) async {
-    final normalizedQuery = query.trim();
-    if (normalizedQuery.isEmpty) {
-      return const ToolResult(
+    final terms = queries.map((q) => q.trim()).toSet().toList();
+    if (queries.length > maxHistoryQueries ||
+        terms.isEmpty ||
+        terms.contains('')) {
+      final reason = queries.length > maxHistoryQueries
+          ? 'invalid_queries'
+          : 'empty_query';
+      return ToolResult(
         toolName: 'search_chat_history',
         status: ToolExecutionStatus.failure,
-        summary: '搜索失败：查询内容不能为空',
-        data: {
-          'reason': 'empty_query',
-        },
-        errorMessage: 'empty_query',
+        summary: '搜索失败：请提供 1 至 4 个有效查询词',
+        data: {'reason': reason},
+        errorMessage: reason,
       );
     }
 
-    final messages = await _chatStorage.getMessagesByGroup(groupId);
-    final matches = messages
-        .where((message) => _isSearchableMessage(message, normalizedQuery))
-        .take(maxResults)
-        .map(_buildMatchPayload)
-        .toList();
+    // RegExp matches Unicode literals consistently on SQLite and Web.
+    final patterns = [
+      for (final term in terms)
+        RegExp(RegExp.escape(term), caseSensitive: false, unicode: true),
+    ];
+    final limit = maxResults.clamp(1, 10);
+    final rows = [for (final _ in terms) <Map<String, dynamic>>[]];
+    final history = _chatStorage.messagesForSearch(groupId,
+        beforeMessageId: beforeMessageId);
+    await for (final message in history) {
+      // Share identical excerpts within this message only. Distant terms in
+      // one long message still need separate windows around their offsets.
+      final excerpts = <String, Map<String, dynamic>>{};
+      for (final (index, pattern) in patterns.indexed) {
+        if (rows[index].length == limit) continue;
+        final hit = pattern.firstMatch(message.text);
+        if (hit == null) continue;
+        final text = _historyExcerpt(message.text, hit.start, hit.end);
+        final entry = excerpts.putIfAbsent(
+            text,
+            () => {
+                  'id': message.id,
+                  'text': text,
+                  'role': message.role.name,
+                  'timestamp': message.timestamp.toIso8601String(),
+                  if (terms.length > 1) 'queryIndices': <int>[],
+                });
+        if (terms.length > 1) (entry['queryIndices'] as List<int>).add(index);
+        rows[index].add(entry);
+      }
+      if (rows.every((row) => row.length >= limit)) break;
+    }
 
+    final matches = <Map<String, dynamic>>{};
+    for (var rank = 0; rank < limit && matches.length < limit; rank++) {
+      for (final row in rows) {
+        if (rank < row.length) matches.add(row[rank]);
+        if (matches.length == limit) break;
+      }
+    }
+    String label(String q) => _historyExcerpt(q, 0, q.length);
     return ToolResult(
       toolName: 'search_chat_history',
       status: ToolExecutionStatus.success,
       summary: '已执行：搜索历史记录',
       data: {
-        'query': normalizedQuery,
+        if (terms.length == 1)
+          'query': label(terms.single)
+        else
+          'queryOutcomes': [
+            for (final (index, term) in terms.indexed)
+              {
+                'query': label(term),
+                'status': 'success',
+                'resultCount': rows[index].length
+              }
+          ],
         'matchCount': matches.length,
-        'matches': matches,
+        'matches': matches.toList(),
       },
+    );
+  }
+
+  /// Read a bounded chronological list of opening questions and final answers.
+  /// The current request's message and turn boundaries come from the host.
+  Future<ToolResult> readChatHistoryRange({
+    required int groupId,
+    required int currentTurnId,
+    required int beforeMessageId,
+    required int maxResults,
+    int? beforeTurnId,
+  }) async {
+    final storage = _chatStorage;
+    if (storage is! LocalChatHistory) {
+      return _unsupportedToolResult('search_chat_history');
+    }
+    if (beforeMessageId <= 0 ||
+        currentTurnId <= 0 ||
+        (beforeTurnId != null &&
+            (beforeTurnId <= 0 || beforeTurnId >= currentTurnId))) {
+      return const ToolResult(
+        toolName: 'search_chat_history',
+        status: ToolExecutionStatus.failure,
+        summary: '无效的历史范围',
+        errorMessage: 'invalid_history_range',
+      );
+    }
+    final rows = await storage.completedTextTurns(
+      groupId,
+      currentTurnId: currentTurnId,
+      beforeMessageId: beforeMessageId,
+      beforeTurnId: beforeTurnId,
+      limit: maxResults.clamp(1, 3),
+    );
+    return ToolResult(
+      toolName: 'search_chat_history',
+      status: ToolExecutionStatus.success,
+      summary: '已查阅 ${rows.length} 组历史问答',
+      data: {
+        'range': beforeTurnId == null ? 'earliest' : 'earlier',
+        if (beforeTurnId != null) 'beforeTurnId': beforeTurnId,
+        'turns': [
+          for (final row in beforeTurnId == null ? rows : rows.reversed)
+            {
+              'turnId': row.turnId,
+              'timestamp': row.timestamp.toIso8601String(),
+              'question': _historyExcerpt(row.question, 0, 0),
+              'answer': _historyExcerpt(row.answer, 0, 0),
+            }
+        ],
+      },
+    );
+  }
+
+  /// Reads existing web evidence with both active boundaries supplied by the host.
+  Future<ToolResult> readChatHistorySources({
+    required int groupId,
+    required int currentTurnId,
+    required int beforeMessageId,
+    required List<String> queries,
+    required Uri? sourceUrl,
+    required int maxResults,
+    required DateTime now,
+  }) async {
+    final storage = _chatStorage;
+    if (storage is! LocalChatHistory) {
+      return _unsupportedToolResult('search_chat_history');
+    }
+    return readSavedWebSources(
+      storage: storage,
+      groupId: groupId,
+      currentTurnId: currentTurnId,
+      beforeMessageId: beforeMessageId,
+      queries: queries,
+      sourceUrl: sourceUrl,
+      maxResults: maxResults,
+      now: now,
     );
   }
 
@@ -119,12 +253,17 @@ class ToolExecutor {
   Future<ToolResult> executeWebSearch({
     required String query,
     int? maxResults,
+    bool includeImages = false,
   }) async {
     final searcher = _webSearcher;
     if (searcher == null) {
       return _unsupportedToolResult('web_search');
     }
-    return searcher(query: query, maxResults: maxResults);
+    return searcher(
+      query: query,
+      maxResults: maxResults,
+      includeImages: includeImages,
+    );
   }
 
   /// Loads webpage content through an injected fetcher to keep platform code out
@@ -199,6 +338,8 @@ class ToolExecutor {
     required String? model,
     required String size,
     required String? quality,
+    String? format,
+    String? background,
     String? provider,
     String? apiKey,
     String? baseUrl,
@@ -212,31 +353,27 @@ class ToolExecutor {
       model: model,
       size: size,
       quality: quality,
+      format: format,
+      background: background,
       provider: provider,
       apiKey: apiKey,
       baseUrl: baseUrl,
     );
   }
 
-  bool _isSearchableMessage(ChatMessage message, String query) {
-    return message.text.trim().isNotEmpty && message.text.contains(query);
-  }
-
-  Map<String, dynamic> _buildMatchPayload(ChatMessage message) {
-    return {
-      'id': message.id,
-      'text': _truncatePreview(message.text),
-      'role': message.role.name,
-      'timestamp': message.timestamp.toIso8601String(),
-    };
-  }
-
-  String _truncatePreview(String text) {
-    final normalized = text.trim();
-    if (normalized.length <= 80) {
-      return normalized;
-    }
-    return '${normalized.substring(0, 80)}...';
+  String _historyExcerpt(String text, int hitStart, int hitEnd) {
+    const width = 240;
+    if (text.length <= width) return text.trim();
+    final padding = (width - (hitEnd - hitStart)).clamp(0, width) ~/ 2;
+    var start = (hitStart - padding).clamp(0, text.length - width);
+    var end = start + width;
+    // RegExp offsets are UTF-16. Never cut a supplementary character in half.
+    bool insidePair(int index) =>
+        index < text.length && (text.codeUnitAt(index) & 0xfc00) == 0xdc00;
+    if (insidePair(start)) start++;
+    if (insidePair(end)) end--;
+    final excerpt = text.substring(start, end).trim();
+    return '${start > 0 ? '…' : ''}$excerpt${end < text.length ? '…' : ''}';
   }
 
   /// Normalizes the "adapter not wired yet" case into a stable failure result

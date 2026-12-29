@@ -2,6 +2,7 @@ import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_definition.dart';
 import '../models/tool/tool_policy.dart';
 import '../repositories/app_settings_repository.dart';
+import '../tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'image_generation_config_resolver.dart';
 import '../utils/logger.dart';
 
@@ -10,9 +11,12 @@ class ToolPolicyService {
 
   ToolPolicyService({
     required AppSettingsRepository repository,
-  }) : _repository = repository;
+    Future<bool> Function()? isDeepWikiAvailable,
+  })  : _repository = repository,
+        _isDeepWikiAvailable = isDeepWikiAvailable;
 
   final AppSettingsRepository _repository;
+  final Future<bool> Function()? _isDeepWikiAvailable;
 
   Future<ToolExecutionMode> getExecutionMode() async {
     final storedName = await _repository.getToolExecutionModeName();
@@ -48,7 +52,16 @@ class ToolPolicyService {
     }
 
     final blockedTools = await _repository.getBlockedToolNames();
-    if (blockedTools.contains(tool.name)) {
+    // Hiding either half of the application contract leaves no usable pair.
+    final blockedDependency = switch (tool.name) {
+      'image_search' => blockedTools.contains('web_search'),
+      'create_application' =>
+        blockedTools.contains('create_application__guideline'),
+      'create_application__guideline' =>
+        blockedTools.contains('create_application'),
+      _ => false,
+    };
+    if (blockedTools.contains(tool.name) || blockedDependency) {
       Logger.i(
         _tag,
         'resolveToolAccess tool=${tool.name} decision=blocked source=blocked_list',
@@ -58,7 +71,27 @@ class ToolPolicyService {
         ToolPolicyDecision.blocked,
       );
     }
+    if (tool.name == DeepWikiStructureToolHandler.name &&
+        await _isDeepWikiAvailable?.call() != true) {
+      return _buildToolAccess(tool, ToolPolicyDecision.blocked);
+    }
 
+    // Image discovery uses the configured search provider, independently
+    // of whether an image generation model is available.
+    if (tool.name == 'image_search') {
+      final config = await _repository.getAdditionalConfig();
+      final provider =
+          (config['web_search.provider'] as String?)?.trim() ?? 'tavily';
+      final key = config['web_search.tavily_api_key'];
+      if (provider != 'tavily' || key is! String || key.trim().isEmpty) {
+        Logger.i(_tag,
+            'resolveToolAccess tool=image_search decision=blocked source=search_not_configured');
+        return _buildToolAccess(tool, ToolPolicyDecision.blocked);
+      }
+    }
+    if (tool.requiresExplicitApproval) {
+      return _buildToolAccess(tool, ToolPolicyDecision.requireConfirmation);
+    }
     final trustedTools = await _repository.getTrustedToolNames();
     if (trustedTools.contains(tool.name)) {
       Logger.i(

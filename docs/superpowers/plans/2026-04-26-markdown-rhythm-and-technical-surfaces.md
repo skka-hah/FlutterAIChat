@@ -282,7 +282,7 @@ git commit -m "feat: refine markdown reading rhythm"
 Run:
 
 ```bash
-bash scripts/android_install_debug.sh AUUNW22B08000071
+bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 ```
 
 Expected:

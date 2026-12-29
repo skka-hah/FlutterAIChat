@@ -1,9 +1,9 @@
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
 import 'package:markdown_widget/markdown_widget.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 
+import 'reader_link.dart';
 import 'code_widget.dart';
 import 'table_edge_fade_scroll_shell.dart';
 
@@ -62,6 +62,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
         H1Config(
           style: AppTypography.documentStyle(
+            context: context,
             color: bodyColor,
             fontSize: 18,
             height: 1.12,
@@ -70,6 +71,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
         _MarkdownH2Config(
           style: AppTypography.documentStyle(
+            context: context,
             color: bodyColor,
             fontSize: 15,
             height: 1.14,
@@ -78,6 +80,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
         _MarkdownH3Config(
           style: AppTypography.documentStyle(
+            context: context,
             color: bodyColor,
             fontSize: 14,
             height: 1.16,
@@ -86,6 +89,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
         PConfig(
           textStyle: AppTypography.documentStyle(
+            context: context,
             color: bodyColor,
             fontSize: 13,
             height: 1.46,
@@ -103,6 +107,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
         LinkConfig(
           style: AppTypography.documentStyle(
+            context: context,
             color: linkColor,
             fontSize: 13,
             height: 1.4,
@@ -110,7 +115,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
             decoration: TextDecoration.underline,
           ),
           onTap: (url) {
-            _launchUrl(url);
+            openReaderLink(context, Uri.tryParse(url));
           },
         ),
         const ListConfig(
@@ -132,6 +137,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
             color: tableBodyFill,
           ),
           headerStyle: AppTypography.uiStyle(
+            context: context,
             color: bodyColor,
             fontSize: 12.5,
             height: 1.2,
@@ -139,6 +145,7 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
             letterSpacing: 0.08,
           ),
           bodyStyle: AppTypography.documentStyle(
+            context: context,
             color: bodyColor,
             fontSize: 12.8,
             height: 1.35,
@@ -162,13 +169,6 @@ class _MarkdownWidgetImplState extends State<MarkdownWidgetImpl> {
         ),
       ],
     );
-  }
-
-  Future<void> _launchUrl(String url) async {
-    final Uri uri = Uri.parse(url);
-    if (!await launchUrl(uri, mode: LaunchMode.platformDefault)) {
-      throw Exception('无法打开链接: $url');
-    }
   }
 }
 

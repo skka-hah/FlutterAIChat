@@ -2,10 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../theme/app_motion.dart';
-import '../../theme/app_radius.dart';
-import '../../theme/app_spacing.dart';
-import '../../theme/app_theme_spec.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_theme_context.dart';
+import 'app_press_feedback.dart';
 
 /// Shared height presets for modal bottom sheets in the app.
 enum AppBottomSheetMode {
@@ -24,17 +23,17 @@ Future<T?> showAppBottomSheet<T>({
   bool useSafeArea = true,
   bool useRootNavigator = false,
 }) {
-  final motion = Theme.of(context).extension<AppMotion>()!;
+  final motion = context.appThemeSpec.core.motion;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     useRootNavigator: useRootNavigator,
     isDismissible: true,
     enableDrag: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: useSafeArea,
     sheetAnimationStyle: AnimationStyle(
-      duration: motion.standard,
-      reverseDuration: motion.quick,
+      duration: context.motionDuration(motion.standard),
+      reverseDuration: context.motionDuration(motion.quick),
     ),
     builder: (_) => AppBottomSheetScaffold(
       mode: mode,
@@ -45,6 +44,41 @@ Future<T?> showAppBottomSheet<T>({
       body: body,
     ),
   );
+}
+
+/// Dismisses a sheet from its own header or the default shared header.
+class AppSheetCloseButton extends StatelessWidget {
+  const AppSheetCloseButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    return AppPressFeedback(
+      child: IconButton(
+        tooltip: '关闭',
+        onPressed: () {
+          if (!context.mounted || ModalRoute.isCurrentOf(context) != true) {
+            return;
+          }
+          Navigator.of(context).maybePop();
+        },
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(44),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: spec.userBubbleSurface,
+          ),
+          child: Icon(Icons.close_rounded, size: 18, color: spec.primaryText),
+        ),
+      ),
+    );
+  }
 }
 
 /// Shared outer shell that keeps the drag handle fixed above the content area.
@@ -68,28 +102,34 @@ class AppBottomSheetScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final colors = context.appThemeSpec;
+    final spacing = colors.core.spacing;
     final screenHeight = MediaQuery.sizeOf(context).height;
     final viewInsets = MediaQuery.viewInsetsOf(context);
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final bottomInset = useSafeArea
         ? math.max(viewInsets.bottom, viewPadding.bottom)
         : viewInsets.bottom;
-    final hasHeader =
-        (title ?? '').trim().isNotEmpty || (subtitle ?? '').trim().isNotEmpty;
+    final heading = title?.trim() ?? '';
+    final detail = subtitle?.trim() ?? '';
+    final hasHeader = heading.isNotEmpty || detail.isNotEmpty;
+    // Cap the usable part of the sheet, excluding the keyboard.
+    final sheetHeight =
+        (screenHeight - viewInsets.bottom) * .8 + viewInsets.bottom;
+    final available = math.max(sheetHeight - bottomInset, 0.0);
     final content = bodyPadding == null
         ? body
         : Padding(
             padding: bodyPadding!,
             child: body,
           );
-    final shell = Container(
+    // Size the modal route to its visible surface. The native barrier handles
+    // outside taps, and a drag is measured against the actual sheet height.
+    return ConstrainedBox(
       key: const ValueKey('app-bottom-sheet'),
-      decoration: BoxDecoration(
-        color: colors.chatBackground,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(radius.lg)),
+      constraints: BoxConstraints(
+        minHeight: mode == AppBottomSheetMode.fixed80 ? sheetHeight : 0,
+        maxHeight: sheetHeight,
       ),
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
@@ -100,48 +140,38 @@ class AppBottomSheetScaffold extends StatelessWidget {
             Center(
               child: Container(
                 key: const ValueKey('app-bottom-sheet-drag-handle'),
-                width: 42,
-                height: 4,
+                width: spacing.xl + spacing.lg,
+                height: spacing.xxs,
                 decoration: BoxDecoration(
-                  color: colors.secondaryText.withValues(alpha: 0.28),
-                  borderRadius: BorderRadius.circular(radius.pill),
+                  color: colors.semantic.interaction.border,
+                  borderRadius: BorderRadius.circular(colors.core.radius.pill),
                 ),
               ),
             ),
             if (hasHeader)
               Padding(
-                padding: EdgeInsets.fromLTRB(
-                  spacing.lg,
-                  spacing.md,
-                  spacing.lg,
-                  spacing.sm,
-                ),
-                child: Column(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                    spacing.xl, spacing.xxs, spacing.md, spacing.xs),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if ((title ?? '').trim().isNotEmpty)
-                      Text(
-                        title!.trim(),
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              color: colors.primaryText,
-                              fontWeight: FontWeight.w700,
-                            ),
+                    Expanded(
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _SheetHeading(
+                            heading: heading,
+                            detail: detail,
+                            available: available),
                       ),
-                    if ((subtitle ?? '').trim().isNotEmpty) ...[
-                      SizedBox(height: spacing.xs),
-                      Text(
-                        subtitle!.trim(),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.secondaryText,
-                              height: 1.4,
-                            ),
-                      ),
-                    ],
+                    ),
+                    SizedBox(width: spacing.sm),
+                    const AppSheetCloseButton(),
                   ],
                 ),
-              ),
-            if (!hasHeader) SizedBox(height: spacing.md),
+              )
+            else
+              SizedBox(height: spacing.md),
             Flexible(
               fit: mode == AppBottomSheetMode.fixed80
                   ? FlexFit.tight
@@ -152,37 +182,51 @@ class AppBottomSheetScaffold extends StatelessWidget {
         ),
       ),
     );
+  }
+}
 
-    final constrainedShell = mode == AppBottomSheetMode.fixed80
-        ? FractionallySizedBox(
-            heightFactor: 0.8,
-            alignment: Alignment.bottomCenter,
-            child: shell,
-          )
-        : ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: screenHeight * 0.8),
-            child: shell,
-          );
+class _SheetHeading extends StatelessWidget {
+  const _SheetHeading({
+    required this.heading,
+    required this.detail,
+    required this.available,
+  });
 
-    final aligned = Stack(
+  final String heading;
+  final String detail;
+  final double available;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final text = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => Navigator.of(context).maybePop(),
-            child: const SizedBox.expand(),
+        if (heading.isNotEmpty)
+          Semantics(
+            header: true,
+            child: Text(
+              heading,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: context.uiType(17, weight: FontWeight.w600),
+            ),
           ),
-        ),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: constrainedShell,
-        ),
+        if (detail.isNotEmpty) ...[
+          if (heading.isNotEmpty) SizedBox(height: spec.core.spacing.xxs),
+          Text(detail, style: context.uiType(14, color: spec.secondaryText)),
+        ],
       ],
     );
-
-    if (!useSafeArea) {
-      return aligned;
-    }
-    return aligned;
+    // Keep guidance accessible when the keyboard or large text leaves little
+    // room. The common title-only header shares no scroll gestures with the list.
+    final scaler = MediaQuery.textScalerOf(context);
+    final maxHeight = available * .40;
+    if (detail.isEmpty && scaler.scale(17) * 1.4 * 2 <= maxHeight) return text;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SingleChildScrollView(primary: false, child: text),
+    );
   }
 }

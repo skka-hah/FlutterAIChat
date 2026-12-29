@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
@@ -18,7 +19,9 @@ import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/llm_request_purpose.dart';
 import 'package:ai_chat/models/llm/llm_request_options.dart';
+import 'package:ai_chat/models/llm/planner_invariant_validator.dart';
 import 'package:ai_chat/models/llm/model_capability_override.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_choice.dart';
 import 'package:ai_chat/models/llm/adapters/sdk_anthropic_messages_adapter.dart';
@@ -28,9 +31,14 @@ import 'package:ai_chat/models/llm/runtime/protocol_execution_runtime.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_request_spec.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_runtime_registry.dart';
 import 'package:ai_chat/models/llm/streaming_decision_accumulator.dart';
+import 'package:ai_chat/models/llm/streaming_message_event.dart';
+import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/llm_model_test_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,7 +106,272 @@ void main() {
     });
   });
 
+  group('configured protocol over the real SDK request path', () {
+    for (final style in ApiStyle.values) {
+      for (final conflictingSuffix in [false, true]) {
+        test(
+            '${style.name} with ${conflictingSuffix ? 'another endpoint' : 'a generic prefix'}',
+            () {
+          return HttpOverrides.runWithHttpOverrides(() async {
+            final requests = <({
+              String method,
+              String path,
+              String? bearer,
+              String? anthropicKey,
+              Map<String, dynamic> payload,
+            })>[];
+            final server =
+                await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+            addTearDown(() => server.close(force: true));
+            final probeClient = http.Client();
+            addTearDown(probeClient.close);
+            server.listen((request) async {
+              final payload =
+                  jsonDecode(await utf8.decoder.bind(request).join())
+                      as Map<String, dynamic>;
+              requests.add((
+                method: request.method,
+                path: request.uri.path,
+                bearer: request.headers.value('authorization'),
+                anthropicKey: request.headers.value('x-api-key'),
+                payload: payload,
+              ));
+              request.response.headers.contentType = ContentType.json;
+              request.response.write(jsonEncode(_loopbackResponse(style)));
+              await request.response.close();
+            });
+            const prefix = '/gateway/tenant/v1';
+            final otherSuffix = style == ApiStyle.responses
+                ? '/chat/completions/'
+                : '/responses/';
+            final endpoint =
+                'http://127.0.0.1:${server.port}$prefix${conflictingSuffix ? otherSuffix : '/'}';
+            final expectedPath = prefix +
+                switch (style) {
+                  ApiStyle.chatCompletions => '/chat/completions',
+                  ApiStyle.responses => '/responses',
+                  ApiStyle.anthropicMessages => '/messages',
+                };
+            const model =
+                LlmProviderModel(id: 'fixture-model', name: 'Fixture');
+            final runtime = LLMConfig(
+              apiUrl: endpoint,
+              apiKey: 'loopback-test',
+              model: model.id,
+              apiStyle: style,
+            );
+            final llm = await _buildLlm(
+              baseUrl: endpoint,
+              mainFlowNetworkRetryAttempts: 1,
+            );
+            final config = ChatConfig(
+              systemPrompt: '',
+              runtimeConfigOverride: runtime,
+              sideRuntimeConfigOverride: runtime,
+            );
+            await expectLater(
+              llm.planTurnDecision(
+                carriers: const [SyntheticCarrier.user('Synthetic prompt')],
+                activeApiStyle: (style == ApiStyle.responses
+                        ? ApiStyle.chatCompletions
+                        : ApiStyle.responses)
+                    .toChatTurnProviderStyle(),
+                currentTurnRunning: true,
+                config: config,
+                availableTools: const [],
+              ),
+              throwsA(isA<InconsistentProviderStateError>()),
+            );
+            expect(requests, isEmpty);
+            final decision = await llm.planTurnDecision(
+              carriers: const [SyntheticCarrier.user('Synthetic prompt')],
+              activeApiStyle: style.toChatTurnProviderStyle(),
+              currentTurnRunning: true,
+              config: config,
+              availableTools: const [],
+            );
+            expect(decision?.assistantMessage, 'pong');
+            expect(
+                await llm.summarizeConversationWithConfig(
+                  [
+                    ChatMessage(
+                        text: 'Synthetic history', role: MessageRole.user)
+                  ],
+                  config: config,
+                ),
+                'pong');
+            expect(
+                await llm.processWebpageContentWithConfig(
+                  webpageContent: 'Synthetic page excerpt',
+                  prompt: 'Extract the answer',
+                  config: config,
+                ),
+                'pong');
+            expect(
+                await LlmModelTestService(httpClient: probeClient).testModel(
+                  provider: LlmProviderConfig(
+                    id: 'loopback',
+                    name: 'Loopback',
+                    apiKey: runtime.apiKey,
+                    baseUrl: endpoint,
+                    apiStyle: style,
+                    models: const [model],
+                  ),
+                  model: model,
+                ),
+                'pong');
+
+            expect(requests.map((r) => r.method), everyElement('POST'));
+            expect(requests.map((r) => r.path), List.filled(4, expectedPath));
+            for (final request in requests) {
+              final anthropic = style == ApiStyle.anthropicMessages;
+              expect(
+                  request.bearer, anthropic ? isNull : 'Bearer loopback-test');
+              expect(
+                  request.anthropicKey, anthropic ? 'loopback-test' : isNull);
+              expect(request.payload['model'], model.id);
+              expect(
+                  request.payload.keys,
+                  contains(
+                    style == ApiStyle.responses ? 'input' : 'messages',
+                  ));
+              expect(request.payload['tools'], isNull);
+            }
+          }, _LoopbackHttpOverrides());
+        });
+      }
+    }
+  });
+
   group('ConfigurableHttpLLM.planTurnDecision', () {
+    for (final beforeHeaders in [true, false]) {
+      test(
+          'stop releases the planner while waiting for '
+          '${beforeHeaders ? 'headers' : 'a stalled SSE body'} and ignores late data',
+          () async {
+        final blocked = Completer<void>();
+        final release = Completer<void>();
+        final events = <StreamingMessageEvent>[];
+        final retries = <LlmRetryProgress>[];
+        Stream<List<int>> body() async* {
+          yield utf8.encode(
+            'data: {"id":"old","choices":[{"delta":{"content":"partial"}}]}\n\n',
+          );
+          blocked.complete();
+          await release.future;
+          yield utf8.encode(
+            'data: {"id":"old","choices":[{"delta":{"content":"late"}}]}\n\n'
+            'data: [DONE]\n\n',
+          );
+        }
+
+        final client = _RecordingHttpClient(handler: (_) async {
+          if (beforeHeaders) {
+            blocked.complete();
+            await release.future;
+            throw TimeoutException('late failure');
+          }
+          return http.StreamedResponse(
+            body(),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        });
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/chat/completions',
+          httpClient: client,
+          retryDelayBuilder: (_) => Duration.zero,
+        );
+        final manager = AgentRunManager();
+        final run = manager.start(
+          groupId: 7,
+          execute: (run) async {
+            run.beginPlannerRequest();
+            final decision = await llm.planTurnDecision(
+              carriers: const [SyntheticCarrier.user('继续')],
+              activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+              currentTurnRunning: true,
+              config: ChatConfig(
+                systemPrompt: '',
+                run: run,
+                onPlannerRuntimeStream: events.add,
+              ),
+              availableTools: const [],
+              onRetryScheduled: retries.add,
+            );
+            expect(decision, isNull);
+            run.endPlannerRequest();
+            return AgentRunOutcome.cancelled;
+          },
+        )!;
+        await blocked.future.timeout(const Duration(seconds: 3));
+        final countAtStop = events.length;
+        try {
+          expect(manager.cancel(run.runId), isTrue);
+          expect(await run.done.timeout(const Duration(milliseconds: 500)),
+              AgentRunOutcome.cancelled);
+          expect(manager.mainTurnForGroup(7), isNull);
+          expect(client.abortTrigger, isNotNull);
+          await client.abortTrigger!.timeout(const Duration(milliseconds: 500));
+        } finally {
+          release.complete();
+        }
+        await pumpEventQueue();
+        expect(events, hasLength(countAtStop));
+        expect(retries, isEmpty);
+      });
+    }
+
+    test('steer cancels a stalled stream without accepting its partial answer',
+        () async {
+      final events = StreamController<StreamingMessageEvent>();
+      addTearDown(events.close);
+      final runtime = _CountingRuntime(
+        streamResult: ProtocolStreamExecutionResult(events: events.stream),
+      );
+      final llm = await _buildLlm(
+        baseUrl: 'https://planner.example/v1/chat/completions',
+        runtimeRegistry: ProtocolRuntimeRegistry(
+          runtimes: {
+            ApiStyle.chatCompletions: runtime,
+            ApiStyle.responses: _CountingRuntime(),
+            ApiStyle.anthropicMessages: _CountingRuntime(),
+          },
+        ),
+      );
+      final run = AgentRunManager().start(
+        groupId: 7,
+        execute: (run) async {
+          final planner = run.beginPlannerRequest();
+          final decision = await llm.planTurnDecision(
+            carriers: const [SyntheticCarrier.user('继续')],
+            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            currentTurnRunning: true,
+            config: ChatConfig(
+              systemPrompt: '',
+              run: run,
+              onPlannerRuntimeStream: (_) => planner.interrupt(),
+            ),
+            availableTools: const [],
+          );
+          expect(decision, isNull);
+          expect(events.hasListener, isFalse);
+          expect(run.isCancellationRequested, isFalse);
+          run.endPlannerRequest();
+          return AgentRunOutcome.completed;
+        },
+      )!;
+      events.add(const StreamingContentBlockDeltaEvent(
+        messageId: 'old',
+        contentBlockId: 'old-text',
+        deltaType: StreamingContentDeltaType.text,
+        value: '草稿内容',
+      ));
+      expect(await run.done.timeout(const Duration(seconds: 3)),
+          AgentRunOutcome.completed);
+      expect(runtime.streamExecuteCalls, 1);
+    });
+
     test('rejects empty API key before sending planner request', () async {
       final client = _RecordingHttpClient(
         handler: (request) => http.Response('{}', 200),
@@ -333,6 +606,96 @@ void main() {
       expect(decision?.assistantMessage, 'fallback response');
     });
 
+    test('planner applies model effort and suppresses unsupported tools',
+        () async {
+      final client = _RecordingHttpClient(
+        handler: (_) => http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'role': 'assistant', 'content': 'Hello'}
+              }
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      final llm = await _buildLlm(
+        baseUrl: 'https://planner.example/v1/chat/completions',
+        httpClient: client,
+      );
+      await llm.planTurnDecision(
+        carriers: const [SyntheticCarrier.user('Hello')],
+        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        currentTurnRunning: false,
+        config: ChatConfig(
+          systemPrompt: '',
+          runtimeConfigOverride: const LLMConfig(
+            apiKey: 'test',
+            apiUrl: 'https://planner.example/v1/chat/completions',
+            model: 'deepseek-v4-pro',
+            apiStyle: ApiStyle.chatCompletions,
+            modelSettings: LlmProviderModel(
+              id: 'deepseek-v4-pro',
+              name: '',
+              reasoningEffort: 'max',
+              capabilityOverride: ModelCapabilityOverride(
+                features: ModelFeatures(tools: false),
+              ),
+            ),
+          ),
+        ),
+        availableTools: const [
+          PlannerToolOption(name: 'read', description: 'Read', inputSchema: {}),
+        ],
+      );
+      expect(client.lastRequestBody?['reasoning_effort'], 'max');
+      expect(client.lastRequestBody?.containsKey('tools'), isFalse);
+    });
+
+    test('session effort overrides the model default, including auto',
+        () async {
+      for (final effort in ['high', 'auto']) {
+        final client = _RecordingHttpClient(
+          handler: (_) => http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'role': 'assistant', 'content': 'Hello'}
+                  }
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'}),
+        );
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/chat/completions',
+          httpClient: client,
+        );
+        await llm.planTurnDecision(
+          carriers: const [SyntheticCarrier.user('Hello')],
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: false,
+          config: ChatConfig(
+            systemPrompt: '',
+            runtimeConfigOverride: LLMConfig(
+              apiKey: 'test',
+              apiUrl: 'https://planner.example/v1/chat/completions',
+              model: 'custom-model',
+              apiStyle: ApiStyle.chatCompletions,
+              modelSettings: const LlmProviderModel(
+                  id: 'custom-model', name: '', reasoningEffort: 'low'),
+              sessionReasoningEffort: effort,
+            ),
+          ),
+          availableTools: const [],
+        );
+        expect(client.lastRequestBody?['reasoning_effort'],
+            effort == 'auto' ? isNull : effort);
+      }
+    });
+
     test('anthropic streaming planner assembles completed tool call decision',
         () async {
       final client = _RecordingHttpClient(
@@ -379,7 +742,7 @@ void main() {
       );
 
       expect(client.lastRequestBody?['stream'], isTrue);
-      expect(client.lastRequestBody?['thinking'], const {'type': 'disabled'});
+      expect(client.lastRequestBody?.containsKey('thinking'), isFalse);
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
       expect(decision.toolCalls.single.providerCallId, 'toolu_1');
@@ -474,7 +837,7 @@ void main() {
               'event: content_block_delta\n'
               'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"先分析"}}\n\n'
               'event: content_block_start\n'
-              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_artifact"}}\n\n'
+              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_visualization"}}\n\n'
               'event: content_block_delta\n'
               'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"id\\":\\"china-food-ranking\\",\\"type\\":\\"html\\",\\"title\\":\\"中国美食排行\\",\\"source\\":\\"<div>ok</div>\\"}"}}\n\n'
               'event: content_block_delta\n'
@@ -502,7 +865,7 @@ void main() {
         config: ChatConfig(systemPrompt: ''),
         availableTools: const [
           PlannerToolOption(
-            name: 'create_artifact',
+            name: 'create_visualization',
             description: '创建 artifact',
             inputSchema: {
               'type': 'object',
@@ -540,7 +903,7 @@ void main() {
             await Future<void>.delayed(const Duration(milliseconds: 10));
             yield utf8.encode(
               'event: content_block_start\n'
-              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_artifact"}}\n\n',
+              'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_visualization"}}\n\n',
             );
             yield utf8.encode(
               'event: content_block_delta\n'
@@ -572,7 +935,7 @@ void main() {
         config: ChatConfig(systemPrompt: ''),
         availableTools: const [
           PlannerToolOption(
-            name: 'create_artifact',
+            name: 'create_visualization',
             description: '创建 artifact',
             inputSchema: {
               'type': 'object',
@@ -590,7 +953,7 @@ void main() {
 
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
-      expect(decision.toolCalls.single.toolName, 'create_artifact');
+      expect(decision.toolCalls.single.toolName, 'create_visualization');
     });
 
     test('anthropic streaming planner assembles terminal assistant decision',
@@ -720,6 +1083,7 @@ void main() {
       );
 
       expect(client.lastRequestBody?['stream'], isTrue);
+      expect(client.lastRequestBody, isNot(contains('prompt_cache_retention')));
       expect(decision, isNotNull);
       expect(decision!.toolCalls, hasLength(1));
       expect(decision.toolCalls.single.providerCallId, 'call_1');
@@ -954,7 +1318,7 @@ void main() {
       );
 
       final spec = runtime.lastExecuteRequestSpec as JsonProtocolRequestSpec;
-      expect(spec.payload['prompt_cache_retention'], 'in-memory');
+      expect(spec.payload['prompt_cache_retention'], 'in_memory');
     });
 
     test('trace start records cache hint metadata for responses planner',
@@ -1016,7 +1380,7 @@ void main() {
       );
       expect(start['data'],
           containsPair('cacheStrategy', LlmCacheStrategy.providerHints.name));
-      expect(start['data'], containsPair('cacheRetention', 'in-memory'));
+      expect(start['data'], containsPair('cacheRetention', 'in_memory'));
       expect(start['data'], containsPair('cacheKeyPresent', false));
     });
 
@@ -1079,6 +1443,68 @@ void main() {
         isNotEmpty,
       );
     });
+
+    for (final eventType in ['response.completed', 'response.done']) {
+      test('records Responses streaming usage from $eventType', () async {
+        const usage = {
+          'input_tokens': 24,
+          'input_tokens_details': {'cached_tokens': 16},
+          'output_tokens': 5,
+          'total_tokens': 29,
+        };
+        final delta = jsonEncode({
+          'type': 'response.output_text.delta',
+          'response_id': 'resp_usage',
+          'output_index': 0,
+          'content_index': 0,
+          'delta': '已完成',
+        });
+        final completed = jsonEncode({
+          'type': eventType,
+          'response': {
+            'id': 'resp_usage',
+            'object': 'response',
+            'created_at': 123,
+            'status': 'completed',
+            'output': [],
+            'usage': usage,
+          },
+        });
+        final doneTraces = <Map<String, dynamic>?>[];
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/responses',
+          httpClient: _RecordingHttpClient(
+            handler: (request) => http.StreamedResponse(
+              Stream<List<int>>.fromIterable([
+                utf8.encode('data: $delta\n\n'),
+                utf8.encode('data: $completed\n\n'),
+                utf8.encode('data: [DONE]\n\n'),
+              ]),
+              200,
+              headers: {'content-type': 'text/event-stream; charset=utf-8'},
+            ),
+          ),
+          traceEmitter: (tag, message, {level = LogLevel.info, data}) {
+            if (message == 'llm.request.done') doneTraces.add(data);
+          },
+        );
+
+        final decision = await llm.planTurnDecision(
+          carriers: const [SyntheticCarrier.user('直接回答')],
+          activeApiStyle: ChatTurnProviderStyle.openaiResponses,
+          currentTurnRunning: false,
+          config: ChatConfig(systemPrompt: ''),
+          availableTools: const [],
+        );
+
+        expect(decision?.assistantMessage, '已完成');
+        expect(decision?.isTerminal, isTrue);
+        expect(doneTraces.single, containsPair('inputTokens', 24));
+        expect(doneTraces.single, containsPair('outputTokens', 5));
+        expect(doneTraces.single, containsPair('cachedInputTokens', 16));
+        expect(doneTraces.single, containsPair('rawUsage', usage));
+      });
+    }
 
     test(
         'chat completions streaming planner assembles terminal assistant decision',
@@ -2146,6 +2572,36 @@ void main() {
   });
 
   group('image input payloads', () {
+    test(
+        'chat completions keeps every photo in planner and direct sends in order',
+        () {
+      final photos = [
+        for (final name in ['b', 'a'])
+          ChatAttachment.image(
+              localId: name,
+              fileName: '$name.png',
+              mimeType: 'image/png',
+              status: ChatAttachmentStatus.ready,
+              localPath: 'https://example.com/$name.png'),
+      ];
+      const adapter = SdkChatCompletionsAdapter();
+      final config = ChatConfig(systemPrompt: '');
+      final planner = adapter.buildPlannerPayloadFromCarriers(
+          carriers: [SyntheticCarrier.user('', attachments: photos)],
+          config: config,
+          modelName: 'vision',
+          availableTools: const [],
+          parallelToolCalls: false);
+      final direct = adapter.buildChatPayload(messages: [
+        ChatMessage(text: '', role: MessageRole.user, attachments: photos)
+      ], config: config, modelName: 'vision', stream: false);
+      for (final payload in [planner, direct]) {
+        final parts = (payload['messages'] as List).last['content'] as List;
+        expect(parts.map((part) => part['image_url']['url']),
+            photos.map((p) => p.localPath));
+      }
+    });
+
     test('responses adapter serializes image attachments as input_image items',
         () {
       final payload = const SdkResponsesAdapter().buildChatPayload(
@@ -2175,6 +2631,7 @@ void main() {
     test(
         'responses adapter can serialize local file image attachments without persisted data urls',
         () {
+      final imageUri = Uri.file('/managed/demo.png', windows: false).toString();
       final payload = const SdkResponsesAdapter().buildChatPayload(
         messages: [
           ChatMessage(
@@ -2185,7 +2642,7 @@ void main() {
                 localId: 'att-1',
                 fileName: 'demo.png',
                 mimeType: 'image/png',
-                localPath: 'file:///managed/demo.png',
+                localPath: imageUri,
                 status: ChatAttachmentStatus.ready,
               ),
             ],
@@ -2197,7 +2654,7 @@ void main() {
       );
 
       expect(jsonEncode(payload), contains('input_image'));
-      expect(jsonEncode(payload), contains('file:///managed/demo.png'));
+      expect(jsonEncode(payload), contains(imageUri));
     });
 
     test(
@@ -2783,31 +3240,65 @@ void main() {
 
       expect(result, '网页核心结论');
     });
-
   });
 
   group('request budget', () {
-    test('caps planner maxOutputTokens by resolved capability maxOutputTokens',
-        () async {
-      final llm = await _buildLlm(
-        baseUrl: 'https://api.openai.com/v1/responses',
-        modelId: 'gpt-5',
-        capabilityOverride: const ModelCapabilityOverride(
-          contextWindowTotal: 1000000,
-          maxInputTokens: 256000,
-          maxOutputTokens: 4096,
-        ),
-      );
+    const small = ModelBudgetProfile(
+      modelId: 'small',
+      maxContextTokens: 64000,
+      reservedOutputTokens: 3600,
+      reasoningReserveTokens: 2048,
+      safetyMarginTokens: 1024,
+    );
+    final large = small.copyWith(modelId: 'large', reservedOutputTokens: 8900);
+    final registry = ModelBudgetRegistry(
+      profiles: const {},
+      familyProfiles: {'small': small, 'large': large},
+    );
 
-      final options = await llm.debugRequestOptionsForTest(
-        purpose: LlmRequestPurpose.planner,
-      );
-
-      expect(options.maxOutputTokens, 4096);
+    test('planner output follows family policy before provider caps', () async {
+      for (final (model, policy) in [
+        ('small-chat', small),
+        ('large-chat', large),
+      ]) {
+        final llm = await _buildLlm(
+          baseUrl: 'https://gateway.example/v1/chat/completions',
+          modelId: model,
+          modelBudgetRegistry: registry,
+          capabilityOverride: const ModelCapabilityOverride(
+            contextWindowTotal: 64000,
+          ),
+        );
+        final options = await llm.debugRequestOptionsForTest(
+          purpose: LlmRequestPurpose.planner,
+        );
+        expect(options.maxOutputTokens, policy.reservedOutputTokens,
+            reason: model);
+      }
     });
 
-    test('getModelName prefers runtime config override',
+    test('caps planner maxOutputTokens by resolved capability maxOutputTokens',
         () async {
+      final requested = small.reservedOutputTokens;
+      for (final (cap, expected) in [
+        (requested - 1, requested - 1),
+        (requested, requested),
+        (requested + 1, requested),
+      ]) {
+        final llm = await _buildLlm(
+          baseUrl: 'https://gateway.example/v1/responses',
+          modelId: 'small-chat',
+          modelBudgetRegistry: registry,
+          capabilityOverride: ModelCapabilityOverride(maxOutputTokens: cap),
+        );
+        final options = await llm.debugRequestOptionsForTest(
+          purpose: LlmRequestPurpose.planner,
+        );
+        expect(options.maxOutputTokens, expected, reason: 'cap=$cap');
+      }
+    });
+
+    test('getModelName prefers runtime config override', () async {
       final llm = await _buildLlm(
         baseUrl: 'https://api.openai.com/v1/responses',
         modelId: 'global-model',
@@ -2829,6 +3320,51 @@ void main() {
   });
 }
 
+class _LoopbackHttpOverrides extends HttpOverrides {}
+
+Map<String, dynamic> _loopbackResponse(ApiStyle style) => switch (style) {
+      ApiStyle.chatCompletions => {
+          'id': 'chat_fixture',
+          'object': 'chat.completion',
+          'created': 1,
+          'model': 'fixture-model',
+          'choices': [
+            {
+              'index': 0,
+              'message': {'role': 'assistant', 'content': 'pong'},
+              'finish_reason': 'stop',
+            },
+          ],
+        },
+      ApiStyle.responses => {
+          'id': 'resp_fixture',
+          'object': 'response',
+          'status': 'completed',
+          'output': [
+            {
+              'id': 'msg_fixture',
+              'type': 'message',
+              'role': 'assistant',
+              'status': 'completed',
+              'content': [
+                {'type': 'output_text', 'text': 'pong', 'annotations': []},
+              ],
+            },
+          ],
+        },
+      ApiStyle.anthropicMessages => {
+          'id': 'msg_fixture',
+          'type': 'message',
+          'role': 'assistant',
+          'model': 'fixture-model',
+          'content': [
+            {'type': 'text', 'text': 'pong'},
+          ],
+          'stop_reason': 'end_turn',
+          'usage': {'input_tokens': 1, 'output_tokens': 1},
+        },
+    };
+
 Future<ConfigurableHttpLLM> _buildLlm({
   required String baseUrl,
   http.Client? httpClient,
@@ -2841,6 +3377,7 @@ Future<ConfigurableHttpLLM> _buildLlm({
   String apiKey = 'test-key',
   String modelId = 'gpt-5.4',
   ModelCapabilityOverride? capabilityOverride,
+  ModelBudgetRegistry? modelBudgetRegistry,
   void Function(
     String tag,
     String message, {
@@ -2875,6 +3412,7 @@ Future<ConfigurableHttpLLM> _buildLlm({
   );
   return ConfigurableHttpLLM(
     settingsRepository: repository,
+    modelBudgetRegistry: modelBudgetRegistry,
     httpClient: httpClient,
     runtimeRegistry: runtimeRegistry,
     adapters: adapters,
@@ -2896,9 +3434,11 @@ class _RecordingHttpClient extends http.BaseClient {
 
   http.Request? lastRequest;
   Map<String, dynamic>? lastRequestBody;
+  Future<void>? abortTrigger;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request is http.AbortableRequest) abortTrigger = request.abortTrigger;
     final recordedRequest = http.Request(request.method, request.url)
       ..headers.addAll(request.headers);
     final bytes = await request.finalize().toBytes();
@@ -2967,6 +3507,7 @@ class _CountingRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     streamExecuteCalls += 1;
     lastStreamRequestSpec = requestSpec;

@@ -5,23 +5,26 @@ import '../../models/tool/tool_result.dart';
 import '../../theme/app_theme_spec.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
-import 'tool_running_effects.dart';
+import '../animations/action_mark.dart';
 import 'tool_status_badge.dart';
+import 'tool_activity_line.dart';
+import '../../theme/app_control_style.dart';
 
 class ResearchToolCardShell extends StatelessWidget {
   const ResearchToolCardShell({
     super.key,
+    required this.toolName,
     required this.actionLabel,
     required this.primaryText,
     required this.statusLabel,
     required this.statusColor,
     this.isRunning = false,
     this.body,
-    this.footerHint,
+    this.detailHint,
+    this.compactSuccess = false,
     this.expanded = false,
     this.onTap,
     this.expandedChild,
-    this.usePreciseSweepBounds = true,
   });
 
   final String actionLabel;
@@ -30,11 +33,19 @@ class ResearchToolCardShell extends StatelessWidget {
   final Color statusColor;
   final bool isRunning;
   final Widget? body;
-  final String? footerHint;
+
+  /// A sheet opens from the entire row. This names the action for assistive
+  /// technology and pointer users without adding a second line of instructions.
+  final String? detailHint;
+
+  /// Suppress the redundant completion caption for successful page lookups.
+  final bool compactSuccess;
   final bool expanded;
   final VoidCallback? onTap;
   final Widget? expandedChild;
-  final bool usePreciseSweepBounds;
+
+  /// Identifies the tool family without repeating the title.
+  final String toolName;
 
   @override
   Widget build(BuildContext context) {
@@ -43,91 +54,35 @@ class ResearchToolCardShell extends StatelessWidget {
     final radius = Theme.of(context).extension<AppRadius>()!;
     final hasExpandedChild = expandedChild != null;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final motion = colors.core.motion;
+    final row = InkWell(
+      borderRadius: BorderRadius.circular(radius.md),
       onTap: onTap,
-      child: RunningSweepSurface(
-        isRunning: isRunning,
-        duration: kRunningCardSweepDuration,
-        showBorder: false,
-        sweepOpacity: kRunningCardSweepOpacity,
-        sweepAngle: kRunningCardSweepAngle,
-        sweepColor: kRunningCardSweepColor,
-        activeSweepFraction: 1.0,
-        borderRadius: BorderRadius.circular(radius.md),
-        usePreciseChildExtent: usePreciseSweepBounds,
-        widthFactor: kRunningCardSweepWidthFactor,
-        child: Container(
-          width: double.infinity,
-          padding: EdgeInsets.symmetric(
-            horizontal: spacing.sm + spacing.xxs,
-            vertical: spacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: expanded
-                ? colors.structuredSurface
-                : colors.toolWorkflowSurface,
-            borderRadius: BorderRadius.circular(radius.md),
-            border: Border.all(color: colors.divider, width: 1),
-          ),
+      child: Container(
+        width: double.infinity,
+        constraints: onTap == null ? null : const BoxConstraints(minHeight: 44),
+        padding: EdgeInsets.symmetric(
+          horizontal: spacing.sm,
+          vertical: spacing.xs,
+        ),
+        child: AnimatedSize(
+          duration: context.motionDuration(motion.quick),
+          curve: motion.easeOut,
+          alignment: Alignment.topLeft,
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  RunningStatusDot(
-                    color: statusColor,
-                    isRunning: isRunning,
-                    size: 7,
-                  ),
-                  SizedBox(width: spacing.sm),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Text(
-                          actionLabel,
-                          style: TextStyle(
-                            color: colors.secondaryText,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            height: 1.25,
-                          ),
-                        ),
-                        SizedBox(width: spacing.xs),
-                        Expanded(
-                          child: Text(
-                            primaryText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colors.primaryText,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              height: 1.25,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: spacing.sm),
-                  ToolStatusBadge(
-                    label: statusLabel,
-                    statusColor: statusColor,
-                    icon: toolStatusIconFor(context, statusColor),
-                    isRunning: isRunning,
-                  ),
-                  if (hasExpandedChild) ...[
-                    SizedBox(width: spacing.xs),
-                    Icon(
-                      expanded
-                          ? Icons.expand_less_rounded
-                          : Icons.expand_more_rounded,
-                      size: 18,
-                      color: colors.secondaryText,
-                    ),
-                  ],
-                ],
+              ToolActivityLine(
+                opensDetails: detailHint != null && onTap != null,
+                compactSuccess: compactSuccess,
+                action: actionLabel,
+                target: primaryText,
+                status: statusLabel,
+                statusColor: statusColor,
+                running: isRunning,
+                expanded: hasExpandedChild ? expanded : null,
+                toolName: toolName,
               ),
               if (expanded && expandedChild != null) ...[
                 if (body != null) ...[
@@ -135,35 +90,24 @@ class ResearchToolCardShell extends StatelessWidget {
                   body!,
                 ],
                 SizedBox(height: spacing.sm),
-                Container(
-                  width: double.infinity,
-                  height: 1,
-                  color: colors.chatBackground.withValues(alpha: 0.58),
-                ),
+                const Divider(height: 1),
                 SizedBox(height: spacing.sm),
                 expandedChild!,
               ] else if (body != null) ...[
                 SizedBox(height: spacing.sm),
                 body!,
               ],
-              if (!expanded &&
-                  footerHint != null &&
-                  footerHint!.trim().isNotEmpty &&
-                  onTap != null) ...[
-                SizedBox(height: spacing.xs),
-                Text(
-                  footerHint!,
-                  style: TextStyle(
-                    color: colors.secondaryText,
-                    fontSize: 10,
-                    height: 1.3,
-                  ),
-                ),
-              ],
             ],
           ),
         ),
       ),
+    );
+    if (onTap == null) return row;
+    return Semantics(
+      button: true,
+      expanded: hasExpandedChild ? expanded : null,
+      child:
+          detailHint == null ? row : Tooltip(message: detailHint!, child: row),
     );
   }
 }
@@ -203,12 +147,7 @@ class ResearchWorkflowItem extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          RunningStatusDot(
-            color: statusColor,
-            isRunning: isRunning,
-            size: 6,
-            margin: EdgeInsets.only(top: spacing.xs),
-          ),
+          ActionMark(glyph: ActionGlyph.process, running: isRunning),
           SizedBox(width: spacing.sm),
           Expanded(
             child: Column(
@@ -218,9 +157,7 @@ class ResearchWorkflowItem extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                  style: context.uiType(13, weight: FontWeight.w600),
                 ),
                 if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
                   SizedBox(height: spacing.xxs),
@@ -228,10 +165,7 @@ class ResearchWorkflowItem extends StatelessWidget {
                     subtitle!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.secondaryText,
-                          height: 1.35,
-                        ),
+                    style: context.uiType(13, color: colors.secondaryText),
                   ),
                 ],
               ],
@@ -328,29 +262,33 @@ Color aggregateWorkflowStatusColor(
     (step) => step.status == ToolWorkflowStepStatus.running,
   );
   if (hasRunning) {
-    return workflowStatusColor(context, const ToolWorkflowStep(
-      stepId: '',
-      turnId: '',
-      toolName: '',
-      title: '',
-      summary: '',
-      status: ToolWorkflowStepStatus.running,
-      requiresConfirmation: false,
-    ));
+    return workflowStatusColor(
+        context,
+        const ToolWorkflowStep(
+          stepId: '',
+          turnId: '',
+          toolName: '',
+          title: '',
+          summary: '',
+          status: ToolWorkflowStepStatus.running,
+          requiresConfirmation: false,
+        ));
   }
   final hasAwaiting = steps.any(
     (step) => step.status == ToolWorkflowStepStatus.awaitingConfirmation,
   );
   if (hasAwaiting) {
-    return workflowStatusColor(context, const ToolWorkflowStep(
-      stepId: '',
-      turnId: '',
-      toolName: '',
-      title: '',
-      summary: '',
-      status: ToolWorkflowStepStatus.awaitingConfirmation,
-      requiresConfirmation: false,
-    ));
+    return workflowStatusColor(
+        context,
+        const ToolWorkflowStep(
+          stepId: '',
+          turnId: '',
+          toolName: '',
+          title: '',
+          summary: '',
+          status: ToolWorkflowStepStatus.awaitingConfirmation,
+          requiresConfirmation: false,
+        ));
   }
   final hasFailed = steps.any(
     (step) => step.status == ToolWorkflowStepStatus.failed,
@@ -359,15 +297,17 @@ Color aggregateWorkflowStatusColor(
     (step) => step.status == ToolWorkflowStepStatus.cancelled,
   );
   if (hasFailed || hasCancelled) {
-    return workflowStatusColor(context, const ToolWorkflowStep(
-      stepId: '',
-      turnId: '',
-      toolName: '',
-      title: '',
-      summary: '',
-      status: ToolWorkflowStepStatus.failed,
-      requiresConfirmation: false,
-    ));
+    return workflowStatusColor(
+        context,
+        const ToolWorkflowStep(
+          stepId: '',
+          turnId: '',
+          toolName: '',
+          title: '',
+          summary: '',
+          status: ToolWorkflowStepStatus.failed,
+          requiresConfirmation: false,
+        ));
   }
   return workflowStatusColor(context, steps.last);
 }

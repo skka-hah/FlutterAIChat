@@ -1,0 +1,83 @@
+23853cd,bb38d55	仅交付选项不同的重复调用会触发第二次生成	test/services/agent_planner_service_test.dart	AgentPlannerService output-only delivery delivery metadata alone cannot cause a second generation	相同生成参数仅执行一次，交付选项不改变操作身份
+bb38d55	过滤无效工具后缺失对应的调用结果	test/services/turn_harness_test.dart	TurnHarness partial decisions filtered provider calls only executes valid calls and pairs filtered ids in order	只执行有效调用，按原始 ID 顺序补齐结果
+bb38d55	一批工具中途失败会丢失已完成的工作	test/services/turn_harness_test.dart	TurnHarness partial decisions keeps successful work and pairs failed and unexecuted calls	保留成功结果并分别关闭失败和未执行的调用
+bb38d55	等待确认时提前关闭同批次的其余调用	test/services/turn_harness_test.dart	TurnHarness partial decisions filtered provider calls defers filtered and unstarted siblings until confirmation	确认后才补齐被过滤及未启动的结果
+bb38d55	过期的确认仍可能重复执行已处理的调用	test/services/turn_harness_test.dart	TurnHarness partial decisions closes a pending call before skipped calls and ignores stale confirmation	先关闭等待中的调用，再次确认不再执行
+bb38d55	确认后工具没有返回结果时循环无法按上限结束	test/services/turn_harness_test.dart	TurnHarness resumeAfterConfirmation fails the turn when resumed tool returns no result at failure limit	达到失败上限后进入失败终态
+e0c77a2,59bb515	压缩执行中的对话后遗失尚未完成的用户请求	test/services/turn_harness_auto_compaction_restart_test.dart	keeps accepted changes across consecutive auto-compactions	压缩后继续执行时仍携带原始请求
+59bb515	压缩后重放过长请求会重新挤占上下文	test/services/session_context_service_active_turn_compaction_test.dart	SessionContextService active-turn compaction does not replay empty, oversized, or already summarized requests	保留超长请求首尾，跳过已纳入摘要的请求
+e0c77a2	验收记录遗漏同一请求在压缩前的工具操作	test/integration/chat_send_live/latest_request_ledger_test.dart	snapshot includes only adjacent continuations of the same request	合并相邻续接回合，并停在上一条独立请求边界
+3e476ff	缺失或未知的工具状态被当成成功	test/models/tool/tool_invocation_test.dart	ToolResult missing or unsupported status is never success	两类异常状态都不能表示成功
+3e476ff	搜索服务返回异常结构时误报没有搜索结果	test/services/default_tool_adapters_test.dart	default tool adapters malformed web responses do not turn into negative search results	区分解析失败与有效空结果
+3e476ff	单个网页下载卡住会阻塞整批工具	test/services/default_tool_adapters_test.dart	default tool adapters a stalled download releases the batch without closing other calls	超时后释放批次并保留其余请求
+3e476ff	网页二次处理超时丢失可用原文或标错来源	test/services/default_tool_adapters_test.dart	default tool adapters side processing timeout retains original text with correct provenance	保留原文并标明未完成二次处理
+3e476ff	回退到网页原文时文本量不受约束	test/services/tool_result_context_projector_test.dart	bounds raw webpage fallback without clipping a focused extraction	限制原文长度并保留定向摘取的结果
+3e476ff	空目录与查询失败在模型上下文中无法区分	test/services/file_tools/file_tool_discovery_service_test.dart	FileToolDiscoveryService empty directory and failed lookups remain different in the planner	目录为空和路径无效产生不同结果
+3e476ff	内容搜索将扫描提前结束和匹配文本截断混为一谈	test/services/file_tools/file_tool_discovery_service_test.dart	FileToolDiscoveryService Grep distinguishes a stopped scan from clipped match text	分别断言扫描状态和单行截断状态
+3e476ff	网页重定向后丢失最终来源或重复返回分段	test/services/tool_result_context_projector_test.dart	webpage keeps the final source and additional chunks without duplicates	保留最终来源和不同文本段
+3e476ff,3575a6f,16703d4	工具载荷为空时界面摘要被当成工具证据	test/services/session_context_projector_test.dart	SessionContextProjector empty tool payloads stay empty even if UI event content is available	存在界面文本时也保持模型侧空载荷
+1d3a099	Chat Completions 多图输入只发送第一张	test/models/llm/configurable_http_llm_test.dart	image input payloads chat completions keeps every photo in planner and direct sends in order	规划和直接发送均按输入顺序保留所有照片
+4899205	Chat Completions 请求携带不支持的缓存保留参数	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision chat completions streaming planner assembles completed tool call decision	检查实际流式请求不含 prompt_cache_retention
+4899205	Responses 缓存保留提示拼写无效	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision responses planner emits cache hints by default	检查发出的缓存保留值为 in_memory
+75606e5,3575a6f,16703d4	工具返回的结构化内容被压缩成展示摘要	test/services/session_context_projector_test.dart	SessionContextProjector projects tool result from structured payload instead of summary-only text	模型接收结构化工具载荷中的原始事实
+75606e5	读取文件结果无法区分页尾、截断行和空文件	test/services/tool_result_context_projector_test.dart	Read distinguishes a page, a clipped final line and empty input	验证分页范围、尾行截断和空内容
+75606e5	目录和文件搜索结果使用了错误字段	test/services/tool_result_context_projector_test.dart	uses actual directory, glob and grep output schemas	按目录、路径匹配和内容搜索的实际返回结构投影
+75606e5	历史搜索结论丢失可追溯的来源	test/services/tool_result_context_projector_test.dart	history preserves source attribution and distinguishes no results	匹配保留来源，同时区分零命中
+3e476ff	文件操作回执混入其他操作的结果字段	test/services/tool_result_context_projector_test.dart	file receipts preserve only facts from the relevant operation	按操作类型检查回执中允许出现的事实
+75606e5,3e476ff	失败调用因携带部分数据被描述为成功	test/services/tool_result_context_projector_test.dart	partial payload never turns a failed call into a successful result	失败状态优先于不完整的有效载荷
+75606e5,3e476ff	缺少对应创建回执仍声称外部操作成功	test/services/tool_result_context_projector_test.dart	only a matching creation receipt verifies an external action	只有与操作匹配的创建回执才可证实成功
+75606e5	取消分享仍被当作已经送达	test/services/default_tool_adapters_test.dart	default tool adapters dismissed share sheet ends the call without implying delivery	关闭分享面板后结束调用且不宣称送达
+0741d5f	网页搜索的长摘要未经限长即占用规划上下文	test/services/tool_result_context_projector_test.dart	web_search preserves sources and limits only long planner excerpts	保留来源和短摘要，仅限制超长摘录且不改变原始结果
+5fa3083	文件读记录被其他会话复用为写入前提	test/services/file_tools/file_tool_write_service_test.dart	FileToolWriteService a different session cannot reuse the first session read	另一会话未读取文件时不能沿用第一会话的记录
+5fa3083	并行修改工具信任设置会相互覆盖	test/repositories/app_settings_repository_test.dart	concurrent trust changes preserve both tools	两个并发写入的工具设置同时保留
+5fa3083,387b7c0	单个会话等待工具确认会阻塞其他会话	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration another session completes while A waits for tool confirmation	等待确认期间另一会话可独立完成
+5fa3083,387b7c0	重叠执行时切换会话会将停止操作发送到错误任务	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration sessions overlap, switching retains preview and stop targets one run	验证切换后预览仍属于各自会话且仅取消目标任务
+f0d16b7	助手消息在续接时被重复投影为用户输入	test/services/session_context_service_test.dart	SessionContextService buildPlannerCarriers keeps assistant snapshot but skips current-turn assistantPlannerMessage before toolResult continuation	保留助手快照且不重复插入同一规划文本
+b9a453b	精简的 Responses 生命周期事件无法通过 SDK 解析	test/models/llm/runtime/openai_responses_runtime_test.dart	normalizes slim response lifecycle events before sdk parsing	缺字段的生命周期事件能正常解析
+b9a453b	Responses 输出事件缺少严格文本字段时解析中断	test/models/llm/runtime/openai_responses_runtime_test.dart	normalizes output text content when sdk-required text fields are missing	缺字段时仍解析输出文本
+13cedc9	Responses 已完成函数调用缺少条目 ID 导致预览丢失	test/models/llm/runtime/openai_responses_runtime_test.dart	keeps preview deltas when response.completed function_call item misses strict sdk id field	缺少 SDK 要求的 id 时保留已接收的增量
+ad1997c	续接 Responses 请求重放不支持的原始推理项	test/models/llm/adapters/sdk_responses_adapter_test.dart	responses planner replay skips reasoning items from raw assistant output	检查规划重放的请求不包含原始推理项
+5b6618c	Responses 非流式返回的消息结构与 SDK 不兼容	test/models/llm/runtime/openai_responses_runtime_test.dart	executes non-stream responses through sdk after normalizing provider message shape	非标准消息经规范化后能被 SDK 解析
+5b6618c	Responses 失败事件缺少整数字段时无法解析	test/models/llm/runtime/openai_responses_runtime_test.dart	normalizes response.failed payload when provider omits strict sdk integer fields	稀疏错误事件仍能映射为失败
+ceb1ad5,3a6e9ad,91fd891	按固定模型表估算预算时忽略服务方实际输入上限	test/services/session_token_budget_service_test.dart	SessionTokenBudgetService derives planner budget from resolved model capability and policy	目录给定的窗口与更小的输入限制分别生效
+ceb1ad5	Responses 适配器未向服务方传递规划输出预算	test/models/llm/adapters/sdk_responses_adapter_test.dart	writes max_output_tokens into responses payload	请求载荷中的 max_output_tokens 与配置一致
+631440f	已执行工具占满当前回合上下文仍无法触发压缩	test/services/session_context_service_active_turn_compaction_test.dart	SessionContextService active-turn compaction detects active-turn compaction candidate when current transcript exceeds trigger	当前记录超过触发值时计算压缩边界
+645aa78	后续流片段省略工具名称和 ID 时错误开启新调用	test/models/llm/runtime/chat_completions_stream_event_adapter_test.dart	continues the same tool block when later chunks omit tool id and name	后续参数继续写入同一个工具块
+645aa78	无协议后缀的网关地址使显式 API 风格丢失	test/services/session_llm_config_resolver_test.dart	builds LLMConfig from a session runtime config and provider catalog	会话配置和附加参数都保留指定的 Anthropic 风格
+d08c573	SDK 重复拼接已带完整路径的接口地址	test/models/llm/runtime/provider_history_regression_test.dart	SDK execution preserves prefixed full endpoints without duplicating paths	按实际请求检查网关前缀和完整接口路径
+5ee2c28	文件搜索结果使用不统一的路径根	test/services/file_tools/file_tool_discovery_service_test.dart	FileToolDiscoveryService glob returns sandbox-relative matches only	路径匹配结果均为沙盒内以斜杠开头的逻辑路径
+b53fc6f	不兼容的 Responses 完成包使已接收预览消失	test/models/llm/runtime/openai_responses_runtime_test.dart	keeps preview deltas when response.completed payload is provider-incompatible	终包不兼容时先前增量仍可用
+61fd808	新增 Anthropic 请求类型后序列化分支不完整	@analyze	-	Dart 检查密封请求类型的 switch 是否穷尽
+96d902b,7a98b16	规划续接时丢失与工具结果对应的助手调用快照	test/services/session_context_service_test.dart	SessionContextService buildPlannerCarriers keeps current-turn chat-completions tool snapshot paired with tool result carrier	当前轮次的快照与工具结果成对送入规划器
+96d902b,7a98b16	确认后工具结果丢失服务方调用 ID	test/services/turn_harness_test.dart	TurnHarness resumeAfterConfirmation persists providerCallId on tool result events for continuation pairing	确认恢复后结果事件仍带原调用 ID
+1ebeed9,88e693c	工具处理器缺失上下文契约成员导致编译失败	@analyze	-	静态分析阻止缺失接口成员和访问未定义字段
+c771e9a,dbbdda1,ffe26da	流式工具参数不完整会使整次规划失败	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision anthropic streaming planner keeps decision on incomplete tool args	无效参数不丢弃其余决策
+c771e9a,dbbdda1,ffe26da	Anthropic 保活事件中断规划解析	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision anthropic streaming planner should tolerate ping keepalive chunks	夹有 ping 事件的流能生成有效规划
+91c1d60,aec606b	用户自定义提示被同时写入静态规则和动态约束	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator user prompt stays separate from base rules in the turn config	发送请求时只有用户约束字段携带自定义提示
+b54013a,1adae9c,1ca97f8,8d51b83	并发流式工具调用按片段位置而非服务方索引拼接	test/models/llm/runtime/provider_history_regression_test.dart	interleaved argument fragments follow provider indices across chunks	交错且倒序完成的两次调用仍各自保留正确 ID 和参数
+1ca97f8,8d51b83,41ffe75,d6b076c	无索引参数增量被分配给错误的工具调用	test/models/llm/streaming_decision_accumulator_test.dart	StreamingDecisionAccumulator keeps anonymous argument deltas attached to latest unfinished indexed tool call	匿名增量追加到最近未完成的索引调用
+0675b71,a734434	续接时重复发送独立的工具历史和对话记录	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision chat completions decision relies on transcript replay only	Chat Completions 仅重放追加式对话记录
+8035ce2,26ee8c7	流式拼接丢弃纯空白增量破坏 Markdown	test/models/llm/streaming_decision_accumulator_test.dart	StreamingDecisionAccumulator preserves whitespace-only deltas inside assistant markdown	增量拼接后逐字保留空白
+8035ce2,26ee8c7	分段文本合并时丢失 Markdown 行间空白	test/models/llm/openai_tool_loop_adapter_test.dart	SdkChatCompletionsAdapter.parseDecision preserves markdown whitespace across split content parts	按完整文本检查内容分段之间的换行和空格
+e96357b,4c3a59c	Anthropic 增量 JSON 片段边界丢失空格	test/models/llm/runtime/provider_history_regression_test.dart	Anthropic partial JSON preserves whitespace at chunk boundaries	解析后的工具参数保留字符串中的空格
+6d2af0f,5f6570e	固定输出预算忽略模型系列的不同限制	test/models/llm/configurable_http_llm_test.dart	request budget planner output follows family policy before provider caps	注入两个不同的模型系列预算，逐项核对规划请求采用的输出上限
+3219fa9,58336f1	工具从提议到执行阶段丢失原始调用 ID	test/services/decision_tool_call_executor_test.dart	DefaultDecisionToolCallExecutor preserves provider call id from proposed to running and result	提议、运行和结果阶段始终使用同一调用 ID
+0fde9ae,e3b4584,57cfdaa,fb055ee	并发追加同一轮事件时序号冲突并覆盖记录	test/repositories/chat_event_repository_test.dart	ChatEventRepository concurrent append methods preserve every event with unique sequence	并发追加后事件完整且序号唯一
+49c6518,35f41ac	历史工具记录重放时丢失服务方原始调用标识	test/models/llm/adapters/continuation_history_regression_test.dart	Anthropic SDK keeps signed thinking and groups all adjacent results	Anthropic 历史调用和结果复用同一原始调用标识
+0c556af,4a1f0b5,1208da8,092bb33,85c90f6,557969a	Responses 交互续接依赖服务端已存储的响应	test/models/llm/adapters/continuation_history_regression_test.dart	Responses SDK pairs interaction output by call id without server state	不使用服务端历史，按原调用 ID 回放交互结果
+9af886c,c74df24	规划器没有终态决策时对话静默结束	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration chat send flow projects visible failure for planner_no_terminal_decision	没有终态决策时投影明确的失败信息
+8f97ec2,578f346	确认后工具出错导致规划循环提前中止	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration resumed confirmation loop preserves tool error payload and still reaches final response	保留错误载荷且能继续生成最终答复
+6e2fb5e,8bbcd02	同一步并发调用丢失共同的响应标识	test/services/decision_tool_call_executor_test.dart	DefaultDecisionToolCallExecutor preserves provider response id on concurrent assistant tool calls	多个调用保留服务方的响应 ID
+53e8c91,e2f9118	默认循环上限过低误中止正常长任务	test/services/turn_harness_test.dart	TurnHarness default AgentLoopLimits does not block high-count turns	多步任务在默认限制下可继续执行
+53e8c91,e2f9118	达到执行上限后发送状态未复位	test/providers/chat_controller_tool_flow_test.dart	ChatController.sendMessage tool flow agent loop 达到迭代上限时会显示明确收口提示并复位发送状态	达到迭代上限会展示失败提示并复位发送状态
+8290145,acf8646	读取网页时注册表未向抓取器传递提取要求	test/tools/default_tool_runtime_registry_test.dart	default registry passes the webpage extraction prompt to the fetcher	通过默认注册表检查抓取器收到的提示、地址和会话
+ed3a853,983d130	每次追加事件都重新读取整轮历史	test/repositories/runtime_event_persistence_test.dart	appending events asks storage for sequence without reading history	通过存储获取序号，追加操作不读取历史列表
+26de70e,3ae7772,0fde9ae,e3b4584	Anthropic 续接丢失签名推理或拆散相邻工具结果	test/models/llm/adapters/continuation_history_regression_test.dart	Anthropic SDK keeps signed thinking and groups all adjacent results	保留签名并在同一条用户消息中按 ID 提交多个结果
+57182c8,786fcae,96d902b,7a98b16	MiniMax 续接请求中工具结果没有紧随对应调用	test/models/llm/adapters/sdk_chat_completions_adapter_test.dart	SdkChatCompletionsAdapter.buildPlannerPayloadFromCarriers keeps assistant tool_calls paired with following tool result messages for chat completions continuation	检查 Chat Completions 消息顺序和调用配对
+12c8eea,52bd582	规划器已返回最终答案后又生成兜底回复	test/services/turn_harness_test.dart	TurnHarness direct terminal planner answer does not stream an extra final answer	直接终态答案不触发二次生成
+3d252dc,b395450	规划器另行计算工具可见性导致与执行策略不一致	test/services/planner_tool_exposure_service_test.dart	PlannerToolExposureService planner exposure 只消费 ToolAccessSnapshot，不再额外依赖 blocked name set	规划器仅按统一的工具访问快照决定可见性
+fb82687,802039f	运行时未注入工具访问策略服务	-	-	执行器有策略校验测试，尚未验证应用启动时的依赖装配
+fb82687,802039f	Web 资源包缺少配置时未读取托管路径	-	-	离线 VM 测试不执行浏览器的网络回退分支
+2a61d84,181fd84	未完成的历史轮次被送入新请求	test/services/session_context_service_test.dart	SessionContextService keeps current turn separate from recent completed turns	仅纳入已完成历史，当前轮次单独处理
+b038c56,8a36b81	模型请求遗漏系统提示	test/services/agent_planner_service_test.dart	AgentPlannerService planNextDecision uses a minimal planner prompt instead of rendering tool policies	规划器提交的首条消息为 system 角色且正文与配置一致
+c35477b,01a309e	空助手答复导致上下文令牌统计崩溃	test/services/session_token_budget_service_test.dart	SessionTokenBudgetService empty assistant replies add zero tokens alongside nonempty history	空答复增加零个令牌，其他历史照常计入

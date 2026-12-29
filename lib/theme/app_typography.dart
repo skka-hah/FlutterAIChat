@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'document_font_preview_scope.dart';
+
 /// Centralized typography roles for the chat experience.
 ///
 /// We keep the product chrome on Anthropic Sans, while the document reader
@@ -7,6 +9,7 @@ import 'package:flutter/material.dart';
 class AppTypography {
   static const String uiFontFamily = 'AnthropicSans';
   static const String codeFontFamily = 'JetBrainsMono';
+  static const String _welcomeFontFamily = 'AIChatWelcomeSerif';
 
   /// Project-safe packaged CJK family used as the durable production fallback.
   static const String documentPackagedCjkFamily = 'NotoSansCJKSC';
@@ -22,7 +25,41 @@ class AppTypography {
     'sans-serif',
   ];
 
+  static String resolveUiFontFamily(BuildContext context) {
+    return DocumentFontPreviewScope.maybeOf(context)?.uiFontFamily ??
+        uiFontFamily;
+  }
+
+  static String resolveDocumentFontFamily(BuildContext context) {
+    return DocumentFontPreviewScope.maybeOf(context)?.documentFontFamily ??
+        uiFontFamily;
+  }
+
+  static List<String> resolveDocumentFontFallback(BuildContext context) {
+    return DocumentFontPreviewScope.maybeOf(context)?.documentFontFallback ??
+        documentFontFallback;
+  }
+
+  /// Display face for the new-conversation greeting.
+  ///
+  /// The bundled serif includes the current greeting. Missing characters use
+  /// the standard UI families so revised copy remains readable.
+  static TextStyle welcomeStyle(BuildContext context, {required Color color}) {
+    return TextStyle(
+      fontFamily: _welcomeFontFamily,
+      fontFamilyFallback: [
+        resolveUiFontFamily(context),
+        ...resolveDocumentFontFallback(context),
+      ],
+      color: color,
+      fontSize: 30,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+    );
+  }
+
   static TextStyle documentStyle({
+    BuildContext? context,
     required Color color,
     required double fontSize,
     required double height,
@@ -30,8 +67,11 @@ class AppTypography {
     FontStyle fontStyle = FontStyle.normal,
   }) {
     return TextStyle(
-      fontFamily: uiFontFamily,
-      fontFamilyFallback: documentFontFallback,
+      fontFamily:
+          context == null ? uiFontFamily : resolveDocumentFontFamily(context),
+      fontFamilyFallback: context == null
+          ? documentFontFallback
+          : resolveDocumentFontFallback(context),
       color: color,
       fontSize: fontSize,
       height: height,
@@ -41,6 +81,7 @@ class AppTypography {
   }
 
   static TextStyle uiStyle({
+    BuildContext? context,
     required Color color,
     required double fontSize,
     required double height,
@@ -49,8 +90,10 @@ class AppTypography {
     double? letterSpacing,
   }) {
     return TextStyle(
-      fontFamily: uiFontFamily,
-      fontFamilyFallback: documentFontFallback,
+      fontFamily: context == null ? uiFontFamily : resolveUiFontFamily(context),
+      fontFamilyFallback: context == null
+          ? documentFontFallback
+          : resolveDocumentFontFallback(context),
       color: color,
       fontSize: fontSize,
       height: height,

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat_event.dart';
@@ -29,12 +30,15 @@ import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../support/pending_interaction_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -234,9 +238,8 @@ void main() {
 
       final groupId =
           await databaseHelper.insertGroup(ChatGroup(title: 'group'));
-      container.read(currentGroupProvider.notifier).state = ChatGroup(
-        id: groupId,
-        title: 'group');
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: groupId, title: 'group');
 
       await container
           .read(chatControllerProvider)
@@ -662,6 +665,12 @@ void main() {
           await databaseHelper.insertGroup(ChatGroup(title: 'group'));
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 9,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingToolConfirmation,
+        userInput: 'fixture',
+      ));
       final confirmationMessage = ChatMessage(
         text: '准备执行工具：创建提醒',
         role: MessageRole.assistant,
@@ -677,10 +686,10 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
-          .read(messagesProvider.notifier)
+          .read(selectedMessagesNotifierProvider)
           .setMessages([confirmationMessage]);
 
       await container
@@ -767,6 +776,12 @@ void main() {
           await databaseHelper.insertGroup(ChatGroup(title: 'group'));
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 13,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingToolConfirmation,
+        userInput: 'fixture',
+      ));
       final confirmationMessage = ChatMessage(
         text: '准备执行工具：搜索历史记录',
         role: MessageRole.assistant,
@@ -782,10 +797,10 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
-          .read(messagesProvider.notifier)
+          .read(selectedMessagesNotifierProvider)
           .setMessages([confirmationMessage]);
 
       await container
@@ -896,6 +911,12 @@ void main() {
           await databaseHelper.insertGroup(ChatGroup(title: 'group'));
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 12,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingToolConfirmation,
+        userInput: 'fixture',
+      ));
       final confirmationMessage = ChatMessage(
         text: '请确认执行工具：写入文件',
         role: MessageRole.assistant,
@@ -914,10 +935,10 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
-          .read(messagesProvider.notifier)
+          .read(selectedMessagesNotifierProvider)
           .setMessages([confirmationMessage]);
 
       await container
@@ -1001,6 +1022,12 @@ void main() {
           await databaseHelper.insertGroup(ChatGroup(title: 'group'));
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 11,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingToolConfirmation,
+        userInput: 'fixture',
+      ));
       final confirmationMessage = ChatMessage(
         text: '准备执行工具：联网搜索',
         role: MessageRole.assistant,
@@ -1016,10 +1043,10 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
-          .read(messagesProvider.notifier)
+          .read(selectedMessagesNotifierProvider)
           .setMessages([confirmationMessage]);
 
       await container
@@ -1091,6 +1118,12 @@ void main() {
           await databaseHelper.insertGroup(ChatGroup(title: 'group'));
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 12,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingToolConfirmation,
+        userInput: 'fixture',
+      ));
       final confirmationMessage = ChatMessage(
         text: '准备执行工具：联网搜索',
         role: MessageRole.assistant,
@@ -1106,10 +1139,10 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
-          .read(messagesProvider.notifier)
+          .read(selectedMessagesNotifierProvider)
           .setMessages([confirmationMessage]);
 
       final future = container
@@ -1160,6 +1193,8 @@ void main() {
             content: '准备执行工具：创建提醒',
             payloadJson: const {
               'toolName': 'create_reminder',
+              'stepId': 1,
+              'providerCallId': 'cancel_1',
               'arguments': {'title': '交周报'},
             },
           ),
@@ -1182,6 +1217,9 @@ void main() {
       await container.read(chatControllerProvider).sendMessage('提醒我交周报');
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
+      final turnId = orchestrator.recordedTurns.single.id!;
+      final stepId = (await databaseHelper.getTurnSteps(turnId)).single.id!;
+      expect(stepId, 1);
       final confirmationMessage = container.read(messagesProvider).firstWhere(
             (message) =>
                 message.contentType == MessageContentType.actionConfirmation,
@@ -1195,7 +1233,22 @@ void main() {
           .read(messagesProvider)
           .firstWhere((message) => message.id == confirmationMessage.id);
       expect(updatedMessage.text, '已取消工具执行');
-      expect(updatedMessage.contentType, MessageContentType.plainText);
+      expect(updatedMessage.contentType, MessageContentType.toolInvocation);
+      expect(updatedMessage.payloadJson?['status'], 'cancelled');
+      expect(updatedMessage.payloadJson?['requiresConfirmation'], isFalse);
+      final saved = (await databaseHelper.getMessagesByGroup(groupId))
+          .singleWhere((item) => item.id == confirmationMessage.id);
+      expect(saved.payloadJson?['status'], 'cancelled');
+      expect((await databaseHelper.getTurnStep(stepId))!.status,
+          ChatTurnStepStatus.skipped);
+      await container
+          .read(chatControllerProvider)
+          .cancelToolInvocation(confirmationMessage);
+      final cancellation = (await databaseHelper.getEventsByTurn(turnId))
+          .singleWhere((e) => e.eventType == ChatEventType.toolError);
+      expect(cancellation.payloadJson?['providerCallId'], 'cancel_1');
+      expect(cancellation.payloadJson?['errorMessage'], 'tool_cancelled');
+      expect((await databaseHelper.getTurn(turnId))!.toolCallCount, 0);
 
       final initialTurnId = traceLogs.firstWhere((entry) =>
           entry['stage'] == ChatTraceStage.sendStart.name)['turnId'] as String;
@@ -1242,10 +1295,9 @@ void main() {
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
 
-      unawaited(
-        container.read(chatControllerProvider).sendMessage('立即显示这条消息'),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final sent =
+          container.read(chatControllerProvider).sendMessage('立即显示这条消息');
+      await orchestrator.firstRunStarted.future;
 
       expect(
         container.read(sendPhaseProvider),
@@ -1262,7 +1314,7 @@ void main() {
       );
 
       runTurnGate.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await sent;
       expect(container.read(sendPhaseProvider), ChatSendPhase.idle);
       expect(container.read(chatSendStateProvider).phase, ChatSendPhase.idle);
       expect(container.read(chatSendStateProvider).isGenerating, isFalse);
@@ -1389,6 +1441,12 @@ void main() {
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
 
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 42,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingUserInteraction,
+        userInput: 'fixture',
+      ));
       const promptPayload = {
         'questions': [
           {
@@ -1406,25 +1464,18 @@ void main() {
         ],
         'agentTurnId': 42,
       };
-      final promptId = await databaseHelper.insertMessage(
-        ChatMessage(
-          text: '请先回答几个问题',
-          role: MessageRole.assistant,
-          status: MessageStatus.completed,
-          contentType: MessageContentType.askUserQuestionPrompt,
-          payloadJson: promptPayload,
-        ),
-        groupId,
-      );
       final promptMessage = ChatMessage(
-        id: promptId,
         text: '请先回答几个问题',
         role: MessageRole.assistant,
         status: MessageStatus.completed,
         contentType: MessageContentType.askUserQuestionPrompt,
         payloadJson: promptPayload,
       );
-      container.read(messagesProvider.notifier).addMessage(promptMessage);
+      promptMessage.id =
+          await insertPendingCard(databaseHelper, promptMessage, groupId);
+      container
+          .read(selectedMessagesNotifierProvider)
+          .addMessage(promptMessage);
 
       await container.read(chatSendCoordinatorProvider).submitQuestionAnswers(
             promptMessage,
@@ -1441,7 +1492,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       final messages = container.read(messagesProvider);
-      final replaced = messages.firstWhere((m) => m.id == promptId);
+      final replaced = messages.firstWhere((m) => m.id == promptMessage.id);
       expect(replaced.contentType, MessageContentType.askUserQuestionResult);
       expect(replaced.text, '已选择：移动端（iOS/Android）');
       expect(replaced.payloadJson?['status'], 'submitted');
@@ -1490,6 +1541,12 @@ void main() {
       container.read(currentGroupProvider.notifier).state =
           ChatGroup(id: groupId, title: 'group');
 
+      await databaseHelper.insertTurn(ChatTurn(
+        id: 42,
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingUserInteraction,
+        userInput: 'fixture',
+      ));
       const promptPayload = {
         'questions': [
           {
@@ -1508,23 +1565,17 @@ void main() {
         'agentTurnId': 42,
       };
       final promptMessage = ChatMessage(
-        id: await databaseHelper.insertMessage(
-          ChatMessage(
-            text: '请先回答几个问题',
-            role: MessageRole.assistant,
-            status: MessageStatus.completed,
-            contentType: MessageContentType.askUserQuestionPrompt,
-            payloadJson: promptPayload,
-          ),
-          groupId,
-        ),
         text: '请先回答几个问题',
         role: MessageRole.assistant,
         status: MessageStatus.completed,
         contentType: MessageContentType.askUserQuestionPrompt,
         payloadJson: promptPayload,
       );
-      container.read(messagesProvider.notifier).addMessage(promptMessage);
+      promptMessage.id =
+          await insertPendingCard(databaseHelper, promptMessage, groupId);
+      container
+          .read(selectedMessagesNotifierProvider)
+          .addMessage(promptMessage);
 
       final future =
           container.read(chatSendCoordinatorProvider).submitQuestionAnswers(
@@ -1543,7 +1594,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       expect(container.read(sendPhaseProvider), isNot(ChatSendPhase.idle));
-      expect(container.read(streamSubscriptionProvider), isNotNull);
+      expect(
+          container
+              .read(agentRunManagerProvider)
+              .mainTurnForGroup(groupId)
+              ?.turnId,
+          42);
 
       resumeQuestionGate.complete();
       await future;
@@ -1705,7 +1761,7 @@ void main() {
           'agentTurnId': 9,
         },
       );
-      container.read(messagesProvider.notifier).setMessages([
+      container.read(selectedMessagesNotifierProvider).setMessages([
         staleMessage.copyWith(
           text: '正在执行工具：编辑文件',
           contentType: MessageContentType.toolInvocation,
@@ -1914,7 +1970,8 @@ int _testDatabaseCounter = 0;
 DatabaseHelper _createTestDatabaseHelper() {
   _testDatabaseCounter += 1;
   return DatabaseHelper(
-    databaseName: 'chat_controller_tool_flow_test_$_testDatabaseCounter.db',
+    databaseName:
+        'chat_controller_tool_flow_test_${DateTime.now().microsecondsSinceEpoch}_$_testDatabaseCounter.db',
   );
 }
 
@@ -1937,7 +1994,8 @@ ProviderContainer _createContainer({
       ),
       if (coordinator != null)
         chatSendCoordinatorProvider.overrideWith((ref) => coordinator),
-      if (harness != null) turnHarnessProvider.overrideWith((ref) => harness),
+      if (harness != null)
+        turnHarnessFactoryProvider.overrideWith((ref) => (_) => harness),
       if (sessionCoordinator != null)
         chatSessionCoordinatorProvider
             .overrideWith((ref) => sessionCoordinator),
@@ -2002,6 +2060,8 @@ class _FakeChatService extends ChatService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     confirmedTrustFlags.add(trustTool);
@@ -2019,9 +2079,11 @@ class _FakeTurnHarness extends TurnHarness {
   final List<int> resumedTurnIds = [];
   final List<int> resumedQuestionTurnIds = [];
   final List<bool> resumedTrustFlags = [];
+  // The test controls both sides of the preparation boundary, even on a
+  // slow runner. Await the send before disposing its provider container.
+  final firstRunStarted = Completer<void>();
   final Completer<void>? runTurnGate;
   final Completer<void>? resumeQuestionGate;
-  final Completer<void>? resumeGate;
   final Object? runTurnError;
   final String? runTurnFailureCode;
 
@@ -2032,7 +2094,6 @@ class _FakeTurnHarness extends TurnHarness {
     this.resumedQuestionEvents = const [],
     this.runTurnGate,
     this.resumeQuestionGate,
-    this.resumeGate,
     this.runTurnError,
     this.runTurnFailureCode,
   }) : super(
@@ -2055,6 +2116,7 @@ class _FakeTurnHarness extends TurnHarness {
     required ChatConfig config,
   }) async* {
     recordedTurns.add(turn);
+    if (!firstRunStarted.isCompleted) firstRunStarted.complete();
     final gate = runTurnGate;
     if (gate != null) {
       await gate.future;
@@ -2064,6 +2126,21 @@ class _FakeTurnHarness extends TurnHarness {
       throw error;
     }
     for (final event in events) {
+      if (event.eventType == ChatEventType.assistantToolConfirmation) {
+        await ChatTurnRepository(databaseHelper)
+            .markAwaitingToolConfirmation(turn.id!);
+        yield await recordPendingRequest(
+          databaseHelper,
+          ChatMessage(
+            text: event.content!,
+            role: MessageRole.assistant,
+            contentType: MessageContentType.actionConfirmation,
+            payloadJson: {...?event.payloadJson, 'agentTurnId': turn.id},
+          ),
+          turn.groupId,
+        );
+        continue;
+      }
       yield ChatEvent(
         turnId: turn.id ?? event.turnId,
         groupId: turn.groupId,
@@ -2094,11 +2171,12 @@ class _FakeTurnHarness extends TurnHarness {
   }) async* {
     resumedTurnIds.add(turnId);
     resumedTrustFlags.add(trustTool);
-    final gate = resumeGate;
-    if (gate != null) {
-      await gate.future;
-    }
+    final repository = ChatTurnRepository(databaseHelper);
+    await repository.markRunning(turnId);
     for (final event in resumedEvents) {
+      if (event.eventType == ChatEventType.assistantToolConfirmation) {
+        await repository.markAwaitingToolConfirmation(turnId);
+      }
       yield ChatEvent(
         turnId: turnId,
         groupId: event.groupId,
@@ -2121,6 +2199,7 @@ class _FakeTurnHarness extends TurnHarness {
     required ChatConfig config,
   }) async* {
     resumedQuestionTurnIds.add(turnId);
+    await ChatTurnRepository(databaseHelper).markRunning(turnId);
     final gate = resumeQuestionGate;
     if (gate != null) {
       await gate.future;
@@ -2292,7 +2371,7 @@ class _FakeChatSessionCoordinator implements ChatSessionCoordinator {
   }
 
   @override
-  Future<void> loadMoreMessages() async {
+  Future<void> loadMoreMessages({bool newer = false}) async {
     loadMoreMessagesCalls += 1;
   }
 
@@ -2300,9 +2379,6 @@ class _FakeChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> selectGroup(ChatGroup group) async {
     selectedGroups.add(group);
   }
-
-  @override
-  Future<void> syncDraftGroupProviderStyle() async {}
 
   @override
   Future<void> deleteGroup(int id) async {
@@ -2320,12 +2396,12 @@ class _FakeChatSummaryController implements ChatSummaryController {
   int cancelTimerCalls = 0;
 
   @override
-  void cancelAutoSummaryTimer() {
+  void cancelAutoSummaryTimer({int? groupId}) {
     cancelTimerCalls += 1;
   }
 
   @override
-  void scheduleAutoSummary() {}
+  void scheduleAutoSummary({int? groupId}) {}
 
   @override
   Future<String?> summarizeAndUpdateTitle() async {

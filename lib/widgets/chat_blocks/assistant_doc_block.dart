@@ -42,9 +42,9 @@ class AssistantDocBlock extends StatelessWidget {
       opacity: 1,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          spacing.md - 1,
+          spacing.sm,
           0,
-          spacing.md - 1,
+          spacing.sm,
           spacing.xxs,
         ),
         child: SizedBox(
@@ -56,20 +56,15 @@ class AssistantDocBlock extends StatelessWidget {
                 Text(
                   label!,
                   style: AppTypography.uiStyle(
+                    context: context,
                     color: colors.secondaryText,
-                    fontSize: 9,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     height: 1.0,
                     letterSpacing: 0.5,
                   ),
                 ),
                 SizedBox(height: spacing.xxs),
-                Container(
-                  height: 1,
-                  width: 14,
-                  color: colors.divider.withValues(alpha: 0.36),
-                ),
-                SizedBox(height: spacing.xs),
               ],
               if ((reasoningText ?? '').trim().isNotEmpty)
                 ReasoningSection(
@@ -78,14 +73,15 @@ class AssistantDocBlock extends StatelessWidget {
                   initiallyExpanded: reasoningInitiallyExpanded,
                   onExpansionChanged: onReasoningExpansionChanged,
                 ),
-              StableMarkdownBlock(
-                cacheKey: markdownCacheKey ??
-                    'doc:${label ?? 'analysis'}:${text.hashCode}',
-                child: FlutterMarkdownImpl(
-                  data: text,
-                  selectable: selectable,
+              if (text.trim().isNotEmpty)
+                StableMarkdownBlock(
+                  cacheKey: markdownCacheKey ??
+                      'doc:${label ?? 'analysis'}:${text.hashCode}',
+                  child: FlutterMarkdownImpl(
+                    data: text,
+                    selectable: selectable,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

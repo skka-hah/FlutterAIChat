@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
-import 'package:ai_chat/services/model_capability_sources/catalog_model_capability_source.dart';
+import 'package:ai_chat/services/model_capability_sources/deepseek_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/gemini_model_capability_source.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
@@ -36,6 +36,7 @@ import 'llm_config.dart';
 import 'llm_request_purpose.dart';
 import 'llm_request_options.dart';
 import 'llm_usage_extractor.dart';
+import 'model_features.dart';
 import 'planner_invariant_validator.dart';
 import 'streaming_decision_accumulator.dart';
 import 'streaming_message_event.dart';
@@ -45,11 +46,11 @@ import 'runtime/openai_responses_runtime.dart';
 import 'runtime/protocol_request_spec.dart';
 import 'runtime/protocol_runtime_registry.dart';
 
-class ConfigurableHttpLLM
-    implements
-        BaseLLM,
-        PlannerRuntimeStreamingCapable,
-        RuntimeConfigurableBaseLlm {
+class _PlannerRequestCancelled implements Exception {
+  const _PlannerRequestCancelled();
+}
+
+class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
   static const String _tag = 'ConfigurableHttpLLM';
   // Architecture:
   // - docs/architecture/append-only-transcript.md
@@ -93,7 +94,6 @@ class ConfigurableHttpLLM
     Map<String, dynamic>? data,
   }) _traceEmitter;
   final Duration Function(int attempt) _retryDelayBuilder;
-  PlannerRuntimeStreamListener? _plannerRuntimeStreamListener;
 
   ConfigurableHttpLLM({
     required AppSettingsRepository settingsRepository,
@@ -157,17 +157,10 @@ class ConfigurableHttpLLM
           budgetRegistry: _modelBudgetRegistry,
           providerSources: [
             AnthropicModelCapabilitySource(),
+            DeepSeekModelCapabilitySource(),
             GeminiModelCapabilitySource(),
           ],
-          catalogSource: CatalogModelCapabilitySource(),
         );
-  }
-
-  @override
-  void setPlannerRuntimeStreamListener(
-    PlannerRuntimeStreamListener? listener,
-  ) {
-    _plannerRuntimeStreamListener = listener;
   }
 
   ApiStyleAdapter _adapterFor(ApiStyle apiStyle) {
@@ -346,13 +339,25 @@ class ConfigurableHttpLLM
     void Function(LlmRetryProgress progress)? onRetryScheduled,
   }) async {
     LLMConfig? runtimeConfig;
+    final run = config.run;
+    final planner = run?.plannerRequest;
+    final cancellation =
+        planner?.cancellationRequested ?? run?.cancellationRequested;
+    bool isCancelled() =>
+        planner?.isCancellationRequested == true ||
+        run?.isCancellationRequested == true;
+    if (isCancelled()) return null;
     try {
       const PlannerInvariantValidator().validate(
         carriers: carriers,
         activeApiStyle: activeApiStyle,
         currentTurnRunning: currentTurnRunning,
       );
-      runtimeConfig = await _resolveRuntimeConfigFor(config);
+      runtimeConfig = await _untilCancelled<LLMConfig>(
+        _resolveRuntimeConfigFor(config),
+        cancellation,
+      );
+      if (isCancelled()) return null;
       _validateRuntimeConfig(runtimeConfig);
       final apiStyle = _resolveApiStyle(runtimeConfig);
       if (_toProviderStyle(apiStyle) != activeApiStyle) {
@@ -385,8 +390,9 @@ class ConfigurableHttpLLM
         carriers: carriers,
         config: config,
         modelName: modelName,
-        availableTools: availableTools,
-        parallelToolCalls: true,
+        availableTools:
+            requestOptions.supportsTools == false ? const [] : availableTools,
+        parallelToolCalls: requestOptions.allowParallelTools,
         runtimeConfig: runtimeConfig,
         requestOptions: requestOptions,
       );
@@ -398,7 +404,12 @@ class ConfigurableHttpLLM
           requestSpec: requestSpec,
           traceContext: traceContext,
           onRetryScheduled: onRetryScheduled,
+          onRuntimeStream: config.onPlannerRuntimeStream,
+          cancellation: cancellation,
+          isCancelled: isCancelled,
         );
+        // The iterator may have accumulated an incomplete text or tool call.
+        if (isCancelled()) return null;
         final streamedDecision = streamedResult.decision;
         if (streamedDecision == null) {
           Logger.w(
@@ -413,16 +424,22 @@ class ConfigurableHttpLLM
         );
       }
       _emitRequestStart(traceContext, payload);
-      Logger.i(_tag, 'native planner 请求体: ${jsonEncode(payload)}');
+      Logger.i(_tag, 'native planner 请求体: ${_requestLog(payload)}');
       final execution = await _performRetriableMainFlowRequest(
         label: 'native_planner',
         onRetryScheduled: onRetryScheduled,
-        operation: () => _runtimeRegistry.runtimeFor(apiStyle).execute(
-              requestSpec: requestSpec,
-              runtimeConfig: runtimeConfig!,
-              timeout: _plannerRequestTimeout,
-            ),
+        cancellation: cancellation,
+        isCancelled: isCancelled,
+        operation: () => _untilCancelled(
+          _runtimeRegistry.runtimeFor(apiStyle).execute(
+                requestSpec: requestSpec,
+                runtimeConfig: runtimeConfig!,
+                timeout: _plannerRequestTimeout,
+              ),
+          cancellation,
+        ),
       );
+      if (isCancelled()) return null;
       final decoded = execution.rawResponseJson;
       Logger.i(_tag, 'native planner 响应体: ${jsonEncode(decoded)}');
       if (decoded.isEmpty) {
@@ -468,7 +485,10 @@ class ConfigurableHttpLLM
         providerStyle: _toProviderStyle(apiStyle),
         modelName: modelName,
       );
+    } on _PlannerRequestCancelled {
+      return null;
     } catch (e, stackTrace) {
+      if (isCancelled()) return null;
       Logger.w(
         _tag,
         'native planner 请求失败: ${_previewBody(e.toString())}',
@@ -491,27 +511,45 @@ class ConfigurableHttpLLM
     }
   }
 
+  // A client may not implement HTTP abortion or may still be unwinding its
+  // response. Stop waiting now and keep observing any late error.
+  Future<T> _untilCancelled<T>(Future<T> pending, Future<void>? cancellation) {
+    if (cancellation == null) return pending;
+    return Future.any<T>([
+      pending,
+      cancellation.then<T>((_) => throw const _PlannerRequestCancelled()),
+    ]);
+  }
+
   Future<_StreamingPlannerAttemptResult> _planTurnDecisionStreaming({
     required LLMConfig runtimeConfig,
     required ApiStyle apiStyle,
     required ProtocolRequestSpec requestSpec,
     required _RequestTraceContext traceContext,
     void Function(LlmRetryProgress progress)? onRetryScheduled,
+    PlannerRuntimeStreamListener? onRuntimeStream,
+    Future<void>? cancellation,
+    required bool Function() isCancelled,
   }) async {
     final streamingPayload = _requestSpecToJsonMap(requestSpec);
     _emitRequestStart(traceContext, streamingPayload);
     Logger.i(
       _tag,
-      'native planner streaming 请求体: ${jsonEncode(streamingPayload)}',
+      'native planner streaming 请求体: ${_requestLog(streamingPayload)}',
     );
     return _performRetriableMainFlowRequest(
       label: 'native_planner',
       onRetryScheduled: onRetryScheduled,
+      cancellation: cancellation,
+      isCancelled: isCancelled,
       operation: () => _runStreamingPlannerAttempt(
         runtimeConfig: runtimeConfig,
         apiStyle: apiStyle,
         requestSpec: requestSpec,
         traceContext: traceContext,
+        onRuntimeStream: onRuntimeStream,
+        cancellation: cancellation,
+        isCancelled: isCancelled,
       ),
     );
   }
@@ -521,16 +559,33 @@ class ConfigurableHttpLLM
     required ApiStyle apiStyle,
     required ProtocolRequestSpec requestSpec,
     required _RequestTraceContext traceContext,
+    required PlannerRuntimeStreamListener? onRuntimeStream,
+    required Future<void>? cancellation,
+    required bool Function() isCancelled,
   }) async {
-    final execution = await _runtimeRegistry.runtimeFor(apiStyle).streamExecute(
-          requestSpec: requestSpec,
-          runtimeConfig: runtimeConfig,
-          idleTimeout: _plannerStreamIdleTimeout,
-          overallTimeout: _plannerStreamOverallTimeout,
-        );
+    final execution = await _untilCancelled(
+      _runtimeRegistry.runtimeFor(apiStyle).streamExecute(
+            requestSpec: requestSpec,
+            runtimeConfig: runtimeConfig,
+            idleTimeout: _plannerStreamIdleTimeout,
+            overallTimeout: _plannerStreamOverallTimeout,
+            abortTrigger: cancellation,
+          ),
+      cancellation,
+    );
+    if (isCancelled()) throw const _PlannerRequestCancelled();
     final streamingPayload = _requestSpecToJsonMap(requestSpec);
     final fallbackJson = execution.nonStreamingFallbackJson;
     if (fallbackJson != null) {
+      final error = fallbackJson['error'];
+      final status = fallbackJson['_http_status'];
+      if (error != null || (status is int && status >= 400)) {
+        final message = error is Map ? error['message'] : null;
+        throw StateError(
+          '模型服务返回错误${status is int ? ' (HTTP $status)' : ''}'
+          '${message is String ? '：${_previewBody(message)}' : ''}',
+        );
+      }
       Logger.i(
         _tag,
         'native planner streaming fallback 响应体: ${jsonEncode(fallbackJson)}',
@@ -560,6 +615,8 @@ class ConfigurableHttpLLM
     LlmCacheUsage? streamUsage;
     await _consumePlannerStreamWithTimeouts(
       events: execution.events,
+      cancellation: cancellation,
+      isCancelled: isCancelled,
       accumulator: accumulator,
       onFirstChunk: () {
         firstChunkAt ??= DateTime.now();
@@ -570,7 +627,7 @@ class ConfigurableHttpLLM
         );
       },
       onEvent: (event) {
-        _plannerRuntimeStreamListener?.call(event);
+        onRuntimeStream?.call(event);
         final metadata = event.providerMetadata;
         if (metadata != null && metadata.containsKey('_usage')) {
           final usageMap = metadata['_usage'] as Map<String, dynamic>?;
@@ -595,6 +652,7 @@ class ConfigurableHttpLLM
       },
     );
 
+    if (isCancelled()) throw const _PlannerRequestCancelled();
     _emitRequestDone(
       traceContext,
       totalMs: _elapsedMilliseconds(traceContext.startedAt),
@@ -636,6 +694,8 @@ class ConfigurableHttpLLM
   Future<void> _consumePlannerStreamWithTimeouts({
     required Stream<StreamingMessageEvent> events,
     required StreamingDecisionAccumulator accumulator,
+    required bool Function() isCancelled,
+    Future<void>? cancellation,
     void Function()? onFirstChunk,
     void Function(StreamingMessageEvent)? onEvent,
   }) {
@@ -652,7 +712,7 @@ class ConfigurableHttpLLM
       Logger.temp(
         _tag,
         'planner stream $phase',
-        reason: 'diagnose create_artifact timeout on device',
+        reason: 'diagnose create_visualization timeout on device',
         data: {
           'chunkCount': chunkCount,
           'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
@@ -670,48 +730,52 @@ class ConfigurableHttpLLM
     Logger.temp(
       _tag,
       'planner stream start',
-      reason: 'diagnose create_artifact timeout on device',
+      reason: 'diagnose create_visualization timeout on device',
       data: {
         'idleTimeoutMs': _plannerStreamIdleTimeout.inMilliseconds,
         'overallTimeoutMs': _plannerStreamOverallTimeout.inMilliseconds,
       },
     );
 
-    return (() async {
+    final eventsWithTimeout = events.timeout(
+      _plannerStreamIdleTimeout,
+      onTimeout: (sink) {
+        Logger.temp(
+          _tag,
+          'planner stream idle timeout',
+          level: LogLevel.warning,
+          reason: 'diagnose create_visualization timeout on device',
+          data: {
+            'chunkCount': chunkCount,
+            'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
+            'idleTimeoutMs': _plannerStreamIdleTimeout.inMilliseconds,
+            'lastChunkAgoMs': lastChunkAt == null
+                ? null
+                : DateTime.now().difference(lastChunkAt!).inMilliseconds,
+          },
+        );
+        logChunkProgress('idle-timeout snapshot');
+        sink.addError(
+          TimeoutException(
+            'planner stream idle timeout after '
+            '${_plannerStreamIdleTimeout.inMilliseconds}ms',
+          ),
+        );
+      },
+    );
+    final iterator = StreamIterator(eventsWithTimeout);
+    Future<void> consume() async {
       var firstChunkEmitted = false;
-      await for (final event in events.timeout(
-        _plannerStreamIdleTimeout,
-        onTimeout: (sink) {
-          Logger.temp(
-            _tag,
-            'planner stream idle timeout',
-            level: LogLevel.warning,
-            reason: 'diagnose create_artifact timeout on device',
-            data: {
-              'chunkCount': chunkCount,
-              'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
-              'idleTimeoutMs': _plannerStreamIdleTimeout.inMilliseconds,
-              'lastChunkAgoMs': lastChunkAt == null
-                  ? null
-                  : DateTime.now().difference(lastChunkAt!).inMilliseconds,
-            },
-          );
-          logChunkProgress('idle-timeout snapshot');
-          sink.addError(
-            TimeoutException(
-              'planner stream idle timeout after '
-              '${_plannerStreamIdleTimeout.inMilliseconds}ms',
-            ),
-          );
-        },
-      )) {
+      while (await iterator.moveNext()) {
+        if (isCancelled()) throw const _PlannerRequestCancelled();
+        final event = iterator.current;
         if (!firstChunkEmitted) {
           firstChunkEmitted = true;
           onFirstChunk?.call();
           Logger.temp(
             _tag,
             'planner stream first chunk',
-            reason: 'diagnose create_artifact timeout on device',
+            reason: 'diagnose create_visualization timeout on device',
             data: {
               'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
             },
@@ -726,15 +790,16 @@ class ConfigurableHttpLLM
         }
       }
       logChunkProgress('completed');
-    }())
-        .timeout(
+    }
+
+    return _untilCancelled(consume(), cancellation).timeout(
       _plannerStreamOverallTimeout,
       onTimeout: () {
         Logger.temp(
           _tag,
           'planner stream overall timeout',
           level: LogLevel.warning,
-          reason: 'diagnose create_artifact timeout on device',
+          reason: 'diagnose create_visualization timeout on device',
           data: {
             'chunkCount': chunkCount,
             'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
@@ -750,7 +815,11 @@ class ConfigurableHttpLLM
           '${_plannerStreamOverallTimeout.inMilliseconds}ms',
         );
       },
-    );
+    ).whenComplete(() {
+      // Cancel detaches the listener immediately. The cleanup future can
+      // block until an async* generator finishes its next network read.
+      iterator.cancel().ignore();
+    });
   }
 
   void _validateRuntimeConfig(LLMConfig config) {
@@ -786,11 +855,35 @@ class ConfigurableHttpLLM
     final resolvedBudget = _modelCapabilityResolver.resolveCachedOrFallback(
       runtimeConfig,
     );
+    final features = resolvedBudget.capability.features;
+    final sessionEffort = runtimeConfig.sessionReasoningEffort;
+    final requestedEffort = sessionEffort == null
+        ? runtimeConfig.modelSettings?.reasoningEffort
+        : sessionEffort == 'auto'
+            ? null
+            : sessionEffort;
+    final levels = features.availableReasoningLevels;
+    final effort = requestedEffort != null &&
+            ((levels?.contains(requestedEffort) ?? false) ||
+                (levels == null &&
+                    ModelFeatures.standardReasoningLevels
+                        .contains(requestedEffort)))
+        ? requestedEffort
+        : null;
     return LlmRequestOptions(
-      maxOutputTokens: _resolveMaxOutputTokens(
-        budget: resolvedBudget,
-        purpose: purpose,
-      ),
+      reasoningEffort: effort,
+      adaptiveThinking: features.adaptiveThinking == true,
+      chatThinkingToggle: features.chatThinkingToggle == true,
+      allowParallelTools: features.parallelTools != false,
+      supportsTools: features.tools,
+      maxOutputTokens: purpose == LlmRequestPurpose.planner &&
+              effort != null &&
+              effort != 'none'
+          ? resolvedBudget.summaryMaxOutputTokens
+          : _resolveMaxOutputTokens(
+              budget: resolvedBudget,
+              purpose: purpose,
+            ),
       allowReasoning: true,
       cache: _defaultCacheOptionsFor(apiStyle),
     );
@@ -799,10 +892,15 @@ class ConfigurableHttpLLM
   LlmCacheRequestOptions _defaultCacheOptionsFor(ApiStyle apiStyle) {
     switch (apiStyle) {
       case ApiStyle.responses:
-      case ApiStyle.chatCompletions:
         return const LlmCacheRequestOptions(
           strategy: LlmCacheStrategy.providerHints,
-          retention: 'in-memory',
+          retention: 'in_memory',
+        );
+      case ApiStyle.chatCompletions:
+        // The chat SDK serializes in_memory as "unknown". Let the server
+        // choose its default retention instead of sending an invalid hint.
+        return const LlmCacheRequestOptions(
+          strategy: LlmCacheStrategy.providerHints,
         );
       case ApiStyle.anthropicMessages:
         return const LlmCacheRequestOptions(
@@ -843,7 +941,8 @@ class ConfigurableHttpLLM
   }
 
   Future<LLMConfig> _resolveRuntimeConfigFor(ChatConfig config) async {
-    return config.runtimeConfigOverride ?? await _settingsRepository.getLlmConfig();
+    return config.runtimeConfigOverride ??
+        await _settingsRepository.getLlmConfig();
   }
 
   Future<LLMConfig> _resolveSideRuntimeConfigFor(ChatConfig config) async {
@@ -853,8 +952,10 @@ class ConfigurableHttpLLM
   }
 
   ApiStyle _resolveApiStyle(LLMConfig runtimeConfig) {
-    return runtimeConfig.apiStyle ??
-        _protocolResolver.resolveStyle(runtimeConfig.apiUrl);
+    return _protocolResolver.resolveStyle(
+      runtimeConfig.apiUrl,
+      configuredStyle: runtimeConfig.apiStyle,
+    );
   }
 
   _RequestTraceContext _requestTraceContext({
@@ -897,6 +998,25 @@ class ConfigurableHttpLLM
       0,
       (total, rune) => total + (rune > 127 ? 2 : 1),
     );
+  }
+
+  // Do not copy user images into device logs, including Anthropic sources.
+  String _requestLog(Map<String, dynamic> payload) {
+    Object? scrub(Object? value) {
+      if (value is String && value.startsWith('data:image/')) {
+        return '[image]';
+      }
+      if (value is Map) {
+        if (value['type'] == 'base64' && value.containsKey('data')) {
+          return {...value, 'data': '[image]'};
+        }
+        return value.map((key, child) => MapEntry(key, scrub(child)));
+      }
+      if (value is List) return value.map(scrub).toList();
+      return value;
+    }
+
+    return jsonEncode(scrub(payload));
   }
 
   int _payloadBytes(Map<String, dynamic> payload) {
@@ -1007,7 +1127,7 @@ class ConfigurableHttpLLM
     Duration? timeout,
   }) async {
     final effectiveTimeout = timeout ?? _requestTimeout;
-    final apiStyle = _protocolResolver.resolveStyle(runtimeConfig.apiUrl);
+    final apiStyle = _resolveApiStyle(runtimeConfig);
     final adapter = _adapterFor(apiStyle);
     final modelName = _resolveModelName(runtimeConfig, config);
     final purpose = switch (requestLabel) {
@@ -1063,7 +1183,7 @@ class ConfigurableHttpLLM
       requestOptions: requestOptions,
     );
     _emitRequestStart(traceContext, payload);
-    Logger.i(_tag, '$requestLabel 请求体: ${jsonEncode(payload)}');
+    Logger.i(_tag, '$requestLabel 请求体: ${_requestLog(payload)}');
     final execution = await _performRetriableMainFlowRequest(
       label: requestLabel,
       operation: () => _runtimeRegistry.runtimeFor(apiStyle).execute(
@@ -1153,6 +1273,8 @@ class ConfigurableHttpLLM
     required String label,
     required Future<T> Function() operation,
     void Function(LlmRetryProgress progress)? onRetryScheduled,
+    Future<void>? cancellation,
+    bool Function()? isCancelled,
   }) async {
     Object? lastError;
     StackTrace? lastStackTrace;
@@ -1161,6 +1283,7 @@ class ConfigurableHttpLLM
         attempt <= _mainFlowNetworkRetryAttempts;
         attempt += 1) {
       try {
+        if (isCancelled?.call() == true) throw const _PlannerRequestCancelled();
         if (attempt > 1) {
           Logger.i(
             _tag,
@@ -1169,6 +1292,7 @@ class ConfigurableHttpLLM
         }
         return await operation();
       } catch (error, stackTrace) {
+        if (isCancelled?.call() == true) throw const _PlannerRequestCancelled();
         lastError = error;
         lastStackTrace = stackTrace;
         final shouldRetry = attempt < _mainFlowNetworkRetryAttempts &&
@@ -1191,7 +1315,12 @@ class ConfigurableHttpLLM
             error: error,
           ),
         );
-        await Future<void>.delayed(delay);
+        final pause = Future<void>.delayed(delay);
+        if (cancellation == null) {
+          await pause;
+        } else {
+          await Future.any([pause, cancellation]);
+        }
       }
     }
 
@@ -1252,10 +1381,10 @@ class ConfigurableHttpLLM
     switch (requestSpec) {
       case JsonProtocolRequestSpec(:final payload):
         return payload;
-      case ChatCompletionsRequestSpec(:final request):
-        return request.toJson();
-      case ResponsesRequestSpec(:final request):
-        return request.toJson();
+      case ChatCompletionsRequestSpec(:final payload):
+        return payload;
+      case ResponsesRequestSpec(:final payload):
+        return payload;
       case AnthropicMessagesRequestSpec(:final request):
         return request.toJson();
     }

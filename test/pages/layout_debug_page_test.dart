@@ -5,6 +5,42 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('narrow large-type preview keeps both selectors reachable',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: const LayoutDebugPage(),
+    ));
+    await tester.pumpAndSettle();
+    final font = find.byKey(const ValueKey('layout-debug-font-picker'));
+    final example = find.byKey(const ValueKey('layout-debug-case-picker'));
+    expect(tester.getSize(font).height, greaterThanOrEqualTo(44));
+    expect(tester.getTopLeft(font).dy,
+        greaterThan(tester.getBottomLeft(example).dy));
+    await tester.tap(font);
+    await tester.pump();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    final option = find.text('OPPO Sans').last;
+    final animation = ModalRoute.of(tester.element(option))!.animation!;
+    expect(animation.status, AnimationStatus.completed);
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pump();
+    expect(animation.status, AnimationStatus.dismissed);
+    expect(find.text('MiSans'), findsNothing);
+    expect(find.text('OPPO Sans'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('layout debug page shows the first built-in case', (
     tester,
   ) async {
@@ -34,7 +70,7 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const ValueKey('layout-debug-case-picker')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('复杂结构').last);
     await tester.pumpAndSettle();
@@ -55,7 +91,7 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const ValueKey('layout-debug-case-picker')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('完整助手回复').last);
     await tester.pumpAndSettle();
@@ -77,14 +113,42 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const ValueKey('layout-debug-case-picker')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('多语言混排').last);
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Multilingual Layout Review'), findsOneWidget);
-    expect(find.textContaining('The English section is useful'), findsOneWidget);
+    expect(
+        find.textContaining('The English section is useful'), findsOneWidget);
     expect(find.textContaining('日本語の文章では'), findsOneWidget);
     expect(find.textContaining('هذه الفقرة القصيرة'), findsOneWidget);
+  });
+
+  testWidgets('layout debug page switches preview font in memory only', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: const LayoutDebugPage(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('默认对照'), findsOneWidget);
+    expect(find.textContaining('Anthropic Sans + Noto Sans CJK SC fallback'),
+        findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('layout-debug-font-picker')));
+    await tester.pumpAndSettle();
+    expect(find.text('MiSans').last, findsOneWidget);
+    expect(find.text('阿里巴巴普惠体').last, findsOneWidget);
+    await tester.tap(find.text('OPPO Sans').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('OPPO Sans'), findsOneWidget);
+    expect(find.textContaining('设计感更强一点'), findsOneWidget);
   });
 }

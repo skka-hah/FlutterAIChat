@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
@@ -15,6 +16,7 @@ import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/session_runtime_marker.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
@@ -22,11 +24,129 @@ import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('single, batched and photo searches share slots within one execution',
+      () async {
+    final release = Completer<void>();
+    final fail = Completer<void>();
+    final started = <String>[];
+    final executor = ToolExecutor(
+      chatStorage: _FakeChatStorage(),
+      webSearcher: ({required query, maxResults, includeImages = false}) async {
+        started.add(query);
+        await (query == 'a' ? fail.future : release.future);
+        return ToolResult(
+          toolName: 'web_search',
+          status: ToolExecutionStatus.success,
+          data: {
+            if (includeImages)
+              'images': [
+                {'url': 'https://example.org/$query.jpg', 'description': query},
+              ]
+            else
+              'results': [
+                {'url': 'https://example.org/$query', 'title': query},
+              ],
+          },
+        );
+      },
+    );
+    final registry = buildDefaultToolRuntimeRegistry(
+      toolExecutor: executor,
+      maxConcurrentSearchRequests: 5,
+    );
+    Future<ToolResult> run(String tool, Map<String, dynamic> arguments,
+        {bool separate = false}) {
+      final scope = separate
+          ? buildDefaultToolRuntimeRegistry(
+              toolExecutor: executor, maxConcurrentSearchRequests: 5)
+          : registry;
+      return scope.findHandler(tool)!.execute(ToolExecutionContext(
+            groupId: separate ? 2 : 1,
+            toolName: tool,
+            arguments: arguments,
+            history: const [],
+            now: DateTime(2026),
+          ));
+    }
+
+    final batch = run('web_search', {
+      'queries': ['a', 'b', 'c', 'd'],
+      'maxResults': 4,
+    });
+    final queued = run('web_search', {
+      'queries': ['e', 'f'],
+      'maxResults': 2,
+    });
+    final single = run('web_search', {'query': 'single'});
+    final photos = [
+      for (final subject in ['fir', 'lake'])
+        run('image_search', {'query': subject}),
+    ];
+    final other = run('web_search', {'query': 'other'}, separate: true);
+    expect(started, unorderedEquals(['a', 'b', 'c', 'd', 'single', 'other']));
+
+    // A thrown provider error frees exactly one slot for the next request.
+    fail.completeError(StateError('unavailable'));
+    await Future<void>.delayed(Duration.zero);
+    expect(started, hasLength(7));
+    expect(started.last, 'fir');
+    release.complete();
+    expect((await batch).data['results'], hasLength(3));
+    expect((await queued).data['results'], hasLength(2));
+    expect((await single).status, ToolExecutionStatus.success);
+    expect((await other).status, ToolExecutionStatus.success);
+    final results = await Future.wait(photos);
+    expect(
+      results.map((r) => (r.data['images'] as List).single['description']),
+      ['fir', 'lake'],
+    );
+    expect(
+      started,
+      unorderedEquals(
+          ['a', 'b', 'c', 'd', 'e', 'f', 'single', 'other', 'fir', 'lake']),
+    );
+  });
+
+  test('default registry passes the webpage extraction prompt to the fetcher',
+      () async {
+    final captured = <(int, String, String)>[];
+    final registry = buildDefaultToolRuntimeRegistry(
+      toolExecutor: ToolExecutor(
+        chatStorage: _FakeChatStorage(),
+        webpageFetcher: ({
+          required groupId,
+          required url,
+          required prompt,
+          sideRuntimeConfigOverride,
+        }) async {
+          captured.add((groupId, url, prompt));
+          return const ToolResult(
+            toolName: 'fetch_webpage',
+            status: ToolExecutionStatus.success,
+          );
+        },
+      ),
+    );
+    const url = 'https://example.org/schedule';
+    const prompt = '只提取工作日开放时间和时区。';
+    final handler = registry.findHandler('fetch_webpage')!;
+    await handler.execute(ToolExecutionContext(
+      groupId: 27,
+      toolName: 'fetch_webpage',
+      arguments: const {'url': url, 'prompt': prompt},
+      history: const [],
+      now: DateTime(2026),
+      cwd: '/',
+    ));
+    expect(captured, [(27, url, prompt)]);
+  });
+
   test('default runtime registry exposes ask_user_question to planner', () {
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
@@ -57,7 +177,31 @@ void main() {
     );
   });
 
-  test('generate_image uses configured image provider instead of the seeded chat provider',
+  test('DeepWiki requires host registration and is excluded from Web',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final connection = DeepWikiConnection(
+        settings: AppSettingsRepository(await SharedPreferences.getInstance(),
+            localDefaultsLoader: () async => null));
+    addTearDown(connection.close);
+    final executor = ToolExecutor(chatStorage: _FakeChatStorage());
+    final missing = buildDefaultToolRuntimeRegistry(toolExecutor: executor);
+    expect(missing.findHandler(DeepWikiStructureToolHandler.name), isNull);
+
+    final handler = DeepWikiStructureToolHandler(connection: connection);
+    final registry = buildDefaultToolRuntimeRegistry(
+        toolExecutor: executor, deepWikiStructureHandler: handler);
+    expect(
+        registry.findHandler(DeepWikiStructureToolHandler.name), same(handler));
+    expect(
+        registry.getDefinitionsForPlatform('android').map((tool) => tool.name),
+        contains(DeepWikiStructureToolHandler.name));
+    expect(registry.getDefinitionsForPlatform('web').map((tool) => tool.name),
+        isNot(contains(DeepWikiStructureToolHandler.name)));
+  });
+
+  test(
+      'generate_image uses configured image provider instead of the seeded chat provider',
       () async {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
@@ -105,6 +249,8 @@ void main() {
           required model,
           required size,
           required quality,
+          format,
+          background,
           provider,
           apiKey,
           baseUrl,
@@ -147,7 +293,7 @@ void main() {
       'prompt': 'A paper-cut orange fox',
       'model': 'gpt-image-2',
       'size': '1024x1024',
-      'quality': 'low',
+      'quality': 'medium',
       'provider': 'beehears',
       'apiKey': 'image-key',
       'baseUrl': 'https://ai.beehears.com/v1',
@@ -188,6 +334,8 @@ void main() {
           required model,
           required size,
           required quality,
+          format,
+          background,
           provider,
           apiKey,
           baseUrl,
@@ -258,7 +406,8 @@ void main() {
     );
   });
 
-  test('default runtime registry exposes create_artifact guideline when wired',
+  test(
+      'default runtime registry exposes create_visualization guideline when wired',
       () {
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
@@ -271,7 +420,7 @@ void main() {
 
     expect(
       definitions.map((item) => item.name),
-      contains('create_artifact__guideline'),
+      contains('create_visualization__guideline'),
     );
   });
 }
@@ -336,6 +485,10 @@ class _FakeChatStorage implements ChatStorage {
     int groupId,
   ) async =>
       null;
+
+  @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      const Stream.empty();
 
   @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => const [];

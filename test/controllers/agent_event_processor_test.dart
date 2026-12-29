@@ -15,6 +15,112 @@ import 'package:path/path.dart' as p;
 void main() {
   final refProvider = Provider<Ref>((ref) => ref);
 
+  test('only consumed steers add new user rows in their owning session',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'steer',
+    );
+    final photo = ChatAttachment.image(
+      localId: 'photo',
+      fileName: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      status: ChatAttachmentStatus.ready,
+    );
+    final inputs = [
+      {'userMessageKind': 'start', 'messageId': 1},
+      {'userMessageKind': 'systemReminder'},
+      {'userMessageKind': 'start', 'dispatchMode': 'steer'},
+      {
+        'userMessageKind': 'followUp',
+        'dispatchMode': 'steer',
+        'attachments': [photo.toJson()]
+      },
+    ];
+    for (final (index, payload) in inputs.indexed) {
+      await processor.handle(ChatEvent(
+        turnId: 12,
+        groupId: 7,
+        sequence: index + 1,
+        eventType: ChatEventType.userMessage,
+        role: MessageRole.user,
+        content: '补充 $index',
+        payloadJson: payload,
+      ));
+    }
+    final messages = container.read(messagesForGroupProvider(7));
+    expect(messages.map((m) => m.text), ['补充 2', '补充 3']);
+    expect(
+        messages.every((m) => m.isUser && m.status == MessageStatus.completed),
+        isTrue);
+    expect(container.read(messagesForGroupProvider(8)), isEmpty);
+    expect(storage.insertedMessages, messages);
+    expect(storage.insertedAttachments.single.messageId, messages.last.id);
+    expect(messages.last.attachments.single.localId, 'photo');
+    expect(messages.last.referenceJson?['attachments'], [photo.toJson()]);
+  });
+
+  test('output-only completion ends streaming without an empty reply',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'delivery',
+    );
+    await processor.handle(ChatEvent(
+      turnId: 9,
+      groupId: 7,
+      sequence: 3,
+      eventType: ChatEventType.finalAnswer,
+      role: MessageRole.assistant,
+      content: '',
+      payloadJson: const {'deliveryOnly': true, 'resultSequences': [2]},
+    ));
+    expect(processor.receivedFinalAnswer, isTrue);
+    expect(storage.insertedMessages, isEmpty);
+    await processor.dispose();
+  });
+
+  test('failure handoff persists one failed row and keeps final identity',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'failure',
+    );
+    await processor.handle(ChatEvent(
+      turnId: 9,
+      groupId: 7,
+      sequence: 2,
+      eventType: ChatEventType.finalAnswer,
+      role: MessageRole.assistant,
+      content: '本次请求未完成',
+      payloadJson: const {'messageStatus': 'failed', 'logicalId': 'final:9'},
+    ));
+    expect(processor.receivedFinalAnswer, isTrue);
+    final message = storage.insertedMessages.single;
+    expect(message.status, MessageStatus.failed);
+    expect(message.payloadJson?['logicalId'], 'final:9');
+    expect(container.read(messagesForGroupProvider(7)).single, message);
+    await processor.dispose();
+  });
+
   test('context compacted event is persisted as a boundary message', () async {
     final storage = _RecordingChatStorage();
     final container = ProviderContainer(
@@ -51,7 +157,7 @@ void main() {
       storage.insertedMessages.single.contentType,
       MessageContentType.contextBoundary,
     );
-    expect(container.read(messagesProvider), hasLength(1));
+    expect(container.read(messagesForGroupProvider(7)), hasLength(1));
   });
 
   test(
@@ -95,7 +201,7 @@ void main() {
         role: MessageRole.assistant,
         content: '正在执行工具',
         payloadJson: const {
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
           'providerCallId': 'call_1',
         },
       ),
@@ -117,7 +223,7 @@ void main() {
     );
 
     final toolReasoningMessages = container
-        .read(messagesProvider)
+        .read(messagesForGroupProvider(7))
         .where(
             (message) => message.payloadJson?['reasoningScope'] == 'tool_use')
         .toList(growable: false);
@@ -160,6 +266,14 @@ void main() {
       }
     });
 
+    final photo = await container
+        .read(chatAttachmentStorageServiceProvider)!
+        .persistGeneratedImageDataUrl(
+          localId: 'generated-1',
+          fileName: 'generated.png',
+          mimeType: 'image/png',
+          dataUrl: 'data:image/png;base64,AAAA',
+        );
     final processor = AgentEventProcessor(
       ref: container.read(refProvider),
       groupId: 7,
@@ -174,21 +288,14 @@ void main() {
         eventType: ChatEventType.toolResult,
         role: MessageRole.system,
         content: '已生成图片',
-        payloadJson: const {
+        payloadJson: {
           'toolName': 'generate_image',
           'status': 'success',
           'summary': '已生成图片',
           'data': {
             'prompt': 'A calendar cover',
             'model': 'gpt-image-2',
-            'generatedImages': [
-              {
-                'localId': 'generated-1',
-                'fileName': 'generated.png',
-                'mimeType': 'image/png',
-                'dataUrl': 'data:image/png;base64,AAAA',
-              },
-            ],
+            'generatedImages': [photo.toJson()],
           },
         },
       ),
@@ -205,7 +312,8 @@ void main() {
       '/workspaces/.default/attachments/generated/generated-1_generated.png',
     );
     expect(
-      storage.insertedMessages.single.attachments.single.providerFileRefJson?['data_url'],
+      storage.insertedMessages.single.attachments.single
+          .providerFileRefJson?['data_url'],
       isNull,
     );
     expect(
@@ -223,7 +331,8 @@ void main() {
     );
     expect(storage.insertedAttachments.single.messageId, 1);
     expect(storage.insertedAttachments.single.attachments, hasLength(1));
-    expect(container.read(messagesProvider).single.attachments, hasLength(1));
+    expect(container.read(messagesForGroupProvider(7)).single.attachments,
+        hasLength(1));
   });
 }
 

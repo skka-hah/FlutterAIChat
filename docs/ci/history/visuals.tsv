@@ -1,0 +1,47 @@
+92c5b7b,31f3725	无语言标记的代码块被当作 JavaScript 高亮	test/widgets/markdown/reader_regressions_test.dart	unlabelled fences use text without changing explicit languages	同一条正文含无标记和 Dart 围栏，分别检查文本类型、语言标签和保留的缩进
+96d902b,7a98b16,7f3b84d	短代码底色只包住文本，代码区与面板层次和字色对比失衡	test/widgets/markdown/reader_regressions_test.dart	code canvas spans the panel with readable palette colors	两套调色板都量取代码区和面板宽度，核对底色及代码基本字色对比度至少 4.5
+4d399b7,8ac8831	阅读字体只注册常规字重，标题和强调字重无法匹配	test/widgets/markdown/reader_regressions_test.dart	the bundled reader font registers every requested weight	读取 Flutter 打包字体清单，要求 400 至 700 四档且实际字体资源非空
+fca0af4,9ee26db,192b955,18da648,8908c40,68eb02a	已完成的 Markdown 长文滚出缓存区后重建，阅读状态丢失	test/widgets/chat_timeline/stable_markdown_block_test.dart	stable markdown block keeps markdown subtree identity for unchanged content	缓存距离为零时滚走再返回，验证相同消息复用原元素而换消息后重新渲染
+8908c40,68eb02a	后续消息开始流式输出时上一条完整 Markdown 退回生成态	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering adding a later streaming message does not downgrade previous completed markdown block	追加流式消息后检查前一条完成态的渲染组件仍在
+533d43c,878ece2	短提示块按内容收缩，无法占满正文栏	test/widgets/markdown/markdown_callout_block_test.dart	MarkdownCalloutBlock fills the available document width for short content	挂载短提示块并直接测量与外层文档宽度的关系
+f58e6f9,d421f2f,435043f,c980741	旧版 Flutter 编译不了当时新版数学公式依赖	-	-	历史文档记录 Flutter 3.29.2 与 flutter_math_fork 0.7.4 不兼容，现行 Flutter 版本的 Widget 测试无法复核旧工具链
+27aab2d,9315e97	含表格的回答切换渲染引擎导致正文公式失效	test/widgets/chat_blocks/chat_blocks_test.dart	chat block widgets markdown with formulas and tables keeps math rendering	同一文档含表格、行内公式和独立公式，断言两类数学组件均出现
+6de0356	列表正文与普通段落字号不一致	test/widgets/markdown/reader_regressions_test.dart	the active reader keeps list text at paragraph size	直接挂载主渲染器，比较有序列表、无序列表和普通段落实际首字字号
+6b7c39e,cebfa14,af5e3df,beb3662,e35d8f4,9c28ce3,e2c6afa,01d691e	表格回到默认渲染后丢失横滚外壳与内联格式	test/widgets/markdown/markdown_rendering_regression_test.dart	Markdown rendering regressions wide GFM tables keep formatted cells reachable by horizontal drag	在窄栏实际横拖表格，验证首尾单元格依次可见且无裸露强调和代码符号
+48007b9	长单元格把整张表撑宽，文本不换行	test/widgets/markdown/rich_table_rendering_test.dart	RichTableElementBuilder rendering long cell content wraps at the per-column width cap	核对完整长文本未截断，实际分多行且宽度不超过正文栏
+30bd650,20ee0af,d4d481a	创建可视化的工具参数流直接混入聊天正文	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering runtime create_visualization debug stream stays out of the normal timeline	送入含标记文本的工具参数，检查普通聊天未显示调试流
+1e3855b,e7fa73e,5398654	同一创建调用持久化后同时显示实时和最终两张卡片	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService prefers persisted artifact over runtime preview for the same create_visualization tool call	同一调用同时有临时和已保存投影，要求只剩一份最终产物并保留调用身份
+1256945,4db99d5,b280ee5,b55e40d,5398654	流式更新时间变化导致预览行身份重置、高度回跳	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering runtime artifact preview row key uses provider call logical identity	同次调用更新时间时保留原行，另一调用返回相同文档时换行并绑定新调用 ID
+80d9033	共享工作区内同名产物互相覆盖	test/services/artifact/artifact_file_storage_service_test.dart	ArtifactFileStorageService simultaneous creates in a shared workspace skip occupied names	并发保存四个同名版本并回读各路径，同时验证原已占用文件未被覆盖
+371ce55,7797e95,07c00ae,1256945,f9b8024	密集流式更新反复重建 WebView，造成闪烁和滚动跳动	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	a burst of runtime edits applies only the newest markup	连续换源后核对只有一个控制器，只发送最后一个载荷，相同内容不重复发送
+37d9747,12dce68	首次构建预览时过早读取主题导致初始化异常	test/widgets/chat_blocks/artifact_preview_surface_test.dart	mounts artifact preview without inherited widget initState error	在 MaterialApp 内首次挂载预览并断言没有初始化异常
+6a74951,11fdbec,669d754	换主题未刷新宿主，旧控制器的迟到回调还会唤醒新文档	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	theme changes isolate unfinished runtime document callbacks	首次加载未结束即切换主题，验证宿主内容改变，旧完成和报错均无效，新控制器只执行一次
+49d9115	预览与最终源码相同，误跳过最终文档加载	test/widgets/chat_blocks/artifact_preview_surface_test.dart	final takeover is still required when runtime preview already rendered identical source	构造内容完全一致的运行态与最终态，检查仍需接管
+330d44e	完整 HTML 接管后脚本、标题或交互控件丢失	test/widgets/chat_blocks/artifact_preview_surface_test.dart	final preview document loads the complete source with host injection	检查完整页面中的脚本、标题、按钮以及高度和主题注入共存
+669d754	子资源加载错误导致整个预览被替换成错误信息	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	sub-resource error keeps the preview alive	向同一控制器依次发送子资源和主文档错误，只允许后者使预览不可用
+669d754	平台返回带引号的脚本成功值被当成失败	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	isArtifactApplyResultSuccess accepts raw and JSON-quoted success	分别传入裸字符串和 JSON 编码成功值，要求均判为成功
+669d754	脚本写入失败却被记成已渲染，相同内容不再尝试	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	failed runtime apply is retried instead of book-kept	首次返回缺少根节点，断言下一轮重试且成功后不再继续
+669d754	页面完成回调缺失使预览更新永久阻塞	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	controller-ready timeout keeps the streaming pipeline alive	禁用页面完成回调，超时后检查首段和下一段内容都能提交
+669d754	最终文档预加载卡住，遮罩无法结束	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	stuck final takeover falls back to the active controller	阻止最终控制器完成，等待兜底超时后检查活动控制器已加载最终文档
+669d754,1cd8e3f	预览晋升时重复完成准备信号导致异常或重新挂载	test/widgets/chat_blocks/artifact_block_test.dart	mounts at phone width and promotes the same preloaded WebView	先完成实时文档再完成预载文档，断言仅保留原预载元素和两个控制器
+669d754	长会话里离屏预览滚回后全部重新加载	test/widgets/chat_blocks/artifact_preview_surface_lease_test.dart	keep-alive keeps the surface state alive while the lease demotes the off-screen webview to a placeholder	仅保留一个挂载名额，往返滚动时检查健康控制器只加载一次
+669d754	原生内容失效后重挂仍然显示空白	test/widgets/chat_blocks/artifact_preview_surface_lease_test.dart	failed re-attach probe rebuilds the controller	模拟重挂探测失败，要求使用新控制器重新载入同一源码
+f129ad9,6b53083	宿主根节点被拉伸时以滚动高度回填，预览出现大片空白	test/widgets/chat_blocks/artifact_preview_surface_test.dart	prefers artifact rect height when root scroll height is transiently stretched	同时提供真实内容高度和异常滚动高度，要求取内容矩形与对应测量来源
+6b53083	流式高度样本暂时降低导致页面来回收缩	test/widgets/chat_blocks/artifact_preview_surface_test.dart	runtime preview height stays monotonic when a smaller sample arrives	分开比较流式与最终测量，运行态不得按较小样本回缩
+6b53083,9e127de	预览高度突变时旧绘制帧缺少过渡遮罩	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	runtime preview shows a transient resize shield until the grown host height settles	触发 DOM 首次提交和增长测量，检查遮罩临时出现并在布局追上后消失
+bf9e21c	长产物超过三屏后被硬截断	test/widgets/chat_blocks/artifact_preview_surface_test.dart	normalizes reported preview height without a three-screen cap	在 800 高视口报告 5000 高度，要求保留完整值
+5398654,f946571	多个临时产物复用标识导致已测量高度互串	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	deferred HTML mounts keep the measured height of their own call	用同一存储桶交错两次调用，要求新调用使用默认高度而原调用恢复 520
+f946571	上一文档的延迟测量覆盖新页面高度	test/widgets/chat_blocks/artifact_preview_surface_stability_test.dart	document replacement cancels the previous delayed height	先稳定到 490 再排队 280，换文档后等待计时器，确认没有回写旧测量
+a0a796f	实时预览尚未收到源码时误显示加载失败	test/widgets/chat_blocks/artifact_preview_surface_debouncing_test.dart	ArtifactPreviewSurface streaming updates keeps runtime preview in a waiting state before source arrives	空源码区分等待态和最终失败，要求等待时不显示错误并展示加载占位
+1cd8e3f,f946571	仅样式也挂载白屏，出现可见内容时又等待下一轮更新	test/widgets/chat_blocks/artifact_block_test.dart	the first paintable HTML mounts immediately and progress continues until the visual is complete	纯样式阶段无控制器，首段正文立即创建，DOM 提交后移除等待提示而保留计时
+1cd8e3f	Android 在宽度为零时过早运行脚本，画布布局错误	test/widgets/chat_blocks/artifact_preview_surface_lease_test.dart	a scripted preview starts once after Android reports a width	模拟浏览器宽度从零变为 320，前期不得载入，随后只载入一次脚本
+1cd8e3f,6289248,331dcde,e42fbed,90d2ec7	内联预览未按纵向聊天滚动要求设置手势与合成方式	test/widgets/chat_blocks/artifact_block_test.dart	Android inline content keeps native composition across growth and takeover, while the detail view retains its own scrolling (variant: TargetPlatform.android)	检查 Android 合成方式和手势集合，跨多屏增长后仍复用原元素
+1cd8e3f	原生 WebView 中滑块反复拖动、横向调整与纵向滚动争抢	-	-	离线测试只检查 Flutter 手势声明和注入脚本，实际触摸分发依赖设备上的 artifact_mobile_test
+1cd8e3f	窄屏 SVG 标签重叠或每次重排后漂移	-	-	仅设备端 artifact_label_layout_test 实测 DOM 几何，离线样式断言不能证明排版正确
+1cd8e3f,f946571	浏览器重复回报未改变的尺寸造成不必要重排	-	-	相同测量值去重在设备端 artifact_streaming_test 验证，离线控制器不执行页面脚本
+1cd8e3f	流式标签属性未闭合时将半截标签送入预览	test/services/artifact/runtime_artifact_preview_parser_test.dart	RuntimeArtifactPreviewParser looks through comments but never publishes a partial attribute	从多个属性边界截断源，检查只发布完整片段，闭合后再呈现整段
+1cd8e3f	页面头部注入误匹配注释或普通 header 标签，破坏原文	test/widgets/chat_blocks/artifact_preview_surface_test.dart	injects only after a real opening tag and preserves line endings	检查前导内容、换行和页面末尾保持原样，宿主策略插入真实标签之后
+237202d	未加引号或属性顺序变化时外部依赖漏清理	test/services/artifact/artifact_source_sanitizer_test.dart	ArtifactSourceSanitizer edits actual nodes regardless of quoting, attribute order and case	使用混合大小写、无引号脚本地址和先 href 后 rel 的样式表，核对移除真实依赖并保留相邻正文
+237202d	清理过程把注释、转义标签和脚本字面量当作真实依赖	test/services/artifact/artifact_source_sanitizer_test.dart	ArtifactSourceSanitizer does not edit escaped HTML, comments, raw text or script literals	比较清理前后全文，要求注释、原始文本、转义示例逐字不变
+237202d	按字符计数或先裁掉空白导致源码字节上限失效	test/services/artifact/artifact_source_sanitizer_test.dart	ArtifactSourceSanitizer measures UTF-8 bytes including whitespace after stripping assets	含中文、表情与末尾空格的源恰好达到字节上限，再添一字符必须拒绝
+80d8c30,c8521fb	首次有效 DOM 已提交，计时仍以高度应用信号为准而误报首屏过晚	test/services/artifact/artifact_render_log_analyzer_test.dart	ArtifactRenderLogAnalyzer counts the first content commit before the final height change	在后续尺寸变化前记录有效 DOM 提交，核对首屏时间、依据及异常分类

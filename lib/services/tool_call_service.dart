@@ -10,6 +10,7 @@ import 'tool_executor.dart';
 import 'tool_orchestrator_service.dart';
 import 'tool_policy_service.dart';
 import '../tools/adapters/tool_host_adapters.dart';
+import '../tools/core/tool_execution_context.dart';
 import '../tools/core/tool_runtime_registry.dart';
 import '../tools/default_tool_runtime_registry.dart';
 
@@ -80,6 +81,8 @@ class ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) {
     return _orchestrator.executeToolInvocation(
@@ -89,6 +92,26 @@ class ToolCallService {
       turnId: turnId,
       currentTurnEvents: currentTurnEvents,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable: sideModelUnavailable,
+      localAgentExecution: localAgentExecution,
+      onExecutionStarted: onExecutionStarted,
+    );
+  }
+
+  /// Runs the exact proposal recorded for an explicit approval checkpoint.
+  Future<ToolPreparationResult> executeApprovedToolInvocation({
+    required int groupId,
+    required ToolInvocation invocation,
+    required List<ChatEvent> currentTurnEvents,
+    required LocalAgentToolExecution localAgentExecution,
+    ToolExecutionStartedCallback? onExecutionStarted,
+  }) {
+    return _orchestrator.executeToolInvocation(
+      groupId: groupId,
+      invocation: invocation,
+      explicitlyConfirmed: true,
+      currentTurnEvents: currentTurnEvents,
+      localAgentExecution: localAgentExecution,
       onExecutionStarted: onExecutionStarted,
     );
   }

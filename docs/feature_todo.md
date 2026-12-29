@@ -1,37 +1,45 @@
-# Feature TODO
+# 功能待办与验收
 
-这些是中长期待办，不一定是当前最高优先级，但希望后续实现时有统一落点。
+删除一致性、任务恢复、模型切换、诊断、长会话以及后续产品方向统一跟进[架构与体验评审清单](superpowers/plans/2026-12-29-architecture-and-diagnostics.md)。
 
-## 候选功能
+## 待验证
 
-### 整体重新梳理下切换group时的操作，明确切换group的行为，然后同时梳理清楚哪些组件属于一个session，为后续多消息并行做准备
+| 范围 | 验收重点 |
+| --- | --- |
+| Android 双产品 | 按[第一阶段验收记录](superpowers/plans/2026-12-27-standard-labs-verification.md)在真机复核同包名同签名升级、系统分享与通知路由、相册授权变更和 Labs 端内会话恢复。送审前核实照片读取是否满足目标商店的用途要求。 |
+| 移动端接续 | [第三轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第三轮实施与验收)已覆盖首发中断、卡片校验和个人任务补调度。真机仍需复核进程回收时的图文草稿、排队时键盘、锁屏和通知跳转后的阅读位置。 |
+| 语音 | 在[同机合成语音对照和模拟断线交接](investigations/2026-12-27-offline-speech.md)基础上，补测 iOS 飞行模式冷启动、真人口音、中英混读、长停顿和多轮听写。用真机复核耳机和蓝牙切换、来电中断、弱网重连后的末句、草稿选区与朗读。 |
+| 长期记忆 | 已支持手动管理和可选的自动整理。用真实辅助模型继续验证跨主题召回、偏好纠正和忽略记忆。 |
+| 模型协议 | 主规划、辅助文本和探测共用显式 `apiStyle` 的本机契约已验证。按[协议选择规则](architecture/provider-adapter-runtime-and-live-matrix.md)补齐 Anthropic 真实验证，保留 Chat Completions 默认推理强度与函数工具组合的反例。见[第二轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第二轮实施与验收)。 |
+| 长对话 | 对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估大库正文扫描、单轮超长内容及分页慢帧。Web 仍需解码整份本地记录。 |
+| 可视化与小应用 | Android Standard 真机通过 5 项作品流式展示和 1 项小应用运行时用例。仍需复查加载闪烁、WebView 底部留白和 iOS 表现。见[真机验收入口](ci/README.md#手机小应用与交互图解验收)。 |
+| 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |
+| 聊天工具与待办展示 | 在真机复核写入和编辑结果默认收起，以及当前会话待办自动打开、编辑与收音时延后、手动收起和跨会话恢复。见[聊天交互规范](../.agents/skills/flutter-ui-design/references/chat-interaction-standard.md)。 |
 
-### model以session为为单位，而不是一个全局的概念
+## 后续设计与评估
 
-### 整体记忆功能
+React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 MCP 的候选范围与验证入口见[后续开发提案](superpowers/specs/2026-12-28-development-proposals.md)。
 
-### 支持生图，可以以gpt-image-2为例来进行
+| 方向 | 待评估项 |
+| --- | --- |
+| React 小应用 | [首轮实施](superpowers/plans/2026-12-29-react-application-pilot.md)已在 Android 真机通过本地编译、源码编辑和重开。真实模型与 HTML 的交付成本对照仍待完成。 |
+| Three.js 小应用 | [首轮实施](superpowers/plans/2026-12-29-three-application-pilot.md)已在 Android 真机通过首帧、相机操作、停帧、重开和静态兜底。真实模型首轮交付与静态图的用户任务对照仍待完成。 |
+| Subagent | [首轮实施](superpowers/plans/2026-12-29-read-only-subagents-pilot.md)已在 Android 真机通过并行设置、单槽父子执行、越界拒绝和原轮回执。[固定输入回放](investigations/2026-12-29-agent-cost-replay.md)已完成。真实模型的自然首轮、追问和计费用量对照仍待完成。 |
+| 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
+| 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
+| Personal Agent | [Android 首轮](superpowers/plans/2026-12-29-personal-task-android-pilot.md)已通过聊天确认创建、一次性文本任务的后台唤起和结果回收，模型使用替身。待验证真实模型、重启和实际执行窗口，并评估改期与提醒。 |
+| 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`，已通过 OpenAI 和 Tavily 两档实测。待复测预算与费用，真机核对锁屏和终止进程后恢复草稿。 |
+| Labs Android OS Agent | 暂缓。验证范围保留在 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)与 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。 |
+| 附件 | Android 纯扫描 PDF 已通过[真机 OCR 验收](investigations/2026-12-29-android-scanned-pdf.md)，覆盖中英识别、页数截断与受保护文件。iOS 已支持系统文件打开，独立分享扩展仍待评估。 |
+| 跨任务证据复用 | 同一会话可按需复用已完成任务最近 30 天的网页节选，保留原读取时间与来源轮次。Android [两轮验收](../integration_test/history_source_reuse_test.dart)确认第二轮只读历史，底层 HTTP 总次数为 1。跨会话复用仍待评估。 |
+| 小应用控件（低优先级） | 已评估现有共享 HTML 样式，当前控件继续使用宿主样式。Android [WebView 真机回归](../integration_test/artifact_controls_test.dart)覆盖按钮、互斥选项、数字框、下拉框、文本域及滑条，检查触区、边缘留白和窄屏换行。 |
 
-### 支持在planner进行过程中继续输入，支持2种模式，1.直接接到最近的tool call后，2.进入队列，等待turn结束后自动发问。
+## 已实现的能力
 
-## BUGFIX
-
-### create_artifact卡片优化
-- 流式加载优化，loading动效，避免加载闪烁
-- 高度校准，避免内容和webview底部高度差
-- UI规范优化，产出风格统一，更优雅的展示方式
-- 支持react产物、以及内置ui工具包（低优先级）
-
-### 语音功能优化
-- 目前已有语音功能，但是使用方式以及效果还差强人意
-- 可以对齐主流语音输入交互，让语音输入可以更加方便
-- 解决语音输入到一半停止后重新输入时输入区被清空的问题，应该有类似正在识别区文本的概念
-
-### 消息列表渐进加载逻辑优化
-- 目前有时候底部会有一个loadmore的转圈动画（这是之前app 还只是chatbot时的逻辑，超过20条消息，会自动loadmore，然后加载过程中会有转圈动画），这是bug，首先即使loadmore也不是在底部，然后现在都是turn级别的消息，跟原来的概念不一样了，我们需要重新设计如何loadmore
-- 首次打开一个session时（如果有历史消息），应该展示历史消息的最新一条，而不是默认展示最旧的一条，也就是滑动到最底部
-
-### 消息发送进行到一半失败后，似乎整个turn的消息都不算数，我回复继续时，大模型并不知道我上轮中断的上下文。
-
-## 待梳理的抽象需求
-- 目前项目的整体UI风格，UI约束，用来将整体项目UI重构，用于建设统一的UI展现风格，以及富有体系的流畅的UI交互效果。
+| 能力 | 当前行为与实现入口 |
+| --- | --- |
+| 作品与小应用 | [跨对话目录](superpowers/plans/2026-12-29-artifact-library.md)支持最近、搜索、收藏、返回原消息和单个小应用的数据清理。真机已核对 Android 空目录和返回，待补有内容时的打开及长历史耗时。 |
+| 对话分支 | [新建分支草稿](superpowers/plans/2026-12-29-chat-branch-draft.md)支持引用本地已完成普通问答中的提问或回答。真机键盘、读屏和发送后上下文仍待核对。 |
+| 多会话并行 | [AgentRunManager](../lib/services/agent_run_manager.dart) 按会话保留主任务。切换会话时执行继续，同一会话的补充可排队或引导当前任务。 |
+| 按会话选择模型 | [会话运行时配置](../lib/services/session_runtime_config_service.dart) 按会话保存提供方和模型选择。新会话可使用全局默认值。 |
+| 生图 | [generate_image](../lib/tools/handlers/generate_image_tool_handler.dart) 已接入，使用[独立生图配置](../lib/services/image_generation_config_resolver.dart)。 |

@@ -14,13 +14,14 @@ import '../../test_utils/local_test_provider_selector.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  const style = ChatTurnProviderStyle.openaiResponses;
+  final enabled = isHeadlessLiveEnabled(style);
 
   test(
     'responses sendMessage creates a real turn and persists user message',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.sendUserMessage(
         '直接回复 OK，不要调用任何工具，也不要输出其他内容。',
       );
@@ -31,14 +32,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'responses news multi-tool scenario preserves continuation state',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.runScenario(buildNewsMultiToolScenario());
       final state = await harness.snapshotState();
       expectNoPlannerRequestFailure(state);
@@ -55,14 +56,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'responses mixed success failure scenario persists both toolResult and toolError states',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.runScenario(buildMixedSuccessFailureScenario());
       final state = await harness.snapshotState();
       expectNoPlannerRequestFailure(state);
@@ -87,25 +88,26 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'responses ask-user scenario resumes the same turn after structured answers',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       final autoRunResult = await harness.runScenarioWithAutoContinuation(
         buildAskUserResumeScenario(),
       );
 
       final waitingState = autoRunResult.firstAwaitingUserInteractionState;
-      final shouldValidateStructuredAskUser = expectOptionalStructuredAskUserFlow(
+      final shouldValidateStructuredAskUser =
+          expectOptionalStructuredAskUserFlow(
         waitingState,
         autoRunResult.finalState,
         supportsStructuredInteraction:
             harness.providerProfile.askUserInteraction ==
-            StructuredCheckpointExpectation.required,
+                StructuredCheckpointExpectation.required,
       );
       if (!shouldValidateStructuredAskUser) {
         await harness.dispose();
@@ -144,14 +146,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'responses real workspace file scenario resumes after write confirmation',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.prepareWorkspaceFixture(
         scenarioId: 'file_ops_real_workspace',
         files: const {
@@ -171,7 +173,7 @@ void main() {
         autoRunResult.finalState,
         supportsStructuredInteraction:
             harness.providerProfile.toolConfirmation ==
-            StructuredCheckpointExpectation.required,
+                StructuredCheckpointExpectation.required,
       );
       if (!shouldValidateStructuredConfirmation) {
         await harness.dispose();
@@ -215,14 +217,18 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'responses create artifact scenario keeps truth takeover free of overlapping preview entities',
     () async {
       final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
+        providerStyle: style,
+        enableArtifacts: true,
+        enablePreviewProjection: true,
       );
+      addTearDown(harness.dispose);
       final diagnostic = await harness.runScenarioWithTakeoverDiagnostics(
         buildCreateArtifactTakeoverScenario(),
       );
@@ -239,8 +245,8 @@ void main() {
         ],
       );
       expectTruthTakeoverSupersedesPreview(diagnostic);
-      await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 }

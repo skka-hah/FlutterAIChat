@@ -9,6 +9,7 @@ import 'package:ai_chat/services/file_tools/file_tool_path_policy.dart';
 import 'package:ai_chat/services/file_tools/file_tool_read_formatter.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
+import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/read_tool_handler.dart';
@@ -78,15 +79,23 @@ void main() {
       );
 
       expect(result.status, ToolExecutionStatus.success);
-      expect(result.data['content'], contains('     2\tbeta'));
-      expect(result.data['content'], contains('     3\tgamma'));
+      final content = result.data['content'] as String;
+      expect(content.split('\n').map((line) => line.trimLeft()),
+          ['2\tbeta', '3\tgamma']);
       expect(result.data['linesReturned'], 2);
       expect(result.data['fileVersion'], isA<Map<String, dynamic>>());
-      expect(result.summary, '已读取文件：/memories/demo.md');
+      expect(result.summary, contains('/memories/demo.md'));
       expect(guard.hasSeen('/memories/demo.md'), isTrue);
+
+      final text = const ToolResultContextProjector()
+          .projectToContextText(ToolResult.fromJson(result.toJson()));
+      expect(text, contains(content));
+      expect(text, contains('truncated: false'));
+      expect(text, isNot(contains('next Read offset')));
+      expect(text, isNot(contains('fileVersion')));
     });
 
-    test('read missing file returns summary for planner context', () async {
+    test('read failure preserves the error and resolved agent path', () async {
       final resolution = await handler.normalizeArguments(
         rawArguments: {
           'file_path': 'memories/missing.md',
@@ -121,11 +130,13 @@ void main() {
 
       expect(result.status, ToolExecutionStatus.failure);
       expect(result.errorMessage, 'file_not_found');
-      expect(result.summary, 'Read failed: file not found');
-      expect(
-        result.data['message'],
-        'Read failed: file not found\n实际文件路径：/memories/missing.md',
-      );
+      expect(result.data['filePath'], '/memories/missing.md');
+      expect(result.data['message'], contains('/memories/missing.md'));
+      final text =
+          const ToolResultContextProjector().projectToContextText(result);
+      expect(text, contains('file_not_found'));
+      expect(text, contains('/memories/missing.md'));
+      expect(text, isNot(contains(rootService.rootPath)));
     });
   });
 }

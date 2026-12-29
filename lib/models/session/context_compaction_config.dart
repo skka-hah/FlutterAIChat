@@ -6,7 +6,11 @@ class ContextCompactionConfig {
   /// Target ratio for summary + recent completed turns after compaction.
   final double postCompressionHistoryRatio;
 
-  /// Default maximum number of recent completed turns to retain in raw form.
+  /// The baseline window may contain media. Additional older turns use
+  /// spare input space only and cannot force an extra summarization request.
+  static const int baselineTurns = 6;
+
+  /// Upper bound on raw completed turns, including the optional extension.
   final int defaultRecentCompletedTurns;
 
   /// Maximum share of usable input budget allowed for recent raw turns.
@@ -18,7 +22,7 @@ class ContextCompactionConfig {
   const ContextCompactionConfig({
     this.autoCompactBufferTokens = 13000,
     this.postCompressionHistoryRatio = 0.15,
-    this.defaultRecentCompletedTurns = 6,
+    this.defaultRecentCompletedTurns = 24,
     this.recentTurnsMaxRatio = 0.10,
     this.minRecentCompletedTurns = 1,
   });

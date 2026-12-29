@@ -53,6 +53,7 @@ class HttpJsonProtocolRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as JsonProtocolRequestSpec;
     final streamingPayload = <String, dynamic>{
@@ -61,9 +62,10 @@ class HttpJsonProtocolRuntime extends ProtocolExecutionRuntime {
     };
     final streamedResponse = await _httpClient
         .send(
-          http.Request(
+          http.AbortableRequest(
             'POST',
             ApiProtocolResolver().buildRequestUri(runtimeConfig.apiUrl, _apiStyle),
+            abortTrigger: abortTrigger,
           )
             ..headers.addAll(spec.headers)
             ..body = jsonEncode(streamingPayload),

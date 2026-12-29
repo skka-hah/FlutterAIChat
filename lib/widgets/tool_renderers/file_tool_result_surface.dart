@@ -1,93 +1,131 @@
-import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 
-import '../../theme/app_radius.dart';
-import '../../theme/app_spacing.dart';
-import '../technical_content_surface.dart';
+import '../../services/workspace/workspace_display_path.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_theme_context.dart';
+import '../animations/action_mark.dart';
+import '../animations/tool_action_glyph.dart';
 
-class FileToolResultSurface extends StatelessWidget {
+/// A compact file result with an on-demand preview.
+class FileToolResultSurface extends StatefulWidget {
   const FileToolResultSurface({
     super.key,
+    required this.toolName,
     required this.filePath,
     required this.statusText,
     required this.child,
     this.footer,
   });
 
+  /// The completed operation that produced this file change.
+  final String toolName;
   final String filePath;
   final String statusText;
   final Widget child;
   final Widget? footer;
 
   @override
+  State<FileToolResultSurface> createState() => _FileToolResultSurfaceState();
+}
+
+class _FileToolResultSurfaceState extends State<FileToolResultSurface> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
-    final colors = AppThemeSpec.of(context);
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: colors.toolOutcomeSurface.withValues(alpha: 0.34),
-        borderRadius: BorderRadius.circular(radius.md),
-      ),
+    final colors = context.appThemeSpec;
+    final spacing = colors.core.spacing;
+    final corners = BorderRadius.circular(colors.core.radius.md);
+    final motion = colors.core.motion;
+    final duration = context.motionDuration(motion.quick);
+    return Material(
+      color: colors.toolOutcomeSurface.withValues(alpha: 0.34),
+      borderRadius: corners,
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TechnicalContentSurface(
-            backgroundColor: colors.assistantSurface.withValues(alpha: 0.0),
-            headerBackgroundColor:
-                colors.toolWorkflowSurface.withValues(alpha: 0.18),
-            contentPadding: EdgeInsets.zero,
-            header: Row(
-              children: [
-                Text(
-                  statusText,
-                  style: AppTypography.uiStyle(
-                    color: colors.secondaryText,
-                    fontSize: 11.5,
-                    height: 1.3,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                SizedBox(width: spacing.xs),
-                Expanded(
-                  child: Text(
-                    filePath,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.uiStyle(
-                      color: colors.primaryText,
-                      fontSize: 11.5,
-                      height: 1.3,
-                      fontWeight: FontWeight.w500,
+          Semantics(
+            expanded: _expanded,
+            button: true,
+            child: Tooltip(
+              message: _expanded ? '收起文件更改' : '展开文件更改',
+              child: InkWell(
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: spacing.sm,
+                      vertical: spacing.xs,
+                    ),
+                    child: Row(
+                      children: [
+                        ActionMark(
+                          glyph: toolActionGlyph(widget.toolName),
+                          running: false,
+                        ),
+                        SizedBox(width: spacing.xs),
+                        Text(
+                          widget.statusText,
+                          style: context.uiType(
+                            13,
+                            color: colors.secondaryText,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(width: spacing.xs),
+                        Expanded(
+                          child: Text(
+                            workspaceDisplayPath(widget.filePath),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.uiType(13),
+                          ),
+                        ),
+                        SizedBox(width: spacing.xxs),
+                        AnimatedRotation(
+                          turns: _expanded ? .5 : 0,
+                          duration: duration,
+                          curve: motion.easeOut,
+                          child: Icon(
+                            Icons.expand_more_rounded,
+                            size: 18,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
-            child: const SizedBox.shrink(),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              spacing.xs,
-              spacing.xxs,
-              spacing.xs,
-              spacing.xs,
-            ),
-            child: child,
-          ),
-          if (footer != null) ...[
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                spacing.xs,
-                0,
-                spacing.xs,
-                spacing.xs,
               ),
-              child: footer!,
             ),
-          ],
+          ),
+          AnimatedSize(
+            duration: duration,
+            curve: motion.easeOut,
+            alignment: Alignment.topLeft,
+            child: _expanded
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      spacing.xs,
+                      0,
+                      spacing.xs,
+                      spacing.xs,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        widget.child,
+                        if (widget.footer != null) ...[
+                          SizedBox(height: spacing.xs),
+                          widget.footer!,
+                        ],
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
     );

@@ -1,9 +1,13 @@
+import '../utils/serial_operations.dart';
+
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/chat/turn_presentation.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_override.dart';
+import '../models/llm/model_capability_source_kind.dart';
 import '../models/llm/resolved_model_capability.dart';
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
@@ -11,7 +15,9 @@ import '../models/llm/llm_provider_model.dart';
 import '../models/llm/llm_selection_state.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/speech/speech_input_config.dart';
+import '../services/model_profile_resolver.dart';
 import 'llm_local_defaults.dart';
+import 'model_recommendation_recovery_repository.dart';
 
 class AppSettingsRepository {
   static const String _providersJsonKey = 'llm.providers_json';
@@ -26,6 +32,7 @@ class AppSettingsRepository {
       'llm.chat_completions_adapter';
   static const String _duplicateSkillInvocationModeKey =
       'skills.duplicate_invocation_mode';
+  static const _turnPresentationKey = 'appearance.turn_presentation';
   static const String _themeIdKey = 'appearance.theme_id';
   static const String _additionalConfigJsonKey = 'llm.additional_config_json';
   static const String _runtimeImageInputSupportKey =
@@ -39,14 +46,49 @@ class AppSettingsRepository {
   static const String _defaultModelName = 'default-model';
 
   final SharedPreferences _preferences;
+  static final _writesByPreferences = Expando<SerialOperations>();
+  SerialOperations get _writes =>
+      _writesByPreferences[_preferences] ??= SerialOperations();
   final Future<LlmLocalDefaults?> Function()? _localDefaultsLoader;
   Future<LlmLocalDefaults?>? _cachedLocalDefaults;
+
+  /// Stores editable recommendation checkpoints separately from connection data.
+  late final recommendationRecovery =
+      ModelRecommendationRecoveryRepository(_preferences);
 
   AppSettingsRepository(
     this._preferences, {
     Future<LlmLocalDefaults?> Function()? localDefaultsLoader,
   }) : _localDefaultsLoader =
             localDefaultsLoader ?? const AssetLlmLocalDefaultsLoader().load;
+
+  /// Opt in to sending bounded topic hints and user text for side-model recall.
+  bool get useSavedMemory => _preferences.getBool('memory.recall') ?? false;
+
+  /// Allow the side model to propose durable notes after successful turns.
+  bool get saveMemoryAutomatically =>
+      _preferences.getBool('memory.auto_save') ?? false;
+
+  // In-flight work is local to the process. Repositories backed by the same
+  // preferences must agree when permission was revoked and granted again.
+  static final _memoryRevocations = Expando<({int recall, int save})>();
+
+  /// Independent generations for pending memory selections and writes.
+  ({int recall, int save}) get memoryRevocations =>
+      _memoryRevocations[_preferences] ?? (recall: 0, save: 0);
+
+  /// Store independent consent for retrieval and automatic formation.
+  Future<void> saveMemoryAccess({bool? recall, bool? save}) async {
+    final previous = memoryRevocations;
+    _memoryRevocations[_preferences] = (
+      recall: previous.recall + (recall == false ? 1 : 0),
+      save: previous.save + (save == false ? 1 : 0),
+    );
+    await Future.wait([
+      if (recall != null) _preferences.setBool('memory.recall', recall),
+      if (save != null) _preferences.setBool('memory.auto_save', save),
+    ]);
+  }
 
   Future<LlmLocalDefaults?> _getLocalDefaults() {
     return _cachedLocalDefaults ??=
@@ -69,7 +111,9 @@ class AppSettingsRepository {
     await _writeProviders(defaults.providers);
     final defaultProvider = defaults.providers.first;
     final seededModelId = defaults.defaultModelId ??
-        (defaultProvider.models.isEmpty ? null : defaultProvider.models.first.id);
+        (defaultProvider.models.isEmpty
+            ? null
+            : defaultProvider.models.first.id);
     await _writeSelection(
       LlmSelectionState(
         selectedProviderId: defaults.defaultProviderId ?? defaultProvider.id,
@@ -118,35 +162,103 @@ class AppSettingsRepository {
     return null;
   }
 
-  Future<void> saveProvider(LlmProviderConfig provider) async {
-    final providers = [...await getProviders()];
-    final index = providers.indexWhere((item) => item.id == provider.id);
-    if (index >= 0) {
-      providers[index] = provider;
-    } else {
-      providers.add(provider);
-    }
-
-    await _writeProviders(providers);
-
-    final selection = await _normalizeSelection(
-      await getSelectionState(),
-      providers: providers,
+  /// Shared eligibility for local chat and text side models, including known
+  /// capabilities of this provider endpoint.
+  bool canUseModelForChat(LlmProviderConfig provider, LlmProviderModel model) {
+    final url = provider.baseUrl.trim();
+    final style = provider.apiStyle ??
+        (Uri.tryParse(url) == null
+            ? ApiStyle.chatCompletions
+            : const ApiProtocolResolver().resolveStyle(url));
+    final cached = getModelCapabilityCacheSync(
+      providerId: provider.id,
+      providerStyle: style,
+      baseUrlFingerprint: url,
+      modelId: model.id,
     );
-    await _writeSelection(selection);
+    return ModelProfileResolver.canUseForChat(model,
+        providerMetadata:
+            cached?.source == ModelCapabilitySourceKind.providerMetadata
+                ? cached
+                : null);
   }
 
-  Future<void> deleteProvider(String providerId) async {
-    final providers = (await getProviders())
-        .where((item) => item.id != providerId)
-        .toList(growable: false);
-    await _writeProviders(providers);
-    final selection = await _normalizeSelection(
-      await getSelectionState(),
-      providers: providers,
-    );
-    await _writeSelection(selection);
-  }
+  Future<void> saveProvider(LlmProviderConfig provider) =>
+      _writes.run(() async {
+        final providers = [...await getProviders()];
+        final index = providers.indexWhere((item) => item.id == provider.id);
+        if (index >= 0) {
+          providers[index] = provider;
+        } else {
+          providers.add(provider);
+        }
+
+        await _writeProviders(providers);
+
+        final selection = await _normalizeSelection(
+          await getSelectionState(),
+          providers: providers,
+        );
+        await _writeSelection(selection);
+      });
+
+  Future<void> deleteProvider(String providerId) => _writes.run(() async {
+        final providers = (await getProviders())
+            .where((item) => item.id != providerId)
+            .toList(growable: false);
+        if (await _writeProviders(providers)) {
+          await recommendationRecovery.clear(providerId);
+        }
+        final selection = await _normalizeSelection(
+          await getSelectionState(),
+          providers: providers,
+        );
+        await _writeSelection(selection);
+      });
+
+  /// Writes a checkpoint only while its target provider is still saved.
+  Future<bool> saveModelRecommendationCheckpoint(
+          String providerId, ModelRecommendationCheckpoint checkpoint) =>
+      _writes.run(() async {
+        if (!_readProvidersFromPreferences()
+            .any((item) => item.id == providerId)) {
+          return false;
+        }
+        return recommendationRecovery.write(providerId, checkpoint);
+      });
+
+  /// Adds models to the latest saved provider in the same write queue as
+  /// settings edits and deletion. [buildAdditions] may reject a stale provider.
+  /// Returns false when the selected models are already present.
+  Future<bool> appendProviderModels({
+    required String providerId,
+    required Iterable<LlmProviderModel> Function(LlmProviderConfig current)
+        buildAdditions,
+  }) =>
+      _writes.run(() async {
+        final providers = _readProvidersFromPreferences();
+        final index = providers.indexWhere((item) => item.id == providerId);
+        if (index < 0) throw StateError('Provider no longer exists');
+        final current = providers[index];
+        final existingIds = current.models.map((model) => model.id).toSet();
+        final additions = buildAdditions(current)
+            .where((model) => existingIds.add(model.id))
+            .toList(growable: false);
+        if (additions.isEmpty) return false;
+        providers[index] = LlmProviderConfig(
+          id: current.id,
+          name: current.name,
+          apiKey: current.apiKey,
+          baseUrl: current.baseUrl,
+          apiStyle: current.apiStyle,
+          models: [...current.models, ...additions],
+          sideModelId: current.sideModelId,
+        );
+        if (!await _writeProviders(providers)) {
+          throw Exception('Could not save provider models');
+        }
+        return true;
+      });
 
   Future<LlmSelectionState> getSelectionState() async {
     await ensureSeededProviders();
@@ -322,17 +434,7 @@ class AppSettingsRepository {
             }
             return LlmSelectionState.fromJson(decoded);
           })();
-    final resolvedProvider = _resolveProvider(
-      providers,
-      selection.selectedProviderId,
-    );
-    if (resolvedProvider == null) {
-      return null;
-    }
-    final resolvedModel = _resolveModel(
-      resolvedProvider,
-      selection.selectedModelId,
-    );
+    final (_, resolvedModel) = _resolveChatSelection(providers, selection);
     return resolvedModel?.capabilityOverride;
   }
 
@@ -351,17 +453,7 @@ class AppSettingsRepository {
             }
             return LlmSelectionState.fromJson(decoded);
           })();
-    final resolvedProvider = _resolveProvider(
-      providers,
-      selection.selectedProviderId,
-    );
-    if (resolvedProvider == null) {
-      return null;
-    }
-    final resolvedModel = _resolveModel(
-      resolvedProvider,
-      selection.selectedModelId,
-    );
+    final (_, resolvedModel) = _resolveChatSelection(providers, selection);
     final modelId = resolvedModel?.id.trim();
     if (modelId == null || modelId.isEmpty) {
       return null;
@@ -371,6 +463,17 @@ class AppSettingsRepository {
 
   Future<String?> getThemeId() async {
     return getThemeIdSync();
+  }
+
+  /// Only the reading preference persists, never a particular turn's disclosure.
+  TurnPresentationMode get turnPresentationMode =>
+      _preferences.getString(_turnPresentationKey) ==
+              TurnPresentationMode.detailed.name
+          ? TurnPresentationMode.detailed
+          : TurnPresentationMode.smart;
+
+  Future<void> saveTurnPresentationMode(TurnPresentationMode mode) async {
+    await _preferences.setString(_turnPresentationKey, mode.name);
   }
 
   String? getThemeIdSync() {
@@ -405,6 +508,14 @@ class AppSettingsRepository {
     required String providerId,
     required String modelId,
   }) async {
+    final provider = await getProviderById(providerId);
+    final model =
+        provider?.models.where((item) => item.id == modelId).firstOrNull;
+    if (provider != null &&
+        model != null &&
+        !canUseModelForChat(provider, model)) {
+      throw StateError('请为对话选择支持文本回复的模型');
+    }
     final current = await getSelectionState();
     await saveSelectionState(
       current.copyWith(
@@ -527,6 +638,7 @@ class AppSettingsRepository {
       apiUrl: resolvedProvider.baseUrl,
       model: resolvedModel.id,
       apiStyle: resolvedApiStyle,
+      modelSettings: resolvedModel,
       additionalConfig: {
         ...additionalConfig,
         'llm.selected_provider_id': resolvedProvider.id,
@@ -534,7 +646,7 @@ class AppSettingsRepository {
         'llm.selected_api_style': resolvedApiStyle.name,
         'llm.selected_base_url': resolvedProvider.baseUrl,
         'llm.selected_model_supports_image_input':
-            resolvedModel.supportsImageInput,
+            ModelProfileResolver.supportsImageInput(resolvedModel),
         'llm.runtime_selected_model_supports_image_input':
             await getRuntimeImageInputSupport(
           providerId: resolvedProvider.id,
@@ -548,60 +660,63 @@ class AppSettingsRepository {
     required String apiKey,
     required String baseUrl,
     required String model,
-  }) async {
-    final trimmedApiKey = apiKey.trim();
-    final trimmedBaseUrl = baseUrl.trim();
-    final trimmedModel = model.trim();
-    final providers = [...await getProviders()];
-    final selection = await getSelectionState();
-    final provider = _resolveProvider(
-          providers,
-          selection.selectedProviderId,
-        ) ??
-        LlmProviderConfig(
-          id: _defaultProviderId,
-          name: 'Default Provider',
+  }) =>
+      _writes.run(() async {
+        final trimmedApiKey = apiKey.trim();
+        final trimmedBaseUrl = baseUrl.trim();
+        final trimmedModel = model.trim();
+        final providers = [...await getProviders()];
+        final selection = await getSelectionState();
+        final provider = _resolveProvider(
+              providers,
+              selection.selectedProviderId,
+            ) ??
+            LlmProviderConfig(
+              id: _defaultProviderId,
+              name: 'Default Provider',
+              apiKey: trimmedApiKey,
+              baseUrl: trimmedBaseUrl,
+              models: [
+                LlmProviderModel(id: trimmedModel, name: trimmedModel),
+              ],
+            );
+
+        final updatedModels = [...provider.models];
+        if (trimmedModel.isNotEmpty &&
+            updatedModels.every((item) => item.id != trimmedModel)) {
+          updatedModels
+              .add(LlmProviderModel(id: trimmedModel, name: trimmedModel));
+        }
+
+        final updatedProvider = LlmProviderConfig(
+          id: provider.id,
+          name: provider.name,
           apiKey: trimmedApiKey,
           baseUrl: trimmedBaseUrl,
-          models: [
-            LlmProviderModel(id: trimmedModel, name: trimmedModel),
-          ],
+          models: updatedModels,
         );
 
-    final updatedModels = [...provider.models];
-    if (trimmedModel.isNotEmpty &&
-        updatedModels.every((item) => item.id != trimmedModel)) {
-      updatedModels.add(LlmProviderModel(id: trimmedModel, name: trimmedModel));
-    }
+        final index =
+            providers.indexWhere((item) => item.id == updatedProvider.id);
+        if (index >= 0) {
+          providers[index] = updatedProvider;
+        } else {
+          providers.add(updatedProvider);
+        }
 
-    final updatedProvider = LlmProviderConfig(
-      id: provider.id,
-      name: provider.name,
-      apiKey: trimmedApiKey,
-      baseUrl: trimmedBaseUrl,
-      models: updatedModels,
-    );
+        await _writeProviders(providers);
+        await saveSelectionState(
+          selection.copyWith(
+            selectedProviderId: updatedProvider.id,
+            selectedModelId:
+                trimmedModel.isEmpty ? _defaultModelName : trimmedModel,
+          ),
+        );
 
-    final index = providers.indexWhere((item) => item.id == updatedProvider.id);
-    if (index >= 0) {
-      providers[index] = updatedProvider;
-    } else {
-      providers.add(updatedProvider);
-    }
-
-    await _writeProviders(providers);
-    await saveSelectionState(
-      selection.copyWith(
-        selectedProviderId: updatedProvider.id,
-        selectedModelId:
-            trimmedModel.isEmpty ? _defaultModelName : trimmedModel,
-      ),
-    );
-
-    await _preferences.remove(_legacyApiKeyKey);
-    await _preferences.remove(_legacyBaseUrlKey);
-    await _preferences.remove(_legacyModelKey);
-  }
+        await _preferences.remove(_legacyApiKeyKey);
+        await _preferences.remove(_legacyBaseUrlKey);
+        await _preferences.remove(_legacyModelKey);
+      });
 
   Future<String?> getToolExecutionModeName() async {
     final value = _preferences.getString(_toolExecutionModeKey)?.trim();
@@ -623,23 +738,23 @@ class AppSettingsRepository {
         .toSet();
   }
 
-  Future<void> addTrustedToolName(String toolName) async {
-    final trustedTools = await getTrustedToolNames();
-    trustedTools.add(toolName.trim());
-    await _preferences.setStringList(
-      _trustedToolNamesKey,
-      trustedTools.toList()..sort(),
-    );
-  }
+  Future<void> addTrustedToolName(String toolName) => _writes.run(() async {
+        final trustedTools = await getTrustedToolNames();
+        trustedTools.add(toolName.trim());
+        await _preferences.setStringList(
+          _trustedToolNamesKey,
+          trustedTools.toList()..sort(),
+        );
+      });
 
-  Future<void> removeTrustedToolName(String toolName) async {
-    final trustedTools = await getTrustedToolNames();
-    trustedTools.remove(toolName.trim());
-    await _preferences.setStringList(
-      _trustedToolNamesKey,
-      trustedTools.toList()..sort(),
-    );
-  }
+  Future<void> removeTrustedToolName(String toolName) => _writes.run(() async {
+        final trustedTools = await getTrustedToolNames();
+        trustedTools.remove(toolName.trim());
+        await _preferences.setStringList(
+          _trustedToolNamesKey,
+          trustedTools.toList()..sort(),
+        );
+      });
 
   Future<Set<String>> getBlockedToolNames() async {
     final values = _preferences.getStringList(_blockedToolNamesKey) ?? const [];
@@ -649,23 +764,23 @@ class AppSettingsRepository {
         .toSet();
   }
 
-  Future<void> addBlockedToolName(String toolName) async {
-    final blockedTools = await getBlockedToolNames();
-    blockedTools.add(toolName.trim());
-    await _preferences.setStringList(
-      _blockedToolNamesKey,
-      blockedTools.toList()..sort(),
-    );
-  }
+  Future<void> addBlockedToolName(String toolName) => _writes.run(() async {
+        final blockedTools = await getBlockedToolNames();
+        blockedTools.add(toolName.trim());
+        await _preferences.setStringList(
+          _blockedToolNamesKey,
+          blockedTools.toList()..sort(),
+        );
+      });
 
-  Future<void> removeBlockedToolName(String toolName) async {
-    final blockedTools = await getBlockedToolNames();
-    blockedTools.remove(toolName.trim());
-    await _preferences.setStringList(
-      _blockedToolNamesKey,
-      blockedTools.toList()..sort(),
-    );
-  }
+  Future<void> removeBlockedToolName(String toolName) => _writes.run(() async {
+        final blockedTools = await getBlockedToolNames();
+        blockedTools.remove(toolName.trim());
+        await _preferences.setStringList(
+          _blockedToolNamesKey,
+          blockedTools.toList()..sort(),
+        );
+      });
 
   Future<Set<String>> getDisabledSkillIds() async {
     final values = _preferences.getStringList(_disabledSkillIdsKey) ?? const [];
@@ -675,23 +790,23 @@ class AppSettingsRepository {
         .toSet();
   }
 
-  Future<void> disableSkillId(String skillId) async {
-    final disabled = await getDisabledSkillIds();
-    disabled.add(skillId.trim());
-    await _preferences.setStringList(
-      _disabledSkillIdsKey,
-      disabled.toList()..sort(),
-    );
-  }
+  Future<void> disableSkillId(String skillId) => _writes.run(() async {
+        final disabled = await getDisabledSkillIds();
+        disabled.add(skillId.trim());
+        await _preferences.setStringList(
+          _disabledSkillIdsKey,
+          disabled.toList()..sort(),
+        );
+      });
 
-  Future<void> enableSkillId(String skillId) async {
-    final disabled = await getDisabledSkillIds();
-    disabled.remove(skillId.trim());
-    await _preferences.setStringList(
-      _disabledSkillIdsKey,
-      disabled.toList()..sort(),
-    );
-  }
+  Future<void> enableSkillId(String skillId) => _writes.run(() async {
+        final disabled = await getDisabledSkillIds();
+        disabled.remove(skillId.trim());
+        await _preferences.setStringList(
+          _disabledSkillIdsKey,
+          disabled.toList()..sort(),
+        );
+      });
 
   Future<String?> getLatestSkillInstallUrl() async {
     final value = _preferences.getString(_latestSkillInstallUrlKey)?.trim();
@@ -741,13 +856,12 @@ class AppSettingsRepository {
     await _preferences.setString(_duplicateSkillInvocationModeKey, mode.name);
   }
 
-  Future<void> _writeProviders(List<LlmProviderConfig> providers) async {
-    await _preferences.setString(
-      _providersJsonKey,
-      jsonEncode(
-          providers.map((item) => item.toJson()).toList(growable: false)),
-    );
-  }
+  Future<bool> _writeProviders(List<LlmProviderConfig> providers) =>
+      _preferences.setString(
+        _providersJsonKey,
+        jsonEncode(
+            providers.map((item) => item.toJson()).toList(growable: false)),
+      );
 
   Future<void> _writeSelection(LlmSelectionState selection) async {
     await _preferences.setString(
@@ -792,24 +906,26 @@ class AppSettingsRepository {
     LlmSelectionState selection, {
     List<LlmProviderConfig>? providers,
   }) async {
-    final availableProviders = providers ?? await getProviders();
-    if (availableProviders.isEmpty) {
-      return const LlmSelectionState();
-    }
-    final selectedProvider = _resolveProvider(
-          availableProviders,
-          selection.selectedProviderId,
-        ) ??
-        availableProviders.first;
-    final selectedModel = _resolveModel(
-      selectedProvider,
-      selection.selectedModelId,
-    );
-
+    final (selectedProvider, selectedModel) =
+        _resolveChatSelection(providers ?? await getProviders(), selection);
     return LlmSelectionState(
-      selectedProviderId: selectedProvider.id,
+      selectedProviderId: selectedProvider?.id,
       selectedModelId: selectedModel?.id,
     );
+  }
+
+  (LlmProviderConfig?, LlmProviderModel?) _resolveChatSelection(
+      List<LlmProviderConfig> providers, LlmSelectionState selection) {
+    final provider = _resolveProvider(providers, selection.selectedProviderId);
+    if (provider == null) return (null, null);
+    final model = _resolveModel(provider, selection.selectedModelId);
+    if (model != null) return (provider, model);
+    for (final alternative in providers) {
+      if (alternative.id == provider.id) continue;
+      final replacement = _resolveModel(alternative, null);
+      if (replacement != null) return (alternative, replacement);
+    }
+    return (provider, null);
   }
 
   LlmProviderConfig? _resolveProvider(
@@ -835,16 +951,18 @@ class AppSettingsRepository {
     String? modelId, {
     String? fallbackModelId,
   }) {
+    final models =
+        provider.models.where((model) => canUseModelForChat(provider, model));
     for (final candidate in [modelId, fallbackModelId]) {
       if (candidate == null) {
         continue;
       }
-      for (final model in provider.models) {
+      for (final model in models) {
         if (model.id == candidate) {
           return model;
         }
       }
     }
-    return provider.models.isEmpty ? null : provider.models.first;
+    return models.firstOrNull;
   }
 }

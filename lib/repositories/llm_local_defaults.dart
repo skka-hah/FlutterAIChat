@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 
 import '../models/llm/llm_provider_config.dart';
 import '../models/speech/speech_input_config.dart';
+import '../services/debug_assets.dart';
 
 class LlmLocalDefaults {
   /// Default provider selected during the first local seed.
@@ -119,58 +122,45 @@ class LlmLocalDefaults {
   }
 }
 
+/// Optional local configuration. A missing or malformed file leaves setup manual.
 class AssetLlmLocalDefaultsLoader {
-  static const String assetPath = 'config/local_defaults.json';
-  static const List<String> _webFallbackPaths = [
-    'config/local_defaults.json',
-    'assets/config/local_defaults.json',
-  ];
+  const AssetLlmLocalDefaultsLoader({this.assetBundle});
 
-  const AssetLlmLocalDefaultsLoader();
+  /// Optional test bundle used instead of the platform's debug resources.
+  final AssetBundle? assetBundle;
 
   Future<LlmLocalDefaults?> load() async {
     try {
-      final defaults = await _loadFromBundle();
-      if (defaults != null) {
-        return defaults;
+      if (kDebugMode) {
+        return _parse(await DebugAsset.defaults.read(bundle: assetBundle));
       }
-    } catch (_) {}
-
-    if (kIsWeb) {
-      for (final path in _webFallbackPaths) {
-        final defaults = await _loadFromWebPath(path);
-        if (defaults != null) {
-          return defaults;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  Future<LlmLocalDefaults?> _loadFromBundle() async {
-    final rawJson = await rootBundle.loadString(assetPath);
-    return _parseDefaults(rawJson);
-  }
-
-  Future<LlmLocalDefaults?> _loadFromWebPath(String path) async {
-    try {
-      final response = await http.get(Uri.base.resolve(path));
-      if (response.statusCode != 200 || response.body.trim().isEmpty) {
-        return null;
-      }
-      return _parseDefaults(response.body);
+      if (!Platform.isIOS) return null;
+      return loadReleaseDefaultsFromApplicationSupport(
+        directoryProvider: getApplicationSupportDirectory,
+      );
     } catch (_) {
       return null;
     }
   }
 
-  LlmLocalDefaults? _parseDefaults(String rawJson) {
-    final decoded = jsonDecode(rawJson);
-    if (decoded is! Map<String, dynamic>) {
+  /// Read local install defaults without bundling credentials in a Release app.
+  @visibleForTesting
+  static Future<LlmLocalDefaults?> loadReleaseDefaultsFromApplicationSupport({
+    required Future<Directory> Function() directoryProvider,
+  }) async {
+    try {
+      final directory = await directoryProvider();
+      final file = File(path.join(directory.path, 'local_defaults.json'));
+      if (!await file.exists()) return null;
+      return _parse(await file.readAsString());
+    } catch (_) {
       return null;
     }
+  }
 
+  static LlmLocalDefaults? _parse(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return null;
     final defaults = LlmLocalDefaults.fromJson(decoded);
     return defaults.isEmpty ? null : defaults;
   }

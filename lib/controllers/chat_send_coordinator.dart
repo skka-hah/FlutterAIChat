@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ai_chat/providers/task_notifications.dart';
+
 import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
@@ -16,24 +19,29 @@ import 'package:ai_chat/models/skill/invoked_skill_context.dart';
 import 'package:ai_chat/models/trace/chat_trace_event.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
-import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_interaction_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
+import 'package:ai_chat/providers/memory_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/decision_tool_call_executor.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/debug/streaming_trace_recorder.dart';
-import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/agent_planner_service.dart'
     show PlannerRequestTraceEvent, PlannerRequestTraceStage;
 import 'package:ai_chat/services/session_runtime_marker_service.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
+import 'package:ai_chat/models/session/turn_model_binding.dart';
+import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
-import 'package:ai_chat/services/skills/invoked_skill_reminder_builder.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/foundation.dart';
@@ -74,8 +82,18 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   static const String _tag = 'ChatSendCoordinator';
 
   final Ref _ref;
+  final ValueChanged<int>? _onTurnCompleted;
+  final _draftFollowUps = <DateTime, FollowUpDispatchQueue>{};
+  final _interactionClaims = <int>{};
 
-  DefaultChatSendCoordinator(this._ref);
+  AgentRunManager get _runs => _ref.read(agentRunManagerProvider);
+  ChatSendStateNotifier _sendState(int? groupId) =>
+      _ref.read(chatSendStateForGroupProvider(groupId).notifier);
+  MessagesNotifier _messages(int groupId) =>
+      _ref.read(messagesForGroupProvider(groupId).notifier);
+
+  DefaultChatSendCoordinator(this._ref, {ValueChanged<int>? onTurnCompleted})
+      : _onTurnCompleted = onTurnCompleted;
 
   @override
   Future<void> sendMessage(
@@ -91,7 +109,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 
   void recordPlannerRequestTrace(PlannerRequestTraceEvent event) {
-    final traceRecorder = _ref.read(streamingTraceRecorderProvider.notifier);
+    final traceRecorder = _ref
+        .read(streamingTraceRecorderForGroupProvider(event.groupId).notifier);
     final persistentTraceRecorder = _ref.read(traceRecorderProvider);
     final traceId = streamingTraceIdForTurn(event.turnId);
     final details = <String, dynamic>{
@@ -162,6 +181,187 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required VoidCallback scheduleAutoSummary,
     required VoidCallback cancelActiveStream,
   }) async {
+    var group = _ref.read(currentGroupProvider);
+    if (group == null) {
+      group = ChatGroup(
+          title: '新对话', systemPrompt: _ref.read(systemPromptProvider));
+      _ref.read(currentGroupProvider.notifier).state = group;
+    }
+    if (!group.isLocal) throw StateError('当前会话不属于本地 Agent');
+    if (_flattenSendRequests(request).every(
+      (input) => input.text.trim().isEmpty && input.attachments.isEmpty,
+    )) {
+      return;
+    }
+    var runtime = _ref.read(currentSessionRuntimeConfigProvider);
+    final prompt = _ref.read(systemPromptProvider);
+    var groupId = group.id;
+    PendingFollowUpRequest? opening;
+    if (groupId == null) {
+      final pending = _draftFollowUps[group.createdAt];
+      if (pending != null) {
+        pending.enqueue(
+          groupId: null,
+          request: request,
+          runtime: (runtime: runtime, prompt: prompt),
+        );
+        return;
+      }
+      final draft =
+          _ref.read(draftFollowUpDispatchQueueProvider(group.createdAt));
+      _draftFollowUps[group.createdAt] = draft;
+      final primary = draft.trackPrimarySend(null, request);
+      _ref.read(focusNodeProvider).unfocus();
+      _sendState(null).setPhase(ChatSendPhase.preparing);
+      try {
+        final db = _ref.read(databaseProvider);
+        final persisted = group.copyWith(title: request.text);
+        groupId = await db.insertGroup(persisted);
+        if (runtime != null) {
+          runtime = runtime.copyWith(groupId: groupId);
+          await db.insertSessionRuntimeConfig(runtime);
+        }
+        if (identical(_ref.read(currentGroupProvider), group)) {
+          _ref.read(currentSessionRuntimeConfigProvider.notifier).state =
+              runtime;
+          _ref.read(currentGroupProvider.notifier).state =
+              persisted.copyWith(id: groupId);
+        }
+        opening = draft.promoteDraft(
+          groupId: groupId,
+          destination: _ref.read(followUpDispatchQueueProvider(groupId)),
+          primary: primary,
+        );
+        unawaited(_loadGroups());
+      } catch (_) {
+        draft.reject([primary]);
+        draft.endPending(null, cancelled: false);
+        rethrow;
+      } finally {
+        _draftFollowUps.remove(group.createdAt);
+        _sendState(null).setPhase(ChatSendPhase.idle);
+      }
+    }
+    await _dispatchToGroup(
+      request,
+      groupId: groupId,
+      opening: opening,
+      runtime: runtime,
+      prompt: prompt,
+      scheduleAutoSummary: scheduleAutoSummary,
+    );
+  }
+
+  Future<void> _dispatchToGroup(
+    SendMessageRequest request, {
+    required int groupId,
+    required SessionRuntimeConfig? runtime,
+    required String? prompt,
+    required VoidCallback scheduleAutoSummary,
+    PendingFollowUpRequest? opening,
+    List<PendingFollowUpRequest> batch = const [],
+  }) async {
+    final pending = _ref.read(followUpDispatchQueueProvider(groupId));
+    if (_interactionClaims.contains(groupId) ||
+        _runs.mainTurnForGroup(groupId) != null) {
+      // Draining already claimed a batch. Never enqueue its merged copy.
+      if (opening != null) {
+        pending.reject([opening]);
+        return;
+      }
+      if (batch.isNotEmpty) {
+        pending.reject(batch);
+        return;
+      }
+      pending.enqueue(
+        groupId: groupId,
+        request: request,
+        runtime: (runtime: runtime, prompt: prompt),
+      );
+      return;
+    }
+    final receipts = [...batch];
+    final run = _runs.start(
+        groupId: groupId,
+        execute: (run) async {
+          _sendState(groupId).setPhase(ChatSendPhase.preparing);
+          await _executeSend(request,
+              run: run,
+              onTurnStarted: () => pending.acknowledge(receipts),
+              onSavedCancellation:
+                  batch.isEmpty ? () => pending.acknowledge(receipts) : null,
+              runtime: runtime,
+              prompt: prompt,
+              scheduleAutoSummary: scheduleAutoSummary);
+          return _runOutcome(run);
+        })!;
+    if (batch.isEmpty) {
+      // The scheduler starts executors in a microtask after reservation.
+      receipts.add(opening ?? pending.trackPrimarySend(groupId, request));
+      // Never dismiss a new editor when a queued executor finally gets a slot.
+      if (opening == null && _ref.read(currentGroupProvider)?.id == groupId) {
+        _ref.read(focusNodeProvider).unfocus();
+      }
+    }
+    _sendState(groupId).setPhase(ChatSendPhase.queued);
+    final AgentRunOutcome outcome;
+    try {
+      outcome = await run.done;
+    } catch (_) {
+      pending.reject(receipts, cancelled: run.isCancellationRequested);
+      pending.endPending(groupId, cancelled: run.isCancellationRequested);
+      _sendState(groupId)
+          .update(phase: ChatSendPhase.idle, isGenerating: false);
+      rethrow;
+    }
+    if (outcome != AgentRunOutcome.suspended) {
+      // Validation can fail before a turn exists. A queued attempt can also
+      // be stopped before its executor gets a slot.
+      final cancelled = outcome == AgentRunOutcome.cancelled;
+      pending.reject(receipts, cancelled: cancelled);
+      _sendState(groupId)
+          .update(phase: ChatSendPhase.idle, isGenerating: false);
+      if (cancelled || run.turnId == null) {
+        pending.endPending(groupId, cancelled: cancelled);
+        return;
+      }
+      await _startQueuedNextTurnIfNeeded(
+        groupId: groupId,
+        runtime: runtime,
+        prompt: prompt,
+        scheduleAutoSummary: scheduleAutoSummary,
+      );
+    }
+  }
+
+  Future<AgentRunOutcome> _runOutcome(AgentRun run) async {
+    final turnId = run.turnId;
+    if (turnId == null) return AgentRunOutcome.completed;
+    final stored = await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
+    if (stored != null && !run.isCancellationRequested) {
+      unawaited(_ref
+          .read(taskNotificationsProvider.notifier)
+          .report(run.groupId, stored.status));
+    }
+    return switch (stored?.status) {
+      ChatTurnStatus.awaitingToolConfirmation ||
+      ChatTurnStatus.awaitingUserInteraction =>
+        AgentRunOutcome.suspended,
+      ChatTurnStatus.cancelled => AgentRunOutcome.cancelled,
+      _ => AgentRunOutcome.completed,
+    };
+  }
+
+  Future<void> _executeSend(
+    SendMessageRequest request, {
+    required AgentRun run,
+    required VoidCallback onTurnStarted,
+    required VoidCallback? onSavedCancellation,
+    required SessionRuntimeConfig? runtime,
+    required String? prompt,
+    required VoidCallback scheduleAutoSummary,
+  }) async {
+    final currentGroupId = run.groupId;
     Logger.i(
       _tag,
       'sendMessageRequest entered',
@@ -193,43 +393,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return;
     }
 
-    final pendingQueue = _ref.read(followUpDispatchQueueProvider);
-    final activeSendPhase = _ref.read(sendPhaseProvider);
-    if (activeSendPhase != ChatSendPhase.idle) {
-      pendingQueue.enqueue(
-        groupId: _ref.read(currentGroupProvider)?.id,
-        request: request,
-      );
-      Logger.runtime(
-        _tag,
-        'queued follow-up request while turn remains active',
-        data: {
-          'dispatchMode': request.dispatchMode.name,
-          'pendingCount': pendingQueue
-              .pendingCountForGroup(_ref.read(currentGroupProvider)?.id),
-        },
-      );
-      return;
-    }
-
-    var currentGroup = _ref.read(currentGroupProvider);
-    if (currentGroup == null) {
-      Logger.w(
-          _tag, 'current group missing before send, creating a draft group');
-      final systemPrompt = _ref.read(systemPromptProvider);
-      currentGroup = ChatGroup(
-        title: '新对话',
-        systemPrompt: systemPrompt,
-      );
-      _ref.read(currentGroupProvider.notifier).state = currentGroup;
-      _ref.read(messagesProvider.notifier).clearMessages();
-      _ref.read(hasMoreMessagesProvider.notifier).state = false;
-      _ref.read(isInitializingProvider.notifier).state = false;
-    }
     for (final outboundRequest in outboundRequests) {
       final imageSupportFailure = await _validateAttachmentSupport(
         attachments: outboundRequest.attachments,
-        currentGroup: currentGroup,
+        runtime: runtime,
         llm: _ref.read(chatServiceProvider).llm,
         allowUnsupportedImageInputAttempt:
             outboundRequest.allowUnsupportedImageInputAttempt,
@@ -240,35 +407,21 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           'image support validation rejected request: $imageSupportFailure',
         );
         await _appendVisibleSendFailureMessage(
-          groupId: currentGroup.id,
+          run: run,
           error: Exception(imageSupportFailure),
         );
-        _ref.read(chatSendStateProvider.notifier).update(
-              isGenerating: false,
-              phase: ChatSendPhase.idle,
-            );
+        _sendState(currentGroupId).update(
+          isGenerating: false,
+          phase: ChatSendPhase.idle,
+        );
         return;
       }
     }
-    var cancellationRequested = false;
-
-    Future<void> requestPreparingCancellation() async {
-      cancellationRequested = true;
-    }
-
-    _ref.read(focusNodeProvider).unfocus();
     Logger.d(
       _tag,
       '准备发送新消息: ${text.substring(0, text.length.clamp(0, 50))}...',
     );
 
-    cancelActiveStream();
-    _ref.read(activeSendCancellationProvider.notifier).state =
-        requestPreparingCancellation;
-    _ref.read(chatSendStateProvider.notifier).update(
-          phase: ChatSendPhase.preparing,
-          clearStatusText: true,
-        );
     final traceRecorder = _ref.read(traceRecorderProvider);
     final turnId = traceRecorder.newTurnId();
     traceRecorder.record(
@@ -277,64 +430,19 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       status: ChatTraceStatus.started,
       summary: '开始发送消息',
       data: {
-        'groupId': currentGroup.id,
+        'groupId': currentGroupId,
         'userMessagePreview': text.substring(0, text.length.clamp(0, 80)),
         'attachmentCount': attachments.length,
       },
     );
 
-    if (currentGroup.id == null) {
-      try {
-        final dbHelper = _ref.read(databaseProvider);
-        final newGroup = currentGroup.copyWith(title: text);
-        final groupId = await dbHelper.insertGroup(newGroup);
-        final currentRuntime = _ref.read(currentSessionRuntimeConfigProvider);
-        if (currentRuntime != null) {
-          final persistedRuntime = SessionRuntimeConfig(
-            groupId: groupId,
-            providerId: currentRuntime.providerId,
-            modelId: currentRuntime.modelId,
-            providerStyle: currentRuntime.providerStyle,
-          );
-          await dbHelper.insertSessionRuntimeConfig(persistedRuntime);
-          _ref.read(currentSessionRuntimeConfigProvider.notifier).state =
-              persistedRuntime;
-        }
-        Logger.runtime(
-          _tag,
-          'persisted draft group for send',
-          data: {
-            'groupId': groupId,
-            'groupTitle': newGroup.title,
-          },
-        );
-        _ref.read(currentGroupProvider.notifier).state =
-            newGroup.copyWith(id: groupId);
-        await _loadGroups();
-      } catch (e) {
-        Logger.e(_tag, '保存新分组失败', e);
-        traceRecorder.record(
-          turnId: turnId,
-          stage: ChatTraceStage.sendFailed,
-          status: ChatTraceStatus.failure,
-          summary: '保存新分组失败',
-          data: {
-            'error': e.toString(),
-          },
-        );
-        return;
-      }
-    }
-
     final explicitSkillParser = ExplicitSkillInvocationParser(
       skillRuntimeService: _ref.read(skillRuntimeServiceProvider),
     );
     final preparedInputs = <_PreparedOutboundUserMessage>[];
-    InvokedSkillContext? explicitInvokedSkill;
     for (final outboundRequest in outboundRequests) {
       final explicitSkill =
           await explicitSkillParser.parse(outboundRequest.text);
-      explicitInvokedSkill ??= explicitSkill.invokedSkill;
       final sanitizedText = explicitSkill.cleanedUserText.trim().isEmpty
           ? outboundRequest.text
           : explicitSkill.cleanedUserText;
@@ -356,11 +464,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           request: outboundRequest,
           text: sanitizedText,
           userMessage: userMessage,
+          invokedSkill: explicitSkill.invokedSkill,
         ),
       );
-      _ref.read(pendingPinnedUserMessageStableKeyProvider.notifier).state =
-          'user-${userMessage.timestamp.microsecondsSinceEpoch}';
-      _ref.read(messagesProvider.notifier).addMessage(userMessage);
+      if (_ref.read(currentGroupProvider)?.id == currentGroupId) {
+        _ref.read(pendingPinnedUserMessageStableKeyProvider.notifier).state =
+            'user-${userMessage.timestamp.microsecondsSinceEpoch}';
+      }
+      _messages(currentGroupId).addMessage(userMessage);
       Logger.runtime(
         _tag,
         'user message added to in-memory timeline',
@@ -374,7 +485,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
     try {
       final dbHelper = _ref.read(databaseProvider);
-      final currentGroupId = _ref.read(currentGroupProvider)!.id!;
       final runtimeMarkerService =
           _ref.read(sessionRuntimeMarkerServiceProvider);
       final runtimeMarkerPreparation =
@@ -382,72 +492,63 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         groupId: currentGroupId,
       );
       for (final preparedInput in preparedInputs) {
-        final shouldPersistUserTextMessage =
-            preparedInput.text.trim().isNotEmpty ||
-                preparedInput.userMessage.attachments.isEmpty;
-
-        if (shouldPersistUserTextMessage) {
-          Logger.d(_tag, '保存用户消息到数据库...');
-          final userMessageId = await dbHelper.insertMessage(
-            preparedInput.userMessage,
-            currentGroupId,
+        // An image-only message also needs a row to own its attachments.
+        Logger.d(_tag, '保存用户消息到数据库...');
+        final userMessageId = await dbHelper.insertMessage(
+          preparedInput.userMessage,
+          currentGroupId,
+        );
+        preparedInput.userMessage.id = userMessageId;
+        Logger.runtime(
+          _tag,
+          'user message persisted',
+          data: {
+            'messageId': userMessageId,
+            'groupId': currentGroupId,
+            'attachmentCount': preparedInput.userMessage.attachments.length,
+          },
+        );
+        if (preparedInput.userMessage.attachments.isNotEmpty) {
+          await dbHelper.insertMessageAttachments(
+            userMessageId,
+            preparedInput.userMessage.attachments,
           );
-          preparedInput.userMessage.id = userMessageId;
           Logger.runtime(
             _tag,
-            'user message persisted',
+            'user attachments persisted',
             data: {
               'messageId': userMessageId,
-              'groupId': currentGroupId,
               'attachmentCount': preparedInput.userMessage.attachments.length,
-            },
-          );
-          if (preparedInput.userMessage.attachments.isNotEmpty) {
-            await dbHelper.insertMessageAttachments(
-              userMessageId,
-              preparedInput.userMessage.attachments,
-            );
-            Logger.runtime(
-              _tag,
-              'user attachments persisted',
-              data: {
-                'messageId': userMessageId,
-                'attachmentCount': preparedInput.userMessage.attachments.length,
-                'attachmentPaths': preparedInput.userMessage.attachments
-                    .map((attachment) => attachment.localPath ?? '')
-                    .join(','),
-              },
-            );
-          }
-        } else {
-          Logger.runtime(
-            _tag,
-            'skip persisting empty user text message; attachments remain turn-scoped only',
-            data: {
-              'groupId': currentGroupId,
-              'attachmentCount': preparedInput.userMessage.attachments.length,
+              'attachmentPaths': preparedInput.userMessage.attachments
+                  .map((attachment) => attachment.localPath ?? '')
+                  .join(','),
             },
           );
         }
       }
 
-      if (cancellationRequested) {
+      if (run.isCancellationRequested) {
         await _projectCancelledTurnOutcome(
           groupId: currentGroupId,
           assistantMessageId: null,
         );
-        _ref.read(chatSendStateProvider.notifier).update(
-              isGenerating: false,
-              phase: ChatSendPhase.idle,
-            );
+        // An explicit stop is terminal once the original input and its stop
+        // marker are visible. Unsent additions still need their own receipts.
+        onSavedCancellation?.call();
+        _sendState(currentGroupId).update(
+          isGenerating: false,
+          phase: ChatSendPhase.idle,
+        );
         return;
       }
 
-      final turnHarness = _ref.read(turnHarnessProvider);
+      final turnHarness =
+          _ref.read(turnHarnessFactoryProvider)?.call(currentGroupId);
       if (turnHarness == null) {
-        throw StateError('turnHarnessProvider is required');
+        throw StateError('turnHarnessFactoryProvider is required');
       }
       await _sendMessageWithAgentLoop(
+        onTurnStarted: onTurnStarted,
         text: preparedInputs.first.text,
         currentGroupId: currentGroupId,
         preparedInputs: preparedInputs,
@@ -455,14 +556,20 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         harness: turnHarness,
         runtimeMarkerPreparation: runtimeMarkerPreparation,
         runtimeMarkerService: runtimeMarkerService,
-        explicitInvokedSkill: explicitInvokedSkill,
         scheduleAutoSummary: scheduleAutoSummary,
-        cancelActiveStream: cancelActiveStream,
+        run: run,
+        runtime: runtime,
+        prompt: prompt,
       );
-      await _recordRuntimeImageInputSupportSuccessIfNeeded(attachments);
-    } catch (e, stackTrace) {
-      final handledFailure = e is _HandledSendFailure ? e : null;
-      final rawError = handledFailure?.error ?? e;
+      if (!run.isCancellationRequested &&
+          attachments.any((item) => item.kind == ChatAttachmentKind.image) &&
+          (await _ref.read(chatTurnRepositoryProvider).getTurn(run.turnId!))
+                  ?.status ==
+              ChatTurnStatus.completed) {
+        await _recordRuntimeImageInputSupportSuccessIfNeeded(
+            attachments, runtime);
+      }
+    } catch (rawError, stackTrace) {
       Logger.e(_tag, '发送消息过程中出错', rawError);
       Logger.e(_tag, '堆栈跟踪', stackTrace);
       traceRecorder.record(
@@ -474,27 +581,19 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           'error': rawError.toString(),
         },
       );
-      if (handledFailure == null) {
-        await _appendVisibleSendFailureMessage(
-          groupId: _ref.read(currentGroupProvider)?.id,
-          error: rawError,
-        );
-      }
-      _ref.read(chatSendStateProvider.notifier).update(
-            isGenerating: false,
-            phase: ChatSendPhase.idle,
-          );
-    } finally {
-      if (identical(
-        _ref.read(activeSendCancellationProvider),
-        requestPreparingCancellation,
-      )) {
-        _ref.read(activeSendCancellationProvider.notifier).state = null;
-      }
+      await _appendVisibleSendFailureMessage(
+        run: run,
+        error: rawError,
+      );
+      _sendState(currentGroupId).update(
+        isGenerating: false,
+        phase: ChatSendPhase.idle,
+      );
     }
   }
 
   Future<void> _sendMessageWithAgentLoop({
+    required VoidCallback onTurnStarted,
     required String text,
     required int currentGroupId,
     required List<_PreparedOutboundUserMessage> preparedInputs,
@@ -502,31 +601,34 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required TurnHarness harness,
     required SessionRuntimeMarkerPreparation runtimeMarkerPreparation,
     required SessionRuntimeMarkerService runtimeMarkerService,
-    required InvokedSkillContext? explicitInvokedSkill,
     required VoidCallback scheduleAutoSummary,
-    required VoidCallback cancelActiveStream,
+    required AgentRun run,
+    required SessionRuntimeConfig? runtime,
+    required String? prompt,
   }) async {
     final dbHelper = _ref.read(databaseProvider);
     final traceRecorder = _ref.read(traceRecorderProvider);
     final turnRepository = ChatTurnRepository(dbHelper);
-    final runtimeConfig = _ref.read(currentSessionRuntimeConfigProvider);
     final createdTurn = ChatTurn(
       groupId: currentGroupId,
       status: ChatTurnStatus.running,
       userInput: text,
-      providerStyle: runtimeConfig?.providerStyle,
-      modelName: runtimeConfig?.modelId,
+      providerStyle: runtime?.providerStyle,
+      modelName: runtime?.modelId,
       providerStateJson: _buildTurnRuntimeContext(
         runtimeMarkerService: runtimeMarkerService,
         runtimeMarkerPreparation: runtimeMarkerPreparation,
-        explicitInvokedSkill: explicitInvokedSkill,
         preparedInputs: preparedInputs,
         traceTurnId: turnId,
       ),
     );
     final turnRecordId = await turnRepository.createTurn(createdTurn);
-    final persistedTurn = createdTurn.copyWith(id: turnRecordId);
-    _ref.read(streamingTraceRecorderProvider.notifier).recordStage(
+    run.bindTurn(turnRecordId);
+    onTurnStarted();
+    var persistedTurn = createdTurn.copyWith(id: turnRecordId);
+    _ref
+        .read(streamingTraceRecorderForGroupProvider(currentGroupId).notifier)
+        .recordStage(
       traceId: streamingTraceIdForTurn(turnRecordId),
       turnId: turnRecordId.toString(),
       stage: StreamingTraceStage.turnStarted,
@@ -539,13 +641,43 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       groupId: currentGroupId,
       currentDate: runtimeMarkerPreparation.currentDate,
     );
-    final config = await _buildChatConfig();
-
+    final config =
+        await _buildChatConfig(runtime: runtime, prompt: prompt, run: run);
+    final primary = TurnModelBinding.capture(
+        config.runtimeConfigOverride, primary: true);
+    if (primary != null) {
+      final side = TurnModelBinding.capture(config.sideRuntimeConfigOverride);
+      final state = persistedTurn.providerStateJson!;
+      const contextKey = SessionRuntimeMarkerService.runtimeContextKey;
+      final boundState = {
+        ...state,
+        contextKey: {
+          ...state[contextKey] as Map<String, dynamic>,
+          TurnModelBinding.key: {
+            'primary': primary.toJson(),
+            'side': side?.toJson(),
+          },
+        },
+      };
+      final style = primary.style.toChatTurnProviderStyle();
+      await turnRepository.updateRuntimeState(
+        turnRecordId,
+        providerStyle: style,
+        modelName: primary.modelId,
+        providerStateJson: boundState,
+      );
+      persistedTurn = persistedTurn.copyWith(
+        providerStyle: style,
+        modelName: primary.modelId,
+        providerStateJson: boundState,
+      );
+    }
     final processor = AgentEventProcessor(
       ref: _ref,
       groupId: currentGroupId,
       traceTurnId: turnId,
       agentTurnId: turnRecordId,
+      run: run,
       hooks: AgentEventHooks(
         onAssistantToolConfirmation: (event) {
           traceRecorder.record(
@@ -563,18 +695,24 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           traceRecorder.record(
             turnId: turnId,
             stage: ChatTraceStage.sendDone,
-            status: ChatTraceStatus.success,
-            summary: '发送完成',
+            status: event.isFailedAnswer
+                ? ChatTraceStatus.failure
+                : ChatTraceStatus.success,
+            summary: event.isFailedAnswer ? '模型请求失败' : '发送完成',
             data: {
               'turnRecordId': turnRecordId,
             },
           );
-          scheduleAutoSummary();
+          if (!event.isFailedAnswer &&
+              _onTurnCompleted == null &&
+              _ref.read(currentGroupProvider)?.id == currentGroupId) {
+            scheduleAutoSummary();
+          }
         },
       ),
     );
-    Future<void> Function()? registeredCancelActiveSend;
     await _runAgentEventStream(
+      run: run,
       stream: harness.runTurn(
         turn: persistedTurn,
         config: config,
@@ -590,54 +728,17 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
             'error': error.toString(),
           },
         );
-        _syncAssistantFailureState(
-          groupId: currentGroupId,
-          assistantMessageId: processor.assistantMessageId,
-          rawError: error,
-        );
-        _ref.read(chatSendStateProvider.notifier).update(
-              isGenerating: false,
-              phase: ChatSendPhase.idle,
-            );
         if (!completion.isCompleted) {
-          completion.completeError(_HandledSendFailure(error), stackTrace);
+          completion.completeError(error, stackTrace);
         }
-      },
-      onCompletionCreated: (completion) async {
-        Future<void> cancelActiveSend() async {
-          if (!completion.isCompleted) {
-            await turnRepository.markCancelled(
-              turnRecordId,
-              stopReason: 'cancelled_by_user',
-            );
-            await _projectCancelledTurnOutcome(
-              groupId: currentGroupId,
-              assistantMessageId: processor.assistantMessageId,
-            );
-            completion.complete();
-          }
-        }
-
-        registeredCancelActiveSend = cancelActiveSend;
-        _ref.read(activeSendCancellationProvider.notifier).state =
-            cancelActiveSend;
       },
       onSuccess: () async {
         await _finalizeTurnOutcome(
+          config: config,
           groupId: currentGroupId,
-          turnId: turnRecordId,
+          turnId: run.turnId!,
           processor: processor,
-          scheduleAutoSummary: scheduleAutoSummary,
-          cancelActiveStream: cancelActiveStream,
         );
-      },
-      onFinally: () async {
-        if (identical(
-          _ref.read(activeSendCancellationProvider),
-          registeredCancelActiveSend,
-        )) {
-          _ref.read(activeSendCancellationProvider.notifier).state = null;
-        }
       },
     );
   }
@@ -645,7 +746,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   Map<String, dynamic> _buildTurnRuntimeContext({
     required SessionRuntimeMarkerService runtimeMarkerService,
     required SessionRuntimeMarkerPreparation runtimeMarkerPreparation,
-    required InvokedSkillContext? explicitInvokedSkill,
     required List<_PreparedOutboundUserMessage> preparedInputs,
     required String traceTurnId,
   }) {
@@ -661,6 +761,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           (input) => {
             'text': input.text,
             'kind': ChatEventUserMessageKind.start.name,
+            'messageId': input.userMessage.id,
+            if (input.invokedSkill case final skill?)
+              InvokedSkillContext.explicitEventKey: skill.toJson(),
             if (input.userMessage.attachments.isNotEmpty)
               'attachments': input.userMessage.attachments
                   .map((attachment) => attachment.toJson())
@@ -696,16 +799,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         },
       );
     }
-    if (explicitInvokedSkill == null) {
-      return {
-        ...context,
-        SessionRuntimeMarkerService.runtimeContextKey: runtimeContext,
-      };
-    }
-    final reminder =
-        const InvokedSkillReminderBuilder().build(explicitInvokedSkill);
-    runtimeContext['explicit_skill_reminder'] = reminder;
-    runtimeContext['explicit_skill_context'] = explicitInvokedSkill.toJson();
     return {
       ...context,
       SessionRuntimeMarkerService.runtimeContextKey: runtimeContext,
@@ -713,20 +806,40 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 
   Future<void> _appendVisibleSendFailureMessage({
-    required int? groupId,
+    required AgentRun run,
     required Object error,
   }) async {
-    if (groupId == null) {
-      return;
+    final groupId = run.groupId;
+    final turnId = run.turnId;
+    if (turnId != null) {
+      // A transport error can end the stream without yielding a terminal
+      // event. Settle only its own running turn, before exposing recovery.
+      final repository = _ref.read(chatTurnRepositoryProvider);
+      final turn = await repository.getTurn(turnId);
+      if (turn == null || turn.groupId != groupId) return;
+      if (turn.status == ChatTurnStatus.running) {
+        if (run.isCancellationRequested) {
+          await repository.markCancelled(turnId, stopReason: 'cancelled_by_user');
+          await _projectCancelledTurnOutcome(
+              groupId: groupId, assistantMessageId: null);
+          return;
+        }
+        await repository.markFailed(turnId,
+            errorMessage: 'agent_stream_failed');
+      } else if (turn.status != ChatTurnStatus.failed) {
+        return;
+      }
     }
     await _insertAssistantStatusMessage(
       groupId: groupId,
+      turnId: turnId,
       text: _formatSendFailureText(error),
       status: MessageStatus.failed,
     );
   }
 
   Future<void> _runAgentEventStream({
+    required AgentRun run,
     required Stream<ChatEvent> stream,
     required AgentEventProcessor processor,
     required void Function(
@@ -735,16 +848,18 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       Completer<void> completion,
     ) onError,
     required Future<void> Function() onSuccess,
-    Future<void> Function(Completer<void> completion)? onCompletionCreated,
-    Future<void> Function()? onFinally,
   }) async {
     final completion = Completer<void>();
     final subscription = stream.asyncMap((event) async {
-      await processor.handle(event);
+      if (!run.isCancellationRequested ||
+          event.eventType == ChatEventType.userMessage ||
+          event.eventType == ChatEventType.toolResult ||
+          event.eventType == ChatEventType.toolError) {
+        await processor.handle(event);
+      }
     }).listen(
       (_) {},
-      onError: (error, stackTrace) {
-        unawaited(processor.dispose());
+      onError: (Object error, StackTrace stackTrace) {
         onError(error, stackTrace, completion);
       },
       onDone: () {
@@ -755,79 +870,173 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       cancelOnError: true,
     );
 
-    _ref.read(streamSubscriptionProvider.notifier).state = subscription;
-    if (onCompletionCreated != null) {
-      await onCompletionCreated(completion);
-    }
     try {
       await completion.future;
+      final turnId = run.turnId;
+      if (run.isCancellationRequested &&
+          turnId != null &&
+          !processor.receivedFinalAnswer) {
+        final repository = _ref.read(chatTurnRepositoryProvider);
+        final stored = await repository.getTurn(turnId);
+        if (stored?.status != ChatTurnStatus.failed) {
+          await repository.markCancelled(turnId,
+              stopReason: 'cancelled_by_user');
+          await _projectCancelledTurnOutcome(
+              groupId: run.groupId,
+              assistantMessageId: processor.assistantMessageId);
+        }
+      }
       await onSuccess();
     } finally {
+      await subscription.cancel();
       await processor.dispose();
-      if (identical(_ref.read(streamSubscriptionProvider), subscription)) {
-        _ref.read(streamSubscriptionProvider.notifier).state = null;
-      }
-      if (onFinally != null) {
-        await onFinally();
-      }
     }
   }
 
-  Future<ChatConfig> _buildChatConfig() async {
+  Future<ChatConfig> _buildChatConfig({
+    required SessionRuntimeConfig? runtime,
+    required String? prompt,
+    required AgentRun run,
+    ChatTurn? resumeTurn,
+  }) async {
     LLMConfig? runtimeConfigOverride;
     LLMConfig? sideRuntimeConfigOverride;
-    final runtimeConfig = _ref.read(currentSessionRuntimeConfigProvider);
+    var runtimeConfig = runtime;
+    final runtimeContext = resumeTurn
+        ?.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
+    final binding =
+        runtimeContext is Map ? runtimeContext[TurnModelBinding.key] : null;
+    final primary = binding is Map
+        ? TurnModelBinding.fromJson(binding['primary'])
+        : null;
+    final side =
+        binding is Map ? TurnModelBinding.fromJson(binding['side']) : null;
+    const unavailable = PendingTurnModelUnavailable(
+      '这轮使用的原模型已不可用。恢复原提供方和模型后重试，或结束本轮后重新发送。',
+    );
+    if (primary != null) {
+      runtimeConfig = SessionRuntimeConfig(
+        groupId: run.groupId,
+        providerId: primary.providerId,
+        modelId: primary.modelId,
+        providerStyle: primary.style.toChatTurnProviderStyle(),
+        reasoningEffort: primary.reasoningEffort,
+        sideProviderId: side?.providerId,
+        sideModelId: side?.modelId,
+        sideProviderStyle: side?.style.toChatTurnProviderStyle(),
+      );
+    } else if (resumeTurn != null &&
+        (binding != null ||
+            resumeTurn.modelName != runtime?.modelId ||
+            resumeTurn.providerStyle != runtime?.providerStyle ||
+            runtime?.updatedAt.isAfter(resumeTurn.createdAt) == true)) {
+      throw unavailable;
+    }
     if (runtimeConfig != null) {
       final resolver = _ref.read(sessionLlmConfigResolverProvider);
-      runtimeConfigOverride = await resolver.resolve(runtimeConfig);
-      sideRuntimeConfigOverride = await resolver.resolve(
-        runtimeConfig,
-        slot: SessionRuntimeSlot.side,
-      );
+      try {
+        runtimeConfigOverride = await resolver.resolve(runtimeConfig);
+      } catch (_) {
+        if (resumeTurn != null) throw unavailable;
+        rethrow;
+      }
+      if (resumeTurn != null) {
+        final endpoint = Uri.tryParse(runtimeConfigOverride.apiUrl.trim());
+        if (runtimeConfigOverride.apiKey.trim().isEmpty ||
+            endpoint == null ||
+            !endpoint.hasScheme ||
+            !endpoint.hasAuthority) {
+          throw unavailable;
+        }
+      }
+      if (primary != null && !primary.matches(runtimeConfigOverride)) {
+        throw unavailable;
+      }
+      if (primary == null &&
+          resumeTurn?.providerStyle != null &&
+          runtimeConfigOverride.apiStyle?.toChatTurnProviderStyle() !=
+              resumeTurn!.providerStyle) {
+        throw unavailable;
+      }
+      if (binding == null || side != null) {
+        final resolvedSide =
+            await resolver.resolveSideIfAvailable(runtimeConfig);
+        if (resolvedSide != null &&
+            (side == null || side.matches(resolvedSide))) {
+          sideRuntimeConfigOverride = resolvedSide;
+        }
+      }
     }
     return ChatConfig(
       systemPrompt: '',
-      userSystemPrompt: _ref.read(systemPromptProvider) ?? '',
+      userSystemPrompt: prompt ?? '',
       runtimeConfigOverride: runtimeConfigOverride,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable:
+          runtimeConfig != null && sideRuntimeConfigOverride == null,
+      memory: createMemorySession(_ref, sideRuntimeConfigOverride,
+          groupId: run.groupId),
+      run: run,
+      onPlannerInterrupted: () async {
+        await _ref
+            .read(turnProjectionDispatcherProvider(run.groupId))
+            .discardPlannerPreview(run.runId);
+        _ref.read(chatRecoveryRepositoryProvider).write(
+              run.groupId,
+              'preview',
+              null,
+            );
+        _sendState(run.groupId).setStatusText(null);
+      },
+      onPlannerRetryScheduled: (progress) {
+        if (run.isCancellationRequested) return;
+        final reason = progress.error is TimeoutException ? '请求超时' : '请求失败';
+        _sendState(run.groupId).setStatusText(
+          '$reason，正在重试 ${progress.attempt}/${progress.maxAttempts}',
+        );
+      },
     );
   }
 
   Future<void> _finalizeTurnOutcome({
+    required ChatConfig config,
     required int groupId,
     required int turnId,
     required AgentEventProcessor processor,
-    VoidCallback? scheduleAutoSummary,
-    VoidCallback? cancelActiveStream,
   }) async {
     if (processor.hasPendingConfirmation) {
-      _ref.read(chatSendStateProvider.notifier).update(
-            isGenerating: false,
-            phase: ChatSendPhase.awaitingConfirmation,
-          );
+      _sendState(groupId).update(
+        isGenerating: false,
+        phase: ChatSendPhase.awaitingConfirmation,
+      );
       return;
     }
 
     final turnRepository = ChatTurnRepository(_ref.read(databaseProvider));
     final turn = await turnRepository.getTurn(turnId);
     if (turn == null) {
-      _ref.read(chatSendStateProvider.notifier).update(
-            isGenerating: false,
-            phase: ChatSendPhase.idle,
-          );
+      _sendState(groupId).update(
+        isGenerating: false,
+        phase: ChatSendPhase.idle,
+      );
       return;
     }
 
+    if (processor.receivedFinalAnswer && turn.status == ChatTurnStatus.completed) {
+      _onTurnCompleted?.call(groupId);
+      unawaited(config.memory?.complete());
+    }
     if (turn.status == ChatTurnStatus.failed &&
         !processor.receivedFinalAnswer) {
       await _persistInterruptedPartialContextIfNeeded(
         turn: turn,
         assistantMessageId: processor.assistantMessageId,
       );
-      await _upsertAssistantFailureMessage(
+      await _insertAssistantStatusMessage(
         groupId: groupId,
-        assistantMessageId: processor.assistantMessageId,
+        turnId: turnId,
         text: _formatTurnFailureText(turn),
+        status: MessageStatus.failed,
       );
     }
     if (turn.status == ChatTurnStatus.cancelled &&
@@ -837,25 +1046,20 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         assistantMessageId: processor.assistantMessageId,
       );
     }
-
-    _ref.read(chatSendStateProvider.notifier).update(
-          isGenerating: false,
-          phase: ChatSendPhase.idle,
-        );
-    await _startQueuedNextTurnIfNeeded(
-      groupId: groupId,
-      scheduleAutoSummary: scheduleAutoSummary ?? () {},
-      cancelActiveStream: cancelActiveStream ?? () {},
-    );
   }
 
   Future<void> _startQueuedNextTurnIfNeeded({
     required int groupId,
+    required SessionRuntimeConfig? runtime,
+    required String? prompt,
     required VoidCallback scheduleAutoSummary,
-    required VoidCallback cancelActiveStream,
   }) async {
+    if (_runs.mainTurnForGroup(groupId) != null ||
+        _interactionClaims.contains(groupId)) {
+      return;
+    }
     final pending =
-        _ref.read(followUpDispatchQueueProvider).takeAllForNextTurn(groupId);
+        _ref.read(followUpDispatchQueueProvider(groupId)).takeNextTurn(groupId);
     if (pending.isEmpty) {
       return;
     }
@@ -865,7 +1069,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     if (requests.isEmpty) {
       return;
     }
-    await sendMessageRequest(
+    final queuedRuntime =
+        pending.first.runtime ?? (runtime: runtime, prompt: prompt);
+    await _dispatchToGroup(
       SendMessageRequest(
         text: requests.first.text,
         attachments: requests.first.attachments,
@@ -874,8 +1080,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         dispatchMode: SendMessageDispatchMode.queue,
         additionalStartMessages: requests.skip(1).toList(growable: false),
       ),
+      groupId: groupId,
+      batch: pending,
+      runtime: queuedRuntime.runtime,
+      prompt: queuedRuntime.prompt,
       scheduleAutoSummary: scheduleAutoSummary,
-      cancelActiveStream: cancelActiveStream,
     );
   }
 
@@ -883,9 +1092,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required int groupId,
     required int? assistantMessageId,
   }) async {
-    final activeToolMessage = _resolveLatestActiveToolMessageInCurrentTurn();
+    final activeToolMessage =
+        _resolveLatestActiveToolMessageInCurrentTurn(groupId);
     if (activeToolMessage != null) {
-      await _markToolMessageCancelled(activeToolMessage);
+      await _markToolMessageCancelled(groupId, activeToolMessage);
     }
 
     if (_hasVisibleInterruptedAssistantText(assistantMessageId) ||
@@ -893,7 +1103,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return;
     }
 
-    final runtimePreviewText = _resolveLatestRuntimePreviewResponseText();
+    final runtimePreviewText =
+        _resolveLatestRuntimePreviewResponseText(groupId);
     if (runtimePreviewText != null) {
       await _insertAssistantStatusMessage(
         groupId: groupId,
@@ -914,7 +1125,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required ChatTurn turn,
     required int? assistantMessageId,
   }) async {
-    final partialText = _resolveInterruptedAssistantText(assistantMessageId);
+    final partialText =
+        _resolveInterruptedAssistantText(turn.groupId, assistantMessageId);
     if (partialText == null || partialText.trim().isEmpty) {
       return;
     }
@@ -955,7 +1167,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     );
   }
 
-  String? _resolveInterruptedAssistantText(int? assistantMessageId) {
+  String? _resolveInterruptedAssistantText(
+      int groupId, int? assistantMessageId) {
     final visibleAssistantMessage = assistantMessageId == null
         ? null
         : _findMessageById(assistantMessageId);
@@ -963,7 +1176,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     if (visibleText != null && visibleText.isNotEmpty) {
       return visibleAssistantMessage!.text;
     }
-    return _resolveLatestRuntimePreviewResponseText();
+    return _resolveLatestRuntimePreviewResponseText(groupId);
   }
 
   String _buildInterruptedReminderText(ChatTurnStatus status) {
@@ -1012,30 +1225,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     };
   }
 
-  Future<void> _upsertAssistantFailureMessage({
-    required int groupId,
-    required int? assistantMessageId,
-    required String text,
-  }) async {
-    if (assistantMessageId == null) {
-      await _insertAssistantStatusMessage(
-        groupId: groupId,
-        text: text,
-        status: MessageStatus.failed,
-      );
-      return;
-    }
-
-    if (!_shouldProjectAssistantFailure(assistantMessageId)) {
-      return;
-    }
-    await _updateAssistantStatusMessage(
-      assistantMessageId: assistantMessageId,
-      text: text,
-      status: MessageStatus.failed,
-    );
-  }
-
   Future<void> _upsertAssistantCancelledMessage({
     required int groupId,
     required int? assistantMessageId,
@@ -1062,51 +1251,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     );
   }
 
-  void _syncAssistantFailureState({
-    required int groupId,
-    required int? assistantMessageId,
-    required Object rawError,
-  }) {
-    final failureText = _formatSendFailureText(rawError);
-
-    if (assistantMessageId == null) {
-      unawaited(
-        _insertAssistantStatusMessage(
-          groupId: groupId,
-          text: failureText,
-          status: MessageStatus.failed,
-        ),
-      );
-      return;
-    }
-
-    if (!_shouldProjectAssistantFailure(assistantMessageId)) {
-      return;
-    }
-    unawaited(
-      _updateAssistantStatusMessage(
-        assistantMessageId: assistantMessageId,
-        text: failureText,
-        status: MessageStatus.failed,
-      ),
-    );
-  }
-
-  bool _shouldProjectAssistantFailure(int assistantMessageId) {
-    final message = _findMessageById(assistantMessageId);
-    if (message == null) {
-      return true;
-    }
-
-    return switch (message.status) {
-      MessageStatus.initial || MessageStatus.generating => true,
-      MessageStatus.completed ||
-      MessageStatus.interrupted ||
-      MessageStatus.failed =>
-        false,
-    };
-  }
-
   bool _hasVisibleInterruptedAssistantText(int? assistantMessageId) {
     if (assistantMessageId == null) {
       return false;
@@ -1118,12 +1262,13 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         message.text.trim().isNotEmpty;
   }
 
-  String? _resolveLatestRuntimePreviewResponseText() {
+  String? _resolveLatestRuntimePreviewResponseText(int groupId) {
     // Read straight from the preview state rather than from the timeline
     // projection: once per-entity preview takeover dedup hides preview blocks
     // whose truth counterpart has landed, the projection alone can no longer
     // surface the streamed text we need for interruption recovery.
-    final previewState = _ref.read(runtimeStreamingPreviewStateProvider);
+    final previewState =
+        _ref.read(runtimeStreamingPreviewForGroupProvider(groupId));
     for (final message in previewState.messages.reversed) {
       for (final block in message.blocks.reversed) {
         if (block.blockType != StreamingContentBlockType.text) {
@@ -1141,6 +1286,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   Future<void> _insertAssistantStatusMessage({
     required int groupId,
+    int? turnId,
     required String text,
     required MessageStatus status,
   }) async {
@@ -1148,13 +1294,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       text: text,
       role: MessageRole.assistant,
       status: status,
+      payloadJson: turnId == null ? null : {'agentTurnId': turnId},
     );
     final messageId = await _ref.read(databaseProvider).insertMessage(
           message,
           groupId,
         );
     message.id = messageId;
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _messages(groupId).addMessage(message);
   }
 
   Future<void> _updateAssistantStatusMessage({
@@ -1162,11 +1309,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required String text,
     required MessageStatus status,
   }) async {
-    _ref.read(messagesProvider.notifier).updateMessage(
+    _ref.read(selectedMessagesNotifierProvider).updateMessage(
           assistantMessageId,
           text,
         );
-    _ref.read(messagesProvider.notifier).updateMessageStatus(
+    _ref.read(selectedMessagesNotifierProvider).updateMessageStatus(
           assistantMessageId,
           status,
         );
@@ -1183,8 +1330,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         .firstOrNull;
   }
 
-  ChatMessage? _resolveLatestActiveToolMessageInCurrentTurn() {
-    final messages = _ref.read(messagesProvider);
+  ChatMessage? _resolveLatestActiveToolMessageInCurrentTurn(int groupId) {
+    final messages = _ref.read(messagesForGroupProvider(groupId));
     final lastUserIndex = messages.lastIndexWhere((message) => message.isUser);
     final currentTurnMessages =
         lastUserIndex == -1 ? messages : messages.sublist(lastUserIndex + 1);
@@ -1216,7 +1363,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     return null;
   }
 
-  Future<void> _markToolMessageCancelled(ChatMessage message) async {
+  Future<void> _markToolMessageCancelled(
+      int groupId, ChatMessage message) async {
     final messageId = message.id;
     final payload = message.payloadJson;
     if (messageId == null || payload == null) {
@@ -1231,7 +1379,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       text: '已取消工具执行',
       payloadJson: cancelledPayload,
     );
-    _ref.read(messagesProvider.notifier).replaceMessage(cancelledMessage);
+    _messages(groupId).replaceMessage(cancelledMessage);
     await _ref.read(databaseProvider).updateStructuredMessage(
           messageId,
           text: cancelledMessage.text,
@@ -1260,11 +1408,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   Future<String?> _validateAttachmentSupport({
     required List<ChatAttachment> attachments,
-    required ChatGroup currentGroup,
+    required SessionRuntimeConfig? runtime,
     required BaseLLM llm,
     required bool allowUnsupportedImageInputAttempt,
   }) async {
-    if (attachments.isEmpty) {
+    if (!attachments.any((a) => a.kind == ChatAttachmentKind.image)) {
       return null;
     }
 
@@ -1276,7 +1424,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return null;
     }
 
-    final runtimeSupport = await _resolveRuntimeSelectedModelImageSupport();
+    final runtimeSupport =
+        await _resolveRuntimeSelectedModelImageSupport(runtime);
     if (runtimeSupport != null) {
       Logger.runtime(
         _tag,
@@ -1300,7 +1449,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return explicitSupport ? null : '当前模型不支持图片输入，请切换到支持多模态图片输入的模型后重试。';
     }
 
-    final selectedModelSupport = await _resolveSelectedModelImageSupport();
+    final selectedModelSupport =
+        await _resolveSelectedModelImageSupport(runtime);
     if (selectedModelSupport != null) {
       Logger.runtime(
         _tag,
@@ -1315,9 +1465,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     return null;
   }
 
-  Future<bool?> _resolveSelectedModelImageSupport() async {
+  Future<bool?> _resolveSelectedModelImageSupport(
+      SessionRuntimeConfig? runtime) async {
     try {
-      final runtime = _ref.read(currentSessionRuntimeConfigProvider);
       if (runtime == null) {
         return null;
       }
@@ -1334,9 +1484,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     return null;
   }
 
-  Future<bool?> _resolveRuntimeSelectedModelImageSupport() async {
+  Future<bool?> _resolveRuntimeSelectedModelImageSupport(
+      SessionRuntimeConfig? runtime) async {
     try {
-      final runtime = _ref.read(currentSessionRuntimeConfigProvider);
       if (runtime == null) {
         return null;
       }
@@ -1355,13 +1505,13 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   Future<void> _recordRuntimeImageInputSupportSuccessIfNeeded(
     List<ChatAttachment> attachments,
+    SessionRuntimeConfig? runtime,
   ) async {
-    if (attachments.isEmpty) {
+    if (!attachments.any((a) => a.kind == ChatAttachmentKind.image)) {
       return;
     }
     try {
       final repository = _ref.read(appSettingsRepositoryProvider);
-      final runtime = _ref.read(currentSessionRuntimeConfigProvider);
       final providerId = runtime?.providerId;
       final modelId = runtime?.modelId;
       if (providerId == null || modelId == null) {
@@ -1409,51 +1559,116 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
 
   @override
   Future<void> cancelToolInvocation(ChatMessage message) async {
-    if (message.id == null) {
+    if (message.id == null || _ref.read(currentGroupProvider)?.isLocal != true) {
       return;
     }
 
     final payload = message.payloadJson;
+    final question =
+        message.contentType == MessageContentType.askUserQuestionPrompt;
+    final expected = question
+        ? ChatTurnStatus.awaitingUserInteraction
+        : ChatTurnStatus.awaitingToolConfirmation;
     final traceRecorder = _ref.read(traceRecorderProvider);
     final traceTurnId = _resolveTraceTurnId(payload, traceRecorder);
-    final toolName = payload == null ? null : payload['toolName'] as String?;
+    final toolName =
+        question ? 'ask_user_question' : payload?['toolName'] as String?;
     final agentTurnId = payload == null ? null : payload['agentTurnId'] as int?;
-
-    final cancelledMessage = message.copyWith(
-      text: '已取消工具执行',
-      contentType: MessageContentType.plainText,
-      payloadJson: null,
-    );
-    _ref.read(chatSendStateProvider.notifier).setPhase(ChatSendPhase.idle);
-    _ref.read(messagesProvider.notifier).replaceMessage(cancelledMessage);
-
-    final dbHelper = _ref.read(databaseProvider);
-    await dbHelper.updateStructuredMessage(
-      message.id!,
-      text: cancelledMessage.text,
-      status: cancelledMessage.status,
-      contentType: cancelledMessage.contentType,
-      payloadJson: null,
-    );
-    if (agentTurnId != null) {
+    final groupId = _ref.read(currentGroupProvider)?.id;
+    if (groupId == null ||
+        agentTurnId == null ||
+        !_interactionClaims.add(groupId)) {
+      return;
+    }
+    try {
+      if (!await _isPendingInteraction(
+        groupId,
+        agentTurnId,
+        message,
+        expected,
+      )) {
+        return;
+      }
+      final dbHelper = _ref.read(databaseProvider);
       final turnRepository = ChatTurnRepository(dbHelper);
+      final turn = await turnRepository.getTurn(agentTurnId);
+      if (turn == null || turn.status != expected) {
+        return;
+      }
+      final steps = ChatTurnStepRepository(dbHelper);
+      final ChatMessage cancelledMessage;
+      if (question) {
+        for (final step in await steps.listSteps(agentTurnId)) {
+          if (step.id != null &&
+              step.toolName == 'ask_user_question' &&
+              (step.status == ChatTurnStepStatus.planned ||
+                  step.status == ChatTurnStepStatus.running)) {
+            await steps.markFailed(step.id!, errorCode: 'cancelled_by_user');
+          }
+        }
+        cancelledMessage = message.copyWith(
+          text: '已结束本轮问答',
+          status: MessageStatus.interrupted,
+          contentType: MessageContentType.plainText,
+          payloadJson: {
+            'agentTurnId': agentTurnId,
+            'status': 'cancelled',
+          },
+        );
+      } else {
+        final invocation = ToolInvocation.fromJson(payload!).copyWith(
+          status: ToolInvocationStatus.cancelled,
+          requiresConfirmation: false,
+          summary: '已取消工具执行',
+        );
+        await recordCancelledToolCall(
+          stepRepository: steps,
+          eventRepository: _ref.read(chatEventRepositoryProvider),
+          turn: turn,
+          invocation: invocation,
+        );
+        cancelledMessage = message.copyWith(
+          text: '已取消工具执行',
+          contentType: MessageContentType.toolInvocation,
+          payloadJson: {...payload, ...invocation.toJson()},
+        );
+      }
+      await dbHelper.updateStructuredMessage(
+        message.id!,
+        text: cancelledMessage.text,
+        status: cancelledMessage.status,
+        contentType: cancelledMessage.contentType,
+        payloadJson: jsonEncode(cancelledMessage.payloadJson),
+      );
       await turnRepository.markCancelled(
         agentTurnId,
         stopReason: 'cancelled_by_user',
       );
-    }
+      _messages(groupId).replaceMessage(cancelledMessage);
+      if (question) {
+        _ref.read(questionCardDraftsProvider.notifier).clearDraft(message.id!);
+      }
+      _runs.releaseSuspendedTurn(groupId: groupId, turnId: agentTurnId);
+      _ref.read(followUpDispatchQueueProvider(groupId)).endPending(
+            groupId,
+            cancelled: true,
+          );
+      _sendState(groupId).setPhase(ChatSendPhase.idle);
 
-    traceRecorder.record(
-      turnId: traceTurnId,
-      stage: ChatTraceStage.toolConfirmationAction,
-      status: ChatTraceStatus.success,
-      summary: '用户取消工具执行',
-      data: {
-        'action': 'cancel',
-        'messageId': message.id,
-        if (toolName != null) 'toolName': toolName,
-      },
-    );
+      traceRecorder.record(
+        turnId: traceTurnId,
+        stage: ChatTraceStage.toolConfirmationAction,
+        status: ChatTraceStatus.success,
+        summary: '用户取消工具执行',
+        data: {
+          'action': 'cancel',
+          'messageId': message.id,
+          if (toolName != null) 'toolName': toolName,
+        },
+      );
+    } finally {
+      _interactionClaims.remove(groupId);
+    }
   }
 
   @override
@@ -1467,6 +1682,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     final currentGroup = _ref.read(currentGroupProvider);
     if (effectiveMessage.id == null ||
         payload == null ||
+        currentGroup?.isLocal != true ||
         currentGroup?.id == null) {
       return;
     }
@@ -1481,9 +1697,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return;
     }
 
-    _ref
-        .read(chatSendStateProvider.notifier)
-        .setPhase(ChatSendPhase.executingTool);
     final traceRecorder = _ref.read(traceRecorderProvider);
     final traceTurnId = _resolveTraceTurnId(payload, traceRecorder);
     final agentTurnId = payload['agentTurnId'] as int?;
@@ -1509,7 +1722,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       );
       return;
     }
-    _ref.read(chatSendStateProvider.notifier).setPhase(ChatSendPhase.idle);
   }
 
   @override
@@ -1519,7 +1731,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }) async {
     final payload = message.payloadJson;
     final currentGroup = _ref.read(currentGroupProvider);
-    if (message.id == null || payload == null || currentGroup?.id == null) {
+    if (message.id == null ||
+        payload == null ||
+        currentGroup?.isLocal != true ||
+        currentGroup?.id == null) {
       return;
     }
     final turnId = payload['agentTurnId'] as int?;
@@ -1527,40 +1742,28 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       return;
     }
     final request = AskUserQuestionRequest.fromJson(payload);
-    final harness = _ref.read(turnHarnessProvider);
-    if (harness == null) {
-      return;
-    }
-    final traceRecorder = _ref.read(traceRecorderProvider);
-    final traceTurnId = _resolveTraceTurnId(payload, traceRecorder);
-    final dbHelper = _ref.read(databaseProvider);
-    final currentGroupId = currentGroup!.id!;
-    _ref.read(chatSendStateProvider.notifier).update(
-          isGenerating: false,
-          phase: ChatSendPhase.preparing,
-          clearStatusText: true,
-        );
-    final processor = _buildQuestionResumeProcessor(
-      groupId: currentGroupId,
-      traceTurnId: traceTurnId,
+    final groupId = currentGroup!.id!;
+    await _resumeInteraction(
+      groupId: groupId,
       turnId: turnId,
       sourceMessage: message,
-      response: response,
-      dbHelper: dbHelper,
-    );
-    await _runResumedAgentLoop(
-      groupId: currentGroupId,
-      turnId: turnId,
-      processor: processor,
-      stream: harness.resumeAfterQuestionAnswered(
+      expectedStatus: ChatTurnStatus.awaitingUserInteraction,
+      buildProcessor: (run) => _buildQuestionResumeProcessor(
+        run: run,
+        groupId: groupId,
+        traceTurnId:
+            _resolveTraceTurnId(payload, _ref.read(traceRecorderProvider)),
+        turnId: turnId,
+        sourceMessage: message,
+        response: response,
+        dbHelper: _ref.read(databaseProvider),
+      ),
+      stream: (harness, config) => harness.resumeAfterQuestionAnswered(
         turnId: turnId,
         request: request,
         response: response,
-        config: await _buildChatConfig(),
+        config: config,
       ),
-      onFinally: () async {
-        _setIdleUnlessAwaitingConfirmation();
-      },
     );
   }
 
@@ -1571,42 +1774,164 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required bool trustTool,
     required ChatMessage sourceMessage,
   }) async {
-    final harness = _ref.read(turnHarnessProvider);
-    final currentGroup = _ref.read(currentGroupProvider);
-    final currentGroupId = currentGroup?.id;
-    final sourceMessageId = sourceMessage.id;
-    if (harness == null || currentGroupId == null || sourceMessageId == null) {
-      return;
-    }
-
-    final dbHelper = _ref.read(databaseProvider);
-    final processor = _buildConfirmationResumeProcessor(
-      groupId: currentGroupId,
-      traceTurnId: traceTurnId,
+    final groupId = _ref.read(currentGroupProvider)?.id;
+    if (groupId == null || sourceMessage.id == null) return;
+    await _resumeInteraction(
+      groupId: groupId,
       turnId: turnId,
-      invocation: invocation,
       sourceMessage: sourceMessage,
-      sourceMessageId: sourceMessageId,
-      dbHelper: dbHelper,
-    );
-
-    await _runResumedAgentLoop(
-      groupId: currentGroupId,
-      turnId: turnId,
-      processor: processor,
-      stream: harness.resumeAfterConfirmation(
+      expectedStatus: ChatTurnStatus.awaitingToolConfirmation,
+      buildProcessor: (run) => _buildConfirmationResumeProcessor(
+        run: run,
+        groupId: groupId,
+        traceTurnId: traceTurnId,
         turnId: turnId,
         invocation: invocation,
-        config: await _buildChatConfig(),
+        sourceMessage: sourceMessage,
+        sourceMessageId: sourceMessage.id!,
+        dbHelper: _ref.read(databaseProvider),
+      ),
+      stream: (harness, config) => harness.resumeAfterConfirmation(
+        turnId: turnId,
+        invocation: invocation,
+        config: config,
         trustTool: trustTool,
       ),
-      onFinally: () async {
-        _settleSendPhaseFromProcessor(processor);
-      },
     );
   }
 
+  Future<void> _resumeInteraction({
+    required int groupId,
+    required int turnId,
+    required ChatMessage sourceMessage,
+    required ChatTurnStatus expectedStatus,
+    required AgentEventProcessor Function(AgentRun run) buildProcessor,
+    required Stream<ChatEvent> Function(TurnHarness harness, ChatConfig config)
+        stream,
+  }) async {
+    final createHarness = _ref.read(turnHarnessFactoryProvider);
+    if (createHarness == null) return;
+    final runtime = _ref.read(currentSessionRuntimeConfigProvider);
+    final prompt = _ref.read(systemPromptProvider);
+    if (!_interactionClaims.add(groupId)) return;
+    AgentRun? run;
+    PendingTurnModelUnavailable? blocked;
+    try {
+      if (!await _isPendingInteraction(
+          groupId, turnId, sourceMessage, expectedStatus)) {
+        return;
+      }
+      run = _runs.resume(
+          groupId: groupId,
+          turnId: turnId,
+          execute: (run) async {
+            _sendState(groupId).setPhase(ChatSendPhase.preparing);
+            final waiting =
+                await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
+            if (waiting?.groupId != groupId ||
+                waiting?.status != expectedStatus) {
+              return AgentRunOutcome.completed;
+            }
+            final ChatConfig config;
+            try {
+              config = await _buildChatConfig(
+                  runtime: runtime, prompt: prompt, run: run, resumeTurn: waiting);
+            } on PendingTurnModelUnavailable catch (error) {
+              blocked = error;
+              return AgentRunOutcome.suspended;
+            }
+            final processor = buildProcessor(run);
+            await _runAgentEventStream(
+              run: run,
+              stream: stream(createHarness(groupId), config),
+              processor: processor,
+              onError: (error, stack, completion) =>
+                  completion.completeError(error, stack),
+              onSuccess: () => _finalizeTurnOutcome(
+                  config: config,
+                  groupId: groupId, turnId: run.turnId!, processor: processor),
+            );
+            return _runOutcome(run);
+          });
+    } finally {
+      _interactionClaims.remove(groupId);
+    }
+    if (run == null) return;
+    _sendState(groupId).setPhase(ChatSendPhase.queued);
+    final pending = _ref.read(followUpDispatchQueueProvider(groupId));
+    try {
+      final outcome = await run.done;
+      if (blocked case final error?) {
+        _sendState(groupId).setPhase(
+            expectedStatus == ChatTurnStatus.awaitingToolConfirmation
+                ? ChatSendPhase.awaitingConfirmation
+                : ChatSendPhase.idle);
+        throw error;
+      }
+      if (outcome == AgentRunOutcome.suspended) return;
+      if (outcome == AgentRunOutcome.cancelled) {
+        pending.endPending(groupId, cancelled: true);
+      }
+      final latest =
+          await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
+      if (latest?.status == expectedStatus &&
+          _runs.mainTurnForGroup(groupId)?.phase == AgentRunPhase.suspended) {
+        _sendState(groupId).setPhase(
+            expectedStatus == ChatTurnStatus.awaitingToolConfirmation
+                ? ChatSendPhase.awaitingConfirmation
+                : ChatSendPhase.idle);
+        return;
+      }
+      _sendState(groupId)
+          .update(phase: ChatSendPhase.idle, isGenerating: false);
+      if (outcome == AgentRunOutcome.cancelled) return;
+      await _startQueuedNextTurnIfNeeded(
+          groupId: groupId,
+          runtime: runtime,
+          prompt: prompt,
+          scheduleAutoSummary: () {});
+    } on PendingTurnModelUnavailable {
+      rethrow;
+    } catch (error) {
+      pending.endPending(groupId, cancelled: run.isCancellationRequested);
+      _sendState(groupId).setPhase(ChatSendPhase.idle);
+      await _appendVisibleSendFailureMessage(
+        run: run,
+        error: error,
+      );
+      rethrow;
+    }
+  }
+
+  Future<bool> _isPendingInteraction(
+    int groupId,
+    int turnId,
+    ChatMessage source,
+    ChatTurnStatus expected,
+  ) async {
+    bool canResume() {
+      final active = _runs.mainTurnForGroup(groupId);
+      return active == null ||
+          (active.phase == AgentRunPhase.suspended && active.turnId == turnId);
+    }
+
+    if (!canResume()) return false;
+    final repository = _ref.read(chatTurnRepositoryProvider);
+    final pending = await repository.isPendingInteraction(
+      groupId: groupId,
+      turnId: turnId,
+      expected: expected,
+      source: source,
+    );
+    final current = _ref.read(currentGroupProvider);
+    return pending &&
+        current?.id == groupId &&
+        current?.isLocal == true &&
+        canResume();
+  }
+
   AgentEventProcessor _buildQuestionResumeProcessor({
+    required AgentRun run,
     required int groupId,
     required String traceTurnId,
     required int turnId,
@@ -1614,15 +1939,18 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required AskUserQuestionResponse response,
     required dynamic dbHelper,
   }) {
+    final summaries = <String>[];
     return AgentEventProcessor(
       ref: _ref,
       groupId: groupId,
       traceTurnId: traceTurnId,
       agentTurnId: turnId,
+      run: run,
       hooks: AgentEventHooks(
         onUserInteractionResult: (event) async {
+          summaries.add(event.content ?? sourceMessage.text);
           final resultMessage = sourceMessage.copyWith(
-            text: event.content ?? sourceMessage.text,
+            text: summaries.join('\n'),
             contentType: MessageContentType.askUserQuestionResult,
             payloadJson: {
               'type': 'result',
@@ -1633,10 +1961,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
             },
           );
           await _replaceStructuredMessage(
+            groupId: groupId,
             messageId: sourceMessage.id!,
             message: resultMessage,
             dbHelper: dbHelper,
           );
+          _ref
+              .read(questionCardDraftsProvider.notifier)
+              .clearDraft(sourceMessage.id!);
           return true;
         },
       ),
@@ -1644,6 +1976,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 
   AgentEventProcessor _buildConfirmationResumeProcessor({
+    required AgentRun run,
     required int groupId,
     required String traceTurnId,
     required int turnId,
@@ -1658,6 +1991,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       groupId: groupId,
       traceTurnId: traceTurnId,
       agentTurnId: turnId,
+      run: run,
       hooks: AgentEventHooks(
         transformFirstToolExecution: (event) async {
           if (firstToolExecutionConsumed) {
@@ -1675,6 +2009,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
             payloadJson: runningPayload,
           );
           await _replaceStructuredMessage(
+            groupId: groupId,
             messageId: sourceMessageId,
             message: runningMessage,
             dbHelper: dbHelper,
@@ -1685,39 +2020,13 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     );
   }
 
-  Future<void> _runResumedAgentLoop({
-    required int groupId,
-    required int turnId,
-    required AgentEventProcessor processor,
-    required Stream<ChatEvent> stream,
-    Future<void> Function()? onFinally,
-  }) async {
-    _ref.read(chatSendStateProvider.notifier).setStatusText(null);
-    await _runAgentEventStream(
-      stream: stream,
-      processor: processor,
-      onError: (error, stackTrace, completion) {
-        if (!completion.isCompleted) {
-          completion.completeError(error, stackTrace);
-        }
-      },
-      onSuccess: () async {
-        await _finalizeTurnOutcome(
-          groupId: groupId,
-          turnId: turnId,
-          processor: processor,
-        );
-      },
-      onFinally: onFinally,
-    );
-  }
-
   Future<void> _replaceStructuredMessage({
+    required int groupId,
     required int messageId,
     required ChatMessage message,
     required dynamic dbHelper,
   }) async {
-    _ref.read(messagesProvider.notifier).replaceMessage(message);
+    _messages(groupId).replaceMessage(message);
     await dbHelper.updateStructuredMessage(
       messageId,
       text: message.text,
@@ -1725,27 +2034,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       contentType: message.contentType,
       payloadJson: jsonEncode(message.payloadJson),
     );
-  }
-
-  void _setIdleUnlessAwaitingConfirmation() {
-    final sendState = _ref.read(chatSendStateProvider);
-    if (!sendState.isGenerating &&
-        sendState.phase != ChatSendPhase.awaitingConfirmation) {
-      _ref.read(chatSendStateProvider.notifier).update(
-            phase: ChatSendPhase.idle,
-            clearStatusText: true,
-          );
-    }
-  }
-
-  void _settleSendPhaseFromProcessor(AgentEventProcessor processor) {
-    final phase = processor.hasPendingConfirmation
-        ? ChatSendPhase.awaitingConfirmation
-        : ChatSendPhase.idle;
-    _ref.read(chatSendStateProvider.notifier).update(
-          phase: phase,
-          clearStatusText: phase == ChatSendPhase.idle,
-        );
   }
 
   String _resolveTraceTurnId(
@@ -1826,25 +2114,18 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   }
 }
 
-class _HandledSendFailure implements Exception {
-  final Object error;
-
-  const _HandledSendFailure(this.error);
-
-  @override
-  String toString() => error.toString();
-}
-
 class _PreparedOutboundUserMessage {
   const _PreparedOutboundUserMessage({
     required this.request,
     required this.text,
     required this.userMessage,
+    this.invokedSkill,
   });
 
   final SendMessageRequest request;
   final String text;
   final ChatMessage userMessage;
+  final InvokedSkillContext? invokedSkill;
 }
 
 List<SendMessageRequest> _flattenSendRequests(SendMessageRequest request) {

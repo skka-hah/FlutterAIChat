@@ -29,11 +29,12 @@ class ComposerVoiceSyncController {
       return;
     }
 
-    _syncIdleState(state);
+    _syncIdleState();
   }
 
   void _syncActiveDraft(SpeechInputState state) {
-    if (composerController.plainText.isEmpty && textController.text.isNotEmpty) {
+    if (composerController.plainText.isEmpty &&
+        textController.text.isNotEmpty) {
       composerController.setPlainText(textController.text);
     }
     if (composerController.nodes.whereType<SpeechComposerNode>().isEmpty) {
@@ -47,16 +48,15 @@ class ComposerVoiceSyncController {
     );
   }
 
-  void _syncIdleState(SpeechInputState state) {
+  void _syncIdleState() {
     final hasActiveSpeechNode =
         composerController.nodes.whereType<SpeechComposerNode>().isNotEmpty;
     if (!hasActiveSpeechNode) {
       return;
     }
-    if (state.committedText.isNotEmpty) {
-      composerController.commitSpeechNode(state.committedText);
-      return;
-    }
+    // The editor already applied the selection replacement. Re-inserting
+    // a transcript at its start would silently retain the selected old text.
+    composerController.setPlainText(textController.text);
     composerController.clearSpeechNode();
   }
 

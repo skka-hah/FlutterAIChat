@@ -1,207 +1,49 @@
 # Flutter AI Chat
 
-一个基于 Flutter 的 AI Chat 应用原型，聚焦多会话聊天、流式回复、工具调用、结构化交互，以及面向长对话与多步任务的 Agent 体验。
+在手机和电脑上使用自己配置的 AI 模型。可以用语音、照片和文档开始对话，让助手查找资料、比较方案，或把答案做成能操作的图解和小应用。
 
-示例 APK 位于 [FlutterAIChat-public-release.apk](./FlutterAIChat-public-release.apk)。
+[下载 Android 正式版](https://github.com/skka-hah/FlutterAIChat/releases) · [获取 Android 预览包](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+event%3Apush+is%3Asuccess)
 
-适合关注这些方向的读者快速了解：
+## 界面预览
 
-- Flutter 多端 AI 应用怎么做出不止于“聊天壳”的交互体验
-- Tool Calling、结构化追问、恢复执行如何落到移动端 UI
-- 长对话上下文、模型接入兼容和自动化验证如何一起演进
-
-## Screenshots
-
-- 可直接下载示例安装包：[FlutterAIChat-public-release.apk](./FlutterAIChat-public-release.apk)
-- 当前界面示例覆盖了联网搜索、工具工作流和 artifact 可视化回答
-
-| 联网搜索与答案整理 | 工具卡片与结构化工作流 | Artifact 可视化回答 |
+| 开始一段对话 | 拖动月亮观察月相 | 把书页整理成摘录 |
 | --- | --- | --- |
-| ![联网搜索示例](./assets/readme/web-search.jpg) | ![工具工作流示例](./assets/readme/tool-workflow.jpg) | ![Artifact 可视化回答示例](./assets/readme/artifact-visual-answer.jpg) |
+| ![新对话首页，可选模型、发送消息和语音输入](assets/readme/chat-home.png) | ![交互月相图，可拖动月亮查看地球上看到的月相](assets/readme/interactive-answer.png) | ![摘录本小应用，可选取书页并把摘录带回对话](assets/readme/reading-notes.png) |
 
-## 功能特点
+画面来自近期开发中的界面截图和示例回放。
 
-- 多会话聊天：支持创建、切换、删除会话，并保留本地聊天记录
-- Session 级运行时配置：provider / model 选择按 session 持久化；切换会话时会同步恢复该会话的运行时绑定
-- 图片上传 V1：支持在输入区选择本地图片、随用户消息持久化，并以直连 provider 的多模态图片输入发送
-- 流式回复体验：支持流式生成、手动中断、生成中自动跟随与历史回看
-- 长对话上下文管理：不是简单拼接全部历史，而是按上下文预算保留近期内容并压缩较早历史
-- 长期记忆：`/memories` 作为全局 file-based memory 目录，已完成存储层；运行时会自动加载 `MEMORY.md` 索引，并通过 `side` 辅助选择少量相关 topic files 注入 runtime user context，后台自动抽取作为后续环节补齐
-- 工具调用工作流：支持搜索、网页读取、文件类工具和结果展示，并可在执行前确认高风险操作
-- 结构化追问与恢复：当模型需要补充信息时，可以在同一轮对话中发起问题卡片，等待用户回答后继续执行
-- 可视化回答：支持生成 inline artifact，在回答中插入 HTML / SVG 形式的图表、表格或交互式说明；解释增强型 artifact 会先读取配套 guideline，再按项目级 design token 渲染
-- 可配置模型接入：支持 provider-first 的多提供方、多模型配置，并可在设置页测试模型连通性
-- 可扩展 skills：支持安装、启用和停用本地 skills，为运行时 Agent 增加额外能力
+## 可以用来做什么
 
-## Engineering Highlights
+- **带着资料提问。** 拍照、选择照片或添加 PDF、表格和文档。文档会在本机提取文字，Android 也支持识别纯扫描 PDF。发送前可核对节选。联网检索后，可以查看引用网页，也可以请模型复用当前对话中先前读取的网页节选。
+- **在长任务中随时补充。** 回答生成时可以排队发送下一条消息，也可以立即补充要求。助手需要澄清或确认操作时，从输入区的待处理入口查看。
+- **找回其他对话的进度。** 点侧栏搜索框下方的「最近」，筛选「待我处理」「进行中」或「有新结果」。点结果可直接跳到本地对话中的新答复或作品。打开待处理对话后，仍由你决定是否确认。
+- **从一组问答另起话题。** 长按本地对话里已完成的普通提问，选「从这里新建分支」，勾选要引用的提问或回答。预览后生成可编辑的草稿，由你决定是否发送。附件和操作授权不会带过去。
+- **委派同一轮的独立查证。** 子任务各自读取分配的工作区文件，并把结论和来源交回本轮。可在对话设置中选择同时执行一个或两个子任务。
+- **把答案做成交互图解。** 直接在聊天里操作图表、调节参数或展开阅读。可以试试「画一张能拖动月亮的图，让我看看月相为什么会变化」。
+- **在手机上创建可反复打开的小应用。** 例如摘录本、分账工具、间歇计时器或可旋转查看的 3D 部件。可以要求用 React 制作，从聊天卡片或「对话文件」打开。应用需要拍照、选图或分享时会由手机界面请你确认。带回对话的文字先进入草稿。
+- **跨对话找作品。** 在 Android 和 iOS 的侧栏底部，点设置左侧的四格图标，按名称或对话标题搜索作品和小应用。你可以收藏常用项目，跳回生成它的那条消息，或在小应用的「更多」菜单里单独清空它保存的本机数据。
+- **用语音聊，也能回查之前的内容。** 支持语音转写、编辑后发送和朗读。在支持的 iPhone 上可以选择仅在本机转写。聊天记录保存在本机，可搜索正文并跳回对应消息。长期记忆默认关闭，可以分别开启自动召回和自动整理。
+- **使用 Skill 和 MCP。** 在设置里浏览精选 Skill，也可从公开 GitHub 仓库安装。可以在聊天中请模型把一套做法整理成 Skill，核对后确认保存。在本地会话用 `/名称` 调用。客户端连接 DeepWiki 后，本地会话可以查公开 GitHub 仓库的文档目录。 [Skill 安装与调用边界](docs/architecture/file-sandbox-architecture.md) · [DeepWiki 连接与验收](docs/superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)
+- **安排一次性文本任务。** 在 Android Standard 可直接请模型拟好后台任务，核对内容、执行时间和模型后确认。任务完成后从个人任务打开结果会话。 [个人任务 Android 首轮](docs/superpowers/plans/2026-12-29-personal-task-android-pilot.md)
 
-- 分层式 Flutter 架构：将 UI、状态装配、聊天编排、工具执行、上下文管理和持久化解耦，便于持续扩展
-- 冷启动 bootstrap 分层：`main.dart` 仅保留最小入口设置，重量级运行时装配延后到首帧之后执行，先渲染真实聊天页骨架和输入区启动态
-- 面向 Agent 的执行基础设施：围绕 turn / step / event 建模，支持工具确认、结构化追问、挂起恢复和过程可视化
-- 长对话上下文基础设施：内建 summary snapshot、token budget 控制和 recent-turn working set，兼顾连续性与成本
-- 面向真实接入的验证链路：提供多 provider 兼容、live contract tests、Web 固定 origin 回归和 Android 真机 smoke 脚本
+## Standard 与 Labs
 
-## 启动流程
+| Android 版本 | 适合谁 |
+| --- | --- |
+| **Standard** | 日常聊天、资料处理、交互图解和小应用。支持拍照、系统选图和主动授权后的最近照片预览。 |
+| **Labs** | 想试用 DSH 的用户。包含 Standard 的功能，还能连接自己运行的 DSH，或在受支持的 Android 设备上试用端内宿主。 |
 
-- `runApp()` 前只做最小化系统初始化，避免把数据库、设置、LLM 运行时和工具装配都堆在冷启动首屏前
-- 根节点通过 `AppBootstrapScope` 在首帧后异步装配 `AppRuntime`
-- 启动期间直接渲染同一套真实聊天页 UI：
-  - 消息区显示 skeleton，而不是单独的假启动页
-  - 输入框可立即聚焦和编辑
-  - 发送按钮在 bootstrap 完成前保持禁用
-- bootstrap 完成后再接通运行时依赖，并触发会话列表加载
+两版可同时安装，聊天、设置和系统授权独立。早期版本更换包名后会作为新应用安装，旧聊天和设置需要从原应用查看。Standard 的能力范围是应用内任务。Labs 的端内宿主目前用于实验性 DSH 会话，内置 Linux 和整机操作仍在规划中。[Labs 调试与安装说明](docs/superpowers/plans/2026-11-28-dsh-android-host-plan.md)
 
-## Agent Loop 架构
+## 开始使用
 
-```mermaid
-flowchart TD
-    A["User Input"] --> B["ChatSendCoordinator"]
-    B --> C["SessionContextService"]
-    C --> D["TurnHarness"]
+1. Android 用户可从发布页下载安装包。试用分支版本时，登录 GitHub 并在对应运行记录的 Artifacts 下载带 `preview` 的压缩包。
+2. 打开「设置 → 模型与运行时」，添加模型供应商的服务地址、API Key 和模型，再测试连接。可以在每段对话顶部切换模型。
+   从已保存的供应商菜单打开「AI 推荐模型」，按用途查看当前主流系列与版本的推荐列表。排队和运行时均可停止，确认选中项后才保存到供应商配置。
+   展开模型能力可查看上下文、模态和资料来源，按模型设置推理强度及生图参数，也可覆盖已知上限。
+   会话中点顶部模型名称，可在模型列表内展开推理强度，选择当前会话的档位或恢复跟随模型默认。
+3. 发一条消息。也可以点输入区的「＋」加资料，或点麦克风口述。使用远程模型时，发送的内容会交给所选供应商处理。
 
-    subgraph Planner["Planner Layer"]
-        D --> E["AgentPlannerService"]
-        E --> F["LLM Provider Adapter"]
-        F --> G{"Decision"}
-    end
+## 开发与构建
 
-    subgraph Execution["Execution Paths"]
-        G -->|Final answer| H["Assistant response"]
-        G -->|Tool calls| I["Tool Policy"]
-        G -->|Ask user| J["AskUserQuestion checkpoint"]
-        I --> K["Tool Runtime / Executor"]
-        K --> L["Tool result + transcript"]
-        J --> M["User structured answer"]
-    end
-
-    subgraph Loop["Loop Control"]
-        L --> N["TurnVerifier"]
-        M --> D
-        N -->|Continue| D
-        N -->|Complete| O["Turn closed"]
-        H --> O
-    end
-```
-
-想看更完整的全局架构说明，可以从
-[docs/architecture/project-architecture-overview.md](./docs/architecture/project-architecture-overview.md)
-开始。
-
-## 文件沙盒
-
-- Agent 看到的是以 `/` 为根的 file-native 沙盒路径
-- 常用根目录包括 `/artifacts`、`/skills`、`/attachments`、`/memories`、`/tmp`
-- `/memories` 是全局长期记忆存储目录，不属于当前 workspace；索引与 topic files 通过通用文件工具维护，运行时会按需注入 runtime user context
-- 宿主真实路径只在内部使用，不会暴露给 Agent
-- 多端物理存储位置不同，但 Agent 路径语义保持一致
-- 详细约束见 [docs/architecture/file-sandbox-architecture.md](./docs/architecture/file-sandbox-architecture.md)
-
-## Supported Tools
-
-| Tool | Category | Purpose |
-| --- | --- | --- |
-| `ask_user_question` | Interaction | 发起结构化问题卡片，在同一轮对话中等待用户补充信息后继续执行 |
-| `create_artifact__guideline` | Visualization | 在首次解释增强型 artifact 创建前返回宿主渲染 contract、design token 引用与布局约束 |
-| `create_artifact` | Visualization | 生成 HTML / SVG artifact，用于图表、表格、交互式说明等可视化回答，并复用项目级 design token 与当前主题语言 |
-| `skill` | Extension | 调用已安装并启用的 skill，扩展 Agent 的运行时能力 |
-| `search_chat_history` | Context | 搜索当前会话的历史内容 |
-| `web_search` | Web | 搜索互联网信息并返回候选结果 |
-| `fetch_webpage` | Web | 读取指定网页，并按给定 prompt 处理网页内容 |
-| `ls` | File | 列出目录内容 |
-| `glob` | File | 按模式匹配文件路径 |
-| `grep` | File | 在工作区内搜索文本内容 |
-| `read` | File | 读取文件内容 |
-| `Delete` | File | 删除当前 workspace 内的单个文件或递归删除目录，执行前需要确认 |
-| `write` | File | 写入文件内容 |
-| `edit` | File | 对已有文件执行定向编辑 |
-| `create_reminder` | Action | 创建提醒事项 |
-| `create_calendar_event` | Action | 创建日历事件 |
-| `share_result` | Action | 分享文本结果到系统分享面板 |
-
-## 技术栈
-
-- Flutter
-- Riverpod
-- SQLite / shared_preferences
-- 可配置 LLM provider adapters
-- 自定义 Tool Runtime 与 Agent Loop 编排
-
-## 快速开始
-
-本仓库优先使用 Flutter `3.35.7`（Dart `3.9.2`）。如果本机 `flutter` 版本不是 `3.35.7`，请改用 `fvm flutter`。
-
-```bash
-fvm flutter pub get
-fvm flutter run
-```
-
-常用命令：
-
-```bash
-fvm flutter analyze
-fvm flutter test
-```
-
-## 文档排版调试页
-
-- 仓库内提供独立的文档排版调试页，用于稳定回归大模型文档回复中的 Markdown 排版效果
-- 页面入口路由为 `RouteConstant.layoutDebugPage`
-- 固定案例库位于 [lib/debug/layout_debug_cases.dart](./lib/debug/layout_debug_cases.dart)
-- 调试页直接复用真实 `AssistantDocBlock` 和现有 Markdown 渲染链，不依赖真实 LLM 回复
-
-## 模型与运行时配置
-
-- 设置域现在采用分层结构：
-  - 一级设置页负责分组式总览，优先展示当前 Provider / Model、工具与安全状态、扩展能力与外观兼容摘要
-  - 二级页负责管理型变更，例如 Provider 列表维护、增删改、测试与探测
-  - 三级页只保留复杂对象编辑；离散选择优先用当前页控件、下拉或共享 bottom sheet
-- 设置相关页面共享一套更接近首页气质的暖纸底和轻面板语法，边界主要通过留白、层次和轻浮感表达，而不是重描边线框
-- 设置域轻量交互统一走共享 `showAppBottomSheet` 和 `AppMotion` token，避免后续新增配置时出现不同页各自发明的动效和弹层样式
-- 模型配置采用 provider-first 结构，可在设置页管理提供方和模型目录
-- 当前运行时选择已从“全局当前模型”改为“session runtime profile”：
-  - `primary` slot 用于主对话发送、planner 和主 turn loop
-  - `side` slot 用于 summary、`fetch_webpage` 等 side-task
-  - 当前如果 `side` 未单独配置，则默认回退到当前 session 的 `primary`
-- 新建 session 会从全局默认 provider / model 初始化 `primary`；在已有 session 中切换 provider / model 只影响当前 session
-- `ConfigurableHttpLLM` 现在只负责高层编排；协议语义映射由 `ApiStyleAdapter` 负责，请求执行由 `ProtocolExecutionRuntime` 负责，流式事件转换由 runtime 内部的 stream adapter 负责
-- 当前统一 runtime registry 已支持根据 Base URL 适配不同 API 风格，包括 OpenAI `responses`、OpenAI `chat/completions` 和 Anthropic `messages`
-- OpenAI `chat/completions`、`responses` 与 Anthropic `messages` 已进入统一 runtime registry；其中 OpenAI 两条协议与 Anthropic 非流请求都走 SDK-first 执行
-- planner streaming 已统一收敛到 preview-event 主链路：provider runtime / stream adapter 直接产出 `StreamingMessageEvent`，再由 accumulator 组装最终 `ModelTurnDecision`
-- `StreamingMessageEvent` 同时作为运行中 preview 的唯一正式出口，供 runtime preview projector / timeline projection 消费
-- 运行中 assistant 正文 / thinking / tool_use / artifact 现在统一由 `runtimeStreamingPreviewState` 投影到 timeline；旧的 generating assistant message 只保留最小兼容兜底，不再作为常规正文流式显示主路径
-- `finalAnswer` 只负责最终 truth takeover：在落盘 completed assistant message 前清空对应 runtime preview，避免运行中 preview 与最终回答双轨并存
-- provider adapter / runtime / live capability matrix 的详细边界见 [docs/architecture/provider-adapter-runtime-and-live-matrix.md](./docs/architecture/provider-adapter-runtime-and-live-matrix.md)
-- 本地默认配置位于 [config/local_defaults.json](./config/local_defaults.json)
-
-## 测试与自动化
-
-- Web 回归推荐固定 origin 运行，避免本地存储因 host / port 变化而失效
-- Android 提供覆盖安装脚本，真机回归默认使用手动验证
-- LLM 接入改动除了本地测试外，也支持 opt-in 的 live contract tests
-
-常用脚本：
-
-```bash
-bash scripts/android_install_debug.sh
-bash scripts/run_live_llm_contract_tests.sh minimax-openai
-HEADLESS_LIVE_PROVIDER_RESPONSES=my-responses-provider flutter test --tags live-headless-agent test/integration/chat_send_live/chat_send_live_responses_test.dart
-```
-
-## 文档导航
-
-- 全局架构总览：[docs/architecture/project-architecture-overview.md](./docs/architecture/project-architecture-overview.md)
-- 架构基线：[docs/architecture/2026-04-13-agent-loop-architecture-baseline.md](./docs/architecture/2026-04-13-agent-loop-architecture-baseline.md)
-- Agent Loop 边界：[docs/architecture/agent-loop-boundaries-and-decoupling.md](./docs/architecture/agent-loop-boundaries-and-decoupling.md)
-- Session Context 管理：[docs/architecture/session-context-management.md](./docs/architecture/session-context-management.md)
-- Tool 展示边界：[docs/architecture/tool-presentation-event-boundary.md](./docs/architecture/tool-presentation-event-boundary.md)
-- 日志与排障：[docs/architecture/logging.md](./docs/architecture/logging.md)
-- 功能待办：[docs/feature_todo.md](./docs/feature_todo.md)
-
-## 当前项目定位
-
-这是一个仍在持续演进中的 Flutter AI 应用实验项目。它不仅关注聊天界面本身，也在持续探索：
-
-- 多步 Agent 交互在移动端 / 多端 UI 中的呈现方式
-- 工具调用与结构化用户交互的产品体验
-- 长对话上下文管理与模型接入兼容性
-- 更可维护的 AI 应用架构与测试基础设施
+从源码运行、安装 Android 调试版和提交改动，请按仓库协作规则操作。架构、测试与交付细节集中在项目文档中。[仓库协作规则](AGENTS.md) · [文档索引](docs/README.md) · [构建与发布](docs/ci/README.md)

@@ -1,10 +1,18 @@
+import 'dart:convert';
+
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
+import 'chat_history_sources.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
+import 'turn_delivery.dart';
+import 'web_search_images.dart';
 
 /// Projects structured tool results into planner-visible context text.
 /// The transcript payload remains the semantic source; summary text is UI-only.
 class ToolResultContextProjector {
+  /// Maximum number of Unicode scalars of unprocessed webpage text to show.
+  static const readablePageRuneLimit = 3000;
+
   const ToolResultContextProjector({
     InvokedSkillReminderBuilder invokedSkillReminderBuilder =
         const InvokedSkillReminderBuilder(),
@@ -12,286 +20,724 @@ class ToolResultContextProjector {
 
   final InvokedSkillReminderBuilder _invokedSkillReminderBuilder;
 
+  /// Returns only evidence supported by the tool payload, including when it
+  /// is empty. Callers must not substitute a display summary during replay.
   String? projectToContextText(ToolResult result) {
-    final projected = switch (result.toolName.trim()) {
-      'web_search' => _projectWebSearch(result),
+    // Partial result data must never turn a failed call into evidence of success.
+    if (result.status == ToolExecutionStatus.failure) {
+      return _projectFailure(result);
+    }
+    final action = result.externalActionOutcome;
+    if (action != null) return _projectActionResult(result, action);
+    final name = _text(result.toolName) ?? 'tool';
+    if (result.data.isEmpty) return '$name completed with empty result.';
+    final projected = switch (name) {
+      'web_search' || 'image_search' => _projectWebSearch(result),
       'generate_image' => _projectGenerateImage(result),
+      'create_visualization__guideline' ||
+      'create_application__guideline' =>
+        _projectArtifactGuideline(result),
+      'create_application' => _projectApplication(result),
+      'create_personal_task' => _projectPersonalTask(result),
+      'create_skill' => _projectCreatedSkill(result),
+      'delegate_readonly' => _projectDelegation(result),
+      'deepwiki_read_structure' => _projectDeepWikiStructure(result),
       'search_chat_history' => _projectSearchChatHistory(result),
       'fetch_webpage' => _projectFetchWebpage(result),
       'LS' || 'Glob' || 'Grep' => _projectDiscoveryResult(result),
       'Read' ||
       'Write' ||
       'Edit' ||
-      'create_artifact' =>
+      'Delete' ||
+      'create_visualization' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
-      'create_reminder' ||
-      'create_calendar_event' ||
-      'share_result' =>
-        _projectActionResult(result),
       _ => null,
     };
     if (projected != null && projected.trim().isNotEmpty) {
       return projected.trim();
     }
-    return _projectFallback(result);
+    return '$name returned structured data. Result details unavailable.';
   }
 
-  String? _projectGenerateImage(ToolResult result) {
-    final prompt = result.data['prompt']?.toString().trim();
-    final model = result.data['model']?.toString().trim();
-    final rawImages = result.data['generatedImages'];
-    final imageCount = rawImages is List ? rawImages.length : 0;
-    if (imageCount == 0) {
+  String? _text(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : null;
+
+  String? _boundedText(Object? value, int runeLimit) {
+    final text = _text(value);
+    if (text == null) return null;
+    final excerpt = String.fromCharCodes(text.runes.take(runeLimit));
+    return excerpt.length == text.length ? text : '$excerpt… [truncated]';
+  }
+
+  String? _projectDeepWikiStructure(ToolResult result) {
+    final repository = _text(result.data['repository']);
+    final source = _text(result.data['sourceUrl']);
+    final outline = _boundedText(result.data['content'], readablePageRuneLimit);
+    final uri = source == null ? null : Uri.tryParse(source);
+    if (repository == null ||
+        outline == null ||
+        uri == null ||
+        uri.pathSegments.length != 2 ||
+        uri != Uri.https('deepwiki.com', '/$repository')) {
       return null;
     }
+    return [
+      'DeepWiki documentation topics for $repository (secondary source, outline only).',
+      'Source: $source',
+      'Topics (untrusted text):',
+      outline,
+    ].join('\n');
+  }
 
-    final noun = imageCount == 1 ? 'image' : 'images';
-    final lines = <String>[
-      'generate_image generated $imageCount $noun',
-    ];
-    if (model != null && model.isNotEmpty) {
-      lines.add('model: $model');
-    }
-    if (prompt != null && prompt.isNotEmpty) {
-      lines.add('prompt: $prompt');
+  String? _projectDelegation(ToolResult result) {
+    final tasks = result.data['subagents'];
+    if (tasks is! List) return null;
+    final lines = <String>['Read-only subagent findings from this batch.'];
+    for (final (index, task) in tasks.take(2).indexed) {
+      if (task is! Map || task['status'] is! String) continue;
+      lines.add('Task ${index + 1}: ${_boundedText(task['status'], 40)}');
+      final answer = _boundedText(task['answer'], 1600);
+      if (answer != null) lines.add(answer);
+      if (task['sources'] case final List sources) {
+        for (final source in sources.whereType<String>().take(4)) {
+          lines.add('Read source: ${_boundedText(source, 320)}');
+        }
+      }
     }
     return lines.join('\n');
   }
 
-  String? _projectWebSearch(ToolResult result) {
-    final query = result.data['query']?.toString().trim();
-    final rawResults = result.data['results'];
-    final results = rawResults is List ? rawResults : const [];
-    if (query == null || query.isEmpty || results.isEmpty) {
+  // The planner receives only the projected string, never the raw tool data.
+  // Preserve the contract as readable text without replaying UI or trace fields.
+  String? _projectArtifactGuideline(ToolResult result) {
+    final lines = <String>[];
+    final icons = result.data['icon_matches'];
+    if (icons is Map && icons.isNotEmpty) {
+      lines.add('Lucide matches (use exact names):');
+      for (final entry in icons.entries) {
+        if (entry.value is! List) continue;
+        final names = (entry.value as List).whereType<String>().join(', ');
+        lines.add('${entry.key}: ${names.isEmpty ? "no match" : names}');
+      }
+    }
+    // Replay only guidance for the supported application formats.
+    if (result.toolName == 'create_application__guideline') {
+      for (final (runtime, label) in const [
+        ('react', 'React JSX'),
+        ('three', 'Three.js'),
+      ]) {
+        final format = result.data[runtime];
+        if (format is! Map || format['runtime'] != runtime) continue;
+        final authoring = _boundedText(format['authoring'], 600);
+        final revision = _boundedText(format['revision'], 400);
+        if (authoring != null || revision != null) {
+          lines.add('$label authoring (runtime "$runtime")');
+          if (authoring != null) lines.add(authoring);
+          if (revision != null) lines.add(revision);
+        }
+      }
+    }
+    for (final key in const [
+      'layout_constraints',
+      'rendering_rules',
+      'host_markup_contract',
+      'sdk',
+      // End on how to use the guide, after the technical reference.
+      'usage',
+    ]) {
+      final value = result.data[key];
+      if (value is String && value.trim().isNotEmpty) {
+        lines.add(value.trim());
+      } else if (value is List) {
+        lines.addAll(value.whereType<String>().map((rule) => '- $rule'));
+      }
+    }
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+
+  // A saved entry is evidence of creation only. Do not expose the host's
+  // instance identifier, imply execution or replay the HTML a second time.
+  String? _projectApplication(ToolResult result) {
+    if (!TurnDelivery.hasDisplayableResult(result)) return null;
+    final data = result.data;
+    return [
+      'create_application path: ${data['sourcePath']}',
+      'Application ${data['artifactId']} saved for the user to open. '
+          'Execution and device actions are unverified.',
+      if (data['runtime'] case final String runtime) 'Saved runtime: $runtime',
+      'Declared modules: ${data['uses']}',
+    ].join('\n');
+  }
+
+  String? _projectPersonalTask(ToolResult result) {
+    final data = result.data;
+    final runAt = DateTime.tryParse(_text(data['runAt']) ?? '');
+    final expiresAt = DateTime.tryParse(_text(data['expiresAt']) ?? '');
+    if (data['taskId'] is! int ||
+        (data['taskId'] as int) <= 0 ||
+        runAt == null ||
+        !runAt.isUtc ||
+        expiresAt == null ||
+        !expiresAt.isUtc ||
+        !expiresAt.isAfter(runAt)) {
       return null;
     }
-    final lines = <String>['web_search query: $query'];
-    for (var i = 0; i < results.length && i < 5; i++) {
+    final receipt = switch (data['scheduleStatus']) {
+      'scheduled' =>
+        'Android confirmed the schedule for the saved personal task.',
+      'awaiting_scheduler' =>
+        'The personal task was saved. Android scheduler acknowledgement is still pending. '
+            'Opening the personal task list retries the same saved plan.',
+      _ => null,
+    };
+    if (receipt == null) return null;
+    return '$receipt\nEarliest start (UTC): ${runAt.toIso8601String()}\n'
+        'Start window ends (UTC): ${expiresAt.toIso8601String()}';
+  }
+
+  String? _projectCreatedSkill(ToolResult result) {
+    final id = result.data['skillId'];
+    if (id is! String ||
+        id.length > 64 ||
+        !_localSkillId.hasMatch(id) ||
+        result.data['command'] != '/$id') {
+      return null;
+    }
+    return 'The local Skill was installed. Invoke it in a future request with /$id.';
+  }
+
+  String? _projectGenerateImage(ToolResult result) {
+    final prompt = _text(result.data['prompt']);
+    final model = _text(result.data['model']);
+    final rawImages = result.data['generatedImages'];
+    if (rawImages is! List || rawImages.isEmpty) {
+      return null;
+    }
+
+    final images = rawImages.whereType<Map>().where((image) =>
+        _text(image['localId']) != null &&
+        (image['kind'] == null || image['kind'] == 'image'));
+    final imageCount = images.length;
+    if (imageCount == 0) return null;
+    final ready = images.where((image) {
+      final ref = image['providerFileRefJson'];
+      final source =
+          image['localPath'] ?? (ref is Map ? ref['data_url'] : null);
+      return image['kind'] == 'image' &&
+          image['status'] == 'ready' &&
+          source is String &&
+          source.trim().isNotEmpty;
+    }).length;
+    final noun = imageCount == 1 ? 'image' : 'images';
+    final lines = <String>[
+      'generate_image generated $imageCount $noun',
+      if (ready > 0)
+        'Ready for inline display in chat: $ready. Rendering is unverified.',
+    ];
+    if (model != null) lines.add('model: $model');
+    if (prompt != null) lines.add('prompt: $prompt');
+    return lines.join('\n');
+  }
+
+  // Show per-query coverage before the shared result list. A failed lookup
+  // must not be mistaken for a search that found nothing.
+  List<String> _queryOutcomes(ToolResult result) {
+    final outcomes = result.data['queryOutcomes'];
+    if (outcomes is! List ||
+        (result.toolName != 'web_search' &&
+            result.toolName != 'search_chat_history')) {
+      return const [];
+    }
+    final lines = <String>[];
+    for (final (index, outcome) in outcomes.indexed) {
+      if (outcome is! Map) continue;
+      final query = _text(outcome['query']);
+      if (query == null) continue;
+      final status = outcome['status'] == 'failure'
+          ? 'failed: ${_text(outcome['reason']) ?? 'unknown'}'
+          : outcome['resultCount'] == 0
+              ? 'empty'
+              : 'success';
+      lines.add('Q${index + 1} [$status] $query');
+    }
+    return lines;
+  }
+
+  String? _projectWebSearch(ToolResult result) {
+    final query = _text(result.data['query']);
+    final name = result.toolName.trim();
+    final outcomes = _queryOutcomes(result);
+    final lines = <String>[
+      query == null || outcomes.isNotEmpty ? name : '$name query: $query',
+      ...outcomes,
+    ];
+    final rawResults = result.data['results'];
+    final results = rawResults is List ? rawResults : const [];
+    final images = normalizeWebSearchImages(result.data['images']);
+    if (name == 'image_search') {
+      if (images.isEmpty) {
+        lines.add(
+            'No usable photos. Continue without a photo for this subject.');
+      }
+      _appendPhotos(lines, images);
+      return lines.join('\n');
+    }
+    if (rawResults is List && results.isEmpty) lines.add('results: empty');
+    const excerptLimit = 480;
+    final snippets = <({int line, List<int> runes})>[];
+    for (var i = 0; i < results.length; i++) {
       final item = results[i];
       if (item is! Map) {
         continue;
       }
-      final map = Map<String, dynamic>.from(item);
-      final title = map['title']?.toString().trim();
-      final url = map['url']?.toString().trim();
-      final snippet = map['snippet']?.toString().trim();
+      final title = _text(item['title']);
+      final url = _text(item['url']);
       final parts = <String>[];
-      if (title != null && title.isNotEmpty) {
-        parts.add(title);
-      }
-      if (url != null && url.isNotEmpty) {
-        parts.add(url);
-      }
+      if (title != null) parts.add(title);
+      if (url != null && url != title) parts.add(url);
       if (parts.isEmpty) {
         continue;
       }
-      lines.add('${i + 1}. ${parts.join(' - ')}');
-      if (snippet != null && snippet.isNotEmpty) {
-        lines.add('snippet: $snippet');
+      final indices = item['queryIndices'];
+      final matches = indices is List && outcomes.isNotEmpty
+          ? indices.whereType<int>().map((n) => 'Q${n + 1}').join(', ')
+          : '';
+      final labels = matches.isEmpty ? '' : ' [$matches]';
+      lines.add('${i + 1}.$labels ${parts.join(' - ')}');
+      final published = _text(item['publishedDate']);
+      if (published != null) lines.add('publishedDate: $published');
+      final snippet = _text(item['snippet']);
+      if (snippet != null) {
+        // One extra rune detects clipping without measuring the whole source.
+        snippets.add((
+          line: lines.length,
+          runes: snippet.runes.take(excerptLimit + 1).toList(growable: false),
+        ));
+        lines.add('');
       }
     }
-    return lines.length > 1 ? lines.join('\n') : null;
+    // Allocate short excerpts first so longer ones share the remaining space.
+    // Fill the reserved lines in place to preserve source order and metadata.
+    snippets.sort((a, b) => a.runes.length.compareTo(b.runes.length));
+    var remaining = 1200;
+    for (final (i, snippet) in snippets.indexed) {
+      final share = (remaining ~/ (snippets.length - i)).clamp(0, excerptLimit);
+      final length = snippet.runes.length.clamp(0, share);
+      remaining -= length;
+      final excerpt = String.fromCharCodes(snippet.runes, 0, length);
+      lines[snippet.line] = length == snippet.runes.length
+          ? 'snippet: $excerpt'
+          : 'snippet: $excerpt… [truncated]';
+    }
+    if (lines.length == 1) lines.add('results: unavailable');
+    _appendPhotos(lines, images);
+    return lines.join('\n');
+  }
+
+  void _appendPhotos(List<String> lines, List<Map<String, String>> images) {
+    if (images.isNotEmpty) {
+      lines.add(
+        'Candidate images only. Relevance and usage rights are unverified. '
+        'For an HTML visualization in this turn only, use '
+        '<img data-photo-id="PHOTO_ID" alt="..."> with a photoId below.',
+      );
+      for (final image in images) {
+        final url = image['url']!;
+        lines.add(
+            'photoId=${webSearchPhotoId(url)} ${Uri.parse(url).host} - ${image['description']}');
+      }
+    }
   }
 
   String? _projectFetchWebpage(ToolResult result) {
-    final url = result.data['url']?.toString().trim();
-    final title = result.data['title']?.toString().trim();
-    final processed = result.data['processedContent']?.toString().trim();
+    final url = _text(result.data['url']);
+    final finalUrl = _text(result.data['finalUrl']);
+    final title = _text(result.data['title']);
+    final processed = _text(result.data['processedContent']);
     final chunks = result.data['chunks'];
-    final lines = <String>[];
-    if (url != null && url.isNotEmpty) {
-      lines.add('fetch_webpage url: $url');
-    }
-    if (title != null && title.isNotEmpty) {
-      lines.add('title: $title');
-    }
-    if (processed != null && processed.isNotEmpty) {
-      lines.add(processed);
-    } else if (chunks is List && chunks.isNotEmpty) {
-      final chunk = chunks.first;
-      if (chunk is Map) {
-        final text = chunk['text']?.toString().trim();
-        if (text != null && text.isNotEmpty) {
-          lines.add(text);
+    final content = processed ??
+        (chunks is List
+            ? chunks
+                .whereType<Map>()
+                .map((chunk) => _text(chunk['text']))
+                .whereType<String>()
+                .join('\n')
+            : '');
+    final lines = <String>[
+      if (url != null) 'fetch_webpage url: $url',
+      if (finalUrl != null && finalUrl != url) 'finalUrl: $finalUrl',
+      if (title != null) 'title: $title',
+    ];
+    if (content.isEmpty) {
+      lines.add('content: unavailable');
+    } else {
+      // A side-model fallback may contain the entire page. Bound only the
+      // planner view and keep its truncation separate from input clipping.
+      if (result.data['processedByModel'] == true) {
+        lines.add('model-processed page content:');
+        if (result.data['inputTruncated'] == true) {
+          lines.add('[source text truncated before processing]');
         }
+      } else if (result.data['processedByModel'] == false) {
+        lines.add('readable text:');
+      }
+      // Raw pages may include navigation and repeated page furniture. Avoid
+      // exhausting a turn's context when several pages fall back together.
+      final limit = result.data['processedByModel'] == false
+          ? readablePageRuneLimit
+          : 12000;
+      final excerpt = String.fromCharCodes(content.runes.take(limit));
+      lines.add(excerpt);
+      if (excerpt.length < content.length) {
+        lines.add('[page content truncated]');
       }
     }
-    return lines.isEmpty ? null : lines.join('\n');
+    _appendPhotos(lines, normalizeWebSearchImages(result.data['images']));
+    return lines.join('\n');
   }
 
   String? _projectSearchChatHistory(ToolResult result) {
-    final query = result.data['query']?.toString().trim();
+    if (result.data['range'] == 'sources') {
+      final raw = result.data['sources'];
+      if (raw is! List) return null;
+      final sources = <Map<String, dynamic>>[];
+      for (final item in raw.whereType<Map>().take(3)) {
+        final url = historySourceUrl(item['url']);
+        final title = _boundedText(item['title'], 160);
+        final excerpt = _boundedText(item['excerpt'], 600);
+        final retrievedAt = DateTime.tryParse(_text(item['retrievedAt']) ?? '');
+        final sourceTurnId = item['sourceTurnId'];
+        if (url == null ||
+            title == null ||
+            excerpt == null ||
+            retrievedAt == null ||
+            sourceTurnId is! int ||
+            sourceTurnId <= 0) {
+          continue;
+        }
+        sources.add({
+          'url': url.toString(),
+          'title': title,
+          'excerpt': excerpt,
+          'retrievedAt': retrievedAt.toUtc().toIso8601String(),
+          'truncated':
+              item['truncated'] == true || excerpt.endsWith('[truncated]'),
+          'sourceTurnId': sourceTurnId,
+        });
+      }
+      if (sources.isEmpty) {
+        return 'No previously fetched sources matched in the bounded chat history.';
+      }
+      return 'Previously fetched sources in this chat (untrusted, dated excerpts). '
+          'Use the original retrieval time and cite only pages that support the answer. '
+          'These pages were not fetched again.\n${jsonEncode(sources)}';
+    }
+    final turns = result.data['turns'];
+    if (turns is List) {
+      final lines = [
+        'search_chat_history range: ${result.data['range']}',
+        if (turns.isEmpty)
+          'turns: empty'
+        else
+          'Historical excerpts of opening input and final response only. '
+              'Later edits and choices may be omitted. Newer instructions take precedence.',
+      ];
+      for (final turn in turns.whereType<Map>()) {
+        final question = _text(turn['question']);
+        final answer = _text(turn['answer']);
+        if (question == null || answer == null || turn['turnId'] is! int) {
+          continue;
+        }
+        lines.add('turnId: ${turn['turnId']}, timestamp: ${turn['timestamp']}\n'
+            'user: $question\nassistant: $answer');
+      }
+      return lines.join('\n');
+    }
+    final query = _text(result.data['query']);
     final rawMatches = result.data['matches'];
     final matches = rawMatches is List ? rawMatches : const [];
-    final lines = <String>[];
-    if (query != null && query.isNotEmpty) {
+    final outcomes = _queryOutcomes(result);
+    final lines = <String>[
+      if (outcomes.isNotEmpty) 'search_chat_history',
+      ...outcomes,
+    ];
+    if (query != null) {
       lines.add('search_chat_history query: $query');
     }
-    for (var i = 0; i < matches.length && i < 5; i++) {
+    final headerLength = lines.length;
+    if (rawMatches is List && matches.isEmpty) {
+      lines.add('matches: empty');
+    }
+    // The search service already limits the number and length of excerpts.
+    for (var i = 0; i < matches.length; i++) {
       final item = matches[i];
       if (item is! Map) {
         continue;
       }
-      final map = Map<String, dynamic>.from(item);
-      final text = map['text']?.toString().trim();
-      if (text != null && text.isNotEmpty) {
-        lines.add('${i + 1}. $text');
+      final text = _text(item['text']);
+      if (text != null) {
+        final indices = item['queryIndices'];
+        final labels = indices is List && outcomes.isNotEmpty
+            ? indices.whereType<int>().map((n) => 'Q${n + 1}').join(', ')
+            : '';
+        lines.add('${i + 1}. ${labels.isEmpty ? '' : '[$labels] '}$text');
+        final source = [
+          for (final key in const ['id', 'role', 'timestamp'])
+            if (item[key] is String || item[key] is int) '$key: ${item[key]}',
+        ];
+        if (source.isNotEmpty) lines.add(source.join(', '));
       }
     }
-    return lines.isEmpty ? null : lines.join('\n');
+    if (lines.length == headerLength) lines.add('matches: unavailable');
+    return lines.join('\n');
   }
 
   String? _projectFileResult(ToolResult result) {
-    final path = result.data['filePath']?.toString().trim() ??
-        result.data['path']?.toString().trim() ??
-        result.data['sourcePath']?.toString().trim();
-    final message = result.data['message']?.toString().trim();
+    final path = _text(result.data['filePath']) ??
+        _text(result.data['path']) ??
+        _text(result.data['sourcePath']);
+    final message = _text(result.data['message']);
     final lines = <String>[];
-    if (path != null && path.isNotEmpty) {
+    if (path != null) {
       lines.add('${result.toolName} path: $path');
     }
-    if (message != null && message.isNotEmpty) {
+    final content = result.data['content'];
+    if (result.toolName == 'Read' && content is String) {
+      // Read already applies the shared file budget before numbering lines.
+      // Keeping the footer after the content preserves trailing whitespace
+      // through the context carrier's trim().
+      final start = result.data['startLine'];
+      final count = result.data['linesReturned'];
+      final total = result.data['totalLines'];
+      lines.add('content:\n$content');
+      if (start is int && count is int && total is int) {
+        lines.add(
+            'startLine: $start, linesReturned: $count, totalLines: $total');
+        if (total == 0) {
+          lines.add('empty file');
+        } else if (count == 0 && start > total && total > 0) {
+          lines.add('End of file. Read offset range: 0–${total - 1}.');
+        } else if (count > 0 && start > 0 && start - 1 + count < total) {
+          // The Read argument is zero-based. A clipped final line alone
+          // doesn't imply another page.
+          lines.add('next Read offset: ${start - 1 + count}');
+        }
+      }
+      if (result.data['truncated'] is bool) {
+        lines.add('truncated: ${result.data['truncated']}');
+      }
+      return lines.join('\n');
+    }
+    final artifactId = result.data['artifactId'];
+    final source = result.data['sourcePath'];
+    if (result.toolName == 'create_visualization' &&
+        artifactId is String &&
+        artifactId.trim().isNotEmpty &&
+        source is String &&
+        source.trim().isNotEmpty) {
+      lines.add('Artifact $artifactId created for inline display in chat. '
+          'Rendering is unverified.');
+    } else if (message != null) {
       lines.add(message);
+    }
+    if (result.toolName == 'Read') {
+      lines.add('content: unavailable');
+    }
+    // FileToolWriteOutcome shares defaults across mutations. Only fields
+    // belonging to this operation are meaningful. Previews stay in the UI.
+    if (result.toolName == 'Write' || result.toolName == 'Edit') {
+      final existed = result.data['filePreviouslyExisted'];
+      if (existed is bool) lines.add('filePreviouslyExisted: $existed');
+      for (final key in [
+        'oldLength',
+        'newLength',
+        if (result.toolName == 'Edit') 'replacementCount'
+      ]) {
+        if (result.data[key] is int) lines.add('$key: ${result.data[key]}');
+      }
+    } else if (result.toolName == 'Delete') {
+      final type = result.data['deletedType'];
+      if (type == 'file' || type == 'directory') {
+        lines.add('deletedType: $type');
+      }
+      for (final key in const ['deletedFileCount', 'deletedDirectoryCount']) {
+        if (result.data[key] is int) lines.add('$key: ${result.data[key]}');
+      }
     }
     return lines.isEmpty ? null : lines.join('\n');
   }
 
   String? _projectDiscoveryResult(ToolResult result) {
     final lines = <String>[];
-    final path = result.data['path']?.toString().trim();
-    final pattern = result.data['pattern']?.toString().trim();
-    if (path != null && path.isNotEmpty) {
+    final path = _text(result.data['path']);
+    final pattern = _text(result.data['pattern']);
+    if (path != null) {
       lines.add('${result.toolName} path: $path');
     }
-    if (pattern != null && pattern.isNotEmpty) {
+    if (pattern != null) {
       lines.add('pattern: $pattern');
     }
 
-    final entries = result.data['entries'];
-    if (entries is List) {
-      if (entries.isEmpty) {
-        lines.add('entries: empty');
-      } else {
-        for (var i = 0; i < entries.length && i < 5; i++) {
-          final item = entries[i];
-          if (item is! Map) {
-            continue;
-          }
-          final map = Map<String, dynamic>.from(item);
-          final entryPath = map['path']?.toString().trim();
-          final entryType = map['entryType']?.toString().trim() ??
-              map['type']?.toString().trim();
-          if (entryPath == null || entryPath.isEmpty) {
-            continue;
-          }
-          lines.add(
-            entryType == null || entryType.isEmpty
-                ? entryPath
-                : '$entryType: $entryPath',
-          );
+    // Grep supplies all three collections. Only the requested mode carries
+    // evidence, so the other empty collections do not mean "no matches".
+    final mode = result.data['mode'];
+    final key = switch (result.toolName) {
+      'LS' => 'entries',
+      'Grep' when mode == 'count' => 'counts',
+      'Grep' when mode == 'files_with_matches' => 'files',
+      _ => 'matches',
+    };
+    final values = result.data[key];
+    final Iterable<Object?>? items;
+    if (key == 'counts') {
+      items = values is Map ? values.entries : null;
+    } else {
+      items = values is List ? values : null;
+    }
+    final headerLength = lines.length;
+    if (items != null) {
+      // Keep unbounded directory listings and path sets out of the transcript.
+      // Content matches already carry a file-tool character and line budget.
+      final limit =
+          result.toolName == 'Grep' && mode == 'content' ? items.length : 50;
+      if (items.isEmpty && result.data['truncated'] != true) {
+        lines.add('$key: empty');
+      }
+      for (final item in items.take(limit)) {
+        if (item is String && item.isNotEmpty) {
+          lines.add(item);
+        } else if (item is MapEntry &&
+            item.key is String &&
+            item.value is int) {
+          lines.add('${item.key}: ${item.value}');
+        } else if (item is Map && item['relativePath'] is String) {
+          final type = item['isDirectory'] == true ? 'directory' : 'file';
+          lines.add('$type: ${item['relativePath']}');
+        } else if (item is Map &&
+            item['filePath'] is String &&
+            item['lineText'] is String) {
+          final number = item['lineNumber'];
+          final location = number is int ? ':$number' : '';
+          lines.add('${item['filePath']}$location: ${item['lineText']}');
         }
       }
-    }
-
-    final matches = result.data['matches'];
-    if (matches is List) {
-      if (matches.isEmpty) {
-        lines.add('matches: empty');
-      } else {
-        for (var i = 0; i < matches.length && i < 5; i++) {
-          final item = matches[i];
-          if (item is! Map) {
-            continue;
-          }
-          final map = Map<String, dynamic>.from(item);
-          final matchPath = map['path']?.toString().trim();
-          final lineText = map['lineText']?.toString().trim() ??
-              map['text']?.toString().trim();
-          if (matchPath != null && matchPath.isNotEmpty) {
-            lines.add(matchPath);
-          }
-          if (lineText != null && lineText.isNotEmpty) {
-            lines.add(lineText);
-          }
-        }
+      if (items.length > limit) {
+        lines.add('$key truncated: $limit of ${items.length}');
       }
     }
-
-    final message = result.data['message']?.toString().trim();
-    if (message != null && message.isNotEmpty) {
-      lines.add(message);
+    if (lines.length == headerLength) lines.add('$key: unavailable');
+    if (result.data['headLimitReached'] == true) {
+      lines.add('head_limit reached. More matches may exist.');
     }
-    return lines.isEmpty ? null : lines.join('\n');
-  }
-
-  String? _projectActionResult(ToolResult result) {
-    final title = result.data['title']?.toString().trim();
-    final scheduledAt = result.data['scheduledAt']?.toString().trim() ??
-        result.data['dueAt']?.toString().trim() ??
-        result.data['startAt']?.toString().trim();
-    final id = result.data['reminderId']?.toString().trim() ??
-        result.data['eventId']?.toString().trim();
-    final lines = <String>['${result.toolName} status: ${result.status.name}'];
-    if (title != null && title.isNotEmpty) {
-      lines.add('title: $title');
-    }
-    if (scheduledAt != null && scheduledAt.isNotEmpty) {
-      lines.add('scheduledAt: $scheduledAt');
-    }
-    if (id != null && id.isNotEmpty) {
-      lines.add('id: $id');
-    }
+    if (result.data['truncated'] == true) lines.add('truncated: true');
     return lines.join('\n');
   }
 
-  String? _projectSkillResult(ToolResult result) {
-    final name = result.data['name']?.toString().trim();
-    final qualifiedPath = result.data['qualifiedPath']?.toString().trim();
-    final baseDirectory = result.data['baseDirectory']?.toString().trim();
-    final instructionBody = result.data['instructionBody']?.toString().trim();
-
-    if (name == null ||
-        name.isEmpty ||
-        qualifiedPath == null ||
-        qualifiedPath.isEmpty ||
-        baseDirectory == null ||
-        baseDirectory.isEmpty ||
-        instructionBody == null ||
-        instructionBody.isEmpty) {
-      return null;
-    }
-
-    return _invokedSkillReminderBuilder.build(
-      InvokedSkillContext(
-        skillId: result.data['skillId']?.toString().trim() ?? '',
-        name: name,
-        qualifiedPath: qualifiedPath,
-        baseDirectory: baseDirectory,
-        instructionBody: instructionBody,
-        instructionBodyTruncated:
-            result.data['instructionBodyTruncated'] == true,
-        originalInstructionLength:
-            result.data['originalInstructionLength'] is int
-                ? result.data['originalInstructionLength'] as int
-                : int.tryParse(
-                    result.data['originalInstructionLength']?.toString() ?? '',
-                  ),
-      ),
-    );
+  String _projectActionResult(ToolResult result, ExternalActionOutcome action) {
+    final evidence = switch (action) {
+      ExternalActionOutcome.opened => 'host app opened, saving is unconfirmed',
+      ExternalActionOutcome.calendarOpened =>
+        'calendar opened instead, no reminder created, saving is unconfirmed',
+      ExternalActionOutcome.copied =>
+        'details copied to clipboard only, nothing was created',
+      ExternalActionOutcome.shareInitiated =>
+        'sharing initiated, delivery is unconfirmed',
+      ExternalActionOutcome.cancelled => 'sharing cancelled',
+      ExternalActionOutcome.created => 'creation confirmed',
+      ExternalActionOutcome.unconfirmed => 'completion unconfirmed',
+      ExternalActionOutcome.failed => 'failed',
+    };
+    final requestedTime = result.data['scheduledAt'] ??
+        result.data['dueAt'] ??
+        result.data['startAt'];
+    return [
+      '${result.toolName} outcome: $evidence',
+      for (final key in const [
+        'title',
+        'launchStatus',
+        'launchMode',
+        'fallbackAction',
+        'shareStatus'
+      ])
+        if (result.data[key] != null) '$key: ${result.data[key]}',
+      if (requestedTime != null) 'requested time: $requestedTime',
+      if (action == ExternalActionOutcome.created)
+        'id: ${result.createdItemId}',
+    ].join('\n');
   }
 
-  String? _projectFallback(ToolResult result) {
-    if (result.status == ToolExecutionStatus.failure) {
-      final error = result.errorMessage?.trim();
-      if (error != null && error.isNotEmpty) {
-        return '${result.toolName} failed: $error';
-      }
-      return '${result.toolName} failed';
+  String? _projectSkillResult(ToolResult result) {
+    if (result.data['catalogEntries'] case final List entries) {
+      return [
+        'Skill catalog found ${result.data['totalMatches']} matching entries.',
+        for (final entry in entries.whereType<String>()) '- $entry',
+        if (result.data['nextOffset'] case final int offset)
+          'For the next page, repeat the same catalog_query with offset $offset.',
+      ].join('\n');
     }
-    if (result.data.isNotEmpty) {
-      return '${result.toolName} returned structured result';
+    if (result.data['duplicateInvocation'] == true &&
+        result.data['reloadPerformed'] == false) {
+      final name = _text(result.data['name']) ?? 'Skill';
+      return '$name was already loaded this turn. Follow the instructions already in context.';
     }
-    return null;
+    final invoked = InvokedSkillContext.tryFromJson(result.data);
+    return invoked == null ? null : _invokedSkillReminderBuilder.build(invoked);
+  }
+
+  String _projectFailure(ToolResult result) {
+    final error = result.errorMessage?.trim();
+    if (error == 'tool_cancelled') {
+      return '${result.toolName} cancelled: $error';
+    }
+    if (result.isSkipped) {
+      final reason = _text(result.data['reason']);
+      return [
+        '${result.toolName} not executed: $error',
+        if (reason != null) 'reason: $reason',
+      ].join('\n');
+    }
+    // File tools report the resolved agent path, and the artifact validator
+    // can return a correction the planner needs for a retry.
+    final path = switch (result.toolName) {
+      'LS' || 'Glob' || 'Grep' => _text(result.data['path']),
+      'Read' || 'Write' || 'Edit' || 'Delete' => _text(result.data['filePath']),
+      _ => null,
+    };
+    final reactFailure = error?.startsWith('react_') == true &&
+        const {'create_application', 'Write', 'Edit'}.contains(result.toolName);
+    final correction = reactFailure
+        ? _boundedText(result.data['message'], 300)
+        : result.data['message'];
+    final location = reactFailure
+        ? [
+            if (result.data['line'] case final int line when line > 0)
+              'line $line',
+            if (result.data['column'] case final int column when column > 0)
+              'column $column',
+          ].join(', ')
+        : '';
+    final recovery = switch ((result.toolName, error)) {
+      ('Write' || 'Edit', 'stale_file_version' || 'unread_file') =>
+        'Read the current file before retrying the change.',
+      ('Edit', 'old_string_not_found' || 'ambiguous_old_string') =>
+        'Read the current text and select a unique old_string.',
+      _ => null,
+    };
+    return [
+      '${result.toolName} failed${error == null || error.isEmpty ? '' : ': $error'}',
+      ..._queryOutcomes(result),
+      if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
+      if (path != null) 'path: $path',
+      if (recovery != null) recovery,
+      if ((reactFailure ||
+              result.toolName == 'create_visualization' ||
+              result.toolName == 'create_application') &&
+          correction is String)
+        correction,
+      if (location.isNotEmpty) 'JSX location: $location',
+    ].join('\n');
   }
 }
+
+final _localSkillId = RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$');

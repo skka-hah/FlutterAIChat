@@ -8,6 +8,7 @@ import '../../agent/model_tool_call.dart';
 import '../../agent/model_turn_decision.dart';
 import '../../agent/planner_tool_choice.dart';
 import '../../agent/planner_tool_option.dart';
+import '../../chat/chat_attachment.dart';
 import '../../chat_message.dart';
 import '../../context/planner_context_carrier.dart';
 import '../llm_cache_request_options.dart';
@@ -30,6 +31,23 @@ import 'provider_capabilities.dart';
 /// tool_calls message sequencing).
 class SdkChatCompletionsAdapter extends ApiStyleAdapter {
   const SdkChatCompletionsAdapter();
+
+  // Keep the text-only shape, including for planner reminders.
+  Object _userContent(String text, List<ChatAttachment> attachments) {
+    final images = ChatAttachmentPayloadCodec.imageAttachments(attachments)
+        .map(ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime)
+        .whereType<String>()
+        .toList();
+    if (images.isEmpty) return text;
+    return [
+      if (text.trim().isNotEmpty) {'type': 'text', 'text': text},
+      for (final image in images)
+        {
+          'type': 'image_url',
+          'image_url': {'url': image}
+        },
+    ];
+  }
 
   @override
   ApiStyle get style => ApiStyle.chatCompletions;
@@ -67,7 +85,10 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       modelName: modelName,
       requestOptions: requestOptions,
     );
-    return ChatCompletionsRequestSpec(request: request);
+    return ChatCompletionsRequestSpec(
+      request: request,
+      additionalFields: _effortFields(requestOptions),
+    );
   }
 
   @override
@@ -85,8 +106,19 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       requestOptions: requestOptions,
     );
     // Serialize via toJson and strip null fields for clean payload
-    return cleanNullsFromJson(request.toJson());
+    return cleanNullsFromJson(
+        {...request.toJson(), ..._effortFields(requestOptions)});
   }
+
+  // The SDK does not represent native "max" or the thinking toggle.
+  Map<String, dynamic> _effortFields(LlmRequestOptions options) =>
+      options.chatThinkingToggle && options.reasoningEffort == 'none'
+          ? const {
+              'thinking': {'type': 'disabled'}
+            }
+          : options.reasoningEffort == 'max'
+              ? const {'reasoning_effort': 'max'}
+              : const {};
 
   oai.ChatCompletionCreateRequest _buildChatRequest({
     required List<ChatMessage> messages,
@@ -100,44 +132,27 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     );
     final sdkMessages = <oai.ChatMessage>[];
     for (final m in normalizedMessages) {
-      final imageAttachments =
-          ChatAttachmentPayloadCodec.imageAttachments(m.attachments);
-      final imageReference = imageAttachments.isEmpty
-          ? null
-          : ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
-              imageAttachments.first,
-            );
       if (m.role == MessageRole.system) {
         if (m.text.trim().isNotEmpty) {
           sdkMessages.add(oai.ChatMessage.system(m.text));
         }
         continue;
       }
-      if (imageReference != null && m.role == MessageRole.user) {
-        sdkMessages.add(
-          oai.ChatMessage.fromJson({
+      if (m.role == MessageRole.user && m.attachments.isNotEmpty) {
+        final content = _userContent(m.text, m.attachments);
+        if (content is List) {
+          sdkMessages.add(oai.ChatMessage.fromJson({
             'role': 'user',
-            'content': [
-              if (m.text.trim().isNotEmpty)
-                {
-                  'type': 'text',
-                  'text': m.text,
-                },
-              {
-                'type': 'image_url',
-                'image_url': {'url': imageReference},
-              },
-            ],
-          }),
-        );
-        continue;
+            'content': content,
+          }));
+          continue;
+        }
       }
       if (m.text.trim().isNotEmpty) {
         sdkMessages.add(
           switch (m.role) {
             MessageRole.user => oai.ChatMessage.user(m.text),
-            MessageRole.assistant =>
-              oai.ChatMessage.assistant(content: m.text),
+            MessageRole.assistant => oai.ChatMessage.assistant(content: m.text),
             MessageRole.system => oai.ChatMessage.system(m.text),
           },
         );
@@ -149,6 +164,10 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       'messages': sdkMessages.map((message) => message.toJson()).toList(),
       if (requestOptions.maxOutputTokens != null)
         'max_completion_tokens': requestOptions.maxOutputTokens,
+      if (requestOptions.reasoningEffort != null &&
+          !(requestOptions.chatThinkingToggle &&
+              requestOptions.reasoningEffort == 'none'))
+        'reasoning_effort': requestOptions.reasoningEffort,
     };
     _applyCacheHints(payload, requestOptions.cache);
     return oai.ChatCompletionCreateRequest.fromJson(payload);
@@ -202,7 +221,8 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
   @override
   ModelTurnDecision? parseDecision(Map<String, dynamic> payload) {
     final providerState = <String, dynamic>{
-      if (payload['id'] is String && (payload['id'] as String).trim().isNotEmpty)
+      if (payload['id'] is String &&
+          (payload['id'] as String).trim().isNotEmpty)
         'response_id': payload['id'],
     };
     final rawMessage = extractRawAssistantMessage(payload);
@@ -294,6 +314,7 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     );
     return ChatCompletionsRequestSpec(
       request: oai.ChatCompletionCreateRequest.fromJson(payload),
+      additionalFields: _effortFields(requestOptions),
     );
   }
 
@@ -314,13 +335,16 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
           messages.add({'role': 'system', 'content': content});
 
         case SyntheticCarrier(role: SyntheticRole.user, :final content):
-          messages.add({'role': 'user', 'content': content});
+          messages.add({
+            'role': 'user',
+            'content': _userContent(content, carrier.attachments),
+          });
 
         case SyntheticCarrier(
-              role: SyntheticRole.toolResult,
-              :final toolCallId,
-              :final content,
-            ):
+            role: SyntheticRole.toolResult,
+            :final toolCallId,
+            :final content,
+          ):
           messages.add({
             'role': 'tool',
             'tool_call_id': toolCallId,
@@ -350,12 +374,17 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
       'messages': messages,
       if (requestOptions.maxOutputTokens != null)
         'max_completion_tokens': requestOptions.maxOutputTokens,
+      if (requestOptions.reasoningEffort != null &&
+          !(requestOptions.chatThinkingToggle &&
+              requestOptions.reasoningEffort == 'none'))
+        'reasoning_effort': requestOptions.reasoningEffort,
       if (tools.isNotEmpty) ...{
         'tools': tools,
         'tool_choice': 'auto',
       },
       if (includeParallel) 'parallel_tool_calls': parallelToolCalls,
     };
+    payload.addAll(_effortFields(requestOptions));
     _applyCacheHints(payload, requestOptions.cache);
     return payload;
   }
@@ -518,7 +547,6 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     r'<think>([\s\S]*?)</think>',
     caseSensitive: false,
   );
-
 }
 
 class _ContentParts {

@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/markdown/callout_block_syntax.dart';
 import 'package:ai_chat/widgets/markdown/code_block_builder.dart';
+import 'package:ai_chat/widgets/markdown/flutter_markdown_reader_tokens.dart';
 import 'package:ai_chat/widgets/markdown/markdown_callout_builder.dart';
 import 'package:ai_chat/widgets/markdown/markdown_math_builder.dart';
 import 'package:ai_chat/widgets/markdown/math_block_syntax.dart';
@@ -45,25 +46,27 @@ class RichTableElementBuilder extends MarkdownElementBuilder {
       final bodyColor = theme.colorScheme.onSurface;
 
       final tableDividerColor =
-          colors.divider.withValues(alpha: isDark ? 0.4 : 0.16);
+          colors.divider.withValues(alpha: isDark ? 0.4 : 0.68);
       final tableHeaderFill =
-          colors.toolWorkflowSurface.withValues(alpha: isDark ? 0.72 : 0.52);
+          colors.toolWorkflowSurface.withValues(alpha: isDark ? 0.72 : 0.8);
       final tableBodyFill =
           colors.assistantSurface.withValues(alpha: isDark ? 0.2 : 0.08);
       final tableShellFill =
           colors.assistantSurface.withValues(alpha: isDark ? 0.3 : 0.14);
 
       final headerStyle = AppTypography.uiStyle(
+        context: context,
         color: bodyColor,
-        fontSize: 12.5,
-        height: 1.2,
+        fontSize: FlutterMarkdownReaderTokens.tableSize,
+        height: FlutterMarkdownReaderTokens.tableHeight,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.08,
       );
       final bodyStyle = AppTypography.documentStyle(
+        context: context,
         color: bodyColor,
-        fontSize: 12.8,
-        height: 1.35,
+        fontSize: FlutterMarkdownReaderTokens.tableSize,
+        height: FlutterMarkdownReaderTokens.tableHeight,
       );
 
       return LayoutBuilder(
@@ -104,7 +107,10 @@ class RichTableElementBuilder extends MarkdownElementBuilder {
             child: TableEdgeFadeScrollShell(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: tableWidget,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: contentWidth),
+                  child: tableWidget,
+                ),
               ),
             ),
           );

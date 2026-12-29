@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show appFlavor;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
+import 'diagnostics/diagnostic_event.dart';
+import 'diagnostics/diagnostic_upload.dart';
 import 'log_file_sink.dart';
 import 'log_file_sink_base.dart';
 
@@ -44,6 +48,17 @@ class Logger {
   static LogFileSink? _fileSink;
   static bool _initialized = false;
   static String? _sessionId;
+  static int _startup = 0;
+  static int _sequence = 0;
+  static DiagnosticUpload? _upload;
+  static final _mutedScope = Object();
+
+  /// Omits nested logs while executing a task with private background content.
+  static T inMutedScope<T>(T Function() execute) =>
+      runZoned(execute, zoneValues: {_mutedScope: true});
+
+  /// Null unless a mobile write-only credential was privately provisioned.
+  static DiagnosticUpload? get diagnostics => _upload;
 
   /// 当前原生日志文件路径；Web 环境下为 `null`。
   static String? get logFilePath => _fileSink?.filePath;
@@ -56,8 +71,18 @@ class Logger {
       return;
     }
     _initialized = true;
-    _sessionId = _newSessionId();
-    _fileSink = await createLogFileSink();
+    _startup = DateTime.now().microsecondsSinceEpoch;
+    _sessionId = 'run_$_startup';
+    try {
+      _fileSink = await createLogFileSink();
+      _upload = await _fileSink?.openDiagnosticUpload();
+      if (_upload != null) {
+        // App-wide listener has the same process lifetime as Logger.
+        AppLifecycleListener(onPause: () => unawaited(_upload?.flush()));
+      }
+    } catch (_) {
+      // Logging must not prevent startup when private storage is unavailable.
+    }
     runtime(
       'AppRun',
       'app_run.start',
@@ -82,9 +107,11 @@ class Logger {
   }
 
   static void e(String tag, String message, [dynamic error]) {
-    runtime(
-      tag,
-      error == null ? message : '$message error=${_stringify(error)}',
+    _log(
+      kind: LogKind.runtime,
+      tag: tag,
+      message: message,
+      error: error,
       level: LogLevel.error,
     );
   }
@@ -144,14 +171,32 @@ class Logger {
     required LogLevel level,
     required String tag,
     required String message,
+    Object? error,
     Map<String, dynamic>? data,
   }) {
+    if (Zone.current[_mutedScope] == true) return;
+    final now = DateTime.now();
+    final upload = _upload;
+    if (upload != null && upload.enabled) {
+      upload.record(DiagnosticEvent.capture(
+        timestamp: now,
+        startup: _startup,
+        sequence: ++_sequence,
+        labs: appFlavor == 'labs',
+        kind: kind.name,
+        level: level.name,
+        tag: tag,
+        message: message,
+        data: data,
+        error: error,
+      ));
+    }
     final line = _formatLine(
-      timestamp: DateTime.now(),
+      timestamp: now,
       kind: kind,
       level: level,
       tag: tag,
-      message: message,
+      message: error == null ? message : '$message error=${_stringify(error)}',
       data: data,
     );
     debugPrint(line);
@@ -197,8 +242,7 @@ class Logger {
     final sign = offset.isNegative ? '-' : '+';
     final absoluteOffset = offset.abs();
     final hours = absoluteOffset.inHours.toString().padLeft(2, '0');
-    final minutes =
-        (absoluteOffset.inMinutes % 60).toString().padLeft(2, '0');
+    final minutes = (absoluteOffset.inMinutes % 60).toString().padLeft(2, '0');
     return '${local.toIso8601String()}$sign$hours:$minutes';
   }
 
@@ -247,10 +291,5 @@ class Logger {
       return value;
     }
     return '${value.substring(0, maxLength - 3)}...';
-  }
-
-  static String _newSessionId() {
-    final timestamp = DateTime.now().microsecondsSinceEpoch;
-    return 'run_$timestamp';
   }
 }

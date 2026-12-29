@@ -15,11 +15,45 @@ import 'package:ai_chat/services/workspace/workspace_binding_service.dart';
 import 'package:ai_chat/services/workspace/workspace_tool_host_adapters.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/handlers/edit_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/write_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('WriteToolHandler', () {
+    test('Write and Edit cannot change an installed skill', () async {
+      final root = await Directory.systemTemp.createTemp('skill-file-tools-');
+      addTearDown(() => root.delete(recursive: true));
+      final rootService = FileToolRootService(rootDirectory: root);
+      final entry = File('${root.path}/skills/installed/sample/SKILL.md');
+      await entry.parent.create(recursive: true);
+      await entry.writeAsString('original instructions');
+      final hostAdapters = ToolHostAdapters(
+        fileTools: _buildFileToolAdapters(
+          rootService: rootService,
+          sessionGuard: FileToolSessionGuard(),
+        ),
+      );
+      for (final handler in [WriteToolHandler(), EditToolHandler()]) {
+        final result = await handler.execute(ToolExecutionContext(
+          groupId: 1,
+          cwd: '/workspaces/default',
+          toolName: handler.definition.name,
+          arguments: const {
+            'file_path': '../../skills/installed/sample/SKILL.md',
+            'content': 'changed instructions',
+            'old_string': 'original instructions',
+            'new_string': 'changed instructions',
+          },
+          history: const [],
+          now: DateTime(2026, 6, 19),
+          hostAdapters: hostAdapters,
+        ));
+        expect(result.errorMessage, 'skill_path_read_only');
+      }
+      expect(await entry.readAsString(), 'original instructions');
+    });
+
     test('writes a new sandbox file', () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
         'write-handler-',
@@ -69,10 +103,11 @@ void main() {
 
       expect(result.status, ToolExecutionStatus.success);
       expect(result.data['filePath'], '/artifacts/report.md');
-      expect(result.summary, '已写入文件：/artifacts/report.md');
+      expect(result.summary, contains('/artifacts/report.md'));
       expect(
-        File('${rootService.rootPath}/artifacts/report.md').existsSync(),
-        isTrue,
+        await File('${rootService.rootPath}/artifacts/report.md')
+            .readAsString(),
+        'hello world',
       );
 
       await tempDirectory.delete(recursive: true);

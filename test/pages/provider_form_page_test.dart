@@ -1,12 +1,17 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/llm/image_generation_preferences.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_override.dart';
 import 'package:ai_chat/pages/provider_form_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/settings/model_catalog.dart';
+import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
+import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,6 +28,368 @@ final _providerApiKeyInput = find.byKey(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('model settings drafts on a phone', () {
+    Future<AppSettingsRepository> open(
+        WidgetTester tester, LlmProviderModel model) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final repository = await _createRepository();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: ProviderFormPage(
+          initialProvider: LlmProviderConfig(
+            id: 'reviewed-provider',
+            name: 'Provider',
+            apiKey: 'test',
+            baseUrl: 'https://example.test/v1',
+            models: [model],
+          ),
+          repository: repository,
+          discoveryService: _FakeDiscoveryService(),
+          testService: _FakeModelTestService(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return repository;
+    }
+
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(target), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    const configuredModel = LlmProviderModel(
+      id: 'custom-model',
+      name: 'Custom',
+      supportsImageGeneration: true,
+      supportsImageInput: true,
+      reasoningEffort: 'high',
+      capabilityOverride: ModelCapabilityOverride(contextWindowTotal: 120000),
+      discoveredMetadata: ModelCapabilityOverride(maxOutputTokens: 24000),
+      imagePreferences: ImageGenerationPreferences(format: 'webp'),
+    );
+
+    for (final restore in [true, false]) {
+      testWidgets(
+          restore
+              ? 'restoring the original ID restores its settings'
+              : 'saving a different ID does not carry old model settings',
+          (tester) async {
+        final repository = await open(tester, configuredModel);
+        final id = find.widgetWithText(TextFormField, '模型 ID');
+        await tester.ensureVisible(id);
+        await tester.enterText(id, 'new-model');
+        await tester.pumpAndSettle();
+        if (restore) {
+          await tester.enterText(id, configuredModel.id);
+          await tester.pumpAndSettle();
+        }
+        await tap(tester, find.text('保存'));
+        final saved = (await repository.getProviders()).single.models.single;
+        expect(saved.id, restore ? configuredModel.id : 'new-model');
+        expect(saved.reasoningEffort, restore ? 'high' : null);
+        expect(saved.supportsImageGeneration, restore);
+        expect(saved.supportsImageInput, restore);
+        expect(saved.capabilityOverride?.contextWindowTotal,
+            restore ? 120000 : null);
+        expect(
+            saved.discoveredMetadata?.maxOutputTokens, restore ? 24000 : null);
+        expect(saved.imagePreferences?.format, restore ? 'webp' : null);
+      });
+    }
+
+    testWidgets('a closed capability section still validates typed limits',
+        (tester) async {
+      final repository = await open(tester, configuredModel);
+      final capabilities = find.text('模型能力与参数');
+      await tap(tester, capabilities);
+      final limit = find.widgetWithText(TextFormField, '总上下文上限覆盖');
+      await tester.ensureVisible(limit);
+      await tester.enterText(limit, '0');
+      await tap(tester, capabilities);
+      expect(limit, findsNothing);
+      await tap(tester, find.text('保存'));
+      expect(await repository.getProviders(), isEmpty);
+      expect(find.text('请输入正整数'), findsOneWidget);
+      await tester.ensureVisible(limit);
+      await tester.enterText(limit, '150000');
+      await tap(tester, find.text('保存'));
+      final saved = (await repository.getProviders()).single.models.single;
+      expect(saved.capabilityOverride?.contextWindowTotal, 150000);
+    });
+
+    testWidgets('image choices prevent incompatible JPEG and transparency',
+        (tester) async {
+      final repository = await open(
+          tester,
+          const LlmProviderModel(
+            id: 'gpt-image-1',
+            name: '',
+            supportsImageGeneration: true,
+          ));
+      Finder choice(String label) => find.widgetWithText(AppChoiceTile, label);
+      await tap(tester, find.text('模型能力与参数'));
+      await tap(tester, find.text('输出格式'));
+      await tap(tester, choice('jpeg'));
+      await tap(tester, find.text('背景'));
+      expect(
+          tester.widget<AppChoiceTile>(choice('transparent')).onSelect, isNull);
+      expect(find.text('JPEG 不支持透明背景'), findsOneWidget);
+      await tap(tester, choice('opaque'));
+      await tap(tester, find.text('输出格式'));
+      await tap(tester, choice('webp'));
+      await tap(tester, find.text('背景'));
+      await tap(tester, choice('transparent'));
+      await tap(tester, find.text('输出格式'));
+      expect(tester.widget<AppChoiceTile>(choice('jpeg')).onSelect, isNull);
+      await tap(tester, choice('webp'));
+      await tap(tester, find.text('保存'));
+      final saved = (await repository.getProviders()).single.models.single;
+      expect(saved.imagePreferences?.format, 'webp');
+      expect(saved.imagePreferences?.background, 'transparent');
+    });
+
+    testWidgets(
+        'saving a legacy incompatible image pair opens the model details',
+        (tester) async {
+      final repository = await open(
+          tester,
+          const LlmProviderModel(
+            id: 'gpt-image-1',
+            name: '',
+            supportsImageGeneration: true,
+            imagePreferences: ImageGenerationPreferences(
+              format: 'jpeg',
+              background: 'transparent',
+            ),
+          ));
+      await tap(tester, find.text('保存'));
+      expect(await repository.getProviders(), isEmpty);
+      expect(find.text('透明背景需要 PNG 或 WebP'), findsOneWidget);
+      expect(find.text('输出格式'), findsOneWidget);
+    });
+  });
+
+  group('local model catalog', () {
+    const initial = LlmProviderModel(
+      id: 'model-00',
+      name: '自定义',
+      supportsImageInput: true,
+      supportsImageGeneration: true,
+    );
+    final results = [
+      for (var i = 0; i < 30; i++)
+        LlmProviderModel(
+          id: 'model-${i.toString().padLeft(2, '0')}',
+          name: i == 29
+              ? 'Moon Alpha'
+              : i == 28
+                  ? 'Moon Beta'
+                  : '',
+        ),
+      // Duplicates from the service must not be selectable twice.
+      const LlmProviderModel(id: 'model-01', name: 'duplicate'),
+    ];
+    late _FakeDiscoveryService service;
+    late AppSettingsRepository repository;
+    final picker = find.byType(ModelDiscoverySheet);
+    final search =
+        find.descendant(of: picker, matching: find.byType(TextField));
+    Finder item(String id) => find.byKey(ValueKey('discovered-$id'));
+    Future<void> open(WidgetTester tester, {double scale = 1}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize =
+          Size(scale == 1 ? 390 : 320, scale == 1 ? 844 : 740);
+      addTearDown(tester.view.reset);
+      repository = await _createRepository();
+      service = _FakeDiscoveryService(models: results);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: ProviderFormPage(
+          initialProvider: const LlmProviderConfig(
+              id: 'demo',
+              name: 'Provider',
+              apiKey: 'sample',
+              baseUrl: 'https://example.org/v1',
+              models: [initial],
+              sideModelId: 'model-00'),
+          discoveryService: service,
+          repository: repository,
+          testService: _FakeModelTestService(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.widgetWithText(TextFormField, '模型名称 1'), '保留草稿');
+      await Scrollable.ensureVisible(tester.element(find.text('探测模型')),
+          alignment: .5);
+      await tester.tap(find.text('探测模型'));
+      await tester.pumpAndSettle();
+      expect(find.text('探测结果 · 30'), findsOneWidget);
+    }
+
+    testWidgets(
+        '30 results are dense, searchable and merge only marked models in provider order',
+        (tester) async {
+      await open(tester);
+      expect(tester.getSemantics(item('model-00')),
+          containsSemantics(isChecked: true, isEnabled: false));
+      expect(tester.getSize(item('model-01')).height, greaterThanOrEqualTo(44));
+      expect(find.byType(ModelCatalogRow).hitTestable().evaluate().length,
+          greaterThanOrEqualTo(9));
+      await tester.tap(item('model-00'));
+      expect(find.text('添加 1'), findsNothing);
+      await tester.enterText(search, '  mOoN  ');
+      await tester.pumpAndSettle();
+      expect(item('model-29'), findsOneWidget);
+      await tester.tap(find.text('全选结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加 2'), findsOneWidget);
+      await tester.enterText(search, 'MODEL-01');
+      await tester.pumpAndSettle();
+      await tester.tap(item('model-01'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加 3'), findsOneWidget);
+      await tester.enterText(search, 'not-found');
+      await tester.pumpAndSettle();
+      expect(find.text('没有匹配的模型'), findsOneWidget);
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(item('model-01')),
+          containsSemantics(isChecked: true));
+      expect(service.callCount, 1);
+      await tester.tap(find.text('添加 3'));
+      await tester.pumpAndSettle();
+      expect(await repository.getProviders(), isEmpty);
+      expect(
+          find.descendant(
+              of: find.byType(ModelCatalogRow), matching: find.text('保留草稿')),
+          findsOneWidget);
+      expect(find.text('模型 ID'), findsNothing);
+      await tester.ensureVisible(find.text('保存'));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      final provider = (await repository.getProviders()).single;
+      expect(provider.models.map((m) => m.id),
+          ['model-00', 'model-01', 'model-28', 'model-29']);
+      expect(provider.models.first.name, '保留草稿');
+      expect(provider.models.first.supportsImageGeneration, isTrue);
+      expect(provider.models.first.supportsImageInput, isTrue);
+      expect(provider.sideModelId, 'model-00');
+    });
+
+    testWidgets(
+        'cancel preserves the expanded draft and does not persist any choices',
+        (tester) async {
+      await open(tester);
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加 29'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      expect(picker, findsNothing);
+      expect(find.widgetWithText(TextFormField, '保留草稿'), findsOneWidget);
+      expect(find.text('model-01'), findsNothing);
+      expect(await repository.getProviders(), isEmpty);
+    });
+
+    testWidgets(
+        'all results can be filtered again in the form and side model selector',
+        (tester) async {
+      await open(tester);
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('添加 29'));
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+          of: find.byType(ModelSearchField), matching: find.byType(TextField));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, 'ALPHA');
+      await tester.pumpAndSettle();
+      expect(find.byType(ModelCatalogRow), findsOneWidget);
+      await tester.ensureVisible(find.text('Moon Alpha'));
+      await tester.tap(find.text('Moon Alpha'));
+      await tester.pumpAndSettle();
+      expect(find.text('模型 ID'), findsOneWidget);
+      final side =
+          find.byKey(const ValueKey('provider-form-side-model-select'));
+      await tester.ensureVisible(side);
+      await tester.tap(side);
+      await tester.pumpAndSettle();
+      await tester.enterText(field.last, 'MODEL-28');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Moon Beta'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: side, matching: find.text('Moon Beta')),
+          findsOneWidget);
+      expect(service.callCount, 1);
+    });
+
+    testWidgets(
+        'double text size and keyboard keep filtered results actionable',
+        (tester) async {
+      await open(tester, scale: 2);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+      await tester.enterText(search, 'MOON ALPHA');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(item('model-29'));
+      await tester.tap(item('model-29'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('添加 1'));
+      await tester.tap(find.text('添加 1'));
+      await tester.pumpAndSettle();
+      expect(picker, findsNothing);
+      expect(find.text('Moon Alpha'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('provider controls wrap at double size and mask short keys',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.reset);
+    final repository = await _createRepository();
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(2),
+                disableAnimations: true),
+            child: child!),
+        home: ProviderFormPage(
+            initialProvider: const LlmProviderConfig(
+                id: 'demo',
+                name: '示例',
+                apiKey: 'short',
+                baseUrl: 'https://example.org/v1',
+                models: [LlmProviderModel(id: 'image', name: '')]),
+            repository: repository,
+            discoveryService: _FakeDiscoveryService())));
+    await tester.pumpAndSettle();
+    expect(find.text('short'), findsNothing);
+    expect(find.text('••••••••'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await tester.ensureVisible(find.text('支持生图'));
+    await tester.tap(find.text('支持生图'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('测试生图'));
+    expect(find.text('测试生图').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(await repository.getProviders(), isEmpty);
+  });
 
   testWidgets('provider form page uses immersive editor header',
       (tester) async {
@@ -71,7 +438,9 @@ void main() {
     expect(find.text('连接与鉴权'), findsOneWidget);
     expect(find.text('模型目录'), findsOneWidget);
     expect(find.text('测速'), findsOneWidget);
-    expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.bolt_rounded), findsNothing);
+    expect(tester.getSize(find.widgetWithText(OutlinedButton, '测速')).height,
+        greaterThanOrEqualTo(44));
     expect(find.text('探测模型'), findsOneWidget);
     expect(find.text('Ping'), findsNothing);
     expect(find.text('Pong'), findsNothing);
@@ -364,6 +733,40 @@ void main() {
     expect(modelNameField.controller?.text, 'gpt-4o-mini');
   });
 
+  testWidgets('model effort selection is saved with its capability profile',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = await _createRepository();
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        initialProvider: const LlmProviderConfig(
+          id: 'p',
+          name: 'Provider',
+          apiKey: 'test',
+          baseUrl: 'https://example.test/v1/responses',
+          models: [LlmProviderModel(id: 'gpt-5.4', name: '')],
+        ),
+        repository: repository,
+        discoveryService: _FakeDiscoveryService(),
+        testService: _FakeModelTestService(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('推理强度'));
+    await tester.tap(find.text('推理强度'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('high'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+        (await repository.getProviders()).single.models.single.reasoningEffort,
+        'high');
+  });
+
   testWidgets('model row saves image generation capability checkbox',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
@@ -595,12 +998,79 @@ void main() {
     expect(find.text('OpenAI Responses'), findsWidgets);
     expect(find.text('OpenAI Chat Completions'), findsOneWidget);
     expect(find.text('Anthropic Messages'), findsOneWidget);
+    final choices = find.byType(AppChoiceTile);
+    expect(choices, findsNWidgets(3));
+    expect(tester.getSemantics(choices.first),
+        containsSemantics(isSelected: true));
     expect(find.text('responses'), findsOneWidget);
     expect(find.text('chat_completions'), findsOneWidget);
     expect(find.text('anthropic_messages'), findsOneWidget);
     expect(find.text('Responses API'), findsNothing);
     expect(find.text('Chat Completions'), findsNothing);
     expect(find.text('适合 OpenAI Responses 兼容接口。'), findsNothing);
+  });
+
+  testWidgets('side model marks the current choice without repeating its id',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        initialProvider: const LlmProviderConfig(
+          id: 'example',
+          name: '示例',
+          apiKey: 'test-key',
+          baseUrl: 'https://api.example.com/v1/responses',
+          models: [
+            LlmProviderModel(id: 'fallback-id', name: ''),
+            LlmProviderModel(id: 'separate-id', name: '辅助模型'),
+            LlmProviderModel(
+              id: 'google/gemini-nano-banana-3',
+              name: '专用生图模型',
+            ),
+          ],
+          sideModelId: 'fallback-id',
+        ),
+        repository: await _createRepository(),
+        discoveryService: _FakeDiscoveryService(),
+        testService: _FakeModelTestService(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('provider-form-side-model-select'));
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    final choices = find.byType(AppChoiceTile);
+    expect(choices, findsNWidgets(3));
+    expect(find.descendant(of: choices, matching: find.text('fallback-id')),
+        findsOneWidget);
+    expect(find.descendant(of: choices, matching: find.text('separate-id')),
+        findsOneWidget);
+    expect(find.descendant(of: choices, matching: find.text('专用生图模型')),
+        findsNothing);
+    expect(find.text('默认缺省'), findsNothing);
+    expect(tester.getSemantics(choices.at(1)),
+        containsSemantics(isSelected: true));
+    await tester.tap(choices.at(2));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: field, matching: find.text('辅助模型')),
+        findsOneWidget);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(choices.at(2)),
+        containsSemantics(isSelected: true));
+    await tester.tap(choices.first);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: field, matching: find.text('与主模型一致')),
+        findsOneWidget);
+    final image = find.text('专用生图模型');
+    await tester.ensureVisible(image);
+    await tester.tap(image);
+    await tester.pumpAndSettle();
+    expect(find.text('用于当前会话'), findsNothing);
+    expect(find.text('设为全局生图模型'), findsOneWidget);
   });
 
   testWidgets('manual api style selection rewrites base url before save',

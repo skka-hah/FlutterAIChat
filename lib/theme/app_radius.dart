@@ -19,8 +19,8 @@ class AppRadius extends ThemeExtension<AppRadius> {
 
   factory AppRadius.base() {
     return const AppRadius(
-      sm: 10,
-      md: 12,
+      sm: 8,
+      md: 10,
       lg: 16,
       pill: 999,
     );

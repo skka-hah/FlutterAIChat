@@ -1,13 +1,12 @@
 import 'package:image_picker/image_picker.dart';
 
 import '../../models/chat/chat_attachment.dart';
-import '../../utils/logger.dart';
+
 import 'chat_attachment_classifier.dart';
 import 'chat_attachment_picker_service.dart';
 
 /// `image_picker` backed implementation for selecting local image files.
-class ImagePickerChatAttachmentPickerService
-    implements ChatAttachmentPickerService {
+class ImagePickerChatAttachmentPickerService implements CameraAttachmentPicker {
   ImagePickerChatAttachmentPickerService({
     ImagePicker? picker,
   }) : _picker = picker ?? ImagePicker();
@@ -16,57 +15,42 @@ class ImagePickerChatAttachmentPickerService
 
   @override
   Future<List<ChatAttachment>> pickImages() async {
-    final files = await _picker.pickMultiImage();
-    Logger.runtime(
-      'ImagePickerAttachmentPicker',
-      'pickMultiImage completed',
-      data: {
-        'pickedFileCount': files.length,
-      },
-    );
-    if (files.isEmpty) {
-      return const <ChatAttachment>[];
-    }
+    return fromFiles(await _picker.pickMultiImage(requestFullMetadata: false));
+  }
 
+  @override
+  Future<List<ChatAttachment>> takePhoto() async {
+    final photo = await _picker.pickImage(
+        source: ImageSource.camera, requestFullMetadata: false);
+    if (photo == null) return [];
+    return fromFiles([photo]);
+  }
+
+  /// Preserve selection order across the system picker and recent photos.
+  static Future<List<ChatAttachment>> fromFiles(List<XFile> files) async {
     final attachments = <ChatAttachment>[];
     for (final file in files) {
       final mimeType = _resolveMimeType(file);
-      Logger.runtime(
-        'ImagePickerAttachmentPicker',
-        'processing picked file',
-        data: {
-          'name': file.name,
-          'path': file.path,
-          'mimeType': mimeType,
-        },
-      );
       if (!ChatAttachmentClassifier.isSupportedImageMimeType(mimeType)) {
-        Logger.w(
-          'ImagePickerAttachmentPicker',
-          'skip unsupported picked image mime type: $mimeType',
-        );
-        continue;
+        throw const FormatException('请选择 JPG、PNG 或 WebP 图片');
       }
-      final bytes = await file.length();
-      attachments.add(
-        ChatAttachment.image(
-          localId: _buildLocalId(file),
-          fileName: file.name,
-          mimeType: mimeType,
-          byteSize: bytes,
-          localPath: file.path,
-          status: ChatAttachmentStatus.selected,
-        ),
-      );
+      attachments.add(ChatAttachment.image(
+        localId: _buildLocalId(file),
+        fileName: file.name,
+        mimeType: mimeType,
+        byteSize: await file.length(),
+        localPath: file.path,
+        status: ChatAttachmentStatus.selected,
+      ));
     }
     return attachments;
   }
 
-  String _buildLocalId(XFile file) {
+  static String _buildLocalId(XFile file) {
     return '${DateTime.now().microsecondsSinceEpoch}_${file.name}';
   }
 
-  String _resolveMimeType(XFile file) {
+  static String _resolveMimeType(XFile file) {
     final lower = file.name.toLowerCase();
     if (lower.endsWith('.png')) {
       return 'image/png';

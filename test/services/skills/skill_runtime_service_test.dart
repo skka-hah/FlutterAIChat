@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,7 +68,8 @@ Prefer Android edge-to-edge guidance for this task.
       expect(catalog, hasLength(1));
       expect(catalog.single.id, 'edge-to-edge');
       expect(catalog.single.name, 'edge-to-edge');
-      expect(catalog.single.description, contains('Improve Android edge-to-edge'));
+      expect(
+          catalog.single.description, contains('Improve Android edge-to-edge'));
     });
 
     test('reads full skill descriptor from filesystem by skill id', () async {
@@ -79,7 +82,8 @@ Prefer Android edge-to-edge guidance for this task.
 
       expect(descriptor, isNotNull);
       expect(descriptor!.bodyText, contains('# Workflow'));
-      expect(descriptor.entryFilePath, '/skills/installed/edge-to-edge/SKILL.md');
+      expect(
+          descriptor.entryFilePath, '/skills/installed/edge-to-edge/SKILL.md');
     });
 
     test('lists installed skills even when a skill is disabled', () async {
@@ -117,6 +121,51 @@ Run tests before claiming success.
 
       expect(descriptor, isNotNull);
       expect(descriptor!.id, 'verify-workflow');
+    });
+
+    test(
+        'separates slash-only skills from model-only skills and respects disable',
+        () async {
+      for (final entry in {
+        'manual-review': 'disable-model-invocation: true',
+        'background-guide': 'user-invocable: false',
+      }.entries) {
+        final directory = await storageService.skillDirectory(entry.key);
+        await directory.create();
+        await File('${directory.path}/SKILL.md').writeAsString(
+          '---\nname: ${entry.key}\ndescription: Workflow instructions\n${entry.value}'
+          '\n---\nUse the documented workflow.',
+        );
+      }
+      final service = SkillRuntimeService(
+        storageService: storageService,
+        settingsRepository: settingsRepository,
+      );
+      expect((await service.listSkillCatalogEntries()).map((entry) => entry.id),
+          unorderedEquals(['edge-to-edge', 'background-guide']));
+      expect((await service.listUserInvocableSkills()).map((entry) => entry.id),
+          unorderedEquals(['edge-to-edge', 'manual-review']));
+      expect(await service.loadSkillById('manual-review'), isNull);
+      expect(await service.loadSkillById('background-guide'), isNotNull);
+      expect(
+          await service.loadSkillById('background-guide',
+              source: SkillInvocationSource.user),
+          isNull);
+
+      final parser =
+          ExplicitSkillInvocationParser(skillRuntimeService: service);
+      const request =
+          '/manual-review\nCheck the proposed changes\nFlag missing tests.';
+      final parsed = await parser.parse(request);
+      expect(parsed.invokedSkill?.skillId, 'manual-review');
+      expect(parsed.cleanedUserText,
+          'Check the proposed changes\nFlag missing tests.');
+      const ordinary = '/workspaces/default/report.md\nReview this report';
+      expect((await parser.parse(ordinary)).cleanedUserText, ordinary);
+      expect((await parser.parse(ordinary)).invokedSkill, isNull);
+
+      await settingsRepository.disableSkillId('manual-review');
+      expect((await parser.parse(request)).invokedSkill, isNull);
     });
   });
 }

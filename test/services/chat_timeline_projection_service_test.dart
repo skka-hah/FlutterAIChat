@@ -13,6 +13,7 @@ import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
+import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_tool_renderer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -50,6 +51,104 @@ void main() {
       );
 
       expect(projection.activeAskUserQuestionMessage?.id, 1);
+    });
+
+    test('answering a form does not hide a later question in the same turn', () {
+      ChatMessage question(int id) => ChatMessage(
+            id: id,
+            role: MessageRole.assistant,
+            text: 'Which option?',
+            contentType: MessageContentType.askUserQuestionPrompt,
+            payloadJson: {
+              'agentTurnId': 41,
+              'stepId': id,
+              'questions': [
+                {'id': 'option', 'question': 'Which option?'},
+              ],
+            },
+          );
+      final result = ChatMessage(
+        id: 2,
+        role: MessageRole.assistant,
+        text: 'First',
+        contentType: MessageContentType.askUserQuestionResult,
+        payloadJson: const {
+          'agentTurnId': 41,
+          'submittedAnswers': {
+            'answersByQuestionId': {'option': 'First'},
+          },
+        },
+      );
+      final first = [question(1), result];
+      expect(service.build(messages: first).activeAskUserQuestionMessage, isNull);
+      final second = [...first, question(3)];
+      expect(service.build(messages: second).activeAskUserQuestionMessage?.id, 3);
+      expect(
+        service.build(messages: [
+          ...second,
+          ChatMessage(
+            id: 4,
+            text: '已停止',
+            role: MessageRole.assistant,
+            status: MessageStatus.interrupted,
+          ),
+        ]).activeAskUserQuestionMessage,
+        isNull,
+      );
+    });
+
+    test('replayed outcomes resolve only their own confirmation', () {
+      final confirmation = ChatMessage(
+        id: 1,
+        text: '确认写入',
+        role: MessageRole.assistant,
+        contentType: MessageContentType.actionConfirmation,
+        payloadJson: const {
+          'toolName': 'Write',
+          'providerCallId': 'a',
+          'status': 'awaitingConfirmation',
+          'requiresConfirmation': true,
+        },
+      );
+      ChatMessage result(String call) => ChatMessage(
+        id: 2,
+        text: '未执行',
+        role: MessageRole.assistant,
+        contentType: MessageContentType.toolResult,
+        payloadJson: {
+          'toolName': 'Write',
+          'providerCallId': call,
+          'status': 'failure',
+          'errorMessage': 'tool_not_executed',
+        },
+      );
+      expect(service.build(messages: [confirmation, result('b')])
+          .pendingToolConfirmation, isNotNull);
+      expect(service.build(messages: [confirmation, result('a')])
+          .pendingToolConfirmation, isNull);
+      expect(service.build(messages: [confirmation,
+        ChatMessage(text: '已停止', role: MessageRole.assistant,
+            status: MessageStatus.interrupted),
+      ]).pendingToolConfirmation, isNull);
+    });
+
+    test('cancelled invocations never become successful deliveries', () {
+      final projection = service.build(messages: [
+        ChatMessage(
+          id: 2,
+          text: '已取消工具执行',
+          role: MessageRole.assistant,
+          contentType: MessageContentType.toolInvocation,
+          payloadJson: const {
+            'toolName': 'Write',
+            'status': 'cancelled',
+            'summary': '正在写入',
+          },
+        ),
+      ]);
+      final result = projection.assistantBlocks.single.toolResult!;
+      expect(result.statusLabel, '已取消');
+      expect(result.summary, '已取消工具执行');
     });
 
     test('returns pending confirmation from projection instead of message scan',
@@ -690,7 +789,7 @@ void main() {
                   contentBlockId: 'resp_tool_1:tool:call_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text: '{"artifact_id":"ios-architecture"}',
@@ -944,7 +1043,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 1),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：portfolio-pie',
               'data': {
@@ -968,7 +1067,7 @@ void main() {
       await tempDirectory.delete(recursive: true);
     });
 
-    test('projects runtime create_artifact preview from runtime preview state',
+    test('projects runtime create_visualization preview from runtime preview state',
         () {
       final projection = service.build(
         groupId: 7,
@@ -991,7 +1090,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
                   text:
@@ -1018,12 +1117,12 @@ void main() {
       expect(projection.runtimePreviewState.messages, hasLength(1));
       expect(
         projection.runtimePreviewState.messages.single.blocks.single.toolName,
-        'create_artifact',
+        'create_visualization',
       );
     });
 
     test(
-        'keeps generic runtime response preview alongside runtime create_artifact preview',
+        'keeps generic runtime response preview alongside runtime create_visualization preview',
         () {
       final projection = service.build(
         groupId: 7,
@@ -1053,7 +1152,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text:
@@ -1083,8 +1182,137 @@ void main() {
       );
     });
 
+    test('a skipped proposal retires only its matching artifact preview', () {
+      final now = DateTime(2026, 5, 15);
+      final projection = service.build(
+        groupId: 7,
+        messages: [
+          ChatMessage(id: 1, text: '画个示意图', role: MessageRole.user),
+          ChatMessage(
+            id: 2,
+            text: '未执行',
+            role: MessageRole.assistant,
+            contentType: MessageContentType.toolResult,
+            payloadJson: const {
+              'toolName': 'create_visualization',
+              'providerCallId': 'old',
+              'status': 'failure',
+              'errorMessage': 'tool_not_executed',
+            },
+          ),
+          ChatMessage(id: 3, text: '改成横版', role: MessageRole.user),
+        ],
+        runtimePreviewState: RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'response',
+            createdAt: now,
+            updatedAt: now,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'response:text',
+                blockType: StreamingContentBlockType.text,
+                createdAt: now,
+                updatedAt: now,
+                text: '这是一段说明',
+              ),
+              for (final id in ['old', 'new'])
+                RuntimeStreamingPreviewBlock(
+                  contentBlockId: 'response:tool:$id',
+                  blockType: StreamingContentBlockType.toolUse,
+                  toolUseId: id,
+                  toolName: 'create_visualization',
+                  createdAt: now,
+                  updatedAt: now,
+                  text: '{"id":"$id","type":"html","title":"图",'
+                      '"source":"<div>$id</div>"}',
+                ),
+            ],
+          ),
+        ]),
+      );
+      final blocks = projection.assistantBlocks;
+      expect(blocks.map((b) => b.text), contains('这是一段说明'));
+      expect(blocks.any((b) => b.toolResult?.isSkipped == true), isTrue);
+      final preview = blocks.singleWhere((b) => b.artifactProjection != null);
+      expect(preview.artifactProjection!.providerCallId, 'new');
+    });
+
+    test('scopes preview photo URLs to successful results in this turn', () {
+      final now = DateTime(2026, 5, 15);
+      String url(int id) => 'https://cdn.example.com/image-$id.jpg';
+      ChatMessage user(int id) => ChatMessage(
+            id: id,
+            timestamp: now,
+            role: MessageRole.user,
+            text: '图文介绍',
+          );
+      ChatMessage result(int id, String name, {String status = 'success'}) =>
+          ChatMessage(
+            id: id,
+            timestamp: now,
+            role: MessageRole.assistant,
+            text: '工具结果',
+            contentType: MessageContentType.toolResult,
+            payloadJson: {
+              'toolName': name,
+              'status': status,
+              'data': {
+                'images': [
+                  {'url': url(id), 'description': 'image $id'}
+                ],
+              },
+            },
+          );
+      final state = RuntimeStreamingPreviewState(messages: [
+        RuntimeStreamingPreviewMessage(
+          messageId: 'preview',
+          createdAt: now,
+          updatedAt: now,
+          blocks: [
+            RuntimeStreamingPreviewBlock(
+              contentBlockId: 'preview:call',
+              blockType: StreamingContentBlockType.toolUse,
+              toolName: 'create_visualization',
+              createdAt: now,
+              updatedAt: now,
+              text: '{"id":"gallery","type":"html","source":"<p>Intro</p>',
+            ),
+          ],
+        )
+      ]);
+      final projection = service.build(
+        groupId: 7,
+        messages: [
+          user(1),
+          result(2, 'web_search'),
+          user(3),
+          result(4, 'fetch_webpage'),
+          result(5, 'image_search'),
+          result(6, 'web_search', status: 'failure'),
+          result(7, 'other'),
+        ],
+        runtimePreviewState: state,
+      );
+      final preview = projection.assistantBlocks
+          .singleWhere((b) => b.type == AssistantTurnBlockType.artifact)
+          .artifactProjection!;
+      expect(preview.turnId, '7_3');
+      expect(preview.source, '<p>Intro</p>');
+      expect(preview.photoUrls, {
+        webSearchPhotoId(url(4)): url(4),
+        webSearchPhotoId(url(5)): url(5),
+      });
+      final next = service.build(
+        groupId: 8,
+        messages: [user(3)],
+        runtimePreviewState: state,
+      );
+      expect(
+          next.assistantBlocks.single.artifactProjection!.photoUrls, isEmpty);
+    });
+
     test(
-        'prefers persisted artifact over runtime preview for the same create_artifact tool call',
+        'prefers persisted artifact over runtime preview for the same create_visualization tool call',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
         'timeline-artifact-takeover-',
@@ -1120,7 +1348,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 2),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：food-rank',
               'providerCallId': 'call_artifact_1',
@@ -1140,15 +1368,13 @@ void main() {
               createdAt: DateTime(2026, 4, 30, 10, 0, 1),
               updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
               blocks: [
-                RuntimeStreamingPreviewBlock(
+                _SavedArtifactBlock(
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 1),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 1),
-                  text:
-                      '{"id":"food-rank","type":"html","title":"中国美食","source":"<div>渐进预览</div>"}',
                 ),
               ],
             ),
@@ -1174,6 +1400,7 @@ void main() {
         '<div>最终落盘内容</div>',
       );
       expect(artifactBlocks.single.logicalId, 'artifact:call_artifact_1');
+      expect(artifactBlocks.single.createdAt, DateTime(2026, 4, 30, 10, 0, 1));
 
       await tempDirectory.delete(recursive: true);
     });
@@ -1245,7 +1472,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text:
@@ -1305,7 +1532,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 4),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：food-rank',
               'providerCallId': 'call_artifact_1',
@@ -1336,7 +1563,7 @@ void main() {
                   contentBlockId: 'message_1:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 2),
                   text:
@@ -1459,7 +1686,7 @@ void main() {
                   contentBlockId: 'resp_tool_2:tool:call_artifact_1',
                   blockType: StreamingContentBlockType.toolUse,
                   toolUseId: 'call_artifact_1',
-                  toolName: 'create_artifact',
+                  toolName: 'create_visualization',
                   createdAt: DateTime(2026, 4, 30, 10, 0, 2),
                   updatedAt: DateTime(2026, 4, 30, 10, 0, 4),
                   text:
@@ -1513,7 +1740,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 5),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：ios-architecture-diagram',
               'providerCallId': 'call_artifact_1',
@@ -1586,7 +1813,7 @@ void main() {
             contentType: MessageContentType.toolInvocation,
             timestamp: DateTime(2026, 4, 30, 10, 0, 1),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'arguments': {
                 'id': 'portfolio-pie',
                 'type': 'html',
@@ -1603,7 +1830,7 @@ void main() {
             contentType: MessageContentType.toolResult,
             timestamp: DateTime(2026, 4, 30, 10, 0, 2),
             payloadJson: const {
-              'toolName': 'create_artifact',
+              'toolName': 'create_visualization',
               'status': 'success',
               'summary': '已创建 artifact：portfolio-pie',
               'data': {
@@ -1635,4 +1862,21 @@ void main() {
       await tempDirectory.delete(recursive: true);
     });
   });
+}
+
+// The provider call id and timestamp are sufficient to anchor a saved drawing.
+// New text deltas must not decode the old source again.
+class _SavedArtifactBlock extends RuntimeStreamingPreviewBlock {
+  const _SavedArtifactBlock({
+    required super.contentBlockId,
+    required super.blockType,
+    required super.toolUseId,
+    required super.toolName,
+    required super.createdAt,
+    required super.updatedAt,
+  }) : super(isCompleted: true);
+
+  @override
+  String get text =>
+      throw StateError('Read arguments of an already saved artifact');
 }

@@ -1,7 +1,11 @@
+import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
+import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
+import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
+import 'package:ai_chat/services/workspace/workspace_display_path.dart';
 import 'package:ai_chat/tools/core/tool_display_names.dart';
 
 /// Resolves one unified user-facing active status from timeline projection
@@ -16,7 +20,10 @@ class ActiveTurnStatusResolver {
     final statusTextOverride = _normalizeOverride(sendState.statusText);
     final confirmation = projection.pendingToolConfirmation;
     if (confirmation != null) {
-      final summary = confirmation.invocation.summary.trim();
+      final summary = displayToolPathReferences(
+        confirmation.invocation.summary.trim(),
+        confirmation.invocation.arguments,
+      );
       return ActiveTurnStatusPresentation(
         phase: ActiveTurnStatusPhase.awaitingConfirmation,
         text: summary.isNotEmpty ? summary : '等待工具确认',
@@ -41,26 +48,36 @@ class ActiveTurnStatusResolver {
       );
     }
 
-    final latestToolEvent = _latestToolEvent(projection.toolPresentationEvents);
+    final events = projection.interruptedTurns.isEmpty
+        ? projection.toolPresentationEvents
+        : projection.toolPresentationEvents
+            .where(
+                (event) => !projection.interruptedTurns.contains(event.turnId))
+            .toList(growable: false);
+    final latestToolEvent = _latestToolEvent(events);
     final activeRunningEvents = _activeRunningEvents(
-      projection.toolPresentationEvents,
+      events,
     );
     final latestActiveRunningEvent =
         activeRunningEvents.isEmpty ? null : activeRunningEvents.last;
     final hasLatestProposed =
         latestToolEvent?.phase == ToolPresentationEventPhase.proposed;
     if (latestActiveRunningEvent != null) {
-      final latestRunningToolName = latestActiveRunningEvent.toolName;
-      final runningText = activeRunningEvents.length > 1
-          ? '正在执行工具'
-          : (_toolStatusText(latestRunningToolName) ?? '正在执行工具');
+      final name = latestActiveRunningEvent.toolName.trim();
+      final sameTool =
+          activeRunningEvents.every((event) => event.toolName.trim() == name);
+      final runningText = sameTool ? _toolStatusText(name) : null;
+      // Running events retain timeline order. Ignore old unfinished turns.
+      final firstInTurn = activeRunningEvents.firstWhere(
+        (event) => event.turnId == latestActiveRunningEvent.turnId,
+      );
       return ActiveTurnStatusPresentation(
         phase: ActiveTurnStatusPhase.executingTool,
-        text: statusTextOverride ?? runningText,
+        text: statusTextOverride ?? runningText ?? '正在执行工具',
         turnId: latestActiveRunningEvent.turnId,
+        startedAt: firstInTurn.timestamp,
         sourceMessageId: latestActiveRunningEvent.sourceMessageId,
-        toolName:
-            activeRunningEvents.length == 1 ? latestRunningToolName : null,
+        toolName: sameTool ? name : null,
         sourceKind: ActiveTurnStatusSourceKind.toolEvent,
         allowFloating: true,
       );
@@ -69,9 +86,32 @@ class ActiveTurnStatusResolver {
     if (!projection.runtimePreviewState.isEmpty ||
         sendState.phase == ChatSendPhase.streamingResponse) {
       if (!projection.runtimePreviewState.isEmpty || sendState.isGenerating) {
+        final message = projection.runtimePreviewState.messages.lastOrNull;
+        final latest = message?.blocks.lastOrNull;
+        final live =
+            message?.isCompleted == false && latest?.isCompleted == false
+                ? latest
+                : null;
+        final thinking = live?.blockType == StreamingContentBlockType.thinking;
+        final application =
+            live != null && RuntimeArtifactPreviewParser.isApplication(live);
+        final artifact = live != null &&
+                (application || RuntimeArtifactPreviewParser.isArtifact(live))
+            ? live
+            : null;
         return ActiveTurnStatusPresentation(
-          phase: ActiveTurnStatusPhase.streamingResponse,
-          text: '正在生成回复',
+          phase: thinking
+              ? ActiveTurnStatusPhase.thinking
+              : ActiveTurnStatusPhase.streamingResponse,
+          text: application
+              ? '正在创建应用'
+              : artifact != null
+                  ? _artifactStatusText(projection, artifact.contentBlockId)
+                  : thinking
+                      ? '正在思考'
+                      : '正在生成回复',
+          toolName: artifact?.toolName?.trim(),
+          startedAt: artifact?.createdAt,
           turnId: _turnIdForPreview(projection),
           sourceKind: projection.runtimePreviewState.isEmpty
               ? ActiveTurnStatusSourceKind.sendPhaseFallback
@@ -82,7 +122,7 @@ class ActiveTurnStatusResolver {
     }
 
     final resultEvent = _latestEventForPhase(
-      projection.toolPresentationEvents,
+      events,
       ToolPresentationEventPhase.result,
     );
     if (resultEvent != null ||
@@ -102,6 +142,14 @@ class ActiveTurnStatusResolver {
     switch (sendState.phase) {
       case ChatSendPhase.idle:
         return null;
+      case ChatSendPhase.queued:
+        return const ActiveTurnStatusPresentation(
+          phase: ActiveTurnStatusPhase.planning,
+          text: '等待执行额度',
+          turnId: 'pending',
+          sourceKind: ActiveTurnStatusSourceKind.sendPhaseFallback,
+          allowFloating: true,
+        );
       case ChatSendPhase.preparing:
         return ActiveTurnStatusPresentation(
           phase: ActiveTurnStatusPhase.planning,
@@ -135,6 +183,19 @@ class ActiveTurnStatusResolver {
           allowFloating: true,
         );
     }
+  }
+
+  // Reuse the timeline's parsed type without decoding a growing source again.
+  String _artifactStatusText(ChatTimelineProjection projection, String id) {
+    final preview = projection.assistantBlocks.reversed
+        .where((block) => block.id == id)
+        .firstOrNull
+        ?.artifactProjection;
+    return switch (preview?.type) {
+      ArtifactType.html => '正在生成页面',
+      ArtifactType.svg => '正在绘制图形',
+      null => '正在生成可视化',
+    };
   }
 
   ToolPresentationEvent? _latestEventForPhase(

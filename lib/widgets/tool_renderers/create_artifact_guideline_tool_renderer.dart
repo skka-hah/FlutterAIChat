@@ -10,10 +10,19 @@ import 'compact_tool_row_renderer.dart';
 
 /// Keeps the artifact guideline step visible as a minimal timeline hint
 /// without surfacing model-facing contract details to the user.
-class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
-  const CreateArtifactGuidelineToolUiRenderer();
+class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer
+    implements ToolPreparationRenderer {
+  const CreateArtifactGuidelineToolUiRenderer()
+      : _toolName = 'create_visualization__guideline',
+        _label = '可视化规范';
 
-  static const String _toolName = 'create_artifact__guideline';
+  /// Present application guidance without exposing the SDK contract in chat.
+  const CreateArtifactGuidelineToolUiRenderer.application()
+      : _toolName = 'create_application__guideline',
+        _label = '应用规范';
+
+  final String _toolName;
+  final String _label;
 
   @override
   Widget? buildResult(
@@ -21,12 +30,16 @@ class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
     required ToolResult result,
     required ChatMessage? sourceMessage,
   }) {
-    return const CompactToolRow(
+    final loaded = result.status == ToolExecutionStatus.success;
+    return CompactToolRow(
+      toolName: result.toolName,
       model: CompactToolRowModel(
         actionLabel: '规范',
-        primaryText: '已加载可视化规范',
-        statusLabel: '完成',
-        status: CompactToolRowStatus.success,
+        primaryText: loaded ? '已加载$_label' : _label,
+        statusLabel: result.statusLabel,
+        status: loaded
+            ? CompactToolRowStatus.success
+            : CompactToolRowStatus.warning,
       ),
     );
   }
@@ -53,7 +66,8 @@ class CreateArtifactGuidelineToolUiRenderer extends ToolUiRenderer {
     String toolName,
     ToolPresentationEventPhase phase,
   ) {
-    if (toolName.trim() == _toolName && phase != ToolPresentationEventPhase.result) {
+    if (toolName.trim() == _toolName &&
+        phase != ToolPresentationEventPhase.result) {
       return ToolPhaseVisibility.hidden;
     }
     return ToolPhaseVisibility.visible;

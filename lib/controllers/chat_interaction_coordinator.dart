@@ -1,4 +1,3 @@
-import 'package:ai_chat/controllers/chat_send_coordinator.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
@@ -15,12 +14,18 @@ abstract class ChatInteractionCoordinator {
 
 class DefaultChatInteractionCoordinator implements ChatInteractionCoordinator {
   final Ref _ref;
-  final ChatSendCoordinator _sendCoordinator;
+  final Future<void> Function(
+    ChatMessage message,
+    AskUserQuestionResponse response,
+  ) _submitQuestionToBackend;
 
   DefaultChatInteractionCoordinator(
     this._ref, {
-    required ChatSendCoordinator sendCoordinator,
-  }) : _sendCoordinator = sendCoordinator;
+    required Future<void> Function(
+      ChatMessage message,
+      AskUserQuestionResponse response,
+    ) submitQuestionToBackend,
+  }) : _submitQuestionToBackend = submitQuestionToBackend;
 
   @override
   Future<void> submitQuestionAnswers(ChatMessage message) async {
@@ -36,32 +41,27 @@ class DefaultChatInteractionCoordinator implements ChatInteractionCoordinator {
     final selectedByQuestionId = <String, List<String>>{};
     final freeTextByQuestionId = <String, String>{};
     for (final question in request.questions) {
-      final hasDraftEntry =
-          draft.selectedOptionLabelsByQuestionId.containsKey(question.id);
+      if (!isQuestionAnswered(draft: draft, question: question)) return;
       final selected = List<String>.from(
-        draft.selectedOptionLabelsByQuestionId[question.id] ?? const [],
+        draft.selectedOptionLabelsByQuestionId[question.id]!,
       );
-      if (!hasDraftEntry) {
-        continue;
-      }
       selectedByQuestionId[question.id] = selected;
       final answer = resolveAnswerText(draft: draft, question: question);
       answersByQuestionId[question.id] = answer;
       final otherText = draft.otherTextByQuestionId[question.id]?.trim() ?? '';
-      if (otherText.isNotEmpty) {
+      if (selected.contains('Other') && otherText.isNotEmpty) {
         freeTextByQuestionId[question.id] = otherText;
       }
     }
 
-    await _sendCoordinator.submitQuestionAnswers(
-      message,
-      response: AskUserQuestionResponse(
-        answersByQuestionId: answersByQuestionId,
-        selectedOptionLabelsByQuestionId: selectedByQuestionId,
-        freeTextAnswersByQuestionId: freeTextByQuestionId,
-      ),
+    final response = AskUserQuestionResponse(
+      answersByQuestionId: answersByQuestionId,
+      selectedOptionLabelsByQuestionId: selectedByQuestionId,
+      freeTextAnswersByQuestionId: freeTextByQuestionId,
     );
-    _ref.read(questionCardDraftsProvider.notifier).clearDraft(messageId);
+    // A stale or duplicate submission can return without accepting the form.
+    // The owning turn clears its draft when it records the answer.
+    await _submitQuestionToBackend(message, response);
   }
 
   @override

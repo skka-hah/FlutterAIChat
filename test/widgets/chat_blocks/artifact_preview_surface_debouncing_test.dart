@@ -2,6 +2,7 @@ import 'package:ai_chat/models/artifact/artifact_render_session_snapshot.dart';
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/services/artifact/artifact_render_session_recorder.dart';
+import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
@@ -103,7 +104,7 @@ void main() {
             body: ArtifactPreviewSurface(
               artifactId: 'artifact-1',
               source: null,
-              sourcePath: 'runtime://create_artifact/tool_1',
+              sourcePath: 'runtime://create_visualization/tool_1',
               isRuntimePreview: true,
             ),
           ),
@@ -161,7 +162,8 @@ void main() {
       await tester.pump();
 
       expect(recorder.startedSessionIds, hasLength(1));
-      expect(recorder.sourceProgressLengths, contains('<div>Updated</div>'.length));
+      expect(recorder.sourceProgressLengths,
+          contains('<div>Updated</div>'.length));
     });
 
     testWidgets(
@@ -229,6 +231,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ArtifactBlock(
               projection: projection,
@@ -245,6 +248,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: Stack(
               children: [

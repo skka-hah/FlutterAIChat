@@ -17,3 +17,9 @@ if [[ "$output" != *"--no-launch"* ]]; then
   echo "$output"
   exit 1
 fi
+
+if [[ "$output" != *"copies local defaults into the app-private support folder"* ]]; then
+  echo "Expected local defaults behavior to be documented"
+  echo "$output"
+  exit 1
+fi

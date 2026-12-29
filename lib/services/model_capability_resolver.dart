@@ -3,6 +3,8 @@ import 'dart:async';
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_source_kind.dart';
+import '../models/llm/model_capability_override.dart';
+import 'model_profile_resolver.dart';
 import '../models/llm/resolved_model_budget.dart';
 import '../models/llm/resolved_model_capability.dart';
 import '../repositories/app_settings_repository.dart';
@@ -24,69 +26,84 @@ class ModelCapabilityResolver {
   final List<ProviderModelCapabilitySource> providerSources;
   final ModelCapabilitySource? catalogSource;
 
-  ResolvedModelBudget resolveCachedOrFallback(LLMConfig config) {
-    final overrideCapability = _resolveLocalOverrideCapability(config);
-    if (overrideCapability != null) {
-      return ResolvedModelBudget(
-        capability: overrideCapability,
-        policy: _budgetRegistry.resolvePolicy(config.model),
-      );
-    }
+  final Map<String, Future<void>> _refreshes = {};
+  final Map<String, DateTime> _refreshedAt = {};
 
+  ResolvedModelBudget resolveCachedOrFallback(LLMConfig config) {
     unawaited(refreshInBackground(config));
-    final capability = _resolveCachedCapability(config) ??
-        _budgetRegistry.resolveFallbackCapability(config.model);
-    final policy = _budgetRegistry.resolvePolicy(config.model);
-    return ResolvedModelBudget(capability: capability, policy: policy);
+    final cached = _resolveCachedCapability(config);
+    final provider = cached?.source == ModelCapabilitySourceKind.catalog &&
+            catalogSource == null
+        ? null
+        : cached;
+    return _resolve(config,
+        provider: provider, local: _resolveLocalOverrideCapability(config));
   }
 
   Future<ResolvedModelBudget> resolveForRuntime(LLMConfig config) async {
-    final overrideCapability = await _resolveLocalOverrideCapabilityAsync(
-      config,
-    );
-    if (overrideCapability != null) {
-      return ResolvedModelBudget(
-        capability: overrideCapability,
-        policy: _budgetRegistry.resolvePolicy(config.model),
-      );
+    final local = await _resolveLocalOverrideCapabilityAsync(config);
+    final provider = await _resolveProviderCapability(config);
+    final catalog = provider == null && catalogSource != null
+        ? await _resolveCatalogCapability(config)
+        : null;
+    final metadata = provider ?? catalog;
+    if (metadata != null) {
+      await _settingsRepository.saveModelCapabilityCache(metadata);
     }
+    return _resolve(config, provider: metadata, local: local);
+  }
 
-    final policy = _budgetRegistry.resolvePolicy(config.model);
-    final fallbackCapability = _budgetRegistry.resolveFallbackCapability(
-      config.model,
+  ResolvedModelBudget _resolve(
+    LLMConfig config, {
+    ResolvedModelCapability? provider,
+    ResolvedModelCapability? local,
+  }) {
+    final fallback = _budgetRegistry.resolveFallbackCapability(config.model);
+    final target = _readCapabilityTarget(config);
+    final localOverride = config.modelSettings?.capabilityOverride ??
+        (local == null
+            ? null
+            : ModelCapabilityOverride(
+                contextWindowTotal: local.contextWindowTotal,
+                maxInputTokens: local.maxInputTokens,
+                maxOutputTokens: local.maxOutputTokens,
+              ));
+    final capability = ModelProfileResolver.resolve(
+      providerId: target?.providerId ?? 'unknown-provider',
+      baseUrl: target?.baseUrlFingerprint ?? config.apiUrl,
+      style:
+          target?.providerStyle ?? config.apiStyle ?? ApiStyle.chatCompletions,
+      modelId: config.model,
+      model: config.modelSettings,
+      provider: provider,
+      fallback: fallback,
+      override: localOverride,
     );
-    final providerCapability = await _resolveProviderCapability(config);
-    final catalogCapability =
-        providerCapability == null || _isIncomplete(providerCapability)
-            ? await _resolveCatalogCapability(config)
-            : null;
-    final resolvedCapability = _composeCapability(
-      primary: providerCapability ?? catalogCapability,
-      secondary: providerCapability == null ? null : catalogCapability,
-      fallback: fallbackCapability,
-    );
-    if (resolvedCapability.source !=
-        ModelCapabilitySourceKind.builtInFallback) {
-      await _settingsRepository.saveModelCapabilityCache(resolvedCapability);
-    }
     return ResolvedModelBudget(
-      capability: resolvedCapability,
-      policy: policy,
+      capability: capability,
+      policy: _budgetRegistry.resolvePolicy(config.model),
     );
   }
 
-  Future<void> refreshInBackground(LLMConfig config) async {
-    final overrideCapability = await _resolveLocalOverrideCapabilityAsync(
-      config,
-    );
-    if (overrideCapability != null) {
-      return;
+  Future<void> refreshInBackground(LLMConfig config) {
+    final key = '${config.apiUrl}|${config.apiStyle?.name}|${config.model}';
+    final active = _refreshes[key];
+    if (active != null) return active;
+    final last = _refreshedAt[key];
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 5)) {
+      return Future<void>.value();
     }
-    try {
-      await resolveForRuntime(config);
-    } catch (_) {
-      // Cached/fallback path must never be invalidated by refresh errors.
-    }
+    final refresh = () async {
+      try {
+        await resolveForRuntime(config);
+        _refreshedAt[key] = DateTime.now();
+      } catch (_) {
+        // A failed refresh must leave the last cached facts usable.
+      }
+    }();
+    _refreshes[key] = refresh;
+    return refresh.whenComplete(() => _refreshes.remove(key));
   }
 
   ResolvedModelCapability? _resolveLocalOverrideCapability(LLMConfig config) {
@@ -103,8 +120,10 @@ class ModelCapabilityResolver {
         baseUrl.isEmpty) {
       return null;
     }
-    final override =
-        _settingsRepository.getSelectedModelCapabilityOverrideSync();
+    final override = config.modelSettings?.capabilityOverride ??
+        (config.modelSettings == null
+            ? _settingsRepository.getSelectedModelCapabilityOverrideSync()
+            : null);
     if (override == null || override.isEmpty) {
       return null;
     }
@@ -138,8 +157,10 @@ class ModelCapabilityResolver {
         baseUrl.isEmpty) {
       return null;
     }
-    final override =
-        await _settingsRepository.getSelectedModelCapabilityOverride();
+    final override = config.modelSettings?.capabilityOverride ??
+        (config.modelSettings == null
+            ? await _settingsRepository.getSelectedModelCapabilityOverride()
+            : null);
     if (override == null || override.isEmpty) {
       return null;
     }
@@ -178,7 +199,9 @@ class ModelCapabilityResolver {
         continue;
       }
       try {
-        final capability = await source.fetch(config);
+        final capability = await source.fetch(config).timeout(
+              const Duration(seconds: 10),
+            );
         if (capability != null) {
           return capability;
         }
@@ -201,36 +224,6 @@ class ModelCapabilityResolver {
     } catch (_) {
       return null;
     }
-  }
-
-  bool _isIncomplete(ResolvedModelCapability capability) {
-    return capability.contextWindowTotal == null ||
-        capability.maxInputTokens == null ||
-        capability.maxOutputTokens == null;
-  }
-
-  ResolvedModelCapability _composeCapability({
-    required ResolvedModelCapability? primary,
-    required ResolvedModelCapability? secondary,
-    required ResolvedModelCapability fallback,
-  }) {
-    final chosen = primary ?? secondary ?? fallback;
-    return ResolvedModelCapability(
-      providerId: chosen.providerId,
-      providerStyle: chosen.providerStyle,
-      baseUrlFingerprint: chosen.baseUrlFingerprint,
-      modelId: chosen.modelId,
-      contextWindowTotal: primary?.contextWindowTotal ??
-          secondary?.contextWindowTotal ??
-          fallback.contextWindowTotal,
-      maxInputTokens: primary?.maxInputTokens ??
-          secondary?.maxInputTokens ??
-          fallback.maxInputTokens,
-      maxOutputTokens: primary?.maxOutputTokens ??
-          secondary?.maxOutputTokens ??
-          fallback.maxOutputTokens,
-      source: chosen.source,
-    );
   }
 
   _CapabilityTarget? _readCapabilityTarget(LLMConfig config) {

@@ -1,4 +1,6 @@
 import '../../models/chat_event.dart';
+import '../../models/skill/invoked_skill_context.dart';
+import '../../models/skill/skill_catalog_entry.dart';
 
 /// Detects whether a skill has already been successfully invoked in a turn.
 class SkillInvocationGuard {
@@ -9,14 +11,18 @@ class SkillInvocationGuard {
     required String skillId,
     required String skillName,
   }) {
-    final normalizedId = _normalizeLookupKey(skillId);
-    final normalizedName = _normalizeLookupKey(skillName);
+    final normalizedId = normalizeSkillId(skillId);
+    final normalizedName = normalizeSkillId(skillName);
     for (final event in events) {
+      if (explicitActivationFor(event)?['skillId'] == skillId) {
+        return true;
+      }
       if (event.eventType != ChatEventType.toolResult) {
         continue;
       }
       final payload = event.payloadJson;
-      if (payload == null || payload['toolName']?.toString().trim() != 'skill') {
+      if (payload == null ||
+          payload['toolName']?.toString().trim() != 'skill') {
         continue;
       }
       if (payload['status']?.toString().trim() != 'success') {
@@ -27,13 +33,14 @@ class SkillInvocationGuard {
         continue;
       }
       final data = Map<String, dynamic>.from(rawData);
-      final existingId = _normalizeLookupKey(
+      final existingId = normalizeSkillId(
         data['skillId']?.toString().trim() ?? '',
       );
-      if (existingId.isNotEmpty && existingId == normalizedId) {
-        return true;
+      if (existingId.isNotEmpty) {
+        if (existingId == normalizedId) return true;
+        continue;
       }
-      final existingName = _normalizeLookupKey(
+      final existingName = normalizeSkillId(
         data['name']?.toString().trim() ?? '',
       );
       if (existingName.isNotEmpty &&
@@ -44,9 +51,13 @@ class SkillInvocationGuard {
     return false;
   }
 
-  String _normalizeLookupKey(String value) {
-    final lower = value.trim().toLowerCase();
-    final normalized = lower.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-    return normalized.replaceAll(RegExp(r'-+'), '-').replaceAll(RegExp(r'^-|-$'), '');
+  /// Returns activation metadata only from a persisted slash reminder event.
+  static Map<String, dynamic>? explicitActivationFor(ChatEvent event) {
+    if (event.eventType != ChatEventType.userMessage ||
+        event.userMessageKind != ChatEventUserMessageKind.systemReminder) {
+      return null;
+    }
+    final data = event.payloadJson?[InvokedSkillContext.explicitEventKey];
+    return data is Map<String, dynamic> ? data : null;
   }
 }

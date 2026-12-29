@@ -11,10 +11,19 @@ class AgentLoopLimits {
   /// Maximum wall-clock duration allowed for a single turn.
   final Duration? maxDuration;
 
+  /// Parallel lookup decisions per input, independent of non-web work.
+  final int maxWebLookupRounds;
+
+  /// Allowance for requests that explicitly call for in-depth research.
+  final int maxExtendedWebLookupRounds;
+
   const AgentLoopLimits({
+    this.maxWebLookupRounds = 2,
+    this.maxExtendedWebLookupRounds = 12,
     this.maxIterations,
     this.maxToolCallsPerTurn,
     this.maxConsecutiveFailures,
     this.maxDuration,
-  });
+  })  : assert(maxWebLookupRounds >= 0),
+        assert(maxExtendedWebLookupRounds >= maxWebLookupRounds);
 }

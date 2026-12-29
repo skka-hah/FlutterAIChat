@@ -129,6 +129,7 @@ String _formatHumanReport(
         ' | firstSuccessfulRenderAtMs: ${primary.firstSuccessfulRenderAtMs ?? '-'}'
         ' | tailWindowMs: ${primary.tailWindowMs ?? '-'}',
       )
+      ..writeln('  ${_formatTimingBasis(primary)}')
       ..writeln(
         '  source/apply/dom/heightApplied: '
         '${primary.sourceProgressCount}/${primary.applyCount}/${primary.domCommitCount}/${primary.heightAppliedCount}',
@@ -220,6 +221,11 @@ String _formatIncidentReport(
         ' durationMs=${primary.totalStreamingDurationMs ?? '-'}',
       )
       ..writeln(
+        '- firstSuccessfulRenderAtMs=${primary.firstSuccessfulRenderAtMs ?? '-'}'
+        ' tailWindowMs=${primary.tailWindowMs ?? '-'}',
+      )
+      ..writeln('- ${_formatTimingBasis(primary)}')
+      ..writeln(
         '- max/final/drop=${_fmtDouble(primary.maxAppliedHeight)}/'
         '${_fmtDouble(primary.finalAppliedHeight)}/'
         '${_fmtDouble(primary.largestDropPx)}',
@@ -231,6 +237,18 @@ String _formatIncidentReport(
   }
 
   return buffer.toString().trimRight();
+}
+
+String _formatTimingBasis(ArtifactRenderAttemptAnalysis attempt) {
+  final basis = switch (attempt.firstRenderBasis) {
+    'dom_commit' => 'First render marks the first nonempty runtime dom_commit.',
+    'session_done' => 'First render uses the session_done summary without individual commits.',
+    _ => 'No first-render evidence.',
+  };
+  final end = attempt.doneAt == null
+      ? 'the last observed render event'
+      : 'session_done';
+  return 'Timing from session_started to $end. $basis';
 }
 
 String _fmtDouble(double? value) {

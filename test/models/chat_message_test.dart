@@ -7,7 +7,7 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 void main() {
   group('ChatMessage contentType contract', () {
     test('defaults to MessageContentType.plainText when omitted', () {
-      final message = _buildMessage();
+      final message = ChatMessage(text: 'Hello', role: MessageRole.user);
 
       expect(message.contentType, MessageContentType.plainText);
     });
@@ -105,18 +105,16 @@ void main() {
 }
 
 ChatMessage _buildMessage({
-  MessageContentType? contentType,
+  required MessageContentType contentType,
   Map<String, dynamic>? payloadJson,
   Map<String, dynamic>? referenceJson,
   MessageRole role = MessageRole.user,
 }) {
-  final args = <Symbol, dynamic>{
-    #text: 'Hello',
-    #role: role,
-    if (contentType != null) #contentType: contentType,
-    if (payloadJson != null) #payloadJson: payloadJson,
-    if (referenceJson != null) #referenceJson: referenceJson,
-  };
-
-  return Function.apply(ChatMessage.new, [], args);
+  return ChatMessage(
+    text: 'Hello',
+    role: role,
+    contentType: contentType,
+    payloadJson: payloadJson,
+    referenceJson: referenceJson,
+  );
 }

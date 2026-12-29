@@ -1,0 +1,62 @@
+[
+  {
+    "id": "zh01",
+    "reference": "请帮我整理今天的会议记录。",
+    "durationMs": 2860,
+    "condition": "Tingting/plain"
+  },
+  {
+    "id": "zh02",
+    "reference": "提醒我十二月二十七号上午九点开会。",
+    "durationMs": 3300,
+    "condition": "Reed/date"
+  },
+  {
+    "id": "zh03",
+    "reference": "请记下订单尾号零七三五。",
+    "durationMs": 2480,
+    "condition": "Sandy/digits"
+  },
+  {
+    "id": "zh04",
+    "reference": "从上海虹桥站到杭州西湖怎么走？",
+    "durationMs": 3660,
+    "condition": "Tingting/properNoun"
+  },
+  {
+    "id": "zh05",
+    "reference": "用 Python 读取这个 JSON 文件。",
+    "durationMs": 2900,
+    "condition": "Reed/mixed"
+  },
+  {
+    "id": "zh06",
+    "reference": "在 iPhone 上打开蓝牙设置。",
+    "durationMs": 2520,
+    "condition": "Sandy/mixed"
+  },
+  {
+    "id": "zh07",
+    "reference": "发车之前，请提醒我带上雨伞。",
+    "durationMs": 3980,
+    "condition": "Tingting/pause600ms"
+  },
+  {
+    "id": "zh08",
+    "reference": "明天去公园跑步会不会下雨？",
+    "durationMs": 2700,
+    "condition": "Reed/plain"
+  },
+  {
+    "id": "zh09",
+    "reference": "帮我查一下附近的地铁站。",
+    "durationMs": 2240,
+    "condition": "Sandy/cleanPair"
+  },
+  {
+    "id": "zh10",
+    "reference": "帮我查一下附近的地铁站。",
+    "durationMs": 2240,
+    "condition": "Sandy/whiteNoise10dB"
+  }
+]

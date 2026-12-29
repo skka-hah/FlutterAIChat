@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../models/session/context_window_snapshot.dart';
-import '../../theme/app_theme_spec.dart';
-import '../../theme/app_typography.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_theme_context.dart';
 import 'context_window_usage_color.dart';
 
-/// Inline context usage affordance shown on the second row of the composer.
+/// Context usage and access to the detailed breakdown from model selection.
 ///
 /// The UI keeps a very light visual footprint while still exposing the current
 /// fill percentage directly to the user and preserving tap access to details.
@@ -24,7 +24,8 @@ class ContextWindowUsageIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final colors = context.appThemeSpec;
+    final gap = colors.core.spacing;
     final visibleRatio = snapshot.totalWindowUsageRatio.clamp(0.0, 1.0);
     final percent = (snapshot.totalWindowUsageRatio * 100).round();
     final accent = resolveContextWindowUsageColor(colors, snapshot);
@@ -33,47 +34,47 @@ class ContextWindowUsageIndicator extends StatelessWidget {
       container: true,
       button: true,
       excludeSemantics: true,
+      onTap: onTap,
       label: '上下文已用 $percent%',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: const ValueKey('context-window-usage-indicator'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(999),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      value: visibleRatio,
-                      strokeWidth: 2,
-                      backgroundColor:
-                          colors.secondaryText.withValues(alpha: 0.12),
-                      valueColor: AlwaysStoppedAnimation<Color>(accent),
-                    ),
+      child: Tooltip(
+          message: '查看上下文用量',
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey('context-window-usage-indicator'),
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(colors.core.radius.pill),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: gap.xs, vertical: gap.xxs),
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: gap.xxs,
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          value: visibleRatio,
+                          strokeWidth: 2,
+                          backgroundColor:
+                              colors.secondaryText.withValues(alpha: 0.12),
+                          valueColor: AlwaysStoppedAnimation<Color>(accent),
+                        ),
+                      ),
+                      Text('上下文',
+                          style:
+                              context.uiType(13, color: colors.secondaryText)),
+                      Text('$percent%',
+                          style: context.uiType(13, weight: FontWeight.w600)),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '$percent%',
-                    style: AppTypography.uiStyle(
-                      color: accent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.0,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
-      ),
+          )),
     );
   }
 }

@@ -10,13 +10,15 @@ import '../models/chat_message.dart';
 import '../models/response/message_content_type.dart';
 import '../models/chat_group.dart';
 import '../models/chat_turn.dart';
+import '../storage/question_answer_deletion.dart';
 import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
-import '../storage/chat_storage.dart';
+import '../storage/local_chat_history.dart';
+import '../storage/turn_event_reader.dart';
 import '../utils/logger.dart';
 
-class DatabaseHelper implements ChatStorage {
+class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   static const String _tag = 'DatabaseHelper';
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
@@ -47,7 +49,19 @@ class DatabaseHelper implements ChatStorage {
 
       return await openDatabase(
         path,
-        version: 18,
+        version: 22,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+        // Install the seek index for existing as well as newly created stores.
+        onOpen: (db) async {
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_messages_group_time '
+            'ON messages(group_id, timestamp, id)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id '
+            'ON message_attachments(message_id)',
+          );
+        },
         onCreate: (Database db, int version) async {
           Logger.i(_tag, '创建数据库表...');
           // 创建分组表
@@ -59,7 +73,9 @@ class DatabaseHelper implements ChatStorage {
               last_message_at INTEGER NOT NULL,
               system_prompt TEXT,
               is_summarized INTEGER NOT NULL DEFAULT 0,
-              workspace_id TEXT
+              workspace_id TEXT,
+              backend_id TEXT NOT NULL DEFAULT 'local_agent',
+              backend_session_id TEXT
             )
           ''');
 
@@ -85,6 +101,7 @@ class DatabaseHelper implements ChatStorage {
           await _createSessionRuntimeConfigTable(db);
           await _createSessionRuntimeMarkerTable(db);
           await _createMessageAttachmentsTable(db);
+          await _createPersonalTasksTable(db);
           Logger.i(_tag, '数据库表创建成功');
         },
         onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -108,7 +125,9 @@ class DatabaseHelper implements ChatStorage {
                 last_message_at INTEGER NOT NULL,
                 system_prompt TEXT,
                 is_summarized INTEGER NOT NULL DEFAULT 0,
-                workspace_id TEXT
+                workspace_id TEXT,
+                backend_id TEXT NOT NULL DEFAULT 'local_agent',
+                backend_session_id TEXT
               )
             ''');
             await db.execute('''
@@ -132,7 +151,35 @@ class DatabaseHelper implements ChatStorage {
             await _createSessionRuntimeConfigTable(db);
             await _createSessionRuntimeMarkerTable(db);
             await _createMessageAttachmentsTable(db);
+            await _createPersonalTasksTable(db);
             return;
+          }
+          if (oldVersion < 19) {
+            await db.execute(
+              "ALTER TABLE chat_groups ADD COLUMN backend_id TEXT NOT NULL DEFAULT 'local_agent'",
+            );
+            await db.execute(
+              'ALTER TABLE chat_groups ADD COLUMN backend_session_id TEXT',
+            );
+          }
+          if (oldVersion < 20) {
+            await _createMessageAttachmentsTable(db);
+            await _createSessionRuntimeConfigTable(db);
+            final columns =
+                await db.rawQuery('PRAGMA table_info(session_runtime_configs)');
+            if (!columns
+                .any((column) => column['name'] == 'reasoning_effort')) {
+              await db.execute(
+                'ALTER TABLE session_runtime_configs ADD COLUMN reasoning_effort TEXT',
+              );
+            }
+          }
+          if (oldVersion < 21) {
+            await _createPersonalTasksTable(db);
+          } else if (oldVersion < 22) {
+            await db.execute(
+                'ALTER TABLE personal_tasks ADD COLUMN request_key TEXT');
+            await _createPersonalTaskRequestIndex(db);
           }
         },
       );
@@ -218,6 +265,30 @@ class DatabaseHelper implements ChatStorage {
     ''');
   }
 
+  Future<void> _createPersonalTasksTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE personal_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        revision INTEGER NOT NULL DEFAULT 1,
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        model_json TEXT NOT NULL,
+        run_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL CHECK (expires_at > run_at),
+        status TEXT NOT NULL,
+        enqueued_at INTEGER,
+        result_group_id INTEGER UNIQUE,
+        failure_code TEXT,
+        request_key TEXT,
+        FOREIGN KEY (result_group_id) REFERENCES chat_groups (id) ON DELETE SET NULL
+      )
+    ''');
+    await _createPersonalTaskRequestIndex(db);
+  }
+
+  Future<void> _createPersonalTaskRequestIndex(Database db) => db.execute(
+      'CREATE UNIQUE INDEX idx_personal_tasks_request ON personal_tasks(request_key)');
+
   Future<void> _createSessionContextSnapshotTable(Database db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS session_context_snapshots (
@@ -249,6 +320,7 @@ class DatabaseHelper implements ChatStorage {
         side_provider_id TEXT,
         side_model_id TEXT,
         side_provider_style TEXT,
+        reasoning_effort TEXT,
         updated_at INTEGER NOT NULL,
         FOREIGN KEY (group_id) REFERENCES chat_groups (id) ON DELETE CASCADE
       )
@@ -325,16 +397,8 @@ class DatabaseHelper implements ChatStorage {
     ''');
   }
 
-  Future<bool> _tableHasColumn(
-    Database db, {
-    required String tableName,
-    required String columnName,
-  }) async {
-    final result = await db.rawQuery('PRAGMA table_info($tableName)');
-    return result.any((row) => row['name'] == columnName);
-  }
-
   // 分组相关操作
+  @override
   Future<int> insertGroup(ChatGroup group) async {
     try {
       final db = await database;
@@ -345,6 +409,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<List<ChatGroup>> getAllGroups() async {
     try {
       final db = await database;
@@ -359,6 +424,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<ChatGroup?> getGroupById(int id) async {
     try {
       final db = await database;
@@ -376,6 +442,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<ChatGroup?> getLatestGroup() async {
     try {
       final db = await database;
@@ -392,6 +459,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateGroupLastMessageTime(int groupId) async {
     try {
       final db = await database;
@@ -423,6 +491,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateGroupSystemPrompt(
       int groupId, String? systemPrompt) async {
     try {
@@ -439,6 +508,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateGroupTitle(int groupId, String title,
       {bool isSummarized = true}) async {
     try {
@@ -452,13 +522,14 @@ class DatabaseHelper implements ChatStorage {
         where: 'id = ?',
         whereArgs: [groupId],
       );
-      Logger.i(_tag, '更新分组标题成功: $title');
+      Logger.i(_tag, '更新分组标题成功 id=$groupId');
     } catch (e) {
       Logger.e(_tag, '更新分组标题失败', e);
       rethrow;
     }
   }
 
+  @override
   Future<void> deleteGroup(int groupId) async {
     try {
       final db = await database;
@@ -474,9 +545,113 @@ class DatabaseHelper implements ChatStorage {
   }
 
   @override
-  Future<int> insertTurn(ChatTurn turn) async {
+  Future<List<ChatTurn>> unfinishedLocalTurns() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT t.* FROM chat_turns t
+      JOIN chat_groups g ON g.id = t.group_id
+      WHERE g.backend_id = ? AND g.backend_session_id IS NULL
+        AND t.status IN (?, ?, ?)
+      ORDER BY t.group_id, t.created_at, t.id
+    ''', [localAgentBackendId, ...unfinishedTurnStatuses]);
+    return rows.map(ChatTurn.fromMap).toList();
+  }
+
+  @override
+  Future<bool> deletePlainQuestionAndAnswer({
+    required int groupId,
+    required int questionId,
+    required int answerId,
+    required bool Function() canDelete,
+  }) async {
+    final db = await database;
+    return db.transaction((tx) async {
+      if (!canDelete()) return false;
+      final groups = await tx.query(
+        'chat_groups',
+        where: 'id = ? AND backend_id = ? AND backend_session_id IS NULL',
+        whereArgs: [groupId, localAgentBackendId],
+      );
+      if (groups.isEmpty) return false;
+      final questions = await tx.query('messages',
+          where: 'group_id = ? AND id = ?', whereArgs: [groupId, questionId]);
+      if (questions.isEmpty) return false;
+      final first = questions.single;
+      final next = await tx.query(
+        'messages',
+        where: 'group_id = ? AND timestamp >= ? '
+            'AND (timestamp != ? OR id > ?)',
+        whereArgs: [
+          groupId,
+          first['timestamp'],
+          first['timestamp'],
+          questionId
+        ],
+        orderBy: 'timestamp ASC, id ASC',
+        limit: 1,
+      );
+      if (next.singleOrNull?['id'] != answerId) return false;
+      final answer = ChatMessage.fromMap(next.single);
+      if (!isPlainQuestionAndAnswer(ChatMessage.fromMap(first), answer)) {
+        return false;
+      }
+      final turnId = answer.payloadJson?['agentTurnId'] as int?;
+      final activeOrUnlinked = await tx.query(
+        'chat_turns',
+        columns: ['id'],
+        where: turnId == null
+            ? 'group_id = ?'
+            : 'group_id = ? AND status IN (?, ?, ?)',
+        whereArgs: [groupId, if (turnId != null) ...unfinishedTurnStatuses],
+        limit: 1,
+      );
+      if (activeOrUnlinked.isNotEmpty) return false;
+      if (turnId != null) {
+        final turns = await tx.query('chat_turns',
+            where: 'id = ? AND group_id = ?', whereArgs: [turnId, groupId]);
+        if (turns.isEmpty) return false;
+        final steps = await tx.query('chat_turn_steps',
+            columns: ['id'],
+            where: 'turn_id = ?',
+            whereArgs: [turnId],
+            limit: 1);
+        if (steps.isNotEmpty) return false;
+        final events = await tx.query('chat_events',
+            where: 'turn_id = ?', whereArgs: [turnId], orderBy: 'sequence ASC');
+        if (!ownsPlainQuestionAndAnswer(
+          turn: ChatTurn.fromMap(turns.single),
+          events: events.map(ChatEvent.fromMap).toList(),
+          groupId: groupId,
+          questionId: questionId,
+          answer: answer,
+        )) {
+          return false;
+        }
+      }
+      if (!canDelete()) return false;
+      await tx.delete('messages',
+          where: 'group_id = ? AND id IN (?, ?)',
+          whereArgs: [groupId, questionId, answerId]);
+      if (turnId != null) {
+        await tx.delete('chat_turns',
+            where: 'id = ? AND group_id = ?', whereArgs: [turnId, groupId]);
+      }
+      await tx.delete(
+        'session_context_snapshots',
+        where: turnId == null
+            ? 'group_id = ?'
+            : 'group_id = ? AND covered_until_turn_id >= ?',
+        whereArgs: [groupId, if (turnId != null) turnId],
+      );
+      return true;
+    });
+  }
+
+  /// Inserts a turn using the caller's transaction when it owns the write.
+  @override
+  Future<int> insertTurn(ChatTurn turn, {Transaction? transaction}) async {
     try {
-      final db = await database;
+      final db = transaction ?? await database;
       return await db.insert(
         'chat_turns',
         _encodeTurnMap(turn.toMap()),
@@ -741,6 +916,44 @@ class DatabaseHelper implements ChatStorage {
   }
 
   @override
+  Future<List<ChatEvent>> latestInteractionEvents(
+      int groupId, int turnId) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT * FROM chat_events
+      WHERE group_id = ? AND turn_id = ?
+        AND sequence >= (
+          SELECT MAX(sequence) FROM chat_events
+          WHERE group_id = ? AND turn_id = ?
+            AND event_type IN ('assistantToolConfirmation', 'assistantQuestionPrompt')
+        )
+        AND event_type IN ('assistantToolConfirmation', 'assistantQuestionPrompt',
+          'toolExecutionStarted', 'toolResult', 'toolError', 'userInteractionResult',
+          'finalAnswer')
+      ORDER BY sequence
+    ''', [groupId, turnId, groupId, turnId]);
+    return rows.map(ChatEvent.fromMap).toList(growable: false);
+  }
+
+  @override
+  Future<List<ChatMessage>> interactionMessagesSince(
+      int groupId, DateTime requestedAt) async {
+    final db = await database;
+    const types = LocalChatHistory.interactionCardTypes;
+    final rows = await db.query(
+      'messages',
+      columns: LocalChatHistory.searchColumns,
+      where: '''group_id = ? AND timestamp >= ? AND (
+        role = 'user' OR status IN ('failed', 'interrupted')
+        OR content_type IN (${types.map((_) => '?').join(',')})
+        OR instr(payload_json, '"isFinalAnswer"') > 0)''',
+      whereArgs: [groupId, requestedAt.millisecondsSinceEpoch, ...types],
+      orderBy: 'timestamp, id',
+    );
+    return rows.map(ChatMessage.fromMap).toList(growable: false);
+  }
+
+  @override
   Future<List<ChatEvent>> getEventsByTurn(int turnId) async {
     try {
       final db = await database;
@@ -758,13 +971,35 @@ class DatabaseHelper implements ChatStorage {
   }
 
   @override
-  Future<List<ChatEvent>> getEventsByGroup(int groupId) async {
+  Future<List<ChatEvent>> getEventsByGroup(int groupId) =>
+      _queryGroupEvents(groupId);
+
+  @override
+  Future<List<ChatEvent>> getEventsForTurns(
+      int groupId, Set<int> turnIds) async {
+    if (turnIds.isEmpty) return const [];
+    // Leave room for group_id on devices with a small SQLite bind limit.
+    const chunkSize = 400;
+    final ids = turnIds.toList(growable: false);
+    if (ids.length <= chunkSize) return _queryGroupEvents(groupId, ids);
+    final events = <ChatEvent>[];
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final chunk = ids.skip(i).take(chunkSize).toList(growable: false);
+      events.addAll(await _queryGroupEvents(groupId, chunk));
+    }
+    return events..sort(TurnEventReader.compare);
+  }
+
+  Future<List<ChatEvent>> _queryGroupEvents(int groupId,
+      [List<int>? ids]) async {
     try {
       final db = await database;
       final maps = await db.query(
         'chat_events',
-        where: 'group_id = ?',
-        whereArgs: [groupId],
+        where: ids == null
+            ? 'group_id = ?'
+            : "group_id = ? AND turn_id IN (${List.filled(ids.length, '?').join(',')})",
+        whereArgs: [groupId, ...?ids],
         orderBy: 'created_at ASC, sequence ASC, id ASC',
       );
       return maps.map(ChatEvent.fromMap).toList(growable: false);
@@ -1017,6 +1252,278 @@ class DatabaseHelper implements ChatStorage {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> historyAttachmentRows(Set<int> ids) async {
+    final db = await database;
+    final rows = <Map<String, dynamic>>[];
+    // Deep links can span more rows than SQLite's bound variable limit.
+    final ordered = ids.toList();
+    for (var i = 0; i < ordered.length; i += 400) {
+      final chunk = ordered.skip(i).take(400).toList();
+      rows.addAll(await db.query(
+        'message_attachments',
+        where: 'message_id IN (${List.filled(chunk.length, '?').join(',')})',
+        whereArgs: chunk,
+        orderBy: 'created_at ASC, id ASC',
+      ));
+    }
+    return rows;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> conversationAttachmentRows(
+      int groupId) async {
+    final db = await database;
+    return db.rawQuery('''
+      SELECT a.*, m.role AS owner_role, m.timestamp AS owner_timestamp
+      FROM messages m
+      JOIN message_attachments a ON a.message_id = m.id
+      WHERE m.group_id = ? AND a.status = ?
+        AND (m.role = 'user' OR (m.role = 'assistant' AND m.content_type = ?))
+      ORDER BY a.created_at, a.id
+    ''', [
+      groupId,
+      ChatAttachmentStatus.ready.name,
+      MessageContentType.toolResult.wireName,
+    ]);
+  }
+
+  @override
+  Stream<Map<String, dynamic>> historyToolResults(
+    int groupId, {
+    required Set<String> toolNames,
+    Set<String> payloadValues = const {},
+    bool includeOpeningMessage = false,
+  }) async* {
+    if (toolNames.isEmpty) return;
+    final db = await database;
+    final names = LocalChatHistory.historyPayloadTokens(toolNames);
+    final values = LocalChatHistory.historyPayloadTokens(payloadValues);
+    final nameFilter =
+        names.map((_) => 'instr(m.payload_json, ?) > 0').join(' OR ');
+    final valueFilter =
+        values.map((_) => 'instr(m.payload_json, ?) > 0').join(' OR ');
+    final opening = includeOpeningMessage
+        ? '''
+      , (SELECT u.id FROM messages u
+         WHERE u.group_id = m.group_id AND u.role = 'user'
+           AND u.timestamp <= m.timestamp
+           AND (u.timestamp != m.timestamp OR u.id < m.id)
+         ORDER BY u.timestamp DESC, u.id DESC LIMIT 1) AS opening_message_id
+      '''
+        : '';
+    final cursor = await db.rawQueryCursor('''
+      SELECT m.id, m.role, m.status, m.content_type, m.timestamp,
+        '' AS text, m.payload_json $opening
+      FROM messages m
+      WHERE m.group_id = ? AND m.role = 'assistant' AND m.content_type = ?
+        AND ($nameFilter)
+        ${values.isEmpty ? '' : 'AND ($valueFilter)'}
+      ORDER BY m.timestamp, m.id
+    ''', [groupId, MessageContentType.toolResult.wireName, ...names, ...values],
+        bufferSize: 32);
+    try {
+      while (await cursor.moveNext()) {
+        yield cursor.current;
+      }
+    } finally {
+      await cursor.close();
+    }
+  }
+
+  @override
+  Future<HistoryWindow?> historyWindow(
+    int groupId, {
+    required int aroundMessageId,
+    int limit = 20,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'messages',
+      where: 'group_id = ? AND id = ?',
+      whereArgs: [groupId, aroundMessageId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final anchor = ChatMessage.fromMap(rows.single);
+    return assembleHistoryWindow(
+      anchor: anchor,
+      limit: limit,
+      older: (before) => historyRows(groupId: groupId, before: before),
+      newer: newerHistoryRows(groupId, anchor),
+    );
+  }
+
+  @override
+  Stream<Map<String, dynamic>> historyRows({
+    int? groupId,
+    ChatMessage? before,
+  }) =>
+      _orderedHistoryRows(groupId, before, forward: false);
+
+  @override
+  Stream<Map<String, dynamic>> newerHistoryRows(
+          int groupId, ChatMessage after) =>
+      _orderedHistoryRows(groupId, after, forward: true);
+
+  Stream<Map<String, dynamic>> _orderedHistoryRows(
+    int? groupId,
+    ChatMessage? boundary, {
+    required bool forward,
+  }) async* {
+    final db = await database;
+    // Keep timestamp as an index range even on SQLite versions without
+    // row-value comparisons. IDs break ties inside the boundary millisecond.
+    final comparison = forward ? '>' : '<';
+    final cursor = await db.queryCursor(
+      'messages',
+      columns: groupId == null ? LocalChatHistory.searchColumns : null,
+      where: groupId == null
+          ? "content_type = 'plainText' AND role IN ('user', 'assistant')"
+          : boundary == null
+              ? 'group_id = ?'
+              : 'group_id = ? AND timestamp $comparison= ? '
+                  'AND (timestamp != ? OR id $comparison ?)',
+      whereArgs: [
+        if (groupId != null) groupId,
+        if (groupId != null && boundary != null) ...[
+          boundary.timestamp.millisecondsSinceEpoch,
+          boundary.timestamp.millisecondsSinceEpoch,
+          boundary.id,
+        ],
+      ],
+      orderBy: forward ? 'timestamp ASC, id ASC' : 'timestamp DESC, id DESC',
+      bufferSize: 32,
+    );
+    try {
+      while (await cursor.moveNext()) {
+        yield cursor.current;
+      }
+    } finally {
+      await cursor.close();
+    }
+  }
+
+  @override
+  Future<List<HistoryTurn>> completedTextTurns(
+    int groupId, {
+    required int currentTurnId,
+    required int beforeMessageId,
+    required int limit,
+    int? beforeTurnId,
+  }) async {
+    final db = await database;
+    // Never select provider state, raw replies, references or reasoning.
+    final rows = await db.rawQuery('''
+      SELECT id, group_id, created_at,
+             substr(user_input, 1, 241) AS user_input,
+             substr(final_response_text, 1, 241) AS final_response_text
+      FROM chat_turns
+      WHERE group_id = ? AND status = 'completed' AND id < ?
+        AND trim(user_input, char(9, 10, 11, 12, 13, 32)) <> ''
+        AND trim(final_response_text, char(9, 10, 11, 12, 13, 32)) <> ''
+        AND id < (SELECT id FROM chat_turns WHERE group_id = ? AND id = ?)
+      ORDER BY id ${beforeTurnId == null ? 'ASC' : 'DESC'}
+      LIMIT ?
+    ''', [
+      groupId,
+      currentTurnId,
+      groupId,
+      beforeTurnId ?? currentTurnId,
+      limit
+    ]);
+    if (rows.isEmpty) return const [];
+    final batch = db.batch();
+    for (final row in rows) {
+      batch.query(
+        'chat_events',
+        columns: [
+          'turn_id',
+          'group_id',
+          'sequence',
+          'event_type',
+          'created_at',
+          'payload_json'
+        ],
+        where: "group_id = ? AND turn_id = ? AND payload_json IS NOT NULL "
+            "AND event_type IN ('userMessage', 'turnStatus')",
+        whereArgs: [groupId, row['id']],
+        orderBy: 'sequence ASC',
+        limit: 3,
+      );
+    }
+    final markers = await batch.commit();
+    return [
+      for (var i = 0; i < rows.length; i++)
+        if (LocalChatHistory.readHistoryTurn(
+          rows[i],
+          (markers[i] as List).cast<Map<String, dynamic>>(),
+          beforeMessageId,
+        )
+            case final turn?)
+          turn,
+    ];
+  }
+
+  @override
+  Future<List<ChatEvent>> recentWebFetchEvents(
+    int groupId, {
+    required Set<int> turnIds,
+    required DateTime from,
+    required DateTime through,
+    required int limit,
+  }) async {
+    if (turnIds.isEmpty) return const [];
+    final db = await database;
+    final ids = List.filled(turnIds.length, '?').join(',');
+    final rows = await db.rawQuery('''
+      SELECT e.id, e.turn_id, e.group_id, e.sequence, e.event_type,
+             e.created_at, e.payload_json
+      FROM chat_events e
+      JOIN chat_turns t ON t.id = e.turn_id AND t.group_id = e.group_id
+      WHERE e.group_id = ? AND t.id IN ($ids) AND t.status = 'completed'
+        AND e.created_at BETWEEN ? AND ? AND e.event_type = 'toolResult'
+        AND length(e.payload_json) <= ?
+        AND instr(e.payload_json, ?) > 0 AND instr(e.payload_json, ?) > 0
+      ORDER BY e.created_at DESC, e.id DESC LIMIT ?
+    ''', [
+      groupId,
+      ...turnIds,
+      from.millisecondsSinceEpoch,
+      through.millisecondsSinceEpoch,
+      LocalChatHistory.webFetchPayloadLimit,
+      LocalChatHistory.webFetchNameToken,
+      LocalChatHistory.webFetchSuccessToken,
+      limit,
+    ]);
+    return rows.map(ChatEvent.fromMap).toList(growable: false);
+  }
+
+  @override
+  Stream<ChatMessage> messagesForSearch(int groupId,
+      {int? beforeMessageId}) async* {
+    final db = await database;
+    final cursor = await db.queryCursor(
+      'messages',
+      columns: LocalChatHistory.searchColumns,
+      where: "group_id = ? AND content_type = 'plainText' "
+          "AND role IN ('user', 'assistant')"
+          "${beforeMessageId == null ? '' : ' AND id < ?'}",
+      whereArgs: [groupId, if (beforeMessageId != null) beforeMessageId],
+      orderBy: 'timestamp DESC, id DESC',
+      bufferSize: 32,
+    );
+    try {
+      while (await cursor.moveNext()) {
+        final message = LocalChatHistory.searchBody(cursor.current);
+        if (message != null) yield message;
+      }
+    } finally {
+      // The consumer stops as soon as it has enough hits.
+      await cursor.close();
+    }
+  }
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async {
     try {
       final db = await database;
@@ -1198,6 +1705,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateMessage(int id, String newText) async {
     try {
       final db = await database;
@@ -1214,6 +1722,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateMessageReasoning(int id, String? reasoningContent) async {
     try {
       Logger.d(_tag, '更新消息推理内容 ID: $id');
@@ -1236,6 +1745,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<bool> testDatabaseConnection() async {
     try {
       final db = await database;
@@ -1266,6 +1776,7 @@ class DatabaseHelper implements ChatStorage {
     return decoded;
   }
 
+  @override
   Future<void> updateMessageStatus(int id, MessageStatus status) async {
     try {
       final db = await database;
@@ -1283,6 +1794,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> updateStructuredMessage(
     int id, {
     required String text,
@@ -1310,6 +1822,7 @@ class DatabaseHelper implements ChatStorage {
     }
   }
 
+  @override
   Future<void> deleteMessage(int id) async {
     try {
       Logger.w(_tag, '删除消息 ID: $id');

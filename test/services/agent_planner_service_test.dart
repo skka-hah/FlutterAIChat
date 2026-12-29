@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
@@ -9,18 +11,116 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
+import 'package:ai_chat/models/tool/tool_access_snapshot.dart';
 import 'package:ai_chat/models/tool/tool_argument_property.dart';
 import 'package:ai_chat/models/tool/tool_argument_schema.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
+import 'package:ai_chat/services/prompt/prompt_catalog.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
+import 'package:ai_chat/services/prompt/prompt_stage.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
+import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AgentPlannerService', () {
+    test('stop abandons a blocked planner and ignores late tool calls',
+        () async {
+      final llm = _BlockedPlannerLLM();
+      final traces = <PlannerRequestTraceEvent>[];
+      final events = <StreamingMessageEvent>[];
+      final retries = <LlmRetryProgress>[];
+      final service = AgentPlannerService(
+        llm: llm,
+        onPlannerRuntimeStream: events.add,
+        onPlannerRequestTrace: traces.add,
+        onPlannerRetryScheduled: retries.add,
+      );
+      final manager = AgentRunManager();
+      final run = manager.start(
+        groupId: 1,
+        execute: (run) async {
+          run.beginPlannerRequest();
+          final decision = await service.planNextDecision(
+            turn: _turn(),
+            transcript: [_userEvent()],
+            steps: const [],
+            config: ChatConfig(systemPrompt: '', run: run),
+            limits: const AgentLoopLimits(),
+            carriers: const [],
+            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            currentTurnRunning: true,
+          );
+          expect(decision, isNull);
+          run.endPlannerRequest();
+          return AgentRunOutcome.cancelled;
+        },
+      )!;
+      await llm.started.future.timeout(const Duration(seconds: 3));
+      try {
+        expect(manager.cancel(run.runId), isTrue);
+        expect(await run.done.timeout(const Duration(milliseconds: 500)),
+            AgentRunOutcome.cancelled);
+      } finally {
+        llm.release.complete();
+      }
+      await pumpEventQueue();
+      expect(retries, isEmpty);
+      expect(events, isEmpty);
+      expect(traces.map((trace) => trace.stage), [
+        PlannerRequestTraceStage.requestStarted,
+        PlannerRequestTraceStage.requestCompleted,
+      ]);
+      expect(traces.last.toolName, isNull);
+    });
+
+    test('history boundary is ephemeral and respects tool visibility', () async {
+      const hint = 'Earlier history is outside the window.';
+      final llm = _NativeDecisionLLM(
+        decision: const ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: 'ok',
+          providerState: {},
+          isTerminal: true,
+        ),
+      );
+      const carriers = [SyntheticCarrier.user('What was the original limit?')];
+      for (final blocked in [true, false]) {
+        final service = AgentPlannerService(
+          llm: llm,
+          toolPolicyService: _HistoryPolicy(blocked),
+          availableTools: const [
+            ToolDefinition(
+              name: 'search_chat_history',
+              title: 'History',
+              descriptionForModel: 'Find missing history.',
+            ),
+          ],
+        );
+        await service.planNextDecision(
+          turn: _turn(),
+          transcript: [_userEvent()],
+          steps: const [],
+          config: ChatConfig(systemPrompt: ''),
+          limits: const AgentLoopLimits(),
+          carriers: carriers,
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: true,
+          historyReminder: hint,
+        );
+        expect(llm.lastMessages.where((m) => m.text == hint),
+            hasLength(blocked ? 0 : 1));
+        expect(llm.lastCarriers.last, same(carriers.single));
+        expect(llm.lastToolOptions, hasLength(blocked ? 0 : 1));
+      }
+    });
+
     test(
         'planNextDecision uses a minimal planner prompt instead of rendering tool policies',
         () async {
@@ -42,6 +142,7 @@ void main() {
       );
       final service = AgentPlannerService(
         llm: llm,
+        promptBuilder: const PromptBuilderService(catalog: _StageProbe()),
         toolPolicyService: policyService,
         availableTools: const [
           ToolDefinition(
@@ -74,7 +175,11 @@ void main() {
         turn: _turn(),
         transcript: [_userEvent()],
         steps: const [],
-        config: ChatConfig(systemPrompt: ''),
+        config: ChatConfig(
+          systemPrompt: '',
+          promptLocale: PromptLocale.chinese,
+          userSystemPrompt: 'Include measurements in both units.',
+        ),
         limits: const AgentLoopLimits(),
         carriers: const [
           SyntheticCarrier.user('继续完成方案'),
@@ -87,9 +192,25 @@ void main() {
         currentTurnRunning: false,
       );
 
-      expect(llm.lastConfig?.systemPrompt, contains('next best action'));
-      expect(llm.lastConfig?.systemPrompt, contains('Answer directly'));
-      expect(llm.lastConfig?.systemPrompt, isNot(contains('create_reminder')));
+      final prompt = llm.lastConfig!.systemPrompt;
+      final systems = llm.lastCarriers.whereType<SyntheticCarrier>().where(
+            (item) => item.role == SyntheticRole.system,
+          );
+      expect(systems, hasLength(1));
+      expect(llm.lastCarriers.first, same(systems.single));
+      expect(systems.single.content, prompt);
+      expect(prompt, contains('[planner/chinese]'));
+      // A tool result may be followed by either another call or a direct
+      // answer. Both need the same user-facing guidance in the system prefix.
+      expect('[communication/chinese]'.allMatches(systems.single.content),
+          hasLength(1));
+      expect('Include measurements in both units.'.allMatches(prompt),
+          hasLength(1));
+      // Tool descriptions belong to the available tools, not the system text.
+      final reminder = llm.lastToolOptions!
+          .singleWhere((option) => option.name == 'create_reminder');
+      expect(reminder.description, '当用户明确要求提醒时使用。');
+      expect(prompt, isNot(contains(reminder.description)));
     });
 
     test(
@@ -251,10 +372,12 @@ void main() {
         currentTurnRunning: false,
       );
 
-      expect(
-        llm.lastConfig?.systemPrompt,
-        isNot(contains('# Active skill:')),
+      final configured = const PromptBuilderService().buildSystemPrompt(
+        stage: PromptStage.planner,
       );
+      expect(llm.lastConfig?.systemPrompt, configured);
+      expect(llm.lastCarriers.whereType<SyntheticCarrier>().last.content,
+          'Please help with Android edge-to-edge');
     });
 
     test(
@@ -451,12 +574,20 @@ void main() {
         currentTurnRunning: false,
       );
 
-      expect(llm.lastConfig?.systemPrompt, contains('next best action'));
-      expect(llm.lastConfig?.systemPrompt,
-          isNot(contains('Do not repeat the same tool call')));
-      expect(
-          llm.lastMessages.map((message) => message.text), contains('已读取网页正文'));
-      expect(llm.lastMessages.map((message) => message.text), contains('读取失败'));
+      // Two tool outcomes must remain distinct from the reusable stage rules.
+      final prompt = llm.lastConfig!.systemPrompt;
+      expect(prompt, contains(const PromptCatalog()
+          .stageDelta(PromptStage.planner, PromptLocale.english).trim()));
+      final results = llm.lastCarriers.whereType<SyntheticCarrier>().where(
+            (item) => item.role == SyntheticRole.toolResult,
+          );
+      expect(results.map((item) => (item.toolCallId, item.content)), [
+        ('call_web_1', '已读取网页正文'),
+        ('call_web_2', '读取失败'),
+      ]);
+      for (final result in results) {
+        expect(prompt, isNot(contains(result.content)));
+      }
     });
 
     test('planNextDecision projects ask-user transcript into chat-safe roles',
@@ -575,7 +706,7 @@ void main() {
       );
 
       expect(
-        llm.lastMessages
+        llm.lastMessages.skip(1)
             .map((message) => '${message.role.name}:${message.text}'),
         [
           'user:帮我确认应该用什么本地存储',
@@ -641,7 +772,7 @@ void main() {
       );
 
       expect(
-        llm.lastMessages.single.text,
+        llm.lastMessages.skip(1).single.text,
         'Edit path: agent/my_hobbies.md\n已编辑文件：agent/my_hobbies.md',
       );
     });
@@ -753,7 +884,7 @@ void main() {
       expect(decision.diagnosticCode, isNull);
       expect(decision.isTerminal, isFalse);
       expect(llm.lastToolOptions, isNotNull);
-      expect(llm.lastMessages.single.text, contains('帮我确认数据库版本'));
+      expect(llm.lastMessages.skip(1).single.text, contains('帮我确认数据库版本'));
     });
 
     test('planNextDecision preserves visible reasoning on tool decisions',
@@ -976,7 +1107,7 @@ void main() {
 
       expect(decision, isNotNull);
       expect(decision!.toolCalls, isEmpty);
-      expect(decision.assistantMessage, contains('暂时无法规划'));
+      expect(decision.assistantMessage, contains('模型请求失败'));
       expect(decision.diagnosticCode, 'planner_request_failed');
       expect(decision.isTerminal, isTrue);
       expect(llm.nativeAttempts, 1);
@@ -1363,6 +1494,150 @@ void main() {
       });
       expect(decision.assistantMessage, '我先读取规格说明。');
       expect(decision.isTerminal, isFalse);
+    });
+
+    group('output-only delivery', () {
+      Future<ModelTurnDecision> plan(List<ModelToolCall> calls) async {
+        final input = ModelTurnDecision(
+          toolCalls: calls,
+          assistantMessage: '正在准备',
+          providerState: const {'response_id': 'resp_a'},
+          isTerminal: false,
+        );
+        final service = AgentPlannerService(
+          llm: _NativeDecisionLLM(decision: input),
+          toolPolicyService: _AllowPlannerTools(),
+          availableTools: const [
+            ToolDefinition(name: 'generate_image'),
+            ToolDefinition(name: 'create_visualization'),
+            ToolDefinition(name: 'other'),
+          ],
+        );
+        final decision = await service.planNextDecision(
+          turn: _turn(),
+          transcript: [_userEvent()],
+          steps: const [],
+          config: ChatConfig(systemPrompt: ''),
+          limits: const AgentLoopLimits(),
+          carriers: const [],
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: false,
+        );
+        expect(decision!.providerState, same(input.providerState));
+        expect(decision.assistantMessage, input.assistantMessage);
+        expect(decision.isTerminal, isFalse);
+        return decision;
+      }
+
+      const image = ModelToolCall(
+        toolName: 'generate_image',
+        providerCallId: 'first',
+        arguments: {'prompt': 'river'},
+        sequence: 0,
+      );
+      const lastImage = ModelToolCall(
+        toolName: 'generate_image',
+        providerCallId: 'second',
+        arguments: {'final_delivery': true, 'prompt': 'river'},
+        sequence: 1,
+      );
+      const chart = ModelToolCall(
+        toolName: 'create_visualization',
+        providerCallId: 'third',
+        arguments: {'id': 'chart', 'source': '<svg/>', 'final_delivery': true},
+        sequence: 2,
+      );
+
+      test('delivery metadata alone cannot cause a second generation',
+          () async {
+        final decision = await plan([image, lastImage]);
+        expect(decision.toolCalls.single, same(image));
+        expect(decision.skippedToolCalls.single,
+            (call: lastImage, reason: 'duplicate_tool_call'));
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('skipped results are unique and never shadow retained IDs',
+          () async {
+        ModelToolCall missing(String? id) => ModelToolCall(
+              toolName: 'unavailable',
+              providerCallId: id,
+              arguments: const {},
+              sequence: 0,
+            );
+        final decision = await plan([
+          missing('first'),
+          image,
+          missing('first'),
+          missing(null),
+          missing(' '),
+          missing('other'),
+          missing(' other '),
+        ]);
+        expect(decision.toolCalls.single, same(image));
+        final skipped = decision.skippedToolCalls.single;
+        expect(skipped.call.providerCallId, 'other');
+        expect(skipped.reason, 'unsupported_tool');
+      });
+
+      test('a dropped duplicate invalidates delivery on a later call',
+          () async {
+        final decision = await plan([image, lastImage, chart]);
+        expect(decision.toolCalls.map((c) => c.providerCallId),
+            ['first', 'third']);
+        expect(decision.toolCalls.last.sequence, chart.sequence);
+        expect(decision.toolCalls.last.arguments,
+            {'id': 'chart', 'source': '<svg/>'});
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+        expect(chart.arguments['final_delivery'], isTrue);
+      });
+
+      test('explicit false and true refer to one artifact operation', () async {
+        final decision = await plan(const [
+          ModelToolCall(
+            toolName: 'create_visualization',
+            providerCallId: 'previous',
+            arguments: {
+              'final_delivery': false,
+              'source': '<svg/>',
+              'id': 'chart',
+            },
+            sequence: 0,
+          ),
+          chart,
+        ]);
+        expect(decision.toolCalls.single.providerCallId, 'previous');
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('stripping an unavailable call invalidates delivery', () async {
+        final decision = await plan(const [
+          ModelToolCall(toolName: 'unavailable', arguments: {}, sequence: 0),
+          lastImage,
+        ]);
+        expect(decision.toolCalls.single.arguments, image.arguments);
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('valid distinct calls retain the delivery choice', () async {
+        final decision = await plan([image, chart]);
+        expect(decision.toolCalls, [image, chart]);
+        expect(TurnDelivery.requested(decision.toolCalls), isTrue);
+      });
+
+      test('other tools retain parameters with the same name', () async {
+        final decision = await plan(const [
+          ModelToolCall(toolName: 'other', arguments: {}, sequence: 0),
+          ModelToolCall(
+            toolName: 'other',
+            arguments: {'final_delivery': true},
+            sequence: 1,
+          ),
+        ]);
+        expect(decision.toolCalls, hasLength(2));
+        expect(decision.toolCalls.last.arguments['final_delivery'], isTrue);
+        expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
     });
 
     test('planNextDecision passes visible tool schemas into native planner',
@@ -1894,12 +2169,16 @@ void main() {
         currentTurnRunning: false,
       );
 
-      final toolResultTexts = llm.lastMessages
-          .map((message) => message.text)
-          .where((text) =>
-              text.contains('fetch_webpage') || text.contains('web_search'))
+      // A system prompt may legitimately name the same tools. Check the
+      // actual continuation and the call association, not keyword frequency.
+      final calls = llm.lastCarriers.whereType<RawAssistantCarrier>().single;
+      final results = llm.lastCarriers
+          .skip(llm.lastCarriers.indexOf(calls) + 1)
+          .cast<SyntheticCarrier>()
           .toList();
-      expect(toolResultTexts, hasLength(4));
+      expect(results.map((c) => c.role), everyElement(SyntheticRole.toolResult));
+      expect(results.map((c) => c.toolCallId), ['call_00', 'call_01', 'call_02']);
+      final toolResultTexts = results.map((c) => c.content);
       expect(toolResultTexts.join('\n'),
           contains('fetch_webpage url: https://example.com/a'));
       expect(toolResultTexts.join('\n'), contains('页面 A 的正文摘要'));
@@ -2214,7 +2493,7 @@ void main() {
             contentBlockId: 'runtime_turn:tool:call_1',
             blockType: StreamingContentBlockType.toolUse,
             toolUseId: 'call_1',
-            toolName: 'create_artifact',
+            toolName: 'create_visualization',
           ),
         ],
       );
@@ -2255,7 +2534,6 @@ void main() {
         isA<StreamingContentBlockStartEvent>()
             .having((event) => event.messageId, 'messageId', 'runtime_turn'),
       );
-      expect(llm.listenerClearedAfterCall, isTrue);
     });
   });
 }
@@ -2290,9 +2568,37 @@ Future<ToolPolicyService> _createToolPolicyService() async {
   );
 }
 
+class _HistoryPolicy extends Fake implements ToolPolicyService {
+  _HistoryPolicy(this.blocked);
+  final bool blocked;
+
+  @override
+  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
+      ToolAccessSnapshot.fromLegacyDefinition(
+          definition: tool, isBlocked: blocked);
+}
+
+class _AllowPlannerTools extends Fake implements ToolPolicyService {
+  @override
+  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
+      ToolAccessSnapshot.autoRun(definition: tool);
+}
+
+class _StageProbe extends PromptCatalog {
+  const _StageProbe();
+
+  @override
+  String communication(PromptLocale locale) => '[communication/${locale.name}]';
+
+  @override
+  String stageDelta(PromptStage stage, PromptLocale locale) =>
+      '[${stage.name}/${locale.name}]';
+}
+
 class _NativeDecisionLLM implements BaseLLM {
   final ModelTurnDecision decision;
   List<ChatMessage> lastMessages = const [];
+  List<PlannerContextCarrier> lastCarriers = const [];
   ChatConfig? lastConfig;
   List<PlannerToolOption>? lastToolOptions;
 
@@ -2313,6 +2619,7 @@ class _NativeDecisionLLM implements BaseLLM {
     required List<PlannerToolOption> availableTools,
     void Function(LlmRetryProgress progress)? onRetryScheduled,
   }) async {
+    lastCarriers = List.unmodifiable(carriers);
     // Convert carriers to ChatMessages for legacy test assertions.
     lastMessages = [
       for (final c in carriers)
@@ -2452,8 +2759,47 @@ class _ThrowingNativePlannerLLM implements BaseLLM {
       'summary';
 }
 
-class _RuntimeStreamingDecisionLLM
-    implements BaseLLM, PlannerRuntimeStreamingCapable {
+class _BlockedPlannerLLM extends Fake implements BaseLLM {
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<ModelTurnDecision?> planTurnDecision({
+    required List<PlannerContextCarrier> carriers,
+    required ChatTurnProviderStyle activeApiStyle,
+    required bool currentTurnRunning,
+    required ChatConfig config,
+    required List<PlannerToolOption> availableTools,
+    void Function(LlmRetryProgress progress)? onRetryScheduled,
+  }) async {
+    started.complete();
+    await release.future;
+    onRetryScheduled?.call(const LlmRetryProgress(
+      label: 'late',
+      attempt: 1,
+      maxAttempts: 2,
+      delay: Duration.zero,
+      error: 'late',
+    ));
+    config.onPlannerRuntimeStream?.call(
+      const StreamingMessageStopEvent(messageId: 'stale'),
+    );
+    return const ModelTurnDecision(
+      assistantMessage: null,
+      toolCalls: [
+        ModelToolCall(
+          toolName: 'fetch_webpage',
+          arguments: {'url': 'https://example.com'},
+          sequence: 0,
+        ),
+      ],
+      providerState: {},
+      isTerminal: false,
+    );
+  }
+}
+
+class _RuntimeStreamingDecisionLLM implements BaseLLM {
   _RuntimeStreamingDecisionLLM({
     required this.decision,
     required this.runtimeEvents,
@@ -2461,8 +2807,6 @@ class _RuntimeStreamingDecisionLLM
 
   final ModelTurnDecision decision;
   final List<StreamingMessageEvent> runtimeEvents;
-  PlannerRuntimeStreamListener? _listener;
-  bool listenerClearedAfterCall = false;
 
   @override
   Map<String, dynamic> get config => const {};
@@ -2480,19 +2824,9 @@ class _RuntimeStreamingDecisionLLM
     void Function(LlmRetryProgress progress)? onRetryScheduled,
   }) async {
     for (final event in runtimeEvents) {
-      _listener?.call(event);
+      config.onPlannerRuntimeStream?.call(event);
     }
     return decision;
-  }
-
-  @override
-  void setPlannerRuntimeStreamListener(
-    PlannerRuntimeStreamListener? listener,
-  ) {
-    _listener = listener;
-    if (listener == null) {
-      listenerClearedAfterCall = true;
-    }
   }
 
   @override

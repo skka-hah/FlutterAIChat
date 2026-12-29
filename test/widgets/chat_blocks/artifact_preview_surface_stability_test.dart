@@ -1,3 +1,8 @@
+import 'dart:convert';
+
+import 'package:ai_chat/services/artifact/artifact_theme_token_mapper.dart';
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,8 +63,11 @@ void main() {
   Widget buildSurface({
     required String? source,
     bool isRuntimePreview = false,
+    ThemeData? theme,
   }) {
     return MaterialApp(
+      theme: theme,
+      themeAnimationDuration: Duration.zero,
       home: Scaffold(
         body: ArtifactPreviewSurface(
           artifactId: 'artifact-1',
@@ -72,6 +80,183 @@ void main() {
       ),
     );
   }
+
+  testWidgets('theme changes isolate unfinished runtime document callbacks',
+      (tester) async {
+    platform.autoCompletePageLoads = false;
+    Widget page(ThemeData theme) => buildSurface(
+          source: '<p>pending</p>',
+          isRuntimePreview: true,
+          theme: theme,
+        );
+    await tester.pumpWidget(page(AppTheme.light()));
+    final first = platform.controllers.single;
+    await tester.pumpWidget(page(AppTheme.dark()));
+    await tester.pump();
+    expect(platform.controllers, hasLength(2));
+    final second = platform.controllers.last;
+    String background(AppThemeSpec spec) {
+      const key = '--app-artifact-page-bg';
+      return '$key: ${ArtifactThemeTokenMapper.fromSpec(spec)[key]};';
+    }
+
+    final light = background(AppThemeSpec.light());
+    final dark = background(AppThemeSpec.dark());
+    expect(light, isNot(dark));
+    expect(first.loadedHtmlStrings.single, contains(light));
+    expect(second.loadedHtmlStrings.single, contains(dark));
+    expect(second.loadedHtmlStrings.single, isNot(contains(light)));
+    first.firePageFinished();
+    first.fireWebResourceError(const WebResourceError(
+      errorCode: -2,
+      description: 'retired document',
+      isForMainFrame: true,
+    ));
+    await tester.pump();
+    expect(first.runJavaScriptReturningResultCalls, isEmpty);
+    expect(second.runJavaScriptReturningResultCalls, isEmpty);
+    expect(find.textContaining('Preview unavailable'), findsNothing);
+    second.firePageFinished();
+    second.firePageFinished();
+    await tester.pump();
+    expect(second.runJavaScriptReturningResultCalls, hasLength(1));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a permanently broken runtime host rebuilds once then stops',
+      (tester) async {
+    platform.javaScriptResultHandler = (_) => 'no-apply-function';
+    Widget page(String value) =>
+        buildSurface(source: '<p>$value</p>', isRuntimePreview: true);
+    await tester.pumpWidget(page('broken'));
+    for (var tick = 0; tick < 12; tick++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    // Each controller gets its initial attempt and three retries.
+    expect(platform.controllers, hasLength(2));
+    for (final controller in platform.controllers) {
+      expect(controller.runJavaScriptReturningResultCalls, hasLength(4));
+    }
+    platform.javaScriptResultHandler = (_) => 'success';
+    await tester.pumpWidget(page('fresh'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(platform.controllers.last.runJavaScriptReturningResultCalls,
+        hasLength(5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a burst of runtime edits applies only the newest markup',
+      (tester) async {
+    Widget page(String value) =>
+        buildSurface(source: value, isRuntimePreview: true);
+    await tester.pumpWidget(page('<p>first</p>'));
+    await tester.pump();
+    final calls = platform.controllers.single.runJavaScriptReturningResultCalls;
+    expect(calls, hasLength(1));
+    await tester.pumpWidget(page('<p>skipped</p>'));
+    await tester.pump(const Duration(milliseconds: 20));
+    const latest = '<p>已更新</p>';
+    await tester.pumpWidget(page(latest));
+    expect(calls, hasLength(1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls, hasLength(2));
+    expect(calls.last, contains(base64Encode(utf8.encode(latest))));
+    await tester.pumpWidget(page(latest));
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls, hasLength(2));
+    expect(platform.controllers, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('document replacement cancels the previous delayed height',
+      (tester) async {
+    await tester.pumpWidget(buildSurface(source: '<div>first</div>'));
+    await tester.pumpAndSettle();
+    final channel =
+        platform.controllers.single.javaScriptChannels['ArtifactHeight']!;
+    void report(int height) =>
+        channel.onMessageReceived(JavaScriptMessage(message: '$height'));
+    double height() =>
+        tester.getSize(find.byType(ArtifactPreviewSurface)).height;
+
+    report(490);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(height(), 490);
+    report(280);
+    await tester.pumpWidget(
+      buildSurface(source: '<div>next</div>', isRuntimePreview: true),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(height(), 490);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('deferred HTML mounts keep the measured height of their own call',
+      (tester) async {
+    final bucket = PageStorageBucket();
+    Widget page(String call, {bool loading = false}) => MaterialApp(
+          home: Scaffold(
+            body: PageStorage(
+              bucket: bucket,
+              child: ArtifactPreviewSurface(
+                key: ValueKey(call),
+                artifactId: loading ? 'runtime-artifact' : 'saved',
+                turnId: 'turn',
+                providerCallId: call,
+                waitForInteractiveContent: true,
+                source: loading ? null : '<div>saved</div>',
+                sourcePath: 'inline://page',
+                isRuntimePreview: loading,
+              ),
+            ),
+          ),
+        );
+    double height() =>
+        tester.getSize(find.byType(ArtifactPreviewSurface)).height;
+    await tester.pumpWidget(page('a'));
+    await tester.pump();
+    final initial = height();
+    platform.controllers.single.javaScriptChannels['ArtifactHeight']!
+        .onMessageReceived(const JavaScriptMessage(message: '520'));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(height(), 520);
+
+    await tester.pumpWidget(page('b', loading: true));
+    expect(height(), initial);
+    await tester.pumpWidget(page('a', loading: true));
+    expect(height(), 520);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'a final resize can shrink, grow, or return to the current '
+      'height before the debounce expires', (tester) async {
+    await tester.pumpWidget(buildSurface(source: '<div>doc</div>'));
+    await tester.pumpAndSettle();
+    final channel =
+        platform.controllers.single.javaScriptChannels['ArtifactHeight']!;
+    void report(int height) =>
+        channel.onMessageReceived(JavaScriptMessage(message: '$height'));
+    double height() =>
+        tester.getSize(find.byType(ArtifactPreviewSurface)).height;
+    final initial = height();
+    report(480);
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(height(), initial);
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(height(), 480);
+
+    report(250);
+    await tester.pump(const Duration(milliseconds: 50));
+    report(480);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(height(), 480);
+
+    report(250);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(height(), 250);
+  });
 
   testWidgets('sub-resource error keeps the preview alive',
       (WidgetTester tester) async {

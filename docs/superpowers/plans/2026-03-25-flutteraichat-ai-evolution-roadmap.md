@@ -1,5 +1,7 @@
 # FlutterAIChat AI 演进路线图实施计划
 
+> 早期路线记录。原有 DeepSeek 专用实现已移除。查看[现行模型接入方式](../../architecture/provider-adapter-runtime-and-live-matrix.md)与[当前待办](../../feature_todo.md)。
+
 > **给执行型 Agent 的说明：** 实施本计划时，必须使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 子技能，并按任务逐项推进。步骤统一使用复选框语法 `- [ ]` 进行跟踪。
 
 **目标：** 将 FlutterAIChat 从一个以聊天为主的客户端，逐步升级为一个具备类型化响应、工具执行、可观测性、最小可用 RAG 能力，以及至少一项差异化多模态能力的移动端 AI 助手。
@@ -42,7 +44,7 @@
 
 ## 必须优先处理的跨阶段事项
 
-- [ ] 在任何公开演示或分享前，先把 [deepseek_llm.dart](/C:/DiskD/AndroidSpace/FlutterAIChat/lib/models/llm/deepseek_llm.dart) 中硬编码的 API Key 移除。
+- [ ] 在任何公开演示或分享前，先把 `lib/models/llm/deepseek_llm.dart`（已移除） 中硬编码的 API Key 移除。
 - [ ] 每完成一个阶段后，都执行 `flutter analyze` 和有针对性的 `flutter test`。
 - [ ] 数据库迁移必须保持前向兼容，不能破坏现有本地聊天历史。
 - [ ] 所有 schema 和 UI 改动优先采用“增量字段 + 回退渲染”方案，确保旧消息仍能正常显示。
@@ -64,7 +66,7 @@
 - [ ] 扩展 `ChatMessage`，让它能承载类型化消息元数据，例如 `contentType`、`payloadJson`、可选的 `referenceJson`。
 - [ ] 补齐序列化/反序列化逻辑，保证老数据在没有新字段时默认仍按 `plainText` 处理。
 - [ ] 将 SQLite schema 从版本 `5` 升级到 `6`，只增加字段，不替换现有 `text` 字段。
-- [ ] 更新 [chat_message_list.dart](/C:/DiskD/AndroidSpace/FlutterAIChat/lib/widgets/chat_message_list.dart)，按 `contentType` 分发渲染，同时保留 Markdown 作为默认回退路径。
+- [ ] 更新 [chat_message_list.dart](../../../lib/widgets/chat_message_list.dart)，按 `contentType` 分发渲染，同时保留 Markdown 作为默认回退路径。
 - [ ] 补测试，验证旧版纯文本消息、新版结构化消息和失败消息都能安全渲染。
 - [ ] 使用 `flutter test test/models/chat_message_test.dart test/database/database_helper_test.dart test/widgets/chat_message_list_test.dart` 验证。
 - [ ] 运行 `flutter analyze`。
@@ -95,7 +97,7 @@
 - [ ] 这个能力先通过一个显式入口暴露，例如消息长按菜单中的“结构化整理”，或页面操作菜单中的一个入口。
 - [ ] 结构化解析失败时必须保留原始文本回答，绝不把原始 JSON 直接展示给用户。
 - [ ] 使用 `flutter test test/services/response_parser_service_test.dart test/widgets/structured_summary_card_widget_test.dart` 验证。
-- [ ] 在 [chat_page.dart](/C:/DiskD/AndroidSpace/FlutterAIChat/lib/pages/chat_page.dart) 上手动验证：解析失败时，仍能按普通 Markdown 正常显示。
+- [ ] 在 [chat_page.dart](../../../lib/pages/chat_page.dart) 上手动验证：解析失败时，仍能按普通 Markdown 正常显示。
 
 **验收标准：**
 - 用户可以完整走通一个结构化输出场景。

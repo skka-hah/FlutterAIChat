@@ -102,7 +102,7 @@ void main() {
     expect(find.text('64%'), findsOneWidget);
   });
 
-  testWidgets('tap hit area is at least 32x32 and invokes onTap once', (
+  testWidgets('tap hit area is at least 44x44 and invokes onTap once', (
     tester,
   ) async {
     var taps = 0;
@@ -115,11 +115,12 @@ void main() {
       ),
     );
 
+    expect(find.byTooltip('查看上下文用量'), findsOneWidget);
     final hitSize = tester.getSize(
       find.byKey(const ValueKey('context-window-usage-indicator')),
     );
-    expect(hitSize.width, greaterThanOrEqualTo(32));
-    expect(hitSize.height, greaterThanOrEqualTo(32));
+    expect(hitSize.width, greaterThanOrEqualTo(44));
+    expect(hitSize.height, greaterThanOrEqualTo(44));
 
     await tester
         .tap(find.byKey(const ValueKey('context-window-usage-indicator')));

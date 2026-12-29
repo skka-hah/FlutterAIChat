@@ -3,6 +3,9 @@ import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+
+import '../../helpers/fake_webview_platform.dart';
 
 void main() {
   testWidgets('emits surface lifecycle events on init update and dispose',
@@ -133,6 +136,40 @@ void main() {
           .where((event) => event.event == 'runtime_restart_host_rebuild'),
       hasLength(1),
     );
+  });
+  testWidgets('script diagnostics retain only known categories and numbers',
+      (tester) async {
+    final platform = FakeWebViewPlatform();
+    WebViewPlatform.instance = platform;
+    final recorder = FakeArtifactRenderSessionRecorder();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ArtifactPreviewSurface(
+          artifactId: 'artifact-1',
+          source: '<p>Text</p>',
+          sourcePath: 'test://artifact',
+          isRuntimePreview: false,
+          sessionRecorder: recorder,
+        ),
+      ),
+    ));
+    await tester.pump();
+    final send = platform.controllers.single
+        .javaScriptChannels['ArtifactRenderState']!.onMessageReceived;
+    send(const JavaScriptMessage(
+        message:
+            '{"event":"script_issue","kind":"untrusted","message":"secret"}'));
+    send(const JavaScriptMessage(
+        message:
+            '{"event":"script_issue","kind":"syntax","line":8,"column":"secret","message":"secret"}'));
+    final issue = recorder.surfaceLifecycleEvents
+        .where((e) => e.event == 'script_issue')
+        .single
+        .data;
+    expect(issue['kind'], 'syntax');
+    expect(issue['line'], 8);
+    expect(issue.containsKey('column'), isFalse);
+    expect(issue.containsKey('message'), isFalse);
   });
 }
 

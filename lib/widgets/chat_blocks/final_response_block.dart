@@ -2,13 +2,19 @@ import 'dart:async';
 
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
+import 'package:ai_chat/services/presentation/turn_sources.dart';
 import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
-import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
+import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_selection.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_sources_menu.dart';
 import 'package:ai_chat/widgets/chat_blocks/reasoning_section.dart';
 import 'package:ai_chat/widgets/chat_timeline/stable_markdown_block.dart';
+import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,9 +40,27 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   final String? markdownCacheKey;
   final ValueChanged<bool>? onReasoningExpansionChanged;
 
+  /// Receives a reader-selected excerpt, never the unselected answer.
+  final ValueChanged<String>? onQuote;
+
+  /// Returns an interrupted or failed request to the composer for review.
+  final VoidCallback? onEditPrompt;
+
+  /// Prepare a new, editable continuation after process interruption.
+  final VoidCallback? onContinueInterrupted;
+
+  /// Opens the existing model menu without retrying the failed request.
+  final VoidCallback? onChooseModel;
+
+  /// Sources for the optional sheet, independent of the answer text.
+  final AnswerReferences? references;
+
   /// True while SSE deltas are still arriving. Drives cursor visibility and
   /// reasoning default expansion; never changes which widget renders the body.
   final bool isStreaming;
+
+  /// Intermediate planner messages can share this layout without rich content.
+  final bool components;
 
   /// Optional streaming trace correlation, only used while [isStreaming].
   final String? streamTraceId;
@@ -49,7 +73,13 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.reasoningText,
     this.markdownCacheKey,
     this.onReasoningExpansionChanged,
+    this.onQuote,
+    this.onEditPrompt,
+    this.onContinueInterrupted,
+    this.onChooseModel,
+    this.references,
     this.isStreaming = false,
+    this.components = true,
     this.streamTraceId,
     this.streamTurnId,
   });
@@ -58,93 +88,177 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   ConsumerState<FinalResponseBlock> createState() => _FinalResponseBlockState();
 }
 
-class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
+class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
+    with WidgetsBindingObserver {
+  static final _nonWhitespace = RegExp(r'\S');
+  GlobalKey? _markdownKey;
+  ScrollPosition? _waitingForScroll;
+  bool _frameScheduled = false;
+  bool _waitingForResume = false;
+  bool _pendingVisibility = true;
   bool _hasReportedFirstVisible = false;
-  String _lastReportedText = '';
   bool _isCopied = false;
   Timer? _copiedResetTimer;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.isStreaming) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _reportVisibilityStages();
-      });
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleVisibilityCheck();
   }
 
   @override
   void didUpdateWidget(covariant FinalResponseBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.isStreaming) {
-      return;
-    }
-    if (oldWidget.text != widget.text ||
-        oldWidget.streamTraceId != widget.streamTraceId ||
+    if (oldWidget.streamTraceId != widget.streamTraceId ||
         oldWidget.streamTurnId != widget.streamTurnId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _reportVisibilityStages();
-      });
+      _hasReportedFirstVisible = false;
+      _pendingVisibility = true;
     }
+    if (oldWidget.text != widget.text || !oldWidget.isStreaming) {
+      _pendingVisibility = true;
+    }
+    _scheduleVisibilityCheck();
   }
 
   @override
   void dispose() {
+    _stopWaiting();
     _copiedResetTimer?.cancel();
     super.dispose();
   }
 
-  void _reportVisibilityStages() {
-    if (!mounted) {
-      return;
-    }
-    final traceId = widget.streamTraceId?.trim();
-    final turnId = widget.streamTurnId?.trim();
-    final text = widget.text.trim();
-    if (traceId == null ||
-        traceId.isEmpty ||
-        turnId == null ||
-        turnId.isEmpty ||
-        text.isEmpty) {
-      return;
-    }
-    final recorder = ref.read(streamingTraceRecorderProvider.notifier);
-    final now = DateTime.now();
-    if (!_hasReportedFirstVisible) {
-      _hasReportedFirstVisible = true;
-      _lastReportedText = widget.text;
-      recorder.recordStage(
-        traceId: traceId,
-        turnId: turnId,
-        stage: StreamingTraceStage.uiFirstVisible,
-        timestamp: now,
-        details: {
-          'source': 'final_response_text',
-          'textLength': widget.text.length,
-          'previewText': widget.text,
-        },
-      );
-      return;
-    }
-    if (_lastReportedText != widget.text) {
-      _lastReportedText = widget.text;
-      recorder.recordStage(
-        traceId: traceId,
-        turnId: turnId,
-        stage: StreamingTraceStage.uiUpdated,
-        timestamp: now,
-        details: {
-          'source': 'final_response_text',
-          'textLength': widget.text.length,
-          'previewText': widget.text,
-        },
-      );
+  void _stopWaiting() {
+    _waitingForScroll?.removeListener(_scheduleVisibilityCheck);
+    _waitingForScroll = null;
+    if (_waitingForResume) {
+      WidgetsBinding.instance.removeObserver(this);
+      _waitingForResume = false;
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _scheduleVisibilityCheck();
+  }
+
+  void _scheduleVisibilityCheck() {
+    if (!widget.isStreaming ||
+        (widget.streamTraceId?.trim().isEmpty ?? true) ||
+        (widget.streamTurnId?.trim().isEmpty ?? true) ||
+        !_nonWhitespace.hasMatch(widget.text)) {
+      _pendingVisibility = false;
+      _stopWaiting();
+      return;
+    }
+    if (!_pendingVisibility || _frameScheduled) return;
+    _markdownKey ??= GlobalKey();
+    _frameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _frameScheduled = false;
+      if (mounted && _pendingVisibility) _reportVisibilityStages();
+    });
+  }
+
+  // Check only the Markdown box's paint path. Cached list rows, Offstage and
+  // a visible title above a clipped answer do not count as visible text.
+  bool _bodyVisible() {
+    final box = _markdownKey?.currentContext?.findRenderObject();
+    if (box is! RenderBox ||
+        !box.attached ||
+        !box.hasSize ||
+        box.size.isEmpty) {
+      return false;
+    }
+    RenderObject anchor = box;
+    var bounds = box.paintBounds;
+    for (RenderObject child = box;
+        child.parent != null;
+        child = child.parent!) {
+      final parent = child.parent!;
+      if (!parent.paintsChild(child)) return false;
+      final clip = parent.describeApproximatePaintClip(child) ??
+          (parent.parent == null ? parent.paintBounds : null);
+      if (clip == null) continue;
+      bounds = MatrixUtils.transformRect(anchor.getTransformTo(parent), bounds);
+      if (!bounds.isFinite || !bounds.overlaps(clip)) return false;
+      bounds = bounds.intersect(clip);
+      anchor = parent;
+    }
+    return true;
+  }
+
+  void _reportVisibilityStages() {
+    final binding = WidgetsBinding.instance;
+    if (binding.lifecycleState != null &&
+        binding.lifecycleState != AppLifecycleState.resumed) {
+      if (!_waitingForResume) binding.addObserver(this);
+      _waitingForResume = true;
+      return;
+    }
+    if (!_bodyVisible()) {
+      // A buffered answer can scroll into view without another model delta.
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != _waitingForScroll) {
+        _stopWaiting();
+        _waitingForScroll = position;
+        position?.addListener(_scheduleVisibilityCheck);
+      }
+      return;
+    }
+    _stopWaiting();
+    _pendingVisibility = false;
+    final traceId = widget.streamTraceId!.trim();
+    final turnId = widget.streamTurnId!.trim();
+    final recorder = ref.read(selectedStreamingTraceNotifierProvider);
+    final trace = recorder.activeSnapshot;
+    if (trace != null &&
+        (trace.traceId != traceId ||
+            trace.turnId != turnId ||
+            trace.status != StreamingTraceLifecycleStatus.running)) {
+      return;
+    }
+    // A recycled row can rejoin an already-visible answer.
+    final first = !_hasReportedFirstVisible &&
+        !(trace?.entries.any((entry) =>
+                entry.stage == StreamingTraceStage.uiFirstVisible &&
+                entry.details['source'] == 'final_response_text') ??
+            false);
+    _hasReportedFirstVisible = true;
+    recorder.recordStage(
+      traceId: traceId,
+      turnId: turnId,
+      stage: first
+          ? StreamingTraceStage.uiFirstVisible
+          : StreamingTraceStage.uiUpdated,
+      timestamp: DateTime.now(),
+      details: {
+        'source': 'final_response_text',
+        'textLength': widget.text.length,
+        // First-visible timing is persisted. Preview text is runtime-only.
+        if (!first)
+          'previewText': String.fromCharCodes(widget.text.runes.take(48)),
+      },
+    );
+  }
+
+  String get _readableText =>
+      widget.components ? readableAnswer(widget.text) : widget.text;
+
+  Future<void> _pickExcerpt() async {
+    final original = widget;
+    final excerpt = await pickAnswerExcerpt(context, _readableText);
+    if (!mounted ||
+        excerpt == null ||
+        widget.isStreaming ||
+        widget.markdownCacheKey != original.markdownCacheKey ||
+        widget.text != original.text) {
+      return;
+    }
+    widget.onQuote?.call(excerpt);
+  }
+
   Future<void> _copyAnswerBody() async {
-    await Clipboard.setData(ClipboardData(text: widget.text));
+    await Clipboard.setData(ClipboardData(text: _readableText));
     if (!mounted) {
       return;
     }
@@ -166,6 +280,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
     final hasReasoning = (widget.reasoningText ?? '').trim().isNotEmpty;
     final showTitle = widget.title.trim().isNotEmpty && widget.title != '最终回答';
     final showCopyButton = !widget.isStreaming && widget.text.trim().isNotEmpty;
+    final references = widget.isStreaming ? null : widget.references;
 
     // Streaming and completed phases render the exact same Markdown subtree
     // so takeover is a pure text update with no visual transition. The
@@ -174,9 +289,60 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
     final stableMarkdown = StableMarkdownBlock(
       cacheKey: widget.markdownCacheKey ??
           'final:${widget.title.trim()}:${widget.text.hashCode}',
-      child: FlutterMarkdownImpl(
-        data: widget.text,
-        selectable: true,
+      child: AnswerSelection(
+        onQuote: widget.isStreaming ? null : widget.onQuote,
+        footer: (hasSelection, quoteSelection) => !showCopyButton
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: EdgeInsets.only(top: spacing.xxs),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    AnswerActionButton.action(
+                      action: _isCopied ? AppChatIcon.copied : AppChatIcon.copy,
+                      onPressed: _copyAnswerBody,
+                    ),
+                    if (widget.components && widget.onEditPrompt == null)
+                      ReadAnswerButton(
+                        answerId: widget.markdownCacheKey,
+                        text: () => _readableText,
+                      ),
+                    if (widget.onQuote != null)
+                      AnswerActionButton.action(
+                        action: AppChatIcon.quote,
+                        onPressed: hasSelection ? quoteSelection : _pickExcerpt,
+                      ),
+                    if (references != null && references.sources.isNotEmpty)
+                      AnswerSourcesMenu(sources: references.sources),
+                    if (widget.onContinueInterrupted != null)
+                      AnswerActionButton(
+                        tooltip: '准备继续上次任务',
+                        icon: Icons.play_circle_outline_rounded,
+                        onPressed: widget.onContinueInterrupted!,
+                      ),
+                    if (widget.onChooseModel != null)
+                      AnswerActionButton(
+                        tooltip: '切换模型',
+                        icon: Icons.swap_horiz_rounded,
+                        onPressed: widget.onChooseModel!,
+                      ),
+                    if (widget.onEditPrompt != null)
+                      AnswerActionButton(
+                        tooltip: '重新编辑问题',
+                        icon: Icons.edit_outlined,
+                        onPressed: widget.onEditPrompt!,
+                      ),
+                  ],
+                ),
+              ),
+        child: ComponentPhase(
+          streaming: widget.isStreaming,
+          child: FlutterMarkdownImpl(
+            key: _markdownKey,
+            data: widget.text,
+            components: widget.components,
+          ),
+        ),
       ),
     );
 
@@ -186,9 +352,9 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
       opacity: 1,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          spacing.md - 1,
+          spacing.sm,
           0,
-          spacing.md - 1,
+          spacing.sm,
           spacing.xxs,
         ),
         child: SizedBox(
@@ -216,70 +382,9 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock> {
                   onExpansionChanged: widget.onReasoningExpansionChanged,
                 ),
               stableMarkdown,
-              if (showCopyButton) ...[
-                SizedBox(height: spacing.xs),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: _FinalResponseCopyButton(
-                    isCopied: _isCopied,
-                    onPressed: _copyAnswerBody,
-                  ),
-                ),
-              ],
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _FinalResponseCopyButton extends StatelessWidget {
-  const _FinalResponseCopyButton({
-    required this.isCopied,
-    required this.onPressed,
-  });
-
-  final bool isCopied;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return Tooltip(
-      message: '复制全文',
-      child: TextButton.icon(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          minimumSize: Size.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-          foregroundColor: isCopied
-              ? colors.markdown.copySuccessAccent
-              : colors.secondaryText.withValues(alpha: 0.8),
-        ),
-        icon: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          child: Icon(
-            isCopied ? Icons.check : Icons.copy_outlined,
-            key: ValueKey<bool>(isCopied),
-            size: 14,
-          ),
-        ),
-        label: Text(
-          isCopied ? '已复制' : '复制',
-          style: AppTypography.uiStyle(
-            color: isCopied
-                ? colors.markdown.copySuccessAccent
-                : colors.secondaryText.withValues(alpha: 0.8),
-            fontSize: 11.5,
-            fontWeight: FontWeight.w500,
-            height: 1.0,
-          ),
-        ),
-        iconAlignment: IconAlignment.start,
       ),
     );
   }

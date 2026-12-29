@@ -11,12 +11,11 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/debug/debug_cache_panel_projection.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
-import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/configurable_http_llm.dart';
-import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
@@ -30,22 +29,31 @@ import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
+import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
+import 'package:ai_chat/services/skills/skill_runtime_service.dart';
+import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
+import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
+import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/widgets.dart';
@@ -89,90 +97,43 @@ class ChatSendLiveTestHarness {
   })  : _workspaceRoots = workspaceRoots,
         _llmTraceEntries = llmTraceEntries;
 
+  /// Check opt-in before reading configuration or creating local test state.
   static Future<ChatSendLiveTestHarness> bootstrap({
-    String? providerId,
-    ChatTurnProviderStyle? providerStyle,
+    required ChatTurnProviderStyle providerStyle,
+    bool enableArtifacts = false,
+    bool enablePreviewProjection = false,
+    Map<String, String> skillFixtures = const {},
   }) async {
+    if (!isHeadlessLiveEnabled(providerStyle)) {
+      throw StateError(
+          'Headless live provider not enabled for $providerStyle.');
+    }
+    final localDefaults = loadInjectedLocalDefaults();
+    final selection = selectHeadlessLiveProvider(
+      defaults: localDefaults,
+      style: providerStyle,
+    );
+    final selectedProvider = selection.provider;
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     WidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
-    final localDefaults = loadInjectedLocalDefaults();
     final settingsRepository = AppSettingsRepository(
       preferences,
       localDefaultsLoader: () async => localDefaults,
     );
-    if (localDefaults != null) {
-      for (final provider in localDefaults.providers) {
-        await settingsRepository.saveProvider(provider);
-      }
-      final seededProviderId = localDefaults.defaultProviderId;
-      LlmProviderConfig? defaultProvider;
-      if (seededProviderId == null) {
-        if (localDefaults.providers.isNotEmpty) {
-          defaultProvider = localDefaults.providers.first;
-        }
-      } else {
-        for (final provider in localDefaults.providers) {
-          if (provider.id == seededProviderId) {
-            defaultProvider = provider;
-            break;
-          }
-        }
-      }
-      if (defaultProvider != null) {
-        final seededModelId =
-            localDefaults.defaultModelId ?? defaultProvider.models.first.id;
-        await settingsRepository.selectProviderAndModel(
-          providerId: defaultProvider.id,
-          modelId: seededModelId,
-        );
-      }
+    for (final provider in localDefaults.providers) {
+      await settingsRepository.saveProvider(provider);
     }
-    LlmProviderConfig? selectedProvider;
-    String? selectionReason;
-    if (providerId != null) {
-      final provider = await settingsRepository.getProviderById(providerId);
-      if (provider == null) {
-        throw StateError('Unknown provider id: $providerId');
-      }
-      selectedProvider = provider;
-      selectionReason = 'selected from explicit provider id';
-    } else if (providerStyle != null && localDefaults != null) {
-      final selection = selectHeadlessLiveProvider(
-        defaults: localDefaults,
-        style: providerStyle,
-      );
-      selectedProvider = selection.provider;
-      selectionReason = selection.selectionReason;
-    }
-    if (selectedProvider != null) {
-      await settingsRepository.selectProviderAndModel(
-        providerId: selectedProvider.id,
-        modelId: selectedProvider.models.first.id,
-      );
-      debugPrint(
-        'Headless live provider selected: ${selectedProvider.id}'
-        '${selectionReason == null ? '' : ' ($selectionReason)'}',
-      );
-    }
-    final activeProviderStyle =
-        providerStyle ??
-        (selectedProvider == null
-            ? ChatTurnProviderStyle.openaiChatCompletions
-            : const ApiProtocolResolver()
-                .resolveStyle(selectedProvider.baseUrl)
-                .toChatTurnProviderStyle());
-    final providerProfile =
-        selectedProvider == null
-            ? const HeadlessLiveProviderProfile(
-                askUserInteraction: StructuredCheckpointExpectation.required,
-                toolConfirmation: StructuredCheckpointExpectation.required,
-                multiToolContinuation:
-                    StructuredCheckpointExpectation.required,
-              )
-            : resolveHeadlessLiveProviderProfile(selectedProvider.id);
+    await settingsRepository.selectProviderAndModel(
+      providerId: selectedProvider.id,
+      modelId: selectedProvider.models.first.id,
+    );
+    debugPrint(
+      'Headless live provider selected: ${selectedProvider.id} '
+      '(${selection.selectionReason})',
+    );
 
     _chatSendLiveDatabaseCounter += 1;
     final databaseName =
@@ -201,11 +162,26 @@ class ChatSendLiveTestHarness {
     );
     final fileToolAdapters =
         await _buildTestFileToolHostAdapters(workspaceRoot);
+    final skillRuntime = skillFixtures.isEmpty
+        ? null
+        : SkillRuntimeService(
+            storageService: SkillStorageService(
+              rootDirectoryProvider: () async => workspaceRoot,
+            ),
+            settingsRepository: settingsRepository,
+          );
+    if (skillRuntime != null) {
+      await fixtureBuilder.populateWorkspace(root: workspaceRoot, files: {
+        for (final entry in skillFixtures.entries)
+          'skills/installed/${entry.key}': entry.value,
+      });
+    }
     final toolExecutor = ToolExecutor(
       chatStorage: databaseHelper,
       webSearcher: ({
         required query,
         maxResults,
+        includeImages = false,
       }) async {
         final config = await settingsRepository.getLlmConfig();
         final provider =
@@ -229,6 +205,7 @@ class ChatSendLiveTestHarness {
         return tavilyWebSearcher(
           query: query,
           maxResults: maxResults,
+          includeImages: includeImages,
           apiKey:
               config.additionalConfig['web_search.tavily_api_key'] as String?,
           baseUrl:
@@ -240,8 +217,32 @@ class ChatSendLiveTestHarness {
       calendarEventCreator: buildDefaultCalendarEventCreator(),
       resultSharer: buildDefaultResultSharer(),
     );
+    final artifactFiles = enableArtifacts
+        ? ArtifactFileStorageService(rootDirectory: workspaceRoot)
+        : null;
+    final publisher = artifactFiles == null
+        ? null
+        : ArtifactSourcePublisher(
+            artifactRepository: ArtifactRepository(databaseHelper),
+            fileStorageService: artifactFiles,
+          );
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
+      skillRuntimeService: skillRuntime,
+      appSettingsRepository:
+          enableArtifacts || skillRuntime != null ? settingsRepository : null,
+      // Match the Android catalog used by the planner below, even on a
+      // desktop test host. No application is launched during generation.
+      applicationPlatformSupported: enableArtifacts,
+      applicationPublisher: publisher,
+      createArtifactGuidelineHandler: enableArtifacts
+          ? CreateArtifactGuidelineToolHandler(
+              activeThemeSpecProvider: AppThemeSpec.claude,
+            )
+          : null,
+      createArtifactHandler: publisher == null
+          ? null
+          : CreateArtifactToolHandler.withPublisher(publisher),
     );
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
@@ -271,32 +272,69 @@ class ChatSendLiveTestHarness {
       ),
       summaryService: SessionSummaryService(chatService: chatService),
       chatService: chatService,
+      runtimeUserContextService: skillRuntime == null
+          ? null
+          : RuntimeUserContextService(
+              skillCatalogProvider: skillRuntime.listSkillCatalogEntries,
+            ),
     );
-    final turnHarness = TurnHarness(
-      plannerService: AgentPlannerService(
-        llm: llm,
-        toolPolicyService: toolPolicyService,
-        availableTools: runtimeRegistry.getDefinitionsForPlatform('android'),
-      ),
-      turnRepository: turnRepository,
-      turnStepRepository: turnStepRepository,
-      eventRepository: eventRepository,
-      transcriptBuilderService: TranscriptBuilderService(
-        eventRepository: eventRepository,
-      ),
-      turnVerifier: TurnVerifier(),
-      toolCallService: toolCallService,
-      chatStorage: databaseHelper,
-      sessionContextService: sessionContextService,
-    );
+    // Mirror app wiring. Every attempt observes the sending group’s queue.
+    TurnHarness createHarness(Ref ref, int groupId) => TurnHarness(
+          followUpDispatchQueue:
+              ref.read(followUpDispatchQueueProvider(groupId)),
+          explicitSkillParser: skillRuntime == null
+              ? null
+              : ExplicitSkillInvocationParser(
+                  skillRuntimeService: skillRuntime),
+          plannerService: AgentPlannerService(
+            llm: llm,
+            toolPolicyService: toolPolicyService,
+            availableTools:
+                runtimeRegistry.getDefinitionsForPlatform('android'),
+            onPlannerRuntimeStream: enablePreviewProjection
+                ? (event) {
+                    final groupId =
+                        event.runtimeMetadata?['streamGroupId'] as int?;
+                    final runId = event.runtimeMetadata?['streamRunId'] as int?;
+                    if (groupId == null || runId == null) return;
+                    unawaited(ref
+                        .read(turnProjectionDispatcherProvider(groupId))
+                        .dispatchPreviewEvent(event, runId: runId));
+                  }
+                : null,
+            onPlannerRequestTrace: enablePreviewProjection
+                ? (event) {
+                    final coordinator = ref.read(chatSendCoordinatorProvider)
+                        as DefaultChatSendCoordinator;
+                    coordinator.recordPlannerRequestTrace(event);
+                  }
+                : null,
+          ),
+          turnRepository: turnRepository,
+          turnStepRepository: turnStepRepository,
+          eventRepository: eventRepository,
+          transcriptBuilderService: TranscriptBuilderService(
+            eventRepository: eventRepository,
+          ),
+          turnVerifier: TurnVerifier(),
+          toolCallService: toolCallService,
+          chatStorage: databaseHelper,
+          sessionContextService: sessionContextService,
+        );
 
     final container = ProviderContainer(
       overrides: [
         appSettingsRepositoryProvider.overrideWithValue(settingsRepository),
         databaseProvider.overrideWith((ref) => databaseHelper),
+        if (skillRuntime != null)
+          skillRuntimeServiceProvider.overrideWithValue(skillRuntime),
+        if (artifactFiles != null)
+          artifactFileStorageServiceProvider.overrideWithValue(artifactFiles),
         traceRecorderProvider.overrideWithValue(traceRecorder),
         chatServiceFactoryProvider.overrideWithValue(chatService),
-        turnHarnessProvider.overrideWithValue(turnHarness),
+        turnHarnessFactoryProvider.overrideWith(
+          (ref) => (groupId) => createHarness(ref, groupId),
+        ),
         scrollControllerProvider.overrideWith((ref) => ScrollController()),
         textControllerProvider.overrideWith((ref) => TextEditingController()),
         focusNodeProvider.overrideWith((ref) => FocusNode()),
@@ -317,8 +355,8 @@ class ChatSendLiveTestHarness {
       databasePath: databaseName,
       fixtureBuilder: fixtureBuilder,
       workspaceRoot: workspaceRoot,
-      activeProviderStyle: activeProviderStyle,
-      providerProfile: providerProfile,
+      activeProviderStyle: providerStyle,
+      providerProfile: resolveHeadlessLiveProviderProfile(selectedProvider.id),
       workspaceRoots: <Directory>[workspaceRoot],
       llmTraceEntries: llmTraceEntries,
     );
@@ -367,16 +405,12 @@ class ChatSendLiveTestHarness {
     final turns = await ChatTurnRepository(databaseHelper).getTurnsByGroup(
       groupId,
     );
-    final latestTurn = turns.isEmpty ? null : turns.last;
-    final List<ChatTurnStep> steps = latestTurn == null
-        ? const <ChatTurnStep>[]
-        : await ChatTurnStepRepository(databaseHelper)
-            .listSteps(latestTurn.id!);
-    final List<ChatEvent> events = latestTurn == null
-        ? const <ChatEvent>[]
-        : await ChatEventRepository(databaseHelper).listEventsByTurn(
-            latestTurn.id!,
-          );
+    final (steps, events) = await latestRequestLedger(
+      groupId: groupId,
+      turns: turns,
+      readEvents: ChatEventRepository(databaseHelper).listEventsByTurn,
+      readSteps: ChatTurnStepRepository(databaseHelper).listSteps,
+    );
     return ChatSendLiveStateSnapshot(
       groupId: groupId,
       messages: messages,
@@ -390,7 +424,8 @@ class ChatSendLiveTestHarness {
     final projection = container.read(chatTimelineProjectionProvider);
     final trace = container.read(streamingTraceSnapshotProvider);
     return ChatSendLiveProjectionSample(
-      runtimePreviewMessageCount: projection.runtimePreviewState.messages.length,
+      runtimePreviewMessageCount:
+          projection.runtimePreviewState.messages.length,
       assistantBlocks: projection.assistantBlocks
           .map(_toProjectionBlockSnapshot)
           .toList(growable: false),
@@ -431,45 +466,14 @@ class ChatSendLiveTestHarness {
     ScenarioCase scenario, {
     int maxContinuations = 4,
     bool autoConfirmTools = true,
-    Duration sampleInterval = const Duration(milliseconds: 120),
-    Duration idleCompletionGrace = const Duration(milliseconds: 400),
-    Duration timeout = const Duration(minutes: 2),
   }) async {
-    final samples = <ChatSendLiveProjectionSample>[];
-    var stopRequested = false;
-    final samplingDone = Completer<void>();
-
-    Future<void> sampleLoop() async {
-      final startedAt = DateTime.now();
-      DateTime? completedAt;
-      while (!stopRequested) {
-        samples.add(snapshotProjectionSample());
-        final latestTurn = (await snapshotState()).latestTurn;
-        final status = latestTurn?.status;
-        final isTerminal = status == null ||
-            status == ChatTurnStatus.completed ||
-            status == ChatTurnStatus.failed ||
-            status == ChatTurnStatus.cancelled ||
-            status == ChatTurnStatus.maxIterationsReached;
-        if (isTerminal) {
-          completedAt ??= DateTime.now();
-          if (DateTime.now().difference(completedAt) >= idleCompletionGrace) {
-            break;
-          }
-        } else {
-          completedAt = null;
-        }
-        if (DateTime.now().difference(startedAt) >= timeout) {
-          break;
-        }
-        await Future<void>.delayed(sampleInterval);
-      }
-      if (!samplingDone.isCompleted) {
-        samplingDone.complete();
-      }
-    }
-
-    final loopFuture = sampleLoop();
+    final samples = [snapshotProjectionSample()];
+    // Observe actual UI projection updates across startup and continuation.
+    // A short-lived preview can begin and end between timer polls.
+    final projection = container.listen(
+      chatTimelineProjectionProvider,
+      (_, __) => samples.add(snapshotProjectionSample()),
+    );
     try {
       await runScenarioWithAutoContinuation(
         scenario,
@@ -477,10 +481,9 @@ class ChatSendLiveTestHarness {
         autoConfirmTools: autoConfirmTools,
       );
     } finally {
-      stopRequested = true;
-      await samplingDone.future;
-      await loopFuture;
+      projection.close();
     }
+    samples.add(snapshotProjectionSample());
 
     return ChatSendLiveDiagnosticRunResult(
       state: await snapshotState(),
@@ -493,7 +496,9 @@ class ChatSendLiveTestHarness {
     bool autoConfirmTools = true,
   }) async {
     final checkpoints = <ChatSendLiveStateSnapshot>[];
-    for (var continuation = 0; continuation <= maxContinuations; continuation += 1) {
+    for (var continuation = 0;
+        continuation <= maxContinuations;
+        continuation += 1) {
       final state = await snapshotState();
       checkpoints.add(state);
       final status = state.latestTurn?.status;
@@ -590,22 +595,25 @@ class ChatSendLiveTestHarness {
     String? label,
     String? apiStyle,
   }) {
-    return _llmTraceEntries.where((entry) {
-      if (entry['message'] != 'llm.request.done') {
-        return false;
-      }
-      final data = entry['data'];
-      if (data is! Map<String, dynamic>) {
-        return false;
-      }
-      if (label != null && data['label'] != label) {
-        return false;
-      }
-      if (apiStyle != null && data['apiStyle'] != apiStyle) {
-        return false;
-      }
-      return true;
-    }).map(Map<String, dynamic>.from).toList(growable: false);
+    return _llmTraceEntries
+        .where((entry) {
+          if (entry['message'] != 'llm.request.done') {
+            return false;
+          }
+          final data = entry['data'];
+          if (data is! Map<String, dynamic>) {
+            return false;
+          }
+          if (label != null && data['label'] != label) {
+            return false;
+          }
+          if (apiStyle != null && data['apiStyle'] != apiStyle) {
+            return false;
+          }
+          return true;
+        })
+        .map(Map<String, dynamic>.from)
+        .toList(growable: false);
   }
 
   Future<void> clearLogFile() async {
@@ -676,10 +684,11 @@ class ChatSendLiveTestHarness {
       id: groupId,
       title: 'Headless Live Test',
     );
-    final currentRuntime = container.read(currentSessionRuntimeConfigProvider) ??
-        await container
-            .read(sessionRuntimeConfigServiceProvider)
-            .createDraftRuntime();
+    final currentRuntime =
+        container.read(currentSessionRuntimeConfigProvider) ??
+            await container
+                .read(sessionRuntimeConfigServiceProvider)
+                .createDraftRuntime();
     final persistedRuntime = currentRuntime.copyWith(groupId: groupId);
     await databaseHelper.insertSessionRuntimeConfig(persistedRuntime);
     container.read(currentSessionRuntimeConfigProvider.notifier).state =
@@ -774,4 +783,40 @@ Future<FileToolHostAdapters> _buildTestFileToolHostAdapters(
     discoveryService: discoveryService,
     writeService: writeService,
   );
+}
+
+/// Read only adjacent auto-compaction continuations of this request. Keep
+/// original step indices and provider call IDs in chronological turn order.
+Future<(List<ChatTurnStep>, List<ChatEvent>)> latestRequestLedger({
+  required int groupId,
+  required List<ChatTurn> turns,
+  required Future<List<ChatEvent>> Function(int) readEvents,
+  required Future<List<ChatTurnStep>> Function(int) readSteps,
+}) async {
+  final events = <ChatEvent>[];
+  final steps = <ChatTurnStep>[];
+  int? requestId;
+  for (var i = turns.length - 1; i >= 0; i--) {
+    final turn = turns[i];
+    if (turn.groupId != groupId || turn.id == null) break;
+    if (i < turns.length - 1 &&
+        (turn.status != ChatTurnStatus.completed ||
+            turn.stopReason != 'auto_compacted_continue' ||
+            turn.userInput != turns.last.userInput)) {
+      break;
+    }
+    final batch = await readEvents(turn.id!);
+    final inputId = ChatEvent.firstInputMessageId(batch, groupId);
+    if (requestId != null && inputId != null && inputId != requestId) break;
+    requestId ??= inputId;
+    events.insertAll(0, batch);
+    steps.insertAll(0, await readSteps(turn.id!));
+    if (batch.any((event) =>
+        event.eventType == ChatEventType.userMessage &&
+        event.userMessageKind != ChatEventUserMessageKind.followUp &&
+        event.userMessageKind != ChatEventUserMessageKind.systemReminder)) {
+      break;
+    }
+  }
+  return (steps, events);
 }

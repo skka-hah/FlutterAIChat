@@ -14,7 +14,7 @@ void main() {
         recorder: recorder,
         turnId: '42',
         artifactId: 'ios-architecture',
-        sourcePath: 'runtime://create_artifact/call_1',
+        sourcePath: 'runtime://create_visualization/call_1',
         isRuntimePreview: true,
         sourceLength: 512,
         timestamp: timestamp,
@@ -37,7 +37,7 @@ void main() {
       );
       expect(
         snapshot.entries.single.details,
-        containsPair('sourcePath', 'runtime://create_artifact/call_1'),
+        containsPair('sourcePath', 'runtime://create_visualization/call_1'),
       );
     });
 
@@ -53,7 +53,7 @@ void main() {
         recorder: recorder,
         turnId: '43',
         artifactId: 'android-architecture',
-        sourcePath: 'runtime://create_artifact/call_2',
+        sourcePath: 'runtime://create_visualization/call_2',
         isRuntimePreview: true,
         sourceLength: 256,
         timestamp: artifactVisibleAt,

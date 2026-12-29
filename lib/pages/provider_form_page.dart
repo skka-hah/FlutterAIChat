@@ -3,18 +3,28 @@ import 'package:flutter/material.dart';
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
+import '../models/llm/image_generation_preferences.dart';
+import '../models/llm/model_capability_override.dart';
+import '../models/llm/model_features.dart';
+import '../models/llm/model_capability_source_kind.dart';
+import '../models/llm/builtin_model_catalog.dart';
+import '../services/model_profile_resolver.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
-import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
-import '../theme/app_theme_spec.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_form_controls.dart';
-import '../widgets/settings/settings_group_section.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
+import '../widgets/settings/model_catalog.dart';
+import '../widgets/shared/model_search_field.dart';
+import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_value_badge.dart';
+import '../widgets/shared/app_compact_switch.dart';
+import '../widgets/settings/immersive_settings_scaffold.dart';
+import '../widgets/shared/app_fields.dart';
+import '../widgets/settings/settings_group_section.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
+import '../widgets/shared/app_choice_tile.dart';
 
 class ProviderFormPage extends StatefulWidget {
   final LlmProviderConfig? initialProvider;
@@ -34,6 +44,8 @@ class ProviderFormPage extends StatefulWidget {
   State<ProviderFormPage> createState() => _ProviderFormPageState();
 }
 
+enum _FormAction { save, discover, measure, testImage, useModel, useImageModel }
+
 class _ProviderFormPageState extends State<ProviderFormPage> {
   final _formKey = GlobalKey<FormState>();
   final ApiProtocolResolver _protocolResolver = const ApiProtocolResolver();
@@ -46,10 +58,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   late String _apiKeyValue;
   String? _selectedSideModelId;
 
-  bool _isDiscovering = false;
-  bool _isSaving = false;
-  bool _isSpeedTesting = false;
-  int? _imageGenerationTestingIndex;
+  _EditableModelRow? _editing;
+  String _modelQuery = '';
+  Key _catalogSearchKey = UniqueKey();
+  final _editorKey = GlobalKey();
+  _FormAction? _action;
+  late String _metadataEndpoint;
+  bool get _busy => _action != null;
 
   bool get _isEdit => widget.initialProvider != null;
 
@@ -63,22 +78,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     _apiKeyController =
         TextEditingController(text: _maskedApiKey(_apiKeyValue));
     _apiKeyFocusNode = FocusNode()..addListener(_handleApiKeyFocusChange);
-    _selectedApiStyle = _resolvedApiStyleForInput(provider?.baseUrl ?? '');
+    _selectedApiStyle = provider?.apiStyle ??
+        _resolvedApiStyleForInput(provider?.baseUrl ?? '');
+    _metadataEndpoint = _normalizedBaseUrlForSelectedStyle();
     _selectedSideModelId = provider?.sideModelId;
     _baseUrlController.addListener(_syncApiStyleFromBaseUrlInput);
-    _models = provider?.models
-            .map(
-              (item) => _EditableModelRow.synced(
-                idController: TextEditingController(text: item.id),
-                nameController: TextEditingController(
-                  text: item.name.isEmpty ? item.id : item.name,
-                ),
-                syncNameWithId: item.name.isEmpty || item.name == item.id,
-                supportsImageGeneration: item.supportsImageGeneration,
-              ),
-            )
-            .toList(growable: true) ??
-        <_EditableModelRow>[];
+    _models = provider?.models.map(_EditableModelRow.fromModel).toList() ?? [];
+    if (_models.length == 1) _editing = _models.single;
   }
 
   @override
@@ -95,9 +101,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   String _maskedApiKey(String rawValue) {
     final value = rawValue.trim();
-    if (value.length <= 8) {
-      return value;
-    }
+    if (value.isEmpty) return '';
+    if (value.length <= 8) return '••••••••';
     return '${value.substring(0, 4)}*****${value.substring(value.length - 4)}';
   }
 
@@ -151,6 +156,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 
   void _syncApiStyleFromBaseUrlInput() {
+    final endpoint = _normalizedBaseUrlForSelectedStyle();
+    if (endpoint != _metadataEndpoint) {
+      _metadataEndpoint = endpoint;
+      for (final row in _models) {
+        row.clearDiscoveredMetadata();
+      }
+    }
     final detectedStyle = _tryDetectExplicitStyle(_baseUrlController.text);
     if (detectedStyle == null ||
         detectedStyle == _selectedApiStyle ||
@@ -179,7 +191,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       context: context,
       mode: AppBottomSheetMode.adaptive,
       title: '选择 API Style',
-      subtitle: '最终会根据你选择的风格，把 Base URL 规范成对应的 endpoint。',
+      subtitle: '切换后会自动更新 Base URL 的接口路径。',
       bodyPadding: EdgeInsets.fromLTRB(
         spacing.lg,
         spacing.sm,
@@ -196,6 +208,9 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     final normalizedUrl = _normalizedBaseUrlFor(selected);
     setState(() {
       _selectedApiStyle = selected;
+      for (final row in _models) {
+        row.clearDiscoveredMetadata();
+      }
       if (normalizedUrl != null) {
         _baseUrlController.value = _baseUrlController.value.copyWith(
           text: normalizedUrl,
@@ -208,12 +223,11 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   Future<void> _selectSideModel() async {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final models = _buildProvider().models;
+    final models = _chatModels(_buildProvider()).toList(growable: false);
     final selected = await showAppBottomSheet<String>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
       title: '选择 Side Model',
-      subtitle: '默认留空时，辅助模型会跟随当前主模型。',
       bodyPadding: EdgeInsets.fromLTRB(
         spacing.lg,
         spacing.sm,
@@ -257,13 +271,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   LlmProviderConfig _buildProvider() {
     final models = _models
-        .map(
-          (row) => LlmProviderModel(
-            id: row.idController.text.trim(),
-            name: row.nameController.text.trim(),
-            supportsImageGeneration: row.supportsImageGeneration,
-          ),
-        )
+        .map((row) => row.model)
         .where((item) => item.id.isNotEmpty)
         .toList(growable: false);
 
@@ -292,52 +300,79 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     return null;
   }
 
-  String? _resolveValidSideModelDisplayName(List<LlmProviderModel> models) {
-    final sideModelId = _resolveValidSideModelId(models);
-    if (sideModelId == null) {
-      return null;
-    }
+  Iterable<LlmProviderModel> _chatModels(LlmProviderConfig provider) => provider
+      .models
+      .where((model) => widget.repository.canUseModelForChat(provider, model));
+
+  void _showModels(List<LlmProviderModel> models) {
+    _modelQuery = '';
+    _catalogSearchKey = UniqueKey();
     for (final model in models) {
-      if (model.id == sideModelId) {
-        return model.displayName;
+      final row = _EditableModelRow.fromModel(model);
+      if (BuiltinModelCatalog.lookup(model.id)?.features.image?.generation ==
+          true) {
+        row.supportsImageGeneration = true;
+      }
+      _models.add(row);
+    }
+    _editing = _models.length == 1 ? _models.single : null;
+  }
+
+  void _revealEditor() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final editor = _editorKey.currentContext;
+      if (!mounted || editor == null) return;
+      Scrollable.ensureVisible(editor,
+          alignment: .25,
+          duration:
+              context.motionDuration(context.appThemeSpec.core.motion.quick));
+    });
+  }
+
+  // Collapsed fields are not part of Form.validate. Never silently drop a draft.
+  bool _validate() {
+    final visibleFieldsValid = _formKey.currentState!.validate();
+    for (final row in _models) {
+      final missingId = row.idController.text.trim().isEmpty;
+      final invalidDetails =
+          row.invalidLimitLabel != null || !row.hasCompatibleImagePreferences;
+      if (missingId || invalidDetails) {
+        setState(() {
+          _editing = row;
+          if (!matchesModel(row.model, _modelQuery)) {
+            _modelQuery = '';
+            _catalogSearchKey = UniqueKey();
+          }
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _editing != row) return;
+          if (missingId) {
+            _formKey.currentState?.validate();
+            _revealEditor();
+            return;
+          }
+          row.capabilitiesController.expand();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _editing != row) return;
+            _formKey.currentState?.validate();
+            final section = row.capabilitiesKey.currentContext;
+            if (section != null) {
+              Scrollable.ensureVisible(section,
+                  alignment: .2,
+                  duration: context
+                      .motionDuration(context.appThemeSpec.core.motion.quick));
+            }
+          });
+        });
+        return false;
       }
     }
-    return null;
-  }
-
-  void _replaceModelRows(List<LlmProviderModel> models) {
-    for (final row in _models) {
-      row.dispose();
-    }
-    _models = models
-        .map(
-          (item) => _EditableModelRow.synced(
-            idController: TextEditingController(text: item.id),
-            nameController: TextEditingController(
-              text: item.name.isEmpty ? item.id : item.name,
-            ),
-            syncNameWithId: item.name.isEmpty || item.name == item.id,
-            supportsImageGeneration: item.supportsImageGeneration,
-          ),
-        )
-        .toList(growable: true);
-  }
-
-  String _formatActionError(String prefix, Object error) {
-    final message = error.toString();
-    if (message.startsWith('Exception: ')) {
-      return '$prefix: ${message.substring('Exception: '.length)}';
-    }
-    return '$prefix: $message';
-  }
-
-  LlmProviderModel? _firstModel() {
-    final provider = _buildProvider();
-    return provider.models.isEmpty ? null : provider.models.first;
+    return visibleFieldsValid;
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_busy) return;
+    if (!_validate()) {
       return;
     }
 
@@ -351,9 +386,10 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     }
 
     setState(() {
-      _isSaving = true;
+      _action = _FormAction.save;
     });
 
+    var saved = false;
     try {
       var provider = _buildProvider();
       final shouldAutoDiscover = provider.models.isEmpty;
@@ -366,109 +402,159 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
             return;
           }
           setState(() {
-            _replaceModelRows(models);
+            _showModels(models);
           });
           provider = _buildProvider();
         }
       }
       await widget.repository.saveProvider(provider);
-      if (shouldAutoDiscover && provider.models.isNotEmpty) {
+      saved = true;
+      final chatModel = _chatModels(provider).firstOrNull;
+      if (shouldAutoDiscover && chatModel != null) {
         await widget.testService.speedTestModel(
           provider: provider,
-          model: provider.models.first,
+          model: chatModel,
         );
       }
       if (!mounted) {
         return;
       }
       Navigator.of(context).pop(provider);
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('保存失败', error))),
+        SnackBar(
+            content: Text(saved ? '已保存，测速失败，请检查网络、地址和密钥' : '保存失败，请检查连接配置后重试')),
       );
     } finally {
       if (mounted) {
         setState(() {
-          _isSaving = false;
+          _action = null;
         });
       }
     }
   }
 
   Future<void> _discoverModels() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_busy) return;
+    if (!_validate()) {
       return;
     }
 
     setState(() {
-      _isDiscovering = true;
+      _action = _FormAction.discover;
     });
 
+    final List<LlmProviderModel> models;
     try {
-      final models = await widget.discoveryService.discoverModels(
+      models = await widget.discoveryService.discoverModels(
         provider: _buildProvider(),
       );
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _replaceModelRows(models);
-      });
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('模型探测失败', error))),
-      );
-    } finally {
+    } catch (_) {
       if (mounted) {
-        setState(() {
-          _isDiscovering = false;
-        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('模型探测失败，请检查地址和密钥，或手动新增模型')),
+        );
       }
+      return;
+    } finally {
+      if (mounted) setState(() => _action = null);
     }
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    final byId = <String, LlmProviderModel>{};
+    for (final model in models) {
+      if (model.id.trim().isNotEmpty) byId.putIfAbsent(model.id, () => model);
+    }
+    if (byId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('未探测到可用模型，可手动新增模型')),
+      );
+      return;
+    }
+    final additions = await showAppBottomSheet<List<LlmProviderModel>>(
+      context: context,
+      mode: byId.length >= modelSearchThreshold
+          ? AppBottomSheetMode.fixed80
+          : AppBottomSheetMode.adaptive,
+      title: '探测结果 · ${byId.length}',
+      body: ModelDiscoverySheet(
+        models: byId.values.toList(growable: false),
+        existingIds: {for (final row in _models) row.idController.text.trim()},
+      ),
+    );
+    if (!mounted || additions == null || additions.isEmpty) return;
+    setState(() => _showModels(additions));
   }
 
-  Future<void> _useModelNow(_EditableModelRow row) async {
-    final provider = _buildProvider();
+  Future<void> _applyModel(_EditableModelRow row,
+      {required bool forImageGeneration}) async {
+    if (_busy || !_validate()) return;
+    if (!forImageGeneration &&
+        !widget.repository.canUseModelForChat(_buildProvider(), row.model)) {
+      return;
+    }
     final modelId = row.idController.text.trim();
-    if (modelId.isEmpty) {
-      return;
+    final previous = row.supportsImageGeneration;
+    setState(() {
+      _action =
+          forImageGeneration ? _FormAction.useImageModel : _FormAction.useModel;
+      if (forImageGeneration) row.supportsImageGeneration = true;
+    });
+    var saved = false;
+    try {
+      final provider = _buildProvider();
+      final repository = widget.repository;
+      await repository.saveProvider(provider);
+      saved = true;
+      if (forImageGeneration) {
+        await repository.saveImageGenerationSelection(
+            providerId: provider.id, modelId: modelId);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已设为全局生图模型')),
+          );
+        }
+      } else {
+        await repository.selectProviderAndModel(
+            providerId: provider.id, modelId: modelId);
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          Navigator.of(context).pop(provider);
+        }
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (!saved) row.supportsImageGeneration = previous;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(saved ? '已保存，模型切换失败，请重试' : '未能保存模型，请重试')),
+      );
+    } finally {
+      if (mounted) setState(() => _action = null);
     }
-    await widget.repository.saveProvider(provider);
-    await widget.repository.selectProviderAndModel(
-      providerId: provider.id,
-      modelId: modelId,
-    );
-    if (!mounted) {
-      return;
-    }
-    Navigator.of(context).pop(provider);
   }
 
   Future<void> _speedTest() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_busy) return;
+    if (!_validate()) {
       return;
     }
-    final model = _firstModel();
+    final provider = _buildProvider();
+    final model = _chatModels(provider).firstOrNull;
     if (model == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先探测模型或手动新增模型')),
+        const SnackBar(content: Text('请先添加可用于对话的模型')),
       );
       return;
     }
 
     setState(() {
-      _isSpeedTesting = true;
+      _action = _FormAction.measure;
     });
 
     try {
       final result = await widget.testService.speedTestModel(
-        provider: _buildProvider(),
+        provider: provider,
         model: model,
       );
       if (!mounted) {
@@ -481,44 +567,51 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
           ),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('测速失败', error))),
+        const SnackBar(content: Text('测速失败，请检查网络、地址和密钥')),
       );
     } finally {
       if (mounted) {
         setState(() {
-          _isSpeedTesting = false;
+          _action = null;
         });
       }
     }
   }
 
   void _addModelRow() {
+    if (_busy) return;
     setState(() {
-      _models = [..._models, _EditableModelRow.emptySynced()];
+      _modelQuery = '';
+      _catalogSearchKey = UniqueKey();
+      final row = _EditableModelRow.emptySynced();
+      _models.add(row);
+      _editing = row;
     });
+    _revealEditor();
   }
 
   void _removeModelRow(int index) {
     final row = _models[index];
     row.dispose();
     setState(() {
-      _models = [..._models]..removeAt(index);
+      _models.removeAt(index);
+      if (_editing == row) _editing = null;
+      if (_models.length < modelSearchThreshold) _modelQuery = '';
     });
   }
 
   Future<void> _testImageGenerationModel(
-    int index,
     _EditableModelRow row,
   ) async {
-    if (_imageGenerationTestingIndex != null) {
+    if (_busy) {
       return;
     }
-    if (!_formKey.currentState!.validate()) {
+    if (!_validate()) {
       return;
     }
     final modelId = row.idController.text.trim();
@@ -531,6 +624,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('确认测试生图'),
         content: const Text('生图测试会调用真实生图接口，可能较慢且产生费用。确认继续测试？'),
         actions: [
@@ -545,12 +639,12 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) {
+    if (confirmed != true || !mounted || _busy || !_models.contains(row)) {
       return;
     }
 
     setState(() {
-      _imageGenerationTestingIndex = index;
+      _action = _FormAction.testImage;
     });
 
     try {
@@ -593,56 +687,113 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         SnackBar(
           content: Text(
             hasExplicitImageGenerationDefault
-                ? '生图测试完成：${result.latency.inMilliseconds}ms，已勾选支持生图'
-                : '生图测试完成：${result.latency.inMilliseconds}ms，已勾选支持生图并设为全局生图模型',
+                ? '生图测试完成：${result.latency.inMilliseconds}ms，已开启生图'
+                : '生图测试完成：${result.latency.inMilliseconds}ms，已开启生图并设为全局生图模型',
           ),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_formatActionError('生图测试失败', error))),
+        const SnackBar(content: Text('生图测试失败，请检查模型能力和连接配置')),
       );
     } finally {
       if (mounted) {
         setState(() {
-          _imageGenerationTestingIndex = null;
+          _action = null;
         });
       }
     }
   }
 
-  Future<void> _setAsGlobalImageGenerationModel(_EditableModelRow row) async {
-    final modelId = row.idController.text.trim();
-    if (modelId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先填写模型 ID')),
+  Future<void> _refreshCapabilities(_EditableModelRow row) async {
+    if (_busy || !_validate()) return;
+    setState(() => _action = _FormAction.discover);
+    try {
+      final models = await widget.discoveryService.discoverModels(
+        provider: _buildProvider(),
       );
-      return;
+      final matching =
+          models.where((model) => model.id == row.idController.text.trim());
+      if (matching.isEmpty) throw StateError('model_not_found');
+      if (!mounted) return;
+      setState(
+          () => row.discoveredMetadata = matching.first.discoveredMetadata);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('模型资料已刷新，请保存配置')),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('刷新失败，请检查模型列表和连接配置')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _action = null);
     }
+  }
 
-    row.supportsImageGeneration = true;
-    final provider = _buildProvider();
-    await widget.repository.saveProvider(provider);
-    await widget.repository.saveImageGenerationSelection(
-      providerId: provider.id,
-      modelId: modelId,
-    );
-    if (!mounted) {
-      return;
+  Iterable<Widget> _catalogEntries(LlmProviderConfig provider) sync* {
+    var found = false;
+    for (final entry in _models.asMap().entries) {
+      final index = entry.key;
+      final row = entry.value;
+      final model = row.model;
+      if (model.id.isNotEmpty && !matchesModel(model, _modelQuery)) continue;
+      found = true;
+      final open = row == _editing;
+      if (model.id.isNotEmpty && (_models.length > 1 || !open)) {
+        yield ModelCatalogRow(
+          key: ObjectKey(row),
+          model: model,
+          expanded: open,
+          onTap: _busy
+              ? null
+              : () {
+                  FocusScope.of(context).unfocus();
+                  setState(() => _editing = open ? null : row);
+                  if (!open) _revealEditor();
+                },
+        );
+      }
+      if (open) {
+        yield _ModelEditorSection(
+          key: _editorKey,
+          index: index,
+          row: row,
+          onUseModelNow: widget.repository.canUseModelForChat(provider, model)
+              ? () => _applyModel(row, forImageGeneration: false)
+              : null,
+          onDelete: () => _removeModelRow(index),
+          onSetAsGlobalImageGenerationModel: () =>
+              _applyModel(row, forImageGeneration: true),
+          onImageGenerationChanged: (value) =>
+              setState(() => row.supportsImageGeneration = value),
+          onTestImageGeneration: () => _testImageGenerationModel(row),
+          action: _action,
+          onSettingsChanged: () => setState(() {}),
+          onRefreshCapabilities: () => _refreshCapabilities(row),
+        );
+      }
     }
-    setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已设为全局生图模型')),
-    );
+    if (!found) {
+      yield Padding(
+        padding: EdgeInsets.all(context.appThemeSpec.core.spacing.md),
+        child: Center(child: Text('没有匹配的模型', style: context.captionStyle)),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final hasModels = _models.isNotEmpty;
+    final provider = _buildProvider();
+    final sideModel = _chatModels(provider)
+        .where((model) => model.id == provider.sideModelId)
+        .firstOrNull;
 
     return ImmersiveSettingsScaffold(
       title: _isEdit ? '编辑 Provider' : '新增 Provider',
@@ -658,28 +809,17 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               headerStyle: SettingsHeaderStyle.editor,
             ),
             spacing.lg,
-            spacing.lg,
+            spacing.lg + MediaQuery.paddingOf(context).bottom,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SettingsGroupSection(
                 title: '连接与鉴权',
-                summary: '这里只编辑单个 Provider 对象。先完成连接信息，再决定是否探测模型。',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SettingsRow(
-                      title: '编辑对象',
-                      subtitle:
-                          _isEdit ? '当前正在修改已有 Provider' : '当前正在创建新的 Provider',
-                      trailing: SettingsValueBadge(
-                        label: _isEdit ? '编辑中' : '新对象',
-                        tone: SettingsValueBadgeTone.active,
-                      ),
-                    ),
-                    SizedBox(height: spacing.md),
-                    SettingsTextInputField(
+                    AppTextInputField(
                       key: const ValueKey('provider-form-name-field'),
                       inputKey: const ValueKey('provider-form-name-input'),
                       label: 'Provider 名称',
@@ -691,7 +831,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       onChanged: (_) => setState(() {}),
                     ),
                     SizedBox(height: spacing.md),
-                    SettingsTextInputField(
+                    AppTextInputField(
                       key: const ValueKey('provider-form-base-url-field'),
                       inputKey: const ValueKey('provider-form-base-url-input'),
                       label: 'Base URL',
@@ -701,15 +841,16 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       keyboardType: TextInputType.url,
                     ),
                     SizedBox(height: spacing.sm),
-                    SettingsSelectField(
+                    AppSelectField(
                       key: const ValueKey('provider-form-api-style-select'),
                       label: 'API Style',
                       placeholder: '请选择 API Style',
                       valueText: _selectedApiStyle.displayTitle,
+                      enabled: !_busy,
                       onTap: _selectApiStyle,
                     ),
                     SizedBox(height: spacing.md),
-                    SettingsTextInputField(
+                    AppTextInputField(
                       key: const ValueKey('provider-form-api-key-field'),
                       inputKey: const ValueKey('provider-form-api-key-input'),
                       label: 'API Key',
@@ -722,31 +863,18 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       children: [
                         Expanded(
                           child: FilledButton(
-                            onPressed: _isSaving ? null : _save,
-                            child: _isSaving
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
+                            onPressed: _busy ? null : _save,
+                            child: _action == _FormAction.save
+                                ? const SettingsActivity(label: '正在保存')
                                 : const Text('保存'),
                           ),
                         ),
                         SizedBox(width: spacing.sm),
                         Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _isSpeedTesting ? null : _speedTest,
-                            icon: const Icon(Icons.bolt_rounded),
-                            label: _isSpeedTesting
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
+                          child: OutlinedButton(
+                            onPressed: _busy ? null : _speedTest,
+                            child: _action == _FormAction.measure
+                                ? const SettingsActivity(label: '正在测速')
                                 : const Text('测速'),
                           ),
                         ),
@@ -758,9 +886,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               SizedBox(height: spacing.lg),
               SettingsGroupSection(
                 title: '模型目录',
-                summary: hasModels
-                    ? '优先通过探测更新模型目录，也可按需手动补充。测速会基于当前第一个模型执行。'
-                    : '可先探测模型，再按需手动新增；测速会基于当前第一个模型执行。',
+                summary: hasModels ? '测速使用第一个可用于对话的模型。' : '可自动探测模型，也可以手动添加。',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -768,59 +894,27 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                       spacing: spacing.xs,
                       runSpacing: spacing.xs,
                       children: [
-                        TextButton(
-                          onPressed: _isDiscovering ? null : _discoverModels,
-                          child: _isDiscovering
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
+                        OutlinedButton(
+                          onPressed: _busy ? null : _discoverModels,
+                          child: _action == _FormAction.discover
+                              ? const SettingsActivity(label: '正在探测模型')
                               : const Text('探测模型'),
                         ),
-                        if (hasModels)
-                          TextButton(
-                            onPressed: _addModelRow,
-                            child: const Text('手动新增模型'),
-                          ),
+                        TextButton(
+                          onPressed: _busy ? null : _addModelRow,
+                          child: const Text('手动新增模型'),
+                        ),
                       ],
                     ),
-                    SizedBox(height: spacing.md),
-                    if (hasModels)
-                      Column(
-                        children: _models.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final row = entry.value;
-                          return Padding(
-                            padding: EdgeInsets.only(
-                              bottom:
-                                  index == _models.length - 1 ? 0 : spacing.md,
-                            ),
-                            child: _ModelEditorCard(
-                              index: index,
-                              row: row,
-                              onUseModelNow: () => _useModelNow(row),
-                              onDelete: () => _removeModelRow(index),
-                              onSetAsGlobalImageGenerationModel: () =>
-                                  _setAsGlobalImageGenerationModel(row),
-                              onImageGenerationChanged: (value) {
-                                setState(() {
-                                  row.supportsImageGeneration = value;
-                                });
-                              },
-                              onTestImageGeneration: () =>
-                                  _testImageGenerationModel(index, row),
-                              isImageGenerationTesting:
-                                  _imageGenerationTestingIndex == index,
-                              isAnyImageGenerationTesting:
-                                  _imageGenerationTestingIndex != null,
-                            ),
-                          );
-                        }).toList(growable: false),
-                      )
-                    else
-                      _EmptyModelState(onAddModel: _addModelRow),
+                    if (hasModels) ...[
+                      SizedBox(height: spacing.sm),
+                      if (_models.length >= modelSearchThreshold)
+                        ModelSearchField(
+                            key: _catalogSearchKey,
+                            onChanged: (value) =>
+                                setState(() => _modelQuery = value)),
+                      ..._catalogEntries(provider),
+                    ],
                   ],
                 ),
               ),
@@ -828,14 +922,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                 SizedBox(height: spacing.lg),
                 SettingsGroupSection(
                   title: '高级运行时',
-                  summary: '仅在需要主模型之外的辅助模型时单独指定。默认留空，随主模型变化。',
-                  child: SettingsSelectField(
+                  summary: '辅助模型默认跟随主模型。',
+                  child: AppSelectField(
                     key: const ValueKey('provider-form-side-model-select'),
-                    label: '当前 Provider 的 Side Model',
+                    label: '辅助模型（Side Model）',
                     placeholder: '与主模型一致',
-                    valueText: _resolveValidSideModelDisplayName(
-                      _buildProvider().models,
-                    ),
+                    valueText: sideModel?.displayName,
+                    enabled: !_busy,
                     onTap: _selectSideModel,
                   ),
                 ),
@@ -848,65 +941,453 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 }
 
-class _EmptyModelState extends StatelessWidget {
-  const _EmptyModelState({required this.onAddModel});
+/// Displays resolved capabilities and edits only the user's overrides.
+class _ModelCapabilitiesEditor extends StatelessWidget {
+  const _ModelCapabilitiesEditor({
+    required this.row,
+    required this.busy,
+    required this.onChanged,
+    required this.onRefresh,
+  });
 
-  final VoidCallback onAddModel;
+  final _EditableModelRow row;
+  final bool busy;
+  final VoidCallback onChanged;
+  final VoidCallback onRefresh;
 
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+  Future<void> _choose(
+    BuildContext context, {
+    required String title,
+    String? subtitle,
+    required List<String> values,
+    required String? selected,
+    required ValueChanged<String?> onSelect,
+    String? Function(String)? unavailableReason,
+  }) async {
+    AppChoiceTile option(String item) {
+      final reason = unavailableReason?.call(item);
+      return AppChoiceTile(
+        compact: true,
+        title: item,
+        selected: item == selected,
+        detail: reason,
+        onSelect: reason == null ? () => Navigator.of(context).pop(item) : null,
+      );
+    }
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.chatBackground.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(radius.lg),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor.withValues(alpha: 0.04),
-            blurRadius: 14,
-            spreadRadius: -8,
-            offset: const Offset(0, 6),
+    final value = await showAppBottomSheet<String>(
+      context: context,
+      title: title,
+      subtitle: subtitle,
+      mode: AppBottomSheetMode.adaptive,
+      bodyPadding: EdgeInsets.fromLTRB(
+        context.appThemeSpec.core.spacing.lg,
+        0,
+        context.appThemeSpec.core.spacing.lg,
+        context.appThemeSpec.core.spacing.md,
+      ),
+      body: ListView(
+        shrinkWrap: true,
+        children: [
+          AppChoiceTile(
+            compact: true,
+            title: '自动',
+            selected: selected == null,
+            onSelect: () => Navigator.of(context).pop(''),
           ),
+          for (final item in values) option(item),
         ],
       ),
-      child: Padding(
-        padding: EdgeInsets.all(spacing.lg),
-        child: Column(
+    );
+    if (value == null || !context.mounted) return;
+    onSelect(value.isEmpty ? null : value);
+    onChanged();
+  }
+
+  Future<void> _editReasoningLevels(BuildContext context) async {
+    final local =
+        row.capabilityOverride?.features?.toJson() ?? <String, dynamic>{};
+    final selected = <String>{
+      ...?row.capabilityOverride?.features?.reasoningLevels,
+    };
+    final result =
+        await showAppBottomSheet<({bool automatic, List<String> levels})>(
+      context: context,
+      title: '推理档位覆盖',
+      mode: AppBottomSheetMode.adaptive,
+      bodyPadding: EdgeInsets.fromLTRB(
+        context.appThemeSpec.core.spacing.lg,
+        0,
+        context.appThemeSpec.core.spacing.lg,
+        context.appThemeSpec.core.spacing.md,
+      ),
+      body: StatefulBuilder(
+        builder: (context, setSheetState) => ListView(
+          shrinkWrap: true,
           children: [
-            Icon(Icons.travel_explore_outlined, color: colors.secondaryText),
-            SizedBox(height: spacing.sm),
-            Text(
-              '还没有模型列表',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+            for (final level in const [
+              'none',
+              'minimal',
+              'low',
+              'medium',
+              'high',
+              'xhigh',
+              'max'
+            ])
+              AppChoiceTile(
+                compact: true,
+                multiSelect: true,
+                title: level,
+                selected: selected.contains(level),
+                onSelect: () => setSheetState(() {
+                  if (!selected.contains(level)) {
+                    selected.add(level);
+                  } else {
+                    selected.remove(level);
+                  }
+                }),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(context)
+                  .pop((automatic: true, levels: <String>[])),
+              child: const Text('使用资料'),
             ),
-            SizedBox(height: spacing.xs),
-            Text(
-              '推荐先点击上方“探测模型”。如果上游接口不支持模型列表，再手动新增。',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.secondaryText,
-                    height: 1.5,
-                  ),
-            ),
-            SizedBox(height: spacing.md),
-            OutlinedButton(
-              onPressed: onAddModel,
-              child: const Text('手动新增模型'),
+            FilledButton(
+              onPressed: () => Navigator.of(context)
+                  .pop((automatic: false, levels: selected.toList())),
+              child: const Text('应用档位'),
             ),
           ],
         ),
       ),
     );
+    if (result == null) return;
+    if (result.automatic) {
+      local.remove('reasoningLevels');
+    } else {
+      local['reasoningLevels'] = result.levels;
+    }
+    if (!result.automatic && !result.levels.contains(row.reasoningEffort)) {
+      row.reasoningEffort = null;
+    }
+    row.updateFeatures(ModelFeatures.fromJson(local));
+    onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = row.model;
+    final resolved = ModelProfileResolver.resolve(
+      providerId: '',
+      baseUrl: '',
+      style: ApiStyle.chatCompletions,
+      modelId: model.id,
+      model: model,
+    );
+    final features = resolved.features;
+    final levels = features.availableReasoningLevels;
+    final source = resolved.fieldSources['contextWindowTotal'];
+    String sourceLabel(ModelCapabilitySourceKind? kind) => switch (kind) {
+          ModelCapabilitySourceKind.localOverride => '手动设置',
+          ModelCapabilitySourceKind.providerMetadata => '供应商接口',
+          ModelCapabilitySourceKind.builtinCatalog => '内置资料',
+          ModelCapabilitySourceKind.catalog => '第三方目录',
+          ModelCapabilitySourceKind.builtInFallback => '保守预算',
+          null => '未知',
+        };
+    final input = features.inputModalities;
+    String modalityLabel(String value) =>
+        const {
+          'text': '文本',
+          'image': '图片',
+          'audio': '音频',
+          'video': '视频',
+        }[value] ??
+        value;
+    final imageInput = input?.contains('image');
+    final image = features.image;
+    final prefs = row.imagePreferences ?? const ImageGenerationPreferences();
+    final invalidLimit = row.invalidLimitLabel;
+    final detailsError = invalidLimit != null
+        ? '$invalidLimit · 请输入正整数'
+        : !row.hasCompatibleImagePreferences
+            ? '透明背景需要 PNG 或 WebP'
+            : null;
+    void imageSetting(String key, String? value) {
+      row.imagePreferences = ImageGenerationPreferences(
+        quality: key == 'quality' ? value : prefs.quality,
+        size: key == 'size' ? value : prefs.size,
+        format: key == 'format' ? value : prefs.format,
+        background: key == 'background' ? value : prefs.background,
+      );
+    }
+
+    Widget booleanOverride(String title, String key, bool? effective) {
+      final local =
+          row.capabilityOverride?.features?.toJson() ?? <String, dynamic>{};
+      return SettingsRow(
+        title: title,
+        trailing: Text(
+          effective == null ? '未知' : (effective ? '支持' : '不支持'),
+          style: context.captionStyle,
+        ),
+        onTap: busy
+            ? null
+            : () => _choose(
+                  context,
+                  title: '$title覆盖',
+                  values: const ['支持', '不支持'],
+                  selected: local[key] == null
+                      ? null
+                      : (local[key] == true ? '支持' : '不支持'),
+                  onSelect: (value) {
+                    if (value == null) {
+                      local.remove(key);
+                    } else {
+                      local[key] = value == '支持';
+                    }
+                    row.updateFeatures(ModelFeatures.fromJson(local));
+                  },
+                ),
+      );
+    }
+
+    Widget choice(
+            String title, String key, List<String> values, String? selected,
+            {String? Function(String)? unavailableReason}) =>
+        SettingsRow(
+          title: title,
+          trailing: Text(selected ?? '自动', style: context.captionStyle),
+          onTap: busy || values.isEmpty
+              ? null
+              : () => _choose(
+                    context,
+                    title: title,
+                    values: values,
+                    selected: selected,
+                    unavailableReason: unavailableReason,
+                    onSelect: (value) => imageSetting(key, value),
+                  ),
+        );
+    Widget limit(String label, TextEditingController controller) => Padding(
+          padding:
+              EdgeInsets.only(bottom: context.appThemeSpec.core.spacing.sm),
+          child: TextFormField(
+            controller: controller,
+            enabled: !busy,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: label, hintText: '自动'),
+            validator: _EditableModelRow.validateLimit,
+            onChanged: (_) {
+              row.updateLimits();
+              onChanged();
+            },
+          ),
+        );
+    Widget sectionHeading(String title) => Padding(
+          padding: EdgeInsets.only(
+              top: context.appThemeSpec.core.spacing.md,
+              bottom: context.appThemeSpec.core.spacing.xs),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child:
+                Text(title, style: context.uiType(14, weight: FontWeight.w600)),
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsRow(
+          title: '推理强度',
+          subtitle: levels == null ? '模型默认 · 档位支持情况未知' : '模型默认',
+          trailing: Text(
+            levels?.isEmpty == true ? '不支持' : row.reasoningEffort ?? '自动',
+            style: context.captionStyle,
+          ),
+          disclosureIcon: Icons.keyboard_arrow_down_rounded,
+          onTap: busy || levels?.isEmpty == true
+              ? null
+              : () => _choose(
+                    context,
+                    title: '模型默认推理强度',
+                    subtitle:
+                        levels == null ? '供应商尚未声明支持的档位，请选择已确认支持的值。' : null,
+                    values: levels ?? ModelFeatures.standardReasoningLevels,
+                    selected: row.reasoningEffort,
+                    onSelect: (value) => row.reasoningEffort = value,
+                  ),
+        ),
+        ExpansionTile(
+          key: row.capabilitiesKey,
+          controller: row.capabilitiesController,
+          tilePadding: EdgeInsets.symmetric(
+              horizontal: context.appThemeSpec.core.spacing.lg),
+          childrenPadding: EdgeInsets.fromLTRB(
+            context.appThemeSpec.core.spacing.lg,
+            0,
+            context.appThemeSpec.core.spacing.lg,
+            context.appThemeSpec.core.spacing.md,
+          ),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: Text('模型能力与参数', style: context.uiType(14)),
+          subtitle: Text(
+            detailsError ??
+                (resolved.contextWindowTotal == null
+                    ? '上下文未知'
+                    : '上下文 ${resolved.contextWindowTotal} tokens · ${sourceLabel(source)}'),
+            style: detailsError == null
+                ? context.captionStyle
+                : context.captionStyle
+                    .copyWith(color: context.appThemeSpec.semantic.state.error),
+          ),
+          children: [
+            sectionHeading('模态与工具'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '输入模态 · ${features.inputModalities?.map(modalityLabel).join('、') ?? '未知'}',
+                style: context.captionStyle,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '输出模态 · ${features.outputModalities?.map(modalityLabel).join('、') ?? '未知'}',
+                style: context.captionStyle,
+              ),
+            ),
+            SettingsRow(
+              title: '图片输入',
+              trailing: Text(
+                  imageInput == null
+                      ? '未知'
+                      : imageInput
+                          ? '支持'
+                          : '不支持',
+                  style: context.captionStyle),
+              onTap: busy
+                  ? null
+                  : () => _choose(
+                        context,
+                        title: '图片输入覆盖',
+                        values: const ['支持', '不支持'],
+                        selected:
+                            row.capabilityOverride?.features?.inputModalities ==
+                                    null
+                                ? null
+                                : imageInput == true
+                                    ? '支持'
+                                    : '不支持',
+                        onSelect: (value) {
+                          final json =
+                              row.capabilityOverride?.features?.toJson() ??
+                                  <String, dynamic>{};
+                          if (value == null) {
+                            json.remove('inputModalities');
+                          } else {
+                            final modalities = <String>{...?(input), 'text'}
+                              ..remove('image');
+                            if (value == '支持') modalities.add('image');
+                            json['inputModalities'] = modalities.toList();
+                          }
+                          row.updateFeatures(ModelFeatures.fromJson(json));
+                        },
+                      ),
+            ),
+            booleanOverride('工具调用', 'tools', features.tools),
+            booleanOverride('并行工具调用', 'parallelTools', features.parallelTools),
+            SettingsRow(
+              title: '推理档位覆盖',
+              trailing: Text(
+                row.capabilityOverride?.features?.reasoningLevels == null
+                    ? '使用资料'
+                    : (row.capabilityOverride!.features!.reasoningLevels!
+                            .isEmpty
+                        ? '无档位'
+                        : row.capabilityOverride!.features!.reasoningLevels!
+                            .join('、')),
+                style: context.captionStyle,
+              ),
+              onTap: busy ? null : () => _editReasoningLevels(context),
+            ),
+            if (row.supportsImageGeneration ||
+                image?.generation == true ||
+                !row.hasCompatibleImagePreferences) ...[
+              sectionHeading('生图参数'),
+              if (image?.qualities == null || image?.sizes == null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('部分生图参数未知，请核对供应商支持的选项。',
+                      style: context.captionStyle),
+                ),
+              choice(
+                  '生图质量',
+                  'quality',
+                  image?.qualities ?? const ['auto', 'low', 'medium', 'high'],
+                  prefs.quality),
+              choice(
+                  '生图尺寸',
+                  'size',
+                  [
+                    ...(image?.sizes ??
+                        const ['1024x1024', '1536x1024', '1024x1536']),
+                  ],
+                  prefs.size),
+              choice('输出格式', 'format',
+                  image?.formats ?? const ['png', 'jpeg', 'webp'], prefs.format,
+                  unavailableReason: (format) =>
+                      ImageGenerationPreferences.allowsFormatAndBackground(
+                              format, prefs.background)
+                          ? null
+                          : '透明背景需要 PNG 或 WebP'),
+              choice(
+                  '背景',
+                  'background',
+                  image?.backgrounds ?? const ['auto', 'opaque', 'transparent'],
+                  prefs.background,
+                  unavailableReason: (background) =>
+                      ImageGenerationPreferences.allowsFormatAndBackground(
+                              prefs.format, background)
+                          ? null
+                          : 'JPEG 不支持透明背景'),
+            ],
+            sectionHeading('资料来源'),
+            for (final entry in const {
+              'maxInputTokens': '输入上限',
+              'maxOutputTokens': '输出上限',
+              'tools': '工具调用',
+              'reasoningLevels': '推理强度',
+            }.entries)
+              if (resolved.fieldSources[entry.key] != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                      '${entry.value} · ${sourceLabel(resolved.fieldSources[entry.key])}',
+                      style: context.captionStyle),
+                ),
+            if (BuiltinModelCatalog.lookup(model.id) case final spec?)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('内置资料核对日期 ${spec.checkedOn}',
+                    style: context.captionStyle),
+              ),
+            TextButton(
+                onPressed: busy ? null : onRefresh,
+                child: const Text('刷新供应商资料')),
+            sectionHeading('上下文上限覆盖'),
+            for (final field in row.limitFields.entries)
+              limit(field.key, field.value),
+          ],
+        ),
+      ],
+    );
   }
 }
 
-class _ModelEditorCard extends StatelessWidget {
-  const _ModelEditorCard({
+class _ModelEditorSection extends StatelessWidget {
+  const _ModelEditorSection({
+    super.key,
     required this.index,
     required this.row,
     required this.onUseModelNow,
@@ -914,124 +1395,108 @@ class _ModelEditorCard extends StatelessWidget {
     required this.onSetAsGlobalImageGenerationModel,
     required this.onImageGenerationChanged,
     required this.onTestImageGeneration,
-    required this.isImageGenerationTesting,
-    required this.isAnyImageGenerationTesting,
+    required this.onSettingsChanged,
+    required this.onRefreshCapabilities,
+    required this.action,
   });
 
   final int index;
   final _EditableModelRow row;
-  final VoidCallback onUseModelNow;
+  final VoidCallback? onUseModelNow;
   final VoidCallback onDelete;
   final VoidCallback onSetAsGlobalImageGenerationModel;
   final ValueChanged<bool> onImageGenerationChanged;
   final VoidCallback onTestImageGeneration;
-  final bool isImageGenerationTesting;
-  final bool isAnyImageGenerationTesting;
+  final VoidCallback onSettingsChanged;
+  final VoidCallback onRefreshCapabilities;
+  final _FormAction? action;
+  bool get busy => action != null;
 
   @override
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.chatBackground.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(radius.lg),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor.withValues(alpha: 0.04),
-            blurRadius: 14,
-            spreadRadius: -8,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(spacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final colors = context.appThemeSpec;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Divider(height: spacing.xl),
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          spacing: spacing.xs,
           children: [
-            Row(
-              children: [
-                Text(
-                  '模型 ${index + 1}',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: onUseModelNow,
-                  child: const Text('用于当前会话'),
-                ),
-              ],
-            ),
-            SizedBox(height: spacing.sm),
-            TextFormField(
-              controller: row.nameController,
-              decoration: InputDecoration(
-                labelText: '模型名称 ${index + 1}',
-                hintText: 'GPT-4o mini',
+            Text('模型 ${index + 1}', style: context.sectionTitle),
+            if (onUseModelNow != null)
+              TextButton(
+                onPressed: busy ? null : onUseModelNow,
+                child: action == _FormAction.useModel
+                    ? const SettingsActivity(label: '正在切换')
+                    : const Text('用于当前会话'),
               ),
-            ),
-            SizedBox(height: spacing.sm),
-            TextFormField(
-              controller: row.idController,
-              decoration: const InputDecoration(
-                labelText: '模型 ID',
-                hintText: 'gpt-4o-mini',
-              ),
-              validator: (value) =>
-                  (value?.trim().isEmpty ?? true) ? '请输入模型 ID' : null,
-            ),
-            SizedBox(height: spacing.sm),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: row.supportsImageGeneration,
-              onChanged: (value) => onImageGenerationChanged(value ?? false),
-              title: const Text('支持生图'),
-              subtitle: Text(
-                '勾选后该模型可作为 generate_image 的运行模型。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.secondaryText,
-                    ),
-              ),
-            ),
-            SizedBox(height: spacing.sm),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                spacing: spacing.sm,
-                alignment: WrapAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: onSetAsGlobalImageGenerationModel,
-                    child: const Text('设为全局生图模型'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: isAnyImageGenerationTesting
-                        ? null
-                        : onTestImageGeneration,
-                    icon: isImageGenerationTesting
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.image_search_outlined),
-                    label: Text(isImageGenerationTesting ? '测试中' : '测试生图'),
-                  ),
-                  TextButton(
-                    onPressed: onDelete,
-                    child: const Text('删除'),
-                  ),
-                ],
-              ),
-            ),
           ],
         ),
-      ),
+        SizedBox(height: spacing.sm),
+        TextFormField(
+          enabled: !busy,
+          controller: row.nameController,
+          decoration: InputDecoration(
+            labelText: '模型名称 ${index + 1}',
+            hintText: 'GPT-4o mini',
+          ),
+        ),
+        SizedBox(height: spacing.sm),
+        TextFormField(
+          enabled: !busy,
+          controller: row.idController,
+          onChanged: (_) => onSettingsChanged(),
+          decoration: const InputDecoration(
+            labelText: '模型 ID',
+            hintText: 'gpt-4o-mini',
+          ),
+          validator: (value) =>
+              (value?.trim().isEmpty ?? true) ? '请输入模型 ID' : null,
+        ),
+        SizedBox(height: spacing.sm),
+        _ModelCapabilitiesEditor(
+          row: row,
+          busy: busy,
+          onChanged: onSettingsChanged,
+          onRefresh: onRefreshCapabilities,
+        ),
+        SettingsRow.toggle(
+          title: '支持生图',
+          trailing: AppCompactSwitch(
+            value: row.supportsImageGeneration,
+            onChanged: busy ? null : onImageGenerationChanged,
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Wrap(
+            spacing: spacing.sm,
+            alignment: WrapAlignment.end,
+            children: [
+              TextButton(
+                onPressed: busy ? null : onSetAsGlobalImageGenerationModel,
+                child: action == _FormAction.useImageModel
+                    ? const SettingsActivity(label: '正在设置')
+                    : const Text('设为全局生图模型'),
+              ),
+              OutlinedButton(
+                onPressed: busy ? null : onTestImageGeneration,
+                child: action == _FormAction.testImage
+                    ? const SettingsActivity(label: '测试中')
+                    : const Text('测试生图'),
+              ),
+              TextButton(
+                onPressed: busy ? null : onDelete,
+                style: TextButton.styleFrom(
+                    foregroundColor: colors.semantic.state.error),
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1067,41 +1532,31 @@ class _ApiStyleSelectionSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
     const styles = <ApiStyle>[
       ApiStyle.responses,
       ApiStyle.chatCompletions,
       ApiStyle.anthropicMessages,
     ];
 
-    return ListView.builder(
+    return ListView.separated(
       shrinkWrap: true,
       itemCount: styles.length,
+      separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
       itemBuilder: (context, index) {
         final style = styles[index];
-        final selected = style == selectedStyle;
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: selected
-              ? Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: colors.workflowRunning,
-                    shape: BoxShape.circle,
-                  ),
-                )
-              : const SizedBox(width: 8, height: 8),
-          title: Text(style.displayTitle),
-          subtitle: Text(style.protocolStyle),
-          onTap: () => Navigator.of(context).pop(style),
+        return AppChoiceTile(
+          title: style.displayTitle,
+          detail: style.protocolStyle,
+          selected: style == selectedStyle,
+          onSelect: () => Navigator.of(context).pop(style),
         );
       },
     );
   }
 }
 
-class _SideModelSelectionSheet extends StatelessWidget {
+class _SideModelSelectionSheet extends StatefulWidget {
   const _SideModelSelectionSheet({
     required this.models,
     required this.selectedModelId,
@@ -1111,67 +1566,206 @@ class _SideModelSelectionSheet extends StatelessWidget {
   final String? selectedModelId;
 
   @override
+  State<_SideModelSelectionSheet> createState() =>
+      _SideModelSelectionSheetState();
+}
+
+class _SideModelSelectionSheetState extends State<_SideModelSelectionSheet> {
+  String _query = '';
+
+  @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    return ListView(
-      shrinkWrap: true,
-      children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: (selectedModelId == null || selectedModelId!.isEmpty)
-              ? Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: colors.workflowRunning,
-                    shape: BoxShape.circle,
-                  ),
-                )
-              : const SizedBox(width: 8, height: 8),
-          title: const Text('与主模型一致'),
-          subtitle: const Text('默认缺省'),
-          onTap: () => Navigator.of(context).pop(''),
-        ),
-        ...models.map((model) {
-          final selected = model.id == selectedModelId;
-          return ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: selected
-                ? Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: colors.workflowRunning,
-                      shape: BoxShape.circle,
-                    ),
-                  )
-                : const SizedBox(width: 8, height: 8),
-            title: Text(model.displayName),
-            subtitle: Text(model.id),
-            onTap: () => Navigator.of(context).pop(model.id),
+    final search = widget.models.length >= modelSearchThreshold;
+    final models =
+        widget.models.where((item) => matchesModel(item, _query)).toList();
+    final showDefault = _query.trim().isEmpty;
+    final selectedId = widget.selectedModelId;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (search)
+        ModelSearchField(onChanged: (value) => setState(() => _query = value)),
+      if (!showDefault && models.isEmpty)
+        Padding(
+            padding: EdgeInsets.all(context.appThemeSpec.core.spacing.lg),
+            child: Text('没有匹配的模型', style: context.captionStyle)),
+      Flexible(
+          child: ListView.builder(
+        key: ValueKey(_query),
+        shrinkWrap: true,
+        itemCount: models.length + (showDefault ? 1 : 0),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        itemBuilder: (context, index) {
+          if (showDefault && index == 0) {
+            return AppChoiceTile(
+              title: '与主模型一致',
+              compact: true,
+              selected: selectedId == null || selectedId.isEmpty,
+              onSelect: () => Navigator.of(context).pop(''),
+            );
+          }
+          final model = models[index - (showDefault ? 1 : 0)];
+          return AppChoiceTile(
+            title: model.displayName,
+            compact: true,
+            detail: model.id == model.displayName ? null : model.id,
+            selected: model.id == selectedId,
+            onSelect: () => Navigator.of(context).pop(model.id),
           );
-        }),
-      ],
-    );
+        },
+      )),
+    ]);
   }
 }
 
 class _EditableModelRow {
+  final LlmProviderModel? _source;
+  final capabilitiesKey = GlobalKey();
+  final capabilitiesController = ExpansibleController();
+  final _metadataById = <String, ModelCapabilityOverride>{};
+  final _settingsById = <String,
+      ({
+    ModelCapabilityOverride? override,
+    String? effort,
+    ImageGenerationPreferences? image,
+    bool generatesImages,
+    List<String> limits,
+  })>{};
+
+  ModelCapabilityOverride? get discoveredMetadata =>
+      _metadataById[_lastModelId];
+
+  set discoveredMetadata(ModelCapabilityOverride? value) {
+    if (value == null) {
+      _metadataById.remove(_lastModelId);
+    } else {
+      _metadataById[_lastModelId] = value;
+    }
+  }
+
+  void clearDiscoveredMetadata() => _metadataById.clear();
+
+  ModelCapabilityOverride? capabilityOverride;
+  String? reasoningEffort;
+  ImageGenerationPreferences? imagePreferences;
+  late final TextEditingController contextController = TextEditingController(
+      text: capabilityOverride?.contextWindowTotal?.toString() ?? '');
+  late final TextEditingController inputController = TextEditingController(
+      text: capabilityOverride?.maxInputTokens?.toString() ?? '');
+  late final TextEditingController outputController = TextEditingController(
+      text: capabilityOverride?.maxOutputTokens?.toString() ?? '');
+
+  Map<String, TextEditingController> get limitFields => {
+        '总上下文上限覆盖': contextController,
+        '输入上限覆盖': inputController,
+        '输出上限覆盖': outputController,
+      };
+
+  String? get invalidLimitLabel {
+    for (final field in limitFields.entries) {
+      if (validateLimit(field.value.text) != null) return field.key;
+    }
+    return null;
+  }
+
+  static String? validateLimit(String? text) {
+    final value = text?.trim() ?? '';
+    return value.isEmpty || (int.tryParse(value) ?? 0) > 0 ? null : '请输入正整数';
+  }
+
+  bool get hasCompatibleImagePreferences =>
+      ImageGenerationPreferences.allowsFormatAndBackground(
+          imagePreferences?.format, imagePreferences?.background);
+
+  LlmProviderModel get model => LlmProviderModel(
+        id: idController.text.trim(),
+        name: nameController.text.trim(),
+        supportsImageGeneration: supportsImageGeneration,
+        supportsImageInput: _source?.id == idController.text.trim() &&
+            _source!.supportsImageInput,
+        capabilityOverride: capabilityOverride,
+        discoveredMetadata: discoveredMetadata,
+        reasoningEffort: reasoningEffort,
+        imagePreferences: imagePreferences,
+      );
+
+  void updateLimits() {
+    int? read(TextEditingController controller) {
+      final value = int.tryParse(controller.text.trim());
+      return value != null && value > 0 ? value : null;
+    }
+
+    final updated = ModelCapabilityOverride(
+      contextWindowTotal: read(contextController),
+      maxInputTokens: read(inputController),
+      maxOutputTokens: read(outputController),
+      features: capabilityOverride?.features,
+    );
+    capabilityOverride = updated.isEmpty ? null : updated;
+  }
+
+  void updateFeatures(ModelFeatures features) {
+    capabilityOverride = ModelCapabilityOverride(
+      contextWindowTotal: capabilityOverride?.contextWindowTotal,
+      maxInputTokens: capabilityOverride?.maxInputTokens,
+      maxOutputTokens: capabilityOverride?.maxOutputTokens,
+      features: features,
+    );
+  }
+
+  factory _EditableModelRow.fromModel(LlmProviderModel item) =>
+      _EditableModelRow.synced(
+        source: item,
+        idController: TextEditingController(text: item.id),
+        nameController: TextEditingController(text: item.displayName),
+        syncNameWithId: item.name.isEmpty || item.name == item.id,
+        supportsImageGeneration: item.supportsImageGeneration,
+      );
+
   final TextEditingController idController;
   final TextEditingController nameController;
   bool supportsImageGeneration;
   bool _syncNameWithId;
   bool _isUpdatingNameFromId = false;
+  late String _lastModelId;
   late final VoidCallback _idListener;
   late final VoidCallback _nameListener;
 
   _EditableModelRow.synced({
+    LlmProviderModel? source,
     required this.idController,
     required this.nameController,
     required bool syncNameWithId,
     this.supportsImageGeneration = false,
-  }) : _syncNameWithId = syncNameWithId {
+  })  : _source = source,
+        capabilityOverride = source?.capabilityOverride,
+        reasoningEffort = source?.reasoningEffort,
+        imagePreferences = source?.imagePreferences,
+        _syncNameWithId = syncNameWithId {
+    _lastModelId = idController.text.trim();
+    discoveredMetadata = source?.discoveredMetadata;
     _idListener = () {
+      final id = idController.text.trim();
+      if (id != _lastModelId) {
+        final limits = limitFields.values.toList();
+        // Keep settings attached to an ID while its spelling is being edited.
+        _settingsById[_lastModelId] = (
+          override: capabilityOverride,
+          effort: reasoningEffort,
+          image: imagePreferences,
+          generatesImages: supportsImageGeneration,
+          limits: limits.map((controller) => controller.text).toList(),
+        );
+        _lastModelId = id;
+        final settings = _settingsById[id];
+        capabilityOverride = settings?.override;
+        reasoningEffort = settings?.effort;
+        imagePreferences = settings?.image;
+        for (var index = 0; index < limits.length; index++) {
+          limits[index].text = settings?.limits[index] ?? '';
+        }
+        supportsImageGeneration = settings?.generatesImages ??
+            (BuiltinModelCatalog.lookup(id)?.features.image?.generation ==
+                true);
+      }
       if (!_syncNameWithId) {
         return;
       }
@@ -1209,9 +1803,13 @@ class _EditableModelRow {
   }
 
   void dispose() {
+    capabilitiesController.dispose();
     idController.removeListener(_idListener);
     nameController.removeListener(_nameListener);
     idController.dispose();
     nameController.dispose();
+    contextController.dispose();
+    inputController.dispose();
+    outputController.dispose();
   }
 }

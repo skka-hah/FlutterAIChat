@@ -10,6 +10,7 @@ import 'package:ai_chat/services/file_tools/file_tool_read_formatter.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
+import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/edit_tool_handler.dart';
@@ -74,8 +75,8 @@ void main() {
 
       expect(result.status, ToolExecutionStatus.success);
       expect(result.data['replacementCount'], 1);
-      expect(result.summary, '已编辑文件：/memories/demo.md');
-      expect(await file.readAsString(), contains('delta'));
+      expect(result.summary, contains('/memories/demo.md'));
+      expect(await file.readAsString(), 'alpha\ndelta\ngamma');
 
       await tempDirectory.delete(recursive: true);
     });
@@ -137,11 +138,13 @@ void main() {
 
       expect(result.status, ToolExecutionStatus.failure);
       expect(result.errorMessage, 'ambiguous_old_string');
-      expect(result.summary, '编辑文件失败');
-      expect(
-        result.data['message'],
-        '编辑文件失败\n实际文件路径：/memories/demo.md',
-      );
+      expect(result.data['filePath'], '/memories/demo.md');
+      expect(result.data['message'], contains('/memories/demo.md'));
+      final text =
+          const ToolResultContextProjector().projectToContextText(result);
+      expect(text, contains('ambiguous_old_string'));
+      expect(text, contains('/memories/demo.md'));
+      expect(await file.readAsString(), 'return null;\nreturn null;');
 
       await tempDirectory.delete(recursive: true);
     });

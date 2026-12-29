@@ -4,923 +4,385 @@ import '../../models/session/context_usage_category.dart';
 import '../../models/session/context_usage_top_item.dart';
 import '../../models/session/context_window_segment.dart';
 import '../../models/session/context_window_snapshot.dart';
-import '../../theme/app_radius.dart';
-import '../../theme/app_spacing.dart';
+import '../../tools/core/tool_display_names.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_theme_context.dart';
 import '../../theme/app_theme_spec.dart';
-import '../../theme/app_typography.dart';
 
+/// A single scrollable breakdown of the selected model's estimated usage.
 class ContextWindowBottomSheet extends StatelessWidget {
-  const ContextWindowBottomSheet({
-    super.key,
-    required this.snapshot,
-  });
+  const ContextWindowBottomSheet({super.key, required this.snapshot});
 
+  /// Captured when opening the sheet. Categories and totals share this snapshot.
   final ContextWindowSnapshot snapshot;
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
     return ListView(
       key: const ValueKey('context-window-bottom-sheet'),
       shrinkWrap: true,
-      padding: EdgeInsets.fromLTRB(
-        spacing.lg,
-        spacing.md,
-        spacing.lg,
-        spacing.lg,
-      ),
+      padding: EdgeInsets.fromLTRB(gap.xl, gap.xxs, gap.xl, gap.xl),
       children: [
-        Text(
-          snapshot.modelName,
-          style: AppTypography.uiStyle(
-            color: colors.secondaryText,
-            fontSize: 12.5,
-            height: 1.2,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        SizedBox(height: spacing.xs),
-        _OverviewCard(snapshot: snapshot),
-        SizedBox(height: spacing.md),
-        _CardSection(
-          title: '分类占用',
-          child: Column(
-            children: snapshot.categories
-                .map((category) => _CategoryRow(category: category))
-                .toList(growable: false),
-          ),
-        ),
-        SizedBox(height: spacing.md),
-        if (snapshot.topItems.isNotEmpty)
-          _CardSection(
-            title: 'Top 5',
-            child: Column(
-              children: snapshot.topItems
-                  .map((item) => _TopItemRow(item: item))
-                  .toList(growable: false),
+        _Overview(snapshot: snapshot),
+        if (snapshot.categories.isNotEmpty) ...[
+          const _SectionTitle('分类占用'),
+          for (final category in snapshot.categories)
+            _UsageRow(
+              label: category.label,
+              tokens: category.estimatedTokens,
+              ratio: category.shareOfTotalWindow,
+              color: _categoryColor(spec, category.type),
             ),
-          ),
-        SizedBox(height: spacing.md),
-        _TechnicalDetailsCard(snapshot: snapshot),
+        ],
+        if (snapshot.topItems.isNotEmpty) ...[
+          const _SectionTitle('占用较多的结果'),
+          for (final item in snapshot.topItems)
+            _UsageRow(
+              label: _itemLabel(item),
+              tokens: item.estimatedTokens,
+              ratio: item.shareOfTotalWindow,
+            ),
+        ],
+        SizedBox(height: gap.md),
+        _TechnicalDetails(snapshot: snapshot),
       ],
     );
   }
 }
 
-class _OverviewCard extends StatelessWidget {
-  const _OverviewCard({required this.snapshot});
+// Keep searches and titles intact. A page URL may contain signed query fields
+// or credentials which don't belong on screen or in the accessibility tree.
+String _itemLabel(ContextUsageTopItem item) {
+  final tool = resolveToolDisplayName(item.toolName);
+  var label = item.objectLabel.trim();
+  if (item.toolName == 'fetch_webpage') {
+    final uri = Uri.tryParse(label);
+    if (uri != null && uri.hasAuthority && uri.host.isNotEmpty) {
+      label = '${uri.host}${uri.path}';
+    }
+  }
+  return label.isEmpty ? tool : '$tool · $label';
+}
 
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final gap = context.appThemeSpec.core.spacing;
+    return Padding(
+      padding: EdgeInsets.only(top: gap.lg, bottom: gap.xxs),
+      child: Semantics(
+          header: true, child: Text(title, style: context.sectionTitle)),
+    );
+  }
+}
+
+class _Overview extends StatelessWidget {
+  const _Overview({required this.snapshot});
   final ContextWindowSnapshot snapshot;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
     final percent = (snapshot.totalWindowUsageRatio * 100).round();
-    final remainingTokens =
+    final remaining =
         (snapshot.maxContextTokens - snapshot.totalEstimatedInputTokens)
             .clamp(0, snapshot.maxContextTokens);
-
+    final reserve = 1 - _resolveTriggerRatio(snapshot);
+    final label = Text('$percent%',
+        semanticsLabel: '上下文已用 $percent%',
+        style: context.uiType(32, weight: FontWeight.w600));
+    final budget = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+            '${_formatCompactTokens(snapshot.totalEstimatedInputTokens)} / '
+            '${_formatCompactTokens(snapshot.maxContextTokens)} tokens',
+            style: context.uiType(14, weight: FontWeight.w500)),
+        SizedBox(height: gap.xxs),
+        Text('剩余 ${_formatCompactTokens(remaining)}',
+            style: context.captionStyle),
+      ],
+    );
+    final grid = _UsageGrid(snapshot: snapshot);
     return Container(
-      padding: EdgeInsets.all(spacing.md),
+      padding: EdgeInsets.all(gap.lg),
       decoration: BoxDecoration(
-        color: colors.assistantSurface.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(radius.md),
+        color: spec.assistantSurface,
+        borderRadius: BorderRadius.circular(spec.core.radius.lg),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          Text(snapshot.modelName,
+              style: context.uiType(14, weight: FontWeight.w600)),
+          SizedBox(height: gap.xs),
+          LayoutBuilder(builder: (context, constraints) {
+            final large = constraints.maxWidth <
+                MediaQuery.textScalerOf(context).scale(152) +
+                    _UsageGrid.extent +
+                    gap.md;
+            if (large) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: gap.xs,
+                    runSpacing: gap.xs,
+                    children: [label, grid],
+                  ),
+                  SizedBox(height: gap.xs),
+                  budget,
+                ],
+              );
+            }
+            return Row(children: [
               Expanded(
-                flex: 5,
-                child: _UsageGridHost(snapshot: snapshot),
-              ),
-              SizedBox(width: spacing.md),
+                  child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [label, SizedBox(height: gap.xs), budget],
+              )),
+              SizedBox(width: gap.md),
+              grid,
+            ]);
+          }),
+          if (reserve > 0) ...[
+            SizedBox(height: gap.md),
+            Row(children: [
+              Icon(Icons.close_rounded, color: spec.secondaryText, size: 14),
+              SizedBox(width: gap.xxs),
               Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      '$percent%',
-                      style: AppTypography.uiStyle(
-                        color: colors.primaryText,
-                        fontSize: 34,
-                        fontWeight: FontWeight.w700,
-                        height: 0.95,
-                      ),
-                    ),
-                    SizedBox(height: spacing.xs),
-                    Text(
-                      '${_formatCompactTokens(snapshot.totalEstimatedInputTokens)} / '
-                      '${_formatCompactTokens(snapshot.maxContextTokens)}',
-                      style: AppTypography.uiStyle(
-                        color: colors.secondaryText,
-                        fontSize: 13,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: spacing.sm),
-                    _InlineMetric(
-                      label: '剩余',
-                      value: _formatCompactTokens(remainingTokens),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: spacing.sm),
-          _UsageLegend(snapshot: snapshot),
+                  child: Text('压缩预留区 ${_formatPercent(reserve)}',
+                      style: context.captionStyle)),
+            ]),
+          ],
         ],
       ),
     );
   }
 }
 
-class _UsageGridHost extends StatelessWidget {
-  const _UsageGridHost({required this.snapshot});
-
+/// The labels below the chart already expose all numbers to screen readers.
+/// One painted grid avoids 100 separate layout and accessibility nodes.
+class _UsageGrid extends StatelessWidget {
+  const _UsageGrid({required this.snapshot});
   final ContextWindowSnapshot snapshot;
-  static const int _totalCells = 100;
+  static const extent = 108.0;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final slices = _buildGridSlices(snapshot, colors);
-    final cells = _buildGridCells(
-      slices,
-      totalCells: _totalCells,
-      triggerStartCell:
-          _resolveTriggerStartCell(snapshot, totalCells: _totalCells),
-    );
-
-    return Container(
+    final spec = context.appThemeSpec;
+    return CustomPaint(
       key: const ValueKey('context-usage-grid'),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: colors.structuredSurface.withValues(alpha: 0.78),
-        borderRadius: BorderRadius.circular(radius.md),
-        border: Border.all(
-          color: colors.divider.withValues(alpha: 0.9),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.semantic.chart.highlight.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: AspectRatio(
-        aspectRatio: 1,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final cellSize = (constraints.maxWidth - (9 * 3)) / 10;
-            return Wrap(
-              spacing: 3,
-              runSpacing: 3,
-              children: cells
-                  .map(
-                    (cell) => SizedBox(
-                      width: cellSize,
-                      height: cellSize,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: cell.color,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: cell.showTriggerMark
-                            ? CustomPaint(
-                                painter: _GridTriggerMarkPainter(
-                                  color: colors.primaryText
-                                      .withValues(alpha: 0.24),
-                                ),
-                              )
-                            : null,
-                      ),
-                    ),
-                  )
-                  .toList(growable: false),
-            );
-          },
-        ),
-      ),
+      size: const Size.square(extent),
+      painter: _GridPainter(spec, snapshot),
     );
   }
 }
 
-class _GridTriggerMarkPainter extends CustomPainter {
-  const _GridTriggerMarkPainter({required this.color});
-
-  final Color color;
+class _GridPainter extends CustomPainter {
+  const _GridPainter(this.spec, this.snapshot);
+  final AppThemeSpec spec;
+  final ContextWindowSnapshot snapshot;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = size.shortestSide * 0.12
-      ..strokeCap = StrokeCap.round;
-    final inset = size.shortestSide * 0.24;
-    canvas.drawLine(
-      Offset(inset, inset),
-      Offset(size.width - inset, size.height - inset),
-      paint,
-    );
-    canvas.drawLine(
-      Offset(size.width - inset, inset),
-      Offset(inset, size.height - inset),
-      paint,
-    );
+    final trigger = (_resolveTriggerRatio(snapshot) * 100).ceil();
+    // Round cumulative boundaries, keeping the filled cell count equal to
+    // the displayed percent even if estimated category totals differ.
+    final used = (snapshot.totalWindowUsageRatio * 100).round().clamp(0, 100);
+    final categories = snapshot.categories;
+    final total =
+        categories.fold<int>(0, (sum, entry) => sum + entry.estimatedTokens);
+    final palette = spec.semantic.chart;
+    final colors = List<Color>.filled(100, palette.grid);
+    if (total > 0) {
+      var sum = 0;
+      var start = 0;
+      for (final category in categories) {
+        sum += category.estimatedTokens;
+        final end = (sum / total * used).round().clamp(start, used);
+        colors.fillRange(start, end, _categoryColor(spec, category.type));
+        start = end;
+      }
+    } else {
+      colors.fillRange(0, used, palette.series1);
+    }
+    const gap = 2.0;
+    final edge = (size.shortestSide - gap * 9) / 10;
+    if (edge <= 0) return;
+    final fill = Paint();
+    final mark = Paint()
+      ..color = spec.primaryText.withValues(alpha: .46)
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = edge * .12;
+    for (var index = 0; index < colors.length; index++) {
+      final rect = Rect.fromLTWH((index % 10) * (edge + gap),
+          (index ~/ 10) * (edge + gap), edge, edge);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(edge * .3)),
+          fill..color = colors[index]);
+      if (index >= trigger) {
+        final cross = rect.deflate(edge * .28);
+        canvas.drawLine(cross.topLeft, cross.bottomRight, mark);
+        canvas.drawLine(cross.bottomLeft, cross.topRight, mark);
+      }
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _GridTriggerMarkPainter oldDelegate) {
-    return oldDelegate.color != color;
+  bool shouldRepaint(_GridPainter oldDelegate) =>
+      spec != oldDelegate.spec || snapshot != oldDelegate.snapshot;
+}
+
+class _UsageRow extends StatelessWidget {
+  const _UsageRow(
+      {required this.label,
+      required this.tokens,
+      required this.ratio,
+      this.color});
+  final String label;
+  final int tokens;
+  final double ratio;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final accent = color;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: gap.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: gap.xs,
+            runSpacing: gap.xxs,
+            children: [
+              Text(label, style: context.uiType(14, weight: FontWeight.w500)),
+              Text('${_formatCompactTokens(tokens)}   ${_formatPercent(ratio)}',
+                  style: context.uiType(13, color: spec.secondaryText)),
+            ],
+          ),
+          if (accent != null) ...[
+            SizedBox(height: gap.xs),
+            ExcludeSemantics(
+              child: LinearProgressIndicator(
+                value: ratio.clamp(0.0, 1.0),
+                color: accent,
+                backgroundColor: spec.structuredSurface,
+                minHeight: 5,
+                borderRadius: BorderRadius.circular(spec.core.radius.pill),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 
-class _UsageLegend extends StatelessWidget {
-  const _UsageLegend({required this.snapshot});
-
+class _TechnicalDetails extends StatelessWidget {
+  const _TechnicalDetails({required this.snapshot});
   final ContextWindowSnapshot snapshot;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final entries = _buildGridSlices(snapshot, colors)
-        .where((slice) => slice.tokens > 0)
-        .toList(growable: false);
-    final triggerRatio = _resolveTriggerRatio(snapshot);
-    final reserveZoneRatio = (1 - triggerRatio).clamp(0.0, 1.0);
-
-    return Wrap(
-      spacing: spacing.sm,
-      runSpacing: spacing.xs,
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(spec.core.radius.md));
+    final duration = context.motionDuration(spec.core.motion.standard);
+    return ExpansionTile(
+      shape: shape,
+      collapsedShape: shape,
+      backgroundColor: spec.assistantSurface,
+      collapsedBackgroundColor: spec.assistantSurface,
+      tilePadding: EdgeInsets.symmetric(horizontal: gap.md),
+      childrenPadding: EdgeInsets.fromLTRB(gap.md, 0, gap.md, gap.md),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      expansionAnimationStyle:
+          AnimationStyle(duration: duration, reverseDuration: duration),
+      iconColor: spec.secondaryText,
+      collapsedIconColor: spec.secondaryText,
+      title: Text('技术细节', style: context.uiType(14, weight: FontWeight.w600)),
       children: [
-        ...entries.map(
-          (entry) => Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: spacing.xs + 2,
-              vertical: spacing.xxs + 1,
-            ),
-            decoration: BoxDecoration(
-              color: colors.structuredSurface.withValues(alpha: 0.66),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: entry.color,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-                SizedBox(width: spacing.xs),
-                Text(
-                  entry.label,
-                  style: AppTypography.uiStyle(
-                    color: colors.secondaryText,
-                    fontSize: 11.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (reserveZoneRatio > 0)
-          Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: spacing.xs + 2,
-              vertical: spacing.xxs + 1,
-            ),
-            decoration: BoxDecoration(
-              color: colors.structuredSurface.withValues(alpha: 0.72),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 10,
-                  height: 10,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.divider.withValues(alpha: 0.9),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: CustomPaint(
-                      painter: _GridTriggerMarkPainter(
-                        color: colors.primaryText.withValues(alpha: 0.28),
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox(width: spacing.xs),
-                Text(
-                  '压缩预留区 ${_formatPercent(reserveZoneRatio)}',
-                  style: AppTypography.uiStyle(
-                    color: colors.secondaryText,
-                    fontSize: 11.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
+        _DetailLine(
+            '输入量占自动压缩阈值', _formatPercent(snapshot.plannerInputUsageRatio)),
+        _DetailLine('总窗口占比', _formatPercent(snapshot.totalWindowUsageRatio)),
+        _DetailLine(
+            '有效输入占比', _formatPercent(snapshot.effectiveInputUsageRatio)),
+        _DetailLine(
+            '估算输入量', _formatCompactTokens(snapshot.totalEstimatedInputTokens)),
+        _DetailLine(
+            '自动压缩阈值', _formatCompactTokens(snapshot.autoCompactTriggerTokens)),
+        _DetailLine('窗口上限', _formatCompactTokens(snapshot.maxContextTokens)),
+        _DetailLine(
+            '有效输入预算', _formatCompactTokens(snapshot.effectiveInputBudget)),
+        _DetailLine('已压缩历史', snapshot.didCompactHistory ? '是' : '否'),
+        _DetailLine('摘要覆盖至轮次', '${snapshot.snapshotCoveredUntilTurnId ?? '—'}'),
+        _DetailLine('近期已完成轮次', '${snapshot.recentCompletedTurnCount}'),
+        for (final visible in [true, false])
+          if (snapshot.segments
+              .any((segment) => segment.isPlannerVisible == visible)) ...[
+            SizedBox(height: gap.md),
+            Text(visible ? '模型输入' : '预留与剩余空间',
+                style: context.uiType(14, weight: FontWeight.w600)),
+            Text('占总窗口 / 占有效输入预算', style: context.captionStyle),
+            for (final segment in snapshot.segments)
+              if (segment.isPlannerVisible == visible)
+                _DetailLine(
+                    _segmentLabel(segment.type),
+                    '${_formatPercent(segment.shareOfTotalWindow)} / '
+                    '${_formatPercent(segment.shareOfEffectiveInput)}'),
+          ],
       ],
     );
   }
 }
 
-class _InlineMetric extends StatelessWidget {
-  const _InlineMetric({
-    required this.label,
-    required this.value,
-  });
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: spacing.sm,
-        vertical: spacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: colors.structuredSurface.withValues(alpha: 0.78),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: AppTypography.uiStyle(
-              color: colors.secondaryText,
-              fontSize: 11.5,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          SizedBox(width: spacing.xs),
-          Text(
-            value,
-            style: AppTypography.uiStyle(
-              color: colors.primaryText,
-              fontSize: 11.5,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MetricBadge extends StatelessWidget {
-  const _MetricBadge({
-    required this.value,
-  });
-
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: spacing.sm,
-        vertical: spacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: colors.structuredSurface.withValues(alpha: 0.82),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        value,
-        style: AppTypography.uiStyle(
-          color: colors.primaryText,
-          fontSize: 11.5,
-          height: 1.2,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-}
-
-class _CardSection extends StatelessWidget {
-  const _CardSection({
-    required this.title,
-    required this.child,
-  });
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return Container(
-      padding: EdgeInsets.all(spacing.md),
-      decoration: BoxDecoration(
-        color: colors.assistantSurface.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(radius.md),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: AppTypography.uiStyle(
-              color: colors.primaryText,
-              fontSize: 15,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          SizedBox(height: spacing.sm),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-class _CategoryRow extends StatelessWidget {
-  const _CategoryRow({required this.category});
-
-  final ContextUsageCategory category;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final accent = _categoryColor(colors, category.type);
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: spacing.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  category.label,
-                  style: AppTypography.uiStyle(
-                    color: colors.primaryText,
-                    fontSize: 13.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              SizedBox(width: spacing.sm),
-              _MetricBadge(
-                value: '${_formatCompactTokens(category.estimatedTokens)} '
-                    '${_formatPercent(category.shareOfTotalWindow)}',
-              ),
-            ],
-          ),
-          SizedBox(height: spacing.xs),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              height: 8,
-              color: colors.divider.withValues(alpha: 0.65),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: category.shareOfTotalWindow.clamp(0.0, 1.0),
-                child: Container(color: accent),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TopItemRow extends StatelessWidget {
-  const _TopItemRow({required this.item});
-
-  final ContextUsageTopItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: spacing.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  item.displayLabel,
-                  style: AppTypography.uiStyle(
-                    color: colors.primaryText,
-                    fontSize: 13,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              SizedBox(width: spacing.sm),
-              _MetricBadge(
-                value: '${_formatCompactTokens(item.estimatedTokens)} '
-                    '${_formatPercent(item.shareOfTotalWindow)}',
-              ),
-            ],
-          ),
-          SizedBox(height: spacing.xs),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              height: 6,
-              color: colors.divider.withValues(alpha: 0.55),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: item.shareOfTotalWindow.clamp(0.0, 1.0),
-                child: Container(
-                  color: colors.semantic.chart.series2,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TechnicalDetailsCard extends StatelessWidget {
-  const _TechnicalDetailsCard({required this.snapshot});
-
-  final ContextWindowSnapshot snapshot;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final plannerVisibleSegments = snapshot.segments
-        .where((segment) => segment.isPlannerVisible)
-        .toList(growable: false);
-    final reserveSegments = snapshot.segments
-        .where((segment) => !segment.isPlannerVisible)
-        .toList(growable: false);
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.assistantSurface.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(radius.md),
-      ),
-      child: ExpansionTile(
-        tilePadding: EdgeInsets.symmetric(
-          horizontal: spacing.md,
-          vertical: spacing.xs,
-        ),
-        childrenPadding: EdgeInsets.fromLTRB(
-          spacing.md,
-          0,
-          spacing.md,
-          spacing.md,
-        ),
-        iconColor: colors.secondaryText,
-        collapsedIconColor: colors.secondaryText,
-        title: Text(
-          '技术细节',
-          style: AppTypography.uiStyle(
-            color: colors.primaryText,
-            fontSize: 14,
-            height: 1.2,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        children: [
-          _DetailLine(
-            label: 'planner 输入占触发阈值',
-            value: _formatPercent(snapshot.plannerInputUsageRatio),
-          ),
-          _DetailLine(
-            label: '总窗口占比',
-            value: _formatPercent(snapshot.totalWindowUsageRatio),
-          ),
-          _DetailLine(
-            label: 'effective input 占比',
-            value: _formatPercent(snapshot.effectiveInputUsageRatio),
-          ),
-          _DetailLine(
-            label: '估算输入 tokens',
-            value: _formatCompactTokens(snapshot.totalEstimatedInputTokens),
-          ),
-          _DetailLine(
-            label: '自动压缩阈值',
-            value: _formatCompactTokens(snapshot.autoCompactTriggerTokens),
-          ),
-          _DetailLine(
-            label: 'max context',
-            value: _formatCompactTokens(snapshot.maxContextTokens),
-          ),
-          _DetailLine(
-            label: 'effective input budget',
-            value: _formatCompactTokens(snapshot.effectiveInputBudget),
-          ),
-          _DetailLine(
-            label: '已压缩历史',
-            value: snapshot.didCompactHistory ? '是' : '否',
-          ),
-          _DetailLine(
-            label: 'snapshot 覆盖至 turn',
-            value: '${snapshot.snapshotCoveredUntilTurnId ?? '-'}',
-          ),
-          _DetailLine(
-            label: 'recent completed turns',
-            value: '${snapshot.recentCompletedTurnCount}',
-          ),
-          if (plannerVisibleSegments.isNotEmpty) ...[
-            SizedBox(height: spacing.sm),
-            Text(
-              'Planner Context',
-              style: AppTypography.uiStyle(
-                color: colors.secondaryText,
-                fontSize: 11.5,
-                height: 1.2,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            SizedBox(height: spacing.xs),
-            ...plannerVisibleSegments
-                .map((segment) => _SegmentRow(segment: segment)),
-          ],
-          if (reserveSegments.isNotEmpty) ...[
-            SizedBox(height: spacing.sm),
-            Text(
-              'Reserves',
-              style: AppTypography.uiStyle(
-                color: colors.secondaryText,
-                fontSize: 11.5,
-                height: 1.2,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            SizedBox(height: spacing.xs),
-            ...reserveSegments.map((segment) => _SegmentRow(segment: segment)),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SegmentRow extends StatelessWidget {
-  const _SegmentRow({required this.segment});
-
-  final ContextWindowSegment segment;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: spacing.xs),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(
-              segment.label,
-              style: AppTypography.uiStyle(
-                color: colors.primaryText,
-                fontSize: 12.5,
-                height: 1.2,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          SizedBox(width: spacing.sm),
-          Text(
-            '${_formatPercent(segment.shareOfTotalWindow)} / '
-            '${_formatPercent(segment.shareOfEffectiveInput)}',
-            style: AppTypography.uiStyle(
-              color: colors.secondaryText,
-              fontSize: 11.5,
-              height: 1.2,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
+String _segmentLabel(ContextWindowSegmentType type) => switch (type) {
+      ContextWindowSegmentType.systemPrompt => '系统提示',
+      ContextWindowSegmentType.runtimeUserContext => '用户上下文',
+      ContextWindowSegmentType.historySummary => '历史摘要',
+      ContextWindowSegmentType.recentCompletedTurns => '近期对话',
+      ContextWindowSegmentType.currentTurnTranscript => '本轮对话',
+      ContextWindowSegmentType.reservedOutput => '回答预留',
+      ContextWindowSegmentType.reasoningReserve => '推理预留',
+      ContextWindowSegmentType.safetyMargin => '安全余量',
+      ContextWindowSegmentType.freeHeadroom => '剩余可用空间',
+    };
 
 class _DetailLine extends StatelessWidget {
-  const _DetailLine({
-    required this.label,
-    required this.value,
-  });
-
+  const _DetailLine(this.label, this.value);
   final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
+    final gap = context.appThemeSpec.core.spacing;
     return Padding(
-      padding: EdgeInsets.only(bottom: spacing.xs),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.only(top: gap.xs),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: gap.sm,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: AppTypography.uiStyle(
-                color: colors.secondaryText,
-                fontSize: 12,
-                height: 1.2,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          SizedBox(width: spacing.sm),
-          Text(
-            value,
-            style: AppTypography.uiStyle(
-              color: colors.primaryText,
-              fontSize: 12,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          Text(label, style: context.captionStyle),
+          Text(value, style: context.uiType(13, weight: FontWeight.w500)),
         ],
       ),
     );
   }
-}
-
-class _GridSlice {
-  const _GridSlice({
-    required this.label,
-    required this.tokens,
-    required this.color,
-  });
-
-  final String label;
-  final int tokens;
-  final Color color;
-}
-
-class _GridCell {
-  const _GridCell({
-    required this.color,
-    required this.showTriggerMark,
-  });
-
-  final Color color;
-  final bool showTriggerMark;
-}
-
-List<_GridSlice> _buildGridSlices(
-  ContextWindowSnapshot snapshot,
-  AppThemeSpec colors,
-) {
-  final slices = snapshot.categories
-      .map(
-        (category) => _GridSlice(
-          label: category.label,
-          tokens: category.estimatedTokens,
-          color: _categoryColor(colors, category.type),
-        ),
-      )
-      .toList(growable: true);
-  final remainingTokens =
-      (snapshot.maxContextTokens - snapshot.totalEstimatedInputTokens).clamp(
-    0,
-    snapshot.maxContextTokens,
-  );
-  if (remainingTokens > 0) {
-    slices.add(
-      _GridSlice(
-        label: '剩余',
-        tokens: remainingTokens,
-        color: colors.divider.withValues(alpha: 0.85),
-      ),
-    );
-  }
-  return slices;
-}
-
-List<_GridCell> _buildGridCells(
-  List<_GridSlice> slices, {
-  required int totalCells,
-  required int triggerStartCell,
-}) {
-  if (slices.isEmpty || totalCells <= 0) {
-    return const [];
-  }
-  final totalTokens = slices.fold<int>(0, (sum, item) => sum + item.tokens);
-  if (totalTokens <= 0) {
-    return List<_GridCell>.generate(
-      totalCells,
-      (index) => _GridCell(
-        color: Colors.transparent,
-        showTriggerMark: index >= triggerStartCell,
-      ),
-    );
-  }
-
-  final provisional = <int>[];
-  final remainders = <double>[];
-  var assigned = 0;
-  for (final slice in slices) {
-    final exact = (slice.tokens / totalTokens) * totalCells;
-    final floored = exact.floor();
-    provisional.add(floored);
-    remainders.add(exact - floored);
-    assigned += floored;
-  }
-  while (assigned < totalCells) {
-    var maxIndex = 0;
-    for (var i = 1; i < remainders.length; i += 1) {
-      if (remainders[i] > remainders[maxIndex]) {
-        maxIndex = i;
-      }
-    }
-    provisional[maxIndex] += 1;
-    remainders[maxIndex] = 0;
-    assigned += 1;
-  }
-
-  final cells = <_GridCell>[];
-  for (var i = 0; i < slices.length; i += 1) {
-    cells.addAll(
-      List<_GridCell>.generate(
-        provisional[i],
-        (_) => _GridCell(
-          color: slices[i].color,
-          showTriggerMark: false,
-        ),
-      ),
-    );
-  }
-  final clampedCells = cells.length > totalCells
-      ? cells.take(totalCells).toList(growable: false)
-      : cells;
-  return List<_GridCell>.generate(
-    clampedCells.length,
-    (index) => _GridCell(
-      color: clampedCells[index].color,
-      showTriggerMark: index >= triggerStartCell,
-    ),
-    growable: false,
-  );
-}
-
-int _resolveTriggerStartCell(
-  ContextWindowSnapshot snapshot, {
-  required int totalCells,
-}) {
-  final triggerRatio = _resolveTriggerRatio(snapshot);
-  final triggerStartCell = (triggerRatio * totalCells).ceil();
-  return triggerStartCell.clamp(0, totalCells);
 }
 
 double _resolveTriggerRatio(ContextWindowSnapshot snapshot) {

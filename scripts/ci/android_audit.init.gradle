@@ -1,0 +1,25 @@
+// Resolve the *selected* application's runtime graph without rebuilding or
+// executing the app. Reuse AGP's own bundletool and its dependency versions.
+allprojects { app ->
+    app.pluginManager.withPlugin('com.android.application') {
+        app.tasks.register('productAudit') {
+            doLast {
+                def variant = app.property('auditVariant')
+                def config = app.configurations.getByName(variant + 'RuntimeClasspath')
+                def graph = config.incoming.resolutionResult
+                assert !graph.allDependencies.any { it instanceof UnresolvedDependencyResult }
+                def ids = graph.allComponents.collect {
+                    it.id.displayName
+                }.unique().sort()
+                def loader = app.plugins.getPlugin('com.android.application').class.classLoader
+                def bundle = loader.loadClass('com.android.tools.build.bundletool.BundleToolMain')
+                def files = bundle.classLoader.URLs.findAll { it.protocol == 'file' }.collect {
+                    new File(it.toURI()).path
+                }
+                println('AUDIT_JSON=' + groovy.json.JsonOutput.toJson([
+                    dependencies: ids, classpath: files.join(File.pathSeparator)
+                ]))
+            }
+        }
+    }
+}

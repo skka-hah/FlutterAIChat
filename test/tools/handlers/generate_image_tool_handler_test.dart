@@ -1,12 +1,47 @@
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/image_generation_config_resolver.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/core/tool_argument_resolution.dart';
 import 'package:ai_chat/tools/handlers/generate_image_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('validates model-specific image parameters', () async {
+    final handler = GenerateImageToolHandler(
+      imageGenerator: _unusedImageGenerator,
+      resolveRuntimeConfig: () async => const ImageGenerationRuntimeConfig(
+        providerId: 'p',
+        apiKey: 'key',
+        baseUrl: 'https://example.test/v1',
+        model: 'image',
+        qualityDefault: 'medium',
+        features: ImageModelFeatures(
+          sizes: ['1024x1024'],
+          flexibleSizes: true,
+          qualities: ['medium', 'high'],
+          formats: ['png'],
+          backgrounds: ['auto', 'transparent'],
+        ),
+      ),
+    );
+    Future<ToolArgumentResolution> normalize(Map<String, dynamic> args) =>
+        handler.normalizeArguments(
+          rawArguments: {'prompt': 'Landscape', ...args},
+          userMessage: 'Generate',
+          history: const [],
+          now: DateTime(2026),
+        );
+    expect((await normalize({'size': '1536x864'})).isValid, isTrue);
+    expect(
+        (await normalize({'size': '1000x10'})).errorCode, 'invalid_image_size');
+    expect((await normalize({'quality': 'max'})).errorCode,
+        'invalid_image_quality');
+  });
+
   test('normalizes prompt with optional image generation options', () async {
     final handler = GenerateImageToolHandler(
       imageGenerator: _unusedImageGenerator,
@@ -33,24 +68,37 @@ void main() {
     );
     expect(resolution.normalizedArguments['model'], 'gpt-image-2');
     expect(resolution.normalizedArguments['provider'], 'beehears');
-    expect(resolution.normalizedArguments['size'], '1024x1024');
+    expect(resolution.normalizedArguments['size'], 'auto');
     expect(resolution.normalizedArguments['quality'], 'low');
   });
 
-  test('tool description tells planner to use low quality by default', () {
+  test('quality is optional and an explicit value overrides configured quality',
+      () async {
     final handler = GenerateImageToolHandler(
       imageGenerator: _unusedImageGenerator,
+      resolveRuntimeConfig: () async => const ImageGenerationRuntimeConfig(
+        providerId: 'sample',
+        apiKey: 'test-key',
+        baseUrl: 'https://example.org',
+        model: 'sample-model',
+        qualityDefault: 'high',
+      ),
     );
-
-    expect(handler.definition.descriptionForModel, contains('low quality'));
-    expect(
-      handler.definition.descriptionForModel,
-      contains('explicitly asks for high quality'),
-    );
-    expect(
-      handler.definition.argumentSchema!.properties['quality']?.description,
-      contains('Defaults to low'),
-    );
+    for (final locale in PromptLocale.values) {
+      final schema = handler.definition.toPlannerJsonSchema(locale: locale);
+      expect(schema['required'], ['prompt']);
+      expect(schema['properties']['quality']['type'], 'string');
+      expect(schema['properties']['final_delivery']['type'], 'boolean');
+    }
+    for (final (quality, expected) in const [('  ', 'high'), ('low', 'low')]) {
+      final resolution = await handler.normalizeArguments(
+        rawArguments: {'prompt': 'Book cover', 'quality': quality},
+        userMessage: 'Book cover about high tides',
+        history: const [],
+        now: DateTime(2026),
+      );
+      expect(resolution.normalizedArguments['quality'], expected);
+    }
   });
 
   test('does not expose runtime credential fields to planner schema', () {
@@ -95,6 +143,8 @@ void main() {
         required model,
         required size,
         required quality,
+        format,
+        background,
         provider,
         apiKey,
         baseUrl,
@@ -153,6 +203,8 @@ Future<ToolResult> _unusedImageGenerator({
   required String? model,
   required String size,
   required String? quality,
+  String? format,
+  String? background,
   String? provider,
   String? apiKey,
   String? baseUrl,

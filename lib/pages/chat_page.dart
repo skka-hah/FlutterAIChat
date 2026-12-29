@@ -1,29 +1,32 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../models/chat_group.dart';
+import '../bootstrap/app_bootstrap_state.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
 import '../providers/chat_providers.dart';
+import '../providers/chat_reading_position_providers.dart';
+import '../providers/task_notifications.dart';
+import '../widgets/animations/action_mark.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
 import '../widgets/chat_input.dart';
+import '../widgets/interaction/pending_decisions.dart';
 import '../widgets/chat_drawer.dart';
-import '../widgets/chat_header_button.dart';
+import '../widgets/chat_drawer_gestures.dart';
 import '../widgets/chat_top_bar_button.dart';
-import '../widgets/chat_top_chrome_motion.dart';
+import '../widgets/chat_top_navigation.dart';
+import '../widgets/conversation_files_sheet.dart';
 import '../widgets/debug/debug_test_case_sheet.dart';
 import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
-import '../widgets/context_window/context_window_bottom_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
-import '../widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
+import '../widgets/shared/app_chat_icons.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
-import '../services/workspace/workspace_binding_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
 const double _bottomOverlayVeilHeadroom = 30;
@@ -42,28 +45,69 @@ class ChatPage extends ConsumerStatefulWidget {
 class _ChatPageState extends ConsumerState<ChatPage> {
   static const String _debugIdleStatusText = '测试边界状态';
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final WorkspaceBindingService _workspaceBindingService =
-      WorkspaceBindingService();
   bool _didScheduleBootstrapReadyLoad = false;
+  bool _initialHistorySettled = false;
+  bool _sidebarOpen = true;
+
+  final _controlsOpacity = ValueNotifier<double>(1);
+  late final _controls =
+      Animation<double>.fromValueListenable(_controlsOpacity);
 
   @override
-  void initState() {
-    super.initState();
+  void dispose() {
+    _controlsOpacity.dispose();
+    super.dispose();
+  }
+
+  void _openHistory() => _scaffoldKey.currentState?.openDrawer();
+
+  Future<void> _openNotification(int groupId) async {
+    if (!mounted) return;
+    final group = await ref.read(databaseProvider).getGroupById(groupId);
+    if (!mounted || group == null) return;
+    // Only local tasks generate notifications. A stale reference may open an
+    // unavailable catalog entry for explanation, never an external connection.
+    if (!group.isLocal &&
+        ref.read(sessionAvailabilityProvider(group)) ==
+            ChatBackendAvailability.ready) {
+      return;
+    }
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    if (group.isLocal) {
+      ref.read(chatReadingPositionProvider).save(groupId, null);
+    }
+    await ref.read(chatControllerProvider).selectGroup(group);
+    if (mounted && ref.read(currentGroupProvider)?.id == groupId) {
+      ref.read(scrollToLatestRequestProvider.notifier).state++;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final bootstrapState = ref.watch(appBootstrapStateProvider);
     final isBootstrapReady = bootstrapState.isReady;
-    final currentGroup = ref.watch(currentGroupProvider);
-    final sendPhase = ref.watch(sendPhaseProvider);
-    final isSendInFlight = sendPhase != ChatSendPhase.idle;
     final isLoadingMore = ref.watch(isLoadingMoreProvider);
-    final pendingConfirmation =
-        ref.watch(activePendingToolConfirmationProvider);
-    final traceSnapshot = ref.watch(streamingTraceSnapshotProvider);
+    final wide = MediaQuery.sizeOf(context).width >= 1040;
+    final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
+    final selectedGroup = ref.watch(currentGroupProvider);
+    final selectedGroupId = selectedGroup?.id;
+    final unavailable = selectedGroup == null
+        ? null
+        : ref
+            .watch(sessionAvailabilityProvider(selectedGroup))
+            .unavailableReason;
+    final unavailableWithoutHistory = unavailable != null &&
+        ref.watch(messagesProvider.select((messages) => messages.isEmpty));
+    final backendSessionError = selectedGroupId == null
+        ? null
+        : ref.watch(chatBackendSessionErrorProvider(selectedGroupId));
     final traceOverlayState =
         ref.watch(streamingTraceOverlayControllerProvider);
+    // Trace entries can arrive for every tool chunk. Keep recording them
+    // without rebuilding the entire page while the inspector is closed.
+    final traceSnapshot = traceOverlayState.isVisible
+        ? ref.watch(streamingTraceSnapshotProvider)
+        : null;
     final activeTurnStatus = ref.watch(activeTurnStatusPresentationProvider);
     final shouldShowFloatingActiveStatus =
         ref.watch(activeTurnStatusFloatingVisibilityProvider);
@@ -74,9 +118,24 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final chatController = ref.read(chatControllerProvider);
     final scrollController = ref.read(scrollControllerProvider);
 
+    // A selection can supersede the initial catalog read. Wait for its own
+    // history, then keep the timeline mounted through subsequent reloads.
+    if (isBootstrapReady && !_initialHistorySettled) {
+      _initialHistorySettled = !ref.watch(isInitializingProvider);
+    }
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
-      Future.microtask(() => ref.read(chatControllerProvider).loadGroups());
+      Future.microtask(() async {
+        if (!mounted) return;
+        await ref.read(chatControllerProvider).loadGroups();
+        if (!mounted) return;
+        if (!_initialHistorySettled && ref.read(currentGroupProvider) == null) {
+          setState(() => _initialHistorySettled = true);
+        }
+        await ref
+            .read(taskNotificationsProvider.notifier)
+            .listenForTaps(_openNotification);
+      });
     }
 
     ref.listen(streamingTraceSnapshotProvider, (previous, next) {
@@ -86,30 +145,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             .closeIfAnchorDisappeared();
       }
     });
-    ref.listen<ChatGroup?>(currentGroupProvider, (previous, next) {
-      if (!mounted || previous == null || next == null) {
-        return;
-      }
-      if (previous.id == null || previous.id != next.id) {
-        return;
-      }
-      final previousWorkspace =
-          _workspaceBindingService.resolveWorkspaceId(previous.workspaceId);
-      final nextWorkspace =
-          _workspaceBindingService.resolveWorkspaceId(next.workspaceId);
-      if (!previousWorkspace.isDefault || nextWorkspace.isDefault) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('当前对话已切换到 workspace ${nextWorkspace.workspaceId}'),
-          duration: const Duration(seconds: 3),
-        ),
-      );
-    });
-    final resolvedWorkspace = currentGroup == null
-        ? null
-        : _workspaceBindingService.resolveWorkspaceId(currentGroup.workspaceId);
 
     final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -121,333 +156,381 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ),
       child: Scaffold(
         key: _scaffoldKey,
-        drawer: const ChatDrawer(),
-        body: GestureDetector(
-          onHorizontalDragEnd: (details) {
-            if (details.primaryVelocity! > 0) {
-              _scaffoldKey.currentState?.openDrawer();
-            }
-          },
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.chatBackground,
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: Stack(
-                        children: [
-                          if (isBootstrapReady)
-                            const ChatMessageList()
-                          else
-                            const ChatMessageListSkeleton(),
-                          if (isLoadingMore)
-                            Positioned(
-                              top: MediaQuery.of(context).padding.top,
-                              left: spacing.lg,
-                              right: spacing.lg,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
-                                child: LinearProgressIndicator(
-                                  minHeight: 3,
-                                  backgroundColor: Colors.transparent,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    Theme.of(context).colorScheme.primary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (traceSnapshot != null &&
-                              traceOverlayState.isVisible)
-                            Positioned.fill(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.translucent,
-                                onTap: () => ref
-                                    .read(
-                                      streamingTraceOverlayControllerProvider
-                                          .notifier,
-                                    )
-                                    .close(),
-                              ),
-                            ),
-                        ],
+        drawerEdgeDragWidth: 40,
+        drawer: wide
+            ? null
+            : ChatDrawerPresence(
+                controlsOpacity: _controlsOpacity, child: const ChatDrawer()),
+        onDrawerChanged: (opened) {
+          if (opened) FocusManager.instance.primaryFocus?.unfocus();
+        },
+        body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (wide && _sidebarOpen)
+            const SizedBox(width: 310, child: ChatDrawer(persistent: true)),
+          Expanded(
+              key: const ValueKey('chat-content'),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.chatBackground,
                       ),
                     ),
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: _floatingBottomControlsReservedTop,
-                              ),
-                              child: _MeasuredBottomOverlayHost(
-                                child: Stack(
-                                  children: [
-                                    const Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: _BottomOverlayVeil(),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: _bottomOverlayVeilHeadroom,
-                                      ),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (pendingConfirmation != null)
-                                            ToolConfirmationBottomBar(
-                                              message:
-                                                  pendingConfirmation.message,
-                                              invocation: pendingConfirmation
-                                                  .invocation,
-                                              onContinue: () => chatController
-                                                  .confirmToolInvocation(
-                                                pendingConfirmation.message,
-                                              ),
-                                              onCancel: () => chatController
-                                                  .cancelToolInvocation(
-                                                pendingConfirmation.message,
-                                              ),
-                                              onContinueAndTrust: () =>
-                                                  chatController
-                                                      .confirmToolInvocation(
-                                                pendingConfirmation.message,
-                                                trustTool: true,
-                                              ),
-                                            ),
-                                          ChatInput(
-                                            onContextWindowPressed: () {
-                                              unawaited(
-                                                _showContextWindowSheet(
-                                                  context,
-                                                ),
-                                              );
-                                            },
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if ((activeTurnStatus != null &&
-                                    activeTurnStatus.allowFloating &&
-                                    shouldShowFloatingActiveStatus) ||
-                                shouldShowScrollToBottomButton)
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                top: _floatingBottomControlsOverlap,
-                                child: Padding(
-                                  key: const ValueKey(
-                                    'chat-bottom-floating-controls-row',
+                  ),
+                  Positioned.fill(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Stack(
+                            children: [
+                              if (bootstrapState.phase ==
+                                  AppBootstrapPhase.failed)
+                                const Center(child: Text('会话初始化失败，请重新打开应用'))
+                              else if (unavailableWithoutHistory)
+                                Center(
+                                  child: _UnavailableSession(
+                                    reason: unavailable,
+                                    onNew: chatController.createLocalGroup,
                                   ),
-                                  padding: EdgeInsets.fromLTRB(
-                                    spacing.md,
-                                    0,
-                                    spacing.md,
-                                    spacing.xs,
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      if (activeTurnStatus != null &&
-                                          activeTurnStatus.allowFloating &&
-                                          shouldShowFloatingActiveStatus)
-                                        Expanded(
-                                          child: IgnorePointer(
-                                            child: Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                  maxWidth: 320,
-                                                ),
-                                                child: Transform.translate(
-                                                  offset: const Offset(0, -2),
-                                                  child: KeyedSubtree(
-                                                    key: const ValueKey(
-                                                      'floating-turn-status-bar',
-                                                    ),
-                                                    child: UnifiedTurnStatusBar(
-                                                      status: activeTurnStatus,
-                                                      variant:
-                                                          UnifiedTurnStatusBarVariant
-                                                              .floating,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
+                                )
+                              else if (isBootstrapReady &&
+                                  _initialHistorySettled)
+                                ChatHistorySwipe(
+                                  onOpen: wide ? null : _openHistory,
+                                  child: const ChatMessageList(),
+                                )
+                              else
+                                const ChatMessageListSkeleton(),
+                              if (traceSnapshot != null)
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () => ref
+                                        .read(
+                                          streamingTraceOverlayControllerProvider
+                                              .notifier,
                                         )
-                                      else
-                                        const Spacer(),
-                                      if (shouldShowScrollToBottomButton)
-                                        _ScrollToBottomButton(
-                                          onPressed: () {
-                                            if (!scrollController.hasClients) {
-                                              return;
-                                            }
-                                            scrollController.jumpTo(
-                                              scrollController
-                                                  .position.maxScrollExtent,
-                                            );
-                                            WidgetsBinding.instance
-                                                .addPostFrameCallback((_) {
-                                              if (!scrollController
-                                                  .hasClients) {
-                                                return;
-                                              }
-                                              scrollController.jumpTo(
-                                                scrollController
-                                                    .position.maxScrollExtent,
-                                              );
-                                            });
-                                          },
-                                        ),
-                                    ],
+                                        .close(),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: FadeTransition(
+                            key: const ValueKey('chat-dock-visibility'),
+                            opacity: _controls,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: _floatingBottomControlsReservedTop,
+                                  ),
+                                  child: _MeasuredBottomOverlayHost(
+                                    child: SizedBox(
+                                        width: double.infinity,
+                                        child: Stack(
+                                          alignment: Alignment.bottomCenter,
+                                          children: [
+                                            const Positioned.fill(
+                                              child: IgnorePointer(
+                                                child: _BottomOverlayVeil(),
+                                              ),
+                                            ),
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: _bottomOverlayVeilHeadroom,
+                                              ),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (unavailable != null &&
+                                                      !unavailableWithoutHistory)
+                                                    _UnavailableSession(
+                                                      reason: unavailable,
+                                                      onNew: chatController
+                                                          .createLocalGroup,
+                                                    )
+                                                  else if (unavailable ==
+                                                          null &&
+                                                      backendSessionError !=
+                                                          null)
+                                                    TextButton.icon(
+                                                      onPressed: chatController
+                                                          .loadMessages,
+                                                      icon: const Icon(
+                                                          Icons.refresh),
+                                                      label: Text(
+                                                          backendSessionError),
+                                                    ),
+                                                  Flexible(
+                                                      child: Visibility(
+                                                    visible: !showingDecisions,
+                                                    maintainSize: true,
+                                                    maintainState: true,
+                                                    maintainAnimation: true,
+                                                    child: ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                              maxWidth: kIsWeb
+                                                                  ? 860
+                                                                  : 720),
+                                                      child: const ChatInput(),
+                                                    ),
+                                                  )),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        )),
+                                  ),
+                                ),
+                                if (!showingDecisions &&
+                                    ((activeTurnStatus != null &&
+                                            activeTurnStatus.allowFloating &&
+                                            shouldShowFloatingActiveStatus) ||
+                                        shouldShowScrollToBottomButton))
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    top: _floatingBottomControlsOverlap,
+                                    child: Center(
+                                        child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: kIsWeb ? 860 : 720),
+                                            child: Padding(
+                                              key: const ValueKey(
+                                                'chat-bottom-floating-controls-row',
+                                              ),
+                                              padding: EdgeInsets.fromLTRB(
+                                                spacing.md,
+                                                0,
+                                                spacing.md,
+                                                spacing.xs,
+                                              ),
+                                              child: Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                children: [
+                                                  if (activeTurnStatus !=
+                                                          null &&
+                                                      activeTurnStatus
+                                                          .allowFloating &&
+                                                      shouldShowFloatingActiveStatus)
+                                                    Expanded(
+                                                      child: IgnorePointer(
+                                                        child: Align(
+                                                          alignment: Alignment
+                                                              .centerLeft,
+                                                          child: ConstrainedBox(
+                                                            constraints:
+                                                                const BoxConstraints(
+                                                              maxWidth: 320,
+                                                            ),
+                                                            child: Transform
+                                                                .translate(
+                                                              offset:
+                                                                  const Offset(
+                                                                      0, -2),
+                                                              child:
+                                                                  KeyedSubtree(
+                                                                key:
+                                                                    const ValueKey(
+                                                                  'floating-turn-status-bar',
+                                                                ),
+                                                                child:
+                                                                    UnifiedTurnStatusBar(
+                                                                  status:
+                                                                      activeTurnStatus,
+                                                                  variant:
+                                                                      UnifiedTurnStatusBarVariant
+                                                                          .floating,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    )
+                                                  else
+                                                    const Spacer(),
+                                                  if (shouldShowScrollToBottomButton)
+                                                    _ScrollToBottomButton(
+                                                      onPressed: () {
+                                                        if (!scrollController
+                                                            .hasClients) {
+                                                          return;
+                                                        }
+                                                        ref
+                                                            .read(
+                                                                scrollToLatestRequestProvider
+                                                                    .notifier)
+                                                            .state++;
+                                                        if (selectedGroupId !=
+                                                            null) {
+                                                          ref
+                                                              .read(
+                                                                  chatReadingPositionProvider)
+                                                              .save(
+                                                                  selectedGroupId,
+                                                                  null);
+                                                        }
+                                                      },
+                                                    ),
+                                                ],
+                                              ),
+                                            ))),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: _TopOverlayVeil(),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(
+                      bottom: false,
+                      child: FadeTransition(
+                        key: const ValueKey('chat-navigation-visibility'),
+                        opacity: _controls,
+                        child: ChatTopNavigation(
+                          scrollController: scrollController,
+                          onMenuPressed: () {
+                            if (wide) {
+                              setState(() => _sidebarOpen = !_sidebarOpen);
+                            } else {
+                              _openHistory();
+                            }
+                          },
+                          onNewChatPressed:
+                              ref.read(chatControllerProvider).createNewGroup,
+                          onConversationFilesPressed:
+                              selectedGroupId != null &&
+                                      selectedGroup?.isLocal == true
+                                  ? () => showConversationFiles(
+                                      context, selectedGroupId)
+                                  : null,
+                          onDebugCasesPressed: kDebugMode
+                              ? () => _showDebugTestCases(context)
+                              : null,
+                          onDebugInspectorPressed: kDebugMode
+                              ? () => _showDebugTurnInspector(context)
+                              : null,
+                          onDebugInspectorLongPressed: kDebugMode
+                              ? () => ref
+                                  .read(streamingTraceOverlayControllerProvider
+                                      .notifier)
+                                  .show(
+                                    anchorId: 'debug-turn-inspector-button',
+                                    hasActiveTrace: ref.read(
+                                            streamingTraceSnapshotProvider) !=
+                                        null,
+                                  )
+                              : null,
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: _TopOverlayVeil(),
-                ),
-              ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: SafeArea(
-                  bottom: false,
-                  child: _GhostHeader(
-                    scrollController: scrollController,
-                    isSendInFlight: isSendInFlight,
-                    onMenuPressed: () =>
-                        _scaffoldKey.currentState?.openDrawer(),
-                    onNewChatPressed:
-                        ref.read(chatControllerProvider).createNewGroup,
-                    workspaceLabel:
-                        resolvedWorkspace == null || resolvedWorkspace.isDefault
-                            ? null
-                            : resolvedWorkspace.workspaceId,
-                    onWorkspacePressed:
-                        resolvedWorkspace == null || resolvedWorkspace.isDefault
-                            ? null
-                            : () => _scaffoldKey.currentState?.openDrawer(),
-                    onDebugCasesPressed:
-                        kDebugMode ? () => _showDebugTestCases(context) : null,
-                    onDebugInspectorPressed: kDebugMode
-                        ? () => _showDebugTurnInspector(context)
-                        : null,
-                    onDebugInspectorLongPressed: kDebugMode
-                        ? () => ref
-                            .read(streamingTraceOverlayControllerProvider
-                                .notifier)
-                            .show(
-                              anchorId: 'debug-turn-inspector-button',
-                              hasActiveTrace: traceSnapshot != null,
-                            )
-                        : null,
                   ),
-                ),
-              ),
-              if (traceSnapshot != null && traceOverlayState.isVisible)
-                Positioned(
-                  top: 44,
-                  right: spacing.lg,
-                  child: SafeArea(
-                    bottom: false,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: StreamingTraceOverlayCard(
-                        snapshot: traceSnapshot,
+                  if (isLoadingMore && _initialHistorySettled)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + kToolbarHeight,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: FadeTransition(
+                          opacity: _controls,
+                          child: const Center(child: _HistoryProgress()),
+                        ),
                       ),
                     ),
+                  if (traceSnapshot != null)
+                    Positioned(
+                      top: 44,
+                      right: spacing.lg,
+                      child: SafeArea(
+                        bottom: false,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: StreamingTraceOverlayCard(
+                            snapshot: traceSnapshot,
+                          ),
+                        ),
+                      ),
+                    ),
+                  FadeTransition(
+                    opacity: _controls,
+                    child:
+                        PendingDecisionPanel(controlsOpacity: _controlsOpacity),
                   ),
-                ),
-            ],
-          ),
-        ),
+                ],
+              )),
+        ]),
       ),
     );
   }
 
   Future<void> _showDebugTestCases(BuildContext context) async {
+    final groupId = ref.read(currentGroupProvider)?.id;
+    final editor = ref.read(textControllerProvider);
+    bool isCurrent() =>
+        mounted &&
+        groupId == ref.read(currentGroupProvider)?.id &&
+        identical(editor, ref.read(textControllerProvider));
     final library = await ref.read(debugTestCaseLibraryProvider.future);
-    if (!context.mounted) {
+    if (!context.mounted ||
+        !isCurrent() ||
+        ModalRoute.isCurrentOf(context) == false) {
       return;
     }
 
     await showAppBottomSheet<void>(
       context: context,
       mode: AppBottomSheetMode.fixed80,
-      body: DebugTestCaseSheet(
-        cases: library.allCases,
-        onShowIdleStatus: () {
-          ref.read(chatSendStateProvider.notifier).update(
-                phase: ChatSendPhase.idle,
-                isGenerating: false,
-                statusText: _debugIdleStatusText,
-              );
-          Navigator.of(context).pop();
-        },
-        onClearIdleStatus: () {
-          ref.read(chatSendStateProvider.notifier).update(
-                phase: ChatSendPhase.idle,
-                isGenerating: false,
-                clearStatusText: true,
-              );
-          Navigator.of(context).pop();
-        },
-        onSelected: (item) {
-          final textController = ref.read(textControllerProvider);
-          final focusNode = ref.read(focusNodeProvider);
-          textController.value = TextEditingValue(
-            text: item.prompt,
-            selection: TextSelection.collapsed(offset: item.prompt.length),
-          );
-          Navigator.of(context).pop();
-          focusNode.requestFocus();
-        },
-      ),
-    );
-  }
+      body: Builder(builder: (sheet) {
+        bool closePicker() {
+          if (!sheet.mounted || ModalRoute.isCurrentOf(sheet) != true) {
+            return false;
+          }
+          Navigator.of(sheet).pop();
+          return isCurrent();
+        }
 
-  Future<void> _showContextWindowSheet(BuildContext context) async {
-    final snapshot = await ref.read(contextWindowSnapshotProvider.future);
-    if (!context.mounted || snapshot == null) {
-      return;
-    }
+        void showStatus(String? message) {
+          if (!closePicker()) return;
+          final state = ref.read(chatSendStateProvider);
+          if (state.phase != ChatSendPhase.idle || state.isGenerating) return;
+          ref.read(selectedChatSendNotifierProvider).setStatusText(message);
+        }
 
-    await showAppBottomSheet<void>(
-      context: context,
-      mode: AppBottomSheetMode.fixed80,
-      body: ContextWindowBottomSheet(snapshot: snapshot),
+        return DebugTestCaseSheet(
+          cases: library.allCases,
+          onShowIdleStatus: () => showStatus(_debugIdleStatusText),
+          onClearIdleStatus: () => showStatus(null),
+          onSelected: (item) {
+            if (!closePicker()) return;
+            editor.value = TextEditingValue(
+              text: item.prompt,
+              selection: TextSelection.collapsed(offset: item.prompt.length),
+            );
+            ref.read(focusNodeProvider).requestFocus();
+          },
+        );
+      }),
     );
   }
 
@@ -471,7 +554,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           ref.read(activeAskUserQuestionMessageProvider),
     );
     final projection = await service.build(groupId: groupId);
-    if (!context.mounted) {
+    if (!context.mounted ||
+        !mounted ||
+        ref.read(currentGroupProvider)?.id != groupId ||
+        ModalRoute.isCurrentOf(context) == false) {
       return;
     }
     await showAppBottomSheet<void>(
@@ -511,14 +597,14 @@ class _TopOverlayVeil extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [
               colors.chatBackground.withValues(alpha: 0.96),
-              colors.chatBackground.withValues(alpha: 0.88),
+              colors.chatBackground.withValues(alpha: 0.98),
               colors.chatBackground.withValues(alpha: 0.18),
               colors.chatBackground.withValues(alpha: 0),
             ],
             stops: [
               0,
-              headerBottomFraction * 0.6,
-              headerBottomFraction * 0.98,
+              headerBottomFraction * 0.89,
+              0.96,
               1,
             ],
           ),
@@ -552,232 +638,6 @@ class _BottomOverlayVeil extends StatelessWidget {
         ),
       ),
       child: const SizedBox.expand(),
-    );
-  }
-}
-
-class _GhostHeader extends StatefulWidget {
-  final ScrollController scrollController;
-  final bool isSendInFlight;
-  final VoidCallback onMenuPressed;
-  final VoidCallback onNewChatPressed;
-  final String? workspaceLabel;
-  final VoidCallback? onWorkspacePressed;
-  final VoidCallback? onDebugCasesPressed;
-  final VoidCallback? onDebugInspectorPressed;
-  final VoidCallback? onDebugInspectorLongPressed;
-
-  const _GhostHeader({
-    required this.scrollController,
-    required this.isSendInFlight,
-    required this.onMenuPressed,
-    required this.onNewChatPressed,
-    required this.workspaceLabel,
-    required this.onWorkspacePressed,
-    required this.onDebugCasesPressed,
-    required this.onDebugInspectorPressed,
-    required this.onDebugInspectorLongPressed,
-  });
-
-  @override
-  State<_GhostHeader> createState() => _GhostHeaderState();
-}
-
-class _GhostHeaderState extends State<_GhostHeader> {
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return AnimatedBuilder(
-      animation: widget.scrollController,
-      builder: (context, child) {
-        final motion = ChatTopChromeMotion.fromScrollOffset(
-          offset: (widget.scrollController.hasClients
-                  ? widget.scrollController.offset
-                  : 0)
-              .toDouble(),
-          transitionDistance: 40,
-        );
-
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            spacing.lg,
-            spacing.xxs,
-            spacing.lg,
-            0,
-          ),
-          child: SizedBox(
-            key: const ValueKey('ghost-header'),
-            height: 56,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                const iconButtonSize = 46.0;
-                final rightButtonCount = 1 +
-                    (widget.onDebugCasesPressed != null ? 1 : 0) +
-                    (widget.onDebugInspectorPressed != null ? 1 : 0);
-                final rightClusterWidth = rightButtonCount * iconButtonSize +
-                    (rightButtonCount - 1) * (spacing.xxs + 2);
-                final leftGap =
-                    widget.workspaceLabel != null ? spacing.xs : 0.0;
-                final workspaceButtonMaxWidth = widget.workspaceLabel == null
-                    ? 0.0
-                    : (constraints.maxWidth -
-                            iconButtonSize -
-                            rightClusterWidth -
-                            leftGap -
-                            spacing.sm)
-                        .clamp(64.0, 132.0);
-                final gatherInsetDx = 6 * motion.groupInsetProgress;
-                final delayedWorkspaceDx = 3 * motion.centerSettleProgress;
-
-                return Row(
-                  key: const ValueKey('ghost-header-motion-host'),
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Padding(
-                      key: const ValueKey('ghost-header-left-cluster'),
-                      padding: EdgeInsets.only(left: gatherInsetDx),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ChatTopBarButton(
-                            shellKey:
-                                const ValueKey('header-menu-button-shell'),
-                            buttonKey: const ValueKey('header-menu-button'),
-                            icon: Icons.menu,
-                            tooltip: '会话列表',
-                            onPressed: widget.onMenuPressed,
-                            motion: motion,
-                            shadowSpec: const ChatHeaderButtonShadowSpec(
-                              nearShadowAlpha: 0.13,
-                              nearShadowBlur: 26,
-                              nearShadowOffsetY: 10,
-                              farShadowAlpha: 0.1,
-                              farShadowBlur: 12,
-                              farShadowOffsetY: 5,
-                              highlightAlpha: 0.26,
-                            ),
-                          ),
-                          if (widget.workspaceLabel != null) ...[
-                            SizedBox(width: spacing.xs),
-                            Transform.translate(
-                              offset: Offset(-delayedWorkspaceDx, 0),
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: workspaceButtonMaxWidth,
-                                ),
-                                child: ChatTopBarButton(
-                                  shellKey: const ValueKey(
-                                    'header-workspace-button-shell',
-                                  ),
-                                  buttonKey:
-                                      const ValueKey('header-workspace-button'),
-                                  tooltip: widget.workspaceLabel!,
-                                  onPressed: widget.onWorkspacePressed,
-                                  label: widget.workspaceLabel,
-                                  width: workspaceButtonMaxWidth,
-                                  motion: motion,
-                                  shadowSpec: const ChatHeaderButtonShadowSpec(
-                                    nearShadowAlpha: 0.09,
-                                    nearShadowBlur: 20,
-                                    nearShadowOffsetY: 7,
-                                    farShadowAlpha: 0.06,
-                                    farShadowBlur: 8,
-                                    farShadowOffsetY: 3,
-                                    highlightAlpha: 0.21,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const Spacer(),
-                    SizedBox(width: spacing.sm),
-                    Padding(
-                      key: const ValueKey('ghost-header-right-cluster'),
-                      padding: EdgeInsets.only(right: gatherInsetDx),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ChatTopBarButton(
-                            shellKey:
-                                const ValueKey('header-new-chat-button-shell'),
-                            buttonKey: const ValueKey('header-new-chat-button'),
-                            icon: Icons.add,
-                            tooltip: '新建对话',
-                            onPressed: widget.isSendInFlight
-                                ? null
-                                : widget.onNewChatPressed,
-                            motion: motion,
-                            shadowSpec: const ChatHeaderButtonShadowSpec(
-                              nearShadowAlpha: 0.11,
-                              nearShadowBlur: 22,
-                              nearShadowOffsetY: 8,
-                              farShadowAlpha: 0.08,
-                              farShadowBlur: 9,
-                              farShadowOffsetY: 4,
-                              highlightAlpha: 0.24,
-                            ),
-                          ),
-                          if (widget.onDebugCasesPressed != null) ...[
-                            SizedBox(width: spacing.xxs + 2),
-                            ChatTopBarButton(
-                              shellKey: const ValueKey(
-                                'header-debug-cases-button-shell',
-                              ),
-                              buttonKey:
-                                  const ValueKey('debug-test-cases-button'),
-                              icon: Icons.science_outlined,
-                              tooltip: '测试案例',
-                              onPressed: widget.onDebugCasesPressed,
-                              motion: motion,
-                              shadowSpec: const ChatHeaderButtonShadowSpec(
-                                nearShadowAlpha: 0.1,
-                                nearShadowBlur: 21,
-                                nearShadowOffsetY: 8,
-                                farShadowAlpha: 0.07,
-                                farShadowBlur: 9,
-                                farShadowOffsetY: 4,
-                                highlightAlpha: 0.23,
-                              ),
-                            ),
-                          ],
-                          if (widget.onDebugInspectorPressed != null) ...[
-                            SizedBox(width: spacing.xxs + 2),
-                            ChatTopBarButton(
-                              shellKey: const ValueKey(
-                                'header-debug-inspector-button-shell',
-                              ),
-                              buttonKey:
-                                  const ValueKey('debug-turn-inspector-button'),
-                              icon: Icons.bug_report_outlined,
-                              tooltip: '调试检查器',
-                              onPressed: widget.onDebugInspectorPressed,
-                              onLongPress: widget.onDebugInspectorLongPressed,
-                              motion: motion,
-                              shadowSpec: const ChatHeaderButtonShadowSpec(
-                                nearShadowAlpha: 0.1,
-                                nearShadowBlur: 21,
-                                nearShadowOffsetY: 8,
-                                farShadowAlpha: 0.07,
-                                farShadowBlur: 9,
-                                farShadowOffsetY: 4,
-                                highlightAlpha: 0.23,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -849,19 +709,103 @@ class _MeasuredBottomOverlayHostState
   }
 }
 
-class _ScrollToBottomButton extends StatelessWidget {
+/// Preserve the old conversation and draft. Starting over is an explicit action.
+class _UnavailableSession extends StatelessWidget {
+  const _UnavailableSession({required this.reason, required this.onNew});
+  final String reason;
+  final VoidCallback onNew;
+
+  @override
+  Widget build(BuildContext context) {
+    final spacing = context.appThemeSpec.core.spacing;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: spacing.md),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: spacing.xs,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(reason,
+                style: context.uiType(14), textAlign: TextAlign.center),
+          ),
+          TextButton(
+            onPressed: onNew,
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            child: const Text('新建本地对话'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScrollToBottomButton extends ConsumerWidget {
   const _ScrollToBottomButton({required this.onPressed});
 
   final VoidCallback onPressed;
 
   @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final group = ref.watch(currentGroupProvider);
+    final id = group?.id;
+    final hasResult = id != null &&
+        group?.isLocal == true &&
+        (ref.watch(unreadConversationResultIdProvider(id)) != null ||
+            ref
+                .watch(chatReadingPositionProvider)
+                .hasNewResult(id, ref.watch(messagesProvider)));
+    final colors = AppThemeSpec.of(context);
+    return Badge(
+      key: const ValueKey('chat-new-result-indicator'),
+      isLabelVisible: hasResult,
+      backgroundColor: colors.workflowRunning,
+      alignment: const AlignmentDirectional(0.78, -0.78),
+      smallSize: 9,
+      child: ChatTopBarButton(
+        shellKey: const ValueKey('scroll-to-bottom-button-shell'),
+        buttonKey: const ValueKey('scroll-to-bottom-button'),
+        tooltip: hasResult ? '查看新回答' : AppChatIcon.latest.label,
+        action: AppChatIcon.latest,
+        nativeGlass: ref.watch(chatNavigationGlassProvider).valueOrNull == true,
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+/// One indicator for both paging directions, outside the scrolling rows.
+class _HistoryProgress extends StatelessWidget {
+  const _HistoryProgress();
+
+  @override
   Widget build(BuildContext context) {
-    return ChatTopBarButton(
-      shellKey: const ValueKey('scroll-to-bottom-button-shell'),
-      buttonKey: const ValueKey('scroll-to-bottom-button'),
-      tooltip: '滑动到底部',
-      onPressed: onPressed,
-      icon: Icons.keyboard_arrow_down_rounded,
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    return Semantics(
+      liveRegion: true,
+      label: '正在加载消息',
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: spec.paper,
+          borderRadius: BorderRadius.circular(spec.core.radius.pill),
+          border: Border.all(color: spec.divider),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xxs),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ActionMark(
+                  glyph: ActionGlyph.history, running: true, size: 16),
+              SizedBox(width: gap.xxs),
+              Text('正在加载消息', style: context.captionStyle),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

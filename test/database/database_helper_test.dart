@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_turn.dart';
@@ -16,107 +14,192 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  test(
-      'DatabaseHelper schema includes turn, step, event, snapshot, runtime config and runtime marker tables in current version',
-      () {
-    final source = File('lib/database/database_helper.dart').readAsStringSync();
+  test('version 19 runtime settings survive the effort column upgrade',
+      () async {
+    final name = 'effort-upgrade-${DateTime.now().microsecondsSinceEpoch}.db';
+    final path = p.join(await getDatabasesPath(), name);
+    final legacy =
+        await openDatabase(path, version: 19, onCreate: (db, _) async {
+      await db.execute('''CREATE TABLE session_runtime_configs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL UNIQUE,
+        provider_id TEXT NOT NULL, model_id TEXT NOT NULL, provider_style TEXT NOT NULL,
+        side_provider_id TEXT, side_model_id TEXT, side_provider_style TEXT,
+        updated_at INTEGER NOT NULL)''');
+      await db.execute(
+          'CREATE TABLE messages (id INTEGER PRIMARY KEY, group_id INTEGER, timestamp INTEGER)');
+      await db.insert('session_runtime_configs', {
+        'group_id': 42,
+        'provider_id': 'openai',
+        'model_id': 'gpt-5.4',
+        'provider_style': 'openaiResponses',
+        'updated_at': 1,
+      });
+    });
+    await legacy.close();
+    final helper = DatabaseHelper(databaseName: name);
+    final db = await helper.database;
+    addTearDown(() async {
+      await db.close();
+      await databaseFactory.deleteDatabase(path);
+    });
+    final runtime = (await helper.getSessionRuntimeConfigByGroup(42))!;
+    expect(runtime.reasoningEffort, isNull);
+    await helper
+        .updateSessionRuntimeConfig(runtime.copyWith(reasoningEffort: 'high'));
+    expect((await helper.getSessionRuntimeConfigByGroup(42))!.reasoningEffort,
+        'high');
+  });
 
-    expect(source, contains('version: 18'));
-    expect(
-      source,
-      contains(RegExp(r'CREATE TABLE chat_turns \(')),
+  test('version 18 sessions upgrade without losing existing local data',
+      () async {
+    final databaseName =
+        'database_helper_backend_migration_${DateTime.now().microsecondsSinceEpoch}.db';
+    final path = p.join(await getDatabasesPath(), databaseName);
+    final legacy = await openDatabase(
+      path,
+      version: 18,
+      onCreate: (db, _) async {
+        await db.execute('''
+          CREATE TABLE chat_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            last_message_at INTEGER NOT NULL,
+            system_prompt TEXT,
+            is_summarized INTEGER NOT NULL DEFAULT 0,
+            workspace_id TEXT
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            role TEXT NOT NULL,
+            timestamp INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'initial',
+            reasoning_content TEXT,
+            content_type TEXT NOT NULL DEFAULT 'plainText',
+            payload_json TEXT,
+            reference_json TEXT
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE chat_turns (
+            id INTEGER PRIMARY KEY,
+            group_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+          )
+        ''');
+        final now = DateTime.now().millisecondsSinceEpoch;
+        await db.insert('chat_groups', {
+          'id': 41,
+          'title': '待审批的旧会话',
+          'created_at': now,
+          'last_message_at': now,
+          'system_prompt': 'keep this prompt',
+        });
+        await db.insert('messages', {
+          'id': 73,
+          'group_id': 41,
+          'text': '保留的消息',
+          'role': 'assistant',
+          'timestamp': now,
+          'status': 'completed',
+        });
+        await db.insert('chat_turns', {
+          'id': 97,
+          'group_id': 41,
+          'status': 'awaitingToolConfirmation',
+        });
+      },
     );
-    expect(
-      source,
-      contains(RegExp(r'CREATE TABLE chat_turn_steps \(')),
+    await legacy.close();
+
+    final upgraded = await DatabaseHelper(databaseName: databaseName).database;
+    addTearDown(() async {
+      await upgraded.close();
+      await databaseFactory.deleteDatabase(path);
+    });
+    expect(await upgraded.getVersion(), greaterThan(18));
+    final group =
+        (await upgraded.query('chat_groups', where: 'id = 41')).single;
+    final message = (await upgraded.query('messages', where: 'id = 73')).single;
+    final pendingTurn =
+        (await upgraded.query('chat_turns', where: 'id = 97')).single;
+
+    expect(group['title'], '待审批的旧会话');
+    expect(group['backend_id'], 'local_agent');
+    expect(group['backend_session_id'], isNull);
+    expect(message['text'], '保留的消息');
+    expect(pendingTurn['status'], 'awaitingToolConfirmation');
+  });
+
+  test('ChatGroup backend metadata defaults and round-trips', () {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final legacy = ChatGroup.fromMap({
+      'id': 8,
+      'title': 'legacy',
+      'created_at': now,
+      'last_message_at': now,
+    });
+    expect(legacy.backendId, localAgentBackendId);
+    expect(legacy.backendSessionId, isNull);
+
+    final dsh = ChatGroup(
+      title: 'external session',
+      backendId: 'dsh',
+      backendSessionId: 'dsh-thread-123',
     );
-    expect(
-      source,
-      contains(RegExp(r'CREATE TABLE chat_events \(')),
-    );
-    expect(
-      source,
-      contains(
-          RegExp(r'CREATE TABLE IF NOT EXISTS session_context_snapshots \(')),
-    );
-    expect(
-      source,
-      contains(
-          RegExp(r'CREATE TABLE IF NOT EXISTS session_runtime_configs \(')),
-    );
-    expect(
-      source,
-      contains(
-          RegExp(r'CREATE TABLE IF NOT EXISTS session_runtime_markers \(')),
-    );
-    expect(source, isNot(contains('locked_provider_style')));
-    expect(source, contains(RegExp(r'sequence INTEGER NOT NULL')));
-    expect(source, contains(RegExp(r'provider_style TEXT')));
-    expect(source, contains(RegExp(r'provider_state_json TEXT')));
-    expect(source, contains(RegExp(r'provider_response_id TEXT')));
-    expect(
-      source,
-      contains(
-        RegExp(
-            r'CREATE (UNIQUE )?INDEX idx_chat_turn_steps_turn_id_step_index'),
-      ),
-    );
-    expect(
-      source,
-      contains(RegExp(r'CREATE UNIQUE INDEX idx_chat_events_turn_id_sequence')),
-    );
-    expect(source, contains('if (oldVersion < 18)'));
+    final restored = ChatGroup.fromMap(dsh.toMap()
+      ..['created_at'] = dsh.createdAt.millisecondsSinceEpoch
+      ..['last_message_at'] = dsh.lastMessageAt.millisecondsSinceEpoch);
+    expect(restored.backendId, 'dsh');
+    expect(restored.backendSessionId, 'dsh-thread-123');
   });
 
   test(
       'DatabaseHelper creates turn, step, event, snapshot, runtime config and runtime marker tables with required indexes',
       () async {
-    final helper = DatabaseHelper(databaseName: 'database_helper_test_v11.db');
+    final helper = DatabaseHelper(
+      databaseName: 'schema-${DateTime.now().microsecondsSinceEpoch}.db',
+    );
     final db = await helper.database;
+    addTearDown(() async {
+      await db.close();
+      await databaseFactory.deleteDatabase(db.path);
+    });
 
-    final tables = await db.rawQuery('''
-      SELECT name
-      FROM sqlite_master
-      WHERE type = 'table' AND name IN ('chat_turns', 'chat_turn_steps', 'chat_events', 'session_context_snapshots', 'session_runtime_configs', 'session_runtime_markers')
-      ORDER BY name
-    ''');
+    // Check the installed schema. Equivalent migrations and index names can vary.
+    final groups = await db.rawQuery('PRAGMA table_info(chat_groups)');
+    expect(groups.map((column) => column['name']),
+        isNot(contains('locked_provider_style')));
+    final events = await db.rawQuery('PRAGMA table_info(chat_events)');
+    final sequence =
+        events.singleWhere((column) => column['name'] == 'sequence');
+    expect(sequence['notnull'], 1);
+    expect(sequence['type'], equalsIgnoringCase('INTEGER'));
 
-    expect(
-      tables.map((row) => row['name']).toList(),
-      [
-        'chat_events',
-        'chat_turn_steps',
-        'chat_turns',
-        'session_context_snapshots',
-        'session_runtime_configs',
-        'session_runtime_markers',
-      ],
-    );
-
-    final indexes = await db.rawQuery('''
-      SELECT name
-      FROM sqlite_master
-      WHERE type = 'index'
-        AND name IN (
-          'idx_chat_events_turn_id_sequence',
-          'idx_chat_turn_steps_turn_id_step_index',
-          'idx_session_context_snapshots_group_id_updated_at',
-          'idx_session_runtime_configs_group_id_updated_at',
-          'idx_session_runtime_markers_group_id_updated_at'
-        )
-      ORDER BY name
-    ''');
-
-    expect(
-      indexes.map((row) => row['name']).toList(),
-      [
-        'idx_chat_events_turn_id_sequence',
-        'idx_chat_turn_steps_turn_id_step_index',
-        'idx_session_context_snapshots_group_id_updated_at',
-        'idx_session_runtime_configs_group_id_updated_at',
-        'idx_session_runtime_markers_group_id_updated_at',
-      ],
-    );
+    for (final table in [
+      'session_context_snapshots',
+      'session_runtime_configs',
+      'session_runtime_markers',
+    ]) {
+      final indexes = await db.rawQuery(
+        'SELECT name FROM pragma_index_list(?) WHERE partial = 0',
+        [table],
+      );
+      final prefixes = <List<Object?>>[];
+      for (final index in indexes) {
+        final fields = await db.rawQuery(
+          'SELECT name FROM pragma_index_info(?) ORDER BY seqno LIMIT 2',
+          [index['name']],
+        );
+        prefixes.add(fields.map((row) => row['name']).toList());
+      }
+      expect(prefixes, contains(equals(['group_id', 'updated_at'])),
+          reason: table);
+    }
 
     final groupId =
         await helper.insertGroup(ChatGroup(title: 'agent loop schema group'));
@@ -154,8 +237,13 @@ void main() {
       'created_at': DateTime.now().millisecondsSinceEpoch,
     });
 
-    expect(
-      () => db.insert('chat_events', {
+    final duplicateKey = throwsA(isA<DatabaseException>().having(
+      (error) => error.isUniqueConstraintError(),
+      'unique constraint',
+      true,
+    ));
+    await expectLater(
+      db.insert('chat_events', {
         'turn_id': turnId,
         'group_id': groupId,
         'sequence': 1,
@@ -163,11 +251,11 @@ void main() {
         'role': 'assistant',
         'created_at': DateTime.now().millisecondsSinceEpoch,
       }),
-      throwsA(isA<Exception>()),
+      duplicateKey,
     );
 
-    expect(
-      () => db.insert('chat_turn_steps', {
+    await expectLater(
+      db.insert('chat_turn_steps', {
         'turn_id': turnId,
         'step_index': 1,
         'tool_name': 'Write',
@@ -176,7 +264,7 @@ void main() {
         'created_at': DateTime.now().millisecondsSinceEpoch,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       }),
-      throwsA(isA<Exception>()),
+      duplicateKey,
     );
 
     await helper.deleteGroup(groupId);

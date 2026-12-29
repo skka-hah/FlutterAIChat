@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_inline_step_row.dart';
 import 'package:ai_chat/widgets/shared/highlighted_code_content.dart';
 import 'package:ai_chat/widgets/tool_renderers/edit_tool_result_card.dart';
@@ -44,7 +45,10 @@ void main() {
       expect(find.text('300 -> 316 字符'), findsNothing);
       expect(find.text('已编辑文件：lib/main.dart'), findsNothing);
       expect(find.text('查看详情'), findsNothing);
-      expect(find.byType(FileChangePreview), findsOneWidget);
+      expect(find.byType(FileChangePreview), findsNothing);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.edit);
+      expect(mark.running, isFalse);
     });
 
     testWidgets('result card falls back to inline row when preview is missing', (
@@ -70,6 +74,9 @@ void main() {
       );
 
       expect(find.byType(ToolInlineStepRow), findsOneWidget);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.edit);
+      expect(mark.running, isFalse);
       expect(find.text('已修改'), findsNothing);
       expect(find.byType(FileChangePreview), findsNothing);
     });
@@ -87,6 +94,7 @@ void main() {
                 status: ToolExecutionStatus.failure,
                 summary: '编辑文件失败：文件未读取或状态已过期',
                 data: {
+                  'newContentPreview': 'uncommitted content',
                   'filePath': 'interests.json',
                 },
                 errorMessage: 'unread_file',
@@ -133,6 +141,8 @@ void main() {
       expect(find.text('已修改'), findsOneWidget);
       expect(find.text('lib/main.dart'), findsOneWidget);
       expect(find.text('EDIT'), findsNothing);
+      await tester.tap(find.byTooltip('展开文件更改'));
+      await tester.pumpAndSettle();
       expect(find.byType(FileChangePreview), findsOneWidget);
       expect(find.text('-'), findsWidgets);
       expect(find.text('+'), findsWidgets);

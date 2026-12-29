@@ -1,13 +1,13 @@
 ---
 name: create-artifact-render-analysis
-description: Use when diagnosing FlutterAIChat create_artifact inline preview issues such as remounts, white screen during loading, height jumps, or long streaming where UI only renders at the end, especially after reproducing on Android and needing log-backed flow analysis.
+description: Use when diagnosing FlutterAIChat create_visualization inline preview issues such as remounts, white screen during loading, height jumps, or long streaming where UI only renders at the end, especially after reproducing on Android and needing log-backed flow analysis.
 ---
 
 # Create Artifact Render Analysis
 
 ## Overview
 
-Use this skill to run the repository-standard create_artifact render diagnosis flow.
+Use this skill to run the repository-standard create_visualization render diagnosis flow.
 
 The source of truth is the app-private `app.log` plus the repo analyzers at:
 
@@ -20,7 +20,7 @@ Do not infer render incidents from scattered raw lines by hand when these analyz
 
 1. If you are preparing a fresh repro on Android, clear the app log first:
    - `bash scripts/android_capture_app_log.sh clear <device_id>`
-2. Reproduce one `create_artifact` run on device.
+2. Reproduce one `create_visualization` run on device.
 3. Analyze the latest log with the repo wrapper:
    - `bash scripts/analyze_create_artifact_render.sh latest <device_id>`
    - for a one-shot readable diagnosis report, prefer:
@@ -54,8 +54,9 @@ Do not infer render incidents from scattered raw lines by hand when these analyz
 - `Remount evidence` is the fast signal for whether this was one clean mount or several restarts/remounts.
 - `Primary attempt` is the attempt to inspect first when judging whether UI rendered progressively or only at the end.
 - `signals` under the primary attempt are the structured per-attempt clues to prioritize before reading raw log lines.
-- `firstSuccessfulRenderAtMs` near the tail of a long `durationMs` is the signature for “streamed for a long time, then rendered all at once at the end”.
-- `effectiveFirstVisibleAtMs` near the tail of a long `totalElapsedMs` is the timeline signature for “tool-call/final-answer streamed, but UI only appeared at the end”.
+- `firstSuccessfulRenderAtMs` marks a nonempty runtime DOM commit with finite positive height. A background or decoration may qualify. Check a recording of the same run to establish when the main content was readable.
+- Read `firstVisibleAtMs` and `firstVisibleSource` together. Compare `artifactFirstVisibleAtMs` with `finalResponseFirstVisibleAtMs` to distinguish preview from answer text.
+- If `uiFirstVisible` is missing, `effectiveFirstVisibleAtMs` can use `finalTakeover`. A `takeover_without_visibility_event` signal means the first visible time is unknown. Do not infer a late first paint from that fallback or its `tailWindowMs`.
 
 ## Useful Variants
 

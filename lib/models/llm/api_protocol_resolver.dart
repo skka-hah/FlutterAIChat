@@ -22,8 +22,9 @@ extension ApiStyleChatTurnProviderStyle on ApiStyle {
 class ApiProtocolResolver {
   const ApiProtocolResolver();
 
-  ApiStyle resolveStyle(String rawUrl) {
-    return detectExplicitStyle(rawUrl) ?? ApiStyle.responses;
+  /// Use the saved API style when present. Endpoint detection is a fallback.
+  ApiStyle resolveStyle(String rawUrl, {ApiStyle? configuredStyle}) {
+    return configuredStyle ?? detectExplicitStyle(rawUrl) ?? ApiStyle.responses;
   }
 
   ApiStyle? detectExplicitStyle(String rawUrl) {
@@ -47,16 +48,20 @@ class ApiProtocolResolver {
       return uri.replace(path: _normalizedPath(uri.path));
     }
     final path = _basePathWithoutEndpoint(uri.path);
+    final suffix = style == ApiStyle.anthropicMessages &&
+            path.toLowerCase().endsWith('/v1')
+        ? '/messages'
+        : _requestSuffix(style);
+    return uri.replace(path: _appendPath(path, suffix));
+  }
 
-    if (style == ApiStyle.chatCompletions) {
-      return uri.replace(path: _appendPath(path, '/chat/completions'));
-    }
-
-    if (style == ApiStyle.anthropicMessages) {
-      return uri.replace(path: _appendPath(path, '/v1/messages'));
-    }
-
-    return uri.replace(path: _appendPath(path, '/responses'));
+  /// SDKs append their own operation path to this common endpoint's base.
+  String buildSdkBaseUrl(String rawUrl, ApiStyle style) {
+    final uri = buildRequestUri(rawUrl, style);
+    final suffix = _requestSuffix(style);
+    return uri
+        .replace(path: uri.path.substring(0, uri.path.length - suffix.length))
+        .toString();
   }
 
   Uri buildModelsUri(String rawUrl) {
@@ -65,15 +70,22 @@ class ApiProtocolResolver {
     return uri.replace(path: _appendPath(path, '/models'));
   }
 
+  String _requestSuffix(ApiStyle style) => switch (style) {
+        ApiStyle.chatCompletions => '/chat/completions',
+        ApiStyle.responses => '/responses',
+        ApiStyle.anthropicMessages => '/v1/messages',
+      };
+
   String _basePathWithoutEndpoint(String rawPath) {
     final path = _normalizedPath(rawPath);
-    if (path.endsWith('/chat/completions')) {
+    final lowerPath = path.toLowerCase();
+    if (lowerPath.endsWith('/chat/completions')) {
       return path.substring(0, path.length - '/chat/completions'.length);
     }
-    if (path.endsWith('/v1/messages')) {
+    if (lowerPath.endsWith('/v1/messages')) {
       return path.substring(0, path.length - '/messages'.length);
     }
-    if (path.endsWith('/responses')) {
+    if (lowerPath.endsWith('/responses')) {
       return path.substring(0, path.length - '/responses'.length);
     }
     return path;

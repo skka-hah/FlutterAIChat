@@ -96,7 +96,42 @@ void main() {
         snapshot.anomalyCodes,
         contains('artifact_first_render_in_final_second'),
       );
-      expect(snapshot.firstSuccessfulRenderAtMs, 3250);
+      expect(snapshot.firstSuccessfulRenderAtMs, 3200);
+    });
+
+    test('an early DOM commit counts without a runtime apply or resize', () {
+      final recorder = ArtifactRenderSessionRecorder();
+      final start = DateTime(2026, 6, 6);
+      recorder.startSession(
+        sessionId: 'first',
+        flowId: 'call',
+        turnId: 'turn',
+        artifactId: 'map',
+        sourcePath: 'runtime://map',
+        phase: ArtifactRenderPhase.runtime,
+        isRuntimePreview: true,
+        timestamp: start,
+      );
+      for (final (length, height, offset) in [
+        (0, 150.0, 30),
+        (200, 0.0, 80),
+        (250, 150.0, 100),
+        (350, 150.0, 200),
+      ]) {
+        recorder.recordDomCommit(
+          sessionId: 'first',
+          sourceLength: length,
+          artifactRectHeight: height,
+          timestamp: start.add(Duration(milliseconds: offset)),
+        );
+      }
+      final snapshot = recorder.finishSession(
+        sessionId: 'first',
+        timestamp: start.add(const Duration(seconds: 8)),
+      );
+      expect(snapshot.firstSuccessfulRenderAtMs, 100);
+      expect(snapshot.anomalyCodes,
+          isNot(contains('artifact_first_render_in_final_second')));
     });
 
     test('classifies final takeover drop before generic overshoot drop', () {

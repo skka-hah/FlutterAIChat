@@ -134,6 +134,11 @@ class _FakeChatStorage implements ChatStorage {
   Future<void> updateArtifactRecord(ArtifactRecord record) async {}
 
   @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      Stream.fromIterable(messages.where(
+          (row) => beforeMessageId == null || row.id! < beforeMessageId));
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => messages;
 
   @override

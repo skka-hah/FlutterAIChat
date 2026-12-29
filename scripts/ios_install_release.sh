@@ -11,7 +11,8 @@ usage() {
 Usage: bash scripts/ios_install_release.sh [device_id] [--no-launch] [--skip-build]
 
 Builds the latest signed iOS release app, installs it to a connected iPhone or
-iPad with devicectl, verifies the install, and launches it when possible.
+iPad with devicectl, copies local defaults into the app-private support folder,
+verifies the install, and launches it with the local defaults when possible.
 
 Arguments:
   device_id      Optional CoreDevice identifier. If omitted and exactly one
@@ -54,11 +55,11 @@ resolve_device_id() {
 
   local devices=()
   while IFS= read -r device; do
-    if [[ -n "$device" ]]; then
+    if [[ -n "$device" && "$device" != "No matching devices found." ]]; then
       devices+=("$device")
     fi
   done < <(xcrun devicectl list devices \
-    --filter "State CONTAINS 'available'" \
+    --filter "State == 'connected' OR State CONTAINS 'available'" \
     --hide-default-columns \
     --columns Identifier \
     --hide-headers)
@@ -106,6 +107,33 @@ verify_installed() {
   local bundle_id="$2"
   echo "Verifying installed app bundle: $bundle_id"
   xcrun devicectl device info apps --device "$device_id" --bundle-id "$bundle_id"
+}
+
+prepare_application_support() {
+  local device_id="$1"
+  local bundle_id="$2"
+  launch_app "$device_id" "$bundle_id" >/dev/null
+}
+
+sync_local_defaults() {
+  local device_id="$1"
+  local bundle_id="$2"
+  local source="$ROOT_DIR/config/local_defaults.json"
+  local empty_source="$ROOT_DIR/build/ios-install-empty-defaults.json"
+
+  if [[ ! -f "$source" ]]; then
+    mkdir -p "$ROOT_DIR/build"
+    printf '{}\n' > "$empty_source"
+    source="$empty_source"
+  fi
+
+  echo "Syncing local defaults to the app-private support directory."
+  xcrun devicectl device copy to \
+    --device "$device_id" \
+    --domain-type appDataContainer \
+    --domain-identifier "$bundle_id" \
+    --source "$source" \
+    --destination 'Library/Application Support/local_defaults.json'
 }
 
 launch_app() {
@@ -183,6 +211,10 @@ main() {
 
   install_app "$device_id"
   verify_installed "$device_id" "$bundle_id"
+  if [[ $should_launch -eq 1 ]]; then
+    prepare_application_support "$device_id" "$bundle_id"
+  fi
+  sync_local_defaults "$device_id" "$bundle_id"
 
   if [[ $should_launch -eq 1 ]]; then
     echo "Launching installed app..."

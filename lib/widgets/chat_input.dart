@@ -1,45 +1,53 @@
-import 'dart:ui';
+import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:ai_chat/models/composer/composer_node.dart';
 import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
 import 'package:ai_chat/controllers/composer_voice_sync_controller.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
-import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/models/composer/composer_node.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/shared/app_menu.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../providers/chat_providers.dart';
-import 'chat_input_attachment_strip.dart';
-import 'context_window/context_window_usage_indicator.dart';
-import '../models/chat/send_message_request.dart';
+import '../constants/route_constant.dart';
 import '../models/chat/chat_attachment.dart';
-import '../models/llm/llm_provider_config.dart';
-import '../models/llm/llm_provider_model.dart';
+import '../models/chat/send_message_request.dart';
+import '../models/chat_group.dart';
 import '../models/skill/skill_catalog_entry.dart';
-import '../repositories/app_settings_repository.dart';
-import '../services/session_runtime_config_service.dart';
+import '../models/speech/speech_input_state.dart';
+import '../providers/chat_model_selection_provider.dart';
+import '../providers/chat_providers.dart';
+import '../providers/pending_decision_providers.dart';
+import '../providers/speech_output_provider.dart';
+import '../services/attachments/mobile_input.dart';
 import '../utils/logger.dart';
-import '../pages/model_management_page.dart';
+import 'chat_follow_up_strip.dart';
+import 'chat_input_attachment_strip.dart';
+import 'chat_photo_sheet.dart';
+import 'composer_voice_button.dart';
+import 'interaction/pending_decisions.dart';
+import 'shared/app_press_feedback.dart';
+import 'shared/app_chat_icons.dart';
 
 class ChatInput extends ConsumerStatefulWidget {
-  const ChatInput({
-    super.key,
-    this.onContextWindowPressed,
-  });
-
-  final VoidCallback? onContextWindowPressed;
+  const ChatInput({super.key});
 
   @override
   ConsumerState<ChatInput> createState() => _ChatInputState();
 }
 
-class _ChatInputState extends ConsumerState<ChatInput> {
-  final GlobalKey _modelChipKey = GlobalKey();
+class _ChatInputState extends ConsumerState<ChatInput>
+    with WidgetsBindingObserver {
   final GlobalKey _composerShellKey = GlobalKey();
-  static const double _modelChipFontSize = 12.2;
+  DateTime? _lastSubmitted;
+  int _editRevision = 0;
   static const List<_SlashSuggestionItem> _slashCommandSuggestions = [
     _SlashSuggestionItem(
       title: '/compact',
@@ -49,19 +57,23 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     ),
   ];
   TextEditingController? _listenedController;
+  TextEditingController? _documentReadOwner;
+  late VoidCallback _releaseEditor;
   ChangeNotifier? _listenedVoiceController;
   FocusNode? _listenedFocusNode;
   OverlayEntry? _slashSuggestionsOverlayEntry;
   List<_SlashSuggestionItem> _activeSlashSuggestions =
       const <_SlashSuggestionItem>[];
-  String? _selectedModelChipLabel;
+  bool _choosingPhotos = false;
   String? _slashSuggestionsDismissedText;
   bool _didLogComposerEditable = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _listenedController = ref.read(textControllerProvider);
+    _releaseEditor = ref.read(activeComposerDraftProvider).attachEditor();
     if (_listenedController != null) {
       ref
           .read(composerDocumentControllerProvider)
@@ -72,26 +84,90 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     _listenedVoiceController?.addListener(_handleVoiceStateChanged);
     _listenedFocusNode = ref.read(focusNodeProvider);
     _listenedFocusNode?.addListener(_handleFocusChanged);
+    if (MobileInput.supported) {
+      MobileInput.listen(_acceptSharedFiles);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _acceptSharedFiles());
+    }
+  }
+
+  Future<void> _acceptSharedFiles() async {
+    if (!mounted ||
+        !ref.read(appBootstrapStateProvider).isReady ||
+        ref.read(isInitializingProvider) ||
+        ref.read(currentGroupProvider) == null) {
+      return;
+    }
+    final draft = ref.read(textControllerProvider);
+    try {
+      if (!ref.read(chatBackendCapabilitiesProvider).canAttachFiles ||
+          !_isLocalBackend(ref.read(currentGroupProvider))) {
+        if (await MobileInput.hasShared && mounted) {
+          throw const FormatException('当前会话不支持附件，请切换到本地会话接收分享');
+        }
+        return;
+      }
+      final items = await MobileInput.read('takeShared', onSkipped: (count) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('有 $count 个文件未添加。一次最多分享 4 个文件，单个不超过 12 MB'),
+          ));
+        }
+      });
+      if (items.isEmpty) return;
+      if (!mounted || !identical(draft, ref.read(textControllerProvider))) {
+        for (final item in items) {
+          await MobileInput.releaseTemporaryImage(item);
+        }
+        throw const FormatException('会话已切换，请在目标会话重新添加文件');
+      }
+      await _prepareAttachments(items);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e is FormatException ? e.message : '无法读取分享的文件，请检查格式和大小'),
+      ));
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final voice = _listenedVoiceController;
+    if (voice is! VoiceInputController || !voice.state.isSessionActive) return;
+    if (state == AppLifecycleState.resumed ||
+        (state == AppLifecycleState.inactive &&
+            (voice.state.phase == SpeechInputPhase.requestingPermission ||
+                voice.state.phase == SpeechInputPhase.connecting))) {
+      return;
+    }
+    unawaited(voice.releaseStop());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    MobileInput.listen(null);
     _removeSlashSuggestionsOverlay();
     _listenedController?.removeListener(_handleTextChanged);
     _listenedVoiceController?.removeListener(_handleVoiceStateChanged);
     _listenedFocusNode?.removeListener(_handleFocusChanged);
+    _releaseEditor();
     super.dispose();
   }
 
   void _handleTextChanged() {
     final controller = _listenedController;
+    if (!mounted || !identical(controller, ref.read(textControllerProvider))) {
+      return;
+    }
     if (controller != null) {
       final voiceController = _listenedVoiceController;
       final isVoiceSessionActive = voiceController is VoiceInputController
           ? voiceController.state.isSessionActive
           : false;
       if (!isVoiceSessionActive) {
-        ref.read(composerDocumentControllerProvider).setPlainText(controller.text);
+        ref
+            .read(composerDocumentControllerProvider)
+            .setPlainText(controller.text);
       }
       _activeSlashSuggestions = _resolveActiveSlashSuggestions(
         text: controller.text,
@@ -109,6 +185,12 @@ class _ChatInputState extends ConsumerState<ChatInput> {
 
   void _handleVoiceStateChanged() {
     final controller = _listenedController;
+    if (!mounted ||
+        !identical(controller, ref.read(textControllerProvider)) ||
+        !identical(
+            _listenedVoiceController, ref.read(voiceInputControllerProvider))) {
+      return;
+    }
     if (controller is ComposerTextEditingController) {
       final voiceController = _listenedVoiceController;
       if (voiceController is VoiceInputController) {
@@ -117,6 +199,13 @@ class _ChatInputState extends ConsumerState<ChatInput> {
           textController: controller,
           voiceController: voiceController,
         ).syncFromVoiceState();
+        final notice =
+            voiceInputFailureMessage(voiceController.state.errorMessage);
+        if (notice != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(notice)),
+          );
+        }
       }
     }
     if (mounted) {
@@ -134,52 +223,61 @@ class _ChatInputState extends ConsumerState<ChatInput> {
       text: controller?.text ?? '',
       isVoiceSessionActive: isVoiceSessionActive,
     );
+    if (_listenedFocusNode?.hasFocus == true && isVoiceSessionActive) {
+      _editRevision++;
+      unawaited(voiceController.stopForEditing());
+    }
+    if (mounted) setState(() {});
     _syncSlashSuggestionsOverlay();
   }
 
-  Future<void> _refreshModelChipLabel(AppSettingsRepository repository) async {
-    final runtime = ref.read(currentSessionRuntimeConfigProvider);
-    final providers = await repository.getProviders();
-    String? nextLabel;
-    LlmProviderConfig? resolvedProvider;
-    for (final provider in providers) {
-      if (provider.id == runtime?.providerId) {
-        resolvedProvider = provider;
-        break;
+  Future<void> _prepareAttachments(List<ChatAttachment> items,
+      {bool retry = false}) async {
+    final media = ref.read(chatAttachmentStorageServiceProvider);
+    final workspace = ref.read(currentGroupProvider)?.workspaceId;
+    final storage =
+        workspace == null ? media : media?.forWorkspace(() async => workspace);
+    final draft = ref.read(composerAttachmentsProvider.notifier);
+    ChatAttachment pending(ChatAttachment p) =>
+        storage == null || p.kind == ChatAttachmentKind.document
+            ? p
+            : p.copyWith(status: ChatAttachmentStatus.preparing);
+    draft.state = retry
+        ? [
+            for (final item in draft.state)
+              if (item.localId == items.first.localId) pending(item) else item
+          ]
+        : [...draft.state, ...items.map(pending)];
+    if (storage == null) return;
+    // A draft can acquire its database ID while a photo is being prepared.
+    bool stillPreparing() =>
+        mounted &&
+        identical(draft, ref.read(composerAttachmentsProvider.notifier));
+    for (final item in items) {
+      if (item.kind == ChatAttachmentKind.document) continue;
+      if (!stillPreparing()) return;
+      if (!draft.state.any((p) => p.localId == item.localId)) continue;
+      ChatAttachment result;
+      try {
+        result = await storage.persistSelectedImage(attachment: item);
+      } catch (error) {
+        Logger.w('ChatInput', 'Failed to prepare photo: ${error.runtimeType}');
+        result = item.copyWith(status: ChatAttachmentStatus.failed);
+      }
+      if (!stillPreparing()) return;
+      draft.state = [
+        for (final photo in draft.state)
+          if (photo.localId == item.localId) result else photo
+      ];
+      // Switching editors keeps the original draft retryable. Only release
+      // the bridge file once this draft actually owns its durable copy.
+      if (result.status == ChatAttachmentStatus.ready) {
+        await MobileInput.releaseTemporaryImage(item);
       }
     }
-    resolvedProvider ??= providers.cast<LlmProviderConfig?>().firstWhere(
-          (provider) => provider?.id == runtime?.providerId,
-          orElse: () => providers.isEmpty ? null : providers.first,
-        );
-    if (resolvedProvider != null) {
-      for (final model in resolvedProvider.models) {
-        if (model.id == runtime?.modelId) {
-          nextLabel = model.displayName;
-          break;
-        }
-      }
-      nextLabel ??= resolvedProvider.models
-          .cast<LlmProviderModel?>()
-          .firstWhere(
-            (model) => model?.id == runtime?.modelId,
-            orElse: () => resolvedProvider!.models.isEmpty
-                ? null
-                : resolvedProvider.models.first,
-          )
-          ?.displayName;
-    }
-    if (!mounted) {
-      return;
-    }
-    final resolvedLabel = nextLabel ?? '未配置模型';
-    if (_selectedModelChipLabel == resolvedLabel) {
-      return;
-    }
-    setState(() {
-      _selectedModelChipLabel = resolvedLabel;
-    });
   }
+
+  bool _isLocalBackend(ChatGroup? group) => group == null || group.isLocal;
 
   void _removeSlashSuggestionsOverlay() {
     _slashSuggestionsOverlayEntry?.remove();
@@ -197,7 +295,8 @@ class _ChatInputState extends ConsumerState<ChatInput> {
       return;
     }
     final focusNode = _listenedFocusNode;
-    final shouldShow = _activeSlashSuggestions.isNotEmpty &&
+    final shouldShow = _isLocalBackend(ref.read(currentGroupProvider)) &&
+        _activeSlashSuggestions.isNotEmpty &&
         _slashSuggestionsDismissedText != (_listenedController?.text ?? '') &&
         ((focusNode?.hasFocus == true) ||
             _extractSlashQuery(_listenedController?.text ?? '') != null);
@@ -218,7 +317,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     if (_slashSuggestionsOverlayEntry == null) {
       _slashSuggestionsOverlayEntry = OverlayEntry(
         builder: (context) => _AnchoredSlashSuggestionsOverlay(
-          anchorRect: _resolveSlashSuggestionsAnchorRect(
+          anchorBuilder: () => _resolveSlashSuggestionsAnchorRect(
             composerRenderObject: composerRenderObject,
             overlay: overlay,
           ),
@@ -245,11 +344,14 @@ class _ChatInputState extends ConsumerState<ChatInput> {
 
   void _handleSlashSuggestionSelected(_SlashSuggestionItem item) {
     final controller = _listenedController;
-    if (controller == null) {
+    if (controller == null ||
+        !_isLocalBackend(ref.read(currentGroupProvider))) {
       return;
     }
     if (item.promotesToCommandNode) {
-      ref.read(composerDocumentControllerProvider).insertCommand(item.insertText);
+      ref
+          .read(composerDocumentControllerProvider)
+          .insertCommand(item.insertText);
       controller.clear();
     } else {
       final selection = '${item.insertText} ';
@@ -265,68 +367,107 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   Widget build(BuildContext context) {
     final sendPhase = ref.watch(sendPhaseProvider);
     final bootstrapState = ref.watch(appBootstrapStateProvider);
+    if (MobileInput.supported) {
+      ref.listen(isInitializingProvider, (previous, next) {
+        if (previous == true && !next) _acceptSharedFiles();
+      });
+      ref.listen(appBootstrapStateProvider, (previous, next) {
+        if (next.isReady && previous?.isReady != true) _acceptSharedFiles();
+      });
+    }
     final textController = ref.watch(textControllerProvider);
+    final readingDocument = identical(_documentReadOwner, textController);
     final focusNode = ref.watch(focusNodeProvider);
     final chatController = ref.read(chatControllerProvider);
     final voiceInputController = ref.watch(voiceInputControllerProvider);
     final composerDocumentController =
         ref.watch(composerDocumentControllerProvider);
+    if (!identical(textController, _listenedController)) {
+      _listenedController?.removeListener(_handleTextChanged);
+      _releaseEditor();
+      _releaseEditor = ref.read(activeComposerDraftProvider).attachEditor();
+      _listenedController = textController..addListener(_handleTextChanged);
+      composerDocumentController.setPlainText(textController.text);
+      _slashSuggestionsDismissedText = null;
+    }
     final attachmentPicker = ref.watch(chatAttachmentPickerServiceProvider);
-    final attachmentStorage = ref.watch(chatAttachmentStorageServiceProvider);
+
     final composerAttachments = ref.watch(composerAttachmentsProvider);
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final contextWindowSnapshot = ref.watch(contextWindowSnapshotProvider);
-    final skillCatalog = ref.watch(enabledSkillCatalogProvider);
-    AppSettingsRepository? settingsRepository;
-    try {
-      settingsRepository = ref.read(appSettingsRepositoryProvider);
-    } on UnimplementedError {
-      settingsRepository = null;
-    }
-    if (settingsRepository != null) {
-      final repository = settingsRepository;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _refreshModelChipLabel(repository);
-        }
-      });
-    }
+    final group = ref.watch(currentGroupProvider);
+    final isLocalBackend = _isLocalBackend(group);
+    final backendReady = group == null ||
+        ref.watch(sessionAvailabilityProvider(group)) ==
+            ChatBackendAvailability.ready;
+    final backendCapabilities = ref.watch(chatBackendCapabilitiesProvider);
+    final skillCatalog =
+        isLocalBackend ? ref.watch(enabledSkillCatalogProvider) : null;
     final voiceState = voiceInputController?.state;
-    final hasVoiceInput = voiceInputController != null;
-    final isVoiceListening = voiceState?.isListening ?? false;
     final isVoiceSessionActive = voiceState?.isSessionActive ?? false;
+    final voiceActivity = switch (voiceState?.phase) {
+      SpeechInputPhase.connecting => ActionGlyph.process,
+      SpeechInputPhase.finalizing => ActionGlyph.writing,
+      _ => null,
+    };
 
-    final bottomSafeArea = MediaQuery.of(context).padding.bottom;
-    final keyboardHeight = MediaQuery.of(context).viewInsets.bottom;
-    final isStreamingResponse = sendPhase == ChatSendPhase.streamingResponse;
+    // Scaffold already tracks the keyboard. The uncovered safe area changes
+    // with it, so keep the same gap above both resting surfaces.
+    final bottomGap = MediaQuery.paddingOf(context).bottom + spacing.xs;
+    final view = View.of(context);
+    final keyboardHeight = math.max(MediaQuery.viewInsetsOf(context).bottom,
+        view.viewInsets.bottom / view.devicePixelRatio);
     final isAwaitingConfirmation =
-        sendPhase == ChatSendPhase.awaitingConfirmation;
-    final isCancellablePhase = sendPhase == ChatSendPhase.preparing ||
-        sendPhase == ChatSendPhase.executingTool ||
-        sendPhase == ChatSendPhase.streamingResponse;
-    final isBlockingPhase = isCancellablePhase;
+        sendPhase == ChatSendPhase.awaitingConfirmation ||
+            ref.watch(activePendingToolConfirmationProvider) != null ||
+            ref.watch(activeChatBackendPendingInteractionProvider) != null;
+    final isBackendBusy = sendPhase != ChatSendPhase.idle;
+    final isCancellablePhase = backendReady &&
+        backendCapabilities.canStop &&
+        isBackendBusy &&
+        !isAwaitingConfirmation;
     final isBootstrapReady = bootstrapState.isReady;
-    final isComposerLocked = isVoiceSessionActive;
-    final isComposerEditable = !isComposerLocked;
     final startupProbe = ref.read(bootstrapStartupProbeProvider);
     final composerPreviewText = composerDocumentController.exportPlainText();
-    final composerValue =
-        composerPreviewText.trim().isEmpty ? '空白' : composerPreviewText;
-    final sendButtonLabel = isCancellablePhase
-        ? '停止生成'
-        : isAwaitingConfirmation
-            ? '等待工具确认'
-            : '发送消息';
-    final isSendButtonEnabled = isBootstrapReady &&
-        (isCancellablePhase || (!isBlockingPhase && !isAwaitingConfirmation));
-    _activeSlashSuggestions = _resolveActiveSlashSuggestions(
-      text: textController.text,
-      isVoiceSessionActive: isVoiceSessionActive,
-      skillCatalog: skillCatalog,
-    );
+    final hasDraft = composerPreviewText.trim().isNotEmpty ||
+        textController.text.trim().isNotEmpty ||
+        composerAttachments.isNotEmpty;
+    final canFollowUp = isLocalBackend &&
+        isBackendBusy &&
+        !isAwaitingConfirmation &&
+        (backendCapabilities.canSteer || backendCapabilities.canQueueInput) &&
+        _extractSlashCommand(composerPreviewText) != '/compact';
+    final preferred = ref.watch(followUpModeProvider);
+    final followUpMode = !canFollowUp
+        ? null
+        : backendCapabilities.canSteer &&
+                (!backendCapabilities.canQueueInput ||
+                    preferred == SendMessageDispatchMode.steer)
+            ? SendMessageDispatchMode.steer
+            : SendMessageDispatchMode.queue;
+    final showStop = !hasDraft && isCancellablePhase;
+    final canSend = isBootstrapReady &&
+        backendReady &&
+        hasDraft &&
+        !readingDocument &&
+        !isAwaitingConfirmation &&
+        (!isBackendBusy || canFollowUp) &&
+        (!isVoiceSessionActive || voiceState!.isListening);
+    final imageUnsupported = isLocalBackend &&
+        composerAttachments.any((a) => a.kind == ChatAttachmentKind.image) &&
+        ref.watch(chatModelImageUnsupportedProvider);
+    _activeSlashSuggestions = isLocalBackend
+        ? _resolveActiveSlashSuggestions(
+            text: textController.text,
+            isVoiceSessionActive: isVoiceSessionActive,
+            skillCatalog: skillCatalog,
+          )
+        : const [];
     if (!identical(_listenedVoiceController, voiceInputController)) {
+      if (_listenedVoiceController == null && voiceInputController != null) {
+        Logger.i('ChatInput', 'speech.dictation.available');
+      }
       _listenedVoiceController?.removeListener(_handleVoiceStateChanged);
       _listenedVoiceController = voiceInputController;
       _listenedVoiceController?.addListener(_handleVoiceStateChanged);
@@ -339,7 +480,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncSlashSuggestionsOverlay();
     });
-    if (isComposerEditable && !_didLogComposerEditable) {
+    if (!_didLogComposerEditable) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _didLogComposerEditable) {
           return;
@@ -369,12 +510,13 @@ class _ChatInputState extends ConsumerState<ChatInput> {
           );
         return true;
       }
+      composerDocumentController.removeCommand(command);
       textController.clear();
       ref.read(composerDocumentControllerProvider).setPlainText('');
       try {
         await chatController.compactCurrentSession();
       } catch (error) {
-        if (!mounted) {
+        if (!context.mounted) {
           return true;
         }
         ScaffoldMessenger.of(context)
@@ -389,7 +531,61 @@ class _ChatInputState extends ConsumerState<ChatInput> {
       return true;
     }
 
-    Future<void> submitCurrentInput() async {
+    Future<void> submitCurrentInput({SendMessageDispatchMode? followUp}) async {
+      // Recheck after asynchronous validation. A popup can outlive a turn.
+      final sendingGroup = ref.read(currentGroupProvider);
+      bool ownsDraft() =>
+          mounted &&
+          (sendingGroup?.id == null ||
+              ref.read(currentGroupProvider)?.id == sendingGroup!.id) &&
+          identical(ref.read(textControllerProvider), textController);
+      bool canSubmit() {
+        if (!ownsDraft() || identical(_documentReadOwner, textController)) {
+          return false;
+        }
+        final current = ref.read(currentGroupProvider);
+        if ((current != null &&
+                ref.read(sessionAvailabilityProvider(current)) !=
+                    ChatBackendAvailability.ready) ||
+            !ref.read(appBootstrapStateProvider).isReady ||
+            (ref.read(voiceInputControllerProvider)?.state.isSessionActive ??
+                false) ||
+            ref.read(activePendingToolConfirmationProvider) != null ||
+            ref.read(activeChatBackendPendingInteractionProvider) != null) {
+          return false;
+        }
+        if (deferIfTurnStopping(context, ref, hasDraft: true)) return false;
+        final phase = ref.read(sendPhaseProvider);
+        if (followUp == null) return phase == ChatSendPhase.idle;
+        if (!canFollowUp ||
+            phase == ChatSendPhase.idle ||
+            phase == ChatSendPhase.awaitingConfirmation ||
+            !_isLocalBackend(ref.read(currentGroupProvider))) {
+          return false;
+        }
+        final capabilities = ref.read(chatBackendCapabilitiesProvider);
+        return followUp == SendMessageDispatchMode.steer
+            ? capabilities.canSteer
+            : capabilities.canQueueInput;
+      }
+
+      if (!canSend || !ownsDraft()) return;
+      if (voiceInputController != null &&
+          voiceInputController.state.isSessionActive) {
+        if (!voiceInputController.state.isListening) return;
+        final editing = _editRevision;
+        await voiceInputController.releaseStop();
+        if (!ownsDraft() ||
+            editing != _editRevision ||
+            !identical(
+                ref.read(voiceInputControllerProvider), voiceInputController) ||
+            voiceInputController.state.errorMessage != null ||
+            voiceInputController.state.committedText.isEmpty) {
+          return;
+        }
+      }
+      if (!context.mounted || !canSubmit()) return;
+      final isRemote = !_isLocalBackend(sendingGroup);
       final pendingText = composerDocumentController.exportPlainText();
       final pendingAttachments = List<ChatAttachment>.from(composerAttachments);
       final messenger = ScaffoldMessenger.of(context);
@@ -419,13 +615,6 @@ class _ChatInputState extends ConsumerState<ChatInput> {
               .join(','),
         },
       );
-      if (!isComposerEditable) {
-        Logger.w(
-          'ChatInput',
-          'submitCurrentInput ignored because composer is locked',
-        );
-        return;
-      }
       if (pendingText.trim().isEmpty && composerAttachments.isEmpty) {
         Logger.w(
           'ChatInput',
@@ -433,8 +622,32 @@ class _ChatInputState extends ConsumerState<ChatInput> {
         );
         return;
       }
-      final handledSlashCommand = await handleSlashCommand();
-      if (handledSlashCommand) {
+      if (pendingAttachments.any((a) =>
+          a.status != ChatAttachmentStatus.ready &&
+          a.status != ChatAttachmentStatus.selected)) {
+        final failed = pendingAttachments
+            .any((p) => p.status == ChatAttachmentStatus.failed);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+              SnackBar(content: Text(failed ? '有图片准备失败，请重试或移除' : '图片准备中，请稍候')));
+        return;
+      }
+      if (pendingAttachments.isNotEmpty &&
+          !backendCapabilities.canAttachFiles) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('当前会话后端不支持附件。'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+      final handledSlashCommand =
+          !isRemote && followUp == null && await handleSlashCommand();
+      if (handledSlashCommand || !context.mounted) {
         return;
       }
       final allowUnsupportedImageInputAttempt =
@@ -442,43 +655,57 @@ class _ChatInputState extends ConsumerState<ChatInput> {
         context: context,
         attachments: pendingAttachments,
       );
-      if (!mounted || allowUnsupportedImageInputAttempt == null) {
+      if (allowUnsupportedImageInputAttempt == null ||
+          !canSubmit() ||
+          composerDocumentController.exportPlainText() != pendingText ||
+          !identical(
+              ref.read(composerAttachmentsProvider), composerAttachments)) {
         return;
       }
 
+      _lastSubmitted = DateTime.now();
+      final submission =
+          ref.read(activeComposerDraftProvider).beginSubmission();
+      final request = SendMessageRequest(
+        text: pendingText,
+        attachments: pendingAttachments,
+        dispatchMode: followUp ?? SendMessageDispatchMode.steer,
+        allowUnsupportedImageInputAttempt: allowUnsupportedImageInputAttempt,
+      );
       try {
-        if (!mounted) {
-          return;
-        }
+        // Local sends checkpoint the input before the first database await,
+        // including while a new conversation is still waiting for its ID.
+        final reserved = !isRemote && sendingGroup != null
+            ? chatController.sendMessageRequest(request)
+            : null;
         textController.clear();
         ref.read(composerDocumentControllerProvider).setPlainText('');
         ref.read(composerAttachmentsProvider.notifier).state =
             const <ChatAttachment>[];
-        await chatController.sendMessageRequest(
-          SendMessageRequest(
-            text: pendingText,
-            attachments: pendingAttachments,
-            allowUnsupportedImageInputAttempt:
-                allowUnsupportedImageInputAttempt,
-          ),
-        );
+        await (reserved ?? chatController.sendMessageRequest(request));
         Logger.runtime(
           'ChatInput',
-          'sendMessageRequest completed, clearing composer',
+          'sendMessageRequest completed',
           data: {
             'textLength': pendingText.length,
             'attachmentCount': pendingAttachments.length,
+            'followUp': followUp?.name,
           },
         );
-        if (!mounted) {
-          return;
-        }
       } catch (error, stackTrace) {
         Logger.e('ChatInput', 'send message request failed', error);
         Logger.e('ChatInput', 'send message request stack trace', stackTrace);
-        if (!mounted) {
-          return;
-        }
+        final retained = ownsDraft() &&
+            sendingGroup != null &&
+            sendingGroup.isLocal &&
+            sendingGroup.id == null &&
+            ref
+                .read(
+                    draftFollowUpDispatchQueueProvider(sendingGroup.createdAt))
+                .entriesForGroup(null)
+                .any((item) => identical(item.request, request));
+        if (!retained) submission.restoreIfEmpty();
+        if (!ownsDraft() || !submission.isLatest) return;
         messenger
           ..hideCurrentSnackBar()
           ..showSnackBar(
@@ -490,746 +717,482 @@ class _ChatInputState extends ConsumerState<ChatInput> {
       }
     }
 
-    void requestComposerFocus() {
-      if (!isComposerEditable) {
+    Future<void> toggleDictation() async {
+      if (voiceInputController == null) return;
+      if (voiceInputController.state.isSessionActive) {
+        await voiceInputController.releaseStop();
         return;
       }
-      FocusScope.of(context).requestFocus(focusNode);
+      focusNode.unfocus();
+      await ref.read(speechOutputProvider).stop();
+      if (!mounted ||
+          !identical(
+              voiceInputController, ref.read(voiceInputControllerProvider))) {
+        return;
+      }
+      await voiceInputController.pressStart();
     }
 
-    Future<void> openModelPicker() async {
-      final repository = settingsRepository;
-      if (repository == null) {
-        return;
+    final canAttach = backendReady &&
+        attachmentPicker != null &&
+        backendCapabilities.canAttachFiles;
+    final moreActions = hasDraft && (isCancellablePhase || canFollowUp);
+    final expanded = focusNode.hasFocus ||
+        isVoiceSessionActive ||
+        readingDocument ||
+        hasDraft ||
+        textController.text.isNotEmpty;
+    final motion = colors.core.motion;
+    final duration = context.motionDuration(motion.quick);
+    final corner =
+        BorderRadius.circular(expanded ? radius.lg + spacing.xs : 28);
+    final hasPending = ref.watch(pendingDecisionCountProvider) > 0;
+    // Opening a decision covers the recording indicator. A new request by
+    // itself must never interrupt someone who is still dictating.
+    ref.listen(pendingDecisionExpandedProvider, (_, isOpen) {
+      if (isOpen && voiceInputController != null) {
+        unawaited(voiceInputController.releaseStop());
       }
-      final navigator = Navigator.of(context);
-      final providers = await repository.getProviders();
-      final runtime = ref.read(currentSessionRuntimeConfigProvider);
-      if (!mounted) {
-        return;
-      }
-      if (providers.isEmpty) {
-        await navigator.push(
-          MaterialPageRoute(
-            builder: (_) => ModelManagementPage(repository: repository),
-          ),
-        );
-        return;
-      }
+    });
+    const fieldKey = ValueKey('chat-input-field');
+    final readyForStop = isCancellablePhase && isBootstrapReady;
+    bool sameDraft() =>
+        mounted && identical(ref.read(textControllerProvider), textController);
 
-      LlmProviderConfig? selectedProvider;
-      for (final item in providers) {
-        if (item.id == runtime?.providerId) {
-          selectedProvider = item;
+    void stopAnswer() {
+      if (!sameDraft() ||
+          !readyForStop ||
+          ref.read(sendPhaseProvider) == ChatSendPhase.idle ||
+          ref.read(sendPhaseProvider) == ChatSendPhase.awaitingConfirmation ||
+          ref.read(activePendingToolConfirmationProvider) != null ||
+          ref.read(activeChatBackendPendingInteractionProvider) != null) {
+        return;
+      }
+      if (deferIfTurnStopping(context, ref)) return;
+      chatController.cancelStreamSubscription();
+    }
+
+    Future<void> openActions() async {
+      if (_choosingPhotos) return;
+      _choosingPhotos = true;
+      final mobile = {TargetPlatform.android, TargetPlatform.iOS}
+          .contains(Theme.of(context).platform);
+      final wasEditing = focusNode.hasFocus && (!mobile || keyboardHeight > 0);
+      final previous = textController.value;
+      final owner = ref.read(currentGroupProvider)?.id;
+      Object? currentExecution() => isLocalBackend && owner != null
+          ? ref.read(agentRunManagerProvider).mainTurnForGroup(owner)
+          : ref.read(activeSendCancellationProvider);
+      final execution = currentExecution();
+      var shouldRestore = wasEditing;
+      focusNode.unfocus();
+      void finishReadingDocument() {
+        if (mounted && identical(_documentReadOwner, textController)) {
+          setState(() => _documentReadOwner = null);
         }
       }
-      final provider = selectedProvider ?? providers.first;
-      final renderObject =
-          _modelChipKey.currentContext?.findRenderObject() as RenderBox?;
-      final overlay =
-          Overlay.of(context).context.findRenderObject() as RenderBox?;
-      if (renderObject == null || overlay == null) {
-        return;
+
+      try {
+        if (isVoiceSessionActive) await voiceInputController?.releaseStop();
+        if (!context.mounted || !sameDraft()) return;
+        final result = await chooseComposerAction(
+          context,
+          canAttach ? attachmentPicker : null,
+          onDocumentReadStarted: () {
+            if (mounted) setState(() => _documentReadOwner = textController);
+          },
+          allowStop: moreActions && readyForStop,
+          alternate: canFollowUp &&
+                  hasDraft &&
+                  backendCapabilities.canSteer &&
+                  backendCapabilities.canQueueInput
+              ? followUpMode == SendMessageDispatchMode.queue
+                  ? ComposerAction.steer
+                  : ComposerAction.queue
+              : null,
+        );
+        finishReadingDocument();
+        if (!context.mounted || !sameDraft()) {
+          for (final item in result.items) {
+            await MobileInput.releaseTemporaryImage(item);
+          }
+          return;
+        }
+        if (result.items.isNotEmpty) {
+          await _prepareAttachments(result.items);
+          return;
+        }
+        final action = result.action;
+        if (action == null) return;
+        if (action == ComposerAction.settings) {
+          shouldRestore = false;
+          await Navigator.of(context).pushNamed(RouteConstant.settingsPage);
+          return;
+        }
+        if (!identical(execution, currentExecution())) return;
+        if (action == ComposerAction.stop) {
+          stopAnswer();
+        } else if (textController.text == previous.text) {
+          shouldRestore = false;
+          unawaited(submitCurrentInput(
+              followUp: action == ComposerAction.steer
+                  ? SendMessageDispatchMode.steer
+                  : SendMessageDispatchMode.queue));
+        }
+      } catch (error) {
+        if (!context.mounted || !sameDraft()) return;
+        final reason =
+            error is FormatException ? error.message : '无法读取附件，请检查格式、大小或访问权限';
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(reason)));
+      } finally {
+        finishReadingDocument();
+        _choosingPhotos = false;
+        if (mounted &&
+            shouldRestore &&
+            sameDraft() &&
+            previous.text == textController.text &&
+            previous.selection.isValid &&
+            ModalRoute.of(this.context)?.isCurrent == true) {
+          textController.selection = previous.selection;
+          focusNode.requestFocus();
+        }
       }
-      final offset = renderObject.localToGlobal(Offset.zero, ancestor: overlay);
-      final anchorRect = offset & renderObject.size;
-
-      final result = await showGeneralDialog<_ModelSelectionResult>(
-        context: context,
-        barrierDismissible: true,
-        barrierLabel: 'dismiss-model-menu',
-        barrierColor: Colors.transparent,
-        transitionDuration: const Duration(milliseconds: 120),
-        pageBuilder: (context, _, __) => _AnchoredModelMenuDialog(
-          anchorRect: anchorRect,
-          providers: providers,
-          initialProviderId: provider.id,
-          selectedModelId: runtime?.modelId,
-        ),
-        transitionBuilder: (context, animation, _, child) {
-          return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-            ),
-            child: child,
-          );
-        },
-      );
-
-      if (!mounted || result == null) {
-        return;
-      }
-
-      final currentGroup = ref.read(currentGroupProvider);
-      final runtimeGroupId =
-          currentGroup?.id ?? SessionRuntimeConfigService.draftGroupId;
-      final updatedRuntime = await ref
-          .read(sessionRuntimeConfigServiceProvider)
-          .updateRuntime(
-            groupId: runtimeGroupId,
-            providerId: result.providerId,
-            modelId: result.modelId,
-          );
-      ref.read(currentSessionRuntimeConfigProvider.notifier).state =
-          updatedRuntime;
-      await repository.selectProviderAndModel(
-        providerId: result.providerId,
-        modelId: result.modelId,
-      );
-      await _refreshModelChipLabel(repository);
     }
 
-    final modelChipLabel = settingsRepository == null
-        ? '未配置模型'
-        : (_selectedModelChipLabel ?? '未配置模型');
-    final screenWidth = MediaQuery.of(context).size.width;
-    final modelChipMaxTextWidth = screenWidth < 700 ? 132.0 : 156.0;
+    void submitDraft() {
+      if (canSend && sameDraft()) {
+        unawaited(submitCurrentInput(followUp: followUpMode));
+      }
+    }
 
+    void activatePrimary() {
+      if (!showStop) return submitDraft();
+      // A second tap on the just-cleared arrow must not cancel its own send.
+      if (_lastSubmitted != null &&
+          DateTime.now().difference(_lastSubmitted!) < kDoubleTapTimeout) {
+        return;
+      }
+      if (textController.text.trim().isEmpty &&
+          ref.read(composerAttachmentsProvider).isEmpty) {
+        stopAnswer();
+      }
+    }
+
+    final showPlus = canAttach || moreActions;
+    final primaryEnabled = showStop ? readyForStop : canSend;
+    final primary = showStop ? AppChatIcon.stop : AppChatIcon.send;
+    final showPrimary = hasDraft || showStop;
+    final bar = Row(
+      key: const ValueKey('chat-input-bottom-bar'),
+      children: [
+        if (showPlus)
+          AppPressFeedback(
+              child: IconButton(
+                  key: const ValueKey('chat-input-add-image'),
+                  tooltip: moreActions
+                      ? AppChatIcon.more.label
+                      : AppChatIcon.attach.label,
+                  onPressed: readingDocument ? null : openActions,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 44, height: 44),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(AppChatIcon.attach.icon,
+                      size: AppChatIcon.attach.size,
+                      color: readingDocument
+                          ? colors.secondaryText
+                          : colors.primaryText))),
+        if (expanded) const PendingDecisionButton(),
+        const Spacer(),
+        if (!expanded) const PendingDecisionButton(),
+        if (voiceInputController != null)
+          ComposerVoiceButton(
+              key: const ValueKey('chat-input-voice-button'),
+              phase: voiceState!.phase,
+              level: voiceInputController.inputLevel,
+              quiet: expanded || showStop,
+              onPressed: toggleDictation),
+        if (showPrimary)
+          Tooltip(
+            message: primary.label,
+            child: AppPressFeedback(
+              enabled: primaryEnabled,
+              child: SizedBox.square(
+                dimension: 44,
+                child: FilledButton(
+                  key: const ValueKey('chat-input-send-button'),
+                  style: FilledButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size.square(36),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      shape: const CircleBorder(),
+                      backgroundColor: Colors.transparent,
+                      disabledBackgroundColor: Colors.transparent,
+                      elevation: 0,
+                      foregroundColor: colors.semantic.text.inverse),
+                  onPressed: primaryEnabled ? activatePrimary : null,
+                  child: AnimatedContainer(
+                    duration: duration,
+                    curve: motion.easeOut,
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: !primaryEnabled
+                            ? colors.secondaryText.withValues(alpha: .45)
+                            : showStop
+                                ? colors.primaryText
+                                : colors.workflowRunning),
+                    child: Icon(primary.icon,
+                        key: ValueKey(
+                            showStop ? 'chat-input-stop-icon' : '发送消息'),
+                        color: colors.semantic.text.inverse,
+                        size: primary.size),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    final field = TextField(
+      key: fieldKey,
+      focusNode: focusNode,
+      controller: textController,
+      enabled: true,
+      minLines: 1,
+      maxLines: 4,
+      textAlignVertical: TextAlignVertical.center,
+      textInputAction: TextInputAction.newline,
+      keyboardType: TextInputType.multiline,
+      style: context.uiType(16).copyWith(height: 1.5),
+      decoration: InputDecoration(
+        hintText: isVoiceSessionActive
+            ? null
+            : ref.watch(messagesProvider.select((m) => m.isEmpty))
+                ? '输入消息'
+                : '继续追问',
+        hintStyle: context.uiType(16, color: colors.secondaryText),
+        hintMaxLines: 1,
+        isDense: true,
+        filled: false,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        contentPadding: EdgeInsets.symmetric(vertical: spacing.xxs),
+      ),
+      onSubmitted: (_) {
+        final composing = textController.value.composing;
+        if (composing.isValid && !composing.isCollapsed) return;
+        submitDraft();
+      },
+    );
+    final commands =
+        composerDocumentController.nodes.whereType<CommandComposerNode>();
+    final dock = DecoratedBox(
+      key: const ValueKey('chat-input-dock'),
+      decoration: BoxDecoration(
+        color: colors.paper,
+        borderRadius: corner,
+        boxShadow: [
+          BoxShadow(
+              color: colors.core.elevation.shadowColor.withValues(alpha: .065),
+              blurRadius: 24,
+              offset: const Offset(0, 6)),
+          BoxShadow(
+              color: colors.core.elevation.shadowColor.withValues(alpha: .045),
+              blurRadius: 6,
+              offset: const Offset(0, 1)),
+        ],
+      ),
+      child: AnimatedContainer(
+        duration: duration,
+        curve: motion.easeOut,
+        decoration: BoxDecoration(
+          borderRadius: corner,
+          border: Border.all(
+              color: isVoiceSessionActive
+                  ? colors.workflowRunning.withValues(alpha: .52)
+                  : focusNode.hasFocus
+                      ? colors.semantic.interaction.border
+                      : colors.divider,
+              width: colors.core.stroke.thin),
+        ),
+        child: GestureDetector(
+          key: const ValueKey('chat-input-focus-surface'),
+          behavior: HitTestBehavior.opaque,
+          onTap: isVoiceSessionActive ? null : focusNode.requestFocus,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: spacing.xxs, vertical: spacing.xxs),
+            child: Stack(
+              alignment: Alignment.bottomCenter,
+              key: const ValueKey('chat-input-panel'),
+              children: [
+                AnimatedPadding(
+                  padding: EdgeInsets.fromLTRB(
+                      expanded || !showPlus ? spacing.md : 44 + spacing.xxs,
+                      expanded ? spacing.xs : 6,
+                      expanded
+                          ? spacing.md
+                          : spacing.xxs +
+                              (hasPending ? 58 : 0) +
+                              (voiceInputController != null ? 44 : 0) +
+                              (showPrimary ? 44 : 0),
+                      expanded ? 44 + spacing.xxs : 6),
+                  duration: duration,
+                  curve: motion.easeOut,
+                  child: SingleChildScrollView(
+                      primary: false,
+                      child: KeyedSubtree(
+                        key: _composerShellKey,
+                        child: Container(
+                          key: const ValueKey('chat-input-composer-shell'),
+                          // The animated insets above also center this line
+                          // in the 44-point toolbar when the field collapses.
+                          constraints: const BoxConstraints(minHeight: 32),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (commands.isNotEmpty)
+                                Wrap(
+                                    spacing: spacing.xs,
+                                    runSpacing: spacing.xs,
+                                    children: [
+                                      for (final node in commands)
+                                        _CommandChip(
+                                            commandText: node.commandText,
+                                            onDeleted: () =>
+                                                composerDocumentController
+                                                    .removeCommand(
+                                                        node.commandText))
+                                    ]),
+                              if (isVoiceSessionActive &&
+                                  (!voiceState!.isListening ||
+                                      textController.text.isEmpty))
+                                Row(
+                                    key: const ValueKey(
+                                        'chat-input-voice-status'),
+                                    children: [
+                                      if (voiceActivity != null) ...[
+                                        ActionMark(
+                                            glyph: voiceActivity,
+                                            running: true,
+                                            size: 14),
+                                        SizedBox(width: spacing.xs)
+                                      ],
+                                      Flexible(
+                                          child: Text(
+                                              switch (voiceState.phase) {
+                                                SpeechInputPhase
+                                                      .requestingPermission =>
+                                                  '等待麦克风授权',
+                                                SpeechInputPhase.connecting =>
+                                                  '正在连接',
+                                                SpeechInputPhase.finalizing =>
+                                                  '正在整理文字',
+                                                _ => '正在聆听',
+                                              },
+                                              style: context.uiType(13,
+                                                  color:
+                                                      colors.workflowRunning))),
+                                    ]),
+                              Semantics(label: '聊天输入框', child: field),
+                              if (readingDocument) ...[
+                                SizedBox(height: spacing.xxs),
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Row(children: [
+                                    const ActionMark(
+                                        glyph: ActionGlyph.read,
+                                        running: true,
+                                        size: 14),
+                                    SizedBox(width: spacing.xs),
+                                    Flexible(
+                                      child: Text('正在读取文档',
+                                          style: context.uiType(13,
+                                              color: colors.secondaryText)),
+                                    ),
+                                  ]),
+                                ),
+                              ],
+                              if (composerAttachments.isNotEmpty) ...[
+                                if (imageUnsupported)
+                                  TextButton(
+                                      onPressed: () => ref
+                                          .read(modelPickerRequestProvider(ref
+                                                  .read(currentGroupProvider)
+                                                  ?.id)
+                                              .notifier)
+                                          .state++,
+                                      child: const Text('当前模型可能不支持图片，切换模型')),
+                                SizedBox(height: spacing.xxs),
+                                ChatInputAttachmentStrip(
+                                  attachments: composerAttachments,
+                                  onRetry: (item) =>
+                                      _prepareAttachments([item], retry: true),
+                                  onReorder: (from, to) {
+                                    final photos = [
+                                      ...ref.read(composerAttachmentsProvider)
+                                    ];
+                                    if (from < to) to--;
+                                    photos.insert(to, photos.removeAt(from));
+                                    ref
+                                        .read(composerAttachmentsProvider
+                                            .notifier)
+                                        .state = photos;
+                                  },
+                                  onRemove: (attachment) {
+                                    final next = [
+                                      ...ref.read(composerAttachmentsProvider)
+                                    ]..removeWhere((item) =>
+                                        item.localId == attachment.localId);
+                                    ref
+                                        .read(composerAttachmentsProvider
+                                            .notifier)
+                                        .state = next;
+                                    unawaited(MobileInput.releaseTemporaryImage(
+                                        attachment));
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      )),
+                ),
+                bar,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
     return Semantics(
       container: true,
       label: '聊天输入停靠区',
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          spacing.md - 2,
-          spacing.xxs,
-          spacing.md - 2,
-          keyboardHeight > 0 ? spacing.xxs : spacing.xs + bottomSafeArea,
-        ),
-        child: DecoratedBox(
-          key: const ValueKey('chat-input-dock'),
-          // 阴影承载层：必须位于 ClipRRect 之外，否则会被裁剪掉，
-          // 失去悬浮感（这正是之前“贴在背景上”的根因）。
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                colors.assistantSurface.withValues(alpha: 0.28),
-                colors.assistantSurface.withValues(alpha: 0.52),
-                colors.assistantSurface.withValues(alpha: 0.7),
-              ],
-              stops: const [0, 0.42, 1],
-            ),
-            borderRadius: BorderRadius.circular(radius.lg + 8),
-            boxShadow: [
-              // 远环境阴影：大范围柔和，营造漂浮高度
-              BoxShadow(
-                color:
-                    colors.core.elevation.shadowColor.withValues(alpha: 0.13),
-                blurRadius: 48,
-                spreadRadius: 6,
-                offset: const Offset(0, 26),
-              ),
-              // 近接触阴影：定义底部边界、增加厚度
-              BoxShadow(
-                color:
-                    colors.core.elevation.shadowColor.withValues(alpha: 0.18),
-                blurRadius: 18,
-                spreadRadius: -4,
-                offset: const Offset(0, 9),
-              ),
-              // 顶部内白光高亮：表面上缘提亮一道，模拟玻璃凸起反光
-              BoxShadow(
-                color: colors.semantic.text.inverse.withValues(alpha: 0.26),
-                blurRadius: 8,
-                offset: const Offset(0, -3),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(radius.lg + 8),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radius.lg + 8),
-                  border: Border.all(
-                    color: colors.semantic.text.inverse.withValues(alpha: 0.55),
-                    width: 1.5,
-                  ),
-                ),
-                child: GestureDetector(
-                  key: const ValueKey('chat-input-focus-surface'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: requestComposerFocus,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      spacing.sm,
-                      spacing.xxs + 3,
-                      spacing.xs,
-                      spacing.xxs + 3,
-                    ),
-                    child: Semantics(
-                      container: true,
-                      label: '聊天输入主面板',
-                      child: Column(
-                        key: const ValueKey('chat-input-panel'),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Semantics(
-                            container: true,
-                            textField: true,
-                            enabled: isComposerEditable,
-                            focused: focusNode.hasFocus,
-                            label: '聊天输入框',
-                            hint: '输入消息',
-                            value: composerValue,
-                            child: KeyedSubtree(
-                              key: _composerShellKey,
-                              child: Container(
-                                key:
-                                    const ValueKey('chat-input-composer-shell'),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (composerDocumentController.nodes
-                                        .whereType<CommandComposerNode>()
-                                        .isNotEmpty)
-                                      Padding(
-                                        padding: EdgeInsets.fromLTRB(
-                                          spacing.xs,
-                                          spacing.xxs + 2,
-                                          spacing.xs,
-                                          0,
-                                        ),
-                                        child: Wrap(
-                                          spacing: spacing.xxs + 2,
-                                          runSpacing: spacing.xxs + 2,
-                                          children: composerDocumentController.nodes
-                                              .whereType<CommandComposerNode>()
-                                              .map(
-                                                (node) => _CommandChip(
-                                                  commandText: node.commandText,
-                                                  onDeleted: () {
-                                                    ref
-                                                        .read(
-                                                          composerDocumentControllerProvider,
-                                                        )
-                                                        .removeCommand(
-                                                          node.commandText,
-                                                        );
-                                                  },
-                                                ),
-                                              )
-                                              .toList(growable: false),
-                                        ),
-                                      ),
-                                    if (isVoiceListening)
-                                      Padding(
-                                        padding: EdgeInsets.fromLTRB(
-                                          spacing.xs,
-                                          spacing.xxs + 2,
-                                          spacing.xs,
-                                          0,
-                                        ),
-                                        child: Row(
-                                          key: const ValueKey(
-                                              'chat-input-voice-status'),
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              key: const ValueKey(
-                                                'chat-input-voice-status-dot',
-                                              ),
-                                              width: 8,
-                                              height: 8,
-                                              decoration: BoxDecoration(
-                                                color: colors.workflowRunning,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                            SizedBox(width: spacing.xxs + 2),
-                                            Text(
-                                              '正在聆听',
-                                              style: AppTypography.uiStyle(
-                                                color: colors.workflowRunning,
-                                                fontSize: 11.8,
-                                                height: 1.2,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(minHeight: 36),
-                                      child: TextField(
-                                        key: const ValueKey('chat-input-field'),
-                                        focusNode: focusNode,
-                                        controller: textController,
-                                        enabled: isComposerEditable,
-                                        minLines: 1,
-                                        maxLines: 4,
-                                        textAlignVertical:
-                                            TextAlignVertical.center,
-                                        textInputAction:
-                                            TextInputAction.newline,
-                                        keyboardType: TextInputType.multiline,
-                                        style: AppTypography.uiStyle(
-                                          color: colors.primaryText,
-                                          fontSize: 13.7,
-                                          height: 1.34,
-                                        ),
-                                        decoration: InputDecoration(
-                                          hintText: '继续追问，或补充你的要求',
-                                          hintStyle: AppTypography.uiStyle(
-                                            color:
-                                                colors.secondaryText.withValues(
-                                              alpha: 0.66,
-                                            ),
-                                            fontSize: 13.3,
-                                            height: 1.28,
-                                          ),
-                                          isDense: true,
-                                          filled: false,
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          disabledBorder: InputBorder.none,
-                                          errorBorder: InputBorder.none,
-                                          focusedErrorBorder: InputBorder.none,
-                                          contentPadding: EdgeInsets.fromLTRB(
-                                            spacing.xs,
-                                            spacing.xxs + 2,
-                                            spacing.xs,
-                                            spacing.xxs + 2,
-                                          ),
-                                        ),
-                                        onSubmitted: (_) {
-                                          submitCurrentInput();
-                                        },
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (composerAttachments.isNotEmpty) ...[
-                            SizedBox(height: spacing.xxs + 2),
-                            ChatInputAttachmentStrip(
-                              attachments: composerAttachments,
-                              onRemove: (attachment) {
-                                final nextAttachments = [...composerAttachments]
-                                  ..removeWhere(
-                                    (item) =>
-                                        item.localId == attachment.localId,
-                                  );
-                                ref
-                                    .read(composerAttachmentsProvider.notifier)
-                                    .state = nextAttachments;
-                              },
-                            ),
-                          ],
-                          SizedBox(height: spacing.xxs + 2),
-                          Semantics(
-                            container: true,
-                            label: '输入辅助操作栏',
-                            child: Row(
-                              key: const ValueKey('chat-input-bottom-bar'),
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                if (attachmentPicker != null)
-                                  Padding(
-                                    padding:
-                                        EdgeInsets.only(right: spacing.xxs + 2),
-                                    child: _PressableScale(
-                                      enabled: isComposerEditable,
-                                      child: IconButton(
-                                        key: const ValueKey(
-                                            'chat-input-add-image'),
-                                        onPressed: isComposerLocked
-                                            ? null
-                                            : () async {
-                                                try {
-                                                  final pickedAttachments =
-                                                      await attachmentPicker
-                                                          .pickImages();
-                                                  Logger.i(
-                                                    'ChatInput',
-                                                    'picked image attachments',
-                                                  );
-                                                  Logger.runtime(
-                                                    'ChatInput',
-                                                    'picker returned attachments',
-                                                    data: {
-                                                      'pickedCount':
-                                                          pickedAttachments
-                                                              .length,
-                                                      'pickedLocalIds':
-                                                          pickedAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .localId)
-                                                              .join(','),
-                                                      'pickedPaths':
-                                                          pickedAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .localPath ??
-                                                                  '')
-                                                              .join(','),
-                                                    },
-                                                  );
-                                                  if (!context.mounted ||
-                                                      pickedAttachments
-                                                          .isEmpty) {
-                                                    return;
-                                                  }
-                                                  final preparedAttachments =
-                                                      attachmentStorage == null
-                                                          ? pickedAttachments
-                                                          : await Future.wait(
-                                                              pickedAttachments
-                                                                  .map(
-                                                                (attachment) =>
-                                                                    attachmentStorage
-                                                                        .persistSelectedImage(
-                                                                  attachment:
-                                                                      attachment,
-                                                                ),
-                                                              ),
-                                                            );
-                                                  Logger.runtime(
-                                                    'ChatInput',
-                                                    'attachments prepared for composer',
-                                                    data: {
-                                                      'preparedCount':
-                                                          preparedAttachments
-                                                              .length,
-                                                      'preparedLocalIds':
-                                                          preparedAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .localId)
-                                                              .join(','),
-                                                      'preparedPaths':
-                                                          preparedAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .localPath ??
-                                                                  '')
-                                                              .join(','),
-                                                      'thumbnailPaths':
-                                                          preparedAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .thumbnailPath ??
-                                                                  '')
-                                                              .join(','),
-                                                      'preparedStatuses':
-                                                          preparedAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .status
-                                                                      .name)
-                                                              .join(','),
-                                                      'preparedDataUrlLengths':
-                                                          preparedAttachments
-                                                              .map(
-                                                                (attachment) =>
-                                                                    (attachment.providerFileRefJson?['data_url']
-                                                                            as String?)
-                                                                        ?.length ??
-                                                                    0,
-                                                              )
-                                                              .join(','),
-                                                    },
-                                                  );
-                                                  if (!context.mounted ||
-                                                      preparedAttachments
-                                                          .isEmpty) {
-                                                    return;
-                                                  }
-                                                  final nextComposerAttachments =
-                                                      [
-                                                    ...composerAttachments,
-                                                    ...preparedAttachments,
-                                                  ];
-                                                  ref
-                                                          .read(
-                                                              composerAttachmentsProvider
-                                                                  .notifier)
-                                                          .state =
-                                                      nextComposerAttachments;
-                                                  Logger.runtime(
-                                                    'ChatInput',
-                                                    'composer attachments updated',
-                                                    data: {
-                                                      'composerAttachmentCount':
-                                                          nextComposerAttachments
-                                                              .length,
-                                                      'composerAttachmentLocalIds':
-                                                          nextComposerAttachments
-                                                              .map((attachment) =>
-                                                                  attachment
-                                                                      .localId)
-                                                              .join(','),
-                                                    },
-                                                  );
-                                                } catch (error, stackTrace) {
-                                                  Logger.e(
-                                                    'ChatInput',
-                                                    'failed to prepare image attachments',
-                                                    error,
-                                                  );
-                                                  Logger.e(
-                                                    'ChatInput',
-                                                    'attachment prepare stack trace',
-                                                    stackTrace,
-                                                  );
-                                                  if (!context.mounted) {
-                                                    return;
-                                                  }
-                                                  ScaffoldMessenger.of(context)
-                                                    ..hideCurrentSnackBar()
-                                                    ..showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(
-                                                          '图片准备失败：$error',
-                                                        ),
-                                                        behavior:
-                                                            SnackBarBehavior
-                                                                .floating,
-                                                      ),
-                                                    );
-                                                }
-                                              },
-                                        icon: const Icon(
-                                            Icons.add_photo_alternate_outlined),
-                                      ),
-                                    ),
-                                  ),
-                                if (hasVoiceInput)
-                                  Padding(
-                                    padding:
-                                        EdgeInsets.only(right: spacing.xxs + 2),
-                                    child: GestureDetector(
-                                      key: const ValueKey(
-                                          'chat-input-voice-button'),
-                                      onTap: () async {
-                                        if (isVoiceSessionActive) {
-                                          await voiceInputController.releaseStop();
-                                          return;
-                                        }
-                                        if (isComposerLocked) {
-                                          return;
-                                        }
-                                        await voiceInputController.pressStart();
-                                      },
-                                      child: _PressableScale(
-                                        enabled:
-                                            !isComposerLocked || isVoiceSessionActive,
-                                        child: Container(
-                                          key: const ValueKey(
-                                              'chat-input-voice-button-shell'),
-                                          width: 40,
-                                          height: 40,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: isVoiceListening
-                                                ? colors.workflowRunning
-                                                    .withValues(alpha: 0.16)
-                                                : colors
-                                                    .settingsPanelBackground,
-                                            border: Border.all(
-                                              color: isVoiceListening
-                                                  ? colors.workflowRunning
-                                                      .withValues(alpha: 0.48)
-                                                  : colors.divider,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            Icons.mic_none_rounded,
-                                            size: 18,
-                                            color: isVoiceListening
-                                                ? colors.workflowRunning
-                                                : colors.secondaryText,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                Padding(
-                                  padding:
-                                      EdgeInsets.only(right: spacing.xxs + 2),
-                                  child: KeyedSubtree(
-                                    key: _modelChipKey,
-                                    child: _PressableScale(
-                                      enabled: settingsRepository != null,
-                                      pressedScale: 0.94,
-                                      child: OutlinedButton(
-                                        key: const ValueKey(
-                                            'chat-input-model-chip'),
-                                        onPressed: settingsRepository == null
-                                            ? null
-                                            : openModelPicker,
-                                        style: OutlinedButton.styleFrom(
-                                          minimumSize: const Size(0, 36),
-                                          foregroundColor: colors.primaryText,
-                                          padding: EdgeInsets.symmetric(
-                                            horizontal: spacing.sm + 2,
-                                            vertical: spacing.xxs + 2,
-                                          ),
-                                          backgroundColor: colors.chatBackground
-                                              .withValues(alpha: 0.46),
-                                          side: BorderSide(
-                                            color: colors.semantic.text.inverse
-                                                .withValues(alpha: 0.2),
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                                radius.pill),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            ConstrainedBox(
-                                              constraints: BoxConstraints(
-                                                maxWidth: modelChipMaxTextWidth,
-                                              ),
-                                              child: Text(
-                                                modelChipLabel,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: AppTypography.uiStyle(
-                                                  color: colors.primaryText,
-                                                  fontSize: _modelChipFontSize,
-                                                  fontWeight: FontWeight.w400,
-                                                  height: 1.2,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const Spacer(),
-                                contextWindowSnapshot.maybeWhen(
-                                  data: (snapshot) {
-                                    if (snapshot == null) {
-                                      return const SizedBox.shrink();
-                                    }
-                                    return Padding(
-                                      padding: EdgeInsets.only(
-                                          right: spacing.xxs + 2),
-                                      child: ContextWindowUsageIndicator(
-                                        snapshot: snapshot,
-                                        onTap: widget.onContextWindowPressed ??
-                                            () {},
-                                      ),
-                                    );
-                                  },
-                                  orElse: () => const SizedBox.shrink(),
-                                ),
-                                Semantics(
-                                  container: true,
-                                  button: true,
-                                  enabled: isSendButtonEnabled,
-                                  label: sendButtonLabel,
-                                  child: _PressableScale(
-                                    child: SizedBox(
-                                      width: 40,
-                                      height: 40,
-                                      child: FilledButton(
-                                        style: FilledButton.styleFrom(
-                                          padding: EdgeInsets.zero,
-                                          shape: const CircleBorder(),
-                                          backgroundColor:
-                                              isAwaitingConfirmation
-                                                  ? colors.secondaryText
-                                                      .withValues(alpha: 0.82)
-                                                  : colors.workflowRunning
-                                                      .withValues(alpha: 0.88),
-                                          foregroundColor:
-                                              colors.semantic.text.inverse,
-                                          elevation: 0,
-                                          shadowColor: Colors.transparent,
-                                        ),
-                                        key: const ValueKey(
-                                          'chat-input-send-button',
-                                        ),
-                                        onPressed: isSendButtonEnabled
-                                            ? () {
-                                          Logger.i(
-                                            'ChatInput',
-                                            'send button pressed',
-                                          );
-                                          if (isCancellablePhase) {
-                                            Logger.i('ChatInput',
-                                                'send button mapped to cancel active stream');
-                                            chatController
-                                                .cancelStreamSubscription();
-                                            return;
-                                          }
-
-                                          if (isBlockingPhase ||
-                                              isAwaitingConfirmation) {
-                                            Logger.w(
-                                              'ChatInput',
-                                              'send button ignored because send is blocked',
-                                            );
-                                            return;
-                                          }
-
-                                          submitCurrentInput();
-                                        }
-                                            : null,
-                                        child: AnimatedSwitcher(
-                                          duration:
-                                              const Duration(milliseconds: 200),
-                                          child: isCancellablePhase
-                                              ? const Icon(
-                                                  Icons.stop_rounded,
-                                                  key: ValueKey(
-                                                      'chat-input-stop-icon'),
-                                                  size: 18,
-                                                )
-                                              : isBlockingPhase
-                                                  ? SizedBox(
-                                                      width: 16,
-                                                      height: 16,
-                                                      child:
-                                                          CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                        valueColor:
-                                                            AlwaysStoppedAnimation<
-                                                                Color>(
-                                                          colors.semantic.text
-                                                              .inverse,
-                                                        ),
-                                                      ),
-                                                    )
-                                                  : Icon(
-                                                      isStreamingResponse
-                                                          ? Icons.stop_rounded
-                                                          : Icons
-                                                              .arrow_upward_rounded,
-                                                      key: ValueKey(
-                                                          sendButtonLabel),
-                                                      size: 18,
-                                                    ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        padding:
+            EdgeInsets.fromLTRB(spacing.md, spacing.xxs, spacing.md, bottomGap),
+        child: LayoutBuilder(builder: (context, constraints) {
+          // Always leave a full tap target for the newest queued message
+          // when a small keyboard and attachments compete for vertical space.
+          final reserve = isLocalBackend && constraints.maxHeight >= 148
+              ? 44 + spacing.xxs
+              : 0.0;
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            if (isLocalBackend) const Flexible(child: ChatFollowUpStrip()),
+            ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxHeight: math.max(0, constraints.maxHeight - reserve)),
+                child: dock),
+          ]);
+        }),
       ),
     );
   }
@@ -1239,9 +1202,8 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     if (!trimmedLeft.startsWith('/')) {
       return null;
     }
-    final firstLine = trimmedLeft.split('\n').first;
-    final afterSlash = firstLine.substring(1);
-    if (afterSlash.contains(' ')) {
+    final afterSlash = trimmedLeft.substring(1);
+    if (RegExp(r'\s').hasMatch(afterSlash)) {
       return null;
     }
     return afterSlash;
@@ -1275,35 +1237,38 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     required bool isVoiceSessionActive,
     AsyncValue<List<SkillCatalogEntry>>? skillCatalog,
   }) {
+    if (!_isLocalBackend(ref.read(currentGroupProvider))) {
+      return const [];
+    }
     final AsyncValue<List<SkillCatalogEntry>> resolvedSkillCatalog =
         skillCatalog ?? ref.read(enabledSkillCatalogProvider);
     final slashQuery = isVoiceSessionActive ? null : _extractSlashQuery(text);
     final commandSuggestions = _resolveSlashCommandSuggestions(slashQuery);
-    final slashSuggestions = resolvedSkillCatalog
-        .maybeWhen<List<_SlashSuggestionItem>>(
-          data: (skills) {
-            if (slashQuery == null) {
-              return const <_SlashSuggestionItem>[];
-            }
-            return skills
-                .where((skill) {
-                  final query = slashQuery.toLowerCase();
-                  return skill.id.toLowerCase().contains(query) ||
-                      skill.name.toLowerCase().contains(query) ||
-                      skill.description.toLowerCase().contains(query);
-                })
-                .take(5)
-                .map(
-                  (skill) => _SlashSuggestionItem.skill(
-                    title: skill.id,
-                    subtitle: skill.description,
-                    insertText: '/${skill.id}',
-                  ),
-                )
-                .toList(growable: false);
-          },
-          orElse: () => const <_SlashSuggestionItem>[],
-        );
+    final slashSuggestions =
+        resolvedSkillCatalog.maybeWhen<List<_SlashSuggestionItem>>(
+      data: (skills) {
+        if (slashQuery == null) {
+          return const <_SlashSuggestionItem>[];
+        }
+        return skills
+            .where((skill) {
+              final query = slashQuery.toLowerCase();
+              return skill.id.toLowerCase().contains(query) ||
+                  skill.name.toLowerCase().contains(query) ||
+                  skill.description.toLowerCase().contains(query);
+            })
+            .take(5)
+            .map(
+              (skill) => _SlashSuggestionItem.skill(
+                title: skill.id,
+                subtitle: skill.description,
+                insertText: '/${skill.id}',
+              ),
+            )
+            .toList(growable: false);
+      },
+      orElse: () => const <_SlashSuggestionItem>[],
+    );
     return <_SlashSuggestionItem>[
       ...commandSuggestions,
       ...slashSuggestions,
@@ -1314,7 +1279,7 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     required BuildContext context,
     required List<ChatAttachment> attachments,
   }) async {
-    if (attachments.isEmpty) {
+    if (!attachments.any((a) => a.kind == ChatAttachmentKind.image)) {
       return false;
     }
 
@@ -1376,53 +1341,6 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   }
 }
 
-/// 按压缩放反馈包装：用 [Listener] 监听指针按下/抬起，不参与手势竞技，
-/// 因此不会干扰子组件（FilledButton / GestureDetector 等）的原有点击逻辑。
-class _PressableScale extends StatefulWidget {
-  const _PressableScale({
-    required this.child,
-    this.enabled = true,
-    this.pressedScale = 0.9,
-  });
-
-  final Widget child;
-  final bool enabled;
-  final double pressedScale;
-
-  @override
-  State<_PressableScale> createState() => _PressableScaleState();
-}
-
-class _PressableScaleState extends State<_PressableScale> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (!widget.enabled) {
-      return;
-    }
-    if (_pressed != value) {
-      setState(() => _pressed = value);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isActivePressed = _pressed && widget.enabled;
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: AnimatedScale(
-        scale: isActivePressed ? widget.pressedScale : 1,
-        duration: Duration(milliseconds: isActivePressed ? 90 : 240),
-        curve: isActivePressed ? Curves.easeOutCubic : Curves.easeOutBack,
-        child: widget.child,
-      ),
-    );
-  }
-}
-
 class _SlashSuggestionItem {
   const _SlashSuggestionItem({
     required this.title,
@@ -1445,16 +1363,6 @@ class _SlashSuggestionItem {
   final String subtitle;
   final String insertText;
   final bool promotesToCommandNode;
-}
-
-class _ModelSelectionResult {
-  const _ModelSelectionResult({
-    required this.providerId,
-    required this.modelId,
-  });
-
-  final String providerId;
-  final String modelId;
 }
 
 class _CommandChip extends StatelessWidget {
@@ -1511,378 +1419,42 @@ class _CommandChip extends StatelessWidget {
   }
 }
 
-class _AnchoredModelMenuDialog extends StatefulWidget {
-  const _AnchoredModelMenuDialog({
-    required this.anchorRect,
-    required this.providers,
-    required this.initialProviderId,
-    required this.selectedModelId,
-  });
-
-  final Rect anchorRect;
-  final List<LlmProviderConfig> providers;
-  final String initialProviderId;
-  final String? selectedModelId;
-
-  @override
-  State<_AnchoredModelMenuDialog> createState() =>
-      _AnchoredModelMenuDialogState();
-}
-
-class _AnchoredModelMenuDialogState extends State<_AnchoredModelMenuDialog> {
-  static const double _menuFontSize = 12.2;
-  late String _activeProviderId;
-  bool _showProviderPanel = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _activeProviderId = widget.initialProviderId;
-  }
-
-  LlmProviderConfig get _activeProvider {
-    return widget.providers.firstWhere(
-      (provider) => provider.id == _activeProviderId,
-      orElse: () => widget.providers.first,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final screenSize = MediaQuery.of(context).size;
-    final panelWidth = screenSize.width < 700
-        ? widget.anchorRect.width.clamp(176.0, 220.0)
-        : widget.anchorRect.width.clamp(188.0, 236.0);
-    final itemCount = _showProviderPanel
-        ? widget.providers.length
-        : _activeProvider.models.length;
-    final estimatedMenuHeight = (_showProviderPanel ? 52.0 : 48.0) +
-        (itemCount * 42.0) +
-        spacing.xs +
-        16.0;
-    final availableBelow = screenSize.height - widget.anchorRect.bottom - 8;
-    final availableAbove = widget.anchorRect.top - 8;
-    final shouldOpenAbove =
-        availableBelow < estimatedMenuHeight && availableAbove > availableBelow;
-    final left = widget.anchorRect.left.clamp(
-      12.0,
-      screenSize.width - panelWidth - 12,
-    );
-    final belowTop = widget.anchorRect.bottom + 2;
-    final aboveTop = widget.anchorRect.top - estimatedMenuHeight - 2;
-    final top = (shouldOpenAbove ? aboveTop : belowTop).clamp(
-      8.0,
-      screenSize.height - estimatedMenuHeight - 8,
-    );
-
-    return Material(
-      color: Colors.transparent,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => Navigator.of(context).pop(),
-            ),
-          ),
-          Positioned(
-            left: left,
-            top: top,
-            child: _AnchoredMenuPanel(
-              key: const ValueKey('chat-input-model-menu'),
-              width: panelWidth,
-              child: AnimatedSize(
-                duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOutCubic,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Material(
-                      color: colors.assistantSurface.withValues(alpha: 0.82),
-                      borderRadius: BorderRadius.circular(radius.md),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(radius.md),
-                        onTap: () {
-                          setState(() {
-                            _showProviderPanel = !_showProviderPanel;
-                          });
-                        },
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: spacing.md,
-                            vertical: spacing.sm,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.hub_outlined,
-                                size: 15,
-                                color: colors.secondaryText,
-                              ),
-                              SizedBox(width: spacing.xs),
-                              Expanded(
-                                child: Text(
-                                  _activeProvider.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.uiStyle(
-                                    color: colors.primaryText,
-                                    fontSize: _menuFontSize,
-                                    fontWeight: FontWeight.w400,
-                                    height: 1.2,
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                _showProviderPanel
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                size: 18,
-                                color: colors.secondaryText,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    SizedBox(height: spacing.xs),
-                    if (_showProviderPanel)
-                      ...widget.providers.map(
-                        (provider) => _PickerActionTile(
-                          title: provider.name,
-                          selected: provider.id == _activeProvider.id,
-                          onTap: () {
-                            setState(() {
-                              _activeProviderId = provider.id;
-                              _showProviderPanel = false;
-                            });
-                          },
-                        ),
-                      )
-                    else
-                      ..._activeProvider.models.map(
-                        (model) => _PickerActionTile(
-                          title: model.displayName,
-                          selected: model.id == widget.selectedModelId,
-                          onTap: () => Navigator.of(context).pop(
-                            _ModelSelectionResult(
-                              providerId: _activeProvider.id,
-                              modelId: model.id,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AnchoredMenuPanel extends StatelessWidget {
-  const _AnchoredMenuPanel({
-    super.key,
-    required this.child,
-    required this.width,
-  });
-
-  final Widget child;
-  final double width;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: width),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.chatBackground.withValues(alpha: 0.98),
-          borderRadius: BorderRadius.circular(radius.lg + 2),
-          border: Border.all(color: colors.divider),
-          boxShadow: [
-            BoxShadow(
-              color: colors.primaryText.withValues(alpha: 0.055),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: EdgeInsets.all(spacing.xs),
-          child: child,
-        ),
-      ),
-    );
-  }
-}
-
-class _PickerActionTile extends StatelessWidget {
-  static const double _titleFontSize = 12.2;
-  const _PickerActionTile({
-    required this.title,
-    required this.onTap,
-    this.selected = false,
-    this.subtitle,
-  });
-
-  final String title;
-  final bool selected;
-  final String? subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: spacing.sm),
-      child: Material(
-        color: selected
-            ? colors.assistantSurface.withValues(alpha: 0.98)
-            : colors.chatBackground.withValues(alpha: 0.94),
-        borderRadius: BorderRadius.circular(radius.lg),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(radius.lg),
-          onTap: onTap,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: spacing.md,
-              vertical: spacing.sm + 1,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.uiStyle(
-                          color: colors.primaryText,
-                          fontSize: _titleFontSize,
-                          fontWeight: FontWeight.w400,
-                          height: 1.2,
-                        ),
-                      ),
-                      if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
-                        SizedBox(height: spacing.xxs),
-                        Text(
-                          subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.uiStyle(
-                            color: colors.secondaryText,
-                            fontSize: 11.2,
-                            height: 1.2,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (selected)
-                  Padding(
-                    padding:
-                        EdgeInsets.only(left: spacing.sm, top: spacing.xxs),
-                    child: Icon(
-                      Icons.check_circle_rounded,
-                      size: 18,
-                      color: colors.workflowRunning,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _AnchoredSlashSuggestionsOverlay extends StatelessWidget {
   const _AnchoredSlashSuggestionsOverlay({
-    required this.anchorRect,
+    required this.anchorBuilder,
     required this.suggestions,
     required this.onSelected,
     required this.onDismiss,
   });
 
-  final Rect anchorRect;
+  final ValueGetter<Rect> anchorBuilder;
   final List<_SlashSuggestionItem> suggestions;
   final ValueChanged<_SlashSuggestionItem> onSelected;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final screenSize = MediaQuery.of(context).size;
-    final panelWidth = screenSize.width < 700
-        ? anchorRect.width.clamp(220.0, 320.0)
-        : anchorRect.width.clamp(240.0, 360.0);
-    final estimatedMenuHeight = (suggestions.length * 56.0) + spacing.xs + 12.0;
-    final availableBelow = screenSize.height - anchorRect.bottom - 8;
-    final availableAbove = anchorRect.top - 8;
-    final shouldOpenAbove = availableAbove >= estimatedMenuHeight ||
-        availableAbove >= availableBelow;
-    final left = anchorRect.left.clamp(
-      12.0,
-      screenSize.width - panelWidth - 12,
-    );
-    final belowTop = anchorRect.bottom + 2;
-    final aboveTop = anchorRect.top - estimatedMenuHeight - 2;
-    final top = (shouldOpenAbove ? aboveTop : belowTop).clamp(
-      8.0,
-      screenSize.height - estimatedMenuHeight - 8,
-    );
-
-    return Material(
-      color: Colors.transparent,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: onDismiss,
-            ),
-          ),
-          Positioned(
-            left: left,
-            top: top,
-            child: _AnchoredMenuPanel(
-              key: const ValueKey('chat-input-skill-suggestions'),
-              width: panelWidth,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: suggestions
-                    .map(
-                      (item) => _PickerActionTile(
-                        title: item.title,
-                        subtitle: item.subtitle,
-                        onTap: () => onSelected(item),
-                      ),
-                    )
-                    .toList(growable: false),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: onDismiss),
+        AppMenuPanel(
+          key: const ValueKey('chat-input-skill-suggestions'),
+          anchorBuilder: anchorBuilder,
+          preferredWidth: MediaQuery.sizeOf(context).width < 700 ? 300 : 340,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final item in suggestions)
+              AppMenuRow(
+                label: item.title,
+                description: item.subtitle,
+                onTap: () => onSelected(item),
               ),
-            ),
-          ),
-        ],
-      ),
+          ]),
+        ),
+      ],
     );
   }
 }

@@ -8,6 +8,7 @@ import '../models/agent/planner_tool_option.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
 import '../models/context/planner_context_carrier.dart';
+import 'attachments/chat_attachment_host_file_resolver.dart';
 import '../models/llm/base_llm.dart';
 import '../models/llm/streaming_message_event.dart';
 import '../models/tool/tool_access_snapshot.dart';
@@ -18,7 +19,10 @@ import 'planner_tool_exposure_service.dart';
 import 'prompt/prompt_builder_service.dart';
 import 'prompt/prompt_locale.dart';
 import 'tool_policy_service.dart';
+import 'turn_delivery.dart';
+import 'web_lookup_budget.dart';
 import '../utils/logger.dart';
+import '../utils/diagnostics/diagnostic_event.dart';
 import 'prompt/prompt_stage.dart';
 
 enum PlannerRequestTraceStage {
@@ -30,6 +34,7 @@ enum PlannerRequestTraceStage {
 class PlannerRequestTraceEvent {
   const PlannerRequestTraceEvent({
     required this.turnId,
+    this.groupId,
     required this.requestId,
     required this.stage,
     required this.timestamp,
@@ -38,6 +43,7 @@ class PlannerRequestTraceEvent {
   });
 
   final int turnId;
+  final int? groupId;
   final String requestId;
   final PlannerRequestTraceStage stage;
   final DateTime timestamp;
@@ -55,6 +61,7 @@ class AgentPlannerService {
   // - Provider-native continuation must not become a parallel truth source.
 
   final BaseLLM _llm;
+  final ChatAttachmentHostFileResolver? _photoResolver;
   final List<ToolDefinition> _availableTools;
   final PlannerToolExposureService _toolExposureService;
   final ToolPolicyService? _toolPolicyService;
@@ -65,6 +72,7 @@ class AgentPlannerService {
 
   AgentPlannerService({
     required BaseLLM llm,
+    ChatAttachmentHostFileResolver? photoResolver,
     List<ToolDefinition> availableTools = const [],
     PlannerToolExposureService? toolExposureService,
     ToolPolicyService? toolPolicyService,
@@ -73,6 +81,7 @@ class AgentPlannerService {
     void Function(StreamingMessageEvent event)? onPlannerRuntimeStream,
     void Function(PlannerRequestTraceEvent event)? onPlannerRequestTrace,
   })  : _llm = llm,
+        _photoResolver = photoResolver,
         _availableTools = availableTools,
         _toolExposureService =
             toolExposureService ?? PlannerToolExposureService(),
@@ -89,18 +98,80 @@ class AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
+    final run = config.run;
+    final planner = run?.plannerRequest;
+    final cancellation =
+        planner?.cancellationRequested ?? run?.cancellationRequested;
+    bool isCancelled() =>
+        planner?.isCancellationRequested == true ||
+        run?.isCancellationRequested == true;
+    if (isCancelled()) return null;
     final visibleToolAccess = await _resolveVisibleToolAccess(turn.userInput);
+    if (isCancelled()) return null;
     final visibleTools = visibleToolAccess
         .map((access) => access.definition)
         .toList(growable: false);
     final allowedToolNames = _resolveAllowedToolNames(visibleTools);
+    // Leave the authorization list intact for validation. The harness
+    // acknowledges any stale web proposal as skipped, not unsupported.
+    final budget = WebLookupBudget.from(turn, transcript, limits);
     final plannerToolOptions = _buildPlannerToolOptions(
-      visibleToolAccess,
+      budget.remaining > 0
+          ? visibleToolAccess
+          : visibleToolAccess
+              .where((a) => !WebLookupBudget.covers(a.definition.name))
+              .toList(),
       locale: config.promptLocale,
     );
+    final runtimeStreamTraceId = streamingTraceIdForTurn(turn.id!);
+    final plannerRequestId = _buildPlannerRequestId(turn);
+    _emitPlannerRequestTrace(
+      PlannerRequestTraceEvent(
+        turnId: turn.id!,
+        groupId: turn.groupId,
+        requestId: plannerRequestId,
+        stage: PlannerRequestTraceStage.requestStarted,
+        timestamp: DateTime.now(),
+      ),
+    );
+    var hasRecordedFirstChunk = false;
+    final plannerRuntimeStreamListener =
+        (_onPlannerRuntimeStream == null &&
+                _onPlannerRequestTrace == null &&
+                planner == null)
+            ? null
+            : (StreamingMessageEvent event) {
+                if (isCancelled()) return;
+                if (event is StreamingMessageStopEvent) planner?.finishStream();
+                if (!hasRecordedFirstChunk) {
+                  hasRecordedFirstChunk = true;
+                  _emitPlannerRequestTrace(
+                    PlannerRequestTraceEvent(
+                      turnId: turn.id!,
+                      groupId: turn.groupId,
+                      requestId: plannerRequestId,
+                      stage: PlannerRequestTraceStage.firstChunk,
+                      timestamp: DateTime.now(),
+                    ),
+                  );
+                }
+                if (_onPlannerRuntimeStream != null &&
+                    config.run?.isCancellationRequested != true) {
+                  _onPlannerRuntimeStream!(
+                    event.copyWithMergedRuntimeMetadata({
+                      'streamTraceId': runtimeStreamTraceId,
+                      'streamTurnId': turn.id.toString(),
+                      'streamGroupId': turn.groupId,
+                      if (config.run != null) 'streamRunId': config.run!.runId,
+                    }),
+                  );
+                }
+              };
+
     final plannerConfig = ChatConfig(
       systemPrompt: _promptBuilder.buildSystemPrompt(
         stage: PromptStage.planner,
@@ -110,64 +181,54 @@ class AgentPlannerService {
       userSystemPrompt: _resolveUserSystemPrompt(config),
       promptLocale: config.promptLocale,
       runtimeConfigOverride: config.runtimeConfigOverride,
+      onPlannerRuntimeStream: plannerRuntimeStreamListener,
+      run: config.run,
     );
-    final runtimeStreamTraceId = streamingTraceIdForTurn(turn.id!);
-    final plannerRequestId = _buildPlannerRequestId(turn);
-    _emitPlannerRequestTrace(
-      PlannerRequestTraceEvent(
-        turnId: turn.id!,
-        requestId: plannerRequestId,
-        stage: PlannerRequestTraceStage.requestStarted,
-        timestamp: DateTime.now(),
-      ),
-    );
-    var hasRecordedFirstChunk = false;
-    final plannerRuntimeStreamListener =
-        (_onPlannerRuntimeStream == null && _onPlannerRequestTrace == null)
-            ? null
-            : (StreamingMessageEvent event) {
-                if (!hasRecordedFirstChunk) {
-                  hasRecordedFirstChunk = true;
-                  _emitPlannerRequestTrace(
-                    PlannerRequestTraceEvent(
-                      turnId: turn.id!,
-                      requestId: plannerRequestId,
-                      stage: PlannerRequestTraceStage.firstChunk,
-                      timestamp: DateTime.now(),
-                    ),
-                  );
-                }
-                if (_onPlannerRuntimeStream != null) {
-                  _onPlannerRuntimeStream!(
-                    event.copyWithMergedRuntimeMetadata({
-                      'streamTraceId': runtimeStreamTraceId,
-                      'streamTurnId': turn.id.toString(),
-                    }),
-                  );
-                }
-              };
-
     try {
-      if (_llm is PlannerRuntimeStreamingCapable) {
-        (_llm as PlannerRuntimeStreamingCapable)
-            .setPlannerRuntimeStreamListener(plannerRuntimeStreamListener);
-      }
       Logger.d(
         _tag,
         'planner decision start turnId=${turn.id} iteration=${turn.iterationCount} toolCalls=${turn.toolCallCount} transcriptEvents=${transcript.length} stepCount=${steps.length} userInput=${_preview(turn.userInput)}',
       );
-      final decision = await _llm.planTurnDecision(
-        carriers: carriers,
-        activeApiStyle: activeApiStyle,
-        currentTurnRunning: currentTurnRunning,
-        config: plannerConfig,
-        availableTools: plannerToolOptions,
-        onRetryScheduled: _onPlannerRetryScheduled,
-      );
-      if (decision != null) {
+      final onRetry = config.onPlannerRetryScheduled ?? _onPlannerRetryScheduled;
+      Future<ModelTurnDecision?> request() async {
+        final resolved = await _photoResolver?.forRequest(carriers) ?? carriers;
+        if (isCancelled()) return null;
+        return _llm.planTurnDecision(
+          // Keep the system prefix out of the persisted transcript and replay.
+          carriers: [
+            SyntheticCarrier.system(plannerConfig.systemPrompt),
+            if (historyReminder != null &&
+                allowedToolNames.contains('search_chat_history'))
+              SyntheticCarrier.user(historyReminder),
+            ...resolved,
+          ],
+          activeApiStyle: activeApiStyle,
+          currentTurnRunning: currentTurnRunning,
+          config: plannerConfig,
+          availableTools: plannerToolOptions,
+          onRetryScheduled: onRetry == null
+              ? null
+              : (progress) {
+                  if (!isCancelled()) onRetry(progress);
+                },
+        );
+      }
+
+      // Only abandon the model wait. Tool execution and authorization must
+      // still settle under their own lifecycle in the turn harness.
+      Future<ModelTurnDecision?> tracedRequest() =>
+          DiagnosticScope.request(plannerRequestId, request);
+      final decision = cancellation == null
+          ? await tracedRequest()
+          : await Future.any<ModelTurnDecision?>([
+              tracedRequest(),
+              cancellation.then<ModelTurnDecision?>((_) => null),
+            ]);
+      if (decision != null && !isCancelled()) {
         _emitPlannerRequestTrace(
           PlannerRequestTraceEvent(
             turnId: turn.id!,
+            groupId: turn.groupId,
             requestId: plannerRequestId,
             stage: PlannerRequestTraceStage.requestCompleted,
             timestamp: DateTime.now(),
@@ -185,11 +246,13 @@ class AgentPlannerService {
       _emitPlannerRequestTrace(
         PlannerRequestTraceEvent(
           turnId: turn.id!,
+          groupId: turn.groupId,
           requestId: plannerRequestId,
           stage: PlannerRequestTraceStage.requestCompleted,
           timestamp: DateTime.now(),
         ),
       );
+      if (isCancelled()) return null;
       Logger.w(
         _tag,
         'native planner returned null, terminating turn with planner_request_failed',
@@ -199,11 +262,13 @@ class AgentPlannerService {
       _emitPlannerRequestTrace(
         PlannerRequestTraceEvent(
           turnId: turn.id!,
+          groupId: turn.groupId,
           requestId: plannerRequestId,
           stage: PlannerRequestTraceStage.requestCompleted,
           timestamp: DateTime.now(),
         ),
       );
+      if (isCancelled()) return null;
       final detail = _preview(error.toString());
       Logger.w(
         _tag,
@@ -211,11 +276,6 @@ class AgentPlannerService {
       );
       Logger.e(_tag, 'native planner decision stack trace', stackTrace);
       return _plannerRequestFailedDecision(detail: detail);
-    } finally {
-      if (_llm is PlannerRuntimeStreamingCapable) {
-        (_llm as PlannerRuntimeStreamingCapable)
-            .setPlannerRuntimeStreamListener(null);
-      }
     }
   }
 
@@ -257,12 +317,14 @@ class AgentPlannerService {
 
     final originalCount = decision.toolCalls.length;
     final filteredCalls = <ModelToolCall>[];
+    final skipped = <SkippedToolCall>[];
     final seenToolCalls = <String>{};
     var duplicateCount = 0;
     var unsupportedCount = 0;
     for (final toolCall in decision.toolCalls) {
       if (!allowedToolNames.contains(toolCall.toolName.trim())) {
         unsupportedCount += 1;
+        skipped.add((call: toolCall, reason: 'unsupported_tool'));
         Logger.w(
           _tag,
           'native planner emitted unsupported tool: ${toolCall.toolName}',
@@ -272,9 +334,10 @@ class AgentPlannerService {
       final fingerprint = _decisionToolCallFingerprint(toolCall);
       if (!seenToolCalls.add(fingerprint)) {
         duplicateCount += 1;
+        skipped.add((call: toolCall, reason: 'duplicate_tool_call'));
         Logger.w(
           _tag,
-          'native planner emitted duplicate tool call in same decision: ${toolCall.toolName} args=${_compactJson(toolCall.arguments)}',
+          'native planner emitted duplicate tool call in same decision: ${toolCall.toolName}',
         );
         continue;
       }
@@ -282,6 +345,20 @@ class AgentPlannerService {
     }
 
     if (duplicateCount > 0 || unsupportedCount > 0) {
+      // A provider result is keyed by call ID. A retained call takes priority
+      // even when the filtered call appeared first in the original response.
+      final claimedIds = {
+        for (final call in filteredCalls) call.providerCallId?.trim(),
+      };
+      skipped.removeWhere((entry) {
+        final id = entry.call.providerCallId?.trim();
+        return id == null || id.isEmpty || !claimedIds.add(id);
+      });
+      // The model opted in for the original batch. Any removed call requires
+      // the planner to review what actually ran before ending this turn.
+      for (var i = 0; i < filteredCalls.length; i++) {
+        filteredCalls[i] = TurnDelivery.withoutDeliveryFlag(filteredCalls[i]);
+      }
       Logger.i(
         _tag,
         'planner decision sanitized original=$originalCount retained=${filteredCalls.length} duplicates=$duplicateCount unsupported=$unsupportedCount',
@@ -299,38 +376,21 @@ class AgentPlannerService {
     }
 
     if (filteredCalls.isEmpty) {
-      final hasAssistantMessage =
-          (decision.assistantMessage ?? '').trim().isNotEmpty;
-      if (hasAssistantMessage) {
-        return ModelTurnDecision(
-          toolCalls: const [],
-          assistantMessage: decision.assistantMessage,
-          visibleReasoning: decision.visibleReasoning,
-          diagnosticCode: decision.diagnosticCode,
-          providerState: decision.providerState,
-          providerStyle: decision.providerStyle,
-          modelName: decision.modelName,
-          isTerminal: decision.isTerminal,
-        );
-      }
-      return const ModelTurnDecision(
-        toolCalls: [],
+      // Pre-tool narration survives in the original snapshot. It cannot
+      // serve as a completed answer when none of the calls could run.
+      return decision.copyWith(
+        toolCalls: const [],
+        skippedToolCalls: skipped,
         assistantMessage: '抱歉，我暂时无法规划下一步动作，请直接重试。',
         diagnosticCode: 'planner_unsupported_tool',
-        providerState: {},
         isTerminal: true,
       );
     }
 
-    return ModelTurnDecision(
+    return decision.copyWith(
       toolCalls: filteredCalls,
-      assistantMessage: decision.assistantMessage,
-      visibleReasoning: decision.visibleReasoning,
-      diagnosticCode: decision.diagnosticCode,
-      providerState: decision.providerState,
-      providerStyle: decision.providerStyle,
-      modelName: decision.modelName,
-      isTerminal: decision.isTerminal && filteredCalls.isEmpty,
+      skippedToolCalls: skipped,
+      isTerminal: false,
     );
   }
 
@@ -339,7 +399,7 @@ class AgentPlannerService {
     final assistantMessage =
         (normalizedDetail != null && normalizedDetail.isNotEmpty)
             ? '当前模型请求失败，已中断本轮流程。\n原因：$normalizedDetail'
-            : '抱歉，我暂时无法规划下一步动作，请直接重试。';
+            : '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。';
     return ModelTurnDecision(
       toolCalls: [],
       assistantMessage: assistantMessage,
@@ -350,7 +410,12 @@ class AgentPlannerService {
   }
 
   String _decisionToolCallFingerprint(ModelToolCall toolCall) {
-    return '${toolCall.toolName.trim()}:${_compactJson(toolCall.arguments)}';
+    final execution = TurnDelivery.withoutDeliveryFlag(toolCall);
+    final name = execution.toolName.trim();
+    final args = WebLookupBudget.covers(name)
+        ? ({...execution.arguments}..remove('extendedResearch'))
+        : execution.arguments;
+    return '$name:${_compactJson(args)}';
   }
 
   String _compactJson(Map<String, dynamic> value) {
@@ -424,5 +489,4 @@ class AgentPlannerService {
     }
     return '${normalized.substring(0, 240)}...';
   }
-
 }

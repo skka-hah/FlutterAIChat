@@ -10,6 +10,8 @@ import '../models/tool/tool_invocation.dart';
 import '../models/tool/tool_result.dart';
 import '../models/trace/chat_trace_event.dart';
 import '../tools/adapters/tool_host_adapters.dart';
+import '../tools/core/tool_argument_log.dart';
+import '../tools/core/tool_argument_resolution.dart';
 import '../tools/core/tool_execution_context.dart';
 import '../tools/core/tool_runtime_registry.dart';
 import '../utils/logger.dart';
@@ -40,18 +42,17 @@ class ToolOrchestratorService {
     required int groupId,
     required ToolInvocation invocation,
     bool trustTool = false,
+    bool explicitlyConfirmed = false,
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
-    if (trustTool) {
-      await _toolPolicyService?.trustTool(invocation.toolName);
-    }
-
     Logger.i(
       _tag,
-      'executeToolInvocation start groupId=$groupId tool=${invocation.toolName} trustTool=$trustTool rawArgs=${invocation.arguments}',
+      'executeToolInvocation start groupId=$groupId tool=${invocation.toolName} trustTool=$trustTool rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
     );
     final runtimeHandler = _runtimeRegistry?.findHandler(invocation.toolName);
     if (runtimeHandler == null) {
@@ -62,31 +63,24 @@ class ToolOrchestratorService {
       return const ToolPreparationResult.noTool();
     }
     final toolDefinition = runtimeHandler.definition;
+    final explicit = toolDefinition.requiresExplicitApproval;
+    if (trustTool && !explicit) {
+      await _toolPolicyService?.trustTool(invocation.toolName);
+    }
     if (toolDefinition.resolvedRuntimeKind == ToolRuntimeKind.userInteraction) {
       throw UnsupportedError(
         'user interaction tools must suspend the turn before runtime execution',
       );
     }
     final alreadyConfirmed =
-        invocation.status == ToolInvocationStatus.awaitingConfirmation;
+        invocation.status == ToolInvocationStatus.awaitingConfirmation &&
+            (!explicit || explicitlyConfirmed);
     final toolAccess = await _resolveToolAccess(toolDefinition);
-    if (!alreadyConfirmed &&
+    if (!explicit &&
+        !alreadyConfirmed &&
         toolAccess.executionDecision ==
             ToolPolicyDecision.requireConfirmation) {
-      Logger.i(
-        _tag,
-        'tool requires confirmation before execution tool=${invocation.toolName}',
-      );
-      return ToolPreparationResult(
-        toolInvocation: invocation.copyWith(
-          status: ToolInvocationStatus.awaitingConfirmation,
-          summary: '请确认执行工具：${toolDefinition.title}',
-          requiresConfirmation: true,
-        ),
-        toolAccess: toolAccess,
-        toolResult: null,
-        executionStarted: false,
-      );
+      return _pendingConfirmation(invocation, toolAccess);
     }
     if (toolAccess.executionDecision == ToolPolicyDecision.blocked) {
       Logger.w(
@@ -116,12 +110,17 @@ class ToolOrchestratorService {
         executionStarted: false,
       );
     }
-    final normalizedArguments = await runtimeHandler.normalizeArguments(
-      rawArguments: invocation.arguments,
-      userMessage: invocation.summary,
-      history: const <ChatMessage>[],
-      now: DateTime.now(),
-    );
+    // Approved creation arguments were normalized and persisted with the
+    // confirmation. Running the normalizer again could shift an approved time
+    // or silently replace the model binding shown to the user.
+    final normalizedArguments = explicit && alreadyConfirmed
+        ? ToolArgumentResolution.valid(invocation.arguments)
+        : await runtimeHandler.normalizeArguments(
+            rawArguments: invocation.arguments,
+            userMessage: invocation.summary,
+            history: const <ChatMessage>[],
+            now: DateTime.now(),
+          );
     if (!normalizedArguments.isValid) {
       final failureResult = _attachToolAccess(
         ToolResult(
@@ -131,13 +130,16 @@ class ToolOrchestratorService {
           errorMessage: normalizedArguments.errorCode ?? 'invalid_arguments',
           data: {
             'reason': normalizedArguments.errorCode ?? 'invalid_arguments',
+            if (invocation.toolName == 'create_application' &&
+                normalizedArguments.errorContextText != null)
+              'message': normalizedArguments.errorContextText,
           },
         ),
         toolAccess,
       );
       Logger.w(
         _tag,
-        'tool argument validation failed tool=${invocation.toolName} error=${normalizedArguments.errorCode ?? 'invalid_arguments'} rawArgs=${invocation.arguments}',
+        'tool argument validation failed tool=${invocation.toolName} error=${normalizedArguments.errorCode ?? 'invalid_arguments'} rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
       );
       _recordTrace(
         turnId: turnId,
@@ -161,6 +163,12 @@ class ToolOrchestratorService {
         executionStarted: false,
       );
     }
+    if (explicit && !alreadyConfirmed) {
+      return _pendingConfirmation(
+        invocation.copyWith(arguments: normalizedArguments.normalizedArguments),
+        toolAccess,
+      );
+    }
 
     final runningInvocation = invocation.copyWith(
       status: ToolInvocationStatus.running,
@@ -180,10 +188,16 @@ class ToolOrchestratorService {
       cwd: resolvedWorkspace?.fileRoot ?? '/',
       workspace: resolvedWorkspace,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable: sideModelUnavailable,
+      localAgentExecution: localAgentExecution,
+      explicitlyConfirmed: explicitlyConfirmed && alreadyConfirmed,
+      callId: localAgentExecution != null && invocation.stepId != null
+          ? '${localAgentExecution.turnId}:${invocation.stepId}'
+          : null,
     );
     Logger.i(
       _tag,
-      'tool normalized arguments tool=${invocation.toolName} args=${normalizedArguments.normalizedArguments}',
+      'tool normalized arguments tool=${invocation.toolName} args=${toolArgumentsForLog(invocation.toolName, normalizedArguments.normalizedArguments)}',
     );
     if (onExecutionStarted != null) {
       await onExecutionStarted(
@@ -216,6 +230,23 @@ class ToolOrchestratorService {
       toolAccess: toolAccess,
       toolResult: toolResult,
       executionStarted: onExecutionStarted != null,
+    );
+  }
+
+  ToolPreparationResult _pendingConfirmation(
+      ToolInvocation invocation, ToolAccessSnapshot access) {
+    Logger.i(
+      _tag,
+      'tool requires confirmation before execution tool=${invocation.toolName}',
+    );
+    return ToolPreparationResult(
+      toolInvocation: invocation.copyWith(
+        status: ToolInvocationStatus.awaitingConfirmation,
+        summary: '请确认执行工具：${access.definition.title}',
+        requiresConfirmation: true,
+      ),
+      toolAccess: access,
+      toolResult: null,
     );
   }
 

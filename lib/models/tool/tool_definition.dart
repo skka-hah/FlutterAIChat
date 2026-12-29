@@ -20,9 +20,16 @@ class ToolDefinition {
   final ToolArgumentSchema? argumentSchema;
   final bool requiresConfirmation;
 
+  /// Requires approval for this call regardless of saved trust or execution mode.
+  final bool requiresExplicitApproval;
+
   /// Whether this tool can safely run in parallel with other tool calls from
   /// the same planner decision without depending on shared mutable ordering.
   final bool isConcurrencySafe;
+
+  /// Opt-in for local reads with no external action or dependency on a
+  /// pending choice. The normal runtime access policy still applies.
+  final bool canReadAlongsideQuestion;
   final ToolRuntimeKind runtimeKind;
   final List<String> supportedPlatforms;
 
@@ -35,7 +42,9 @@ class ToolDefinition {
     this.localizedDescriptionForModel,
     this.argumentSchema,
     this.requiresConfirmation = false,
+    this.requiresExplicitApproval = false,
     this.isConcurrencySafe = false,
+    this.canReadAlongsideQuestion = false,
     this.runtimeKind = ToolRuntimeKind.immediate,
     this.supportedPlatforms = const ['android', 'ios', 'web'],
   })  : title = title ?? name,
@@ -65,7 +74,7 @@ class ToolDefinition {
     if (runtimeKind != ToolRuntimeKind.immediate) {
       return runtimeKind;
     }
-    if (requiresConfirmation) {
+    if (requiresConfirmation || requiresExplicitApproval) {
       return ToolRuntimeKind.requiresConfirmation;
     }
     return ToolRuntimeKind.immediate;

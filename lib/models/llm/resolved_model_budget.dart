@@ -13,7 +13,9 @@ class ResolvedModelBudget {
   });
 
   int get maxContextTokens =>
-      capability.contextWindowTotal ?? policy.maxContextTokens;
+      capability.contextWindowTotal ??
+      capability.maxInputTokens ??
+      policy.maxContextTokens;
 
   int get reservedOutputTokens => policy.reservedOutputTokens;
 
@@ -25,12 +27,13 @@ class ResolvedModelBudget {
 
   int get effectiveInputBudget {
     final contextWindow = maxContextTokens;
-    final usable = contextWindow -
+    final remaining = contextWindow -
         policy.reservedOutputTokens -
         policy.reasoningReserveTokens -
         policy.safetyMarginTokens;
+    final usable = remaining < 0 ? 0 : remaining;
     final providerCap = capability.maxInputTokens ?? policy.providerInputCap;
-    if (providerCap == null) {
+    if (providerCap == null || providerCap < 0) {
       return usable;
     }
     return providerCap < usable ? providerCap : usable;

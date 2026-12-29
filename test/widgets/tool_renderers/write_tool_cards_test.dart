@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_inline_step_row.dart';
 import 'package:ai_chat/widgets/shared/highlighted_code_content.dart';
 import 'package:ai_chat/widgets/tool_renderers/file_change_preview.dart';
@@ -20,9 +21,9 @@ void main() {
               result: ToolResult(
                 toolName: 'Write',
                 status: ToolExecutionStatus.success,
-                summary: '已写入文件：docs/plan.md',
+                summary: '已写入文件：/workspaces/files/docs/plan.md',
                 data: {
-                  'filePath': 'docs/plan.md',
+                  'filePath': '/workspaces/files/docs/plan.md',
                   'filePreviouslyExisted': false,
                   'oldLength': 0,
                   'newLength': 120,
@@ -51,7 +52,18 @@ void main() {
       expect(find.text('查看详情'), findsNothing);
       expect(find.text('postWriteData'), findsNothing);
       expect(find.text('formatted: true'), findsNothing);
+      expect(find.byType(FileChangePreview), findsNothing);
+      final expand = find.byTooltip('展开文件更改');
+      expect(tester.getSize(expand).height, greaterThanOrEqualTo(44));
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
       expect(find.byType(FileChangePreview), findsOneWidget);
+      await tester.tap(find.byTooltip('收起文件更改'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FileChangePreview), findsNothing);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.write);
+      expect(mark.running, isFalse);
     });
 
     testWidgets('result card falls back to inline row when preview is missing', (
@@ -65,9 +77,9 @@ void main() {
               result: ToolResult(
                 toolName: 'Write',
                 status: ToolExecutionStatus.success,
-                summary: '已写入文件：docs/plan.md',
+                summary: '已写入文件：/workspaces/files/docs/plan.md',
                 data: {
-                  'filePath': 'docs/plan.md',
+                  'filePath': '/workspaces/files/docs/plan.md',
                   'filePreviouslyExisted': true,
                   'newLength': 120,
                 },
@@ -78,6 +90,11 @@ void main() {
       );
 
       expect(find.byType(ToolInlineStepRow), findsOneWidget);
+      expect(find.text('已写入文件：docs/plan.md'), findsOneWidget);
+      expect(find.textContaining('/workspaces/'), findsNothing);
+      final mark = tester.widget<ActionMark>(find.byType(ActionMark));
+      expect(mark.glyph, ActionGlyph.write);
+      expect(mark.running, isFalse);
       expect(find.text('已写入'), findsNothing);
       expect(find.byType(FileChangePreview), findsNothing);
     });
@@ -95,6 +112,7 @@ void main() {
                 status: ToolExecutionStatus.failure,
                 summary: '写入文件失败',
                 data: {
+                  'newContentPreview': 'uncommitted content',
                   'filePath': 'docs/plan.md',
                 },
                 errorMessage: 'write_failed',
@@ -141,6 +159,8 @@ void main() {
 
       expect(find.text('已写入'), findsOneWidget);
       expect(find.text('docs/plan.md'), findsOneWidget);
+      await tester.tap(find.byTooltip('展开文件更改'));
+      await tester.pumpAndSettle();
       expect(find.byType(FileChangePreview), findsOneWidget);
       expect(_findCode('header 1'), findsOneWidget);
       expect(_findCode('const oldValue = 1;'), findsOneWidget);

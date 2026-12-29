@@ -1,18 +1,11 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme_spec.dart';
-import '../home_header_button.dart';
+import '../shared/app_toolbar_button.dart';
 
 enum SettingsHeaderStyle { root, nested, editor }
-
-const settingsFloatingHeaderSurfaceKey = ValueKey(
-  'settings-floating-header-surface',
-);
 
 /// Shared immersive shell for settings-domain pages with a fixed floating header.
 class ImmersiveSettingsScaffold extends StatelessWidget {
@@ -40,7 +33,7 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
   final bool centerTitle;
 
   static const double headerHeight = 56;
-  static const double _headerRegionHeight = 104;
+  static const double _headerRegionHeight = 88;
 
   static double contentStartPadding(
     BuildContext context, {
@@ -91,7 +84,6 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
               const _SettingsTopOverlayVeil(),
               _SettingsFloatingHeader(
                 title: title,
-                headerStyle: headerStyle,
                 leading: leading,
                 trailing: trailing,
                 centerTitle: centerTitle,
@@ -118,8 +110,9 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
       return bodyPadding!;
     }
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final topInset =
-        MediaQuery.paddingOf(context).top + headerHeight + _topGapForStyle(headerStyle);
+    final topInset = MediaQuery.paddingOf(context).top +
+        headerHeight +
+        _topGapForStyle(headerStyle);
     return EdgeInsets.fromLTRB(
       spacing.lg,
       topInset,
@@ -154,14 +147,15 @@ class _SettingsTopOverlayVeil extends StatelessWidget {
               end: Alignment.bottomCenter,
               colors: [
                 colors.chatBackground.withValues(alpha: 0.96),
-                colors.chatBackground.withValues(alpha: 0.9),
-                colors.chatBackground.withValues(alpha: 0.62),
+                colors.chatBackground.withValues(alpha: 0.99),
+                colors.chatBackground.withValues(alpha: 0.96),
                 colors.chatBackground.withValues(alpha: 0),
               ],
               stops: [
                 0,
                 headerBottomFraction * 0.55,
-                headerBottomFraction,
+                (topPadding + ImmersiveSettingsScaffold.headerHeight + 6) /
+                    totalHeight,
                 1,
               ],
             ),
@@ -175,14 +169,12 @@ class _SettingsTopOverlayVeil extends StatelessWidget {
 class _SettingsFloatingHeader extends StatelessWidget {
   const _SettingsFloatingHeader({
     required this.title,
-    required this.headerStyle,
     required this.leading,
     required this.trailing,
     required this.centerTitle,
   });
 
   final String title;
-  final SettingsHeaderStyle headerStyle;
   final Widget? leading;
   final Widget? trailing;
   final bool centerTitle;
@@ -191,8 +183,12 @@ class _SettingsFloatingHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final resolvedLeading = leading ?? _buildDefaultLeading(context);
-    final showsSurface = headerStyle == SettingsHeaderStyle.editor;
+    final resolvedLeading = leading ??
+        AppToolbarButton(
+          tooltip: '返回',
+          onPressed: () => Navigator.maybePop(context),
+          icon: Icons.arrow_back_rounded,
+        );
 
     return SafeArea(
       bottom: false,
@@ -209,12 +205,6 @@ class _SettingsFloatingHeader extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              if (showsSurface)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: _HeaderSurface(),
-                  ),
-                ),
               if (centerTitle)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: spacing.xl + 28),
@@ -230,7 +220,8 @@ class _SettingsFloatingHeader extends StatelessWidget {
                 ),
               Row(
                 children: [
-                  _HeaderSlot(alignment: Alignment.centerLeft, child: resolvedLeading),
+                  _HeaderSlot(
+                      alignment: Alignment.centerLeft, child: resolvedLeading),
                   Expanded(
                     child: centerTitle
                         ? const SizedBox.shrink()
@@ -247,69 +238,9 @@ class _SettingsFloatingHeader extends StatelessWidget {
                                 ),
                           ),
                   ),
-                  _HeaderSlot(alignment: Alignment.centerRight, child: trailing),
+                  _HeaderSlot(
+                      alignment: Alignment.centerRight, child: trailing),
                 ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget? _buildDefaultLeading(BuildContext context) {
-    switch (headerStyle) {
-      case SettingsHeaderStyle.root:
-      case SettingsHeaderStyle.nested:
-      case SettingsHeaderStyle.editor:
-        return HomeHeaderButton(
-          tooltip: '返回',
-          onPressed: () => Navigator.maybePop(context),
-          icon: Icons.arrow_back_rounded,
-        );
-    }
-  }
-}
-
-class _HeaderSurface extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius.pill),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-        child: DecoratedBox(
-          key: settingsFloatingHeaderSurfaceKey,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                colors.assistantSurface.withValues(alpha: 0.14),
-                colors.assistantSurface.withValues(alpha: 0.24),
-                colors.assistantSurface.withValues(alpha: 0.36),
-              ],
-              stops: const [0, 0.42, 1],
-            ),
-            borderRadius: BorderRadius.circular(radius.pill),
-            border: Border.all(
-              color: colors.assistantSurface.withValues(alpha: 0.46),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colors.core.elevation.shadowColor.withValues(alpha: 0.05),
-                blurRadius: 18,
-                spreadRadius: -10,
-                offset: const Offset(0, 8),
-              ),
-              BoxShadow(
-                color: colors.semantic.text.inverse.withValues(alpha: 0.12),
-                blurRadius: 6,
-                offset: const Offset(0, -1.5),
               ),
             ],
           ),

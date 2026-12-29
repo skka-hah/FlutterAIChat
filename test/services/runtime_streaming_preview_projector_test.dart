@@ -50,7 +50,7 @@ void main() {
           contentBlockId: 'm1:tool:tool_1',
           blockType: StreamingContentBlockType.toolUse,
           toolUseId: 'tool_1',
-          toolName: 'create_artifact',
+          toolName: 'create_visualization',
         ),
         now: now,
       );
@@ -67,7 +67,7 @@ void main() {
       final block = projector.currentState().messages.single.blocks.single;
       expect(block.blockType, StreamingContentBlockType.toolUse);
       expect(block.toolUseId, 'tool_1');
-      expect(block.toolName, 'create_artifact');
+      expect(block.toolName, 'create_visualization');
       expect(block.text, '{"source":"<div>Hello');
     });
 

@@ -163,7 +163,12 @@ class ChatBlockBuilder {
           text: message.text,
           reasoningText: message.reasoningContent,
           logicalId: _payloadLogicalId(message.payloadJson),
-          payload: message.payloadJson,
+          // Persisted rows can share one millisecond. Navigation and reading
+          // position must resolve the exact source without timestamp matching.
+          payload: message.id == null ? message.payloadJson : {
+            ...?message.payloadJson,
+            'sourceMessageId': message.id,
+          },
         );
     }
   }

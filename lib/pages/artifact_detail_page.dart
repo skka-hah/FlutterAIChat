@@ -1,14 +1,22 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
+import 'package:ai_chat/services/workspace/workspace_display_path.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_toolbar_button.dart';
+import 'package:ai_chat/widgets/technical_content_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+/// Expanded preview with a separate source inspection mode.
 class ArtifactDetailPage extends StatefulWidget {
   const ArtifactDetailPage({
     super.key,
     required this.projection,
   });
 
+  /// Final visual selected in the conversation.
   final ArtifactTurnProjection projection;
 
   @override
@@ -20,123 +28,70 @@ class _ArtifactDetailPageState extends State<ArtifactDetailPage> {
 
   Future<void> _copySource() async {
     final source = widget.projection.source;
-    if (source == null || source.trim().isEmpty) {
-      return;
+    if (source == null || source.trim().isEmpty) return;
+    var message = '已复制源码';
+    try {
+      await Clipboard.setData(ClipboardData(text: source));
+    } on PlatformException {
+      message = '复制失败，请选中源码后重试';
     }
-    await Clipboard.setData(ClipboardData(text: source));
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已复制 artifact 源码')),
-    );
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     final projection = widget.projection;
-    final theme = Theme.of(context);
+    final spec = context.appThemeSpec;
+    final spacing = spec.core.spacing;
     return Scaffold(
       appBar: AppBar(
-        title: Text(projection.title),
+        titleSpacing: Navigator.of(context).canPop() ? spacing.xxs : spacing.lg,
+        title: Text(
+          projection.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.uiType(17, weight: FontWeight.w600),
+        ),
         actions: [
-          if (_showSource && projection.source != null && projection.source!.trim().isNotEmpty)
-            IconButton(
+          if (_showSource && (projection.source?.trim().isNotEmpty ?? false))
+            AppToolbarButton(
               tooltip: '复制源码',
               onPressed: _copySource,
-              icon: const Icon(Icons.copy_all_outlined),
+              icon: AppChatIcon.copy.icon,
             ),
+          SourceViewToggle(
+            showingSource: _showSource,
+            returnLabel: '返回预览',
+            onToggle: () => setState(() => _showSource = !_showSource),
+          ),
+          SizedBox(width: spacing.xxs),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        minimum: EdgeInsets.all(spacing.md),
+        // Keep the live document mounted while the user inspects its source.
+        child: IndexedStack(
+          sizing: StackFit.expand,
+          index: _showSource ? 1 : 0,
           children: [
-            Text(
-              projection.sourcePath,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            ArtifactPreviewSurface(
+              artifactId: projection.artifactId,
+              source: projection.source,
+              sourcePath: projection.sourcePath,
+              enableInternalScroll: true,
+              isRuntimePreview: projection.isRuntimePreview,
+              turnId: projection.turnId,
+              providerCallId: projection.providerCallId,
+            ),
+            if (_showSource)
+              SourceCodeView(
+                source: projection.source ?? '',
+                fileLabel: workspaceDisplayPath(projection.sourcePath),
               ),
-            ),
-            const SizedBox(height: 12),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment<bool>(
-                  value: false,
-                  label: Text('预览'),
-                  icon: Icon(Icons.visibility_outlined),
-                ),
-                ButtonSegment<bool>(
-                  value: true,
-                  label: Text('源码'),
-                  icon: Icon(Icons.code_outlined),
-                ),
-              ],
-              selected: <bool>{_showSource},
-              onSelectionChanged: (selection) {
-                setState(() {
-                  _showSource = selection.first;
-                });
-              },
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-                child: _showSource
-                  ? _ArtifactSourceView(source: projection.source)
-                  : ArtifactPreviewSurface(
-                      artifactId: projection.artifactId,
-                      source: projection.source,
-                      sourcePath: projection.sourcePath,
-                      enableInternalScroll: true,
-                      isRuntimePreview: projection.isRuntimePreview,
-                      turnId: projection.turnId,
-                      providerCallId: projection.providerCallId,
-                    ),
-            ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ArtifactSourceView extends StatelessWidget {
-  const _ArtifactSourceView({
-    required this.source,
-  });
-
-  final String? source;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    if (source == null || source!.trim().isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: const Text('当前没有可展示的 artifact 源码。'),
-      );
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: SingleChildScrollView(
-        child: SelectableText(
-          source!,
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontFamily: 'JetBrainsMono',
-            height: 1.5,
-          ),
         ),
       ),
     );

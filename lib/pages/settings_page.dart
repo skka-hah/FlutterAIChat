@@ -1,24 +1,53 @@
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../bootstrap/product_composition.dart';
+import '../constants/route_constant.dart';
+import '../database/database_helper.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
-import '../models/skill/skill_descriptor.dart';
+import '../models/skill/skill_catalog_entry.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
+import '../providers/model_recommendation_provider.dart';
+import '../providers/chat_model_selection_provider.dart';
+import '../providers/deep_wiki_connection_provider.dart';
+import '../providers/task_notifications.dart';
+import '../providers/memory_providers.dart';
+import '../repositories/personal_task_repository.dart';
+import '../widgets/settings/chat_preferences_panel.dart';
+import '../widgets/settings/deep_wiki_catalog_panel.dart';
+import '../widgets/settings/skill_install_sheet.dart';
+import '../widgets/settings/settings_activity.dart';
+import '../widgets/settings/memory_settings_sheet.dart';
+import '../widgets/shared/app_choice_tile.dart';
+import '../widgets/settings/settings_theme_selector.dart';
 import '../services/llm_model_test_service.dart';
+import '../services/personal_task_service.dart';
+import '../services/skills/skill_installer_service.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_controller.dart';
 import '../theme/app_theme_spec.dart';
+import '../widgets/animations/action_mark.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_row.dart';
 import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
+import '../widgets/shared/app_chat_icons.dart';
+import 'artifact_library_page.dart';
 import 'model_management_page.dart';
+import 'personal_tasks_page.dart';
+import 'skill_catalog_page.dart';
+
+final _personalTaskSupportProvider =
+    FutureProvider<bool>((ref) => PersonalTaskService.supported());
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -31,23 +60,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _didScheduleBootstrapReadyLoad = false;
   bool _isLoading = true;
   bool _isTestingModel = false;
-  bool _isLoadingSkills = true;
   bool _isInstallingSkill = false;
   ToolExecutionMode _toolExecutionMode = ToolExecutionMode.balanced;
   DuplicateSkillInvocationMode _duplicateSkillInvocationMode =
       DuplicateSkillInvocationMode.reuse;
   List<String> _trustedToolNames = const [];
   List<String> _blockedToolNames = const [];
-  List<SkillDescriptor> _skills = const [];
+  List<SkillCatalogEntry> _skills = const [];
   String? _latestSkillInstallUrl;
   String? _chatCompletionsAdapterType;
   LlmProviderConfig? _currentProvider;
   LlmProviderModel? _currentModel;
-
-  @override
-  void initState() {
-    super.initState();
-  }
 
   Future<void> _loadSettings() async {
     final repository = ref.read(appSettingsRepositoryProvider);
@@ -74,13 +97,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     if (currentProvider != null) {
       for (final model in currentProvider.models) {
-        if (model.id == selection.selectedModelId) {
+        if (model.id == selection.selectedModelId &&
+            repository.canUseModelForChat(currentProvider, model)) {
           currentModel = model;
           break;
         }
       }
-      currentModel ??=
-          currentProvider.models.isEmpty ? null : currentProvider.models.first;
     }
 
     if (!mounted) {
@@ -114,7 +136,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     setState(() {
       _skills = skills;
-      _isLoadingSkills = false;
     });
   }
 
@@ -195,87 +216,141 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       MaterialPageRoute(
         builder: (_) => ModelManagementPage(
           repository: ref.read(appSettingsRepositoryProvider),
+          recommendations: ref.read(modelRecommendationControllerProvider),
         ),
       ),
     );
+    if (!mounted) return;
+    ref.invalidate(chatModelSelectionProvider);
     await _loadSettings();
   }
 
   Future<void> _openSkillManagement() async {
-    final result = await showAppBottomSheet<String>(
+    if (_isInstallingSkill) return;
+    final url = await showAppBottomSheet<String>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
-      title: '安装 Skill',
-      subtitle: '输入公开 GitHub 仓库或 tree 子目录 URL。推荐直接填写 skill 子目录地址。',
-      bodyPadding: EdgeInsets.fromLTRB(
-        Theme.of(context).extension<AppSpacing>()!.lg,
-        Theme.of(context).extension<AppSpacing>()!.sm,
-        Theme.of(context).extension<AppSpacing>()!.lg,
-        Theme.of(context).extension<AppSpacing>()!.lg,
-      ),
-      body: _SkillQuickManageSheet(
+      title: '管理 Skills',
+      body: SkillInstallSheet(
         skills: _skills,
-        isLoading: _isLoadingSkills,
-        isInstalling: _isInstallingSkill,
-        duplicateMode: _duplicateSkillInvocationMode,
-        latestInstallUrl: _latestSkillInstallUrl,
-        onReloadModeChanged: (reload) {
-          _saveDuplicateSkillInvocationMode(
-            reload
-                ? DuplicateSkillInvocationMode.reload
-                : DuplicateSkillInvocationMode.reuse,
-          );
-        },
-        onSkillToggled: _toggleSkill,
+        initialUrl: _latestSkillInstallUrl,
+        resolver: ref.read(gitHubSkillSourceResolverProvider),
+        onToggle: _toggleSkill,
       ),
     );
-    if (result == null || result.trim().isEmpty) {
-      return;
-    }
-    setState(() {
-      _isInstallingSkill = true;
-    });
+    if (!mounted || url == null) return;
+    setState(() => _isInstallingSkill = true);
+    final repository = ref.read(appSettingsRepositoryProvider);
     try {
-      await ref
-          .read(appSettingsRepositoryProvider)
-          .saveLatestSkillInstallUrl(result);
-      await ref
-          .read(skillInstallerServiceProvider)
-          .installFromGitHubUrl(result);
-      await _loadSettings();
-      if (!mounted) {
-        return;
-      }
+      await ref.read(skillInstallerServiceProvider).installFromGitHubUrl(url);
+      await repository.saveLatestSkillInstallUrl(url);
+      if (!mounted) return;
+      _latestSkillInstallUrl = url;
+      ref.invalidate(enabledSkillCatalogProvider);
+      await _loadSkills();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Skill 安装成功')),
       );
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
+      final message = error is SkillInstallerException && error.sourceConflict
+          ? '已安装其他来源的同名 Skill。请使用原来源更新。'
+          : '安装失败，请检查网络和 Skill 目录后重试';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Skill 安装失败: $error')),
+        SnackBar(content: Text(message)),
       );
     } finally {
-      if (mounted) {
-        setState(() {
-          _isInstallingSkill = false;
-        });
-      }
+      if (mounted) setState(() => _isInstallingSkill = false);
     }
   }
 
-  Future<void> _toggleSkill(SkillDescriptor skill, bool enabled) async {
+  Future<void> _openComponentCatalog() async {
+    final installer = ref.read(skillInstallerServiceProvider);
+    final repository = ref.read(appSettingsRepositoryProvider);
+    final deepWiki = ref.read(deepWikiConnectionProvider);
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => SkillCatalogPage(
+        loadState: installer.bundledState,
+        loadEnabled: (id) async =>
+            !(await repository.getDisabledSkillIds()).contains(id),
+        onInstall: (id) async {
+          await installer.installBundledSkill(id);
+          if (!mounted) return;
+          ref.invalidate(enabledSkillCatalogProvider);
+          await _loadSkills();
+        },
+        onSetEnabled: (id, enabled) async {
+          await _toggleSkill(id, enabled);
+        },
+        mcpPanel: DeepWikiCatalogPanel(
+          loadConnected: deepWiki.isConnected,
+          onConnect: deepWiki.connect,
+          onDisconnect: deepWiki.disconnect,
+        ),
+      ),
+    ));
+  }
+
+  Future<void> _openPersonalTasks() async {
+    final service = PersonalTaskService(
+      repository: PersonalTaskRepository(DatabaseHelper()),
+      settings: ref.read(appSettingsRepositoryProvider),
+    );
+    PersonalTaskModelChoice? modelChoice;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => PersonalTasksPage(
+        load: service.load,
+        loadModelLabel: () async {
+          modelChoice = await service.modelChoice();
+          return modelChoice?.label;
+        },
+        schedule: ({required title, required prompt, required runAt}) {
+          final confirmed = modelChoice;
+          if (confirmed == null) throw StateError('请先配置任务使用的模型');
+          return service.schedule(
+            title: title,
+            prompt: prompt,
+            runAt: runAt,
+            model: confirmed.binding,
+          );
+        },
+        cancel: service.cancel,
+        openResult: _openPersonalTaskResult,
+      ),
+    ));
+  }
+
+  Future<void> _openPersonalTaskResult(int groupId) async {
+    final group = await ref.read(databaseProvider).getGroupById(groupId);
+    if (!mounted || group == null || !group.isLocal) {
+      throw StateError('结果会话已不可用');
+    }
+    final controller = ref.read(chatControllerProvider);
+    await controller.loadGroups();
+    if (!mounted) return;
+    await controller.selectGroup(group);
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) =>
+        route.isFirst || route.settings.name == RouteConstant.chatPage);
+  }
+
+  Future<List<SkillCatalogEntry>> _toggleSkill(String id, bool enabled) async {
     final repository = ref.read(appSettingsRepositoryProvider);
     if (enabled) {
-      await repository.enableSkillId(skill.id);
+      await repository.enableSkillId(id);
     } else {
-      await repository.disableSkillId(skill.id);
+      await repository.disableSkillId(id);
     }
-    await _loadSkills();
+    if (mounted) {
+      ref.invalidate(enabledSkillCatalogProvider);
+      await _loadSkills();
+    }
+    return _skills;
   }
 
   Future<void> _testCurrentModel() async {
+    if (_isTestingModel) return;
     final provider = _currentProvider;
     final model = _currentModel;
     if (provider == null || model == null) {
@@ -290,7 +365,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     });
 
     try {
-      final result = await LlmModelTestService().testModel(
+      await LlmModelTestService().testModel(
         provider: provider,
         model: model,
       );
@@ -298,14 +373,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试成功: $result')),
+        const SnackBar(content: Text('模型连接正常')),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('测试失败: $error')),
+        const SnackBar(content: Text('连接失败，请检查网络、地址和密钥')),
       );
     } finally {
       if (mounted) {
@@ -321,7 +396,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       context: context,
       mode: AppBottomSheetMode.adaptive,
       title: '执行模式',
-      subtitle: '当前页只做轻量切换，详细说明保留在工具与安全分组中。',
       bodyPadding: const EdgeInsets.fromLTRB(0, 8, 0, 16),
       body: _SelectionListSheet<ToolExecutionMode>(
         sheetKey: const ValueKey('tool-execution-mode-picker-sheet'),
@@ -365,6 +439,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final enabledSkillCount = _skills.where((skill) => skill.isEnabled).length;
     final showCompatibilityAdapter =
         (_chatCompletionsAdapterType ?? 'sdk').toLowerCase() != 'sdk';
+    final productSettings = ref.watch(productSettingsProvider);
+    // Reuse the leading icon slot so busy labels keep their full width.
+    const working = ActionMark(glyph: ActionGlyph.process, running: true);
 
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
@@ -376,7 +453,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       headerStyle: SettingsHeaderStyle.root,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: SettingsActivity(label: '正在载入设置'))
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
@@ -385,148 +462,207 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   headerStyle: SettingsHeaderStyle.root,
                 ),
                 spacing.lg,
-                spacing.xl,
+                spacing.xl + MediaQuery.paddingOf(context).bottom,
               ),
               child: Column(
                 children: [
-                  SettingsSummaryGroup(
-                          title: '模型与运行时',
-                          children: [
-                            SettingsRow(
-                              title: '当前 Provider',
-                              leading: const Icon(Icons.hub_outlined),
-                              trailing: _StaticValuePill(
-                                label: provider?.name ?? '未配置',
-                                emphasize: provider == null,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '当前 Model',
-                              leading:
-                                  const Icon(Icons.chat_bubble_outline_rounded),
-                              trailing: _StaticValuePill(
-                                label: model?.displayName ?? '未配置',
-                                emphasize: model == null,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '连通测试',
-                              leading: const Icon(Icons.wifi_tethering_rounded),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: spacing.lg,
-                                vertical: spacing.xxs + 2,
-                              ),
-                              trailing: _QuickActionButton(
-                                key: const ValueKey('connectivity-test-button'),
-                                label: _isTestingModel ? '测试中' : '测试',
-                                onPressed:
-                                    _isTestingModel ? null : _testCurrentModel,
-                              ),
-                            ),
-                            SettingsRow(
-                              title: '模型管理',
-                              leading: const Icon(Icons.tune_rounded),
-                              onTap: _openModelManagement,
-                              trailing: const SizedBox.shrink(),
-                            ),
-                          ],
-                        ),
+                  const ChatPreferencesPanel(),
+                  if (productSettings != null) ...[
+                    SizedBox(height: spacing.xl),
+                    Builder(builder: productSettings),
+                  ],
                   SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
-                          title: '工具与安全',
-                          children: [
-                            SettingsRow(
-                              title: '执行模式',
-                              leading: const Icon(Icons.bolt_outlined),
-                              onTap: _openToolExecutionModePicker,
-                              trailing: _TrailingTextValue(
-                                label: _toolExecutionModeTitle(
-                                  _toolExecutionMode,
-                                ),
-                                emphasize: _toolExecutionMode ==
-                                    ToolExecutionMode.aggressive,
-                              ),
-                            ),
-                            _PermissionOverviewBlock(
-                              trustedToolNames: _trustedToolNames,
-                              blockedToolNames: _blockedToolNames,
-                              onRemoveTrusted: _removeTrustedTool,
-                              onRemoveBlocked: _removeBlockedTool,
-                            ),
-                          ],
+                    title: '模型与运行时',
+                    children: [
+                      SettingsRow(
+                        title: '模型提供方',
+                        leading: const Icon(Icons.hub_outlined),
+                        trailing: _StaticValue(
+                          label: provider?.name ?? '未配置',
+                          emphasize: provider == null,
                         ),
+                      ),
+                      SettingsRow(
+                        title: '默认模型',
+                        leading: const Icon(Icons.chat_bubble_outline_rounded),
+                        trailing: _StaticValue(
+                          label: model?.displayName ?? '未配置',
+                          emphasize: model == null,
+                        ),
+                      ),
+                      SettingsRow(
+                        title: '连通测试',
+                        leading: _isTestingModel
+                            ? working
+                            : const Icon(Icons.wifi_tethering_rounded),
+                        padding: EdgeInsets.symmetric(horizontal: spacing.lg),
+                        trailing: TextButton(
+                          key: const ValueKey('connectivity-test-button'),
+                          onPressed: _isTestingModel ? null : _testCurrentModel,
+                          child: Text(_isTestingModel ? '测试中' : '测试'),
+                        ),
+                      ),
+                      SettingsRow(
+                        title: '模型管理',
+                        leading: const Icon(Icons.tune_rounded),
+                        onTap: _openModelManagement,
+                        trailing: const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
                   SizedBox(height: spacing.xl),
                   SettingsSummaryGroup(
-                          title: '扩展能力',
-                          children: [
-                            SettingsRow(
-                              title: '已安装 Skills',
-                              leading: const Icon(Icons.extension_outlined),
-                              trailing: _TrailingTextValue(
-                                label: '$enabledSkillCount/${_skills.length}',
+                    title: '外观与兼容',
+                    children: [
+                      SettingsThemeSelector(
+                        activeTheme: activeTheme,
+                        themes: AppThemeSpec.builtInThemes(),
+                        onThemeSelected: (themeId) => ref
+                            .read(appThemeControllerProvider.notifier)
+                            .setTheme(themeId),
+                      ),
+                      if (showCompatibilityAdapter)
+                        SettingsRow(
+                          title: '兼容适配器',
+                          leading: const Icon(Icons.sync_alt_rounded),
+                          trailing: _TrailingTextValue(
+                            label: (_chatCompletionsAdapterType ?? 'sdk')
+                                .toUpperCase(),
+                            emphasize: true,
+                          ),
+                        ),
+                    ],
+                  ),
+                  SizedBox(height: spacing.xl),
+                  SettingsSummaryGroup(
+                    title: '工具与安全',
+                    children: [
+                      if (ref.watch(memoryStoreProvider) != null)
+                        const MemorySettingsRow(),
+                      if (supportsTaskNotifications)
+                        SettingsRow.toggle(
+                          title: '后台任务提醒',
+                          subtitle: '离开应用后，任务完成或需要你回应时提醒。',
+                          leading: const Icon(Icons.notifications_none_rounded),
+                          trailing: AppCompactSwitch(
+                            value: ref.watch(taskNotificationsProvider),
+                            onChanged: (enabled) async {
+                              final saved = await ref
+                                  .read(taskNotificationsProvider.notifier)
+                                  .enable(enabled);
+                              if (!context.mounted || saved) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                    content: Text(enabled
+                                        ? '未能开启提醒，请检查系统通知权限'
+                                        : '未能更新提醒设置')),
+                              );
+                            },
+                          ),
+                        ),
+                      SettingsRow(
+                        title: '执行模式',
+                        leading: const Icon(Icons.bolt_outlined),
+                        disclosureIcon: Icons.keyboard_arrow_down_rounded,
+                        onTap: _openToolExecutionModePicker,
+                        trailing: _TrailingTextValue(
+                          label: _toolExecutionModeTitle(
+                            _toolExecutionMode,
+                          ),
+                          emphasize: _toolExecutionMode ==
+                              ToolExecutionMode.aggressive,
+                        ),
+                      ),
+                      _PermissionOverviewBlock(
+                        trustedToolNames: _trustedToolNames,
+                        blockedToolNames: _blockedToolNames,
+                        onRemoveTrusted: _removeTrustedTool,
+                        onRemoveBlocked: _removeBlockedTool,
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: spacing.xl),
+                  SettingsSummaryGroup(
+                    title: '扩展能力',
+                    children: [
+                      if (ref.watch(artifactLibraryAvailableProvider))
+                        SettingsRow(
+                          title: AppChatIcon.library.label,
+                          leading: Icon(AppChatIcon.library.icon),
+                          trailing: const SizedBox.shrink(),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const ArtifactLibraryPage(),
+                            ),
+                          ),
+                        ),
+                      if (ref.watch(_personalTaskSupportProvider).valueOrNull ==
+                          true)
+                        SettingsRow(
+                          title: '个人任务',
+                          leading: const Icon(Icons.event_note_outlined),
+                          trailing: const SizedBox.shrink(),
+                          onTap: _openPersonalTasks,
+                        ),
+                      if (!kIsWeb)
+                        SettingsRow(
+                          title: '精选组件',
+                          leading: const Icon(Icons.storefront_outlined),
+                          trailing: const SizedBox.shrink(),
+                          onTap: _openComponentCatalog,
+                        ),
+                      SettingsRow(
+                        title: '管理 Skills',
+                        leading: _isInstallingSkill
+                            ? working
+                            : const Icon(Icons.extension_outlined),
+                        onTap: _isInstallingSkill ? null : _openSkillManagement,
+                        trailing: _isInstallingSkill
+                            ? const Text('安装中')
+                            : _TrailingTextValue(
+                                label: _skills.isEmpty
+                                    ? '未安装'
+                                    : '$enabledSkillCount/${_skills.length} 已启用',
                                 emphasize: enabledSkillCount > 0,
                               ),
-                            ),
-                            SettingsRow(
-                              title: '管理 Skills',
-                              leading: const Icon(Icons.folder_open_outlined),
-                              onTap: _openSkillManagement,
-                              trailing: const SizedBox.shrink(),
-                            ),
-                            SettingsRow(
-                              title: '重复调用时重载',
-                              leading: const Icon(Icons.refresh_rounded),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: spacing.lg,
-                                vertical: spacing.xs,
-                              ),
-                              trailing: _CompactSettingsToggle(
-                                key: const ValueKey(
-                                  'duplicate-invocation-toggle',
-                                ),
-                                value: _duplicateSkillInvocationMode ==
-                                    DuplicateSkillInvocationMode.reload,
-                                onChanged: (value) {
-                                  _saveDuplicateSkillInvocationMode(
-                                    value
-                                        ? DuplicateSkillInvocationMode.reload
-                                        : DuplicateSkillInvocationMode.reuse,
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
+                      ),
+                      SettingsRow.toggle(
+                        title: '重复调用时重载',
+                        leading: const Icon(Icons.refresh_rounded),
+                        trailing: AppCompactSwitch(
+                          key: const ValueKey(
+                            'duplicate-invocation-toggle',
+                          ),
+                          value: _duplicateSkillInvocationMode ==
+                              DuplicateSkillInvocationMode.reload,
+                          onChanged: (value) {
+                            _saveDuplicateSkillInvocationMode(
+                              value
+                                  ? DuplicateSkillInvocationMode.reload
+                                  : DuplicateSkillInvocationMode.reuse,
+                            );
+                          },
                         ),
-                  SizedBox(height: spacing.xl),
-                  SettingsSummaryGroup(
-                          title: '外观与兼容',
-                          children: [
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                spacing.md,
-                                spacing.md,
-                                spacing.md,
-                                spacing.xs,
-                              ),
-                              child: _ThemeSelectorBlock(
-                                activeThemeId: activeTheme.id,
-                                onThemeSelected: (themeId) => ref
-                                    .read(appThemeControllerProvider.notifier)
-                                    .setTheme(themeId),
-                              ),
-                            ),
-                            if (showCompatibilityAdapter)
-                              SettingsRow(
-                                title: '兼容适配器',
-                                leading: const Icon(Icons.sync_alt_rounded),
-                                trailing: _TrailingTextValue(
-                                  label: (_chatCompletionsAdapterType ?? 'sdk')
-                                      .toUpperCase(),
-                                  emphasize: true,
-                                ),
-                              ),
-                          ],
-                        ),
+                      ),
+                      if (kDebugMode)
+                        Consumer(builder: (context, ref, _) {
+                          final idle = ref.watch(sendPhaseProvider) ==
+                              ChatSendPhase.idle;
+                          return SettingsRow(
+                            title: '调试中心',
+                            leading: const Icon(Icons.bug_report_outlined),
+                            trailing: idle
+                                ? const SizedBox.shrink()
+                                : const Text('回答结束后可用'),
+                            onTap: idle
+                                ? () => Navigator.pushNamed(
+                                    context, RouteConstant.debugHubPage)
+                                : null,
+                          );
+                        }),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -534,84 +670,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 }
 
-class _QuickActionButton extends StatefulWidget {
-  const _QuickActionButton({
-    super.key,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  State<_QuickActionButton> createState() => _QuickActionButtonState();
-}
-
-class _QuickActionButtonState extends State<_QuickActionButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return AnimatedScale(
-      scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
-      curve: motion.easeOut,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(radius.pill),
-          onTap: widget.onPressed,
-          onHighlightChanged: (value) {
-            if (_pressed != value) {
-              setState(() {
-                _pressed = value;
-              });
-            }
-          },
-          child: AnimatedContainer(
-            duration: motion.quick,
-            curve: motion.easeOut,
-            constraints: const BoxConstraints(minWidth: 52, minHeight: 24),
-            padding: EdgeInsets.symmetric(
-              horizontal: spacing.xs + 2,
-              vertical: spacing.xxs - 1,
-            ),
-            decoration: BoxDecoration(
-              color: colors.assistantSurface.withValues(
-                alpha:
-                    widget.onPressed == null ? 0.58 : (_pressed ? 0.96 : 0.84),
-              ),
-              borderRadius: BorderRadius.circular(radius.pill),
-            ),
-            child: Center(
-              child: Text(
-                widget.label,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: widget.onPressed == null
-                          ? colors.secondaryText
-                          : colors.primaryText,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 12,
-                      height: 1,
-                    ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StaticValuePill extends StatelessWidget {
-  const _StaticValuePill({
+class _StaticValue extends StatelessWidget {
+  const _StaticValue({
     required this.label,
     this.emphasize = false,
   });
@@ -627,7 +687,7 @@ class _StaticValuePill extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.right,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: emphasize
                 ? colors.workflowWarning.withValues(alpha: 0.9)
                 : colors.secondaryText.withValues(alpha: 0.9),
@@ -655,98 +715,13 @@ class _TrailingTextValue extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.right,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: emphasize
                 ? colors.workflowWarning.withValues(alpha: 0.9)
                 : colors.secondaryText.withValues(alpha: 0.86),
             fontWeight: FontWeight.w600,
             height: 1.15,
           ),
-    );
-  }
-}
-
-class _CompactSettingsToggle extends StatefulWidget {
-  const _CompactSettingsToggle({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  State<_CompactSettingsToggle> createState() => _CompactSettingsToggleState();
-}
-
-class _CompactSettingsToggleState extends State<_CompactSettingsToggle> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return Semantics(
-      button: true,
-      toggled: widget.value,
-      child: AnimatedScale(
-        scale: _pressed ? 0.97 : 1,
-        duration: motion.instant,
-        curve: motion.easeOut,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () => widget.onChanged(!widget.value),
-            borderRadius: BorderRadius.circular(radius.pill),
-            onHighlightChanged: (value) {
-              if (_pressed != value) {
-                setState(() {
-                  _pressed = value;
-                });
-              }
-            },
-            child: AnimatedContainer(
-              duration: motion.quick,
-              curve: motion.easeOut,
-              width: 34,
-              height: 20,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: widget.value
-                    ? colors.workflowRunning.withValues(
-                        alpha: _pressed ? 0.8 : 0.92,
-                      )
-                    : colors.assistantSurface.withValues(
-                        alpha: _pressed ? 0.98 : 0.9,
-                      ),
-                borderRadius: BorderRadius.circular(radius.pill),
-                border: Border.all(
-                  color: widget.value
-                      ? colors.workflowRunning.withValues(alpha: 0.2)
-                      : colors.divider.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Align(
-                alignment: widget.value
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                child: Container(
-                  width: 14,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color:
-                        widget.value ? Colors.white : colors.secondaryText,
-                    borderRadius: BorderRadius.circular(radius.pill),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -766,544 +741,178 @@ class _PermissionOverviewBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        spacing.md,
-        spacing.xs,
-        spacing.md,
-        spacing.sm,
-      ),
-      child: Column(
-        children: [
-          _PermissionBucket(
-            title: '长期授权工具',
-            emptyLabel: '当前没有长期授权项',
-            toolNames: trustedToolNames,
-            tone: SettingsValueBadgeTone.active,
-            removeKeyBuilder: (toolName) =>
-                ValueKey('remove-trusted-$toolName'),
-            onRemove: onRemoveTrusted,
-          ),
-          SizedBox(height: spacing.sm),
-          _PermissionBucket(
-            title: '已阻止工具',
-            emptyLabel: '当前没有阻止项',
-            toolNames: blockedToolNames,
-            tone: SettingsValueBadgeTone.warning,
-            removeKeyBuilder: (toolName) =>
-                ValueKey('remove-blocked-$toolName'),
-            onRemove: onRemoveBlocked,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PermissionBucket extends StatelessWidget {
-  const _PermissionBucket({
-    required this.title,
-    required this.emptyLabel,
-    required this.toolNames,
-    required this.tone,
-    required this.removeKeyBuilder,
-    required this.onRemove,
-  });
-
-  final String title;
-  final String emptyLabel;
-  final List<String> toolNames;
-  final SettingsValueBadgeTone tone;
-  final Key Function(String toolName) removeKeyBuilder;
-  final Future<void> Function(String toolName) onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final previewNames = toolNames.take(3).toList(growable: false);
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.assistantSurface.withValues(alpha: 0.62),
-        borderRadius: BorderRadius.circular(radius.md),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          spacing.md,
-          spacing.sm,
-          spacing.md,
-          spacing.sm,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: colors.primaryText,
-                          fontWeight: FontWeight.w400,
-                          fontSize: 14,
-                        ),
-                  ),
-                ),
-                _PermissionCountBadge(
-                  count: toolNames.length,
-                  tone: tone,
-                ),
-              ],
-            ),
-            if (previewNames.isNotEmpty) ...[
-              SizedBox(height: spacing.sm),
-              Wrap(
-                spacing: spacing.sm,
-                runSpacing: spacing.sm,
-                children: previewNames
-                    .map(
-                      (toolName) => _SettingsToolChip(
-                        label: toolName,
-                        tone: tone,
-                        removeKey: removeKeyBuilder(toolName),
-                        onRemove: () => onRemove(toolName),
-                      ),
-                    )
-                    .toList(growable: false),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PermissionCountBadge extends StatelessWidget {
-  const _PermissionCountBadge({
-    required this.count,
-    required this.tone,
-  });
-
-  final int count;
-  final SettingsValueBadgeTone tone;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    return Text(
-      '$count 项',
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: colors.secondaryText.withValues(alpha: 0.86),
-            fontWeight: FontWeight.w400,
-            height: 1.15,
-          ),
-    );
-  }
-}
-
-class _SettingsToolChip extends StatefulWidget {
-  const _SettingsToolChip({
-    required this.label,
-    required this.removeKey,
-    required this.onRemove,
-    this.tone = SettingsValueBadgeTone.neutral,
-  });
-
-  final String label;
-  final Key removeKey;
-  final VoidCallback onRemove;
-  final SettingsValueBadgeTone tone;
-
-  @override
-  State<_SettingsToolChip> createState() => _SettingsToolChipState();
-}
-
-class _SettingsToolChipState extends State<_SettingsToolChip> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return AnimatedScale(
-      scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
-      curve: motion.easeOut,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: _backgroundColor(colors),
-          borderRadius: BorderRadius.circular(radius.pill),
-        ),
-        child: Padding(
-          padding: EdgeInsets.only(
-            left: spacing.sm,
-            top: spacing.xxs + 1,
-            bottom: spacing.xxs + 1,
-            right: spacing.xxs + 1,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                widget.label,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: _foregroundColor(colors),
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              SizedBox(width: spacing.xxs),
-              InkWell(
-                key: widget.removeKey,
-                borderRadius: BorderRadius.circular(radius.pill),
-                onTap: widget.onRemove,
-                onHighlightChanged: (value) {
-                  if (_pressed != value) {
-                    setState(() {
-                      _pressed = value;
-                    });
-                  }
-                },
-                child: Padding(
-                  padding: EdgeInsets.all(spacing.xxs + 1),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 14,
-                    color: _foregroundColor(colors),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Color _backgroundColor(AppThemeSpec colors) {
-    switch (widget.tone) {
-      case SettingsValueBadgeTone.neutral:
-        return colors.assistantSurface.withValues(alpha: 0.92);
-      case SettingsValueBadgeTone.active:
-        return colors.workflowRunning.withValues(alpha: 0.12);
-      case SettingsValueBadgeTone.success:
-        return colors.workflowSuccess.withValues(alpha: 0.12);
-      case SettingsValueBadgeTone.warning:
-        return colors.workflowWarning.withValues(alpha: 0.14);
-    }
-  }
-
-  Color _foregroundColor(AppThemeSpec colors) {
-    switch (widget.tone) {
-      case SettingsValueBadgeTone.neutral:
-        return colors.primaryText;
-      case SettingsValueBadgeTone.active:
-        return colors.workflowRunning;
-      case SettingsValueBadgeTone.success:
-        return colors.workflowSuccess;
-      case SettingsValueBadgeTone.warning:
-        return colors.workflowWarning;
-    }
-  }
-}
-
-class _ThemeSelectorBlock extends StatelessWidget {
-  const _ThemeSelectorBlock({
-    required this.activeThemeId,
-    required this.onThemeSelected,
-  });
-
-  final String activeThemeId;
-  final ValueChanged<String> onThemeSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final activeTheme =
-        AppThemeSpec.resolveById(activeThemeId) ?? AppThemeSpec.light();
-    final themes = AppThemeSpec.builtInThemes();
-
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(0, 0, 0, spacing.sm),
-          child: Row(
-            children: [
-              Text(
-                '主题',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const Spacer(),
-              Text(
-                activeTheme.displayName,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context)
-                          .extension<AppThemeSpec>()!
-                          .secondaryText,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ],
-          ),
+        _PermissionBucket(
+          title: '长期授权工具',
+          icon: Icons.verified_user_outlined,
+          toolNames: trustedToolNames,
+          tone: SettingsValueBadgeTone.active,
+          removeKeyBuilder: (toolName) => ValueKey('remove-trusted-$toolName'),
+          removeTooltip: (name) => '撤销 $name 的长期授权',
+          onRemove: onRemoveTrusted,
         ),
-        Row(
-          children: [
-            for (final theme in themes) ...[
-              Expanded(
-                child: _ThemeOptionCard(
-                  themeId: theme.id,
-                  title: theme.displayName,
-                  previewTheme: theme,
-                  selected: theme.id == activeThemeId,
-                  onTap: () => onThemeSelected(theme.id),
-                ),
-              ),
-              if (theme != themes.last) SizedBox(width: spacing.sm),
-            ],
-          ],
+        _PermissionBucket(
+          title: '已阻止工具',
+          icon: Icons.block_rounded,
+          toolNames: blockedToolNames,
+          tone: SettingsValueBadgeTone.warning,
+          removeKeyBuilder: (toolName) => ValueKey('remove-blocked-$toolName'),
+          removeTooltip: (name) => '解除对 $name 的阻止',
+          onRemove: onRemoveBlocked,
         ),
       ],
     );
   }
 }
 
-class _ThemeOptionCard extends StatefulWidget {
-  const _ThemeOptionCard({
-    required this.themeId,
+class _PermissionBucket extends StatefulWidget {
+  const _PermissionBucket({
     required this.title,
-    required this.previewTheme,
-    required this.selected,
-    required this.onTap,
+    required this.icon,
+    required this.toolNames,
+    required this.tone,
+    required this.removeKeyBuilder,
+    required this.removeTooltip,
+    required this.onRemove,
   });
 
-  final String themeId;
   final String title;
-  final AppThemeSpec previewTheme;
-  final bool selected;
-  final VoidCallback onTap;
+  final IconData icon;
+  final List<String> toolNames;
+  final SettingsValueBadgeTone tone;
+  final Key Function(String toolName) removeKeyBuilder;
+  final String Function(String toolName) removeTooltip;
+  final Future<void> Function(String toolName) onRemove;
 
   @override
-  State<_ThemeOptionCard> createState() => _ThemeOptionCardState();
+  State<_PermissionBucket> createState() => _PermissionBucketState();
 }
 
-class _ThemeOptionCardState extends State<_ThemeOptionCard> {
-  bool _pressed = false;
+class _PermissionBucketState extends State<_PermissionBucket> {
+  static const _previewCount = 3;
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-
-    return AnimatedScale(
-      scale: _pressed ? 0.985 : 1,
-      duration: motion.instant,
-      curve: motion.easeOut,
-      child: InkWell(
-        key: ValueKey('theme-option-${widget.themeId}'),
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(radius.lg),
-        onHighlightChanged: (value) {
-          if (_pressed != value) {
-            setState(() {
-              _pressed = value;
-            });
-          }
-        },
-        child: AnimatedContainer(
-          duration: motion.quick,
-          curve: motion.easeOut,
-          constraints: const BoxConstraints(minHeight: 124),
-          padding: EdgeInsets.fromLTRB(
-            spacing.sm,
-            spacing.sm,
-            spacing.sm,
-            spacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? colors.assistantSurface
-                : colors.chatBackground
-                    .withValues(alpha: _pressed ? 0.98 : 0.92),
-            borderRadius: BorderRadius.circular(radius.lg),
-            border: Border.all(
-              color: widget.selected
-                  ? colors.workflowRunning.withValues(alpha: 0.76)
-                  : colors.divider.withValues(alpha: 0.7),
-              width: widget.selected ? 1.2 : 1,
-            ),
-            boxShadow: widget.selected
-                ? [
-                    BoxShadow(
-                      color: colors.core.elevation.shadowColor
-                          .withValues(alpha: 0.06),
-                      blurRadius: 12,
-                      spreadRadius: -8,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 1.45,
-                child: _ThemePreviewSwatch(
-                  selected: widget.selected,
-                  previewTheme: widget.previewTheme,
-                ),
-              ),
-              SizedBox(height: spacing.xs),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: widget.selected
-                                ? colors.workflowRunning
-                                : colors.primaryText,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
+    final motion = Theme.of(context).extension<AppMotion>()!;
+    final names = widget.toolNames;
+    final canExpand = names.length > _previewCount;
+    final duration = context.motionDuration(motion.quick);
+    final chips = names.isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.xs),
+            child: Wrap(
+              spacing: spacing.xs,
+              children: [
+                for (final name
+                    in _expanded ? names : names.take(_previewCount))
+                  _SettingsToolChip(
+                    label: name,
+                    tone: widget.tone,
+                    removeKey: widget.removeKeyBuilder(name),
+                    tooltip: widget.removeTooltip(name),
+                    onRemove: () => widget.onRemove(name),
                   ),
-                  if (widget.selected)
-                    Icon(
-                      Icons.check_rounded,
-                      size: 14,
-                      color: colors.workflowRunning,
-                    ),
-                ],
-              ),
-            ],
+              ],
+            ),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          expanded: canExpand ? _expanded : null,
+          child: SettingsRow(
+            leading: Icon(widget.icon),
+            title: widget.title,
+            trailing: _StaticValue(label: '${names.length} 项'),
+            onTap:
+                canExpand ? () => setState(() => _expanded = !_expanded) : null,
+            disclosureIcon: _expanded
+                ? Icons.keyboard_arrow_up_rounded
+                : Icons.keyboard_arrow_down_rounded,
           ),
         ),
-      ),
+        if (duration == Duration.zero)
+          chips
+        else
+          AnimatedSize(
+            alignment: Alignment.topLeft,
+            curve: motion.easeOut,
+            duration: duration,
+            child: chips,
+          ),
+      ],
     );
   }
 }
 
-class _ThemePreviewSwatch extends StatelessWidget {
-  const _ThemePreviewSwatch({
-    required this.selected,
-    required this.previewTheme,
+class _SettingsToolChip extends StatelessWidget {
+  const _SettingsToolChip({
+    required this.label,
+    required this.removeKey,
+    required this.onRemove,
+    required this.tone,
+    required this.tooltip,
   });
 
-  final bool selected;
-  final AppThemeSpec previewTheme;
+  final String label;
+  final Key removeKey;
+  final VoidCallback onRemove;
+  final SettingsValueBadgeTone tone;
+  final String tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final colors = previewTheme;
+    final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
-    final isOlivePaper = previewTheme.id == 'olive-paper';
+    final color = tone == SettingsValueBadgeTone.warning
+        ? colors.workflowWarning
+        : colors.workflowRunning;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: selected
-            ? colors.chatBackground.withValues(alpha: 0.98)
-            : colors.assistantSurface.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(radius.md),
-        border: Border.all(
-          color: colors.divider.withValues(alpha: 0.46),
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(spacing.xs + 1),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: isOlivePaper ? 24 : 28,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colors.secondaryText.withValues(
-                            alpha: isOlivePaper ? 0.55 : 0.72,
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                      SizedBox(height: spacing.xxs + 2),
-                      Container(
-                        width: isOlivePaper ? 30 : 22,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colors.secondaryText.withValues(
-                            alpha: isOlivePaper ? 0.32 : 0.45,
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: isOlivePaper
-                        ? colors.workflowRunning.withValues(alpha: 0.82)
-                        : colors.workflowWarning.withValues(alpha: 0.86),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ],
+    // Keep the visual pill compact without reducing its removal target.
+    return Stack(
+      children: [
+        Positioned.fill(
+          top: spacing.xxs,
+          bottom: spacing.xxs,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: .1),
+              borderRadius: BorderRadius.circular(radius.lg),
             ),
-            SizedBox(height: spacing.xs),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: (isOlivePaper
-                              ? colors.toolWorkflowSurface
-                              : colors.structuredSurface)
-                          .withValues(alpha: isOlivePaper ? 0.78 : 0.72),
-                      borderRadius: BorderRadius.circular(radius.sm),
-                    ),
-                  ),
-                ),
-                SizedBox(width: spacing.xxs + 2),
-                Container(
-                  width: 24,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: (isOlivePaper
-                            ? colors.structuredSurface
-                            : colors.toolWorkflowSurface)
-                        .withValues(alpha: isOlivePaper ? 0.72 : 0.8),
-                    borderRadius: BorderRadius.circular(radius.sm),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
-      ),
+        Padding(
+          padding: EdgeInsets.only(left: spacing.md),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: spacing.xs),
+                  child: Text(label,
+                      style: context.uiType(12, weight: FontWeight.w500)),
+                ),
+              ),
+              IconButton(
+                key: removeKey,
+                tooltip: tooltip,
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(44),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: Icon(Icons.close_rounded, size: 16, color: color),
+                onPressed: onRemove,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1343,107 +952,14 @@ class _SelectionListSheet<T> extends StatelessWidget {
       itemBuilder: (context, index) {
         final item = items[index];
         final selected = item.value == selectedValue;
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(item.title),
-          subtitle: Text(item.subtitle),
-          trailing: selected
-              ? const Icon(Icons.check_rounded)
-              : const SizedBox(width: 20),
-          onTap: () => Navigator.of(context).pop(item.value),
+        return AppChoiceTile(
+          selected: selected,
+          title: item.title,
+          detail: item.subtitle,
+          onSelect: () => Navigator.of(context).pop(item.value),
         );
       },
       separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
-    );
-  }
-}
-
-class _SkillQuickManageSheet extends StatelessWidget {
-  const _SkillQuickManageSheet({
-    required this.skills,
-    required this.isLoading,
-    required this.isInstalling,
-    required this.duplicateMode,
-    required this.latestInstallUrl,
-    required this.onReloadModeChanged,
-    required this.onSkillToggled,
-  });
-
-  final List<SkillDescriptor> skills;
-  final bool isLoading;
-  final bool isInstalling;
-  final DuplicateSkillInvocationMode duplicateMode;
-  final String? latestInstallUrl;
-  final ValueChanged<bool> onReloadModeChanged;
-  final Future<void> Function(SkillDescriptor skill, bool enabled)
-      onSkillToggled;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-
-    return ListView(
-      shrinkWrap: true,
-      children: [
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-          child: SettingsRow(
-            title: '最近安装来源',
-            subtitle: latestInstallUrl ?? '尚未记录安装来源',
-            trailing: SettingsValueBadge(
-              label: isInstalling
-                  ? '安装中'
-                  : (latestInstallUrl == null ? '无' : '已记录'),
-            ),
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-          child: SettingsRow(
-            title: '重复调用时重载 Skill',
-            subtitle: duplicateMode == DuplicateSkillInvocationMode.reload
-                ? '重复调用会重新读取并加载 skill 内容。'
-                : '重复调用直接复用已加载结果。',
-            trailing: Switch(
-              value: duplicateMode == DuplicateSkillInvocationMode.reload,
-              onChanged: onReloadModeChanged,
-            ),
-          ),
-        ),
-        SizedBox(height: spacing.sm),
-        if (isLoading)
-          const Center(child: CircularProgressIndicator())
-        else if (skills.isEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-            child: Text(
-              '当前没有已安装 skills。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.secondaryText,
-                  ),
-            ),
-          )
-        else
-          ...skills.map(
-            (skill) => Padding(
-              padding: EdgeInsets.fromLTRB(
-                spacing.lg,
-                0,
-                spacing.lg,
-                spacing.sm,
-              ),
-              child: SettingsRow(
-                title: skill.name,
-                subtitle: skill.description,
-                trailing: Switch(
-                  value: skill.isEnabled,
-                  onChanged: (value) => onSkillToggled(skill, value),
-                ),
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

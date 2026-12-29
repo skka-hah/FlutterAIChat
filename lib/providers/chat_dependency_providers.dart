@@ -1,7 +1,11 @@
+import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
+import 'package:ai_chat/providers/composer_draft_providers.dart';
+import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
 import 'package:ai_chat/bootstrap/app_runtime.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
@@ -26,7 +30,7 @@ import 'package:ai_chat/services/latest_message_running_status_resolver.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
-import 'package:ai_chat/services/model_capability_sources/catalog_model_capability_source.dart';
+import 'package:ai_chat/services/model_capability_sources/deepseek_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/gemini_model_capability_source.dart';
 import 'package:ai_chat/repositories/session_runtime_config_repository.dart';
 import 'package:ai_chat/repositories/session_runtime_marker_repository.dart';
@@ -46,13 +50,14 @@ import 'package:ai_chat/services/skills/skill_installer_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/speech/aliyun_realtime_asr_client.dart';
-import 'package:ai_chat/services/speech/aliyun_speech_to_text_service.dart';
+import 'package:ai_chat/services/speech/speech_recognition_factory.dart';
 import 'package:ai_chat/services/speech/speech_to_text_service.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/workspace/workspace_binding_service.dart';
+import 'package:ai_chat/services/workspace/workspace_display_path.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/widgets/tool_renderers/compact_tool_row_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_renderer.dart';
@@ -80,8 +85,7 @@ final databaseProvider = Provider<ChatStorage>((ref) {
 class AppBootstrapStateNotifier
     extends StateNotifier<AppBootstrapState<Object?>> {
   AppBootstrapStateNotifier([
-    super.initialState =
-        const AppBootstrapState<Object?>.ready(null),
+    super.initialState = const AppBootstrapState<Object?>.ready(null),
   ]);
 
   void update(AppBootstrapState<Object?> nextState) {
@@ -126,6 +130,15 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   );
 });
 
+/// Shared recovery checkpoints are available when bootstrap supplies storage.
+final chatRecoveryRepositoryProvider = Provider<ChatRecoveryRepository>((ref) {
+  try {
+    return ChatRecoveryRepository(ref.watch(sharedPreferencesProvider));
+  } on UnimplementedError {
+    return ChatRecoveryRepository(null);
+  }
+});
+
 final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
   final runtime = ref.watch(appBootstrapRuntimeProvider);
   if (runtime != null) {
@@ -136,9 +149,12 @@ final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
   );
 });
 
+/// The composer mounts before startup finishes. Load speech settings once the
+/// runtime is ready and follow changes to the settings repository.
 final speechInputConfigProvider =
     FutureProvider<SpeechInputConfig?>((ref) async {
-  return ref.read(appSettingsRepositoryProvider).getSpeechInputConfig();
+  if (!ref.watch(isBootstrapReadyProvider)) return null;
+  return ref.watch(resolvedSpeechInputConfigProvider.future);
 });
 
 final audioCaptureServiceProvider = Provider<AudioCaptureService?>((ref) {
@@ -146,6 +162,8 @@ final audioCaptureServiceProvider = Provider<AudioCaptureService?>((ref) {
   if (config == null || !config.isValid) {
     return null;
   }
+  // A recorder and its recognition stream must have the same draft owner.
+  ref.watch(activeComposerDraftProvider);
   final service = RecordAudioCaptureService();
   ref.onDispose(service.dispose);
   return service;
@@ -161,9 +179,16 @@ final chatAttachmentStorageServiceProvider =
   return ref.watch(appBootstrapRuntimeProvider)?.chatAttachmentStorageService;
 });
 
-final fileToolRootServiceProvider =
-    Provider<FileToolRootService?>((ref) {
+final fileToolRootServiceProvider = Provider<FileToolRootService?>((ref) {
   return ref.watch(appBootstrapRuntimeProvider)?.fileToolRootService;
+});
+
+final fileToolHostAdaptersForGroupProvider =
+    Provider.family<FileToolHostAdapters?, int>((ref, groupId) {
+  return ref
+      .watch(appBootstrapRuntimeProvider)
+      ?.fileToolHostAdapters
+      ?.forSession();
 });
 
 final chatAttachmentHostFileResolverProvider =
@@ -194,6 +219,7 @@ final aliyunRealtimeAsrClientProvider = Provider<AliyunRealtimeAsrClient?>(
       return null;
     }
 
+    ref.watch(activeComposerDraftProvider);
     final client = DashScopeAliyunRealtimeAsrClient(config: config);
     ref.onDispose(() {
       client.close();
@@ -203,16 +229,18 @@ final aliyunRealtimeAsrClientProvider = Provider<AliyunRealtimeAsrClient?>(
 );
 
 final speechToTextServiceProvider = Provider<SpeechToTextService?>((ref) {
-  final client = ref.watch(aliyunRealtimeAsrClientProvider);
-  final configAsync = ref.watch(speechInputConfigProvider);
-  final config = configAsync.valueOrNull;
-  if (client == null || config == null || !config.isValid) {
-    return null;
-  }
-  if (config.provider != 'aliyun') {
-    return null;
-  }
-  return AliyunSpeechToTextService(client: client);
+  final config = ref.watch(speechInputConfigProvider).valueOrNull;
+  if (config == null || !config.isValid) return null;
+  ref.watch(activeComposerDraftProvider);
+  final supportsApple = ref.watch(appleSpeechSupportedPlatformProvider);
+  final service = createSpeechRecognizer(
+    config,
+    supportsApple: supportsApple,
+    cloudClient:
+        supportsApple ? null : ref.watch(aliyunRealtimeAsrClientProvider),
+  );
+  ref.onDispose(service.close);
+  return service;
 });
 
 final traceRecorderProvider = Provider<ChatTraceRecorder>((ref) {
@@ -223,8 +251,17 @@ final traceRecorderProvider = Provider<ChatTraceRecorder>((ref) {
   return ChatTraceRecorder();
 });
 
-final followUpDispatchQueueProvider = Provider<FollowUpDispatchQueue>((ref) {
-  return FollowUpDispatchQueue();
+/// Pending input belongs to the target session across execution attempts.
+final followUpDispatchQueueProvider =
+    Provider.family<FollowUpDispatchQueue, int>((ref, groupId) {
+  return ref.watch(chatRecoveryRepositoryProvider).followUps(groupId);
+});
+
+/// A new conversation can receive input while its first database write waits.
+/// Keep separate drafts isolated until the coordinator transfers the queue.
+final draftFollowUpDispatchQueueProvider = Provider.autoDispose
+    .family<FollowUpDispatchQueue, DateTime>((ref, createdAt) {
+  return ref.watch(chatRecoveryRepositoryProvider).draftFollowUps(createdAt);
 });
 
 final activeTurnStatusResolverProvider =
@@ -264,6 +301,8 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
       EditToolUiRenderer(),
       CreateArtifactGuidelineToolUiRenderer(),
       CreateArtifactToolUiRenderer(),
+      CreateArtifactGuidelineToolUiRenderer.application(),
+      CreateArtifactToolUiRenderer.application(),
       WebSearchToolUiRenderer(),
       FetchWebpageToolUiRenderer(),
       GenerateImageToolUiRenderer(),
@@ -272,7 +311,16 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
 });
 
 final chatTimelineProjectionServiceProvider =
-    Provider<ChatTimelineProjectionService>((ref) {
+    Provider<ChatTimelineProjectionService>((ref) => _timelineService(ref,
+        order: ref.watch(chatTimelineOrderAnchorStoreProvider)));
+
+/// Saved pages must never retire ordering anchors belonging to a live response.
+final savedTimelineServiceProvider =
+    Provider.autoDispose<ChatTimelineProjectionService>(
+        (ref) => _timelineService(ref));
+
+ChatTimelineProjectionService _timelineService(Ref ref,
+    {ChatTimelineOrderAnchorStore? order}) {
   final artifactFileStorage = ref.watch(artifactFileStorageServiceProvider);
   return ChatTimelineProjectionService(
     artifactTurnResolver: artifactFileStorage == null
@@ -281,9 +329,9 @@ final chatTimelineProjectionServiceProvider =
     toolBlockProjector: ToolPresentationBlockProjector(
       registry: ref.watch(toolUiRendererRegistryProvider),
     ),
-    orderAnchorStore: ref.watch(chatTimelineOrderAnchorStoreProvider),
+    orderAnchorStore: order,
   );
-});
+}
 
 final chatTimelineOrderAnchorStoreProvider =
     Provider<ChatTimelineOrderAnchorStore>(
@@ -322,7 +370,8 @@ final chatTurnRepositoryProvider = Provider<ChatTurnRepository>((ref) {
 });
 
 final chatEventRepositoryProvider = Provider<ChatEventRepository>((ref) {
-  return ChatEventRepository(ref.watch(databaseProvider));
+  return ref.watch(appBootstrapRuntimeProvider)?.chatEventRepository ??
+      ChatEventRepository(ref.watch(databaseProvider));
 });
 
 final sessionContextSnapshotRepositoryProvider =
@@ -390,7 +439,7 @@ final runtimeUserContextServiceProvider = Provider<RuntimeUserContextService>(
 
 final enabledSkillCatalogProvider =
     FutureProvider<List<SkillCatalogEntry>>((ref) {
-  return ref.read(skillRuntimeServiceProvider).listSkillCatalogEntries();
+  return ref.read(skillRuntimeServiceProvider).listUserInvocableSkills();
 });
 
 final skillStorageServiceProvider = Provider<SkillStorageService>((ref) {
@@ -469,9 +518,9 @@ final modelCapabilityResolverProvider =
     budgetRegistry: ref.watch(modelBudgetRegistryProvider),
     providerSources: [
       AnthropicModelCapabilitySource(),
+      DeepSeekModelCapabilitySource(),
       GeminiModelCapabilitySource(),
     ],
-    catalogSource: CatalogModelCapabilitySource(),
   );
 });
 
@@ -513,18 +562,20 @@ final sessionContextInspectorServiceProvider =
   );
 });
 
-final turnHarnessProvider = Provider<TurnHarness?>((ref) {
-  return ref.watch(appBootstrapRuntimeProvider)?.turnHarness;
+final turnHarnessFactoryProvider = Provider<TurnHarness Function(int)?>((ref) {
+  return ref.watch(appBootstrapRuntimeProvider)?.createTurnHarness;
 });
 
 CompactToolRowModel _buildReadWorkflowRow(List<ToolWorkflowStep> steps) {
   final latestStep = steps.isEmpty ? null : steps.last;
   final filePath = latestStep == null
       ? ''
-      : (latestStep.details['file_path'] ?? '').toString().trim();
+      : workspaceDisplayPath(
+          (latestStep.details['file_path'] ?? '').toString().trim());
   return CompactToolRowModel(
     actionLabel: '读取',
-    primaryText: filePath.isEmpty ? '已读取文件' : filePath,
+    primaryText: filePath.isEmpty ? '文件' : filePath,
+    targetHint: filePath.isEmpty ? null : filePath,
     statusLabel: latestStep == null ? '已提议' : _statusLabelForStep(latestStep),
     status: _statusForStep(latestStep),
     isRunning: latestStep?.status == ToolWorkflowStepStatus.running,
@@ -532,10 +583,16 @@ CompactToolRowModel _buildReadWorkflowRow(List<ToolWorkflowStep> steps) {
 }
 
 CompactToolRowModel _buildReadResultRow(ToolResult result) {
-  final filePath = (result.data['filePath'] ?? '').toString().trim();
+  final filePath =
+      workspaceDisplayPath((result.data['filePath'] ?? '').toString().trim());
   return CompactToolRowModel(
     actionLabel: '读取',
-    primaryText: filePath.isEmpty ? '已读取文件' : filePath,
+    primaryText: filePath.isNotEmpty
+        ? filePath
+        : result.status == ToolExecutionStatus.success
+            ? '已读取文件'
+            : '文件',
+    targetHint: filePath.isEmpty ? null : filePath,
     statusLabel: result.statusLabel,
     status: _statusForResult(result),
     isRunning: false,
@@ -666,7 +723,7 @@ CompactToolRowStatus _statusForResult(ToolResult result) {
 }
 
 String _compactDirectoryPath(String rawPath) {
-  final normalized = rawPath.trim().replaceAll('\\', '/');
+  final normalized = workspaceDisplayPath(rawPath).trim().replaceAll('\\', '/');
   if (normalized.isEmpty) {
     return '.';
   }

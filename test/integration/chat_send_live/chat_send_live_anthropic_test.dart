@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_turn.dart';
-import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,23 +16,26 @@ import '../../test_utils/local_test_provider_selector.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  const style = ChatTurnProviderStyle.anthropicMessages;
+  final enabled = isHeadlessLiveEnabled(style);
 
   test(
     'headless live harness boots with a real test db',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap();
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       expect(harness.databasePath, isNotEmpty);
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'sendMessage creates a real turn and persists user message',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.sendUserMessage(
         '直接回复 OK，不要调用任何工具，也不要输出其他内容。',
       );
@@ -44,14 +46,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'bootstrap locks first headless group to anthropic provider style',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.sendUserMessage(
         '直接回复 LOCK_OK，不要调用任何工具，也不要输出其他内容。',
       );
@@ -64,6 +66,7 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test('scenario exposes multiple provider targets', () {
@@ -86,7 +89,8 @@ void main() {
   test(
     'fixture builder creates real workspace files for file tools',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap();
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       final workspace = await harness.prepareWorkspaceFixture(
         scenarioId: 'file_tools_fixture',
         files: const {
@@ -98,14 +102,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'assertion helpers inspect persisted turn ledger state',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.sendUserMessage(
         '直接回复 TEST_OK，不要调用任何工具，也不要输出其他内容。',
       );
@@ -124,14 +128,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'news multi-tool scenario preserves anthropic multi-tool continuation state',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.runScenario(buildNewsMultiToolScenario());
       final state = await harness.snapshotState();
       expectNoPlannerRequestFailure(state);
@@ -141,7 +145,7 @@ void main() {
         minimumDistinctCallCount: 2,
         supportsStructuredContinuation:
             harness.providerProfile.multiToolContinuation ==
-            StructuredCheckpointExpectation.required,
+                StructuredCheckpointExpectation.required,
       );
       if (!shouldValidateMultiTool) {
         await harness.dispose();
@@ -156,25 +160,26 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'ask-user scenario resumes the same anthropic turn after structured answers',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       final autoRunResult = await harness.runScenarioWithAutoContinuation(
         buildAskUserResumeScenario(),
       );
 
       final waitingState = autoRunResult.firstAwaitingUserInteractionState;
-      final shouldValidateStructuredAskUser = expectOptionalStructuredAskUserFlow(
+      final shouldValidateStructuredAskUser =
+          expectOptionalStructuredAskUserFlow(
         waitingState,
         autoRunResult.finalState,
         supportsStructuredInteraction:
             harness.providerProfile.askUserInteraction ==
-            StructuredCheckpointExpectation.required,
+                StructuredCheckpointExpectation.required,
       );
       if (!shouldValidateStructuredAskUser) {
         await harness.dispose();
@@ -212,14 +217,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'mixed success failure scenario persists both toolResult and toolError states',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.runScenario(buildMixedSuccessFailureScenario());
       final state = await harness.snapshotState();
       expectNoPlannerRequestFailure(state);
@@ -240,14 +245,14 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 
   test(
     'real workspace file scenario uses persisted file tools and resumes after write confirmation',
     () async {
-      final harness = await ChatSendLiveTestHarness.bootstrap(
-        providerStyle: ChatTurnProviderStyle.anthropicMessages,
-      );
+      final harness =
+          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
       await harness.prepareWorkspaceFixture(
         scenarioId: 'file_ops_real_workspace',
         files: const {
@@ -267,7 +272,7 @@ void main() {
         autoRunResult.finalState,
         supportsStructuredInteraction:
             harness.providerProfile.toolConfirmation ==
-            StructuredCheckpointExpectation.required,
+                StructuredCheckpointExpectation.required,
       );
       if (!shouldValidateStructuredConfirmation) {
         await harness.dispose();
@@ -310,5 +315,6 @@ void main() {
       await harness.dispose();
     },
     tags: const ['live-headless-agent'],
+    skip: !enabled,
   );
 }

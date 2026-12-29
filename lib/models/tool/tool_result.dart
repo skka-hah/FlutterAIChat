@@ -3,6 +3,23 @@ enum ToolExecutionStatus {
   failure,
 }
 
+/// What the host actually verified, independently of the tool call lifecycle.
+enum ExternalActionOutcome {
+  opened('已打开'),
+  calendarOpened('已打开日历'),
+  copied('已复制'),
+  shareInitiated('已发起'),
+  cancelled('已取消'),
+  created('已创建'),
+  unconfirmed('未确认'),
+  failed('失败');
+
+  const ExternalActionOutcome(this.label);
+
+  /// Compact badge for the outcome in chat.
+  final String label;
+}
+
 /// Tool results carry one compact UI summary plus structured result data.
 /// Planner-visible semantics must be projected from `data` via transcript
 /// replay instead of reading summary text directly.
@@ -51,6 +68,19 @@ class ToolResult {
   })  : summary = summary ?? '',
         data = data ?? const {};
 
+  /// The host returned no evidence. Execution may have already had an effect.
+  const ToolResult.missing({required String toolName})
+      : this(
+          toolName: toolName,
+          status: ToolExecutionStatus.failure,
+          summary: '未收到工具执行结果',
+          errorMessage: 'tool_execution_failed',
+          data: const {'outcome': 'unconfirmed'},
+        );
+
+  /// The planner proposed this call, but the executor stopped before it ran.
+  bool get isSkipped => errorMessage == 'tool_not_executed';
+
   /// Whether this result belongs to an external-action tool family.
   bool get isOutcomeTool {
     switch (toolName.trim()) {
@@ -68,7 +98,9 @@ class ToolResult {
 
   /// Whether the failure should be promoted to a richer exception card.
   bool get shouldShowExceptionCard {
-    if (status != ToolExecutionStatus.failure) {
+    if (status != ToolExecutionStatus.failure ||
+        isSkipped ||
+        errorMessage == 'tool_cancelled') {
       return false;
     }
 
@@ -91,9 +123,70 @@ class ToolResult {
     }
   }
 
+  /// Identifier returned by a host that actually saved a reminder or event.
+  String? get createdItemId {
+    final id = switch (toolName.trim()) {
+      'create_reminder' => data['reminderId'],
+      'create_calendar_event' => data['eventId'],
+      _ => null,
+    };
+    if (id is! String && id is! int) return null;
+    final value = id.toString().trim();
+    return value.isEmpty ? null : value;
+  }
+
+  /// Derive the same evidence level on live and replayed tool results.
+  /// Dismissal and clipboard fallback both finish the call without completing
+  /// the user's original request.
+  ExternalActionOutcome? get externalActionOutcome {
+    if (isSkipped) return null;
+    final name = toolName.trim();
+    if (name != 'create_reminder' &&
+        name != 'create_calendar_event' &&
+        name != 'share_result') {
+      return null;
+    }
+    if (errorMessage == 'tool_cancelled') {
+      return ExternalActionOutcome.cancelled;
+    }
+    if (data['outcome'] == 'unconfirmed') {
+      return ExternalActionOutcome.unconfirmed;
+    }
+    if (status == ToolExecutionStatus.failure) {
+      return ExternalActionOutcome.failed;
+    }
+    if (name == 'share_result') {
+      return switch (data['shareStatus']) {
+        'success' => ExternalActionOutcome.shareInitiated,
+        'dismissed' => ExternalActionOutcome.cancelled,
+        'unavailable' => ExternalActionOutcome.failed,
+        _ => ExternalActionOutcome.unconfirmed,
+      };
+    }
+    if (data['launchMode'] == 'clipboard_fallback' ||
+        data['fallbackAction'] == 'clipboard') {
+      return ExternalActionOutcome.copied;
+    }
+    if (data['launchStatus'] == 'launched') {
+      return data['launchMode'] == 'calendar_fallback'
+          ? ExternalActionOutcome.calendarOpened
+          : ExternalActionOutcome.opened;
+    }
+    if (data['launchStatus'] == 'failed' ||
+        data['launchStatus'] == 'unavailable') {
+      return ExternalActionOutcome.failed;
+    }
+    return createdItemId != null
+        ? ExternalActionOutcome.created
+        : ExternalActionOutcome.unconfirmed;
+  }
+
   /// Compact localized status label for tool result surfaces.
   String get statusLabel {
-    return status == ToolExecutionStatus.success ? '完成' : '失败';
+    if (isSkipped) return '未执行';
+    if (errorMessage == 'tool_cancelled') return '已取消';
+    return externalActionOutcome?.label ??
+        (status == ToolExecutionStatus.success ? '完成' : '失败');
   }
 
   /// Backward-compatible alias for callers that still expect legacy naming.
@@ -132,16 +225,11 @@ class ToolResult {
   }
 
   factory ToolResult.fromJson(Map<String, dynamic> json) {
-    final statusName =
-        json['status'] as String? ?? ToolExecutionStatus.success.name;
-    final matchedStatus =
-        ToolExecutionStatus.values.where((value) => value.name == statusName);
-
     return ToolResult(
       toolName: json['toolName'] as String? ?? '',
-      status: matchedStatus.isEmpty
+      status: json['status'] == ToolExecutionStatus.success.name
           ? ToolExecutionStatus.success
-          : matchedStatus.first,
+          : ToolExecutionStatus.failure,
       summary: json['summary'] as String? ?? '',
       data: json['data'] is Map<String, dynamic>
           ? json['data'] as Map<String, dynamic>

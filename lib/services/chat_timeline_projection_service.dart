@@ -1,10 +1,10 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
+import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
-import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/adapter_utils.dart';
@@ -12,10 +12,20 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
+import 'package:ai_chat/services/artifact/artifact_search_photos.dart';
 import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+
+/// A projection for a single message-list revision. Only live output is
+/// supplied on each update. The provider owns this function's lifetime.
+typedef ProjectTimeline = ChatTimelineProjection Function({
+  required RuntimeStreamingPreviewState runtimePreviewState,
+  RuntimeAssistantDraft? runtimeDraft,
+});
 
 /// Builds one consistent projection snapshot for timeline rendering and
 /// waiting-state providers so consumers do not independently rescan messages.
@@ -37,37 +47,37 @@ class ChatTimelineProjectionService {
   final RuntimeArtifactPreviewParser _runtimeArtifactPreviewParser;
   final ToolPresentationBlockProjector _toolBlockProjector;
   final ChatTimelineOrderAnchorStore _orderAnchorStore;
+  int? _anchorGroupId;
 
+  /// Project a standalone snapshot without retaining the caller's messages.
   ChatTimelineProjection build({
     required List<ChatMessage> messages,
     int? groupId,
+    ApplicationLifecycle? applicationLifecycle,
     RuntimeAssistantDraft? runtimeDraft,
     RuntimeStreamingPreviewState runtimePreviewState =
         const RuntimeStreamingPreviewState(),
+  }) =>
+      prepareHistory(
+          messages: messages,
+          groupId: groupId,
+          applicationLifecycle: applicationLifecycle)(
+        runtimeDraft: runtimeDraft,
+        runtimePreviewState: runtimePreviewState,
+      );
+
+  /// Sort and decode persisted messages, including local artifact sources,
+  /// only when the conversation or its message list changes.
+  ProjectTimeline prepareHistory({
+    required List<ChatMessage> messages,
+    int? groupId,
+    ApplicationLifecycle? applicationLifecycle,
   }) {
-    Logger.temp(
-      'ChatTimelineProjectionService',
-      'build called',
-      reason: 'diagnose streaming performance',
-      data: {
-        'messageCount': messages.length,
-        'previewMessageCount': runtimePreviewState.messages.length,
-        'previewBlockCount': runtimePreviewState.messages.fold<int>(
-          0,
-          (sum, msg) => sum + msg.blocks.length,
-        ),
-      },
-    );
-    final runtimeTurnId = _resolveActiveRuntimeTurnId(
-      messages: messages,
-      groupId: groupId,
-      runtimeDraft: runtimeDraft,
-    );
-    final runtimeArtifactOrderAnchors = _buildRuntimeArtifactOrderAnchors(
-      runtimePreviewState: runtimePreviewState,
-      resolvedTurnId: runtimeTurnId,
-    );
-    final toolPresentationEvents = _buildToolPresentationEvents(
+    final latestTurnId = _latestUserTurnId(messages, groupId);
+    final question = _findActiveAskUserQuestion(messages);
+    final confirmation = _findPendingConfirmation(messages);
+    final (toolPresentationEvents, interruptedTurns) =
+        _buildToolPresentationEvents(
       messages: messages,
       groupId: groupId,
     );
@@ -77,63 +87,94 @@ class ChatTimelineProjectionService {
     );
     final toolBlocks = _toolBlockProjector.project(
       events: toolPresentationEvents,
+      interruptedTurns: interruptedTurns,
     );
     final artifactBlocks = _buildArtifactBlocks(
       messages: messages,
       groupId: groupId,
-      runtimeArtifactOrderAnchors: runtimeArtifactOrderAnchors,
+      applicationLifecycle: applicationLifecycle,
     );
     final resolvedArtifactProviderCallIds = artifactBlocks
+        .where((block) => block.artifactProjection?.isApplication != true)
         .map((block) => block.artifactProjection?.providerCallId?.trim())
         .whereType<String>()
         .where((value) => value.isNotEmpty)
         .toSet();
-    final runtimeDraftBlock = _buildRuntimeDraftBlock(runtimeDraft);
-    final runtimePreviewBlocks = _buildRuntimePreviewBlocks(
-      runtimePreviewState: runtimePreviewState,
-      resolvedTurnId: runtimeTurnId,
-    );
-    final runtimeArtifactBlocks = _buildRuntimeArtifactBlocks(
-      runtimePreviewState: runtimePreviewState,
-      resolvedTurnId: runtimeTurnId,
-      resolvedArtifactProviderCallIds: resolvedArtifactProviderCallIds,
-    );
-    final mergedBlocks = _mergeBlocks(
-      baseBlocks: [
-        ...blocks,
-        ...toolBlocks,
-        ...runtimePreviewBlocks,
-        if (runtimeDraftBlock != null) runtimeDraftBlock,
-      ],
-      artifactBlocks: [
-        ...artifactBlocks,
-        ...runtimeArtifactBlocks,
-      ],
-    );
-    _rememberOrderAnchors(mergedBlocks);
-    Logger.temp(
-      'ChatTimelineProjectionService',
-      'build completed',
-      reason: 'diagnose streaming performance',
-      data: {
-        'totalAssistantBlocks': mergedBlocks.length,
-        'runtimePreviewBlockCount': runtimePreviewBlocks.length,
-        'runtimeArtifactBlockCount': runtimeArtifactBlocks.length,
-        'artifactBlockCount': artifactBlocks.length,
-        'finalMergedBlockTypes': mergedBlocks.map((b) => b.type.name).join(','),
-        'finalMergedTurnIds':
-            mergedBlocks.map((b) => '${b.type.name}:${b.turnId}').join(' | '),
-        'takeoverFocusBlocks': _describeTakeoverFocusBlocks(mergedBlocks),
-      },
-    );
-    return ChatTimelineProjection(
-      activeAskUserQuestionMessage: _findActiveAskUserQuestion(messages),
-      pendingToolConfirmation: _findPendingConfirmation(messages),
-      assistantBlocks: mergedBlocks,
-      toolPresentationEvents: toolPresentationEvents,
-      runtimeAssistantDraft: runtimeDraft,
-      runtimePreviewState: runtimePreviewState,
-    );
+    // A skipped proposal can already have streamed HTML. Retire only that
+    // preview, even when a steer has since added a new user row.
+    for (final block in toolBlocks) {
+      final result = block.toolResult;
+      if (result == null ||
+          !result.isSkipped ||
+          result.toolName != 'create_visualization') {
+        continue;
+      }
+      final id = result.providerCallId?.trim();
+      if (id != null && id.isNotEmpty) resolvedArtifactProviderCallIds.add(id);
+    }
+    _TimelineLayout? layout;
+    return ({required runtimePreviewState, runtimeDraft}) {
+      // A provider may reuse call IDs in another conversation.
+      if (groupId != _anchorGroupId) {
+        _orderAnchorStore.retainLogicalIds(const {});
+        _anchorGroupId = groupId;
+        layout = null;
+      }
+      final runtimeTurnId = runtimeDraft != null &&
+              !_isTransientRuntimeTurnId(runtimeDraft.turnId)
+          ? runtimeDraft.turnId
+          : latestTurnId;
+      final liveBlocks = [
+        ..._buildRuntimePreviewBlocks(
+          runtimePreviewState: runtimePreviewState,
+          resolvedTurnId: runtimeTurnId,
+        ),
+        if (_buildRuntimeDraftBlock(runtimeDraft) case final draft?) draft,
+      ];
+      final runtimeArtifactBlocks = _buildRuntimeArtifactBlocks(
+        runtimePreviewState: runtimePreviewState,
+        resolvedTurnId: runtimeTurnId,
+        toolEvents: toolPresentationEvents,
+        resolvedArtifactProviderCallIds: resolvedArtifactProviderCallIds,
+      );
+      final anchors = _buildRuntimeArtifactOrderAnchors(
+        runtimePreviewState: runtimePreviewState,
+        resolvedTurnId: runtimeTurnId,
+      );
+      final live = [...liveBlocks, ...runtimeArtifactBlocks];
+      final previous = layout;
+      final List<AssistantTurnBlock> mergedBlocks;
+      if (previous != null && previous.matches(live, anchors)) {
+        mergedBlocks = previous.replace(live);
+      } else {
+        mergedBlocks = _mergeBlocks(
+          baseBlocks: [...blocks, ...toolBlocks, ...liveBlocks],
+          artifactBlocks: [
+            for (final block in artifactBlocks)
+              if (anchors[block.logicalId] case final anchor?)
+                block.copyWith(
+                  sequence: anchor.sequence,
+                  createdAt: anchor.createdAt,
+                )
+              else
+                block,
+            ...runtimeArtifactBlocks,
+          ],
+        );
+        _rememberOrderAnchors(mergedBlocks);
+        layout =
+            live.isEmpty ? null : _TimelineLayout(mergedBlocks, live, anchors);
+      }
+      return ChatTimelineProjection(
+        activeAskUserQuestionMessage: question,
+        pendingToolConfirmation: confirmation,
+        assistantBlocks: mergedBlocks,
+        toolPresentationEvents: toolPresentationEvents,
+        interruptedTurns: interruptedTurns,
+        runtimeAssistantDraft: runtimeDraft,
+        runtimePreviewState: runtimePreviewState,
+      );
+    };
   }
 
   List<AssistantTurnBlock> _buildNonToolBlocks({
@@ -154,12 +195,13 @@ class ChatTimelineProjectionService {
         .toList(growable: false);
   }
 
-  List<ToolPresentationEvent> _buildToolPresentationEvents({
+  (List<ToolPresentationEvent>, Set<String>) _buildToolPresentationEvents({
     required List<ChatMessage> messages,
     required int? groupId,
   }) {
     final sortedMessages = [...messages]..sort(compareChatMessagesForTimeline);
     final events = <ToolPresentationEvent>[];
+    final interruptedTurns = <String>{};
     String? currentTurnId;
     var fallbackUserIndex = 0;
 
@@ -179,6 +221,10 @@ class ChatTimelineProjectionService {
         messageId: message.id,
         fallbackIndex: fallbackUserIndex + 1,
       );
+
+      if (message.status == MessageStatus.interrupted) {
+        interruptedTurns.add(currentTurnId);
+      }
 
       switch (message.contentType) {
         case MessageContentType.contextBoundary:
@@ -205,6 +251,11 @@ class ChatTimelineProjectionService {
                 'arguments': invocation.arguments,
                 'summary': invocation.summary,
                 'requiresConfirmation': invocation.requiresConfirmation,
+                if (invocation.status == ToolInvocationStatus.cancelled) ...{
+                  'status': ToolExecutionStatus.failure.name,
+                  'errorMessage': 'tool_cancelled',
+                  'summary': message.text,
+                },
               },
             ),
           );
@@ -242,7 +293,7 @@ class ChatTimelineProjectionService {
       }
     }
 
-    return events;
+    return (events, interruptedTurns);
   }
 
   bool _belongsToNonToolBlockProjection(ChatMessage message) {
@@ -263,26 +314,33 @@ class ChatTimelineProjectionService {
   List<AssistantTurnBlock> _buildArtifactBlocks({
     required List<ChatMessage> messages,
     required int? groupId,
-    required Map<String, _ArtifactOrderAnchor> runtimeArtifactOrderAnchors,
+    ApplicationLifecycle? applicationLifecycle,
   }) {
     final resolver = _artifactTurnResolver;
     if (resolver == null) {
       return const <AssistantTurnBlock>[];
     }
-    final projections = resolver.resolve(messages: messages, groupId: groupId);
+    final projections = resolver.resolve(
+        messages: messages,
+        groupId: groupId,
+        applicationLifecycle: applicationLifecycle);
     return projections.map((projection) {
-      final logicalId = _artifactLogicalId(
-        providerCallId: projection.providerCallId,
-        turnId: projection.turnId,
-        artifactId: projection.artifactId,
-      );
-      final orderAnchor = runtimeArtifactOrderAnchors[logicalId];
+      // Applications never have a preview. Give each saved instance its own
+      // row even if a tool call or a human-readable artifact id is reused.
+      final instance = projection.instanceId;
+      final logicalId = instance != null
+          ? 'application:$instance:${projection.sourceMessageId}'
+          : _artifactLogicalId(
+              providerCallId: projection.providerCallId,
+              turnId: projection.turnId,
+              artifactId: projection.artifactId,
+            );
       return AssistantTurnBlock(
-        id: '${projection.turnId}-artifact-${projection.artifactId}',
+        id: '${projection.turnId}-artifact-${instance == null ? projection.artifactId : '$instance-${projection.sourceMessageId}'}',
         turnId: projection.turnId,
         type: AssistantTurnBlockType.artifact,
-        sequence: orderAnchor?.sequence ?? 100000,
-        createdAt: orderAnchor?.createdAt ?? projection.createdAt,
+        sequence: 100000,
+        createdAt: projection.createdAt,
         updatedAt: projection.updatedAt,
         logicalId: logicalId,
         title: projection.title,
@@ -312,28 +370,31 @@ class ChatTimelineProjectionService {
     final anchors = <String, _ArtifactOrderAnchor>{};
     for (final message in runtimePreviewState.messages) {
       for (final block in message.blocks) {
-        final turnId = _resolveProjectedRuntimeTurnId(
-          entryTurnId: 'preview:${message.messageId}',
-          fallbackTurnId: resolvedTurnId,
-        );
-        final preview = _runtimeArtifactPreviewParser.parse(
-          message: message,
-          block: block,
-          turnId: turnId,
-        );
-        if (preview == null) {
-          continue;
+        if (!RuntimeArtifactPreviewParser.isArtifact(block)) continue;
+        // The call id anchors persisted rows even while the next paragraph
+        // streams. Only providers without an id need the source arguments.
+        var logicalId = _artifactCallKey(block.toolUseId);
+        if (logicalId == null) {
+          final preview = _runtimeArtifactPreviewParser.parse(
+            includePartialHtml: false,
+            message: message,
+            block: block,
+            turnId: _resolveProjectedRuntimeTurnId(
+              entryTurnId: 'preview:${message.messageId}',
+              fallbackTurnId: resolvedTurnId,
+            ),
+          );
+          if (preview == null) continue;
+          logicalId = _artifactLogicalId(
+            providerCallId: null,
+            turnId: preview.turnId,
+            artifactId: preview.artifactId,
+          );
         }
-        final logicalId = _artifactLogicalId(
-          providerCallId: preview.providerCallId,
-          turnId: preview.turnId,
-          artifactId: preview.artifactId,
-        );
         final existing = anchors[logicalId];
-        if (existing == null ||
-            preview.createdAt.isBefore(existing.createdAt)) {
+        if (existing == null || block.createdAt.isBefore(existing.createdAt)) {
           anchors[logicalId] = _ArtifactOrderAnchor(
-            createdAt: preview.createdAt,
+            createdAt: block.createdAt,
             sequence: 99998,
           );
         }
@@ -417,11 +478,19 @@ class ChatTimelineProjectionService {
       }
     }
 
+    // Text can arrive before the tool call, including in a sibling message.
+    // Once the response is known to be a tool decision, match the persisted
+    // planner message's presentation without changing its content.
+    final hasToolUse = responseScopedMessages.any(
+      (candidate) => candidate.blocks.any(
+        (block) => block.blockType == StreamingContentBlockType.toolUse,
+      ),
+    );
     var sequence = startSequence;
     if (reasoningBuffer != null && reasoningAnchor != null) {
       final reasoningLogicalId = _runtimePreviewAggregateLogicalId(
         message: message,
-        responseScopedMessages: responseScopedMessages,
+        hasToolUse: hasToolUse,
         turnId: turnId,
         blockKind: 'reasoning',
       );
@@ -440,6 +509,7 @@ class ChatTimelineProjectionService {
             blockKind: 'reasoning',
             anchorBlock: reasoningAnchor,
             logicalId: reasoningLogicalId,
+            hasToolUse: hasToolUse,
           ),
         ),
       );
@@ -452,7 +522,7 @@ class ChatTimelineProjectionService {
         textAnchor != null) {
       final textLogicalId = _runtimePreviewAggregateLogicalId(
         message: message,
-        responseScopedMessages: responseScopedMessages,
+        hasToolUse: hasToolUse,
         turnId: turnId,
         blockKind: 'text',
       );
@@ -472,6 +542,7 @@ class ChatTimelineProjectionService {
             blockKind: 'text',
             anchorBlock: textAnchor,
             logicalId: textLogicalId,
+            hasToolUse: hasToolUse,
           ),
         ),
       );
@@ -483,35 +554,28 @@ class ChatTimelineProjectionService {
   List<AssistantTurnBlock> _buildRuntimeArtifactBlocks({
     required RuntimeStreamingPreviewState runtimePreviewState,
     required String? resolvedTurnId,
+    required List<ToolPresentationEvent> toolEvents,
     required Set<String> resolvedArtifactProviderCallIds,
   }) {
     if (runtimePreviewState.isEmpty) {
       return const <AssistantTurnBlock>[];
     }
 
-    Logger.temp(
-      'ChatTimelineProjectionService',
-      'building runtime artifact blocks',
-      reason: 'diagnose streaming performance',
-      data: {
-        'messageCount': runtimePreviewState.messages.length,
-      },
+    // Build only for HTML, once per snapshot. Timeline turn IDs include the
+    // owning group and user message. Never use the entire conversation.
+    late final photoUrls = artifactPhotoUrls(
+      toolEvents
+          .where((event) =>
+              event.turnId == resolvedTurnId &&
+              event.phase == ToolPresentationEventPhase.result)
+          .map((event) => event.data),
     );
-
     final runtimeArtifactBlocks = <AssistantTurnBlock>[];
     for (final message in runtimePreviewState.messages) {
       for (final block in message.blocks) {
-        Logger.temp(
-          'ChatTimelineProjectionService',
-          'processing preview block',
-          reason: 'diagnose streaming performance',
-          data: {
-            'blockType': block.blockType.name,
-            'toolName': block.toolName,
-            'textLength': block.text.length,
-          },
-        );
-
+        if (!RuntimeArtifactPreviewParser.isArtifact(block)) continue;
+        final providerCallId = block.toolUseId?.trim();
+        if (resolvedArtifactProviderCallIds.contains(providerCallId)) continue;
         final targetTurnId = _resolveProjectedRuntimeTurnId(
           entryTurnId: 'preview:${message.messageId}',
           fallbackTurnId: resolvedTurnId,
@@ -522,43 +586,9 @@ class ChatTimelineProjectionService {
           turnId: targetTurnId,
         );
         if (preview == null) {
-          Logger.temp(
-            'ChatTimelineProjectionService',
-            'preview parse returned null',
-            reason: 'diagnose streaming performance',
-            data: {
-              'blockType': block.blockType.name,
-              'toolName': block.toolName,
-            },
-          );
           continue;
         }
 
-        Logger.temp(
-          'ChatTimelineProjectionService',
-          'preview parsed successfully',
-          reason: 'diagnose streaming performance',
-          data: {
-            'artifactId': preview.artifactId,
-            'sourceLength': preview.source?.length ?? 0,
-          },
-        );
-        final providerCallId = preview.providerCallId?.trim();
-        if (providerCallId != null &&
-            providerCallId.isNotEmpty &&
-            resolvedArtifactProviderCallIds.contains(providerCallId)) {
-          Logger.temp(
-            'ChatTimelineProjectionService',
-            'runtime artifact hidden after persisted takeover',
-            reason: 'diagnose streaming performance',
-            data: {
-              'providerCallId': providerCallId,
-              'artifactId': preview.artifactId,
-              'turnId': targetTurnId,
-            },
-          );
-          continue;
-        }
         final logicalId = _artifactLogicalId(
           providerCallId: providerCallId,
           turnId: preview.turnId,
@@ -586,22 +616,12 @@ class ChatTimelineProjectionService {
             type: preview.type,
             providerCallId: providerCallId,
             isRuntimePreview: true,
+            photoUrls: preview.type == ArtifactType.html ? photoUrls : const {},
             sourcePath: preview.sourcePath,
             source: preview.source,
             createdAt: preview.createdAt,
             updatedAt: preview.updatedAt,
           ),
-        );
-        Logger.temp(
-          'ChatTimelineProjectionService',
-          'artifact block created',
-          reason: 'diagnose streaming performance',
-          data: {
-            'blockId': artifactBlock.id,
-            'blockTurnId': artifactBlock.turnId,
-            'updatedAtMicros': artifactBlock.updatedAt.microsecondsSinceEpoch,
-            'artifactId': preview.artifactId,
-          },
         );
         runtimeArtifactBlocks.add(artifactBlock);
       }
@@ -609,98 +629,17 @@ class ChatTimelineProjectionService {
     return runtimeArtifactBlocks;
   }
 
+  static String? _artifactCallKey(String? providerCallId) {
+    final id = providerCallId?.trim();
+    return id == null || id.isEmpty ? null : 'artifact:$id';
+  }
+
   static String _artifactLogicalId({
     required String? providerCallId,
     required String turnId,
     required String artifactId,
   }) {
-    final trimmedCallId = (providerCallId ?? '').trim();
-    if (trimmedCallId.isNotEmpty) {
-      return 'artifact:$trimmedCallId';
-    }
-    return 'artifact:$turnId:$artifactId';
-  }
-
-  AssistantTurnBlock? _buildRuntimePreviewBlock({
-    required RuntimeStreamingPreviewMessage message,
-    required RuntimeStreamingPreviewBlock block,
-    required String turnId,
-    required int sequence,
-  }) {
-    if (block.blockType == StreamingContentBlockType.text) {
-      final extraction = extractThinkTaggedText(block.text);
-      final content = extraction.content;
-      final reasoning = extraction.reasoning;
-      if ((content ?? '').isEmpty && (reasoning ?? '').isEmpty) {
-        return null;
-      }
-      if ((content ?? '').isEmpty) {
-        return AssistantTurnBlock(
-          id: '${block.contentBlockId}:thinking-inline',
-          turnId: turnId,
-          type: AssistantTurnBlockType.analysis,
-          sequence: sequence,
-          createdAt: block.createdAt,
-          updatedAt: block.updatedAt,
-          reasoningText: reasoning,
-          payload: _runtimePreviewPayload(
-            message: message,
-            messageId: message.messageId,
-            block: block,
-          ),
-        );
-      }
-      return AssistantTurnBlock(
-        id: block.contentBlockId,
-        turnId: turnId,
-        type: AssistantTurnBlockType.finalResponse,
-        sequence: sequence,
-        createdAt: block.createdAt,
-        updatedAt: block.updatedAt,
-        logicalId: 'final:$turnId',
-        text: content,
-        reasoningText: reasoning,
-        payload: _runtimePreviewPayload(
-          message: message,
-          messageId: message.messageId,
-          block: block,
-        ),
-      );
-    }
-
-    if (block.blockType == StreamingContentBlockType.thinking) {
-      if (block.text.isEmpty) {
-        return null;
-      }
-      return AssistantTurnBlock(
-        id: block.contentBlockId,
-        turnId: turnId,
-        type: AssistantTurnBlockType.analysis,
-        sequence: sequence,
-        createdAt: block.createdAt,
-        updatedAt: block.updatedAt,
-        reasoningText: block.text,
-        payload: _runtimePreviewPayload(
-          message: message,
-          messageId: message.messageId,
-          block: block,
-        ),
-      );
-    }
-
-    // Default: do NOT emit a generic streaming tool_use workflow card.
-    //
-    // A bare "正在执行工具：xxx" card adds no information for the user — the
-    // persisted truth `toolInvocation` message lands seconds later carrying
-    // the actual arguments and renders the proper card. Most tools
-    // (web_search, file tools, etc.) should skip the streaming preview.
-    //
-    // Tools that genuinely benefit from a live streaming view render
-    // through a dedicated pipeline:
-    //   - `create_artifact` is projected by `_buildRuntimeArtifactBlocks`
-    //   - future opt-in tools can branch on `block.toolName` here and
-    //     return their own typed runtime preview block
-    return null;
+    return _artifactCallKey(providerCallId) ?? 'artifact:$turnId:$artifactId';
   }
 
   Map<String, dynamic> _runtimePreviewPayload({
@@ -727,6 +666,7 @@ class ChatTimelineProjectionService {
     required String blockKind,
     required RuntimeStreamingPreviewBlock anchorBlock,
     required String? logicalId,
+    required bool hasToolUse,
   }) {
     return {
       ..._runtimePreviewPayload(
@@ -735,20 +675,12 @@ class ChatTimelineProjectionService {
         block: anchorBlock,
       ),
       'previewAggregateKind': blockKind,
+      if (hasToolUse) 'isTerminal': false,
       if (logicalId != null) 'logicalId': logicalId,
     };
   }
 
-  String? _resolveActiveRuntimeTurnId({
-    required List<ChatMessage> messages,
-    required int? groupId,
-    required RuntimeAssistantDraft? runtimeDraft,
-  }) {
-    if (runtimeDraft != null &&
-        !_isTransientRuntimeTurnId(runtimeDraft.turnId)) {
-      return runtimeDraft.turnId;
-    }
-
+  String? _latestUserTurnId(List<ChatMessage> messages, int? groupId) {
     var fallbackUserIndex = 0;
     String? latestUserTurnId;
     for (final message in messages) {
@@ -769,20 +701,9 @@ class ChatTimelineProjectionService {
     required String entryTurnId,
     required String? fallbackTurnId,
   }) {
-    final result = !_isTransientRuntimeTurnId(entryTurnId)
+    return !_isTransientRuntimeTurnId(entryTurnId)
         ? entryTurnId
         : (fallbackTurnId ?? entryTurnId);
-    Logger.temp(
-      'ChatTimelineProjectionService',
-      '_resolveProjectedRuntimeTurnId',
-      reason: 'diagnose streaming performance',
-      data: {
-        'entryTurnId': entryTurnId,
-        'fallbackTurnId': fallbackTurnId ?? 'null',
-        'resolvedTurnId': result,
-      },
-    );
-    return result;
   }
 
   bool _isTransientRuntimeTurnId(String turnId) {
@@ -815,38 +736,12 @@ class ChatTimelineProjectionService {
     }
 
     final merged = <AssistantTurnBlock>[];
-    final seenTurnOrder = <String>[];
-    for (final block in filteredBaseBlocks) {
-      if (!seenTurnOrder.contains(block.turnId)) {
-        seenTurnOrder.add(block.turnId);
-      }
-    }
-    for (final artifactBlock in artifactBlocks) {
-      if (!seenTurnOrder.contains(artifactBlock.turnId)) {
-        seenTurnOrder.add(artifactBlock.turnId);
-      }
-    }
-    for (final turnId in seenTurnOrder) {
-      final turnBlocks = [...?blocksByTurn[turnId]];
+    // The local map already retains first-seen turn order, including
+    // artifact-only turns. Its lists are owned by this merge.
+    for (final turnBlocks in blocksByTurn.values) {
       turnBlocks.sort(_compareTurnBlocks);
       merged.addAll(turnBlocks);
     }
-    Logger.temp(
-      'ChatTimelineProjectionService',
-      '_mergeBlocks result',
-      reason: 'diagnose streaming performance',
-      data: {
-        'baseBlockCount': baseBlocks.length,
-        'artifactBlockCount': artifactBlocks.length,
-        'mergedBlockCount': merged.length,
-        'mergedBlockTypes': merged.map((b) => b.type.name).join(','),
-        'mergedArtifactCount': merged
-            .where((b) => b.type == AssistantTurnBlockType.artifact)
-            .length,
-        'allMergedTurnIds':
-            merged.map((b) => '${b.type.name}:${b.turnId}').join(' | '),
-      },
-    );
     return merged;
   }
 
@@ -900,16 +795,6 @@ class ChatTimelineProjectionService {
           logicalId != null &&
           logicalId.isNotEmpty &&
           truthLogicalIds.contains(logicalId)) {
-        Logger.temp(
-          'ChatTimelineProjectionService',
-          'preview block superseded by truth',
-          reason: 'per-entity preview takeover',
-          data: {
-            'logicalId': logicalId,
-            'blockType': block.type.name,
-            'turnId': block.turnId,
-          },
-        );
         continue;
       }
       filtered.add(block);
@@ -949,17 +834,12 @@ class ChatTimelineProjectionService {
 
   String? _runtimePreviewAggregateLogicalId({
     required RuntimeStreamingPreviewMessage message,
-    required List<RuntimeStreamingPreviewMessage> responseScopedMessages,
+    required bool hasToolUse,
     required String turnId,
     required String blockKind,
   }) {
     final responseId = message.responseId?.trim();
-    final hasToolUseInResponse = responseScopedMessages.any(
-      (candidate) => candidate.blocks.any(
-        (block) => block.blockType == StreamingContentBlockType.toolUse,
-      ),
-    );
-    if (hasToolUseInResponse && responseId != null && responseId.isNotEmpty) {
+    if (hasToolUse && responseId != null && responseId.isNotEmpty) {
       return switch (blockKind) {
         'reasoning' => 'toolReasoning:$responseId',
         'text' => 'toolText:$responseId',
@@ -1002,7 +882,8 @@ class ChatTimelineProjectionService {
   ) {
     final leftAnchor = _orderAnchorForBlock(left);
     final rightAnchor = _orderAnchorForBlock(right);
-    final timeOrder = leftAnchor.anchorMicros.compareTo(rightAnchor.anchorMicros);
+    final timeOrder =
+        leftAnchor.anchorMicros.compareTo(rightAnchor.anchorMicros);
     if (timeOrder != 0) {
       return timeOrder;
     }
@@ -1040,42 +921,6 @@ class ChatTimelineProjectionService {
     );
   }
 
-  List<Map<String, dynamic>> _describeTakeoverFocusBlocks(
-    List<AssistantTurnBlock> blocks,
-  ) {
-    return blocks
-        .where(
-          (block) =>
-              block.type == AssistantTurnBlockType.analysis ||
-              block.type == AssistantTurnBlockType.finalResponse,
-        )
-        .map((block) {
-          final reasoningText = (block.reasoningText ?? '').trim();
-          final text = (block.text ?? '').trim();
-          return <String, dynamic>{
-            'type': block.type.name,
-            'id': block.id,
-            'logicalId': block.logicalId,
-            'turnId': block.turnId,
-            'isRuntimePreview': block.payload?['isRuntimePreview'] == true,
-            'previewMessageId': block.payload?['previewMessageId'],
-            'responseId': block.payload?['responseId'],
-            'reasoningScope': block.payload?['reasoningScope'],
-            'textPreview': text.isEmpty ? '' : _truncateForLog(text),
-            'reasoningPreview':
-                reasoningText.isEmpty ? '' : _truncateForLog(reasoningText),
-          };
-        })
-        .toList(growable: false);
-  }
-
-  String _truncateForLog(String value) {
-    if (value.length <= 80) {
-      return value;
-    }
-    return '${value.substring(0, 80)}...';
-  }
-
   int _turnBlockTypePriority(AssistantTurnBlockType type) {
     switch (type) {
       case AssistantTurnBlockType.analysis:
@@ -1094,26 +939,24 @@ class ChatTimelineProjectionService {
   }
 
   ChatMessage? _findActiveAskUserQuestion(List<ChatMessage> messages) {
-    final resolvedTurnIds = <int>{};
-
-    for (final message in messages) {
-      if (message.contentType != MessageContentType.askUserQuestionResult) {
-        continue;
-      }
-      final turnId = message.payloadJson?['agentTurnId'];
-      if (turnId is int) {
-        resolvedTurnIds.add(turnId);
-      }
-    }
-
+    // A single turn can ask again after the first form has been resolved.
+    // Only a later answer can close a prompt. The local runtime accepts
+    // submissions for the latest suspended request, never older history.
     for (final message in messages.reversed) {
+      if (message.isUser ||
+          message.status == MessageStatus.interrupted ||
+          message.status == MessageStatus.failed ||
+          message.payloadJson?['isFinalAnswer'] == true ||
+          message.contentType == MessageContentType.askUserQuestionResult) {
+        return null;
+      }
       if (message.contentType != MessageContentType.askUserQuestionPrompt) {
         continue;
       }
       final payload = message.payloadJson;
       final turnId = payload?['agentTurnId'];
       final status = payload?['status'];
-      if (turnId is! int || resolvedTurnIds.contains(turnId)) {
+      if (turnId is! int) {
         continue;
       }
       if (status is String &&
@@ -1130,8 +973,25 @@ class ChatTimelineProjectionService {
   ProjectedPendingToolConfirmation? _findPendingConfirmation(
     List<ChatMessage> messages,
   ) {
+    // A recovered chat can contain both the original confirmation and
+    // its later outcome. Never offer to execute that same action again.
+    final resolved = <(String, String)>{};
     for (final message in messages.reversed) {
+      if (message.isUser ||
+          message.status == MessageStatus.interrupted ||
+          message.status == MessageStatus.failed ||
+          message.payloadJson?['isFinalAnswer'] == true) {
+        return null;
+      }
       final contentType = message.contentType;
+      if (contentType == MessageContentType.toolResult) {
+        final payload = message.payloadJson;
+        final call = _readProviderCallId(payload);
+        final step = payload?['stepId'];
+        if (call != null) resolved.add(('call', call));
+        if (step != null) resolved.add(('step', step.toString()));
+        continue;
+      }
       if (contentType != MessageContentType.actionConfirmation &&
           contentType != MessageContentType.toolInvocation) {
         continue;
@@ -1148,6 +1008,13 @@ class ChatTimelineProjectionService {
         continue;
       }
 
+      final call = _readProviderCallId(payload);
+      final step = payload['stepId'];
+      if (call != null
+          ? resolved.contains(('call', call))
+          : step != null && resolved.contains(('step', step.toString()))) {
+        continue;
+      }
       return ProjectedPendingToolConfirmation(
         message: message,
         invocation: invocation,
@@ -1201,6 +1068,56 @@ class ChatTimelineProjectionService {
     }
     final trimmed = raw.trim();
     return trimmed.isEmpty ? null : trimmed;
+  }
+}
+
+/// Reuse block positions only while every input to ordering and preview
+/// takeover is unchanged. Keep the prior projection immutable for readers.
+class _TimelineLayout {
+  _TimelineLayout(this._blocks, List<AssistantTurnBlock> live,
+      Map<String, _ArtifactOrderAnchor> anchors)
+      : _order = _orderOf(live, anchors) {
+    // A long tool loop can have many live siblings. Index them in one pass.
+    final indices = Map<AssistantTurnBlock, int>.identity();
+    for (var i = 0; i < _blocks.length; i++) {
+      indices[_blocks[i]] = i;
+    }
+    _positions = [for (final block in live) indices[block] ?? -1];
+  }
+
+  final List<AssistantTurnBlock> _blocks;
+  final List<Object> _order;
+  late final List<int> _positions;
+
+  static List<Object> _orderOf(List<AssistantTurnBlock> live,
+          Map<String, _ArtifactOrderAnchor> anchors) =>
+      [
+        for (final block in live)
+          (
+            block.id,
+            block.turnId,
+            block.type,
+            block.logicalId,
+            block.createdAt,
+            block.sequence,
+            block.payload?['isRuntimePreview'] == true,
+          ),
+        for (final entry in anchors.entries)
+          (entry.key, entry.value.createdAt, entry.value.sequence),
+      ];
+
+  bool matches(List<AssistantTurnBlock> live,
+          Map<String, _ArtifactOrderAnchor> anchors) =>
+      listEquals(_order, _orderOf(live, anchors));
+
+  List<AssistantTurnBlock> replace(List<AssistantTurnBlock> live) {
+    final next = List.of(_blocks);
+    for (var i = 0; i < live.length; i++) {
+      final index = _positions[i];
+      // A preview superseded by its persisted block remains hidden.
+      if (index != -1) next[index] = live[i];
+    }
+    return next;
   }
 }
 

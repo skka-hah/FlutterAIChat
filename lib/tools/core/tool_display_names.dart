@@ -3,10 +3,16 @@ String resolveToolDisplayName(String toolName) {
   switch (toolName.trim()) {
     case 'search_chat_history':
       return '搜索聊天记录';
+    case 'generate_image':
+      return '生成图片';
     case 'web_search':
       return '联网搜索';
+    case 'image_search':
+      return '搜索图片';
     case 'fetch_webpage':
       return '读取网页';
+    case 'deepwiki_read_structure':
+      return '读取仓库文档目录';
     case 'LS':
       return '列出目录';
     case 'Glob':
@@ -15,10 +21,30 @@ String resolveToolDisplayName(String toolName) {
       return '搜索文件内容';
     case 'Read':
       return '读取文件';
+    case 'delegate_readonly':
+      return '委派只读子任务';
     case 'Write':
       return '写入文件';
     case 'Edit':
       return '编辑文件';
+    case 'Delete':
+      return '删除文件';
+    case 'skill':
+      return '读取技能';
+    case 'create_skill':
+      return '创建 Skill';
+    case 'create_personal_task':
+      return '安排个人任务';
+    case 'create_visualization__guideline':
+      return '读取可视化指南';
+    case 'create_visualization':
+      return '创建可视化';
+    case 'create_application__guideline':
+      return '读取应用指南';
+    case 'create_application':
+      return '创建应用';
+    case 'ask_user_question':
+      return '询问用户';
     case 'create_reminder':
       return '创建提醒';
     case 'create_calendar_event':

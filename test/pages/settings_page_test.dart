@@ -1,22 +1,133 @@
+import 'dart:async';
+
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
+import 'package:ai_chat/constants/route_constant.dart';
+import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/pages/settings_page.dart';
+import 'package:ai_chat/pages/skill_catalog_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
+import 'package:ai_chat/providers/follow_up_mode_provider.dart';
+import 'package:ai_chat/widgets/settings/settings_theme_selector.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/labs/dsh/dsh_connection_providers.dart';
+import 'package:ai_chat/labs/labs_product.dart';
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
+import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('subagent parallelism is saved from the inline preference',
+      (tester) async {
+    final repository = await _buildRepository();
+    await _pumpSettingsPage(tester, repository: repository);
+    await _settle(tester);
+    final row = find.byKey(const ValueKey('settings-row-shell-子任务并行数'));
+    expect(find.descendant(of: row, matching: find.text('最多 2 个')),
+        findsOneWidget);
+    await tester.tap(row);
+    await _settle(tester);
+    await tester.tap(find.text('最多 1 个'));
+    await _settle(tester);
+    expect(
+        (await repository
+            .getAdditionalConfig())[readOnlySubagentParallelismKey],
+        '1');
+    expect(find.descendant(of: row, matching: find.text('最多 1 个')),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSettingsPage(tester, repository: repository);
+    await _settle(tester);
+    expect(find.descendant(of: row, matching: find.text('最多 1 个')),
+        findsOneWidget);
+  });
+
+  testWidgets('the inline follow-up default persists without a dialog',
+      (tester) async {
+    final repository = await _buildRepository();
+    final preferences = await SharedPreferences.getInstance();
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      sharedPreferencesProvider.overrideWithValue(preferences),
+    ]);
+    final scope =
+        ProviderScope.containerOf(tester.element(find.byType(SettingsPage)));
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
+    expect(find.byType(Divider), findsNothing);
+    final row = find.byKey(const ValueKey('settings-row-shell-回答中发送'));
+    expect(tester.getSize(row).height, inInclusiveRange(44, 56));
+    expect(find.text('排队'), findsOneWidget);
+    expect(find.text('立即引导'), findsNothing);
+    await tester.tap(find.text('回答中发送'));
+    await _settle(tester);
+    expect(find.text('调整当前回答'), findsOneWidget);
+    expect(find.text('答完后再处理'), findsOneWidget);
+    await tester.tap(find.text('立即引导'));
+    await _settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(scope.read(followUpModeProvider), SendMessageDispatchMode.steer);
+    expect(find.text('立即引导'), findsOneWidget);
+    expect(find.text('调整当前回答'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      sharedPreferencesProvider.overrideWithValue(preferences),
+    ]);
+    expect(find.text('立即引导'), findsOneWidget);
+    await tester.tap(find.text('立即引导'));
+    await _settle(tester);
+    await tester.tap(find.text('排队'));
+    await _settle(tester);
+    expect(find.text('排队'), findsOneWidget);
+    expect(find.text('立即引导'), findsNothing);
+  });
+
+  testWidgets('theme previews wrap for new palettes on narrow screens',
+      (tester) async {
+    final themes = AppThemeSpec.builtInThemes();
+    final third =
+        themes.first.copyWith(id: 'third', displayName: '第三套') as AppThemeSpec;
+    String? selected;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark(),
+      home: Scaffold(
+        body: SizedBox(
+            width: 320,
+            child: SettingsThemeSelector(
+              themes: [...themes, third],
+              activeTheme: themes.first,
+              onThemeSelected: (id) => selected = id,
+            )),
+      ),
+    ));
+    final last = find.byKey(const ValueKey('theme-option-third'));
+    final first = find.byKey(ValueKey('theme-option-${themes.first.id}'));
+    expect(tester.getRect(last).top, greaterThan(tester.getRect(first).bottom));
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(selected, third.id);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('settings page uses immersive floating header shell',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 1200));
@@ -36,6 +147,27 @@ void main() {
     );
   });
 
+  testWidgets('debug tools live in settings and wait for an idle chat',
+      (tester) async {
+    await _pumpSettingsPage(tester, repository: await _buildRepository());
+    final route = find.text('调试中心');
+    await tester.ensureVisible(route);
+    await _settle(tester);
+    final scope = ProviderScope.containerOf(tester.element(route));
+    final state = scope.read(selectedChatSendNotifierProvider);
+    state.setPhase(ChatSendPhase.streamingResponse);
+    await _settle(tester);
+    expect(find.text('回答结束后可用'), findsOneWidget);
+    await tester.tap(route);
+    await _settle(tester);
+    expect(find.text('debug destination'), findsNothing);
+    state.setPhase(ChatSendPhase.idle);
+    await _settle(tester);
+    await tester.tap(route);
+    await _settle(tester);
+    expect(find.text('debug destination'), findsOneWidget);
+  });
+
   testWidgets('settings page renders grouped overview with current values', (
     tester,
   ) async {
@@ -46,18 +178,21 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
+    expect(find.text('Agent 后端'), findsNothing);
+    expect(find.byKey(const ValueKey('agent-backend-settings')), findsNothing);
     expect(find.text('模型与运行时'), findsOneWidget);
     expect(find.text('工具与安全'), findsOneWidget);
     expect(find.text('扩展能力'), findsOneWidget);
     expect(find.text('外观与兼容'), findsOneWidget);
-    expect(find.text('当前 Provider'), findsOneWidget);
+    expect(find.text('模型提供方'), findsOneWidget);
     expect(find.text('主题'), findsOneWidget);
     expect(find.text('模型管理'), findsOneWidget);
+    expect(find.text('精选组件'), findsOneWidget);
     expect(find.text('管理 Skills'), findsOneWidget);
     expect(find.text('测试'), findsOneWidget);
 
     final groupTitle = tester.widget<Text>(find.text('模型与运行时'));
-    expect(groupTitle.style?.fontFamily, 'SourceSerif4');
+    expect(groupTitle.style?.fontFamily, AppTypography.uiFontFamily);
     expect(groupTitle.style?.fontWeight, FontWeight.w500);
     expect(groupTitle.style?.fontSize, 13);
   });
@@ -74,9 +209,64 @@ void main() {
     final headerBottom = tester
         .getRect(find.byKey(const ValueKey('settings-floating-header')))
         .bottom;
-    final firstSectionTop = tester.getTopLeft(find.text('模型与运行时')).dy;
+    final firstSectionTop = tester.getTopLeft(find.text('对话')).dy;
 
     expect(firstSectionTop, greaterThan(headerBottom + 12));
+  });
+
+  testWidgets(
+      'settings opens Skills and the DeepWiki consent without connecting',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = await _buildRepository();
+    var transports = 0;
+    final connection = DeepWikiConnection(
+      settings: repository,
+      createClient: () {
+        transports++;
+        throw StateError('Only pressing Connect may create the client.');
+      },
+    );
+    addTearDown(connection.close);
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      deepWikiConnectionProvider.overrideWithValue(connection),
+    ]);
+
+    final entry = find.text('精选组件');
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(SkillCatalogPage), findsOneWidget);
+    expect(find.text('精选组件'), findsOneWidget);
+    expect(find.text('资料提纲'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('skill-catalog-tab-mcp')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('deep-wiki-connect')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('deep-wiki-entry')));
+    await tester.pumpAndSettle();
+    expect(
+        find.byKey(const ValueKey('deep-wiki-catalog-detail')), findsOneWidget);
+    expect(find.text('核实仓库是否公开'), findsOneWidget);
+    expect(find.text('连接'), findsOneWidget);
+    expect(transports, 0);
+  });
+
+  testWidgets('speech recognition appears only with native iOS support',
+      (tester) async {
+    final repository = await _buildRepository();
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      appleSpeechSupportedPlatformProvider.overrideWithValue(false),
+    ]);
+    expect(find.text('语音识别'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      appleSpeechSupportedPlatformProvider.overrideWithValue(true),
+      useAppleSpeechProvider.overrideWithValue(true),
+    ]);
+    expect(find.text('语音识别'), findsOneWidget);
+    expect(find.text('仅本机'), findsOneWidget);
   });
 
   testWidgets('settings page keeps decorative hero copy removed',
@@ -188,7 +378,7 @@ void main() {
 
     expect(
       find.descendant(
-        of: find.byKey(const ValueKey('settings-row-display-当前 Provider')),
+        of: find.byKey(const ValueKey('settings-row-display-模型提供方')),
         matching: find.byType(SettingsValueBadge),
       ),
       findsNothing,
@@ -206,7 +396,7 @@ void main() {
 
     expect(
       find.descendant(
-        of: find.byKey(const ValueKey('settings-row-display-当前 Model')),
+        of: find.byKey(const ValueKey('settings-row-display-默认模型')),
         matching: find.byType(SettingsValueBadge),
       ),
       findsNothing,
@@ -214,7 +404,7 @@ void main() {
 
     final providerText = tester.widget<Text>(find.text('AIGoCode').first);
     final modelText = tester.widget<Text>(find.text('gpt-5.4').first);
-    final skillText = tester.widget<Text>(find.text('1/2').first);
+    final skillText = tester.widget<Text>(find.text('1/2 已启用').first);
     final executionModeText = tester.widget<Text>(find.text('平衡').first);
     expect(providerText.style?.fontSize, 12);
     expect(modelText.style?.fontSize, 12);
@@ -232,17 +422,131 @@ void main() {
     await _pumpSettingsPage(tester, repository: repository);
 
     final providerRowHeight = tester
-        .getSize(find.byKey(const ValueKey('settings-row-display-当前 Provider')))
+        .getSize(find.byKey(const ValueKey('settings-row-display-模型提供方')))
         .height;
     final connectivityRowHeight = tester
         .getSize(find.byKey(const ValueKey('settings-row-display-连通测试')))
         .height;
-    final connectivityButtonHeight =
-        tester.getSize(find.byKey(const ValueKey('connectivity-test-button')))
-            .height;
+    final connectivityButtonHeight = tester
+        .getSize(find.byKey(const ValueKey('connectivity-test-button')))
+        .height;
 
-    expect(connectivityButtonHeight, lessThanOrEqualTo(24));
-    expect(connectivityRowHeight, lessThanOrEqualTo(providerRowHeight));
+    expect(connectivityButtonHeight, greaterThanOrEqualTo(44));
+    expect(connectivityRowHeight, closeTo(providerRowHeight, 5));
+  });
+
+  testWidgets('the model probe animates in place and clears on failure',
+      (tester) async {
+    await _pumpSettingsPage(tester, repository: await _buildRepository());
+    final row = find.byKey(const ValueKey('settings-row-display-连通测试'));
+    final button = find.byKey(const ValueKey('connectivity-test-button'));
+    final idleHeight = tester.getSize(row).height;
+    final response = Completer<http.Response>();
+    http.runWithClient(
+      tester.widget<TextButton>(button).onPressed!,
+      () => MockClient((_) => response.future),
+    );
+    await tester.pump();
+    expect(find.text('测试中'), findsOneWidget);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+    expect(tester.getSize(row).height, idleHeight);
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+
+    response.complete(http.Response('', 503));
+    await _settle(tester);
+    expect(find.byType(ActionMark), findsNothing);
+    expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+  });
+
+  testWidgets('DSH startup and verification animate only their active row',
+      (tester) async {
+    const channel = MethodChannel('ai_chat/dsh_android_host');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final start = Completer<void>();
+    final verified = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readCredential') return '';
+      expect(call.method, 'start');
+      await start.future;
+      return {
+        'launchUrl': 'http://127.0.0.1/?token=test',
+        'hostId': 'test',
+        'runId': 'run-test'
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _pumpSettingsPage(
+      tester,
+      repository: await _buildRepository(),
+      overrides: [
+        ...labsOverrides(),
+        sharedPreferencesProvider.overrideWithValue(
+          await SharedPreferences.getInstance(),
+        ),
+        dshAndroidHostStatusProvider
+            .overrideWith((ref) async => DshHostStatus.ready),
+        dshConnectionVerificationProvider
+            .overrideWith((ref) => verified.future),
+      ],
+    );
+    final summary = find.byKey(const ValueKey('agent-backend-settings'));
+    await Scrollable.ensureVisible(tester.element(summary), alignment: .45);
+    await _settle(tester);
+    await tester.tap(summary);
+    await _settle(tester);
+    final startButton = find.byKey(const ValueKey('dsh-embedded-start'));
+    await tester.ensureVisible(startButton);
+    await tester.tap(startButton);
+    await tester.pump();
+    final mark = find.byType(ActionMark);
+    final toggle = find.byKey(const ValueKey('dsh-new-chat-switch'));
+    Future<Uint8List> frame() async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const ValueKey('dsh-settings-progress')),
+      );
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final pixels = await image.toByteData();
+        image.dispose();
+        return pixels!.buffer.asUint8List();
+      }))!;
+    }
+
+    Future<void> expectRunning(String title) async {
+      final row = find.ancestor(of: mark, matching: find.byType(SettingsRow));
+      expect(tester.widget<ActionMark>(mark).running, isTrue);
+      expect(tester.widget<SettingsRow>(row).title, title);
+      expect(tester.widget<AppCompactSwitch>(toggle).onChanged, isNull);
+      await tester.ensureVisible(mark);
+      await tester.pump(const Duration(milliseconds: 320));
+      final first = await frame();
+      await tester.pump(const Duration(milliseconds: 360));
+      final next = await frame();
+      expect(next, isNot(orderedEquals(first)));
+      await tester.pump(const Duration(milliseconds: 530));
+      expect(await frame(), isNot(orderedEquals(next)));
+    }
+
+    expect(tester.widget<TextButton>(startButton).onPressed, isNotNull);
+    await expectRunning('端内 DSH');
+
+    start.complete();
+    await _settle(tester);
+    expect(find.text('正在启动端内 DSH'), findsNothing);
+    await expectRunning('正在验证');
+
+    verified.complete();
+    await _settle(tester);
+    expect(mark, findsNothing);
+    expect(find.text('已验证'), findsOneWidget);
+    expect(tester.widget<AppCompactSwitch>(toggle).onChanged, isNotNull);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await _settle(tester);
+    await tester.tap(find.byTooltip('关闭'));
+    await _settle(tester);
+    expect(find.text('DSH'), findsOneWidget);
+    expect(find.text('端内 DSH · 已验证'), findsOneWidget);
   });
 
   testWidgets(
@@ -362,8 +666,11 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
-    expect(find.text('已安装 Skills'), findsOneWidget);
-    expect(find.text('1/2'), findsOneWidget);
+    expect(find.text('已安装 Skills'), findsNothing);
+    final management =
+        find.byKey(const ValueKey('settings-row-shell-管理 Skills'));
+    expect(find.descendant(of: management, matching: find.text('1/2 已启用')),
+        findsOneWidget);
   });
 
   testWidgets(
@@ -402,14 +709,14 @@ void main() {
     );
 
     final overviewRowHeight = tester
-        .getSize(find.byKey(const ValueKey('settings-row-display-已安装 Skills')))
+        .getSize(find.byKey(const ValueKey('settings-row-shell-管理 Skills')))
         .height;
     final toggleRowHeight = tester
         .getSize(find.byKey(const ValueKey('settings-row-display-重复调用时重载')))
         .height;
-    final toggleHeight =
-        tester.getSize(find.byKey(const ValueKey('duplicate-invocation-toggle')))
-            .height;
+    final toggleHeight = tester
+        .getSize(find.byKey(const ValueKey('duplicate-invocation-toggle')))
+        .height;
 
     expect(toggleHeight, lessThanOrEqualTo(22));
     expect(toggleRowHeight, lessThanOrEqualTo(overviewRowHeight));
@@ -423,8 +730,8 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
-    final providerTitle = tester.widget<Text>(find.text('当前 Provider'));
-    final modelTitle = tester.widget<Text>(find.text('当前 Model'));
+    final providerTitle = tester.widget<Text>(find.text('模型提供方'));
+    final modelTitle = tester.widget<Text>(find.text('默认模型'));
     expect(providerTitle.style?.fontWeight, FontWeight.w400);
     expect(modelTitle.style?.fontWeight, FontWeight.w400);
     expect(providerTitle.style?.fontSize, 14);
@@ -445,6 +752,60 @@ void main() {
     expect(find.text('测试当前模型'), findsNothing);
   });
 
+  testWidgets('permission groups expose every tool in place on narrow screens',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final repository = await _buildRepository();
+    const longName =
+        'zz_very_long_tool_name_that_must_remain_fully_identifiable';
+    for (final name in ['a', 'b', 'c', longName]) {
+      await repository.addTrustedToolName(name);
+      await repository.addBlockedToolName('blocked_$name');
+    }
+    await _pumpSettingsPage(tester, repository: repository);
+    final trusted = find.text('长期授权工具');
+    final blocked = find.text('已阻止工具');
+    expect(find.text(longName), findsNothing);
+    expect(find.text('blocked_$longName'), findsNothing);
+    expect(find.text('4 项'), findsNWidgets(2));
+
+    await tester.ensureVisible(trusted);
+    await tester.tap(trusted);
+    await _settle(tester);
+    expect(find.text(longName), findsOneWidget);
+    expect(find.text('blocked_$longName'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    final remove = find.byKey(const ValueKey('remove-trusted-$longName'));
+    await tester.ensureVisible(remove);
+    expect(tester.getSize(remove).shortestSide, greaterThanOrEqualTo(44));
+    expect(find.byTooltip('撤销 $longName 的长期授权'), findsOneWidget);
+    await tester.tap(remove);
+    await _settle(tester);
+    expect(await repository.getTrustedToolNames(), {'a', 'b', 'c'});
+    expect(await repository.getBlockedToolNames(), hasLength(4));
+    expect(
+        tester
+            .widget<SettingsRow>(
+                find.ancestor(of: trusted, matching: find.byType(SettingsRow)))
+            .onTap,
+        isNull);
+
+    await tester.ensureVisible(blocked);
+    await tester.tap(blocked);
+    await _settle(tester);
+    expect(find.byTooltip('解除对 blocked_$longName 的阻止'), findsOneWidget);
+    await tester.tap(blocked);
+    await _settle(tester);
+    expect(find.text('blocked_$longName'), findsNothing);
+    expect(await repository.getBlockedToolNames(), hasLength(4));
+  });
+
   testWidgets('settings page removes trusted and blocked tools inline', (
     tester,
   ) async {
@@ -457,15 +818,16 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
-    await tester
-        .ensureVisible(find.byKey(const ValueKey('remove-trusted-create_reminder')));
+    await tester.ensureVisible(
+        find.byKey(const ValueKey('remove-trusted-create_reminder')));
     await tester
         .tap(find.byKey(const ValueKey('remove-trusted-create_reminder')));
     await _settle(tester);
 
     expect(find.text('create_reminder'), findsNothing);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('remove-blocked-delete')));
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('remove-blocked-delete')));
     await tester.tap(find.byKey(const ValueKey('remove-blocked-delete')));
     await _settle(tester);
 
@@ -515,7 +877,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.bySemanticsLabel('正在载入设置'), findsOneWidget);
+    expect(find.byType(ActionMark), findsOneWidget);
     expect(find.text('模型与运行时'), findsNothing);
     expect(tester.takeException(), isNull);
 
@@ -526,6 +889,7 @@ void main() {
 
     expect(find.text('模型与运行时'), findsOneWidget);
     expect(find.text('工具与安全'), findsOneWidget);
+    expect(find.text('正在载入设置'), findsNothing);
   });
 }
 
@@ -570,10 +934,12 @@ Future<AppSettingsRepository> _buildRepository() async {
 Future<void> _pumpSettingsPage(
   WidgetTester tester, {
   required AppSettingsRepository repository,
+  List<Override> overrides = const [],
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        ...overrides,
         appSettingsRepositoryProvider.overrideWithValue(repository),
         skillRuntimeServiceProvider.overrideWithValue(
           _FakeSkillRuntimeService(
@@ -605,6 +971,10 @@ Future<void> _pumpSettingsPage(
       child: MaterialApp(
         theme: AppTheme.light(),
         home: const SettingsPage(),
+        routes: {
+          RouteConstant.debugHubPage: (_) =>
+              const Scaffold(body: Text('debug destination')),
+        },
       ),
     ),
   );

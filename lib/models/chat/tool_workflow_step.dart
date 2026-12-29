@@ -70,6 +70,11 @@ class ToolWorkflowStep {
 
   /// Whether the UI should expose confirmation actions for this step.
   bool get showsConfirmationActions {
+    if (status == ToolWorkflowStepStatus.cancelled ||
+        status == ToolWorkflowStepStatus.failed ||
+        status == ToolWorkflowStepStatus.completed) {
+      return false;
+    }
     if (requiresConfirmation) {
       return true;
     }
@@ -81,6 +86,7 @@ class ToolWorkflowStep {
     switch (toolName.trim()) {
       case 'search_chat_history':
       case 'web_search':
+      case 'image_search':
       case 'fetch_webpage':
       case 'LS':
       case 'Glob':

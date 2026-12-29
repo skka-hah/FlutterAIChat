@@ -136,25 +136,29 @@ void expectStepSequence(
   if (state.steps.isEmpty) {
     return;
   }
-  final firstStepIndex = state.steps.first.stepIndex;
-  for (var index = 0; index < state.steps.length; index += 1) {
+  // Each persisted turn owns its step counter, including a continuation.
+  final nextIndex = <int, int>{};
+  for (final step in state.steps) {
     expect(
-      state.steps[index].stepIndex,
-      firstStepIndex + index,
-      reason: 'Expected stepIndex to stay contiguous.',
+      step.stepIndex,
+      nextIndex[step.turnId] ?? step.stepIndex,
+      reason: 'Expected stepIndex to stay contiguous in turn ${step.turnId}.',
     );
+    nextIndex[step.turnId] = step.stepIndex + 1;
   }
 }
 
 void expectProviderIdsAligned(ChatSendLiveStateSnapshot state) {
   final turn = state.latestTurn;
   expect(turn, isNotNull, reason: 'Expected at least one persisted turn.');
-  final providerState = turn!.providerStateJson ?? const <String, dynamic>{};
-  final turnResponseId = providerState['response_id'];
-  if (turnResponseId == null) {
-    return;
-  }
+  final requiresIds = {
+    for (final owner in state.turns)
+      if (owner.providerStateJson?['response_id'] != null) owner.id,
+  };
   for (final step in state.steps) {
+    if (!requiresIds.contains(turn!.id) && !requiresIds.contains(step.turnId)) {
+      continue;
+    }
     expect(
       step.providerResponseId,
       isNotEmpty,

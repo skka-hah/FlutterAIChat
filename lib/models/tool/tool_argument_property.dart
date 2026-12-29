@@ -27,6 +27,12 @@ class ToolArgumentProperty {
   /// Item schema when this field is an array.
   final ToolArgumentProperty? items;
 
+  /// Minimum number of items in a supplied array.
+  final int? minItems;
+
+  /// Maximum number of items accepted by the handler before deduplication.
+  final int? maxItems;
+
   /// Whether nested object fields may accept unspecified keys.
   final bool? additionalProperties;
 
@@ -39,6 +45,8 @@ class ToolArgumentProperty {
     this.properties,
     this.required,
     this.items,
+    this.minItems,
+    this.maxItems,
     this.additionalProperties,
   });
 
@@ -83,6 +91,8 @@ class ToolArgumentProperty {
         },
       if (required != null && required!.isNotEmpty) 'required': required,
       if (items != null) 'items': items!.toJsonSchema(locale: locale),
+      if (type == 'array' && minItems != null) 'minItems': minItems,
+      if (type == 'array' && maxItems != null) 'maxItems': maxItems,
       if (additionalProperties != null)
         'additionalProperties': additionalProperties,
     };

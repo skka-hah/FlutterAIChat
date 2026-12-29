@@ -46,6 +46,31 @@ void main() {
       );
     });
 
+    test('DeepWiki needs live permission even when trusted', () async {
+      const definition = ToolDefinition(name: 'deepwiki_read_structure');
+      var available = false;
+      final policy = ToolPolicyService(
+        repository: repository,
+        isDeepWikiAvailable: () async => available,
+      );
+      await policy.trustTool(definition.name);
+      expect((await policy.resolveToolAccess(definition)).isVisibleToPlanner,
+          isFalse);
+      available = true;
+      final connected = await policy.resolveToolAccess(definition);
+      expect(connected.isVisibleToPlanner, isTrue);
+      expect(connected.executionDecision, ToolPolicyDecision.autoRun);
+      await policy.blockTool(definition.name);
+      expect((await policy.resolveToolAccess(definition)).executionDecision,
+          ToolPolicyDecision.blocked);
+      await policy.unblockTool(definition.name);
+      available = false;
+      expect((await policy.resolveToolAccess(definition)).isVisibleToPlanner,
+          isFalse);
+      expect((await service.resolveToolAccess(definition)).isVisibleToPlanner,
+          isFalse);
+    });
+
     test('balanced mode requires confirmation for side-effect tools', () async {
       const reminderTool = ToolDefinition(
         name: 'create_reminder',
@@ -213,6 +238,27 @@ void main() {
       expect(blockedAccess.executionPolicyLabel, 'blocked');
     });
 
+    test('image search requires a configured search provider and honors blocks',
+        () async {
+      const tool = ToolDefinition(name: 'image_search');
+      expect(
+          (await service.resolveToolAccess(tool)).isVisibleToPlanner, isFalse);
+      final configured = ToolPolicyService(
+          repository:
+              AppSettingsRepository(await SharedPreferences.getInstance(),
+                  localDefaultsLoader: () async => const LlmLocalDefaults(
+                        additionalConfig: {'web_search.tavily_api_key': 'test'},
+                      )));
+      expect((await configured.resolveToolAccess(tool)).isVisibleToPlanner,
+          isTrue);
+      for (final name in ['web_search', 'image_search']) {
+        await configured.blockTool(name);
+        expect((await configured.resolveToolAccess(tool)).isVisibleToPlanner,
+            isFalse);
+        await configured.unblockTool(name);
+      }
+    });
+
     test('generate_image is hidden from planner without image capable model',
         () async {
       const generateImageTool = ToolDefinition(
@@ -267,6 +313,5 @@ void main() {
       expect(access.executionDecision, ToolPolicyDecision.autoRun);
       expect(access.isVisibleToPlanner, isTrue);
     });
-
   });
 }

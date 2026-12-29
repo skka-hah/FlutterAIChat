@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_interaction_providers.dart';
+import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -46,8 +48,8 @@ void main() {
     );
 
     expect(find.text('Which storage layer should we use?'), findsOneWidget);
-    expect(find.text('继续当前回合所需信息'), findsOneWidget);
-    expect(find.text('问题 1 / 1'), findsOneWidget);
+    expect(find.text('Storage'), findsOneWidget);
+    expect(find.text('Local relational store'), findsOneWidget);
     await tester.tap(find.text('SQLite'));
     await tester.pump();
 
@@ -63,6 +65,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -76,7 +79,7 @@ void main() {
                       'header': 'Storage',
                       'question': 'Which storage layer should we use?',
                       'multiSelect': false,
-                      'options': [],
+                      'options': [{'label': 'SQLite', 'description': ''}],
                     },
                   ],
                   'agentTurnId': 42,
@@ -88,13 +91,13 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Other'));
+    await tester.tap(find.text('其他'));
     await tester.pump();
 
     expect(find.byType(TextField), findsOneWidget);
   });
 
-  testWidgets('multi-question card shows progress and next action', (
+  testWidgets('multi-question form shows only the current item and next action', (
     tester,
   ) async {
     final container = ProviderContainer();
@@ -104,6 +107,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -140,7 +144,8 @@ void main() {
       ),
     );
 
-    expect(find.text('问题 1 / 2'), findsOneWidget);
+    expect(find.text('Storage'), findsOneWidget);
+    expect(find.text('Offline'), findsNothing);
     expect(find.text('下一题'), findsOneWidget);
     expect(find.text('提交并继续'), findsNothing);
     expect(find.text('跳过'), findsOneWidget);
@@ -162,6 +167,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -196,18 +202,25 @@ void main() {
       ),
     );
 
-    expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-      isNull,
-    );
+    final next = find.text('下一题');
+    expect(tester.getSemantics(next),
+        containsSemantics(hasEnabledState: true, isEnabled: false));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Which storage layer should we use?'), findsOneWidget);
+    expect(find.text('Do we need offline mode?'), findsNothing);
 
     await tester.tap(find.text('SQLite'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
+    expect(tester.getSemantics(next), containsSemantics(hasTapAction: true));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Do we need offline mode?'), findsOneWidget);
+    final draft = container.read(questionCardDraftsProvider)[430];
+    expect(draft?.currentQuestionIndex, 1);
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-      isNotNull,
-    );
+        draft?.selectedOptionLabelsByQuestionId['storage_layer'], ['SQLite']);
   });
 
   testWidgets('last question shows submit action instead of next action', (
@@ -225,6 +238,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -257,7 +271,8 @@ void main() {
       ),
     );
 
-    expect(find.text('问题 2 / 2'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(find.text('Storage'), findsNothing);
     expect(find.text('提交并继续'), findsOneWidget);
     expect(find.text('下一题'), findsNothing);
   });
@@ -270,6 +285,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -305,7 +321,8 @@ void main() {
     await tester.tap(find.text('跳过'));
     await tester.pump();
 
-    expect(find.text('问题 2 / 2'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(find.text('Storage'), findsNothing);
     expect(find.text('Do we need offline mode?'), findsOneWidget);
   });
 
@@ -327,6 +344,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ListView(
               children: [
@@ -376,6 +394,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: AskUserQuestionCard(
               message: ChatMessage(
@@ -432,6 +451,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: ListView(
               children: [

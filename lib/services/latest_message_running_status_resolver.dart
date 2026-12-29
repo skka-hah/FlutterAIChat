@@ -38,6 +38,8 @@ class LatestMessageRunningStatusResolver {
     switch (sendPhase) {
       case ChatSendPhase.idle:
         return null;
+      case ChatSendPhase.queued:
+        return const LatestMessageRunningStatusPresentation(text: '等待执行额度');
       case ChatSendPhase.preparing:
         final override = statusTextOverride?.trim();
         if (override != null && override.isNotEmpty) {
@@ -205,8 +207,12 @@ class LatestMessageRunningStatusResolver {
     switch (toolName.trim()) {
       case 'web_search':
         return '正在联网搜索';
+      case 'image_search':
+        return '正在搜索图片';
       case 'fetch_webpage':
         return '正在读取网页';
+      case 'create_application':
+        return '正在创建应用';
       case 'Read':
         return '正在读取文件';
       case 'LS':

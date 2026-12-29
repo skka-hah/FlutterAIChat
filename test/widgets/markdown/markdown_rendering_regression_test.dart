@@ -1,7 +1,6 @@
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/markdown/markdown_widget_impl.dart';
-import 'package:ai_chat/widgets/markdown/table_edge_fade_scroll_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -60,13 +59,13 @@ void main() {
     });
 
     testWidgets(
-      'FlutterMarkdownImpl renders a GFM table through TableEdgeFadeScrollShell',
+      'wide GFM tables keep formatted cells reachable by horizontal drag',
       (tester) async {
         const data = '''
-| name | qty |
-|------|-----|
-| **apple** | `3` |
-| pear      | 2   |
+| name | variety | region | category | code |
+|------|---------|--------|----------|------|
+| **apple** | Braeburn | South Island | Orchard fruit | `A17` |
+| pear | Bartlett | Central Valley | Orchard fruit | B24 |
 ''';
 
         await tester.pumpWidget(
@@ -74,17 +73,27 @@ void main() {
             theme: AppTheme.light(),
             home: const Scaffold(
               body: SingleChildScrollView(
-                child: FlutterMarkdownImpl(data: data),
+                child: SizedBox(
+                    width: 280, child: FlutterMarkdownImpl(data: data)),
               ),
             ),
           ),
         );
         await tester.pump();
 
-        expect(find.byType(TableEdgeFadeScrollShell), findsOneWidget);
-        expect(find.byType(Table), findsOneWidget);
-        expect(find.textContaining('apple'), findsWidgets);
-        expect(find.textContaining('**apple**'), findsNothing);
+        final first = find.text('apple', findRichText: true);
+        final last = find.text('A17', findRichText: true);
+        expect(first.hitTestable(), findsOneWidget);
+        expect(last.hitTestable(), findsNothing);
+        expect(
+            find.textContaining('**apple**', findRichText: true), findsNothing);
+        expect(find.textContaining('`A17`', findRichText: true), findsNothing);
+
+        final width = tester.getSize(find.byType(FlutterMarkdownImpl)).width;
+        await tester.drag(first, Offset(-width * 2, 0));
+        await tester.pumpAndSettle();
+        expect(last.hitTestable(), findsOneWidget);
+        expect(first.hitTestable(), findsNothing);
       },
     );
   });

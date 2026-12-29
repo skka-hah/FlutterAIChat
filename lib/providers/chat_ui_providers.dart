@@ -1,7 +1,7 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
-import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
@@ -9,32 +9,62 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/models/debug/debug_test_case.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
-import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
-import 'package:ai_chat/controllers/composer_document_controller.dart';
-import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/conversation_files_provider.dart';
+import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/chat_timeline_projection_service.dart';
+import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
 import 'package:ai_chat/services/latest_message_running_status_resolver.dart';
 import 'package:ai_chat/services/runtime_streaming_preview_projector.dart';
 import 'package:ai_chat/services/turn_projection_dispatcher.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-// 正在自动摘要状态提供者
-final isAutoSummarizingProvider = StateProvider<bool>((ref) => false);
+export 'composer_draft_providers.dart';
 
 // 加载更多状态提供者
 final isLoadingMoreProvider = StateProvider<bool>((ref) => false);
 
 // 是否有更多消息提供者
 final hasMoreMessagesProvider = StateProvider<bool>((ref) => true);
+
+/// One navigation request. A fresh object also distinguishes repeated jumps
+/// to the same message from an outstanding async lookup.
+class ChatHistoryTarget {
+  const ChatHistoryTarget(this.groupId, this.messageId,
+      {required this.restoring, this.ready = false});
+
+  /// Session that owns the persisted message.
+  final int groupId;
+
+  /// Stable message identity, independent of timeline row indices.
+  final int messageId;
+
+  /// Restorations do not call attention to the row.
+  final bool restoring;
+
+  /// The page containing the requested row is available for layout.
+  final bool ready;
+}
+
+/// Cleared by the timeline when the requested row has been positioned.
+final chatHistoryTargetProvider =
+    StateProvider<ChatHistoryTarget?>((ref) => null);
+
+/// A recovery action opens the same top picker as tapping the current model.
+/// Only the visible conversation observes its own request.
+final modelPickerRequestProvider =
+    StateProvider.autoDispose.family<int, int?>((ref, groupId) => 0);
 
 // 初始化状态提供者
 final isInitializingProvider = StateProvider<bool>((ref) => true);
@@ -46,22 +76,9 @@ final scrollControllerProvider = Provider<ScrollController>((ref) {
   return controller;
 });
 
-// 文本控制器提供者
-final textControllerProvider = Provider<TextEditingController>((ref) {
-  final controller = ComposerTextEditingController();
-  ref.onDispose(() => controller.dispose());
-  return controller;
-});
-
-final composerDocumentControllerProvider =
-    Provider<ComposerDocumentController>((ref) {
-  final controller = ComposerDocumentController();
-  ref.onDispose(controller.dispose);
-  return controller;
-});
-
-final composerAttachmentsProvider =
-    StateProvider<List<ChatAttachment>>((ref) => const <ChatAttachment>[]);
+/// One-shot navigation signal observed only by the mounted timeline.
+final scrollToLatestRequestProvider =
+    StateProvider.autoDispose<int>((ref) => 0);
 
 /// Measured height of the bottom overlay host that sits above the timeline.
 /// The message list consumes this to keep the latest content clear of the
@@ -96,15 +113,22 @@ final voiceInputControllerProvider = Provider<VoiceInputController?>((ref) {
     return null;
   }
 
+  final draft = ref.watch(activeComposerDraftProvider);
   final controller = VoiceInputController(
     textController: ref.watch(textControllerProvider),
     speechInputConfig: speechInputConfig,
     speechToTextService: speechToTextService,
     audioCaptureService: audioCaptureService,
   );
-  ref.onDispose(controller.dispose);
   ref.onDispose(() {
-    unawaited(controller.close());
+    final original = controller.inputBeforeRecording;
+    if (original != null) {
+      final preview = controller.textController.text;
+      // Finish detaching the old field before its listeners see the rollback.
+      scheduleMicrotask(() => draft.discardSpeech(original, preview));
+    }
+    controller.dispose();
+    unawaited(controller.close(closeServices: false));
   });
   return controller;
 });
@@ -165,19 +189,40 @@ final activeSendCancellationProvider =
     StateProvider<Future<void> Function()?>((ref) => null);
 
 /// Runtime-only assistant draft that belongs to the active turn/stage.
-final runtimeAssistantDraftProvider =
-    StateProvider<RuntimeAssistantDraft?>((ref) => null);
+final runtimeAssistantDraftProvider = Provider<RuntimeAssistantDraft?>((ref) {
+  return ref.watch(runtimeAssistantDraftForGroupProvider(
+      ref.watch(currentGroupProvider)?.id));
+});
+
+/// A reasoning draft follows its conversation while selection changes.
+final runtimeAssistantDraftForGroupProvider =
+    StateProvider.family<RuntimeAssistantDraft?, int?>((ref, groupId) => null);
 
 /// Runtime-only structured preview state used by projection/UI consumers.
-final runtimeStreamingPreviewStateProvider = StateNotifierProvider<
-    RuntimeStreamingPreviewController, RuntimeStreamingPreviewState>((ref) {
-  return RuntimeStreamingPreviewController(ref);
+final runtimeStreamingPreviewForGroupProvider = StateNotifierProvider.family<
+    RuntimeStreamingPreviewController,
+    RuntimeStreamingPreviewState,
+    int?>((ref, groupId) {
+  return RuntimeStreamingPreviewController(ref, groupId: groupId);
+});
+
+final runtimeStreamingPreviewStateProvider =
+    Provider<RuntimeStreamingPreviewState>((ref) {
+  return ref.watch(runtimeStreamingPreviewForGroupProvider(
+      ref.watch(currentGroupProvider)?.id));
+});
+
+final selectedRuntimeStreamingPreviewNotifierProvider =
+    Provider<RuntimeStreamingPreviewController>((ref) {
+  return ref.watch(runtimeStreamingPreviewForGroupProvider(
+          ref.watch(currentGroupProvider)?.id)
+      .notifier);
 });
 
 /// Shared serialized commit pipeline for runtime preview and truth events.
 final turnProjectionDispatcherProvider =
-    Provider<TurnProjectionDispatcher>((ref) {
-  return TurnProjectionDispatcher(ref);
+    Provider.family<TurnProjectionDispatcher, int?>((ref, groupId) {
+  return TurnProjectionDispatcher(ref, groupId);
 });
 
 /// Pair of the message that currently owns the confirmation step and the
@@ -192,34 +237,133 @@ class PendingToolConfirmation {
   final ToolInvocation invocation;
 }
 
-/// Single projection snapshot used by timeline widgets and waiting-state
-/// providers so they consume one consistent derived view.
-final chatTimelineProjectionProvider = Provider<ChatTimelineProjection>((ref) {
-  final groupId = ref.watch(currentGroupProvider)?.id;
+// Select only what can change a timeline row. The raw preview still receives
+// every event, including source bytes needed by the inspector. Unchanged
+// blocks keep their identity when the streaming projector appends a delta.
+class _TimelinePreview {
+  _TimelinePreview(this.state) {
+    const parser = RuntimeArtifactPreviewParser();
+    for (final message in state.messages) {
+      _visible.add((
+        message.messageId,
+        message.createdAt,
+        message.responseId,
+        message.streamTraceId,
+        message.streamTurnId,
+        message.isCompleted,
+      ));
+      for (final block in message.blocks) {
+        if (RuntimeArtifactPreviewParser.isApplication(block)) {
+          // The application has no inline source. Only its lifecycle changes
+          // the status row, even when a long script arrives one token at a time.
+          _visible.add((
+            block.contentBlockId,
+            block.toolUseId,
+            block.createdAt,
+            block.isCompleted
+          ));
+          continue;
+        }
+        final preview = block.isCompleted
+            ? null
+            : parser.parse(
+                message: message,
+                block: block,
+                turnId: message.streamTurnId ?? message.messageId,
+                includePartialHtml: false,
+              );
+        if (preview != null && preview.type == ArtifactType.html) {
+          // A backend can replace a snapshot with different markup of the
+          // same length. Compare the drawable prefix, excluding script tails.
+          final end =
+              RuntimeArtifactPreviewParser.htmlPreviewBoundary(block.text);
+          _visible.add((
+            preview.entryId,
+            preview.artifactId,
+            preview.providerCallId,
+            preview.createdAt,
+            preview.title,
+            end < 0 ? '' : block.text.substring(0, end),
+          ));
+        } else {
+          _visible.add(block);
+        }
+      }
+    }
+  }
+
+  final RuntimeStreamingPreviewState state;
+  final _visible = <Object>[];
+
+  @override
+  bool operator ==(Object other) =>
+      other is _TimelinePreview && listEquals(_visible, other._visible);
+
+  @override
+  int get hashCode => Object.hashAll(_visible);
+}
+
+// A message edit publishes a fresh list even when an individual message
+// object is reused. Preview-only updates should never re-read that history.
+final _timelineHistoryProvider = Provider<ProjectTimeline>((ref) {
+  final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
   final messages = ref.watch(messagesProvider);
-  final runtimeDraft = ref.watch(runtimeAssistantDraftProvider);
-  final runtimePreviewState = ref.watch(runtimeStreamingPreviewStateProvider);
-  return ref.watch(chatTimelineProjectionServiceProvider).build(
-        messages: messages,
+  final lifecycle =
+      groupId == null || !messages.any(ApplicationLifecycle.affectsApplications)
+          ? null
+          : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
+  return ref.watch(chatTimelineProjectionServiceProvider).prepareHistory(
         groupId: groupId,
-        runtimeDraft: runtimeDraft,
-        runtimePreviewState: runtimePreviewState,
+        applicationLifecycle: lifecycle,
+        messages: messages,
       );
 });
 
-/// Returns the latest unresolved ask-user-question prompt so the timeline can
-/// render it as the active interactive card while older/resolved prompts stay
-/// compact.
-final activeAskUserQuestionMessageProvider = Provider<ChatMessage?>((ref) {
-  return ref.watch(chatTimelineProjectionProvider).activeAskUserQuestionMessage;
+/// Single projection snapshot used by timeline widgets and waiting-state
+/// providers so they consume one consistent derived view.
+final chatTimelineProjectionProvider = Provider<ChatTimelineProjection>((ref) {
+  final project = ref.watch(_timelineHistoryProvider);
+  final runtimeDraft = ref.watch(runtimeAssistantDraftProvider);
+  final runtimePreviewState = ref
+      .watch(
+        runtimeStreamingPreviewStateProvider.select(_TimelinePreview.new),
+      )
+      .state;
+  return project(
+    runtimeDraft: runtimeDraft,
+    runtimePreviewState: runtimePreviewState,
+  );
 });
 
-/// Returns the latest unresolved tool confirmation so the page can render a
-/// single bottom confirmation bar outside the timeline cards.
+/// A detached historical page has no live preview. Keep the real latest
+/// projection available for confirmations, active status and background work.
+final visibleTimelineProjectionProvider =
+    Provider.autoDispose<ChatTimelineProjection>((ref) {
+  final window = ref.watch(readingWindowProvider);
+  if (window == null) return ref.watch(chatTimelineProjectionProvider);
+  final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
+  final lifecycle = groupId == null ||
+          !window.messages.any(ApplicationLifecycle.affectsApplications)
+      ? null
+      : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
+  return ref.watch(savedTimelineServiceProvider).build(
+        groupId: groupId,
+        applicationLifecycle: lifecycle,
+        messages: window.messages,
+      );
+});
+
+/// Latest unresolved question for the independent decision panel.
+final activeAskUserQuestionMessageProvider = Provider<ChatMessage?>((ref) {
+  return ref.watch(chatTimelineProjectionProvider
+      .select((projection) => projection.activeAskUserQuestionMessage));
+});
+
+/// Live authorization request for the same panel, independent of history paging.
 final activePendingToolConfirmationProvider =
     Provider<PendingToolConfirmation?>((ref) {
-  final projected =
-      ref.watch(chatTimelineProjectionProvider).pendingToolConfirmation;
+  final projected = ref.watch(chatTimelineProjectionProvider
+      .select((projection) => projection.pendingToolConfirmation));
   if (projected == null) {
     return null;
   }
@@ -301,7 +445,7 @@ final activeTurnStatusFloatingVisibilityProvider = Provider<bool>((ref) {
 
 class RuntimeStreamingPreviewController
     extends StateNotifier<RuntimeStreamingPreviewState> {
-  RuntimeStreamingPreviewController(this._ref)
+  RuntimeStreamingPreviewController(this._ref, {this.groupId})
       : _projector = RuntimeStreamingPreviewProjector(
           onEventConsumed: (message, event, timestamp) {
             final traceId = message.streamTraceId?.trim();
@@ -312,7 +456,9 @@ class RuntimeStreamingPreviewController
                 turnId.isEmpty) {
               return;
             }
-            _ref.read(streamingTraceRecorderProvider.notifier).recordStage(
+            _ref
+                .read(streamingTraceRecorderForGroupProvider(groupId).notifier)
+                .recordStage(
               traceId: traceId,
               turnId: turnId,
               stage: StreamingTraceStage.previewEventConsumed,
@@ -332,6 +478,7 @@ class RuntimeStreamingPreviewController
   static const Duration _minPublishInterval = Duration(milliseconds: 33);
 
   final Ref _ref;
+  final int? groupId;
   final RuntimeStreamingPreviewProjector _projector;
   Timer? _flushTimer;
   DateTime? _lastPublishedAt;
@@ -340,34 +487,6 @@ class RuntimeStreamingPreviewController
   void publish(StreamingMessageEvent event) {
     if (!mounted) {
       return;
-    }
-
-    // Log tool_use events for artifact diagnosis
-    if (event is StreamingContentBlockStartEvent &&
-        event.blockType == StreamingContentBlockType.toolUse) {
-      Logger.temp(
-        'RuntimeStreamingPreviewController',
-        'tool_use block started',
-        reason: 'diagnose streaming performance',
-        data: {
-          'messageId': event.messageId,
-          'contentBlockId': event.contentBlockId,
-          'toolName': event.toolName,
-        },
-      );
-    }
-    if (event is StreamingContentBlockDeltaEvent &&
-        event.deltaType == StreamingContentDeltaType.inputJson) {
-      Logger.temp(
-        'RuntimeStreamingPreviewController',
-        'inputJson delta received',
-        reason: 'diagnose streaming performance',
-        data: {
-          'messageId': event.messageId,
-          'contentBlockId': event.contentBlockId,
-          'valueLength': event.value.length,
-        },
-      );
     }
 
     final now = DateTime.now();
@@ -406,7 +525,8 @@ class RuntimeStreamingPreviewController
       return;
     }
 
-    final recorder = _ref.read(streamingTraceRecorderProvider.notifier);
+    final recorder =
+        _ref.read(streamingTraceRecorderForGroupProvider(groupId).notifier);
     if (event is StreamingContentBlockStartEvent &&
         event.blockType == StreamingContentBlockType.toolUse) {
       final toolName = event.toolName?.trim();
@@ -481,6 +601,17 @@ class RuntimeStreamingPreviewController
     }
   }
 
+  /// Replace the session preview with a backend-projected preview snapshot.
+  void replaceSnapshot(RuntimeStreamingPreviewState preview) {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _pendingPublishedEventCount = 0;
+    _lastPublishedAt = DateTime.now();
+    _projector.clear();
+    if (!mounted) return;
+    state = preview;
+  }
+
   void removeMessage(String messageId) {
     _flushTimer?.cancel();
     _flushTimer = null;
@@ -508,20 +639,6 @@ class RuntimeStreamingPreviewController
     final eventCount = _pendingPublishedEventCount;
     _pendingPublishedEventCount = 0;
 
-    Logger.temp(
-      'RuntimeStreamingPreviewController',
-      'state flushed',
-      reason: 'diagnose streaming performance',
-      data: {
-        'eventCount': eventCount,
-        'messageCount': newState.messages.length,
-        'totalBlocks': newState.messages.fold<int>(
-          0,
-          (sum, msg) => sum + msg.blocks.length,
-        ),
-      },
-    );
-
     state = newState;
 
     final tracedMessage = newState.messages
@@ -537,7 +654,9 @@ class RuntimeStreamingPreviewController
         traceId.isNotEmpty &&
         turnId != null &&
         turnId.isNotEmpty) {
-      _ref.read(streamingTraceRecorderProvider.notifier).recordStage(
+      _ref
+          .read(streamingTraceRecorderForGroupProvider(groupId).notifier)
+          .recordStage(
         traceId: traceId,
         turnId: turnId,
         stage: StreamingTraceStage.previewStateCommitted,

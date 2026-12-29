@@ -4,6 +4,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_chat/main.dart' as app;
 
 void main() {
+  test('non-debug routes reject debug pages by name, path and fragment', () {
+    for (final route in [
+      RouteConstant.testPage,
+      RouteConstant.debugHubPage,
+      RouteConstant.componentMotionDebugPage,
+      RouteConstant.layoutDebugPage,
+      RouteConstant.webviewDebugPage,
+    ]) {
+      expect(app.debugResolveInitialRouteForTest(route), route);
+      expect(app.debugResolveInitialRouteForTest(route, debug: false),
+          RouteConstant.chatPage);
+      for (final uri in [Uri(path: route), Uri(fragment: route)]) {
+        expect(app.debugResolveInitialRouteFromUriForTest(uri, debug: false),
+            RouteConstant.chatPage);
+      }
+    }
+    expect(
+        app.debugResolveInitialRouteForTest(RouteConstant.settingsPage,
+            debug: false),
+        RouteConstant.settingsPage);
+  });
+
   test('resolve initial route prefers a valid browser route', () {
     expect(
       app.debugResolveInitialRouteForTest(RouteConstant.settingsPage),

@@ -1,22 +1,23 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import '../../models/skill/installed_skill_record.dart';
+import '../../models/skill/skill_catalog_entry.dart';
 import '../../models/skill/skill_descriptor.dart';
 import 'skill_frontmatter_parser.dart';
 import 'skill_storage_service.dart';
 
+/// Metadata and invalid packages found during one scan of the installed root.
 class SkillIndexResult {
-  final List<SkillDescriptor> descriptors;
+  final List<SkillCatalogEntry> entries;
   final List<InstalledSkillRecord> invalidRecords;
 
-  const SkillIndexResult({
-    required this.descriptors,
-    required this.invalidRecords,
-  });
+  const SkillIndexResult({required this.entries, required this.invalidRecords});
 }
 
+/// Discovers skill frontmatter without loading the Markdown instructions.
 class SkillIndexService {
   SkillIndexService({
     required SkillStorageService storageService,
@@ -28,82 +29,124 @@ class SkillIndexService {
   final SkillFrontmatterParser _frontmatterParser;
 
   Future<SkillIndexResult> loadIndex({
-    Set<String>? enabledSkillIds,
+    Set<String> disabledSkillIds = const {},
   }) async {
-    final installedDirectory = await _storageService.installedSkillsDirectory();
-    if (!await installedDirectory.exists()) {
-      return const SkillIndexResult(
-        descriptors: [],
-        invalidRecords: [],
-      );
-    }
-
-    final descriptors = <SkillDescriptor>[];
-    final invalidRecords = <InstalledSkillRecord>[];
-    final children = installedDirectory
-        .listSync()
+    final directory = await _storageService.installedSkillsDirectory();
+    final entries = <SkillCatalogEntry>[];
+    final invalid = <InstalledSkillRecord>[];
+    final ids = <String>{};
+    final children = directory
+        .listSync(followLinks: false)
         .whereType<Directory>()
-        .toList(growable: false)
+        .toList()
       ..sort((a, b) => a.path.compareTo(b.path));
-
     for (final child in children) {
-      final skillId = _normalizeSkillId(p.basename(child.path));
-      final skillFile = File(p.join(child.path, 'SKILL.md'));
-      if (!skillFile.existsSync()) {
-        invalidRecords.add(
-          InstalledSkillRecord(
-            skillId: skillId,
-            status: InstalledSkillStatus.invalid,
-            installNotes: 'Missing SKILL.md.',
-          ),
-        );
+      final folder = p.basename(child.path);
+      final id = normalizeSkillId(folder);
+      try {
+        if (id.isEmpty || ids.contains(id)) {
+          throw const SkillFrontmatterFormatException(
+              'Missing or duplicate skill ID.');
+        }
+        final file = File(p.join(child.path, 'SKILL.md'));
+        final metadata = _frontmatterParser.parse(await _readFrontmatter(file));
+        ids.add(id);
+        entries.add(SkillCatalogEntry(
+          id: id,
+          name: metadata.name,
+          description: metadata.description,
+          compatibility: metadata.compatibility,
+          modelInvocable: metadata.modelInvocable,
+          userInvocable: metadata.userInvocable,
+          qualifiedPath: '/skills/installed/$folder',
+          isEnabled: !disabledSkillIds.contains(id),
+        ));
+      } on SkillFrontmatterFormatException catch (error) {
+        invalid.add(_invalid(id, error.message));
+      } on FileSystemException {
+        invalid.add(_invalid(id, 'Cannot read SKILL.md.'));
+      } on FormatException {
+        invalid.add(_invalid(id, 'SKILL.md frontmatter must be UTF-8.'));
+      }
+    }
+    return SkillIndexResult(entries: entries, invalidRecords: invalid);
+  }
+
+  /// Reads the selected entry file and revalidates it before loading.
+  Future<SkillDescriptor?> loadSkill(SkillCatalogEntry entry) async {
+    final installed = await _storageService.skillDirectory(
+      p.posix.basename(entry.qualifiedPath),
+    );
+    try {
+      final file = File(p.join(installed.path, 'SKILL.md'));
+      final parsed = _frontmatterParser.parse(await file.readAsString());
+      if (parsed.name != entry.name) {
+        return null;
+      }
+      return SkillDescriptor(
+        id: entry.id,
+        name: parsed.name,
+        description: parsed.description,
+        compatibility: parsed.compatibility,
+        modelInvocable: parsed.modelInvocable,
+        userInvocable: parsed.userInvocable,
+        bodyText: parsed.body,
+        skillRootPath: entry.qualifiedPath,
+        entryFilePath: '${entry.qualifiedPath}/SKILL.md',
+        sourceType: await _sourceType(installed, entry.id),
+        isEnabled: entry.isEnabled,
+      );
+    } on SkillFrontmatterFormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<SkillSourceType> _sourceType(Directory installed, String id) async {
+    final record = File(p.join(installed.path, '.skill-source.json'));
+    if (!await record.exists()) return SkillSourceType.localInstalled;
+    try {
+      final data = jsonDecode(await record.readAsString());
+      if (data is Map && data['kind'] == 'bundled' && data['id'] == id) {
+        return SkillSourceType.bundledInstalled;
+      }
+    } on FormatException {
+      // Keep the original source classification for older records.
+    } on FileSystemException {
+      // The entry was already validated independently from its provenance.
+    }
+    return SkillSourceType.githubInstalled;
+  }
+
+  Future<String> _readFrontmatter(File file) async {
+    final source = StringBuffer();
+    var foundOpening = false;
+    // Keep discovery independent of the body encoding and stop at the
+    // closing marker. Latin-1 preserves the bytes until the header is isolated.
+    final lines = file
+        .openRead(0, SkillFrontmatterParser.maxFrontmatterBytes)
+        .transform(latin1.decoder)
+        .transform(const LineSplitter());
+    await for (final line in lines) {
+      source.writeln(line);
+      if (line.trimRight() != '---' &&
+          (foundOpening || line.trim() != '\xEF\xBB\xBF---')) {
         continue;
       }
-
-      try {
-        final parsed = _frontmatterParser.parse(await skillFile.readAsString());
-        final isEnabled =
-            enabledSkillIds == null ? true : enabledSkillIds.contains(skillId);
-        descriptors.add(
-          SkillDescriptor(
-            id: skillId,
-            name: parsed.name,
-            description: parsed.description,
-            bodyText: parsed.body,
-            skillRootPath: _agentSkillRootPath(skillId),
-            entryFilePath: _agentSkillEntryPath(skillId),
-            sourceType: SkillSourceType.localInstalled,
-            isEnabled: isEnabled,
-          ),
-        );
-      } on SkillFrontmatterFormatException catch (error) {
-        invalidRecords.add(
-          InstalledSkillRecord(
-            skillId: skillId,
-            status: InstalledSkillStatus.invalid,
-            installNotes: error.message,
-          ),
-        );
-      }
+      if (foundOpening) return utf8.decode(latin1.encode(source.toString()));
+      foundOpening = true;
     }
-
-    return SkillIndexResult(
-      descriptors: descriptors,
-      invalidRecords: invalidRecords,
-    );
+    throw const SkillFrontmatterFormatException(
+        'Missing or oversized frontmatter.');
   }
 
-  String _normalizeSkillId(String value) {
-    final lower = value.trim().toLowerCase();
-    final normalized = lower.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-    return normalized.replaceAll(RegExp(r'-+'), '-').replaceAll(RegExp(r'^-|-$'), '');
-  }
-
-  String _agentSkillRootPath(String skillId) {
-    return '/skills/installed/$skillId';
-  }
-
-  String _agentSkillEntryPath(String skillId) {
-    return '/skills/installed/$skillId/SKILL.md';
-  }
+  InstalledSkillRecord _invalid(String id, String message) =>
+      InstalledSkillRecord(
+        skillId: id,
+        status: InstalledSkillStatus.invalid,
+        installNotes: message,
+      );
 }

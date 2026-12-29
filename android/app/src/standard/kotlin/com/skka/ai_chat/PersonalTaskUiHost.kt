@@ -1,0 +1,96 @@
+package com.skka.ai_chat
+
+import android.content.Context
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Dispatches to the registered UI engine, including while its Activity is backgrounded. */
+internal class PersonalTaskUiHost(messenger: BinaryMessenger, context: () -> Context) {
+    private data class Dispatch(
+        val work: PersonalTaskWork,
+        val outcome: CompletableDeferred<PersonalTaskWorkOutcome>,
+    )
+
+    private val channel = MethodChannel(messenger, PERSONAL_TASKS_CHANNEL)
+    private val scheduling = PersonalTaskScheduling(context) { PersonalTaskWorkerHosts.register(this) }
+    private var active: Dispatch? = null
+
+    init {
+        channel.setMethodCallHandler(scheduling)
+    }
+
+    suspend fun execute(work: PersonalTaskWork): PersonalTaskWorkOutcome {
+        val result = CompletableDeferred<PersonalTaskWorkOutcome>()
+        val dispatch = Dispatch(work, result)
+        active = dispatch
+        return try {
+            channel.invokeMethod("executeScheduled", work.arguments, object : MethodChannel.Result {
+                override fun success(value: Any?) {
+                    result.complete(PersonalTaskWorkOutcome.parse(value) ?: PersonalTaskWorkOutcome.FAILURE)
+                }
+
+                override fun error(code: String, message: String?, details: Any?) {
+                    result.complete(PersonalTaskWorkOutcome.FAILURE)
+                }
+
+                override fun notImplemented() {
+                    result.complete(PersonalTaskWorkOutcome.FAILURE)
+                }
+            })
+            result.await()
+        } finally {
+            if (active === dispatch) {
+                active = null
+                if (!result.isCompleted) channel.invokeMethod("cancelScheduled", work.arguments)
+            }
+        }
+    }
+
+    fun coldWorkerReleased() {
+        channel.invokeMethod("coldWorkerReleased", null)
+    }
+
+    fun detach() {
+        scheduling.detach()
+        PersonalTaskWorkerHosts.detach(this)
+        val pending = active
+        active = null
+        if (pending != null && !pending.outcome.isCompleted) {
+            channel.invokeMethod("cancelScheduled", pending.work.arguments)
+            pending.outcome.complete(PersonalTaskWorkOutcome.FAILURE)
+        }
+        channel.setMethodCallHandler(null)
+    }
+}
+
+/** Main-looper registry. Only one scheduled dispatch can own a native worker at once. */
+internal object PersonalTaskWorkerHosts {
+    private val workerSlot = Mutex()
+    private var host: PersonalTaskUiHost? = null
+    private var coldActive = false
+
+    fun register(newHost: PersonalTaskUiHost): Boolean {
+        host = newHost
+        return coldActive
+    }
+
+    fun detach(oldHost: PersonalTaskUiHost) {
+        if (host === oldHost) host = null
+    }
+
+    suspend fun execute(work: PersonalTaskWork, cold: suspend () -> PersonalTaskWorkOutcome):
+        PersonalTaskWorkOutcome = workerSlot.withLock {
+        val current = host
+        if (current != null) return@withLock current.execute(work)
+        coldActive = true
+        try {
+            cold()
+        } finally {
+            coldActive = false
+            host?.coldWorkerReleased()
+        }
+    }
+}

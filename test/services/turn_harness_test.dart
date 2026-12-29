@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_chat/models/agent/agent_action.dart';
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
@@ -28,6 +30,7 @@ import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/models/session/session_context_snapshot.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/session_runtime_marker.dart';
+import 'package:ai_chat/models/skill/invoked_skill_context.dart';
 import 'package:ai_chat/models/tool/tool_call.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
@@ -46,10 +49,14 @@ import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
+import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
+import 'package:ai_chat/services/skills/skill_runtime_service.dart';
+import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
@@ -79,6 +86,7 @@ void main() {
       Future<ToolResult> fakeWebSearcher({
         required String query,
         int? maxResults,
+        bool includeImages = false,
       }) async {
         return const ToolResult(
           toolName: 'web_search',
@@ -102,8 +110,9 @@ void main() {
 
       Future<ToolResult> fakeChatHistorySearcher({
         required int groupId,
-        required String query,
+        required List<String> queries,
         required int maxResults,
+        int? beforeMessageId,
       }) async {
         return const ToolResult(
           toolName: 'search_chat_history',
@@ -196,6 +205,98 @@ void main() {
       expect(finalAnswer.content, '我是你的 AI 助手。');
     });
 
+    test('explicit skills enter the transcript once before their accepted inputs',
+        () async {
+      final root = await Directory.systemTemp.createTemp('turn-skill-fixture-');
+      addTearDown(() => root.delete(recursive: true));
+      final storage = SkillStorageService(rootDirectoryProvider: () async => root);
+      final parser = ExplicitSkillInvocationParser(
+        skillRuntimeService: SkillRuntimeService(storageService: storage),
+      );
+      for (final id in ['review', 'compare']) {
+        final directory = await storage.skillDirectory(id);
+        await directory.create();
+        await File('${directory.path}/SKILL.md').writeAsString(
+          '---\nname: $id\ndescription: Workflow $id\n---\nInstructions for $id.',
+        );
+      }
+      final parsed = await parser.parse('/review Check the proposed changes');
+      final seededSkill = parsed.invokedSkill!;
+      final followUps = FollowUpDispatchQueue();
+      followUps.enqueue(
+        groupId: 1,
+        request: const SendMessageRequest(
+          text: '/review Look for gaps',
+          additionalStartMessages: [SendMessageRequest(
+            text: '/compare\nCompare with the baseline\nCall out tradeoffs.',
+          )],
+        ),
+      );
+      final eventRepository = _InMemoryChatEventRepository();
+      final turnRepository = _InMemoryChatTurnRepository();
+      final id = await turnRepository.createTurn(ChatTurn(
+        id: 1,
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: parsed.cleanedUserText,
+        providerStateJson: {
+          'runtime_context': {
+            'seeded_user_messages': [{
+              'text': parsed.cleanedUserText,
+              'kind': 'start',
+              'messageId': 6,
+              InvokedSkillContext.explicitEventKey: seededSkill.toJson(),
+            }],
+          },
+        },
+      ));
+      final planner = _RecordingDecisionPlannerService([
+        const ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: 'The review is complete.',
+          diagnosticCode: 'planner_action_respond',
+          providerState: {'response_id': 'resp_review'},
+          isTerminal: true,
+        ),
+      ]);
+      final harness = TurnHarness(
+        plannerService: planner,
+        turnRepository: turnRepository,
+        eventRepository: eventRepository,
+        transcriptBuilderService:
+            TranscriptBuilderService(eventRepository: eventRepository),
+        turnVerifier: _AlwaysStopVerifier(),
+        toolCallService: _FakeToolCallService(
+          executeResult: const ToolPreparationResult.noTool(),
+        ),
+        chatStorage: _NoopChatStorage(),
+        followUpDispatchQueue: followUps,
+        explicitSkillParser: parser,
+      );
+      await harness.runTurn(
+        turn: (await turnRepository.getTurn(id))!,
+        config: ChatConfig(systemPrompt: ''),
+      ).drain<void>();
+
+      final inputs = eventRepository.events.where(
+        (event) => event.eventType == ChatEventType.userMessage,
+      ).toList();
+      expect(inputs.map((event) => event.content), [
+        contains('Instructions for review.'),
+        'Check the proposed changes',
+        'Look for gaps',
+        contains('Instructions for compare.'),
+        'Compare with the baseline\nCall out tradeoffs.',
+      ]);
+      expect(inputs.first.payloadJson?['sourceMessageId'], 6);
+      expect(inputs.first.payloadJson?[InvokedSkillContext.explicitEventKey],
+          containsPair('skillId', 'review'));
+      expect(inputs[3].payloadJson?[InvokedSkillContext.explicitEventKey],
+          containsPair('skillId', 'compare'));
+      expect(planner.capturedPlannerMessages.single?.map((message) => message.text),
+          containsAllInOrder(inputs.map((event) => event.content)));
+    });
+
     test('planner boundary drains steer follow-up as additional start input',
         () async {
       final eventRepository = _InMemoryChatEventRepository();
@@ -258,6 +359,8 @@ void main() {
         userEvents.map((event) => event.userMessageKind?.name),
         ['start', 'start'],
       );
+      expect(userEvents.first.payloadJson?['dispatchMode'], isNull);
+      expect(userEvents.last.payloadJson?['dispatchMode'], 'steer');
       expect(
         planner.capturedPlannerMessages.single
             ?.where((message) => message.role == MessageRole.user)
@@ -349,6 +452,8 @@ void main() {
         userEvents.map((event) => event.userMessageKind?.name),
         ['start', 'followUp'],
       );
+      expect(userEvents.first.payloadJson?['dispatchMode'], isNull);
+      expect(userEvents.last.payloadJson?['dispatchMode'], 'steer');
       expect(planner.planCalls, 2);
       expect(
         planner.capturedPlannerMessages.last
@@ -950,6 +1055,75 @@ void main() {
         hasLength(1),
       );
     });
+
+    for (final optedIn in [true, false]) {
+      test('only verified opted-in output can finish without a text round ($optedIn)', () async {
+        final events = _InMemoryChatEventRepository();
+        final turns = _InMemoryChatTurnRepository();
+        final id = await turns.createTurn(ChatTurn(
+          id: 301,
+          groupId: 1,
+          status: ChatTurnStatus.running,
+          userInput: '做一张互动图',
+          providerStyle: ChatTurnProviderStyle.openaiResponses,
+          modelName: 'test',
+        ));
+        final planner = _NativeDecisionPlannerService([
+          ModelTurnDecision(
+            assistantMessage: null,
+            toolCalls: [ModelToolCall(
+              providerCallId: 'visual',
+              toolName: 'create_visualization',
+              arguments: {'id': 'chart', if (optedIn) 'final_delivery': true},
+              sequence: 1,
+            )],
+            providerState: const {},
+            isTerminal: false,
+          ),
+          const ModelTurnDecision(
+            toolCalls: [],
+            assistantMessage: '补充说明',
+            providerState: {},
+            isTerminal: true,
+          ),
+        ]);
+        final harness = TurnHarness(
+          plannerService: planner,
+          turnRepository: turns,
+          turnStepRepository: _InMemoryChatTurnStepRepository(),
+          eventRepository: events,
+          transcriptBuilderService: TranscriptBuilderService(eventRepository: events),
+          turnVerifier: _AlwaysStopVerifier(),
+          toolCallService: _FakeToolCallService(
+            executeResult: const ToolPreparationResult(
+              toolInvocation: ToolInvocation(
+                toolName: 'create_visualization',
+                arguments: {'id': 'chart'},
+                status: ToolInvocationStatus.running,
+                summary: '绘制图表',
+                requiresConfirmation: false,
+              ),
+              toolResult: ToolResult(
+                toolName: 'create_visualization',
+                status: ToolExecutionStatus.success,
+                data: {'artifactId': 'chart', 'sourcePath': '/workspaces/w/chart.html', 'bytes': 900},
+              ),
+            ),
+          ),
+          limits: const AgentLoopLimits(),
+          chatStorage: _NoopChatStorage(),
+        );
+        final emitted = await harness.runTurn(
+          turn: (await turns.getTurn(id))!,
+          config: ChatConfig(systemPrompt: ''),
+        ).toList();
+        expect(planner.nativeDecisionCalls, optedIn ? 1 : 2);
+        final answer = emitted.singleWhere((e) => e.eventType == ChatEventType.finalAnswer);
+        expect(answer.content, optedIn ? '' : '补充说明');
+        expect(answer.payloadJson?['deliveryOnly'] == true, optedIn);
+        expect((await turns.getTurn(id))?.status, ChatTurnStatus.completed);
+      });
+    }
 
     test(
         'continues loop after file tool failure and returns failure result to planner',
@@ -1834,7 +2008,7 @@ void main() {
         emitted
             .lastWhere((event) => event.eventType == ChatEventType.toolError)
             .content,
-        'tool_execution_failed',
+        '未收到工具执行结果',
       );
       expect((await turnRepository.getTurn(48))!.status, ChatTurnStatus.failed);
       expect(
@@ -1887,6 +2061,161 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('grouped questions survive a read failure and resume once per call',
+        () async {
+      final events = _InMemoryChatEventRepository();
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final id = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '整理两份文档',
+      ));
+      ModelToolCall ask(String name, int index) => ModelToolCall(
+            providerCallId: name,
+            toolName: 'ask_user_question',
+            arguments: {
+              'questions': [
+                {'id': 'format', 'question': '如何整理$name？'},
+              ],
+            },
+            sequence: index,
+          );
+      final tools = _FakeToolCallService(
+        executeResult: const ToolPreparationResult(
+          toolResult: ToolResult(
+            toolName: 'Read',
+            status: ToolExecutionStatus.failure,
+            errorMessage: 'missing_file',
+          ),
+        ),
+      );
+      TurnHarness harness(ModelTurnDecision decision) => TurnHarness(
+            plannerService: _NativeDecisionPlannerService([decision]),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            transcriptBuilderService:
+                TranscriptBuilderService(eventRepository: events),
+            turnVerifier: _AlwaysStopVerifier(),
+            toolCallService: tools,
+            limits: const AgentLoopLimits(maxConsecutiveFailures: 1),
+            chatStorage: _NoopChatStorage(),
+          );
+      final initial = harness(ModelTurnDecision(
+        toolCalls: [
+          ask('first', 0),
+          const ModelToolCall(
+            providerCallId: 'lookup',
+            toolName: 'Read',
+            arguments: {'file_path': 'a.txt'},
+            sequence: 1,
+          ),
+          ask('second', 2),
+          const ModelToolCall(
+            providerCallId: 'write',
+            toolName: 'Write',
+            arguments: {'file_path': 'b.txt'},
+            sequence: 3,
+          ),
+          const ModelToolCall(
+            providerCallId: 'dependent',
+            toolName: 'Read',
+            arguments: {'file_path': 'b.txt'},
+            sequence: 4,
+          ),
+        ],
+        assistantMessage: null,
+        providerState: const {'response_id': 'r1'},
+        isTerminal: false,
+      ));
+      final config = ChatConfig(systemPrompt: '');
+      final emitted = await initial
+          .runTurn(turn: (await turns.getTurn(id))!, config: config)
+          .toList();
+      expect(tools.executeInvocationCount, 1);
+      expect((await turns.getTurn(id))!.status,
+          ChatTurnStatus.awaitingUserInteraction);
+      final prompt = AskUserQuestionRequest.fromJson(emitted
+          .singleWhere((e) =>
+              e.eventType == ChatEventType.assistantQuestionPrompt)
+          .payloadJson!);
+      expect(prompt.questions.map((q) => q.question),
+          ['如何整理first？', '如何整理second？']);
+      expect(prompt.questions.map((q) => q.id).toSet(), hasLength(2));
+      final first = prompt.questions.first.id;
+      final second = prompt.questions.last.id;
+      final resumed = harness(const ModelTurnDecision(
+        toolCalls: [],
+        assistantMessage: '完成',
+        providerState: {},
+        isTerminal: true,
+      ));
+      Future<List<ChatEvent>> answer(AskUserQuestionResponse response) =>
+          resumed.resumeAfterQuestionAnswered(
+            turnId: id,
+            request: prompt,
+            response: response,
+            config: config,
+          ).toList();
+      expect(
+          await answer(AskUserQuestionResponse(
+              answersByQuestionId: {first: 'PDF'})),
+          isEmpty);
+      final sibling = (await steps.listSteps(id))
+          .singleWhere((step) => step.providerCallId == 'second');
+      expect(
+          await resumed.resumeAfterQuestionAnswered(
+            turnId: id,
+            request: AskUserQuestionRequest.fromJson({
+              'agentTurnId': id,
+              'stepId': sibling.id,
+              'providerCallId': sibling.providerCallId,
+              'questions': sibling.toolArgsJson['questions'],
+            }),
+            response: const AskUserQuestionResponse(
+              answersByQuestionId: {'format': 'Markdown'},
+            ),
+            config: config,
+          ).toList(),
+          isEmpty);
+      expect((await turns.getTurn(id))!.status,
+          ChatTurnStatus.awaitingUserInteraction);
+      final response = AskUserQuestionResponse(
+        answersByQuestionId: {first: 'PDF', second: 'Markdown'},
+        selectedOptionLabelsByQuestionId: {
+          first: ['PDF'],
+          second: ['Other'],
+        },
+        freeTextAnswersByQuestionId: {second: 'Markdown'},
+      );
+      final completed = await answer(response);
+      expect(completed.last.eventType, ChatEventType.finalAnswer);
+      expect(await answer(response), isEmpty);
+      expect(tools.executeInvocationCount, 1);
+      final ledger = await steps.listSteps(id);
+      expect(ledger.map((s) => s.providerCallId),
+          ['lookup', 'first', 'second', 'write', 'dependent']);
+      expect(ledger.map((s) => s.status), [
+        ChatTurnStepStatus.failed,
+        ChatTurnStepStatus.completed,
+        ChatTurnStepStatus.completed,
+        ChatTurnStepStatus.skipped,
+        ChatTurnStepStatus.skipped,
+      ]);
+      expect(ledger[1].resultJson?['answersByQuestionId'], {'format': 'PDF'});
+      expect(ledger[1].resultJson?['freeTextAnswersByQuestionId'], isEmpty);
+      expect(ledger[2].resultJson?['freeTextAnswersByQuestionId'],
+          {'format': 'Markdown'});
+      expect(ledger[2].resultJson?['selectedOptionLabelsByQuestionId'],
+          {'format': ['Other']});
+      final receipts = [...emitted, ...completed].where((e) =>
+          e.eventType == ChatEventType.userInteractionResult ||
+          e.eventType == ChatEventType.toolError);
+      expect(receipts.map((e) => e.payloadJson?['providerCallId']),
+          ['lookup', 'first', 'second', 'write', 'dependent']);
     });
 
     test(
@@ -2992,6 +3321,988 @@ void main() {
       );
     });
 
+    group('partial decisions', () {
+      late _InMemoryChatEventRepository events;
+      late _InMemoryChatTurnRepository turns;
+      late _InMemoryChatTurnStepRepository steps;
+      late ChatTurn turn;
+      final config = ChatConfig(systemPrompt: '');
+
+      setUp(() async {
+        events = _InMemoryChatEventRepository();
+        turns = _InMemoryChatTurnRepository();
+        steps = _InMemoryChatTurnStepRepository();
+        turn = ChatTurn(
+          id: 51,
+          groupId: 1,
+          status: ChatTurnStatus.running,
+          userInput: '准备行程，确认安排后再分享。',
+        );
+        await turns.createTurn(turn);
+      });
+
+      TurnHarness harnessFor(
+        List<String> tools,
+        List<ToolPreparationResult> results,
+      ) =>
+          TurnHarness(
+            plannerService: _NativeDecisionPlannerService([
+              ModelTurnDecision(
+                toolCalls: [
+                  for (var i = 0; i < tools.length; i++)
+                    ModelToolCall(
+                      toolName: tools[i],
+                      providerCallId: 'id_$i',
+                      arguments: const {},
+                      sequence: i + 1,
+                    ),
+                ],
+                assistantMessage: null,
+                providerState: const {'response_id': 'r1'},
+                isTerminal: false,
+              ),
+              const ModelTurnDecision(
+                toolCalls: [],
+                assistantMessage: '这里是当前进度。',
+                providerState: {'response_id': 'r2'},
+                isTerminal: true,
+              ),
+            ]),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            transcriptBuilderService: TranscriptBuilderService(
+              eventRepository: events,
+            ),
+            turnVerifier: TurnVerifier(),
+            toolCallService: _SequencedToolCallService(results),
+            chatStorage: _NoopChatStorage(),
+          );
+
+      const written = ToolPreparationResult(
+        toolResult: ToolResult(
+          toolName: 'Write',
+          status: ToolExecutionStatus.success,
+          data: {'filePath': '/workspaces/.default/plan.md'},
+        ),
+      );
+
+      group('web lookup budget', () {
+        final storage = _NoopChatStorage();
+        late _QueuedNativeDecisionLLM llm;
+        late ToolCallService tools;
+        late ToolPolicyService policy;
+        late List<String> executed;
+        late FollowUpDispatchQueue followUps;
+        const names = {'web_search', 'fetch_webpage', 'create_reminder'};
+        const answer = ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: '查到的线路可以通行。',
+          providerState: {},
+          isTerminal: true,
+        );
+
+        setUp(() async {
+          llm = _QueuedNativeDecisionLLM([]);
+          policy = await _createToolPolicyService();
+          executed = [];
+          followUps = FollowUpDispatchQueue();
+          tools = ToolCallService(
+            toolPolicyService: policy,
+            toolExecutor: ToolExecutor(
+              chatStorage: storage,
+              webSearcher: (
+                  {required query, maxResults, includeImages = false}) async {
+                executed.add(query);
+                return ToolResult(
+                  toolName: 'web_search',
+                  status: ToolExecutionStatus.success,
+                  data: {
+                    'query': query,
+                    'results': [
+                      {'url': 'https://example.org/route', 'snippet': '线路通行'}
+                    ],
+                  },
+                );
+              },
+              webpageFetcher: (
+                  {required groupId,
+                  required url,
+                  required prompt,
+                  sideRuntimeConfigOverride}) async {
+                executed.add(url);
+                return ToolResult(
+                  toolName: 'fetch_webpage',
+                  status: ToolExecutionStatus.success,
+                  data: {'url': url, 'processedContent': '道路已开放'},
+                );
+              },
+              reminderCreator: ({required title, dueAt, note}) async {
+                executed.add(title);
+                return const ToolResult(
+                  toolName: 'create_reminder',
+                  status: ToolExecutionStatus.success,
+                  data: {'reminderId': 'created'},
+                );
+              },
+            ),
+          );
+        });
+
+        TurnHarness harness({
+          AgentLoopLimits limits = const AgentLoopLimits(maxWebLookupRounds: 1),
+          SessionContextService? context,
+        }) =>
+            TurnHarness(
+              plannerService: AgentPlannerService(
+                llm: llm,
+                toolPolicyService: policy,
+                availableTools: [
+                  for (final name in names) tools.findDefinition(name)!
+                ],
+              ),
+              turnRepository: turns,
+              turnStepRepository: steps,
+              eventRepository: events,
+              transcriptBuilderService:
+                  TranscriptBuilderService(eventRepository: events),
+              turnVerifier: TurnVerifier(),
+              toolCallService: tools,
+              limits: limits,
+              followUpDispatchQueue: followUps,
+              sessionContextService: context ??
+                  SessionContextService(
+                    chatTurnRepository: turns,
+                    chatEventRepository: events,
+                    snapshotRepository:
+                        SessionContextSnapshotRepository(storage),
+                    chatStorage: storage,
+                    contextProjector: SessionContextProjector(),
+                    tokenBudgetService: _testTokenBudgetService(
+                      maxContextTokens: 50000,
+                      reservedOutputTokens: 1000,
+                      safetyMarginTokens: 500,
+                    ),
+                    summaryService: SessionSummaryService(
+                      summaryGenerator: (_) async => 'summary',
+                    ),
+                    chatService: ChatService(llm: llm),
+                  ),
+              chatStorage: storage,
+            );
+
+        ModelTurnDecision batch(List<(String, String)> items,
+            {bool extended = false, String? preamble}) {
+          final calls = [
+            for (final (index, (id, name)) in items.indexed)
+              ModelToolCall(
+                providerCallId: id,
+                toolName: name,
+                sequence: index,
+                arguments: {
+                  if (name == 'web_search') 'query': id,
+                  if (name == 'fetch_webpage') ...{
+                    'url': 'https://example.org/$id',
+                    'prompt': '核实路况',
+                  },
+                  if (name == 'create_reminder') ...{
+                    'title': '出发',
+                    'dueAt': '2030-08-01T10:00:00',
+                  },
+                  if (extended) 'extendedResearch': true,
+                },
+              ),
+          ];
+          return ModelTurnDecision(
+            toolCalls: calls,
+            providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            assistantMessage: preamble,
+            providerState: {
+              'raw_assistant_message': {
+                'role': 'assistant',
+                if (preamble != null) 'content': preamble,
+                'tool_calls': [
+                  for (final call in calls)
+                    {
+                      'id': call.providerCallId,
+                      'type': 'function',
+                      'function': {
+                        'name': call.toolName,
+                        'arguments': jsonEncode(call.arguments),
+                      },
+                    }
+                ],
+              },
+            },
+            isTerminal: false,
+          );
+        }
+
+        List<SyntheticCarrier> replay() => llm.lastCarriers
+            .whereType<SyntheticCarrier>()
+            .where((c) => c.role == SyntheticRole.toolResult)
+            .toList();
+
+        test('pairs every refused call and answers from the original evidence',
+            () async {
+          llm.decisions.addAll([
+            batch([('main', 'web_search'), ('route', 'fetch_webpage')]),
+            batch([('extra', 'web_search'), ('other', 'fetch_webpage')],
+                extended: true),
+            answer,
+          ]);
+          final emitted =
+              await harness().runTurn(turn: turn, config: config).toList();
+          expect(
+              executed, unorderedEquals(['main', 'https://example.org/route']));
+          expect(llm.offeredTools, [
+            names,
+            {'create_reminder'},
+            {'create_reminder'}
+          ]);
+          expect(
+              llm.lastCarriers.whereType<RawAssistantCarrier>(), hasLength(2));
+          final results = replay();
+          expect(results.map((r) => r.toolCallId),
+              unorderedEquals(['main', 'route', 'extra', 'other']));
+          expect(results.singleWhere((r) => r.toolCallId == 'main').content,
+              contains('线路通行'));
+          expect(results.singleWhere((r) => r.toolCallId == 'route').content,
+              contains('道路已开放'));
+          for (final id in ['extra', 'other']) {
+            expect(results.singleWhere((r) => r.toolCallId == id).content,
+                contains('web_lookup_budget_exhausted'));
+          }
+          final ledger = await steps.listSteps(turn.id!);
+          expect(ledger.map((s) => s.status), [
+            ChatTurnStepStatus.completed,
+            ChatTurnStepStatus.completed,
+            ChatTurnStepStatus.skipped,
+            ChatTurnStepStatus.skipped,
+          ]);
+          expect(
+              emitted.where(
+                  (e) => e.eventType == ChatEventType.toolExecutionStarted),
+              hasLength(2));
+          expect(
+              emitted
+                  .singleWhere((e) => e.eventType == ChatEventType.finalAnswer)
+                  .content,
+              answer.assistantMessage);
+          final completed = (await turns.getTurn(turn.id!))!;
+          expect(completed.status, ChatTurnStatus.completed);
+          expect(completed.toolCallCount, 2);
+        });
+
+        test('fails on a second refused decision after closing both snapshots',
+            () async {
+          const preamble = '我会再查一页。';
+          llm.decisions.addAll([
+            batch([('main', 'web_search')]),
+            batch([('extra', 'web_search')]),
+            batch([('retry', 'fetch_webpage')], preamble: preamble),
+            answer,
+          ]);
+          final emitted =
+              await harness().runTurn(turn: turn, config: config).toList();
+          expect(executed, ['main']);
+          expect(llm.decisions.single, answer);
+          expect(replay().last.content, contains('web_lookup_budget_exhausted'));
+          final skipped =
+              emitted.where((e) => e.eventType == ChatEventType.toolError);
+          expect(skipped.map((e) => e.payloadJson?['providerCallId']),
+              ['extra', 'retry']);
+          expect(skipped.map((e) => e.payloadJson?['data']['reason']),
+              everyElement('web_lookup_budget_exhausted'));
+          final ledger = await steps.listSteps(turn.id!);
+          expect(ledger.map((s) => s.status), [
+            ChatTurnStepStatus.completed,
+            ChatTurnStepStatus.skipped,
+            ChatTurnStepStatus.skipped,
+          ]);
+          final failed = (await turns.getTurn(turn.id!))!;
+          expect(failed.status, ChatTurnStatus.failed);
+          expect(failed.errorMessage, 'planner_unsupported_tool');
+          expect(failed.toolCallCount, 1);
+          expect(emitted.last.isFailedAnswer, isTrue);
+          expect(emitted.last.content, isNot(preamble));
+        });
+
+        test(
+            'keeps an independent confirmation and its deferred skipped sibling',
+            () async {
+          turn =
+              turn.copyWith(userInput: '查一下路况，再设一个 2030 年 8 月 1 日上午十点出发的提醒。');
+          await turns.createTurn(turn);
+          llm.decisions.addAll([
+            batch([('main', 'web_search')]),
+            batch([('remind', 'create_reminder'), ('other', 'fetch_webpage')]),
+            // The reminder made progress. Only this next decision was
+            // entirely refused, so it still gets one chance to answer.
+            batch([('retry', 'web_search')]),
+            answer,
+          ]);
+          final initial =
+              await harness().runTurn(turn: turn, config: config).toList();
+          expect(
+              initial.last.eventType, ChatEventType.assistantToolConfirmation);
+          expect(initial.where((e) => e.eventType == ChatEventType.toolError),
+              isEmpty);
+          expect(executed, ['main']);
+          final pending = ToolInvocation.fromJson(initial.last.payloadJson!);
+          final resumed = await harness()
+              .resumeAfterConfirmation(
+                turnId: turn.id!,
+                invocation: pending,
+                config: config,
+              )
+              .toList();
+          expect(executed, ['main', '出发']);
+          expect(llm.offeredTools.last, {'create_reminder'});
+          final results = replay();
+          expect(results.map((r) => r.toolCallId),
+              ['main', 'remind', 'other', 'retry']);
+          expect(results.skip(2).map((r) => r.content),
+              everyElement(contains('web_lookup_budget_exhausted')));
+          expect(resumed.last.content, answer.assistantMessage);
+          expect((await turns.getTurn(turn.id!))!.status,
+              ChatTurnStatus.completed);
+        });
+
+        for (final (extended, allowance) in [(false, 2), (true, 12)]) {
+          test(
+              'admits $allowance default rounds with parallel reads (extended: $extended)',
+              () async {
+            turn = turn.copyWith(
+                userInput: extended ? '深入调查沿途路况，广泛核对各地通报。' : '查一下路况。');
+            await turns.createTurn(turn);
+            llm.decisions.addAll([
+              for (var i = 0; i < allowance; i++)
+                batch(
+                    [('search-$i', 'web_search'), ('page-$i', 'fetch_webpage')],
+                    extended: extended && i == 0),
+              answer,
+            ]);
+            await harness(limits: const AgentLoopLimits())
+                .runTurn(turn: turn, config: config)
+                .drain<void>();
+            expect(executed, hasLength(allowance * 2));
+            expect(llm.offeredTools, [
+              for (var i = 0; i < allowance; i++) names,
+              {'create_reminder'},
+            ]);
+          });
+        }
+
+        test('a consumed follow-up can request new evidence', () async {
+          llm.decisions.addAll([
+            batch([('first', 'web_search')]),
+            batch([('second', 'web_search')]),
+            answer,
+          ]);
+          await for (final event
+              in harness().runTurn(turn: turn, config: config)) {
+            if (event.eventType == ChatEventType.toolResult &&
+                event.payloadJson?['providerCallId'] == 'first') {
+              followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '也查一下返程路况'),
+              );
+            }
+          }
+          expect(executed, ['first', 'second']);
+          expect(llm.offeredTools, [
+            names,
+            names,
+            {'create_reminder'}
+          ]);
+        });
+
+        test('compaction and a fresh provider reply preserve spent rounds',
+            () async {
+          llm.decisions.addAll([
+            batch([('main', 'web_search')]),
+            batch([('extra', 'web_search')]),
+            answer,
+          ]);
+          await harness(context: _CompactAfterLookup())
+              .runTurn(turn: turn, config: config)
+              .drain<void>();
+          expect((await turns.getTurn(turn.id!))!.stopReason,
+              'auto_compacted_continue');
+          final continuation =
+              turns.turns.values.singleWhere((t) => t.id != turn.id);
+          expect(continuation.finalResponseText, answer.assistantMessage);
+          expect(executed, ['main']);
+          expect(llm.offeredTools, [
+            names,
+            {'create_reminder'},
+            {'create_reminder'}
+          ]);
+          expect(
+              replay().single.content, contains('web_lookup_budget_exhausted'));
+        });
+      });
+
+      group('filtered provider calls', () {
+        late _QueuedNativeDecisionLLM llm;
+        late Map<String, dynamic> snapshot;
+        late FollowUpDispatchQueue followUps;
+        Future<TurnHarness> setupPlanner(
+          List<(String?, String)> calls,
+          List<ToolPreparationResult> results, {
+          String? preamble,
+          AgentLoopLimits limits = const AgentLoopLimits(),
+        }) async {
+          followUps = FollowUpDispatchQueue();
+          snapshot = {
+            'role': 'assistant',
+            if (preamble != null) 'content': preamble,
+            'tool_calls': [
+              for (final (id, name) in calls)
+                {
+                  if (id != null) 'id': id,
+                  'type': 'function',
+                  'function': {'name': name, 'arguments': '{}'},
+                }
+            ],
+          };
+          llm = _QueuedNativeDecisionLLM([
+            ModelTurnDecision(
+              toolCalls: [
+                for (final (index, (id, name)) in calls.indexed)
+                  ModelToolCall(
+                    providerCallId: id,
+                    toolName: name,
+                    sequence: index,
+                    arguments: const {},
+                  ),
+              ],
+              providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+              assistantMessage: preamble,
+              providerState: {
+                'response_id': 'provider-batch',
+                'raw_assistant_message': snapshot,
+              },
+              isTerminal: false,
+            ),
+            const ModelTurnDecision(
+              toolCalls: [],
+              assistantMessage: '已核对执行结果。',
+              providerState: {},
+              isTerminal: true,
+            ),
+          ]);
+          final storage = _NoopChatStorage();
+          return TurnHarness(
+            plannerService: AgentPlannerService(
+              llm: llm,
+              toolPolicyService: await _createToolPolicyService(),
+              availableTools: const [
+                ToolDefinition(name: 'Write'),
+                ToolDefinition(name: 'create_reminder'),
+              ],
+            ),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            transcriptBuilderService:
+                TranscriptBuilderService(eventRepository: events),
+            turnVerifier: TurnVerifier(),
+            toolCallService: _SequencedToolCallService(results),
+            limits: limits,
+            followUpDispatchQueue: followUps,
+            chatStorage: storage,
+            sessionContextService: SessionContextService(
+              chatTurnRepository: turns,
+              chatEventRepository: events,
+              snapshotRepository: SessionContextSnapshotRepository(storage),
+              chatStorage: storage,
+              contextProjector: SessionContextProjector(),
+              tokenBudgetService: _testTokenBudgetService(
+                maxContextTokens: 10000,
+                reservedOutputTokens: 1000,
+                safetyMarginTokens: 500,
+              ),
+              summaryService: SessionSummaryService(
+                summaryGenerator: (_) async => 'summary',
+              ),
+              chatService: ChatService(llm: llm),
+            ),
+          );
+        }
+
+        List<SyntheticCarrier> replay() {
+          final carriers = llm.lastCarriers;
+          expect(carriers.whereType<RawAssistantCarrier>().single.rawJson,
+              snapshot);
+          return carriers
+              .whereType<SyntheticCarrier>()
+              .where((c) => c.role == SyntheticRole.toolResult)
+              .toList();
+        }
+
+        test('a steer while planning closes the old batch before replanning',
+            () async {
+          final harness = await setupPlanner(
+            [
+              ('missing', 'unknown'),
+              ('save', 'Write'),
+              ('duplicate', 'Write'),
+              ('remind', 'create_reminder'),
+            ],
+            [],
+            preamble: '先记录安排。',
+            limits: const AgentLoopLimits(
+              maxToolCallsPerTurn: 1,
+              maxConsecutiveFailures: 1,
+            ),
+          );
+          final started = Completer<void>();
+          final reply = Completer<void>();
+          llm.onNextRequest = () {
+            started.complete();
+            return reply.future;
+          };
+          final run = harness.runTurn(turn: turn, config: config).toList();
+          await started.future;
+          followUps.enqueue(
+            groupId: turn.groupId,
+            request: const SendMessageRequest(text: '先只列计划。'),
+          );
+          final pending = followUps.entriesForGroup(turn.groupId).single;
+          expect(pending.stage, FollowUpStage.waiting);
+          reply.complete();
+          final emitted = await run;
+          expect(pending.stage, FollowUpStage.included);
+          final results = replay();
+          const ids = ['missing', 'save', 'duplicate', 'remind'];
+          expect(results.map((c) => c.toolCallId), ids);
+          final fallback = harness
+              .debugFallbackPlannerCarriersForTest(emitted)
+              .whereType<SyntheticCarrier>();
+          expect(
+            fallback.where((c) => c.role == SyntheticRole.user).map((c) => c.content),
+            [turn.userInput, '先只列计划。'],
+          );
+          expect(
+            fallback.where((c) => c.role == SyntheticRole.toolResult).map((c) => c.toolCallId),
+            ids,
+          );
+          expect(results.first.content, contains('unsupported_tool'));
+          expect(results[1].content, contains('pending_user_input'));
+          expect(results[2].content, contains('duplicate_tool_call'));
+          expect(results.last.content, contains('pending_user_input'));
+          final carriers = llm.lastCarriers.whereType<SyntheticCarrier>();
+          final input = carriers.singleWhere((c) => c.content == '先只列计划。');
+          expect(input.role, SyntheticRole.user);
+          expect(llm.lastCarriers.indexOf(input),
+              greaterThan(llm.lastCarriers.indexOf(results.last)));
+          final preamble = emitted.singleWhere(
+              (e) => e.eventType == ChatEventType.assistantPlannerMessage);
+          expect(preamble.content, '先记录安排。');
+          expect(preamble.payloadJson?['logicalId'], 'toolText:provider-batch');
+          final ledger = await steps.listSteps(turn.id!);
+          expect(ledger.map((s) => s.providerCallId), ids);
+          expect(ledger.map((s) => s.status),
+              everyElement(ChatTurnStepStatus.skipped));
+          expect(ledger.map((s) => s.providerResponseId),
+              everyElement('provider-batch'));
+          expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          final completed = (await turns.getTurn(turn.id!))!;
+          expect(completed.status, ChatTurnStatus.completed);
+          expect(completed.iterationCount, 1);
+          expect(completed.toolCallCount, 0);
+        });
+
+        for (final exhausted in [false, true]) {
+          test(
+              'a steer after one action closes unstarted calls before '
+              'replanning (exhausted: $exhausted)', () async {
+            final harness = await setupPlanner(
+              [
+                ('save', 'Write'),
+                ('filtered', 'unknown'),
+                ('remind', 'create_reminder'),
+                ('duplicate', 'Write'),
+              ],
+              [written],
+              limits: AgentLoopLimits(maxIterations: exhausted ? 1 : 2),
+            );
+            final emitted = <ChatEvent>[];
+            await for (final event
+                in harness.runTurn(turn: turn, config: config)) {
+              emitted.add(event);
+              if (event.eventType != ChatEventType.toolResult) continue;
+              followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(
+                    text: '下轮另问', dispatchMode: SendMessageDispatchMode.queue),
+              );
+              followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '不要设置提醒'),
+              );
+            }
+            final entries = followUps.entriesForGroup(turn.groupId);
+            expect(entries.first.stage, FollowUpStage.queued);
+            final ledger = await steps.listSteps(turn.id!);
+            const ids = ['save', 'filtered', 'remind', 'duplicate'];
+            expect(ledger.map((step) => step.providerCallId), ids);
+            expect(ledger.first.status, ChatTurnStepStatus.completed);
+            expect(ledger.skip(1).map((step) => step.status),
+                everyElement(ChatTurnStepStatus.skipped));
+            expect(ledger.skip(1).map((step) => step.resultJson?['reason']), [
+              'unsupported_tool',
+              'pending_user_input',
+              'duplicate_tool_call'
+            ]);
+            expect((await turns.getTurn(turn.id!))!.toolCallCount, 1);
+            if (exhausted) {
+              expect(emitted.last.content, 'max_iterations_reached');
+              expect(entries.last.stage, FollowUpStage.waiting);
+              expect(
+                  followUps
+                      .takeNextTurn(turn.groupId)
+                      .map((e) => e.request.text),
+                  ['下轮另问', '不要设置提醒']);
+              expect(llm.decisions, hasLength(1));
+              return;
+            }
+            expect(entries.last.stage, FollowUpStage.included);
+            final results = replay();
+            expect(results.map((result) => result.toolCallId), ids);
+            expect(results.first.content,
+                contains('/workspaces/.default/plan.md'));
+            expect(results[2].content, contains('pending_user_input'));
+            final input = llm.lastCarriers
+                .whereType<SyntheticCarrier>()
+                .singleWhere((c) => c.content == '不要设置提醒');
+            expect(input.role, SyntheticRole.user);
+            expect(llm.lastCarriers.indexOf(input),
+                greaterThan(llm.lastCarriers.indexOf(results.last)));
+            expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          });
+        }
+
+        test('next-turn, withdrawn and other-group inputs keep the decision',
+            () async {
+          final harness = await setupPlanner([('save', 'Write')], [written]);
+          llm.onNextRequest = () async {
+            followUps.enqueue(
+              groupId: turn.groupId,
+              request: const SendMessageRequest(text: '撤回这条'),
+            );
+            followUps.withdraw(followUps.entriesForGroup(turn.groupId).single);
+            followUps.enqueue(
+              groupId: turn.groupId,
+              request: const SendMessageRequest(
+                text: '另一个话题',
+                dispatchMode: SendMessageDispatchMode.queue,
+              ),
+            );
+            followUps.enqueue(
+              groupId: turn.groupId + 1,
+              request: const SendMessageRequest(text: '别的会话'),
+            );
+          };
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(replay().single.content,
+              contains('/workspaces/.default/plan.md'));
+          expect(emitted.where((e) => e.eventType == ChatEventType.userMessage),
+              hasLength(1));
+          expect(followUps.entriesForGroup(turn.groupId).map((e) => e.stage),
+              [FollowUpStage.cancelled, FollowUpStage.queued]);
+          expect(followUps.entriesForGroup(turn.groupId + 1).single.stage,
+              FollowUpStage.waiting);
+        });
+
+        test('no budget to replan leaves the steer for the next turn', () async {
+          final harness = await setupPlanner([('save', 'Write')], [],
+              limits: const AgentLoopLimits(maxIterations: 1));
+          llm.onNextRequest = () async => followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '调整目的地'),
+              );
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(emitted.last.content, 'max_iterations_reached');
+          expect(emitted.where((e) => e.eventType == ChatEventType.userMessage),
+              hasLength(1));
+          expect((await steps.listSteps(turn.id!)).single.status,
+              ChatTurnStepStatus.skipped);
+          expect(llm.decisions, hasLength(1));
+          expect(followUps.entriesForGroup(turn.groupId).single.stage,
+              FollowUpStage.waiting);
+          expect(followUps.takeNextTurn(turn.groupId).single.request.text,
+              '调整目的地');
+        });
+
+        test('late steering never discards a terminal text answer', () async {
+          final harness = await setupPlanner([], []);
+          llm.decisions.removeFirst();
+          llm.onNextRequest = () async => followUps.enqueue(
+                groupId: turn.groupId,
+                request: const SendMessageRequest(text: '再对比另一种路线'),
+              );
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          expect(emitted.last.content, '已核对执行结果。');
+          expect(followUps.entriesForGroup(turn.groupId).single.stage,
+              FollowUpStage.waiting);
+        });
+
+        test('only executes valid calls and pairs filtered ids in order',
+            () async {
+          final harness = await setupPlanner([
+            ('missing', 'unknown'),
+            ('save', 'Write'),
+            ('duplicate', 'Write'),
+          ], [written]);
+          await harness.runTurn(turn: turn, config: config).drain<void>();
+          final results = replay();
+          expect(results.map((c) => c.toolCallId),
+              ['missing', 'save', 'duplicate']);
+          expect(results.first.content, contains('reason: unsupported_tool'));
+          expect(results[1].content, contains('/workspaces/.default/plan.md'));
+          expect(results.last.content, contains('reason: duplicate_tool_call'));
+          expect((await turns.getTurn(turn.id!))!.toolCallCount, 1);
+          final ledger = await steps.listSteps(turn.id!);
+          expect(ledger.map((s) => s.status), [
+            ChatTurnStepStatus.skipped,
+            ChatTurnStepStatus.completed,
+            ChatTurnStepStatus.skipped,
+          ]);
+          expect(ledger.map((s) => s.providerResponseId),
+              everyElement('provider-batch'));
+        });
+
+        test('does not invent an ID or repeat a retained one', () async {
+          final harness = await setupPlanner([
+            (null, 'unknown'),
+            ('save', 'Write'),
+            ('save', 'Write'),
+            (null, 'Write'),
+          ], [written]);
+          await harness.runTurn(turn: turn, config: config).drain<void>();
+          expect(replay().single.toolCallId, 'save');
+          expect((await steps.listSteps(turn.id!)).single.status,
+              ChatTurnStepStatus.completed);
+        });
+
+        test('defers filtered and unstarted siblings until confirmation',
+            () async {
+          final harness = await setupPlanner([
+            ('ask', 'create_reminder'),
+            ('duplicate', 'create_reminder'),
+            ('pending', 'Write'),
+            ('missing', 'unknown'),
+          ], const [
+            ToolPreparationResult(
+              toolInvocation: ToolInvocation(
+                toolName: 'create_reminder',
+                arguments: {},
+                status: ToolInvocationStatus.awaitingConfirmation,
+                summary: '确认提醒',
+                requiresConfirmation: true,
+              ),
+              toolResult: null,
+            ),
+            ToolPreparationResult(
+              toolResult: ToolResult(
+                toolName: 'create_reminder',
+                status: ToolExecutionStatus.success,
+                data: {'reminderId': 'accepted'},
+              ),
+            ),
+          ]);
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(emitted.last.eventType, ChatEventType.assistantToolConfirmation);
+          expect(emitted.where((e) => e.eventType == ChatEventType.toolError),
+              isEmpty);
+          final pending = ToolInvocation.fromJson(emitted.last.payloadJson!);
+          expect(pending.providerCallId, 'ask');
+          await harness
+              .resumeAfterConfirmation(
+                turnId: turn.id!,
+                invocation: pending,
+                config: config,
+              )
+              .drain<void>();
+          final results = replay();
+          expect(results.map((c) => c.toolCallId),
+              ['ask', 'duplicate', 'pending', 'missing']);
+          expect(results[1].content, contains('duplicate_tool_call'));
+          expect(results[2].content, contains('awaiting_confirmation'));
+          expect(results[3].content, contains('unsupported_tool'));
+          expect((await turns.getTurn(turn.id!))!.toolCallCount, 1);
+        });
+
+        test('an entirely unsupported snapshot is still closed', () async {
+          final harness = await setupPlanner([('missing', 'unknown')], [],
+              preamble: '我先查一下。');
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(
+              emitted
+                  .singleWhere(
+                      (e) => e.eventType == ChatEventType.assistantTurnSnapshot)
+                  .payloadJson?['rawAssistantMessage'],
+              snapshot);
+          final error = emitted
+              .singleWhere((e) => e.eventType == ChatEventType.toolError);
+          expect(error.payloadJson?['providerCallId'], 'missing');
+          expect(error.payloadJson?['errorMessage'], 'tool_not_executed');
+          final failed = (await turns.getTurn(turn.id!))!;
+          expect(failed.toolCallCount, 0);
+          expect(failed.status, ChatTurnStatus.failed);
+          expect(failed.errorMessage, 'planner_unsupported_tool');
+          expect(emitted.last.eventType, ChatEventType.finalAnswer);
+          expect(emitted.last.isFailedAnswer, isTrue);
+          expect(emitted.last.content, isNot(snapshot['content']));
+        });
+      });
+
+      test('keeps successful work and pairs failed and unexecuted calls',
+          () async {
+        final harness = harnessFor(
+          ['Write', 'Edit', 'Delete'],
+          [
+            written,
+            const ToolPreparationResult(
+              toolResult: ToolResult(
+                toolName: 'Edit',
+                status: ToolExecutionStatus.failure,
+                errorMessage: 'file_not_found',
+              ),
+            ),
+          ],
+        );
+        final emitted = await harness.runTurn(turn: turn, config: config).toList();
+        final results = emitted.where((event) =>
+            event.eventType == ChatEventType.toolResult ||
+            event.eventType == ChatEventType.toolError);
+        expect(results.map((event) => event.payloadJson?['providerCallId']),
+            ['id_0', 'id_1', 'id_2']);
+        expect(results.map((event) => event.payloadJson?['stepId']), [1, 2, 3]);
+        expect(results.last.payloadJson?['errorMessage'], 'tool_not_executed');
+        expect(results.last.payloadJson?['data']['reason'], 'earlier_tool_failed');
+        final ledger = await steps.listSteps(turn.id!);
+        expect(ledger.map((step) => step.status), [
+          ChatTurnStepStatus.completed,
+          ChatTurnStepStatus.failed,
+          ChatTurnStepStatus.skipped,
+        ]);
+        expect(ledger.first.resultJson, written.toolResult!.data);
+        expect((await turns.getTurn(turn.id!))!.toolCallCount, 2);
+        expect(emitted.last.eventType, ChatEventType.finalAnswer);
+      });
+
+      for (final action in const [
+        ToolResult(
+          toolName: 'share_result',
+          status: ToolExecutionStatus.success,
+          data: {'shareStatus': 'dismissed'},
+        ),
+        ToolResult(
+          toolName: 'create_calendar_event',
+          status: ToolExecutionStatus.success,
+          data: {'launchStatus': 'launched'},
+        ),
+      ]) {
+        test('returns control after ${action.externalActionOutcome}', () async {
+          final harness = harnessFor(
+            [action.toolName, 'Delete'],
+            [ToolPreparationResult(toolResult: action)],
+          );
+          final emitted =
+              await harness.runTurn(turn: turn, config: config).toList();
+          expect(emitted.where((e) => e.eventType == ChatEventType.toolResult).single
+              .payloadJson?['data'], action.data);
+          expect((await steps.listSteps(turn.id!)).last.status,
+              ChatTurnStepStatus.skipped);
+          expect((await turns.getTurn(turn.id!))!.toolCallCount, 1);
+          expect(emitted.last.eventType, ChatEventType.finalAnswer);
+        });
+      }
+
+      test('a verified creation can continue to another action', () async {
+        final harness = harnessFor(
+          ['create_reminder', 'Write'],
+          [
+            const ToolPreparationResult(
+              toolResult: ToolResult(
+                toolName: 'create_reminder',
+                status: ToolExecutionStatus.success,
+                data: {'reminderId': 'accepted'},
+              ),
+            ),
+            written,
+          ],
+        );
+        await harness.runTurn(turn: turn, config: config).drain<void>();
+        expect((await turns.getTurn(turn.id!))!.toolCallCount, 2);
+        expect((await steps.listSteps(turn.id!)).last.status,
+            ChatTurnStepStatus.completed);
+      });
+
+      test('closes a pending call before skipped calls and ignores stale confirmation',
+          () async {
+        final harness = harnessFor(
+          ['Write', 'create_reminder', 'share_result'],
+          [
+            written,
+            const ToolPreparationResult(
+              toolInvocation: ToolInvocation(
+                toolName: 'create_reminder',
+                arguments: {},
+                status: ToolInvocationStatus.awaitingConfirmation,
+                summary: '确认提醒',
+                requiresConfirmation: true,
+              ),
+              toolResult: null,
+            ),
+            const ToolPreparationResult(
+              toolInvocation: ToolInvocation(
+                toolName: 'create_reminder',
+                arguments: {},
+                status: ToolInvocationStatus.running,
+                summary: '正在设置',
+                requiresConfirmation: false,
+              ),
+              toolResult: null,
+            ),
+          ],
+        );
+        final emitted =
+            await harness.runTurn(turn: turn, config: config).toList();
+        expect(emitted.last.eventType, ChatEventType.assistantToolConfirmation);
+        final invocation = ToolInvocation.fromJson(emitted.last.payloadJson!);
+        expect(invocation.providerCallId, 'id_1');
+        Future<List<ChatEvent>> resume(ToolInvocation pending) =>
+            harness.resumeAfterConfirmation(
+              turnId: turn.id!,
+              invocation: pending,
+              config: config,
+            ).toList();
+
+        expect(await resume(invocation.copyWith(stepId: 1)), isEmpty);
+        final resumed = await resume(invocation);
+        final errors = resumed.where((e) => e.eventType == ChatEventType.toolError);
+        expect(errors.map((event) => event.payloadJson?['providerCallId']),
+            ['id_1', 'id_2']);
+        expect(errors.first.payloadJson?['status'], ToolExecutionStatus.failure.name);
+        expect(errors.first.payloadJson?['data']['outcome'], 'unconfirmed');
+        expect(errors.last.payloadJson?['errorMessage'], 'tool_not_executed');
+        expect(resumed.last.eventType, ChatEventType.finalAnswer);
+        expect(await resume(invocation), isEmpty);
+        expect((await turns.getTurn(turn.id!))!.toolCallCount, 2);
+      });
+    });
+
     test('pauses on a later tool after an earlier tool already succeeded',
         () async {
       final eventRepository = _InMemoryChatEventRepository();
@@ -3132,6 +4443,8 @@ void main() {
             .map((event) => event.content),
         contains('planner_request_failed'),
       );
+      expect(emitted.last.isFailedAnswer, isTrue);
+      expect((await turnRepository.getTurn(7))!.status, ChatTurnStatus.failed);
       expect(
         emitted
             .where((event) => event.eventType == ChatEventType.finalAnswer)
@@ -3629,6 +4942,7 @@ class _FakePlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -3676,6 +4990,7 @@ class _NativeDecisionPlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -3709,6 +5024,7 @@ class _RecordingDecisionPlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -3764,6 +5080,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -3774,6 +5091,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
       config: config,
       limits: limits,
       carriers: carriers,
+      historyReminder: historyReminder,
       activeApiStyle: activeApiStyle,
       currentTurnRunning: currentTurnRunning,
     );
@@ -3786,6 +5104,9 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
 
 class _QueuedNativeDecisionLLM implements BaseLLM {
   final Queue<ModelTurnDecision> decisions;
+  final offeredTools = <Set<String>>[];
+  List<PlannerContextCarrier> lastCarriers = const [];
+  Future<void> Function()? onNextRequest;
 
   _QueuedNativeDecisionLLM(List<ModelTurnDecision> decisions)
       : decisions = Queue<ModelTurnDecision>.from(decisions);
@@ -3808,6 +5129,11 @@ class _QueuedNativeDecisionLLM implements BaseLLM {
     if (decisions.isEmpty) {
       throw StateError('No more queued native decisions');
     }
+    offeredTools.add(availableTools.map((tool) => tool.name).toSet());
+    lastCarriers = carriers;
+    final onRequest = onNextRequest;
+    onNextRequest = null;
+    if (onRequest != null) await onRequest();
     return decisions.removeFirst();
   }
 
@@ -4102,6 +5428,8 @@ class _FakeToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     if (onExecutionStarted != null && executeResult.executionStarted) {
@@ -4141,6 +5469,8 @@ class _SequencedToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final result = executeResults.removeFirst();
@@ -4182,6 +5512,8 @@ class _ThrowingToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     if (onExecutionStarted != null) {
@@ -4668,6 +6000,7 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
     required int turnId,
     required int groupId,
     required String content,
+    int? continuedFromMessageId,
   }) async {
     return _append(
       turnId: turnId,
@@ -4675,6 +6008,9 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
       eventType: ChatEventType.turnStatus,
       role: MessageRole.system,
       content: content,
+      payloadJson: continuedFromMessageId == null
+          ? null
+          : {'continuedFromMessageId': continuedFromMessageId},
     );
   }
 
@@ -4800,11 +6136,12 @@ class _StubSessionContextService extends SessionContextService {
   }
 
   @override
-  Future<List<PlannerContextCarrier>> buildPlannerCarriers({
+  Future<PlannerIteration> preparePlannerIteration({
     required int groupId,
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
     required ChatConfig config,
+    AgentLoopLimits limits = const AgentLoopLimits(),
   }) async {
     final messages = await buildPlannerMessages(
       groupId: groupId,
@@ -4812,13 +6149,58 @@ class _StubSessionContextService extends SessionContextService {
       currentTurnTranscript: currentTurnTranscript,
       config: config,
     );
-    return messages
+    final carriers = messages
         .map(
           (message) => message.role == MessageRole.system
               ? SyntheticCarrier.system(message.text)
               : SyntheticCarrier.user(message.text),
         )
         .toList(growable: false);
+    return (carriers: carriers, compaction: null, historyReminder: null);
+  }
+}
+
+/// Forces a continuation immediately after the first successful lookup.
+class _CompactAfterLookup extends _StubSessionContextService {
+  bool compacted = false;
+
+  @override
+  Future<PlannerIteration> preparePlannerIteration({
+    required int groupId,
+    required int currentTurnId,
+    required List<ChatEvent> currentTurnTranscript,
+    required ChatConfig config,
+    AgentLoopLimits limits = const AgentLoopLimits(),
+  }) async {
+    if (compacted ||
+        currentTurnTranscript.lastOrNull?.eventType !=
+            ChatEventType.toolResult) {
+      return (
+        carriers:
+            SessionContextService.transcriptCarriers(currentTurnTranscript),
+        compaction: null,
+        historyReminder: null,
+      );
+    }
+    compacted = true;
+    final boundary = currentTurnTranscript.last.id!;
+    return (
+      carriers: <PlannerContextCarrier>[],
+      compaction: ActiveTurnCompactionApplyResult(
+        snapshot: SessionContextSnapshot(
+          groupId: groupId,
+          summaryText: '已查到线路通行',
+          coveredUntilTurnId: currentTurnId,
+          coveredUntilEventId: boundary,
+        ),
+        coveredUntilTurnId: currentTurnId,
+        coveredUntilEventId: boundary,
+        continuationUserInput: currentTurnTranscript.first.content!,
+        continuationUpdates: const [],
+        didWriteBoundary: true,
+      ),
+      historyReminder: null,
+    );
   }
 }
 
@@ -4939,6 +6321,10 @@ class _NoopChatStorage implements ChatStorage {
     int groupId,
   ) async =>
       null;
+
+  @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      const Stream.empty();
 
   @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => const [];

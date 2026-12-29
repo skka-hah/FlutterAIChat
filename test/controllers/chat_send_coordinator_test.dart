@@ -15,10 +15,10 @@ import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
-import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
+import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
@@ -27,10 +27,13 @@ import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
@@ -45,6 +48,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../support/pending_interaction_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -91,7 +96,7 @@ void main() {
       );
 
       final previewNotifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
       previewNotifier.publish(
         const StreamingMessageStartEvent(messageId: 'preview_1'),
       );
@@ -134,6 +139,42 @@ void main() {
 
       afterEventsGate.complete();
       await sendFuture.timeout(const Duration(seconds: 1));
+    });
+
+    test('a completed reply persists all reasoning deltas across reload',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final groupId = await database.insertGroup(ChatGroup(title: 'group'));
+      final container = await _createContainer(
+        databaseHelper: database,
+        harness: _FakeTurnHarness(
+          databaseHelper: database,
+          events: [
+            for (final (index, part) in ['第一段', '第二段', '结论'].indexed)
+              ChatEvent(
+                turnId: 1,
+                groupId: groupId,
+                sequence: index + 1,
+                eventType: index < 2
+                    ? ChatEventType.assistantReasoningDelta
+                    : ChatEventType.finalAnswer,
+                role: MessageRole.assistant,
+                content: part,
+              ),
+          ],
+        ),
+      );
+      addTearDown(container.dispose);
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: groupId, title: 'group');
+      await container.read(chatControllerProvider).sendMessage('解释一下');
+
+      final messages = await database.getMessagesByGroup(groupId);
+      final reply =
+          messages.singleWhere((m) => m.role == MessageRole.assistant);
+      expect(reply.status, MessageStatus.completed);
+      expect(reply.text, '结论');
+      expect(reply.reasoningContent, '第一段第二段');
     });
 
     test('completes a streamed assistant reply on final answer', () async {
@@ -288,8 +329,7 @@ void main() {
       expect(traceTurnId, startsWith('turn_'));
     });
 
-    test('keeps attachment-only send out of persisted user text messages',
-        () async {
+    test('retains image-only messages and attachments on reload', () async {
       final databaseHelper = _createTestDatabaseHelper();
       final harness = _FakeTurnHarness(
         databaseHelper: databaseHelper,
@@ -339,7 +379,147 @@ void main() {
       expect(inMemoryUserMessages.single.attachments, hasLength(1));
 
       final persisted = await databaseHelper.getMessagesByGroup(groupId);
-      expect(persisted.where((message) => message.isUser), isEmpty);
+      final photoMessage = persisted.singleWhere((message) => message.isUser);
+      expect(photoMessage.text, isEmpty);
+      expect(photoMessage.attachments.single.localId, 'att-1');
+    });
+
+    test(
+        'first input is editable before group creation and through turn insert',
+        () async {
+      final db = _createTestDatabaseHelper();
+      final harness = _FakeTurnHarness(databaseHelper: db, events: const []);
+      // The factory runs after message and attachment insertion and before
+      // creating the turn. Read from preferences as a fresh process would.
+      List<PendingFollowUpRequest>? afterMessage;
+      late ChatRecoveryRepository recovery;
+      final container = await _createContainer(
+        databaseHelper: db,
+        harness: harness,
+        onCreateHarness: (id) {
+          afterMessage = recovery.followUps(id).entriesForGroup(id);
+        },
+      );
+      addTearDown(container.dispose);
+      final initial = ChatGroup(title: 'Opening');
+      container.read(currentGroupProvider.notifier).state = initial;
+      final chat = container.read(chatControllerProvider);
+      recovery = ChatRecoveryRepository(await SharedPreferences.getInstance());
+      final request = SendMessageRequest(text: '图片里是什么', attachments: [
+        ChatAttachment.image(
+            localId: 'park',
+            fileName: 'park.png',
+            mimeType: 'image/png',
+            status: ChatAttachmentStatus.ready,
+            localPath: '/workspaces/.default/attachments/persisted/park.png'),
+      ]);
+      final send = chat.sendMessageRequest(request);
+      final opening = recovery.latestOpeningDraft;
+      expect(opening, initial.createdAt);
+      final beforeGroup = recovery.draftFollowUps(opening!);
+      expect(beforeGroup.pendingCountForGroup(null), 0);
+      final first = beforeGroup.entriesForGroup(null).single;
+      expect(first.stage, FollowUpStage.recovered);
+      expect(first.request.text, request.text);
+      expect(first.request.attachments.single.localId, 'park');
+      await send;
+      final id = container.read(currentGroupProvider)!.id!;
+      expect(recovery.latestOpeningDraft, isNull);
+      expect(afterMessage!.single.request.text, request.text);
+      expect(afterMessage!.single.request.attachments.single.localId, 'park');
+      expect(recovery.followUps(id).entriesForGroup(id), isEmpty);
+
+      // Simulate a process exit before the very first event. No tools, user
+      // events or duplicate messages should be written while restoring input.
+      final turn = harness.recordedTurns.single;
+      final turns = ChatTurnRepository(db);
+      await turns.interruptAbandonedTurns(recovery: recovery);
+      await turns.interruptAbandonedTurns(recovery: recovery);
+      final draft = await turns.continuationDraft(id, turn.id!);
+      expect(draft!.text.split(request.text), hasLength(2));
+      expect(draft.attachments.single.localId, 'park');
+      expect(await db.getEventsByTurn(turn.id!), isEmpty);
+      final messages = await db.getMessagesByGroup(id);
+      expect(messages.where((m) => m.isUser), hasLength(1));
+      expect(messages.where((m) => m.status == MessageStatus.interrupted),
+          hasLength(1));
+    });
+
+    test('releasing a scheduler slot never dismisses a later draft', () async {
+      final db = _createTestDatabaseHelper();
+      final focus = _SubmissionFocusNode();
+      addTearDown(focus.dispose);
+      final container = await _createContainer(
+        databaseHelper: db,
+        focusNode: focus,
+        harness: _FakeTurnHarness(databaseHelper: db, events: const []),
+      );
+      addTearDown(container.dispose);
+      final id = await db.insertGroup(ChatGroup(title: 'Queued'));
+      container.read(currentGroupProvider.notifier).state =
+          await db.getGroupById(id);
+      final runs = container.read(agentRunManagerProvider);
+      final release = Completer<void>();
+      final blockers = List.generate(
+          runs.maxConcurrentRuns,
+          (_) => runs.startDetached(execute: (_) async {
+                await release.future;
+                return AgentRunOutcome.completed;
+              }));
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await Future.wait(blockers.map((run) => run.done));
+      });
+      final send = container.read(chatControllerProvider).sendMessage('first');
+      expect(runs.mainTurnForGroup(id)!.phase, AgentRunPhase.queued);
+      expect(focus.dismissals, 1);
+      container.read(textControllerProvider).text = 'still editing';
+      release.complete();
+      await send;
+      expect(focus.dismissals, 1);
+      expect(container.read(textControllerProvider).text, 'still editing');
+    });
+
+    test('only the first nonempty request persists and names a draft group',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final focus = _SubmissionFocusNode();
+      addTearDown(focus.dispose);
+      final container = await _createContainer(
+        databaseHelper: database,
+        harness: _FakeTurnHarness(databaseHelper: database, events: const []),
+        focusNode: focus,
+        settingsRepository: await _createSettingsRepository(
+          defaultProviderId: 'local',
+          defaultModelId: 'test',
+          providers: const [
+            LlmProviderConfig(
+              id: 'local',
+              name: 'Local',
+              apiKey: '',
+              baseUrl: 'https://local.example/v1',
+              models: [LlmProviderModel(id: 'test', name: 'test')],
+            ),
+          ],
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(chatControllerProvider);
+      final count = (await database.getAllGroups()).length;
+
+      await controller.createNewGroup();
+      await controller.sendMessage('   ');
+      expect(container.read(currentGroupProvider)?.id, isNull);
+      expect(await database.getAllGroups(), hasLength(count));
+      expect(focus.dismissals, 0);
+
+      await controller.sendMessage('帮我整理旅行清单');
+      expect(focus.dismissals, 1);
+      final group = container.read(currentGroupProvider)!;
+      expect(group.id, isNotNull);
+      expect(group.title, '帮我整理旅行清单');
+      expect((await database.getGroupById(group.id!))?.title, group.title);
+      expect(await database.getAllGroups(), hasLength(count + 1));
     });
 
     test('creates a draft current group when send starts without one',
@@ -424,6 +604,29 @@ void main() {
           runtimeConfig.providerStyle, ChatTurnProviderStyle.anthropicMessages);
     });
 
+    test('user prompt stays separate from base rules in the turn config',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final groupId = await database.insertGroup(ChatGroup(title: 'group'));
+      final harness =
+          _FakeTurnHarness(databaseHelper: database, events: const []);
+      final container = await _createContainer(
+        databaseHelper: database,
+        harness: harness,
+      );
+      addTearDown(container.dispose);
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: groupId, title: 'group');
+      final controller = container.read(chatControllerProvider);
+      const prompt = '请在回答中使用公制单位';
+      await controller.setSystemPrompt(prompt);
+      await controller.sendMessage('估计一下这段路有多远');
+
+      final config = harness.recordedConfigs.single;
+      expect(config.systemPrompt, isNot(contains(prompt)));
+      expect(config.userSystemPrompt, prompt);
+    });
+
     test('passes current session runtime override into turn config', () async {
       final databaseHelper = _createTestDatabaseHelper();
       final harness = _FakeTurnHarness(
@@ -434,26 +637,26 @@ void main() {
         defaultProviderId: 'global-provider',
         defaultModelId: 'global-model',
         providers: [
-          LlmProviderConfig(
+          const LlmProviderConfig(
             id: 'global-provider',
             name: 'Global',
             apiKey: 'global-key',
             baseUrl: 'https://global.example/v1/chat/completions',
             apiStyle: ApiStyle.chatCompletions,
-            models: const [
+            models: [
               LlmProviderModel(
                 id: 'global-model',
                 name: 'global-model',
               ),
             ],
           ),
-          LlmProviderConfig(
+          const LlmProviderConfig(
             id: 'session-provider',
             name: 'Session',
             apiKey: 'session-key',
             baseUrl: 'https://session.example/v1/chat/completions',
             apiStyle: ApiStyle.chatCompletions,
-            models: const [
+            models: [
               LlmProviderModel(
                 id: 'session-model',
                 name: 'session-model',
@@ -479,6 +682,7 @@ void main() {
         providerId: 'session-provider',
         modelId: 'session-model',
         providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        sideModelId: 'removed-side-model',
       );
 
       await container.read(chatSendCoordinatorProvider).sendMessage(
@@ -497,6 +701,135 @@ void main() {
           'https://session.example/v1/chat/completions');
       expect(runtimeOverride?.model, 'session-model');
       expect(runtimeOverride?.apiStyle, ApiStyle.chatCompletions);
+      expect(harness.recordedConfigs.single.sideModelUnavailable, isTrue);
+      expect(harness.recordedConfigs.single.sideRuntimeConfigOverride, isNull);
+    });
+
+    test('a failed image turn does not claim that the model accepts images',
+        () async {
+      final storage = _createTestDatabaseHelper();
+      final harness = _FakeTurnHarness(
+        databaseHelper: storage,
+        events: const [],
+        runTurnFailureCode: 'planner_request_failed',
+      );
+      final settings = await _createSettingsRepository(
+        defaultProviderId: _boundProvider.id,
+        defaultModelId: 'original',
+        providers: [_boundProvider],
+      );
+      final container = await _createContainer(
+          databaseHelper: storage, harness: harness, settingsRepository: settings);
+      addTearDown(container.dispose);
+      final id = await storage.insertGroup(ChatGroup(title: 'group'));
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: id, title: 'group');
+      container.read(currentSessionRuntimeConfigProvider.notifier).state =
+          _boundRuntime(id);
+      await container.read(chatSendCoordinatorProvider).sendMessageRequest(
+            SendMessageRequest(
+              text: '分析这张图',
+              allowUnsupportedImageInputAttempt: true,
+              attachments: [
+                ChatAttachment.image(
+                  localId: 'photo',
+                  fileName: 'photo.png',
+                  mimeType: 'image/png',
+                  status: ChatAttachmentStatus.ready,
+                ),
+              ],
+            ),
+            scheduleAutoSummary: () {},
+            cancelActiveStream: () {},
+          );
+      expect((await storage.getTurnsByGroup(id)).single.status,
+          ChatTurnStatus.failed);
+      expect(await settings.getRuntimeImageInputSupport(
+          providerId: _boundProvider.id, modelId: 'original'), isNull);
+    });
+
+    test('a pending confirmation checks and uses the original model binding',
+        () async {
+      final storage = _createTestDatabaseHelper();
+      final harness = _FakeTurnHarness(
+        databaseHelper: storage,
+        events: const [],
+        resumeAfterConfirmationFinalStatus: ChatTurnStatus.completed,
+      );
+      final settings = await _createSettingsRepository(
+        defaultProviderId: _boundProvider.id,
+        defaultModelId: 'original',
+        providers: [_boundProvider],
+      );
+      final container = await _createContainer(
+          databaseHelper: storage, harness: harness, settingsRepository: settings);
+      addTearDown(container.dispose);
+      final id = await storage.insertGroup(ChatGroup(title: 'group'));
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: id, title: 'group');
+      final selection =
+          container.read(currentSessionRuntimeConfigProvider.notifier);
+      selection.state = _boundRuntime(id);
+      final coordinator = container.read(chatSendCoordinatorProvider);
+      await coordinator.sendMessage(
+        '提醒我开会',
+        scheduleAutoSummary: () {},
+        cancelActiveStream: () {},
+      );
+      final turn = harness.recordedTurns.single;
+      final ledger = ChatTurnRepository(storage);
+      await ledger.markAwaitingToolConfirmation(turn.id!);
+      final message = ChatMessage(
+        text: '请确认执行工具：创建提醒',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.actionConfirmation,
+        payloadJson: {
+          'toolName': 'create_reminder',
+          'arguments': {'title': '开会'},
+          'status': 'awaitingConfirmation',
+          'summary': '请确认执行工具：创建提醒',
+          'requiresConfirmation': true,
+          'agentTurnId': turn.id,
+        },
+      );
+      message.id = await insertPendingCard(storage, message, id);
+      selection.state = _boundRuntime(id).copyWith(
+        modelId: 'replacement',
+        reasoningEffort: 'low',
+      );
+      await settings.saveProvider(
+        LlmProviderConfig(
+          id: _boundProvider.id,
+          name: _boundProvider.name,
+          apiKey: _boundProvider.apiKey,
+          baseUrl: 'https://changed.example/v1/responses',
+          apiStyle: _boundProvider.apiStyle,
+          models: _boundProvider.models,
+        ),
+      );
+      await expectLater(
+        coordinator.confirmToolInvocation(message, trustTool: true),
+        throwsA(isA<PendingTurnModelUnavailable>()),
+      );
+      expect(harness.resumeAfterConfirmationInvocations, isEmpty);
+      expect((await ledger.getTurn(turn.id!))?.status,
+          ChatTurnStatus.awaitingToolConfirmation);
+      expect(container.read(chatSendStateProvider).phase,
+          ChatSendPhase.awaitingConfirmation);
+
+      await settings.saveProvider(_boundProvider);
+      await coordinator.confirmToolInvocation(message);
+
+      expect(harness.resumeAfterConfirmationInvocations, hasLength(1));
+      expect(harness.resumeConfigs.single.runtimeConfigOverride?.model,
+          'original');
+      expect(
+        harness.resumeConfigs.single.runtimeConfigOverride?.sessionReasoningEffort,
+        'high',
+      );
+      expect(selection.state?.modelId, 'replacement');
+      expect(turn.providerStateJson.toString(), isNot(contains('key-secret')));
     });
 
     test('persists current session provider style onto created turn', () async {
@@ -509,13 +842,13 @@ void main() {
         defaultProviderId: 'responses-provider',
         defaultModelId: 'responses-model',
         providers: [
-          LlmProviderConfig(
+          const LlmProviderConfig(
             id: 'responses-provider',
             name: 'Responses',
             apiKey: 'responses-key',
             baseUrl: 'https://responses.example/v1/responses',
             apiStyle: ApiStyle.responses,
-            models: const [
+            models: [
               LlmProviderModel(
                 id: 'responses-model',
                 name: 'responses-model',
@@ -745,7 +1078,7 @@ void main() {
       );
 
       final previewNotifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
       previewNotifier.publish(
         const StreamingMessageStartEvent(messageId: 'preview_1'),
       );
@@ -849,7 +1182,8 @@ void main() {
       await _waitForSendPhase(container, ChatSendPhase.streamingResponse);
 
       final turnId = harness.recordedTurns.single.id!;
-      final dispatcher = container.read(turnProjectionDispatcherProvider);
+      final dispatcher = container.read(turnProjectionDispatcherProvider(
+          container.read(currentGroupProvider)?.id));
       await dispatcher.dispatchPreviewEvent(
         StreamingMessageStartEvent(
           messageId: 'preview_1',
@@ -929,7 +1263,7 @@ void main() {
       );
 
       final previewNotifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
       previewNotifier.publish(
         const StreamingMessageStartEvent(messageId: 'preview_1'),
       );
@@ -1023,28 +1357,27 @@ void main() {
           ChatGroup(id: groupId, title: 'group');
 
       await container.read(chatSendCoordinatorProvider).sendMessage(
-            '/verify 请检查这次改动',
+            '/verify\n请检查这次改动\n也检查有关测试',
             scheduleAutoSummary: () {},
             cancelActiveStream:
                 container.read(chatControllerProvider).cancelStreamSubscription,
           );
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
-      expect(harness.recordedTurns.single.userInput, '请检查这次改动');
+      const request = '请检查这次改动\n也检查有关测试';
+      expect(harness.recordedTurns.single.userInput, request);
       final runtimeContext = harness.recordedTurns.single
           .providerStateJson?['runtime_context'] as Map<String, dynamic>?;
-      expect(runtimeContext, isNotNull);
-      expect(
-        runtimeContext?['explicit_skill_reminder'],
-        contains('### Skill: verify'),
-      );
+      final seed = (runtimeContext?['seeded_user_messages'] as List).single as Map;
+      expect(seed['skillActivation'], containsPair('skillId', 'verify'));
+      expect(seed['text'], request);
 
       final userMessages = container
           .read(messagesProvider)
           .where((message) => message.role == MessageRole.user)
           .toList(growable: false);
       expect(userMessages, hasLength(1));
-      expect(userMessages.single.text, '请检查这次改动');
+      expect(userMessages.single.text, request);
     });
 
     test('final answer stays after tool-use blocks in the projected timeline',
@@ -1479,7 +1812,7 @@ void main() {
       );
 
       final previewNotifier =
-          container.read(runtimeStreamingPreviewStateProvider.notifier);
+          container.read(selectedRuntimeStreamingPreviewNotifierProvider);
       previewNotifier.publish(
         const StreamingMessageStartEvent(messageId: 'preview_1'),
       );
@@ -1599,6 +1932,8 @@ void main() {
         'queue follow-up does not cancel the active turn or persist immediately',
         () async {
       final databaseHelper = _createTestDatabaseHelper();
+      final focus = _SubmissionFocusNode();
+      addTearDown(focus.dispose);
       final afterEventsGate = Completer<void>();
       final harness = _FakeTurnHarness(
         databaseHelper: databaseHelper,
@@ -1617,6 +1952,7 @@ void main() {
       final container = await _createContainer(
         databaseHelper: databaseHelper,
         harness: harness,
+        focusNode: focus,
       );
       addTearDown(container.dispose);
 
@@ -1644,6 +1980,10 @@ void main() {
                 container.read(chatControllerProvider).cancelStreamSubscription,
           );
 
+      final queue = container.read(followUpDispatchQueueProvider(groupId));
+      final entry = queue.entriesForGroup(groupId).single;
+      expect(entry.stage, FollowUpStage.queued);
+      expect(focus.dismissals, 1);
       final persistedWhileRunning =
           await databaseHelper.getMessagesByGroup(groupId);
       expect(
@@ -1658,6 +1998,11 @@ void main() {
 
       afterEventsGate.complete();
       await firstSend.timeout(const Duration(seconds: 1));
+      expect(entry.stage, FollowUpStage.sent);
+      expect(focus.dismissals, 1);
+      expect(harness.recordedTurns.map((turn) => turn.userInput),
+          ['第一问', '第二问排队']);
+      expect(queue.takeNextTurn(groupId), isEmpty);
     });
 
     test(
@@ -1709,6 +2054,9 @@ void main() {
                 container.read(chatControllerProvider).cancelStreamSubscription,
           );
 
+      final queue = container.read(followUpDispatchQueueProvider(groupId));
+      final entry = queue.entriesForGroup(groupId).single;
+      expect(entry.stage, FollowUpStage.waiting);
       final persistedWhileRunning =
           await databaseHelper.getMessagesByGroup(groupId);
       expect(
@@ -1721,7 +2069,73 @@ void main() {
 
       afterEventsGate.complete();
       await firstSend.timeout(const Duration(seconds: 1));
+      expect(entry.stage, FollowUpStage.sent);
+      expect(harness.recordedTurns.map((turn) => turn.userInput),
+          ['第一问', '引导当前对话']);
+      expect(queue.takeNextTurn(groupId), isEmpty);
     });
+
+    for (final cancelled in [false, true]) {
+      test(
+          'unsent follow-up can be recovered after '
+          '${cancelled ? "stop" : "failed validation"} without restarting',
+          () async {
+        final db = _createTestDatabaseHelper();
+        final gate = Completer<void>();
+        final harness = _FakeTurnHarness(
+          databaseHelper: db,
+          events: const [],
+          afterEventsGate: gate,
+        );
+        final scope = await _createContainer(
+          databaseHelper: db,
+          harness: harness,
+          llm: _ImageUnsupportedBaseLLM(),
+        );
+        addTearDown(scope.dispose);
+        final id = await db.insertGroup(ChatGroup(title: 'A'));
+        scope.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: id, title: 'A');
+        final controller = scope.read(chatControllerProvider);
+        final first = controller.sendMessage('第一轮');
+        await _waitForSendPhase(scope, ChatSendPhase.preparing);
+        await controller.sendMessageRequest(SendMessageRequest(
+          text: '我的补充',
+          dispatchMode: SendMessageDispatchMode.queue,
+          attachments: [
+            if (!cancelled)
+              ChatAttachment.image(
+                localId: 'demo',
+                fileName: 'demo.png',
+                mimeType: 'image/png',
+                status: ChatAttachmentStatus.ready,
+              ),
+          ],
+        ));
+        if (cancelled) controller.cancelStreamSubscription();
+        scope.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: id + 1, title: 'B');
+        gate.complete();
+        await first;
+        final queue = scope.read(followUpDispatchQueueProvider(id));
+        final receipt = queue.entriesForGroup(id).single;
+        expect(receipt.stage,
+            cancelled ? FollowUpStage.cancelled : FollowUpStage.failed);
+        expect(receipt.request.text, '我的补充');
+        expect(queue.takeNextTurn(id), isEmpty);
+        expect(
+            scope
+                .read(followUpDispatchQueueProvider(id + 1))
+                .entriesForGroup(id + 1),
+            isEmpty);
+        expect(scope.read(sendPhaseProvider), ChatSendPhase.idle);
+        expect(
+            (await db.getMessagesByGroup(id))
+                .where((m) => m.isUser)
+                .map((m) => m.text),
+            ['第一轮']);
+      });
+    }
 
     test('cancelled turn marks active tool workflow message as cancelled',
         () async {
@@ -1764,7 +2178,7 @@ void main() {
       final toolMessageId =
           await databaseHelper.insertMessage(toolMessage, groupId);
       toolMessage.id = toolMessageId;
-      container.read(messagesProvider.notifier).addMessage(toolMessage);
+      container.read(selectedMessagesNotifierProvider).addMessage(toolMessage);
 
       container.read(chatControllerProvider).cancelStreamSubscription();
       afterEventsGate.complete();
@@ -1860,9 +2274,11 @@ void main() {
         },
       );
       final messageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = messageId;
-      container.read(messagesProvider.notifier).addMessage(confirmationMessage);
+      container
+          .read(selectedMessagesNotifierProvider)
+          .addMessage(confirmationMessage);
 
       await container.read(chatSendCoordinatorProvider).confirmToolInvocation(
             confirmationMessage,
@@ -1968,9 +2384,11 @@ void main() {
         payloadJson: promptPayload,
       );
       final promptMessageId =
-          await databaseHelper.insertMessage(promptMessage, groupId);
+          await insertPendingCard(databaseHelper, promptMessage, groupId);
       promptMessage.id = promptMessageId;
-      container.read(messagesProvider.notifier).addMessage(promptMessage);
+      container
+          .read(selectedMessagesNotifierProvider)
+          .addMessage(promptMessage);
 
       await container.read(chatSendCoordinatorProvider).submitQuestionAnswers(
             promptMessage,
@@ -2029,9 +2447,21 @@ DatabaseHelper _createTestDatabaseHelper() {
   );
 }
 
+class _SubmissionFocusNode extends FocusNode {
+  int dismissals = 0;
+
+  @override
+  void unfocus({UnfocusDisposition disposition = UnfocusDisposition.scope}) {
+    dismissals++;
+    super.unfocus(disposition: disposition);
+  }
+}
+
 Future<ProviderContainer> _createContainer({
   required DatabaseHelper databaseHelper,
   required TurnHarness harness,
+  FocusNode? focusNode,
+  ValueChanged<int>? onCreateHarness,
   SkillRuntimeService? skillRuntimeService,
   BaseLLM? llm,
   AppSettingsRepository? settingsRepository,
@@ -2051,7 +2481,10 @@ Future<ProviderContainer> _createContainer({
       appSettingsRepositoryProvider
           .overrideWith((ref) => resolvedSettingsRepository),
       chatServiceProvider.overrideWith((ref) => ChatService(llm: resolvedLlm)),
-      turnHarnessProvider.overrideWith((ref) => harness),
+      turnHarnessFactoryProvider.overrideWith((ref) => (id) {
+            onCreateHarness?.call(id);
+            return harness;
+          }),
       if (skillRuntimeService != null)
         skillRuntimeServiceProvider.overrideWith((ref) => skillRuntimeService),
       if (skillRuntimeService == null)
@@ -2063,7 +2496,7 @@ Future<ProviderContainer> _createContainer({
         ),
       scrollControllerProvider.overrideWith((ref) => ScrollController()),
       textControllerProvider.overrideWith((ref) => TextEditingController()),
-      focusNodeProvider.overrideWith((ref) => FocusNode()),
+      focusNodeProvider.overrideWith((ref) => focusNode ?? FocusNode()),
     ],
   );
 }
@@ -2085,33 +2518,44 @@ Future<AppSettingsRepository> _createSettingsRepository({
   );
 }
 
-Future<void> _waitForAssistantStatus(
-  ProviderContainer container,
-  MessageStatus status,
-) async {
-  for (var attempt = 0; attempt < 50; attempt += 1) {
-    final messages = container.read(messagesProvider);
-    final assistant =
-        messages.where((message) => message.isAssistant).lastOrNull;
-    if (assistant?.status == status) {
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  fail('Timed out waiting for assistant status $status');
-}
+const _boundProvider = LlmProviderConfig(
+  id: 'bound',
+  name: 'Bound',
+  apiKey: 'key-secret',
+  baseUrl: 'https://bound.example/v1/responses',
+  apiStyle: ApiStyle.responses,
+  models: [
+    LlmProviderModel(id: 'original', name: 'Original'),
+    LlmProviderModel(id: 'replacement', name: 'Replacement'),
+  ],
+);
+
+SessionRuntimeConfig _boundRuntime(int id) => SessionRuntimeConfig(
+      groupId: id,
+      providerId: _boundProvider.id,
+      modelId: 'original',
+      providerStyle: ChatTurnProviderStyle.openaiResponses,
+      reasoningEffort: 'high',
+    );
 
 Future<void> _waitForSendPhase(
   ProviderContainer container,
   ChatSendPhase phase,
 ) async {
-  for (var attempt = 0; attempt < 50; attempt += 1) {
-    if (container.read(sendPhaseProvider) == phase) {
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+  // Observe the actual transition. Slow database writes can outlast a fixed
+  // polling window, and a fast transition can disappear between polls.
+  final reached = Completer<void>();
+  final subscription = container.listen(sendPhaseProvider, (_, next) {
+    if (next == phase && !reached.isCompleted) reached.complete();
+  }, fireImmediately: true);
+  try {
+    await reached.future.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => fail('Timed out waiting for send phase $phase'),
+    );
+  } finally {
+    subscription.close();
   }
-  fail('Timed out waiting for send phase $phase');
 }
 
 class _FakeTurnHarness extends TurnHarness {
@@ -2119,6 +2563,7 @@ class _FakeTurnHarness extends TurnHarness {
   final List<ChatEvent> events;
   final List<ChatTurn> recordedTurns = [];
   final List<ChatConfig> recordedConfigs = [];
+  final List<ChatConfig> resumeConfigs = [];
   final Completer<void>? afterEventsGate;
   final String? runTurnFailureCode;
   final List<ChatEvent> resumeAfterConfirmationEvents;
@@ -2194,6 +2639,7 @@ class _FakeTurnHarness extends TurnHarness {
     bool trustTool = false,
   }) async* {
     resumeAfterConfirmationInvocations.add(invocation);
+    resumeConfigs.add(config);
     for (final event in resumeAfterConfirmationEvents) {
       yield ChatEvent(
         turnId: turnId,
@@ -2277,7 +2723,10 @@ class _CatalogSkillRuntimeService extends SkillRuntimeService {
       availableCatalog;
 
   @override
-  Future<SkillDescriptor?> loadSkillById(String skillId) async {
+  Future<SkillDescriptor?> loadSkillById(
+    String skillId, {
+    SkillInvocationSource source = SkillInvocationSource.model,
+  }) async {
     final normalized = skillId.trim().toLowerCase();
     final fixture = skillByLookup[normalized];
     if (fixture == null) {
@@ -2316,31 +2765,6 @@ class _SkillFixture {
       isEnabled: true,
     );
   }
-}
-
-Future<void> _interruptLatestAssistant({
-  required ProviderContainer container,
-  required DatabaseHelper databaseHelper,
-}) async {
-  container.read(chatSendStateProvider.notifier).update(
-        isGenerating: false,
-        phase: ChatSendPhase.idle,
-      );
-  final assistant = container
-      .read(messagesProvider)
-      .where((message) => message.isAssistant)
-      .lastOrNull;
-  if (assistant?.id == null) {
-    fail('Expected an assistant message to interrupt');
-  }
-  final assistantId = assistant!.id!;
-  container
-      .read(messagesProvider.notifier)
-      .updateMessageStatus(assistantId, MessageStatus.interrupted);
-  await databaseHelper.updateMessageStatus(
-    assistantId,
-    MessageStatus.interrupted,
-  );
 }
 
 class _NoopBaseLLM implements BaseLLM {

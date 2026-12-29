@@ -248,7 +248,7 @@ void main() {
       expect(snapshot, isNull);
       expect(
         plannerMessages.map((message) => message.text).join('\n'),
-        isNot(contains('completed-turn-1')),
+        contains('completed-turn-1'),
       );
       expect(
         plannerMessages.map((message) => message.text).join('\n'),
@@ -708,6 +708,159 @@ void main() {
       await storage.deleteGroup(groupId);
     });
 
+    for (final reason in ['cancelled_by_user', 'app_process_interrupted']) {
+      test(
+          'interrupted history stays distinct across another turn and manual compaction ($reason)',
+          () async {
+        final storage = DatabaseHelper(
+          databaseName: 'session_context_interrupted_$reason.db',
+        );
+        final groupId =
+            await storage.insertGroup(ChatGroup(title: '中断后的会话'));
+        addTearDown(() => storage.deleteGroup(groupId));
+        final turns = ChatTurnRepository(storage);
+        final events = ChatEventRepository(storage);
+        final snapshots = SessionContextSnapshotRepository(storage);
+        const goal = '阅读排练说明，帮我准备一份场地申请。';
+        const update = '先别发出申请。';
+        const evidence = '排练室限用四十分钟。';
+        const privateReasoning = '仅供内部思考的片段';
+        const falseAnswer = '申请已发出。';
+        const intervening = '顺便解释一下合奏的含义。';
+        const latest = '刚才的场地申请进行到哪里了？';
+
+        Future<int> completed(String text) async {
+          final id = await turns.createTurn(ChatTurn(
+            groupId: groupId,
+            status: ChatTurnStatus.completed,
+            userInput: text,
+          ));
+          await events.appendUserMessage(
+              groupId: groupId, turnId: id, content: text);
+          return id;
+        }
+
+        await completed('前一轮已结束。');
+        final stopped = await turns.createTurn(ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.cancelled,
+          stopReason: reason,
+          userInput: goal,
+          finalResponseText: falseAnswer,
+        ));
+        await events.appendUserMessage(
+            groupId: groupId, turnId: stopped, content: goal);
+        await events.appendUserMessage(
+          groupId: groupId,
+          turnId: stopped,
+          content: update,
+          kind: ChatEventUserMessageKind.followUp,
+        );
+        await events.appendAssistantReasoningDelta(
+          groupId: groupId,
+          turnId: stopped,
+          scope: 'planner',
+          content: privateReasoning,
+        );
+        await events.appendToolResult(
+          groupId: groupId,
+          turnId: stopped,
+          content: '已读取说明',
+          payloadJson: const {
+            'toolName': 'Read',
+            'providerCallId': 'read-rehearsal-notes',
+            'status': 'success',
+            'data': {'content': evidence},
+          },
+        );
+        // The interrupted turn never delivered a verified final answer. A
+        // stale event must not reach the summary model as a delivered answer.
+        await events.appendFinalAnswer(
+          groupId: groupId,
+          turnId: stopped,
+          content: falseAnswer,
+          payloadJson: const {'messageStatus': 'interrupted'},
+        );
+        await completed(intervening);
+        final current = await turns.createTurn(ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.running,
+          userInput: latest,
+        ));
+        final request = await events.appendUserMessage(
+            groupId: groupId, turnId: current, content: latest);
+        final summaries = <String>[];
+        final service = SessionContextService(
+          chatTurnRepository: turns,
+          chatEventRepository: events,
+          snapshotRepository: snapshots,
+          chatStorage: storage,
+          contextProjector: SessionContextProjector(),
+          tokenBudgetService: _testTokenBudgetService(
+            maxContextTokens: 10000,
+            reservedOutputTokens: 1000,
+            safetyMarginTokens: 500,
+          ),
+          summaryService: SessionSummaryService(
+            summaryGenerator: (messages) async {
+              summaries.add(messages.map((m) => m.text).join('\n'));
+              return '<summary>任务已中断。$goal$update$evidence</summary>';
+            },
+          ),
+          chatService: ChatService(llm: _FakeBaseLlm()),
+        );
+
+        Future<String> requestText() async {
+          final carriers = await service.buildPlannerCarriers(
+            groupId: groupId,
+            currentTurnId: current,
+            currentTurnTranscript: [request],
+            config: ChatConfig(systemPrompt: ''),
+          );
+          expect(carriers.whereType<RawAssistantCarrier>(), isEmpty);
+          final synthetic = carriers.whereType<SyntheticCarrier>();
+          expect(synthetic.where((c) => c.role == SyntheticRole.toolResult),
+              isEmpty);
+          return synthetic.map((c) => c.content).join('\n');
+        }
+
+        void expectSafeHistory(String text) {
+          for (final fact in [goal, update, evidence]) {
+            expect(_countOccurrences(text, fact), 1, reason: fact);
+          }
+          expect(text, isNot(contains(privateReasoning)));
+          expect(text, isNot(contains(falseAnswer)));
+        }
+
+        final before = await requestText();
+        expect(summaries, isEmpty);
+        expectSafeHistory(before);
+        expect(_countOccurrences(before, '<interrupted-turn'), 1);
+        expect(before.indexOf(goal), lessThan(before.indexOf(intervening)));
+        expect(before.indexOf(intervening), lessThan(before.indexOf(latest)));
+
+        final compacted = await service.compactCompletedHistoryForGroup(
+          groupId: groupId,
+          keepRecentCompletedTurns: 1,
+        );
+        expect(compacted.didCompactHistory, isTrue);
+        expect(compacted.snapshot?.coveredUntilTurnId, stopped);
+        expectSafeHistory(summaries.single);
+        expect(summaries.single, contains('<interrupted-turn'));
+        expect(summaries.single, isNot(contains(intervening)));
+        expect(summaries.single, isNot(contains(latest)));
+
+        final after = await requestText();
+        expectSafeHistory(after);
+        expect(after, contains('<conversation-summary>'));
+        expect(after, isNot(contains('<interrupted-turn')));
+        expect(_countOccurrences(after, intervening), 1);
+        expect(_countOccurrences(after, latest), 1);
+        expect(after.indexOf(goal), lessThan(after.indexOf(intervening)));
+        expect(after.indexOf(intervening), lessThan(after.indexOf(latest)));
+      });
+    }
+
     test('keeps current turn separate from recent completed turns', () async {
       final storage = DatabaseHelper(
         databaseName:
@@ -732,6 +885,24 @@ void main() {
         groupId: groupId,
         content: 'turn-29-user',
       );
+
+      // A failed or unfinished history entry has no verified answer. The
+      // current turn is assembled separately, even while it is running.
+      for (final status in [
+        ChatTurnStatus.failed,
+        ChatTurnStatus.cancelled,
+        ChatTurnStatus.running,
+      ]) {
+        final prompt = 'exclude-${status.name}';
+        final id = await turnRepository.createTurn(
+          ChatTurn(groupId: groupId, status: status, userInput: prompt),
+        );
+        await eventRepository.appendUserMessage(
+          turnId: id,
+          groupId: groupId,
+          content: prompt,
+        );
+      }
 
       final currentTurnId = await turnRepository.createTurn(
         ChatTurn(
@@ -787,6 +958,7 @@ void main() {
           plannerMessages.map((message) => message.text).join('\n');
       expect(_countOccurrences(combined, 'turn-30-user'), 1);
       expect(combined, contains('turn-29-user'));
+      expect(combined, isNot(contains('exclude-')));
 
       await storage.deleteGroup(groupId);
     });
@@ -1333,6 +1505,109 @@ void main() {
     });
 
     test(
+        'buildPlannerCarriers keeps document text out of the image protocol for mixed input',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName: 'session_context_document_test.db',
+      );
+      final groupId = await storage.insertGroup(
+        ChatGroup(
+          title: 'attachment reminder carrier',
+        ),
+      );
+      final turnRepository = ChatTurnRepository(storage);
+      final eventRepository = ChatEventRepository(storage);
+      final snapshotRepository = SessionContextSnapshotRepository(storage);
+
+      final currentTurnId = await turnRepository.createTurn(
+        ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.running,
+          userInput: '',
+        ),
+      );
+
+      final service = SessionContextService(
+        chatTurnRepository: turnRepository,
+        chatEventRepository: eventRepository,
+        snapshotRepository: snapshotRepository,
+        chatStorage: storage,
+        contextProjector: SessionContextProjector(),
+        tokenBudgetService: _testTokenBudgetService(
+          maxContextTokens: 10000,
+          reservedOutputTokens: 1000,
+          safetyMarginTokens: 500,
+        ),
+        summaryService: SessionSummaryService(
+          summaryGenerator: (_) async => throw UnimplementedError(),
+        ),
+        chatService: ChatService(llm: _FakeBaseLlm()),
+      );
+
+      final carriers = await service.buildPlannerCarriers(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: [
+          ChatEvent(
+            turnId: currentTurnId,
+            groupId: groupId,
+            sequence: 1,
+            eventType: ChatEventType.userMessage,
+            role: MessageRole.user,
+            content: '',
+            payloadJson: {
+              'attachments': [
+                ChatAttachment(
+                  localId: 'doc',
+                  kind: ChatAttachmentKind.document,
+                  source: ChatAttachmentSource.localFile,
+                  fileName: 'notes.txt',
+                  mimeType: 'text/plain',
+                  status: ChatAttachmentStatus.ready,
+                  providerFileRefJson: const {'text': 'Text from notes'},
+                ).toJson(),
+                ChatAttachment.image(
+                  localId: 'att-1',
+                  fileName: 'demo.png',
+                  mimeType: 'image/png',
+                  status: ChatAttachmentStatus.ready,
+                  providerFileRefJson: const {
+                    'data_url': 'data:image/png;base64,AAAA',
+                  },
+                ).toJson(),
+              ],
+            },
+          ),
+        ],
+        config: ChatConfig(systemPrompt: ''),
+      );
+
+      final systemCarriers = carriers
+          .whereType<SyntheticCarrier>()
+          .where((c) => c.role == SyntheticRole.system)
+          .toList();
+      expect(
+        systemCarriers.any(
+          (carrier) =>
+              carrier.content.contains('<system-reminder>') &&
+              carrier.content.contains('The user sent 1 image attachment') &&
+              carrier.content.contains('Do not say that no image was provided'),
+        ),
+        isTrue,
+      );
+      final attachmentUserCarriers = carriers
+          .whereType<SyntheticCarrier>()
+          .where((c) => c.role == SyntheticRole.user)
+          .where((c) => c.attachments.isNotEmpty)
+          .toList();
+      expect(attachmentUserCarriers, hasLength(1));
+      expect(attachmentUserCarriers.single.content, contains('Text from notes'));
+      expect(attachmentUserCarriers.single.attachments.single.localId, 'att-1');
+
+      await storage.deleteGroup(groupId);
+    });
+
+    test(
         'buildPlannerCarriers adds hidden attachment reminder for attachment-only user turn',
         () async {
       final storage = DatabaseHelper(
@@ -1674,7 +1949,7 @@ void main() {
                   {
                     'type': 'tool_use',
                     'id': 'call_00_Wb4vfroJvsouMPg95VfJ6175',
-                    'name': 'create_artifact__guideline',
+                    'name': 'create_visualization__guideline',
                     'input': {},
                   },
                 ],
@@ -1696,15 +1971,18 @@ void main() {
             sequence: 4,
             eventType: ChatEventType.toolResult,
             role: MessageRole.system,
-            content: 'create_artifact__guideline returned structured result',
+            content: 'create_visualization__guideline returned structured result',
             payloadJson: const {
-              'toolName': 'create_artifact__guideline',
+              'toolName': 'create_visualization__guideline',
               'status': 'success',
               'summary':
-                  'create_artifact__guideline returned structured result',
+                  'create_visualization__guideline returned structured result',
               'providerCallId': 'call_00_Wb4vfroJvsouMPg95VfJ6175',
               'data': {
-                'structured': true,
+                'usage': 'Use the host theme.',
+                'host_markup_contract': '<div id="artifact-root"></div>',
+                'layout_constraints': ['Leave vertical swipes to chat.'],
+                'rendering_rules': ['Work offline.'],
               },
             },
           ),
@@ -1739,6 +2017,12 @@ void main() {
         toolResults.single.toolCallId,
         'call_00_Wb4vfroJvsouMPg95VfJ6175',
       );
+      final content = toolResults.single.content;
+      expect(content, contains('Use the host theme.'));
+      expect(content, contains('artifact-root'));
+      expect(content, contains('Leave vertical swipes to chat.'));
+      expect(content, contains('Work offline.'));
+      expect(content, isNot(contains('returned structured result')));
 
       await storage.deleteGroup(groupId);
     });

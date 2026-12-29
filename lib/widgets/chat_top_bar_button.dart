@@ -1,13 +1,32 @@
-import 'dart:ui' show lerpDouble;
-
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../theme/app_theme_spec.dart';
-import 'chat_header_button.dart';
-import 'chat_glass_button.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
 import 'chat_top_chrome_motion.dart';
+import 'shared/app_chat_icons.dart';
+import 'shared/app_press_feedback.dart';
+import 'shared/app_toolbar_button.dart';
 
-class ChatTopBarButton extends StatefulWidget {
+/// One capability check for all floating navigation in this app instance.
+/// Standalone Flutter hosts and older systems use the same Flutter fallback.
+final chatNavigationGlassProvider = FutureProvider<bool>((ref) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return false;
+  try {
+    const channel = MethodChannel('ai_chat/navigation');
+    return await channel.invokeMethod<bool>('supportsGlass') == true;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+});
+
+/// Chat navigation control with a fixed hit target and scroll-linked elevation.
+class ChatTopBarButton extends StatelessWidget {
   const ChatTopBarButton({
     super.key,
     this.shellKey,
@@ -18,9 +37,11 @@ class ChatTopBarButton extends StatefulWidget {
     this.icon,
     this.label,
     this.width,
-    this.shadowSpec = const ChatHeaderButtonShadowSpec(),
+    this.secondary = false,
     this.motion,
-  }) : assert(icon != null || label != null);
+    this.nativeGlass = false,
+    this.action,
+  }) : assert(icon != null || label != null || action != null);
 
   final Key? shellKey;
   final Key? buttonKey;
@@ -30,174 +51,203 @@ class ChatTopBarButton extends StatefulWidget {
   final IconData? icon;
   final String? label;
   final double? width;
-  final ChatHeaderButtonShadowSpec shadowSpec;
+  final bool secondary;
   final ChatTopChromeMotion? motion;
 
+  /// Enabled only after iOS confirms registration of the UIKit view factory.
+  final bool nativeGlass;
+
+  /// Shared production glyph. Lab and debug controls may pass a plain [icon].
+  final AppChatIcon? action;
+
+  static const double extent = 44;
+
   @override
-  State<ChatTopBarButton> createState() => _ChatTopBarButtonState();
+  Widget build(BuildContext context) {
+    if (secondary) {
+      return AppToolbarButton(
+        key: shellKey,
+        buttonKey: buttonKey,
+        tooltip: tooltip,
+        icon: icon,
+        secondary: true,
+        onPressed: onPressed,
+        onLongPress: onLongPress,
+      );
+    }
+    final colors = context.appThemeSpec;
+    final gap = colors.core.spacing;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final focus = reduced ? 0.0 : motion?.shadowTightenProgress ?? 0.0;
+    final style = context.uiType(14, weight: FontWeight.w500);
+    final title = label;
+    final showChevron = title != null && onPressed != null;
+    final radius = BorderRadius.circular(colors.core.radius.pill);
+    return ConstrainedBox(
+      key: shellKey,
+      constraints: BoxConstraints(
+        minHeight: extent,
+        maxHeight: extent,
+        minWidth: extent,
+        maxWidth: title == null ? extent : width ?? double.infinity,
+      ),
+      child: nativeGlass
+          ? _NativeButton(
+              key: buttonKey,
+              style: style,
+              properties: {
+                'title': title,
+                'tooltip': tooltip,
+                'symbol': action?.sfSymbol,
+                'symbolSize': action?.sfSize,
+                'enabled': onPressed != null,
+                'longPress': onLongPress != null,
+                'dark': colors.brightness == Brightness.dark,
+                'fontSize': MediaQuery.textScalerOf(context).scale(14),
+                'color': colors.primaryText.toARGB32(),
+              },
+              onPressed: onPressed,
+              onLongPress: onLongPress,
+            )
+          : Tooltip(
+              message: tooltip,
+              triggerMode:
+                  onLongPress == null ? null : TooltipTriggerMode.manual,
+              child: AppPressFeedback(
+                enabled: !reduced && onPressed != null,
+                pressedScale: .955,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    boxShadow: [
+                      BoxShadow(
+                        color: colors.core.elevation.shadowColor
+                            .withValues(alpha: .085),
+                        offset: Offset(0, 3 - focus),
+                        blurRadius: 14 - 5 * focus,
+                      )
+                    ],
+                  ),
+                  child: Material(
+                    color: colors.paper.withValues(alpha: .97),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: radius,
+                      side: BorderSide(
+                          color: colors.divider.withValues(alpha: .72),
+                          width: .7),
+                    ),
+                    child: InkWell(
+                      key: buttonKey,
+                      borderRadius: radius,
+                      onTap: onPressed,
+                      onLongPress: onLongPress,
+                      child: title == null
+                          ? Icon(action?.icon ?? icon,
+                              size: action?.size ?? 18,
+                              color: colors.primaryText)
+                          : Padding(
+                              padding: EdgeInsets.symmetric(horizontal: gap.lg),
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                        child: Text(title,
+                                            overflow: TextOverflow.ellipsis,
+                                            maxLines: 1,
+                                            style: style)),
+                                    if (showChevron) ...[
+                                      SizedBox(width: gap.xs),
+                                      Icon(AppChatIcon.model.icon,
+                                          size: AppChatIcon.model.size,
+                                          color: colors.secondaryText),
+                                    ],
+                                  ]),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
 }
 
-class _ChatTopBarButtonState extends State<ChatTopBarButton> {
-  bool _pressed = false;
+/// Keep the same platform view alive while the title, palette or action changes.
+class _NativeButton extends StatefulWidget {
+  const _NativeButton({
+    super.key,
+    required this.style,
+    required this.properties,
+    required this.onPressed,
+    required this.onLongPress,
+  });
 
-  static const _glassGradientColors = <Color>[
-    Color(0xF2FFFFFF),
-    Color(0xDFFFFFFF),
-    Color(0xBEFFFDFC),
-  ];
-  static const _glassBorderColor = Color(0x46FFFFFF);
-  static const _glassEdgeGlowColor = Color(0x9CFFFFFF);
-  static const _glassTopHighlightColors = <Color>[
-    Color(0xFFFFFFFF),
-    Color(0x00FFFFFF),
-  ];
+  final Map<String, Object?> properties;
+  final TextStyle style;
+  final VoidCallback? onPressed;
+  final VoidCallback? onLongPress;
 
-  void _setPressed(bool value) {
-    if (widget.onPressed == null) {
-      return;
-    }
-    if (_pressed != value) {
-      setState(() {
-        _pressed = value;
+  @override
+  State<_NativeButton> createState() => _NativeButtonState();
+}
+
+class _NativeButtonState extends State<_NativeButton> {
+  static const _viewType = 'ai_chat/navigation/button';
+  MethodChannel? _channel;
+
+  void _attach(int id) {
+    if (!mounted) return;
+    _channel = MethodChannel('$_viewType/$id')
+      ..setMethodCallHandler((call) async {
+        if (!mounted) return;
+        if (call.method == 'tap') widget.onPressed?.call();
+        if (call.method == 'longPress') widget.onLongPress?.call();
       });
+    // An asynchronous model load may have resolved during view creation.
+    _channel!.invokeMethod<void>('update', widget.properties);
+  }
+
+  @override
+  void didUpdateWidget(_NativeButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!mapEquals(oldWidget.properties, widget.properties)) {
+      _channel?.invokeMethod<void>('update', widget.properties);
     }
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final hasLabel = widget.label != null;
-    final motion = widget.motion ?? ChatTopChromeMotion.fromProgress(0);
-    final materialFocus = motion.materialFocusProgress;
-    final gatheredHighlight = motion.centerSettleProgress;
-    final shadowTighten = motion.shadowTightenProgress;
-
-    final gradientColors = <Color>[
-      Color.lerp(
-        _glassGradientColors[0],
-        const Color(0xFCFFFFFF),
-        materialFocus,
-      )!,
-      Color.lerp(
-        _glassGradientColors[1],
-        const Color(0xEDFFFFFF),
-        materialFocus,
-      )!,
-      Color.lerp(
-        _glassGradientColors[2],
-        const Color(0xD0FFFDFC),
-        materialFocus,
-      )!,
-    ];
-    final topHighlightColors = <Color>[
-      Color.lerp(
-        _glassTopHighlightColors[0],
-        const Color(0xFFFFFFFF),
-        gatheredHighlight,
-      )!,
-      Color.lerp(
-        const Color(0x14FFFFFF),
-        const Color(0x06FFFFFF),
-        materialFocus,
-      )!,
-    ];
-    final surfaceOverlayColors = <Color>[
-      Colors.white.withValues(
-        alpha: lerpDouble(0.1, 0.16, gatheredHighlight)!,
-      ),
-      Colors.white.withValues(
-        alpha: lerpDouble(0.025, 0.045, materialFocus)!,
-      ),
-      Color.lerp(
-        const Color(0x08E4DED5),
-        const Color(0x0CFFF8F0),
-        materialFocus,
-      )!,
-    ];
-
-    return KeyedSubtree(
-      key: widget.shellKey,
-      child: Tooltip(
-        message: widget.tooltip,
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _setPressed(true),
-          onPointerUp: (_) => _setPressed(false),
-          onPointerCancel: (_) => _setPressed(false),
-          child: ChatGlassButton(
-            buttonKey: widget.buttonKey,
-            leadingIcon: widget.icon,
-            label: widget.label,
-            onPressed: widget.onPressed,
-            onLongPress: widget.onLongPress,
-            enabled: widget.onPressed != null,
-            minWidth: hasLabel ? widget.width : null,
-            maxTextWidth: hasLabel
-                ? ((widget.width ?? 170) - 52).clamp(48.0, 180.0)
-                : null,
-            height: 46,
-            iconSize: hasLabel ? 15.5 : 17.5,
-            gradientColors: gradientColors,
-            borderColor: Color.lerp(
-              _glassBorderColor,
-              const Color(0x52FFFFFF),
-              materialFocus,
-            ),
-            edgeGlowColor: Color.lerp(
-              _glassEdgeGlowColor,
-              const Color(0xBAFFFFFF),
-              materialFocus,
-            ),
-            topHighlightColors: topHighlightColors,
-            surfaceOverlayColors: surfaceOverlayColors,
-            backdropBlurSigma: lerpDouble(36, 30, materialFocus)!,
-            borderWidth: lerpDouble(0.6, 0.76, materialFocus)!,
-            edgeGlowPrimaryBlur: lerpDouble(30, 24, materialFocus)!,
-            edgeGlowPrimarySpread: lerpDouble(2.0, 1.5, materialFocus)!,
-            edgeGlowPrimaryOffset: Offset(
-              0,
-              lerpDouble(-2.1, -1.6, materialFocus)!,
-            ),
-            edgeGlowSecondaryBlur: lerpDouble(46, 36, materialFocus)!,
-            edgeGlowSecondarySpread: lerpDouble(4.2, 3.0, materialFocus)!,
-            edgeGlowSecondaryAlphaMultiplier: lerpDouble(
-              0.32,
-              0.28,
-              materialFocus,
-            )!,
-            boxShadows: _tightenShadows(
-              widget.shadowSpec.resolve(colors, _pressed),
-              shadowTighten,
-            ),
-          ),
-        ),
+    final title = widget.properties['title'] as String?;
+    final double width;
+    if (title == null) {
+      width = ChatTopBarButton.extent;
+    } else {
+      final text = TextPainter(
+        text: TextSpan(text: title, style: widget.style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      width = text.width.ceilToDouble() + (widget.onPressed == null ? 36 : 56);
+      text.dispose();
+    }
+    return SizedBox(
+      width: width,
+      child: UiKitView(
+        viewType: _viewType,
+        creationParams: widget.properties,
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: _attach,
+        gestureRecognizers: const {
+          Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)
+        },
       ),
     );
-  }
-
-  List<BoxShadow> _tightenShadows(
-    List<BoxShadow> shadows,
-    double progress,
-  ) {
-    return shadows
-        .map(
-          (shadow) => shadow.copyWith(
-            blurRadius: lerpDouble(
-              shadow.blurRadius,
-              shadow.blurRadius * 0.76,
-              progress,
-            ),
-            spreadRadius: lerpDouble(
-              shadow.spreadRadius,
-              shadow.spreadRadius * 0.88,
-              progress,
-            ),
-            offset: Offset(
-              shadow.offset.dx,
-              lerpDouble(shadow.offset.dy, shadow.offset.dy * 0.72, progress)!,
-            ),
-          ),
-        )
-        .toList(growable: false);
   }
 }

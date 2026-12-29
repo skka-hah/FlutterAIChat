@@ -129,7 +129,6 @@ class ArtifactRenderSessionRecorder {
     if (session == null) {
       return;
     }
-    session.runtimeApplyCompletedAt ??= timestamp;
     session.lastSourceLength = sourceLength;
     session.lastUpdatedAt = timestamp;
     _emitSessionEvent(
@@ -155,7 +154,15 @@ class ArtifactRenderSessionRecorder {
       return;
     }
     session.domCommitCount += 1;
-    session.firstDomCommitAt ??= timestamp;
+    // The first batch can paint directly in the bootstrap document and
+    // remain within the reserved height, with no separate apply or resize.
+    if (session.currentPhase == ArtifactRenderPhase.runtime &&
+        sourceLength > 0 &&
+        artifactRectHeight != null &&
+        artifactRectHeight.isFinite &&
+        artifactRectHeight > 0) {
+      session.firstSuccessfulRenderAt ??= timestamp;
+    }
     session.lastSourceLength = sourceLength;
     session.lastUpdatedAt = timestamp;
     _emitSessionEvent(
@@ -260,7 +267,6 @@ class ArtifactRenderSessionRecorder {
     }
 
     session.lastAppliedHeight = appliedHeight;
-    _maybeSetFirstSuccessfulRender(session, timestamp);
     _emitSessionEvent(
       'artifact.preview.height_applied',
       sessionId: sessionId,
@@ -450,25 +456,6 @@ class ArtifactRenderSessionRecorder {
     return snapshot;
   }
 
-  void _maybeSetFirstSuccessfulRender(
-    _ActiveArtifactRenderSession session,
-    DateTime timestamp,
-  ) {
-    if (session.firstSuccessfulRenderAt != null) {
-      return;
-    }
-    if (session.runtimeApplyCompletedAt == null) {
-      return;
-    }
-    if (session.firstDomCommitAt == null) {
-      return;
-    }
-    if (session.heightAppliedCount < 1) {
-      return;
-    }
-    session.firstSuccessfulRenderAt = timestamp;
-  }
-
   ArtifactRenderHeightPattern _classifyHeightPattern(
     _ActiveArtifactRenderSession session,
   ) {
@@ -500,7 +487,7 @@ class ArtifactRenderSessionRecorder {
     _tempEmitter(
       'ArtifactRenderSessionRecorder',
       message,
-      reason: 'diagnose create_artifact render session',
+      reason: 'diagnose create_visualization render session',
       data: {
         'sessionId': sessionId,
         ...data,
@@ -533,8 +520,6 @@ class _ActiveArtifactRenderSession {
 
   ArtifactRenderPhase currentPhase;
   DateTime? lastUpdatedAt;
-  DateTime? runtimeApplyCompletedAt;
-  DateTime? firstDomCommitAt;
   DateTime? firstHeightAppliedAt;
   DateTime? firstSuccessfulRenderAt;
   DateTime? finalTakeoverAt;

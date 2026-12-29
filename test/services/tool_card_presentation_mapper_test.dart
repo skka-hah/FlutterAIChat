@@ -5,6 +5,32 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ToolCardPresentationMapper', () {
+    test('presents tool paths without rewriting content or stored metadata', () {
+      const raw = '/workspaces/ref/notes/a.md';
+      const result = ToolResult(
+        toolName: 'Delete',
+        status: ToolExecutionStatus.success,
+        summary: '已删除路径：$raw',
+        data: {
+          'filePath': raw,
+          'workspaceId': 'ref',
+          'workspaceChangeReminder': 'New files go under /workspaces/ref.',
+          'message': '已删除 $raw',
+          'content': '正文引用 $raw',
+        },
+      );
+      final model = ToolCardPresentationMapper.mapResult(result);
+      expect(model.summary, '已删除路径：notes/a.md');
+      expect(model.primaryFields, {
+        'filePath': 'notes/a.md',
+        'message': '已删除 notes/a.md',
+        'content': '正文引用 $raw',
+      });
+      expect(result.data['filePath'], raw);
+      expect(result.data['workspaceId'], 'ref');
+      expect(result.summary, '已删除路径：$raw');
+    });
+
     test('maps web_search success to inlineStep', () {
       const result = ToolResult(
         toolName: 'web_search',
@@ -38,8 +64,23 @@ void main() {
 
       expect(model.variant.name, 'inlineStep');
       expect(model.title, '创建提醒');
+      expect(model.statusLabel, '未确认');
       expect(model.primaryFields['title'], '设计评审');
       expect(model.primaryFields['dueAt'], '2026-04-18T09:00:00Z');
+    });
+
+    test('a completed workflow can carry a dismissed share result', () {
+      const step = ToolWorkflowStep(
+        stepId: 'step-share',
+        turnId: 'turn-share',
+        toolName: 'share_result',
+        title: '分享',
+        summary: '已取消分享',
+        status: ToolWorkflowStepStatus.completed,
+        requiresConfirmation: false,
+        details: {'shareStatus': 'dismissed'},
+      );
+      expect(ToolCardPresentationMapper.mapStep(step).statusLabel, '已取消');
     });
 
     test('maps awaiting confirmation workflow step to confirmationStep', () {

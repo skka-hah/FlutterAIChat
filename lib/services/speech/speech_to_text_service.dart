@@ -23,3 +23,14 @@ abstract class SpeechToTextService {
   /// Releases any session or transport resources held by this service.
   Future<void> close();
 }
+
+/// Recognizers that switch internally expose the failure origin for recovery.
+abstract interface class RoutedSpeechService implements SpeechToTextService {
+  /// True when a platform failure requires on-device recovery instructions.
+  bool get isOnDevice;
+}
+
+/// The replay boundary could not be verified. Preserve text for manual review.
+class IncompleteSpeechHandoff implements Exception {
+  const IncompleteSpeechHandoff();
+}

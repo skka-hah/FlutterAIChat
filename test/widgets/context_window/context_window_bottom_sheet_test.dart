@@ -3,6 +3,7 @@ import 'package:ai_chat/models/session/context_usage_top_item.dart';
 import 'package:ai_chat/models/session/context_window_segment.dart';
 import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/context_window/context_window_bottom_sheet.dart';
@@ -40,15 +41,15 @@ void main() {
       matching: find.byType(Scrollable),
     );
     await tester.scrollUntilVisible(
-      find.text('Top 5'),
+      find.text('占用较多的结果'),
       180,
       scrollable: sheetScrollable,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Top 5'), findsOneWidget);
+    expect(find.text('占用较多的结果'), findsOneWidget);
     expect(find.text('最近对话'), findsWidgets);
     expect(find.text('工具 / 网页 / 文件结果'), findsWidgets);
-    expect(find.text('fetch_webpage · openai.com/pricing'), findsOneWidget);
+    expect(find.text('读取网页 · openai.com/pricing'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('技术细节'),
       180,
@@ -56,6 +57,79 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('技术细节'), findsOneWidget);
+  });
+
+  testWidgets('usage, details and reserve remain readable with scaled type',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [320.0, 390.0, 430.0, 980.0]) {
+      tester.view.physicalSize = Size(width, 640);
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(width),
+        theme: width == 390 || width == 980
+            ? AppTheme.light()
+            : AppTheme.fromSpec(AppThemeSpec.olivePaper()),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2), disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: AppBottomSheetScaffold(
+            title: '上下文用量',
+            mode: AppBottomSheetMode.fixed80,
+            body: ContextWindowBottomSheet(snapshot: _snapshot()),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<Text>(find.text('55%')).semanticsLabel, '上下文已用 55%');
+      expect(tester.getRect(find.text('剩余 58.0k')).right,
+          lessThanOrEqualTo(width));
+      final scroll = find.descendant(
+          of: find.byKey(const ValueKey('context-window-bottom-sheet')),
+          matching: find.byType(Scrollable));
+      await tester.scrollUntilVisible(find.text('技术细节').hitTestable(), 180,
+          scrollable: scroll);
+      expect(find.text('模型输入'), findsNothing);
+      await tester.tap(find.text('技术细节'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('回答预留').hitTestable(), 180,
+          scrollable: scroll);
+      expect(find.text('回答预留'), findsOneWidget);
+      expect(find.text('9.0% / 11.0%'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('page usage hides URL secrets without rewriting search queries',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+            body: ContextWindowBottomSheet(
+                snapshot: _snapshot(
+          topItems: const [
+            ContextUsageTopItem(
+                toolName: 'fetch_webpage',
+                objectLabel:
+                    'https://id:private@example.org/article?token=opaque#detail',
+                estimatedTokens: 120,
+                shareOfTotalWindow: .001),
+            ContextUsageTopItem(
+                toolName: 'web_search',
+                objectLabel: '如何匹配 ?token= 参数',
+                estimatedTokens: 100,
+                shareOfTotalWindow: .0008),
+          ],
+        )))));
+    await tester.scrollUntilVisible(
+        find.text('读取网页 · example.org/article'), 120);
+    expect(find.textContaining('opaque'), findsNothing);
+    expect(find.textContaining('private'), findsNothing);
+    expect(find.textContaining('如何匹配 ?token= 参数'), findsOneWidget);
   });
 
   testWidgets('tapping usage indicator opens context window bottom sheet',
@@ -150,8 +224,8 @@ void main() {
   });
 }
 
-ContextWindowSnapshot _snapshot() {
-  return const ContextWindowSnapshot(
+ContextWindowSnapshot _snapshot({List<ContextUsageTopItem>? topItems}) {
+  return ContextWindowSnapshot(
     modelName: 'GPT-5.4',
     maxContextTokens: 128000,
     effectiveInputBudget: 104000,
@@ -164,7 +238,7 @@ ContextWindowSnapshot _snapshot() {
     snapshotCoveredUntilTurnId: 42,
     recentCompletedTurnCount: 3,
     plannerReserveTokens: 12000,
-    segments: [
+    segments: const [
       ContextWindowSegment(
         type: ContextWindowSegmentType.systemPrompt,
         label: 'system prompt',
@@ -190,7 +264,7 @@ ContextWindowSnapshot _snapshot() {
         isPlannerVisible: false,
       ),
     ],
-    categories: [
+    categories: const [
       ContextUsageCategory(
         type: ContextUsageCategoryType.recentConversation,
         label: '最近对话',
@@ -216,19 +290,20 @@ ContextWindowSnapshot _snapshot() {
         shareOfTotalWindow: 0.0938,
       ),
     ],
-    topItems: [
-      ContextUsageTopItem(
-        toolName: 'fetch_webpage',
-        objectLabel: 'openai.com/pricing',
-        estimatedTokens: 12000,
-        shareOfTotalWindow: 0.0938,
-      ),
-      ContextUsageTopItem(
-        toolName: 'Read',
-        objectLabel: '/workspaces/demo/README.md',
-        estimatedTokens: 6000,
-        shareOfTotalWindow: 0.0469,
-      ),
-    ],
+    topItems: topItems ??
+        const [
+          ContextUsageTopItem(
+            toolName: 'fetch_webpage',
+            objectLabel: 'openai.com/pricing',
+            estimatedTokens: 12000,
+            shareOfTotalWindow: 0.0938,
+          ),
+          ContextUsageTopItem(
+            toolName: 'Read',
+            objectLabel: 'README.md',
+            estimatedTokens: 6000,
+            shareOfTotalWindow: 0.0469,
+          ),
+        ],
   );
 }

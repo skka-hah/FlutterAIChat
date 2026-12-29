@@ -38,8 +38,8 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  test('auto-compacts active turn and continues in a new continuation turn',
-      () async {
+  test('keeps accepted changes across consecutive auto-compactions', () async {
+    const change = '仅保留已正式发布的变化';
     final storage = DatabaseHelper(
       databaseName: 'turn_harness_auto_compaction_restart_test.db',
     );
@@ -56,38 +56,52 @@ void main() {
         groupId: groupId,
         status: ChatTurnStatus.running,
         userInput: '先联网查 Claude 最新动态，再继续分析',
+        providerStateJson: const {
+          'runtime_context': {
+            'seeded_user_messages': [
+              {
+                'kind': 'start',
+                'text': '先联网查 Claude 最新动态，再继续分析',
+                'messageId': 42,
+              },
+              {'kind': 'start', 'text': change, 'messageId': 43},
+            ],
+          },
+        },
       ),
     );
     final turn = (await turnRepository.getTurn(turnId))!;
 
     final plannerService = _SequencedPlannerService([
-      const ModelTurnDecision(
-        toolCalls: [
-          ModelToolCall(
-            providerCallId: 'call_web_1',
-            toolName: 'web_search',
-            arguments: {'query': 'Claude latest news 2026'},
-            sequence: 1,
-          ),
-        ],
-        assistantMessage: null,
-        diagnosticCode: 'planner_action_call_tool',
-        providerState: {'response_id': 'resp_1'},
-        providerStyle: ChatTurnProviderStyle.openaiResponses,
-        modelName: 'runtime',
-        isTerminal: false,
-      ),
+      for (var i = 1; i <= 2; i++)
+        ModelTurnDecision(
+          toolCalls: [
+            ModelToolCall(
+              providerCallId: 'call_web_$i',
+              toolName: 'web_search',
+              arguments: {'query': 'Claude latest news 2026'},
+              sequence: 1,
+            ),
+          ],
+          assistantMessage: null,
+          diagnosticCode: 'planner_action_call_tool',
+          providerState: {'response_id': 'resp_$i'},
+          providerStyle: ChatTurnProviderStyle.openaiResponses,
+          modelName: 'runtime',
+          isTerminal: false,
+        ),
       const ModelTurnDecision(
         toolCalls: [],
         assistantMessage: '已基于压缩后的上下文继续完成分析。',
         diagnosticCode: 'planner_action_respond',
-        providerState: {'response_id': 'resp_2'},
+        providerState: {'response_id': 'resp_3'},
         providerStyle: ChatTurnProviderStyle.openaiResponses,
         modelName: 'runtime',
         isTerminal: true,
       ),
     ]);
 
+    var summaryCalls = 0;
     final sessionContextService = SessionContextService(
       chatTurnRepository: turnRepository,
       chatEventRepository: eventRepository,
@@ -100,8 +114,10 @@ void main() {
         safetyMarginTokens: 100,
       ),
       summaryService: SessionSummaryService(
-        summaryGenerator: (_) async =>
-            '<summary>Current Work: continue researching Claude updates</summary>',
+        summaryGenerator: (_) async {
+          summaryCalls++;
+          return '<summary>Current Work: continue researching Claude updates</summary>';
+        },
       ),
       chatService: ChatService(llm: _FakeBaseLlm()),
     );
@@ -138,26 +154,85 @@ void main() {
     );
 
     final turns = await turnRepository.getTurnsByGroup(groupId);
-    expect(turns, hasLength(2));
+    expect(turns, hasLength(3));
+    expect(summaryCalls, 2);
     expect(turns.first.id, turnId);
     expect(turns.first.stopReason, 'auto_compacted_continue');
     expect(turns.first.status, ChatTurnStatus.completed);
     expect(turns.last.id, isNot(turnId));
     expect(turns.last.status, ChatTurnStatus.completed);
+    final continued = await eventRepository.listEventsByTurn(turns.last.id!);
+    expect(ChatEvent.firstInputMessageId(continued, groupId), 42);
+    expect(continued.where((e) => e.eventType == ChatEventType.userMessage),
+        isEmpty);
     expect(turns.last.finalResponseText, '已基于压缩后的上下文继续完成分析。');
 
-    expect(plannerService.seenTurnIds, hasLength(2));
+    expect(plannerService.seenTurnIds, hasLength(3));
     expect(plannerService.seenTurnIds.first, turnId);
     expect(plannerService.seenTurnIds.last, isNot(turnId));
+    for (final input in plannerService.capturedCarrierTexts) {
+      expect(change.allMatches(input.join('\n')), hasLength(1));
+    }
 
     final continuationPlannerInput =
         plannerService.capturedCarrierTexts.last.join('\n');
     expect(continuationPlannerInput, contains('Current Work'));
+    expect(continuationPlannerInput,
+        contains('https://example.com/claude-latest/1'));
+    expect(continuationPlannerInput, isNot(contains('call_web_1')));
+    expect(continuationPlannerInput, contains(turn.userInput));
+    // Match the reminder for this continuation, regardless of locale or copy.
+    final state = await sessionContextService.buildPlannerContextState(
+      groupId: groupId,
+      currentTurnId: turns.last.id!,
+      currentTurnTranscript: const [],
+      config: ChatConfig(systemPrompt: '你是一个助手'),
+    );
+    final reminder = state.continuationReminder!.text;
+    expect(reminder.trim(), isNotEmpty);
+    final items = plannerService.capturedCarrierTexts.last;
+    final summaryIndex =
+        items.indexWhere((text) => text.contains('Current Work'));
+    expect(summaryIndex, isNonNegative);
+    expect(items.where((text) => text == reminder), hasLength(1));
+    expect(items.indexOf(reminder), greaterThan(summaryIndex));
+    expect(
+      (await snapshotRepository.getLatestByGroup(groupId))!.summaryText,
+      isNot(contains(reminder)),
+    );
     expect(
       continuationPlannerInput,
       isNot(contains('web_search query: Claude latest news 2026')),
     );
 
+    final nextTurnId = await turnRepository.createTurn(ChatTurn(
+      groupId: groupId,
+      status: ChatTurnStatus.running,
+      userInput: turn.userInput,
+    ));
+    final next = await sessionContextService.buildPlannerContextState(
+      groupId: groupId,
+      currentTurnId: nextTurnId,
+      currentTurnTranscript: const [],
+      config: ChatConfig(systemPrompt: ''),
+    );
+    expect(next.continuationReminder, isNull);
+    final independent = await sessionContextService.planActiveTurnCompaction(
+      groupId: groupId,
+      currentTurnId: nextTurnId,
+      currentTurnTranscript: [
+        ChatEvent(
+          turnId: nextTurnId,
+          groupId: groupId,
+          sequence: 1,
+          eventType: ChatEventType.toolResult,
+          content: 'unrelated data ' * 300,
+        ),
+      ],
+      config: ChatConfig(systemPrompt: ''),
+      boundaryEventId: 1,
+    );
+    expect(independent!.continuationSummaryText, isNot(contains(change)));
     await storage.deleteGroup(groupId);
   });
 }
@@ -202,6 +277,7 @@ class _SequencedPlannerService extends AgentPlannerService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
+    String? historyReminder,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -223,9 +299,6 @@ class _SequencedPlannerService extends AgentPlannerService {
 
 class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
   final ChatEventRepository eventRepository;
-  static final String _longSnippet =
-      List<String>.filled(500, 'a very long snippet used to force compaction')
-          .join(' ');
 
   _FakeDecisionToolCallExecutor({
     required this.eventRepository,
@@ -251,12 +324,15 @@ class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
         'providerCallId': toolCall.providerCallId,
         'data': {
           'query': 'Claude latest news 2026',
+          // Multiple distinct CJK excerpts exceed the small test budget
+          // even after the projector bounds a single search snippet.
           'results': [
-            {
-              'title': 'Claude latest update',
-              'url': 'https://example.com/claude-latest',
-              'snippet': _longSnippet,
-            },
+            for (var i = 1; i <= 5; i++)
+              {
+                'title': 'Claude latest update $i',
+                'url': 'https://example.com/claude-latest/$i',
+                'snippet': '本次产品变更的详细说明' * 40,
+              },
           ],
         },
       },

@@ -52,6 +52,9 @@ class StreamingTraceIncidentAnalysis {
   final String? firstVisibleSource;
   final int? artifactFirstVisibleAtMs;
   final int? finalResponseFirstVisibleAtMs;
+
+  /// Uses final takeover for timing when the trace lacks a visibility event.
+  /// Only [firstVisibleAtMs] records an observed first appearance.
   final int? effectiveFirstVisibleAtMs;
   final int? tailWindowMs;
   final List<String> summarySignals;
@@ -312,10 +315,11 @@ class _TraceBuilder {
       summarySignals.add('long_total_stream');
     }
     if (firstVisibleEntry == null && effectiveVisibleEntry != null) {
-      summarySignals.add('visible_only_at_takeover');
+      summarySignals.add('takeover_without_visibility_event');
     }
     if (totalElapsedMs >
             StreamingTraceLogAnalyzer._lateVisibleTotalThresholdMs &&
+        firstVisibleAtMs != null &&
         tailWindowMs != null &&
         tailWindowMs <=
             StreamingTraceLogAnalyzer._lateVisibleTailWindowThresholdMs) {
@@ -347,10 +351,10 @@ class _TraceBuilder {
       );
     }
     if (summarySignals.contains('first_visible_in_final_second') &&
-        effectiveFirstVisibleAtMs != null &&
+        firstVisibleAtMs != null &&
         tailWindowMs != null) {
       findings.add(
-        'UI first became visible at ${effectiveFirstVisibleAtMs}ms, leaving only ${tailWindowMs}ms before completion.',
+        'UI first became visible at ${firstVisibleAtMs}ms, leaving only ${tailWindowMs}ms before completion.',
       );
     }
     if (summarySignals.contains('final_text_visible_in_final_second') &&
@@ -360,7 +364,7 @@ class _TraceBuilder {
         'Final response text first became visible at ${finalResponseFirstVisibleAtMs}ms, leaving only ${finalResponseTailWindowMs}ms before completion.',
       );
     }
-    if (summarySignals.contains('visible_only_at_takeover')) {
+    if (summarySignals.contains('takeover_without_visibility_event')) {
       findings
           .add('No uiFirstVisible event was observed before final takeover.');
     }

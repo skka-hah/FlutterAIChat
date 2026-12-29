@@ -4,6 +4,7 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/file_tools/file_tool_discovery_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
@@ -19,10 +20,10 @@ class LsToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english:
               'Use this to inspect directory structure, verify that a path exists, or see the direct files and subdirectories under a directory. It does not read file contents recursively.',
-          chinese:
-              '当你想确认目录结构、验证路径是否存在、或查看某个目录下有哪些直接文件和子目录时使用。不会递归读取文件内容。',
+          chinese: '当你想确认目录结构、验证路径是否存在、或查看某个目录下有哪些直接文件和子目录时使用。不会递归读取文件内容。',
         ),
         isConcurrencySafe: true,
+        canReadAlongsideQuestion: true,
         supportedPlatforms: ['android', 'ios', 'macos', 'windows', 'linux'],
         argumentSchema: ToolArgumentSchema(
           properties: {
@@ -69,27 +70,31 @@ class LsToolHandler extends ToolHandler {
       );
     }
 
-    final entries = await fileTools.discoveryService.list(
-      pathValue: context.arguments['path'] as String,
-      cwd: context.cwd,
-    );
-    return ToolResult(
-      toolName: 'LS',
-      status: ToolExecutionStatus.success,
-      summary: '已列出目录：${context.arguments['path']}',
-      data: {
-        'path': _normalizeAgentPath(context.arguments['path'] as String),
-        'entries': entries.map((item) => item.toJson()).toList(),
-      },
-    );
-  }
-
-  String _normalizeAgentPath(String pathValue) {
-    final trimmed = pathValue.trim().replaceAll('\\', '/');
-    if (trimmed.isEmpty) {
-      return '/';
+    try {
+      final entries = await fileTools.discoveryService.list(
+        pathValue: context.arguments['path'] as String,
+        cwd: context.cwd,
+      );
+      return ToolResult(
+        toolName: 'LS',
+        status: ToolExecutionStatus.success,
+        summary: '已列出目录：${context.arguments['path']}',
+        data: {
+          'path': fileTools.pathPolicy
+              .normalizeDirectoryPath(context.arguments['path'] as String,
+                  cwd: context.cwd)
+              .agentPath,
+          'entries': entries.map((item) => item.toJson()).toList(),
+        },
+      );
+    } on FileToolDiscoveryException catch (error) {
+      return ToolResult(
+        toolName: 'LS',
+        status: ToolExecutionStatus.failure,
+        summary: '无法访问目录',
+        errorMessage: error.code,
+        data: {if (error.agentPath != null) 'path': error.agentPath},
+      );
     }
-    return trimmed.startsWith('/') ? trimmed : '/$trimmed';
   }
-
 }

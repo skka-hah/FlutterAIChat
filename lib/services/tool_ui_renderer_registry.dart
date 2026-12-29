@@ -6,6 +6,14 @@ import '../models/chat/tool_workflow_step.dart';
 import '../models/chat_message.dart';
 import '../models/tool/tool_result.dart';
 
+/// Marks renderers whose surface is the user-facing output, including its
+/// in-progress preview. Other tools participate in process grouping by default.
+abstract interface class ToolDeliveryRenderer {}
+
+/// A successful result supplies internal instructions for the next action.
+/// The next unclassified draft belongs with progress until it is confirmed.
+abstract interface class ToolPreparationRenderer {}
+
 /// Lightweight extension point that lets specific tools provide custom UI
 /// while the timeline keeps a default fallback path.
 abstract class ToolUiRenderer {

@@ -16,8 +16,10 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/chat_top_bar_button.dart';
+import 'package:ai_chat/widgets/chat_drawer_gestures.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +27,130 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+      'history availability stays quiet and paging has one live indicator',
+      (tester) async {
+    final scope = _createChatPageTestContainer();
+    addTearDown(scope.dispose);
+    _seedShortChatHistory(scope);
+    scope.read(hasMoreMessagesProvider.notifier).state = true;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'Chat'),
+      ),
+    ));
+    await tester.pump();
+    final message = find.text('hello');
+    final before = tester.getTopLeft(message);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('正在加载消息'), findsNothing);
+    scope.read(isLoadingMoreProvider.notifier).state = true;
+    await tester.pump();
+    final progress = find.text('正在加载消息');
+    expect(progress, findsOneWidget);
+    final indicator = tester.getTopLeft(progress);
+    expect(indicator.dy, inInclusiveRange(kToolbarHeight, kToolbarHeight + 24));
+    expect(indicator.dy, lessThan(before.dy));
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is ActionMark && w.glyph == ActionGlyph.history && w.running),
+        findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(tester.getTopLeft(message), before);
+    scope.read(isLoadingMoreProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    expect(find.text('正在加载消息'), findsNothing);
+    expect(tester.getTopLeft(message), before);
+  });
+
+  testWidgets('swiping left opens history without losing the current draft',
+      (tester) async {
+    final scope = _createChatPageTestContainer();
+    addTearDown(scope.dispose);
+    _seedShortChatHistory(scope);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('chat-input-field'));
+    await tester.enterText(input, '留在这里');
+    await tester.pumpAndSettle();
+    final drawer = find.byType(Drawer);
+    void expectControls(double opacity) {
+      for (final key in ['chat-dock-visibility', 'chat-navigation-visibility']) {
+        final transition = tester.widget<FadeTransition>(find.byKey(ValueKey(key)));
+        expect(transition.opacity.value, opacity);
+      }
+    }
+
+    const middle = Offset(260, 374);
+    await tester.dragFrom(middle, const Offset(-12, 180));
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    await tester.dragFrom(middle, const Offset(-150, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(drawer, findsOneWidget);
+    expectControls(0);
+    await tester.pumpAndSettle();
+    expectControls(0);
+    await tester.tapAt(const Offset(380, 260));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expectControls(0);
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expectControls(1);
+    expect(scope.read(textControllerProvider).text, '留在这里');
+
+    // The scaffold's edge recognizer also hides controls on a partial drag
+    // which has not reached the onDrawerChanged threshold.
+    final drag = await tester.startGesture(const Offset(7, 325));
+    await drag.moveBy(const Offset(26, 0));
+    await tester.pump();
+    await drag.moveBy(const Offset(55, 0));
+    await tester.pump();
+    expect(drawer, findsOneWidget);
+    expectControls(0);
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expectControls(1);
+    await tester.tap(find.byKey(const ValueKey('header-menu-button')));
+    await tester.pumpAndSettle();
+    expectControls(0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('inner horizontal scrollers keep ownership of history swipes',
+      (tester) async {
+    var opens = 0;
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ChatHistorySwipe(
+        onOpen: () => opens++,
+        child: SingleChildScrollView(
+          controller: scroll,
+          scrollDirection: Axis.horizontal,
+          child: const SizedBox(width: 2200, height: 600),
+        ),
+      ),
+    ));
+    await tester.dragFrom(const Offset(300, 125), const Offset(-170, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(50));
+    expect(opens, 0);
+  });
+
   testWidgets(
       'chat page uses floating controls instead of a traditional AppBar', (
     tester,
@@ -58,8 +184,8 @@ void main() {
     await tester.pump();
 
     expect(find.byType(AppBar), findsNothing);
-    expect(find.byIcon(Icons.menu), findsOneWidget);
-    expect(find.byIcon(Icons.add), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-menu-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsOneWidget);
     expect(find.text('AI Chat'), findsNothing);
     expect(
       find.byKey(const ValueKey('header-menu-button-shell')),
@@ -221,7 +347,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 24; i++)
         ChatMessage(
           id: i + 1,
@@ -263,9 +389,22 @@ void main() {
 
     expect(relaxedProgress, 0);
     expect(gatheredProgress, greaterThan(relaxedProgress));
+    scrollController.jumpTo(360);
+    await tester.pump();
+    expect(tester.widget<ChatTopBarButton>(headerMenuButton),
+        same(gatheredButton));
+    scrollController.jumpTo(20);
+    await tester.pump();
+    expect(
+        tester
+            .widget<ChatTopBarButton>(headerMenuButton)
+            .motion!
+            .chromeGatherProgress,
+        inExclusiveRange(0, gatheredProgress));
   });
 
-  testWidgets('chat page shows current workspace badge', (tester) async {
+  testWidgets('automatic file storage stays invisible in the chat header',
+      (tester) async {
     final container = ProviderContainer(
       overrides: [
         chatSessionCoordinatorProvider
@@ -281,11 +420,8 @@ void main() {
         hasMoreMessagesProvider.overrideWith((ref) => false),
       ],
     );
-    container.read(currentGroupProvider.notifier).state = ChatGroup(
-      id: 1,
-      title: 'Workspace chat',
-      workspaceId: 'ws_20260602_a3k9qx',
-    );
+    final group = ChatGroup(id: 1, title: 'Writing');
+    container.read(currentGroupProvider.notifier).state = group;
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
@@ -299,7 +435,20 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('ws_20260602_a3k9qx'), findsOneWidget);
+    const storageId = 'ws_20260602_a3k9qx';
+    final menu = find.byTooltip('会话列表');
+    final initialBounds = tester.getRect(menu);
+    container.read(currentGroupProvider.notifier).state =
+        group.copyWith(workspaceId: storageId);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(tester.getRect(menu), initialBounds);
+    expect(find.byTooltip('新建对话'), findsOneWidget);
+    expect(find.byTooltip(storageId), findsNothing);
+    expect(find.textContaining(storageId), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(container.read(currentGroupProvider)?.workspaceId, storageId);
   });
 
   testWidgets('chat page anchors viewport near the latest turn end',
@@ -321,7 +470,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: 'Earlier user message',
@@ -463,7 +612,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: 'Latest user message',
@@ -579,7 +728,7 @@ void main() {
     });
 
     final baseTime = DateTime(2026, 6, 1, 12);
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 24; i++) ...[
         ChatMessage(
           id: i * 2 + 1,
@@ -823,7 +972,7 @@ void main() {
     );
   });
 
-  testWidgets('chat page renders active ask-user-question in timeline',
+  testWidgets('chat page automatically opens a question outside the timeline',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -842,7 +991,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: '需要更多信息',
@@ -906,7 +1055,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: '需要更多信息',
@@ -962,7 +1111,7 @@ void main() {
   });
 
   testWidgets(
-      'chat page renders bottom confirmation bar for active tool confirmation',
+      'chat page automatically opens the tool confirmation',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -981,7 +1130,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: '准备写入文件',
@@ -1104,6 +1253,19 @@ void main() {
       find.byKey(const ValueKey('chat-input-field')),
     );
     expect(input.controller?.text, '用一句话解释什么是 SQLite');
+
+    await tester.tap(find.byKey(const ValueKey('debug-test-cases-button')));
+    await tester.pumpAndSettle();
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 77, title: '另一条会话');
+    await tester.pumpAndSettle();
+    final other = container.read(textControllerProvider)..text = '另一份草稿';
+    await tester.pump();
+    await tester
+        .tap(find.byKey(const ValueKey('debug-test-case-plain-answer')));
+    await tester.pumpAndSettle();
+    expect(other.text, '另一份草稿');
+    expect(find.text('纯文本直答'), findsNothing);
   });
 
   testWidgets('debug cases panel can inject a stable idle status copy',
@@ -1131,7 +1293,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(messagesProvider.notifier).setMessages([
+    container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(
         id: 1,
         text: '测试状态浮层',
@@ -1216,13 +1378,13 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(streamingTraceRecorderProvider.notifier).recordStage(
+    container.read(selectedStreamingTraceNotifierProvider).recordStage(
           traceId: 'trace_1',
           turnId: 'turn_1',
           stage: StreamingTraceStage.finalTakeover,
           timestamp: DateTime(2026, 5, 31, 12, 0, 0),
         );
-    container.read(streamingTraceRecorderProvider.notifier).markCompleted(
+    container.read(selectedStreamingTraceNotifierProvider).markCompleted(
           traceId: 'trace_1',
           takeoverAt: DateTime(2026, 5, 31, 12, 0, 0, 0, 50),
         );
@@ -1241,6 +1403,21 @@ void main() {
     final debugButton =
         find.byKey(const ValueKey('debug-turn-inspector-button'));
     expect(debugButton, findsOneWidget);
+
+    // Background trace updates must not rebuild the chat during a swipe.
+    final pageBeforeTrace = tester.widget<Scaffold>(find.byType(Scaffold));
+    final recorder = container.read(selectedStreamingTraceNotifierProvider);
+    recorder.clear();
+    await tester.pump();
+    recorder.recordStage(
+      traceId: 'trace_2',
+      turnId: 'turn_2',
+      stage: StreamingTraceStage.toolCallStreamStarted,
+      timestamp: DateTime(2026, 5, 31, 12, 1),
+      details: const {'toolName': 'create_visualization'},
+    );
+    await tester.pump();
+    expect(tester.widget<Scaffold>(find.byType(Scaffold)), same(pageBeforeTrace));
 
     await tester.longPress(debugButton);
     await tester.pumpAndSettle();
@@ -1420,6 +1597,12 @@ void main() {
     await tester.pump();
 
     expect(find.byType(ChatMessageListSkeleton), findsOneWidget);
+    final loading = find.descendant(
+      of: find.byType(ChatMessageListSkeleton),
+      matching: find.byType(ActionMark),
+    );
+    expect(tester.widget<ActionMark>(loading).running, isTrue);
+    expect(find.text('正在加载会话'), findsOneWidget);
     expect(find.byType(ChatMessageList), findsNothing);
     expect(coordinator.loadGroupsCallCount, 0);
   });
@@ -1544,7 +1727,7 @@ ProviderContainer _createChatPageTestContainer({
 
 void _seedShortChatHistory(ProviderContainer container) {
   final baseTime = DateTime(2026, 6, 1, 12);
-  container.read(messagesProvider.notifier).setMessages([
+  container.read(selectedMessagesNotifierProvider).setMessages([
     ChatMessage(
       id: 1,
       text: 'hello',
@@ -1610,7 +1793,7 @@ class _StubSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMessages() async {}
 
   @override
-  Future<void> loadMoreMessages() async {}
+  Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}
@@ -1642,7 +1825,7 @@ class _CountingSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMessages() async {}
 
   @override
-  Future<void> loadMoreMessages() async {}
+  Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
   Future<void> selectGroup(ChatGroup group) async {}
@@ -1655,10 +1838,10 @@ class _CountingSessionCoordinator implements ChatSessionCoordinator {
 
 class _StubSummaryController implements ChatSummaryController {
   @override
-  void cancelAutoSummaryTimer() {}
+  void cancelAutoSummaryTimer({int? groupId}) {}
 
   @override
-  void scheduleAutoSummary() {}
+  void scheduleAutoSummary({int? groupId}) {}
 
   @override
   Future<String?> summarizeAndUpdateTitle() async => null;

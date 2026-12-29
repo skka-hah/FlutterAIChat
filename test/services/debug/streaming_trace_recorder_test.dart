@@ -5,6 +5,29 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('StreamingTraceRecorder', () {
+    test('late visible frames cannot reopen or replace a terminal trace', () {
+      final recorder = StreamingTraceRecorder();
+      addTearDown(recorder.dispose);
+      void log(String id, StreamingTraceStage stage) => recorder.recordStage(
+            traceId: id,
+            turnId: id,
+            timestamp: DateTime(2026),
+            stage: stage,
+          );
+      log('A', StreamingTraceStage.turnStarted);
+      log('A', StreamingTraceStage.uiFirstVisible);
+      log('A', StreamingTraceStage.finalTakeover);
+      recorder.markCompleted(traceId: 'A');
+      log('A', StreamingTraceStage.uiUpdated);
+      expect(recorder.activeSnapshot!.status,
+          StreamingTraceLifecycleStatus.completed);
+      log('B', StreamingTraceStage.turnStarted);
+      log('A', StreamingTraceStage.uiUpdated);
+      expect(recorder.activeSnapshot!.turnId, 'B');
+      expect(recorder.activeSnapshot!.firstVisibleAt, isNull);
+      expect(recorder.activeSnapshot!.takeoverAt, isNull);
+    });
+
     test('records ordered streaming stages into one active snapshot', () {
       final recorder = StreamingTraceRecorder();
 
@@ -45,7 +68,7 @@ void main() {
         details: const {
           'requestId': 'planner_42_1',
           'phase': 'tool_call',
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
         },
       );
       recorder.recordStage(
@@ -56,7 +79,7 @@ void main() {
         details: const {
           'requestId': 'planner_42_1',
           'phase': 'tool_call',
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
         },
       );
       recorder.recordStage(
@@ -67,7 +90,7 @@ void main() {
         details: const {
           'requestId': 'planner_42_1',
           'phase': 'tool_call',
-          'toolName': 'create_artifact',
+          'toolName': 'create_visualization',
         },
       );
 
@@ -75,7 +98,7 @@ void main() {
       expect(snapshot?.entries.length, 3);
       expect(snapshot?.entries.first.details['requestId'], 'planner_42_1');
       expect(snapshot?.entries.first.details['phase'], 'tool_call');
-      expect(snapshot?.entries.first.details['toolName'], 'create_artifact');
+      expect(snapshot?.entries.first.details['toolName'], 'create_visualization');
       expect(
         snapshot?.entries.last.stage,
         StreamingTraceStage.modelRequestCompleted,

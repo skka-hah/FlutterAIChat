@@ -15,7 +15,6 @@ import '../llm_cache_request_options.dart';
 import '../llm_cache_strategy.dart';
 import '../llm_config.dart';
 import '../llm_request_options.dart';
-import '../llm_request_purpose.dart';
 import '../runtime/protocol_request_spec.dart';
 import '../streaming_decision_accumulator.dart';
 import 'adapter_utils.dart';
@@ -51,28 +50,6 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       'x-api-key': runtimeConfig.apiKey,
       'anthropic-version': '2023-06-01',
     };
-  }
-
-  @override
-  LlmRequestOptions normalizeRequestOptions(
-    LlmRequestOptions requestOptions, {
-    required LlmRequestPurpose purpose,
-  }) {
-    final allowReasoning = switch (purpose) {
-      LlmRequestPurpose.planner => false,
-      LlmRequestPurpose.summary ||
-      LlmRequestPurpose.webpageProcessing ||
-      LlmRequestPurpose.sideTask =>
-        true,
-    };
-    if (requestOptions.allowReasoning == allowReasoning) {
-      return requestOptions;
-    }
-    return LlmRequestOptions(
-      maxOutputTokens: requestOptions.maxOutputTokens,
-      allowReasoning: allowReasoning,
-      cache: requestOptions.cache,
-    );
   }
 
   @override
@@ -139,8 +116,15 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       'messages': normalizedMessages,
       if (requestOptions.maxOutputTokens != null)
         'max_tokens': requestOptions.maxOutputTokens,
-      if (!requestOptions.allowReasoning)
-        'thinking': const {'type': 'disabled'},
+      if (!requestOptions.allowReasoning ||
+          requestOptions.reasoningEffort == 'none')
+        'thinking': const {'type': 'disabled'}
+      else if (requestOptions.reasoningEffort != null &&
+          requestOptions.adaptiveThinking)
+        'thinking': const {'type': 'adaptive'},
+      if (requestOptions.reasoningEffort != null &&
+          requestOptions.reasoningEffort != 'none')
+        'output_config': {'effort': requestOptions.reasoningEffort},
     };
     _applyCacheHints(payload, requestOptions.cache);
     return anthropic.MessageCreateRequest.fromJson(payload);
@@ -527,8 +511,20 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       if (requestOptions.maxOutputTokens != null)
         'max_tokens': requestOptions.maxOutputTokens,
       if (tools.isNotEmpty) 'tools': tools,
-      if (!requestOptions.allowReasoning)
-        'thinking': const {'type': 'disabled'},
+      if (tools.isNotEmpty && !parallelToolCalls)
+        'tool_choice': const {
+          'type': 'auto',
+          'disable_parallel_tool_use': true
+        },
+      if (!requestOptions.allowReasoning ||
+          requestOptions.reasoningEffort == 'none')
+        'thinking': const {'type': 'disabled'}
+      else if (requestOptions.reasoningEffort != null &&
+          requestOptions.adaptiveThinking)
+        'thinking': const {'type': 'adaptive'},
+      if (requestOptions.reasoningEffort != null &&
+          requestOptions.reasoningEffort != 'none')
+        'output_config': {'effort': requestOptions.reasoningEffort},
     };
   }
 

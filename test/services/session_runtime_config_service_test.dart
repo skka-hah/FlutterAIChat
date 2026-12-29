@@ -48,6 +48,11 @@ void main() {
       expect(draft.sideModelId, isNull);
       expect(draft.sideProviderStyle, isNull);
       expect(draft.groupId, SessionRuntimeConfigService.draftGroupId);
+      final nextDraft = await service.createDraftRuntime(
+        currentRuntime: draft.copyWith(reasoningEffort: 'high'),
+      );
+      expect(nextDraft.modelId, draft.modelId);
+      expect(nextDraft.reasoningEffort, isNull);
     });
 
     test('loads persisted runtime when a group config exists', () async {
@@ -93,7 +98,8 @@ void main() {
       expect(restored.providerStyle, ChatTurnProviderStyle.anthropicMessages);
     });
 
-    test('keeps side slot unset by default when updating primary runtime', () async {
+    test('keeps side slot unset by default when updating primary runtime',
+        () async {
       SharedPreferences.setMockInitialValues({});
       final preferences = await SharedPreferences.getInstance();
       final settingsRepository = AppSettingsRepository(
@@ -140,6 +146,37 @@ void main() {
       expect(updated.sideProviderId, isNull);
       expect(updated.sideModelId, isNull);
       expect(updated.sideProviderStyle, isNull);
+      repository.stored = updated.copyWith(
+        sideProviderId: 'openai',
+        sideModelId: 'gpt-5.4',
+        sideProviderStyle: ChatTurnProviderStyle.openaiResponses,
+      );
+      final adjusted = await service.updateRuntime(
+        groupId: 42,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        reasoningEffort: 'high',
+      );
+      expect(adjusted.reasoningEffort, 'high');
+      expect(adjusted.sideModelId, 'gpt-5.4');
+      expect(repository.stored?.reasoningEffort, 'high');
+      final inherited = await service.updateRuntime(
+        groupId: 42,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        inheritModelEffort: true,
+      );
+      expect(inherited.sideModelId, 'gpt-5.4');
+      expect(repository.stored?.reasoningEffort, isNull);
+      await expectLater(
+        service.updateRuntime(
+          groupId: 42,
+          providerId: 'openai',
+          modelId: 'gpt-5.4',
+          reasoningEffort: 'high',
+        ),
+        throwsStateError,
+      );
     });
 
     test('updates draft runtime without persisting to repository', () async {

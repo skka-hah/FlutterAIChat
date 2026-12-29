@@ -1,5 +1,7 @@
 # UI/UX 改进路线图
 
+> 本文保留早期路线和探索记录。现行规则统一见 [flutter-ui-design](../../.agents/skills/flutter-ui-design/SKILL.md)。
+
 ## 概述
 
 本文档记录 FlutterAIChat 项目的 UI/UX 改进计划，基于对现有设计系统的分析，提出系统化的优化方案。
@@ -496,11 +498,10 @@ lib/
 
 ## 参考文档
 
-- [动效设计系统](./motion-design-system.md)
+- [动效设计系统](../../.agents/skills/flutter-ui-design/references/motion-design-system.md)
 - `lib/theme/app_theme.dart`
-- `lib/theme/app_colors.dart`
+- `lib/theme/app_theme_spec.dart`
 - `lib/theme/app_motion.dart`
-- [性能优化指南](../architecture/performance.md)
 
 ---
 

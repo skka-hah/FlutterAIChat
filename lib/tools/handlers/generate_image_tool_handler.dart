@@ -1,4 +1,6 @@
+import '../../services/turn_delivery.dart';
 import '../../models/chat_message.dart';
+import '../../models/llm/image_generation_preferences.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
@@ -29,22 +31,22 @@ class GenerateImageToolHandler extends ToolHandler {
           chinese: '生成图片',
         ),
         descriptionForModel:
-            'Generate a new image from a text prompt when the user explicitly asks for image creation, illustration, visual assets, cover art, mockups, or other generated visual output. Use low quality by default to save cost and latency. Only set quality to high when the user explicitly asks for high quality, HD, high resolution, print quality, or similar. Do not use this for image understanding or when the user only asks how to generate images.',
+            'Generate a new image from a text prompt when the user explicitly asks for image creation, illustration, visual assets, cover art, mockups, or other generated visual output. Use the configured quality by default. Set quality to high when the user explicitly requests high quality or print quality. Do not use this for image understanding or when the user only asks how to generate images.',
         localizedDescriptionForModel: LocalizedToolText(
           english:
-              'Generate a new image from a text prompt when the user explicitly asks for image creation, illustration, visual assets, cover art, mockups, or other generated visual output. Use low quality by default to save cost and latency. Only set quality to high when the user explicitly asks for high quality, HD, high resolution, print quality, or similar. Do not use this for image understanding or when the user only asks how to generate images.',
+              'Generate a new image from a text prompt when the user explicitly asks for image creation, illustration, visual assets, cover art, mockups, or other generated visual output. Use the configured quality by default. Set quality to high when the user explicitly requests high quality or print quality. Do not use this for image understanding or when the user only asks how to generate images.',
           chinese:
-              '当用户明确要求生成图片、插图、视觉素材、封面、视觉稿或其他图片输出时使用。默认使用 low 质量以节省成本和等待时间。只有当用户明确要求高质量、高清、高分辨率、印刷质量或类似需求时，才把 quality 设为 high。不要用于图片理解，也不要在用户只是询问如何生成图片时调用。',
+              '当用户明确要求生成图片、插图、视觉素材、封面、视觉稿或其他图片输出时使用。默认使用配置的质量。用户明确要求高质量或印刷质量时可将 quality 设为 high。不要用于图片理解，也不要在用户只是询问如何生成图片时调用。',
         ),
         isConcurrencySafe: false,
         parameters: {
           'prompt': 'string',
-          'model': 'string?',
           'size': 'string?',
           'quality': 'string?',
         },
         argumentSchema: ToolArgumentSchema(
           properties: {
+            'final_delivery': finalDeliveryProperty,
             'prompt': ToolArgumentProperty.string(
               description: 'Detailed prompt describing the image to generate.',
               localizedDescription: LocalizedToolText(
@@ -52,28 +54,22 @@ class GenerateImageToolHandler extends ToolHandler {
                 chinese: '描述要生成图片的详细提示词。',
               ),
             ),
-            'model': ToolArgumentProperty.string(
-              description: 'Optional image model id. Defaults to gpt-image-2.',
-              localizedDescription: LocalizedToolText(
-                english: 'Optional image model id. Defaults to gpt-image-2.',
-                chinese: '可选图片模型 ID。默认使用 gpt-image-2。',
-              ),
-            ),
             'size': ToolArgumentProperty.string(
-              description: 'Optional output size. Defaults to 1024x1024.',
+              description:
+                  'Optional output size. Defaults to the configured size.',
               localizedDescription: LocalizedToolText(
-                english: 'Optional output size. Defaults to 1024x1024.',
-                chinese: '可选输出尺寸。默认 1024x1024。',
+                english:
+                    'Optional output size. Defaults to the configured size.',
+                chinese: '可选输出尺寸。默认使用配置值。',
               ),
             ),
             'quality': ToolArgumentProperty.string(
               description:
-                  'Optional image quality. Defaults to low. Use high only when the user explicitly asks for high quality, HD, high resolution, print quality, or similar.',
+                  'Optional image quality. Defaults to the configured quality. Use high for explicitly requested high quality.',
               localizedDescription: LocalizedToolText(
                 english:
-                    'Optional image quality. Defaults to low. Use high only when the user explicitly asks for high quality, HD, high resolution, print quality, or similar.',
-                chinese:
-                    '可选图片质量。默认 low。只有用户明确要求高质量、高清、高分辨率、印刷质量或类似需求时才使用 high。',
+                    'Optional image quality. Defaults to the configured quality. Use high for explicitly requested high quality.',
+                chinese: '可选图片质量。默认使用配置值。',
               ),
             ),
           },
@@ -97,18 +93,61 @@ class GenerateImageToolHandler extends ToolHandler {
     }
 
     final runtimeConfig = await _resolveRuntimeConfig?.call();
-    final resolvedModel =
-        _readOptionalString(rawArguments['model']) ?? runtimeConfig?.model;
+    if (runtimeConfig == null) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'image_generation_not_configured',
+        errorSummary: '请先配置生图模型',
+      );
+    }
+    final requestedModel = _readOptionalString(rawArguments['model']);
+    if (requestedModel != null && requestedModel != runtimeConfig.model) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'image_model_mismatch',
+        errorSummary: '图片模型与已配置的生图模型不一致',
+      );
+    }
+    final resolvedModel = runtimeConfig.model;
     final resolvedQuality = _readOptionalString(rawArguments['quality']) ??
-        runtimeConfig?.qualityDefault;
-    final resolvedProvider = runtimeConfig?.providerId;
-
+        runtimeConfig.qualityDefault;
+    final resolvedProvider = runtimeConfig.providerId;
+    final size =
+        _readOptionalString(rawArguments['size']) ?? runtimeConfig.sizeDefault;
+    final features = runtimeConfig.features;
+    if (features?.qualities?.contains(resolvedQuality) == false) {
+      return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_image_quality', errorSummary: '当前模型不支持此图片质量');
+    }
+    if ((runtimeConfig.formatDefault != null &&
+            features?.formats?.contains(runtimeConfig.formatDefault) ==
+                false) ||
+        (runtimeConfig.backgroundDefault != null &&
+            features?.backgrounds?.contains(runtimeConfig.backgroundDefault) ==
+                false)) {
+      return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_image_format', errorSummary: '当前模型不支持配置的格式或背景');
+    }
+    if (size != 'auto' &&
+        features?.sizes != null &&
+        !features!.sizes!.contains(size) &&
+        !(features.flexibleSizes == true && _validFlexibleSize(size))) {
+      return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_image_size', errorSummary: '当前模型不支持此图片尺寸');
+    }
+    if (!ImageGenerationPreferences.allowsFormatAndBackground(
+        runtimeConfig.formatDefault, runtimeConfig.backgroundDefault)) {
+      return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_image_format', errorSummary: '透明背景需要 PNG 或 WebP');
+    }
     return ToolArgumentResolution.valid({
       'prompt': prompt.trim(),
-      if (resolvedModel != null) 'model': resolvedModel,
-      'size': _readOptionalString(rawArguments['size']) ?? '1024x1024',
-      if (resolvedQuality != null) 'quality': resolvedQuality,
-      if (resolvedProvider != null) 'provider': resolvedProvider,
+      'model': resolvedModel,
+      'size': size,
+      if (runtimeConfig.formatDefault != null)
+        'format': runtimeConfig.formatDefault,
+      if (runtimeConfig.backgroundDefault != null)
+        'background': runtimeConfig.backgroundDefault,
+      'quality': resolvedQuality,
+      'provider': resolvedProvider,
     });
   }
 
@@ -119,10 +158,30 @@ class GenerateImageToolHandler extends ToolHandler {
       model: context.arguments['model'] as String?,
       size: context.arguments['size'] as String,
       quality: context.arguments['quality'] as String?,
+      format: context.arguments['format'] as String?,
+      background: context.arguments['background'] as String?,
       provider: context.arguments['provider'] as String?,
       apiKey: context.arguments['apiKey'] as String?,
       baseUrl: context.arguments['baseUrl'] as String?,
     );
+  }
+
+  bool _validFlexibleSize(String size) {
+    final match = RegExp(r'^(\d+)x(\d+)$').firstMatch(size);
+    if (match == null) return false;
+    final width = int.tryParse(match[1]!);
+    final height = int.tryParse(match[2]!);
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return false;
+    }
+    final smaller = width < height ? width : height;
+    final larger = width > height ? width : height;
+    return width % 16 == 0 &&
+        height % 16 == 0 &&
+        larger <= 3840 &&
+        larger <= smaller * 3 &&
+        width * height >= 655360 &&
+        width * height <= 8294400;
   }
 
   String? _readOptionalString(dynamic value) {
@@ -134,5 +193,5 @@ class GenerateImageToolHandler extends ToolHandler {
   }
 }
 
-typedef ImageGenerationRuntimeConfigResolver =
-    Future<ImageGenerationRuntimeConfig?> Function();
+typedef ImageGenerationRuntimeConfigResolver
+    = Future<ImageGenerationRuntimeConfig?> Function();

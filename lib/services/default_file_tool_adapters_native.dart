@@ -1,8 +1,5 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
-
 import 'file_tools/file_tool_budget_service.dart';
 import 'file_tools/file_tool_discovery_service.dart';
 import 'file_tools/file_tool_host_adapters.dart';
@@ -12,9 +9,9 @@ import 'file_tools/file_tool_root_service.dart';
 import 'file_tools/file_tool_session_guard.dart';
 import 'file_tools/file_tool_write_service.dart';
 
-Future<FileToolHostAdapters?> buildPlatformFileToolHostAdapters() async {
-  final appSupportDirectory = await getApplicationSupportDirectory();
-  final sandboxRoot = path.join(appSupportDirectory.path, 'agent');
+/// Create native file services under the runtime's private sandbox.
+Future<FileToolHostAdapters?> buildPlatformFileToolHostAdapters(
+    String sandboxRoot) async {
   final rootService = FileToolRootService(
     rootDirectory: Directory(sandboxRoot),
   );

@@ -8,8 +8,8 @@ class AliyunSpeechToTextService implements SpeechToTextService {
   final AliyunRealtimeAsrClient _client;
   final StreamController<String> _partialController =
       StreamController<String>.broadcast();
-  final StreamController<String> _finalController =
-      StreamController<String>.broadcast();
+  final StreamController<AliyunAsrEvent> _finalController =
+      StreamController<AliyunAsrEvent>.broadcast();
   final StreamController<Object> _errorController =
       StreamController<Object>.broadcast();
 
@@ -25,8 +25,11 @@ class AliyunSpeechToTextService implements SpeechToTextService {
   @override
   Stream<Object> get errors => _errorController.stream;
 
+  /// Confirmed sentences with timing for replay of unconfirmed audio on iOS.
+  Stream<AliyunAsrEvent> get finalSegments => _finalController.stream;
+
   @override
-  Stream<String> get finalResults => _finalController.stream;
+  Stream<String> get finalResults => finalSegments.map((event) => event.text);
 
   @override
   Stream<String> get partialResults => _partialController.stream;
@@ -50,7 +53,11 @@ class AliyunSpeechToTextService implements SpeechToTextService {
     if (!_sessionStarted || _isClosed) {
       return;
     }
-    await _client.finish();
+    try {
+      await _client.finish();
+    } finally {
+      _sessionStarted = false;
+    }
   }
 
   @override
@@ -70,8 +77,8 @@ class AliyunSpeechToTextService implements SpeechToTextService {
       return;
     }
 
-    _eventSubscription = _client.events.listen(_handleEvent);
-    _errorSubscription = _client.errors.listen(_errorController.add);
+    _eventSubscription ??= _client.events.listen(_handleEvent);
+    _errorSubscription ??= _client.errors.listen(_errorController.add);
     await _client.connect();
     _sessionStarted = true;
   }
@@ -82,7 +89,7 @@ class AliyunSpeechToTextService implements SpeechToTextService {
         _partialController.add(event.text);
         break;
       case AliyunAsrEventType.finalResult:
-        _finalController.add(event.text);
+        _finalController.add(event);
         break;
     }
   }

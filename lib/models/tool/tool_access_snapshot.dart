@@ -37,7 +37,8 @@ class ToolAccessSnapshot {
   }) {
     final executionDecision = isBlocked
         ? ToolPolicyDecision.blocked
-        : (definition.requiresConfirmation
+        : (definition.requiresConfirmation ||
+                definition.requiresExplicitApproval
             ? ToolPolicyDecision.requireConfirmation
             : ToolPolicyDecision.autoRun);
     final executionPolicyLabel = switch (executionDecision) {

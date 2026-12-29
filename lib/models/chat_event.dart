@@ -53,6 +53,12 @@ class ChatEvent {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
+  /// A terminal notice uses the same preview handoff as a successful answer
+  /// but must retain its failure state in history and presentation.
+  bool get isFailedAnswer =>
+      eventType == ChatEventType.finalAnswer &&
+      payloadJson?['messageStatus'] == MessageStatus.failed.name;
+
   ChatEventUserMessageKind? get userMessageKind {
     final raw = payloadJson?['userMessageKind']?.toString();
     if (raw == null || raw.trim().isEmpty) {
@@ -62,6 +68,23 @@ class ChatEvent {
       (value) => value.name == raw,
       orElse: () => ChatEventUserMessageKind.start,
     );
+  }
+
+  /// First persisted input in this logical request. A continuation created
+  /// by compaction retains that boundary without replaying the user message.
+  static int? firstInputMessageId(Iterable<ChatEvent> events, int groupId) {
+    for (final event in events) {
+      if (event.groupId != groupId) continue;
+      final id = switch (event.eventType) {
+        ChatEventType.userMessage
+            when event.userMessageKind == ChatEventUserMessageKind.start =>
+          event.payloadJson?['messageId'],
+        ChatEventType.turnStatus => event.payloadJson?['continuedFromMessageId'],
+        _ => null,
+      };
+      if (id is int) return id;
+    }
+    return null;
   }
 
   ChatEvent copyWith({int? id}) {

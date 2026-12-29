@@ -1,5 +1,7 @@
 # SDK 接入交接文档
 
+> 历史交接记录。当前协议与执行方式见[模型运行时](../../architecture/provider-adapter-runtime-and-live-matrix.md)，开发命令见[仓库规则](../../../AGENTS.md)。
+
 ## 任务目标
 
 引入 `openai_dart` v5.0.0 SDK 替代自实现的 Chat Completions 协议层，修复 DeepSeek 400 错误（tool_calls 消息序列问题）。保留自实现作为可回退 backup。

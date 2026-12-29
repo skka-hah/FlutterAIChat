@@ -6,11 +6,11 @@ void main() {
     test('flags long stream that first becomes visible in final second', () {
       const log = '''
 2026-06-08T10:00:00.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=turnStarted elapsedMsFromStart=0 userMessagePreview=帮我可视化iOS架构
-2026-06-08T10:00:00.100000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelRequestStarted elapsedMsFromStart=100 phase=tool_call toolName=create_artifact
-2026-06-08T10:00:01.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelFirstChunk elapsedMsFromStart=1000 phase=tool_call toolName=create_artifact
-2026-06-08T10:00:01.100000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=toolCallStarted elapsedMsFromStart=1100 toolName=create_artifact
-2026-06-08T10:00:02.400000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=toolCallCompleted elapsedMsFromStart=2400 toolName=create_artifact
-2026-06-08T10:00:02.500000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelRequestCompleted elapsedMsFromStart=2500 phase=tool_call toolName=create_artifact
+2026-06-08T10:00:00.100000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelRequestStarted elapsedMsFromStart=100 phase=tool_call toolName=create_visualization
+2026-06-08T10:00:01.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelFirstChunk elapsedMsFromStart=1000 phase=tool_call toolName=create_visualization
+2026-06-08T10:00:01.100000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=toolCallStarted elapsedMsFromStart=1100 toolName=create_visualization
+2026-06-08T10:00:02.400000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=toolCallCompleted elapsedMsFromStart=2400 toolName=create_visualization
+2026-06-08T10:00:02.500000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelRequestCompleted elapsedMsFromStart=2500 phase=tool_call toolName=create_visualization
 2026-06-08T10:00:02.600000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelRequestStarted elapsedMsFromStart=2600 phase=final_answer
 2026-06-08T10:00:03.500000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=modelFirstChunk elapsedMsFromStart=3500 phase=final_answer
 2026-06-08T10:00:03.500000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_96_stream turnId=96 stage=uiFirstVisible elapsedMsFromStart=3500 previewText=已生成可视化
@@ -42,7 +42,8 @@ void main() {
       expect(selected.finalAnswerSegment!.modelStreamingDurationMs, 700);
     });
 
-    test('falls back to final takeover when uiFirstVisible never arrived', () {
+    test('takeover supplies timing without proving that the UI was visible',
+        () {
       const log = '''
 2026-06-08T11:00:00.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_97_stream turnId=97 stage=turnStarted elapsedMsFromStart=0 userMessagePreview=帮我可视化Android架构
 2026-06-08T11:00:00.100000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_97_stream turnId=97 stage=modelRequestStarted elapsedMsFromStart=100 phase=final_answer
@@ -58,10 +59,11 @@ void main() {
       expect(selected, isNotNull);
       expect(selected!.firstVisibleAtMs, isNull);
       expect(selected.effectiveFirstVisibleAtMs, 4000);
-      expect(selected.summarySignals, contains('visible_only_at_takeover'));
+      expect(selected.summarySignals,
+          contains('takeover_without_visibility_event'));
       expect(
         selected.summarySignals,
-        contains('first_visible_in_final_second'),
+        isNot(contains('first_visible_in_final_second')),
       );
     });
 
@@ -69,7 +71,7 @@ void main() {
         () {
       const log = '''
 2026-06-08T12:00:00.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_98_stream turnId=98 stage=turnStarted elapsedMsFromStart=0
-2026-06-08T12:00:01.800000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_98_stream turnId=98 stage=uiFirstVisible elapsedMsFromStart=1800 source=artifact_runtime_preview artifactId=ios-architecture sourcePath=runtime://create_artifact/call_1 sourceLength=512
+2026-06-08T12:00:01.800000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_98_stream turnId=98 stage=uiFirstVisible elapsedMsFromStart=1800 source=artifact_runtime_preview artifactId=ios-architecture sourcePath=runtime://create_visualization/call_1 sourceLength=512
 2026-06-08T12:00:21.400000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_98_stream turnId=98 stage=uiFirstVisible elapsedMsFromStart=21400 source=final_response_text textLength=12 previewText=已生成可视化
 2026-06-08T12:00:22.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.stage traceId=turn_98_stream turnId=98 stage=finalTakeover elapsedMsFromStart=22000 previewText=最终回答
 2026-06-08T12:00:22.000000+08:00 INFO [trace] [StreamingTraceRecorder] streaming.trace.lifecycle traceId=turn_98_stream turnId=98 lifecycleStatus=completed currentStage=finalTakeover entryCount=4 takeoverAt=2026-06-08T12:00:22.000000+08:00

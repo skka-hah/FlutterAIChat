@@ -1,0 +1,729 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../models/personal_task.dart';
+import '../services/personal_task_service.dart';
+import '../theme/app_control_style.dart';
+import '../theme/app_theme_context.dart';
+import '../widgets/animations/action_mark.dart';
+import '../widgets/settings/immersive_settings_scaffold.dart';
+import '../widgets/settings/settings_row.dart';
+import '../widgets/settings/settings_summary_group.dart';
+import '../widgets/shared/app_fields.dart';
+import '../widgets/shared/app_toolbar_button.dart';
+
+/// Accepts the text and local run time confirmed on the schedule form.
+typedef PersonalTaskSchedule = Future<PersonalTask> Function({
+  required String title,
+  required String prompt,
+  required DateTime runAt,
+});
+
+/// Shows the current schedule and opens the saved result conversation.
+class PersonalTasksPage extends StatefulWidget {
+  const PersonalTasksPage({
+    super.key,
+    required this.load,
+    required this.schedule,
+    required this.cancel,
+    required this.openResult,
+    required this.loadModelLabel,
+  });
+
+  /// Loads the foreground task register and its observed execution states.
+  final Future<List<PersonalTask>> Function() load;
+
+  /// Stores an explicitly confirmed one-time plan.
+  final PersonalTaskSchedule schedule;
+
+  /// Cancels the displayed revision of an unstarted plan.
+  final Future<void> Function(PersonalTask) cancel;
+
+  /// Navigates to the saved result conversation.
+  final Future<void> Function(int groupId) openResult;
+
+  /// Displays the same model bound by [schedule], without exposing credentials.
+  final Future<String?> Function() loadModelLabel;
+
+  @override
+  State<PersonalTasksPage> createState() => _PersonalTasksPageState();
+}
+
+class _PersonalTasksPageState extends State<PersonalTasksPage> {
+  List<PersonalTask> _tasks = const [];
+  bool _loading = true;
+  bool _loadFailed = false;
+  int _loadVersion = 0;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (ModalRoute.of(context)?.isCurrent == true) unawaited(_reload());
+    });
+    unawaited(_reload());
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final version = ++_loadVersion;
+    setState(() => _loading = true);
+    try {
+      final tasks = await widget.load();
+      if (!mounted || version != _loadVersion) return;
+      setState(() {
+        _tasks = tasks;
+        _loadFailed = false;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted || version != _loadVersion) return;
+      setState(() {
+        _loadFailed = true;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openSchedule() async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final task =
+        await Navigator.of(context).push<PersonalTask>(MaterialPageRoute(
+      builder: (_) => _PersonalTaskSchedulePage(
+        schedule: widget.schedule,
+        loadModelLabel: widget.loadModelLabel,
+      ),
+    ));
+    if (!mounted || task == null) return;
+    setState(() => _tasks = [
+          for (final item in _tasks)
+            if (item.id != task.id) item,
+          task
+        ]);
+    await _reload();
+  }
+
+  Future<void> _openDetail(PersonalTask task) async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => _PersonalTaskDetailPage(
+        task: task,
+        load: widget.load,
+        cancel: widget.cancel,
+        openResult: widget.openResult,
+      ),
+    ));
+    if (mounted) await _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final spacing = spec.core.spacing;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final plannedLater = <PersonalTask>[];
+    final current = <PersonalTask>[];
+    final earlier = <PersonalTask>[];
+    for (final task in _tasks) {
+      final date = DateUtils.dateOnly(task.runAt.toLocal());
+      if (date == today) {
+        current.add(task);
+      } else if (date.isAfter(today)) {
+        plannedLater.add(task);
+      } else {
+        earlier.add(task);
+      }
+    }
+    current.sort((a, b) => a.runAt.compareTo(b.runAt));
+    plannedLater.sort((a, b) => a.runAt.compareTo(b.runAt));
+    earlier.sort((a, b) => b.runAt.compareTo(a.runAt));
+
+    return ImmersiveSettingsScaffold(
+      title: '今日任务',
+      headerStyle: SettingsHeaderStyle.nested,
+      trailing: _tasks.isNotEmpty || _loadFailed
+          ? AppToolbarButton(
+              buttonKey: const ValueKey('personal-tasks-add'),
+              tooltip: '安排任务',
+              icon: Icons.add_rounded,
+              onPressed: _openSchedule,
+            )
+          : null,
+      body: RefreshIndicator(
+        onRefresh: _reload,
+        child: ListView(
+          key: const ValueKey('personal-tasks-list'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(
+              bottom: MediaQuery.paddingOf(context).bottom + spacing.lg),
+          children: [
+            if (_loading && _tasks.isEmpty)
+              Semantics(
+                label: '正在读取今日任务',
+                child: const Center(
+                    child:
+                        ActionMark(glyph: ActionGlyph.calendar, running: true)),
+              )
+            else if (_loadFailed)
+              _TaskNotice(
+                message: '未能读取任务，请重试。',
+                action: TextButton(
+                  key: const ValueKey('personal-tasks-refresh'),
+                  onPressed: _loading ? null : _reload,
+                  child: const Text('重试'),
+                ),
+              )
+            else if (_tasks.isEmpty)
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: spacing.xl),
+                child: Column(
+                  children: [
+                    Text('还没有安排任务', style: context.sectionTitle),
+                    SizedBox(height: spacing.xs),
+                    Text('添加一项任务，指定执行时间。',
+                        style: context.uiType(14, color: spec.secondaryText)),
+                    SizedBox(height: spacing.md),
+                    FilledButton(
+                      key: const ValueKey('personal-tasks-add'),
+                      onPressed: _openSchedule,
+                      child: const Text('安排任务'),
+                    ),
+                  ],
+                ),
+              ),
+            for (final (label, tasks) in [
+              ('今天', current),
+              ('之后', plannedLater),
+              ('过往', earlier),
+            ])
+              if (tasks.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(bottom: spacing.lg),
+                  child: SettingsSummaryGroup(
+                    title: label,
+                    children: [
+                      for (final task in tasks)
+                        SettingsRow(
+                          key: ValueKey('personal-task-${task.id}'),
+                          title: task.title,
+                          subtitle: _formatDateTime(context, task.runAt),
+                          trailing: _TaskStatusLabel(task: task),
+                          onTap: () => _openDetail(task),
+                        ),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PersonalTaskSchedulePage extends StatefulWidget {
+  const _PersonalTaskSchedulePage(
+      {required this.schedule, required this.loadModelLabel});
+
+  final PersonalTaskSchedule schedule;
+  final Future<String?> Function() loadModelLabel;
+
+  @override
+  State<_PersonalTaskSchedulePage> createState() =>
+      _PersonalTaskSchedulePageState();
+}
+
+class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
+  final _form = GlobalKey<FormState>();
+  final _title = TextEditingController();
+  final _prompt = TextEditingController();
+  DateTime? _date;
+  TimeOfDay? _time;
+  bool _saving = false;
+  String? _problem;
+  late Future<String?> _modelLabel = widget.loadModelLabel();
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  DateTime get _suggestedTime =>
+      DateTime.now().add(const Duration(minutes: 15));
+
+  Future<void> _chooseDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final initialDate = _date ?? DateUtils.dateOnly(_suggestedTime);
+    final chosen = await showDatePicker(
+      context: context,
+      helpText: '选择执行日期',
+      cancelText: '取消',
+      confirmText: '确定日期',
+      firstDate: today,
+      lastDate: DateTime(9999, 12, 31),
+      initialDate: initialDate.isBefore(today) ? today : initialDate,
+    );
+    if (mounted && chosen != null) {
+      setState(() {
+        _date = chosen;
+        _problem = null;
+      });
+    }
+  }
+
+  Future<void> _chooseTime() async {
+    final chosen = await showTimePicker(
+      context: context,
+      helpText: '选择执行时间',
+      cancelText: '取消',
+      confirmText: '确定时间',
+      initialTime: _time ?? TimeOfDay.fromDateTime(_suggestedTime),
+    );
+    if (mounted && chosen != null) {
+      setState(() {
+        _time = chosen;
+        _problem = null;
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_saving || _form.currentState?.validate() != true) return;
+    final date = _date;
+    final time = _time;
+    if (date == null || time == null) {
+      setState(() => _problem = '请选择执行日期和时间。');
+      return;
+    }
+    final runAt =
+        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    if (runAt.hour != time.hour || runAt.minute != time.minute) {
+      setState(() => _problem = '该时间在本机时区不可用，请重新选择。');
+      return;
+    }
+    if (!runAt.isAfter(DateTime.now())) {
+      setState(() => _problem = '请选择未来的执行时间。');
+      return;
+    }
+    final title = _title.text.trim();
+    final prompt = _prompt.text;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
+    try {
+      final task =
+          await widget.schedule(title: title, prompt: prompt, runAt: runAt);
+      if (mounted) Navigator.of(context).pop(task);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _problem = '未能安排任务，请重试。';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final spacing = spec.core.spacing;
+    final localizations = MaterialLocalizations.of(context);
+    final date = _date;
+    final time = _time;
+    return PopScope<PersonalTask>(
+      canPop: !_saving,
+      child: ImmersiveSettingsScaffold(
+        title: '安排任务',
+        headerStyle: SettingsHeaderStyle.nested,
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Expanded(
+                child: Form(
+                  key: _form,
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    children: [
+                      Semantics(
+                        label: '任务名称',
+                        child: TextFormField(
+                          key: const ValueKey('personal-task-title'),
+                          controller: _title,
+                          enabled: !_saving,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(labelText: '任务名称'),
+                          validator: (text) {
+                            final length = text?.trim().length ?? 0;
+                            const limit = PersonalTaskService.maxTitleLength;
+                            if (length == 0) return '请输入任务名称';
+                            if (length > limit) return '任务名称最多 $limit 字';
+                            return null;
+                          },
+                        ),
+                      ),
+                      SizedBox(height: spacing.md),
+                      Semantics(
+                        label: '任务内容',
+                        child: TextFormField(
+                          key: const ValueKey('personal-task-prompt'),
+                          controller: _prompt,
+                          enabled: !_saving,
+                          minLines: 4,
+                          maxLines: 8,
+                          keyboardType: TextInputType.multiline,
+                          decoration: const InputDecoration(
+                            labelText: '任务内容',
+                            hintText: '写清要完成的事情和需要用到的文字。',
+                            alignLabelWithHint: true,
+                          ),
+                          validator: (text) {
+                            const limit = PersonalTaskService.maxPromptLength;
+                            if (text == null || text.trim().isEmpty) {
+                              return '请输入任务内容';
+                            }
+                            if (text.length > limit) return '任务内容最多 $limit 字';
+                            return null;
+                          },
+                        ),
+                      ),
+                      SizedBox(height: spacing.lg),
+                      Text('执行时间', style: context.sectionTitle),
+                      SizedBox(height: spacing.xxs),
+                      Text(
+                        '所选时间后的 '
+                        '${PersonalTaskService.executionWindow.inMinutes} 分钟内启动一次。',
+                        style: context.captionStyle,
+                      ),
+                      SizedBox(height: spacing.sm),
+                      AppSelectField(
+                        key: const ValueKey('personal-task-date'),
+                        label: '日期',
+                        placeholder: '选择日期',
+                        valueText: date == null
+                            ? null
+                            : localizations.formatCompactDate(date),
+                        enabled: !_saving,
+                        onTap: _chooseDate,
+                      ),
+                      SizedBox(height: spacing.sm),
+                      AppSelectField(
+                        key: const ValueKey('personal-task-time'),
+                        label: '时间',
+                        placeholder: '选择时间',
+                        valueText:
+                            time == null ? null : _formatTime(context, time),
+                        enabled: !_saving,
+                        onTap: _chooseTime,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              FutureBuilder<String?>(
+                future: _modelLabel,
+                builder: (context, snapshot) {
+                  final waiting =
+                      snapshot.connectionState != ConnectionState.done;
+                  final label = waiting || snapshot.hasError
+                      ? null
+                      : snapshot.data?.trim();
+                  final ready = label?.isNotEmpty == true;
+                  return Padding(
+                    padding: EdgeInsets.only(top: spacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_problem case final problem?) ...[
+                          _TaskNotice(message: problem),
+                          SizedBox(height: spacing.sm),
+                        ],
+                        Wrap(
+                          spacing: spacing.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text('执行模型', style: context.captionStyle),
+                            if (waiting)
+                              const ActionMark(
+                                  glyph: ActionGlyph.process, running: true),
+                            Text(
+                              ready
+                                  ? label!
+                                  : waiting
+                                      ? '正在读取'
+                                      : '暂无可用模型',
+                              key: const ValueKey('personal-task-model'),
+                              style:
+                                  context.uiType(14, weight: FontWeight.w600),
+                            ),
+                            if (!waiting && !ready)
+                              TextButton(
+                                onPressed: () => setState(() =>
+                                    _modelLabel = widget.loadModelLabel()),
+                                child: const Text('重试读取'),
+                              ),
+                          ],
+                        ),
+                        SizedBox(height: spacing.sm),
+                        FilledButton(
+                          key: const ValueKey('personal-task-submit'),
+                          onPressed: ready && !_saving ? _submit : null,
+                          child: _saving
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const ActionMark(
+                                        glyph: ActionGlyph.calendar,
+                                        running: true),
+                                    SizedBox(width: spacing.xs),
+                                    const Text('正在安排'),
+                                  ],
+                                )
+                              : const Text('确认安排'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PersonalTaskDetailPage extends StatefulWidget {
+  const _PersonalTaskDetailPage(
+      {required this.task,
+      required this.load,
+      required this.cancel,
+      required this.openResult});
+
+  final PersonalTask task;
+  final Future<List<PersonalTask>> Function() load;
+  final Future<void> Function(PersonalTask) cancel;
+  final Future<void> Function(int groupId) openResult;
+
+  @override
+  State<_PersonalTaskDetailPage> createState() =>
+      _PersonalTaskDetailPageState();
+}
+
+class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
+  late PersonalTask _task = widget.task;
+  bool _busy = false;
+  String? _error;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (ModalRoute.of(context)?.isCurrent == true) unawaited(_refresh());
+    });
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<PersonalTask> _reloadTask() async =>
+      (await widget.load()).firstWhere((task) => task.id == _task.id);
+
+  Future<void> _refresh() => _operate(_reloadTask, '无法读取最新状态，请重试。');
+
+  Future<void> _operate(
+      Future<PersonalTask> Function() run, String message) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final task = await run();
+      if (mounted) setState(() => _task = task);
+    } catch (_) {
+      if (mounted) setState(() => _error = message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cancel() async {
+    final selected = _task;
+    await _operate(() async {
+      try {
+        await widget.cancel(selected);
+      } catch (_) {
+        final latest = await _reloadTask();
+        if (latest.status != PersonalTaskStatus.planned) return latest;
+        rethrow;
+      }
+      return _reloadTask();
+    }, '未能确认取消结果，请刷新后重试。');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final spacing = spec.core.spacing;
+    final result = _task.resultGroupId;
+    final canCancel = _task.status == PersonalTaskStatus.planned;
+    return ImmersiveSettingsScaffold(
+      title: _task.title,
+      headerStyle: SettingsHeaderStyle.nested,
+      trailing: AppToolbarButton(
+        buttonKey: const ValueKey('personal-task-detail-refresh'),
+        tooltip: '刷新任务',
+        icon: Icons.refresh_rounded,
+        onPressed: _busy ? null : _refresh,
+      ),
+      body: ListView(
+        key: const ValueKey('personal-task-detail'),
+        padding: EdgeInsets.only(
+            bottom: MediaQuery.paddingOf(context).bottom + spacing.lg),
+        children: [
+          Material(
+            color: spec.paper,
+            borderRadius: BorderRadius.circular(spec.core.radius.lg),
+            child: Padding(
+              padding: EdgeInsets.all(spacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                      liveRegion: true, child: _TaskStatusLabel(task: _task)),
+                  SizedBox(height: spacing.sm),
+                  Text('计划执行 ${_formatDateTime(context, _task.runAt)}',
+                      style: context.uiType(15)),
+                  SizedBox(height: spacing.xxs),
+                  Text('执行窗口截止 ${_formatDateTime(context, _task.expiresAt)}',
+                      style: context.captionStyle),
+                  SizedBox(height: spacing.sm),
+                  Text('执行模型 ${_task.model.modelId}',
+                      style: context.uiType(14, color: spec.secondaryText)),
+                  if (_task.status == PersonalTaskStatus.failed) ...[
+                    SizedBox(height: spacing.xs),
+                    Text('任务未能完成。', style: context.captionStyle),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          SizedBox(height: spacing.lg),
+          Semantics(
+              header: true, child: Text('任务内容', style: context.sectionTitle)),
+          SizedBox(height: spacing.xs),
+          SelectableText(_task.prompt, style: context.uiType(15)),
+          if (_error case final message?) ...[
+            SizedBox(height: spacing.md),
+            _TaskNotice(message: message),
+          ],
+          if (_busy) ...[
+            SizedBox(height: spacing.sm),
+            const Align(
+              alignment: Alignment.centerRight,
+              child: ActionMark(glyph: ActionGlyph.process, running: true),
+            ),
+          ],
+          if (canCancel || result != null) ...[
+            SizedBox(height: spacing.lg),
+            Align(
+              alignment: Alignment.centerRight,
+              child: canCancel
+                  ? OutlinedButton(
+                      key: const ValueKey('personal-task-cancel'),
+                      onPressed: _busy ? null : _cancel,
+                      child: const Text('取消计划'),
+                    )
+                  : FilledButton(
+                      key: const ValueKey('personal-task-open-result'),
+                      onPressed: _busy
+                          ? null
+                          : () => _operate(() async {
+                                await widget.openResult(result!);
+                                return _task;
+                              }, '未能打开执行会话，请重试。'),
+                      child: Text(_task.status == PersonalTaskStatus.completed
+                          ? '打开结果'
+                          : '查看执行会话'),
+                    ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _TaskStatusLabel extends StatelessWidget {
+  const _TaskStatusLabel({required this.task});
+
+  final PersonalTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final (label, color) = switch (task.status) {
+      PersonalTaskStatus.planned => (
+          task.enqueuedAt == null ? '待调度' : '已安排',
+          spec.semantic.state.info
+        ),
+      PersonalTaskStatus.running => ('执行中', spec.workflowRunning),
+      PersonalTaskStatus.completed => ('已完成', spec.workflowSuccess),
+      PersonalTaskStatus.failed => ('未完成', spec.semantic.state.error),
+      PersonalTaskStatus.cancelled => ('已取消', spec.secondaryText),
+      PersonalTaskStatus.expired => ('已过期', spec.workflowWarning),
+    };
+    return Text(label, style: context.uiType(13, color: color));
+  }
+}
+
+class _TaskNotice extends StatelessWidget {
+  const _TaskNotice({required this.message, this.action});
+
+  final String message;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final button = action;
+    return Semantics(
+      liveRegion: true,
+      child: Wrap(
+        spacing: spec.core.spacing.sm,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(message,
+              style: context.uiType(13, color: spec.semantic.state.error)),
+          if (button != null) button,
+        ],
+      ),
+    );
+  }
+}
+
+String _formatDateTime(BuildContext context, DateTime value) {
+  final local = value.toLocal();
+  return '${MaterialLocalizations.of(context).formatCompactDate(local)} ${_formatTime(context, TimeOfDay.fromDateTime(local))}';
+}
+
+String _formatTime(BuildContext context, TimeOfDay value) =>
+    MaterialLocalizations.of(context).formatTimeOfDay(value,
+        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));

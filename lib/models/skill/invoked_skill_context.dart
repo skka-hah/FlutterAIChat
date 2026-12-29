@@ -1,5 +1,10 @@
+import 'skill_descriptor.dart';
+
 /// Structured payload describing one skill that was explicitly invoked.
 class InvokedSkillContext {
+  /// Structured metadata on the reminder event for a user-invoked skill.
+  static const explicitEventKey = 'skillActivation';
+
   /// Stable local identifier of the installed skill.
   final String skillId;
 
@@ -15,6 +20,9 @@ class InvokedSkillContext {
   /// Full instruction body loaded from the local `SKILL.md` file.
   final String instructionBody;
 
+  /// Author-declared environment requirements when supplied.
+  final String? compatibility;
+
   /// Whether the planner-visible skill instruction body was shortened.
   final bool instructionBodyTruncated;
 
@@ -27,17 +35,63 @@ class InvokedSkillContext {
     required this.qualifiedPath,
     required this.baseDirectory,
     required this.instructionBody,
+    this.compatibility,
     this.instructionBodyTruncated = false,
     this.originalInstructionLength,
   });
 
-  Map<String, dynamic> toJson() {
+  /// Creates the same invocation payload for model and user entry points.
+  factory InvokedSkillContext.fromDescriptor(SkillDescriptor descriptor) =>
+      InvokedSkillContext(
+        skillId: descriptor.id,
+        name: descriptor.name,
+        qualifiedPath: descriptor.skillRootPath,
+        baseDirectory: descriptor.skillRootPath,
+        instructionBody: descriptor.bodyText,
+        compatibility: descriptor.compatibility,
+      );
+
+  /// Decodes an invocation stored in a turn seed or a successful tool result.
+  static InvokedSkillContext? tryFromJson(Object? payload) {
+    if (payload is! Map) return null;
+    final id = payload['skillId'];
+    final name = payload['name'];
+    final path = payload['qualifiedPath'];
+    final baseDirectory = payload['baseDirectory'];
+    final body = payload['instructionBody'];
+    if (name is! String ||
+        name.trim().isEmpty ||
+        path is! String ||
+        path.trim().isEmpty ||
+        baseDirectory is! String ||
+        baseDirectory.trim().isEmpty ||
+        body is! String) {
+      return null;
+    }
+    final compatibility = payload['compatibility'];
+    return InvokedSkillContext(
+      skillId: id is String ? id : '',
+      name: name,
+      qualifiedPath: path,
+      baseDirectory: baseDirectory,
+      instructionBody: body,
+      compatibility: compatibility is String ? compatibility : null,
+      instructionBodyTruncated: payload['instructionBodyTruncated'] == true,
+      originalInstructionLength: int.tryParse(
+        payload['originalInstructionLength']?.toString() ?? '',
+      ),
+    );
+  }
+
+  /// Omits instructions when the event content already contains the reminder.
+  Map<String, dynamic> toJson({bool includeInstructions = true}) {
     return {
       'skillId': skillId,
       'name': name,
       'qualifiedPath': qualifiedPath,
       'baseDirectory': baseDirectory,
-      'instructionBody': instructionBody,
+      if (includeInstructions) 'instructionBody': instructionBody,
+      if (compatibility != null) 'compatibility': compatibility,
       if (instructionBodyTruncated)
         'instructionBodyTruncated': instructionBodyTruncated,
       if (originalInstructionLength != null)

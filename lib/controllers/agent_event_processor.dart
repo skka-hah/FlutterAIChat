@@ -5,6 +5,7 @@ import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
+import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/adapter_utils.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
@@ -12,8 +13,10 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -55,14 +58,16 @@ class AgentEventProcessor {
     required int groupId,
     required String traceTurnId,
     int? agentTurnId,
+    AgentRun? run,
     AgentEventHooks hooks = const AgentEventHooks(),
   })  : _ref = ref,
         _groupId = groupId,
         _traceTurnId = traceTurnId,
-        _agentTurnId = agentTurnId,
+        _initialTurnId = agentTurnId,
+        _run = run,
         _hooks = hooks {
     _runtimePreviewSubscription = _ref.listen<RuntimeStreamingPreviewState>(
-      runtimeStreamingPreviewStateProvider,
+      runtimeStreamingPreviewForGroupProvider(_groupId),
       (previous, next) {
         unawaited(_handleRuntimePreviewStateChanged(next));
       },
@@ -73,7 +78,9 @@ class AgentEventProcessor {
   final Ref _ref;
   final int _groupId;
   final String _traceTurnId;
-  final int? _agentTurnId;
+  final int? _initialTurnId;
+  final AgentRun? _run;
+  int? get _agentTurnId => _run?.turnId ?? _initialTurnId;
   final AgentEventHooks _hooks;
 
   _AssistantDraftStage? _assistantDraftStage;
@@ -83,6 +90,7 @@ class AgentEventProcessor {
   bool _receivedFinalAnswer = false;
   bool _responseOwnedByRuntimePreview = false;
   String? _latestRuntimePreviewResponseText;
+  DateTime? _lastPreviewCheckpoint;
   bool _disposed = false;
   ProviderSubscription<RuntimeStreamingPreviewState>?
       _runtimePreviewSubscription;
@@ -105,7 +113,9 @@ class AgentEventProcessor {
     if (_disposed) {
       return;
     }
-    await _ref.read(turnProjectionDispatcherProvider).dispatchTruthEvent(
+    await _ref
+        .read(turnProjectionDispatcherProvider(_groupId))
+        .dispatchTruthEvent(
           event,
           _handleTruthEvent,
         );
@@ -115,6 +125,12 @@ class AgentEventProcessor {
     final dbHelper = _ref.read(databaseProvider);
     switch (event.eventType) {
       case ChatEventType.userMessage:
+        if (event.groupId == _groupId &&
+            event.payloadJson?['dispatchMode'] ==
+                SendMessageDispatchMode.steer.name) {
+          await _insertSteeredInput(dbHelper, event);
+        }
+        return;
       case ChatEventType.assistantTextFinal:
       case ChatEventType.error:
         return;
@@ -131,7 +147,7 @@ class AgentEventProcessor {
         return;
       case ChatEventType.turnStatus:
         if (_isTerminalFailureStatus(event.content)) {
-          _ref.read(chatSendStateProvider.notifier).update(
+          _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
                 isGenerating: false,
                 phase: ChatSendPhase.idle,
               );
@@ -154,7 +170,7 @@ class AgentEventProcessor {
         return;
       case ChatEventType.assistantToolConfirmation:
         _hasPendingConfirmation = true;
-        _ref.read(chatSendStateProvider.notifier).update(
+        _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
               isGenerating: false,
               phase: ChatSendPhase.awaitingConfirmation,
             );
@@ -177,7 +193,7 @@ class AgentEventProcessor {
         }
         return;
       case ChatEventType.assistantQuestionPrompt:
-        _ref.read(chatSendStateProvider.notifier).update(
+        _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
               isGenerating: false,
               phase: ChatSendPhase.idle,
             );
@@ -193,13 +209,15 @@ class AgentEventProcessor {
         if (hook != null) {
           final handled = await hook(event);
           if (handled) {
-            _ref.read(chatSendStateProvider.notifier).setPhase(
+            _ref
+                .read(chatSendStateForGroupProvider(_groupId).notifier)
+                .setPhase(
                   ChatSendPhase.executingTool,
                 );
             return;
           }
         }
-        _ref.read(chatSendStateProvider.notifier).setPhase(
+        _ref.read(chatSendStateForGroupProvider(_groupId).notifier).setPhase(
               ChatSendPhase.executingTool,
             );
         await _insertStructuredAssistant(
@@ -265,7 +283,15 @@ class AgentEventProcessor {
     _disposed = true;
     _runtimePreviewSubscription?.close();
     _runtimePreviewSubscription = null;
-    await _ref.read(turnProjectionDispatcherProvider).clearRuntimePreview();
+    final recovery = _ref.read(chatRecoveryRepositoryProvider);
+    if (recovery.read(_groupId, 'preview')?['turn'] == _agentTurnId) {
+      recovery.write(_groupId, 'preview', null);
+    }
+    _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
+        null;
+    await _ref
+        .read(turnProjectionDispatcherProvider(_groupId))
+        .clearRuntimePreview(turnId: _agentTurnId);
   }
 
   // --- Private helpers ------------------------------------------------------
@@ -297,7 +323,7 @@ class AgentEventProcessor {
     );
     final id = await dbHelper.insertMessage(message, _groupId);
     message.id = id;
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 
   Future<void> _insertStructuredAssistant({
@@ -315,7 +341,37 @@ class AgentEventProcessor {
     );
     final id = await dbHelper.insertMessage(message, _groupId);
     message.id = id;
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+  }
+
+  /// A steer can still be a start input if it reached the first planner call.
+  /// The dispatch mode distinguishes it from an already persisted user row.
+  Future<void> _insertSteeredInput(ChatStorage storage, ChatEvent event) async {
+    final raw = event.payloadJson?['attachments'];
+    final attachments = [
+      if (raw is List)
+        for (final item in raw.whereType<Map>())
+          ChatAttachment.fromJson(Map<String, dynamic>.from(item)),
+    ];
+    final message = ChatMessage(
+      text: event.content ?? '',
+      timestamp: event.createdAt,
+      role: MessageRole.user,
+      status: MessageStatus.completed,
+      // Steers keep their own visible bubble without starting a new task.
+      payloadJson: {
+        'agentTurnId': event.turnId,
+        'dispatchMode': SendMessageDispatchMode.steer.name,
+      },
+      attachments: attachments,
+      referenceJson: attachments.isEmpty ? null : {'attachments': raw},
+    );
+    final id = await storage.insertMessage(message, _groupId);
+    message.id = id;
+    if (attachments.isNotEmpty) {
+      await storage.insertMessageAttachments(id, attachments);
+    }
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 
   Future<void> _insertSystemMarker({
@@ -333,7 +389,7 @@ class AgentEventProcessor {
     );
     final id = await dbHelper.insertMessage(message, _groupId);
     message.id = id;
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 
   Future<void> _appendToolResultMessage({
@@ -342,7 +398,8 @@ class AgentEventProcessor {
     required String fallbackText,
     required Map<String, dynamic>? payloadJson,
   }) async {
-    final attachments = await _generatedImageAttachmentsFromToolResult(
+    if (event.groupId != _groupId) return;
+    final attachments = _generatedImageAttachmentsFromToolResult(
       payloadJson,
     );
     final message = ChatMessage(
@@ -350,7 +407,8 @@ class AgentEventProcessor {
       role: MessageRole.assistant,
       status: MessageStatus.completed,
       contentType: MessageContentType.toolResult,
-      payloadJson: payloadJson,
+      // Ownership comes from the persisted event, not model/tool arguments.
+      payloadJson: {...?payloadJson, 'agentTurnId': event.turnId},
       attachments: attachments,
     );
     final id = await dbHelper.insertMessage(message, _groupId);
@@ -358,57 +416,25 @@ class AgentEventProcessor {
     if (attachments.isNotEmpty) {
       await dbHelper.insertMessageAttachments(id, attachments);
     }
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+    if (event.eventType == ChatEventType.toolResult) {
+      _ref
+          .read(chatReadingPositionProvider)
+          .noteDeliveredResult(_groupId, message);
+    }
   }
 
-  Future<List<ChatAttachment>> _generatedImageAttachmentsFromToolResult(
+  List<ChatAttachment> _generatedImageAttachmentsFromToolResult(
     Map<String, dynamic>? payloadJson,
-  ) async {
-    if (payloadJson?['toolName'] != 'generate_image') {
-      return const <ChatAttachment>[];
-    }
+  ) {
+    if (payloadJson?['toolName'] != 'generate_image') return const [];
     final data = payloadJson?['data'];
-    if (data is! Map) {
-      return const <ChatAttachment>[];
-    }
-    final images = data['generatedImages'];
-    if (images is! List) {
-      return const <ChatAttachment>[];
-    }
-    final model = data['model']?.toString().trim();
-    final prompt = data['prompt']?.toString().trim();
-    final attachmentStorage = _ref.read(chatAttachmentStorageServiceProvider);
-    if (attachmentStorage == null) {
-      return const <ChatAttachment>[];
-    }
-
-    final attachments = <ChatAttachment>[];
-    for (final rawItem in images.whereType<Map>()) {
-      final item = Map<String, dynamic>.from(rawItem);
-      final dataUrl = item['dataUrl']?.toString().trim() ?? '';
-      if (dataUrl.isEmpty) {
-        continue;
-      }
-      final localId = item['localId']?.toString().trim();
-      final fileName = item['fileName']?.toString().trim();
-      final mimeType = item['mimeType']?.toString().trim();
-      final attachment = await attachmentStorage.persistGeneratedImageDataUrl(
-        localId: localId?.isNotEmpty == true
-            ? localId!
-            : 'generated-image-${DateTime.now().microsecondsSinceEpoch}',
-        fileName: fileName?.isNotEmpty == true ? fileName! : 'generated.png',
-        mimeType: mimeType?.isNotEmpty == true ? mimeType! : 'image/png',
-        dataUrl: dataUrl,
-        providerFileRefJson: {
-          if (model != null && model.isNotEmpty) 'model': model,
-          if (prompt != null && prompt.isNotEmpty) 'prompt': prompt,
-          if (item['revisedPrompt'] is String)
-            'revised_prompt': (item['revisedPrompt'] as String).trim(),
-        },
-      );
-      attachments.add(attachment);
-    }
-    return attachments;
+    final images = data is Map ? data['generatedImages'] : null;
+    if (images is! List) return const [];
+    return [
+      for (final image in images.whereType<Map>())
+        ChatAttachment.fromJson(Map<String, dynamic>.from(image)),
+    ];
   }
 
   Map<String, dynamic> _buildToolFailurePayload(ChatEvent event) {
@@ -427,13 +453,13 @@ class AgentEventProcessor {
     _ensureAssistantDraftStage(_AssistantDraftStage.response);
     if (_currentTurnHasVisibleRuntimePreviewResponse()) {
       _responseOwnedByRuntimePreview = true;
-      _ref.read(chatSendStateProvider.notifier).update(
+      _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
             isGenerating: true,
             phase: ChatSendPhase.streamingResponse,
           );
       return;
     }
-    _ref.read(chatSendStateProvider.notifier).update(
+    _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
           isGenerating: true,
           phase: ChatSendPhase.streamingResponse,
         );
@@ -461,7 +487,7 @@ class AgentEventProcessor {
 
     _assistantDraftStage ??= _AssistantDraftStage.reasoning;
 
-    final draft = _ref.read(runtimeAssistantDraftProvider);
+    final draft = _ref.read(runtimeAssistantDraftForGroupProvider(_groupId));
     final now = DateTime.now();
     final nextPayload = _withIdentity({
       'draftStage': 'reasoning',
@@ -480,8 +506,9 @@ class AgentEventProcessor {
         'previewContentBlockId': event.payloadJson!['previewContentBlockId'],
     });
     if (draft == null || draft.turnId != _runtimeTurnId()) {
-      _ref.read(runtimeAssistantDraftProvider.notifier).state =
-          RuntimeAssistantDraft(
+      _ref
+          .read(runtimeAssistantDraftForGroupProvider(_groupId).notifier)
+          .state = RuntimeAssistantDraft(
         turnId: _runtimeTurnId(),
         draftId: '${_runtimeTurnId()}-reasoning-draft',
         blockType: AssistantTurnBlockType.analysis,
@@ -491,7 +518,9 @@ class AgentEventProcessor {
         payload: nextPayload,
       );
     } else {
-      _ref.read(runtimeAssistantDraftProvider.notifier).state = draft.copyWith(
+      _ref
+          .read(runtimeAssistantDraftForGroupProvider(_groupId).notifier)
+          .state = draft.copyWith(
         updatedAt: now,
         reasoningText: '${draft.reasoningText ?? ''}$content',
         payload: {
@@ -507,13 +536,26 @@ class AgentEventProcessor {
     required ChatEvent event,
   }) async {
     _receivedFinalAnswer = true;
-    final runtimeDraft = _ref.read(runtimeAssistantDraftProvider);
+    if (event.payloadJson?['deliveryOnly'] == true && !event.isFailedAnswer &&
+        (event.content ?? '').isEmpty) {
+      _assistantDraftStage = null;
+      _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
+          null;
+      _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
+            isGenerating: false,
+            phase: ChatSendPhase.idle,
+          );
+      return;
+    }
+    final runtimeDraft =
+        _ref.read(runtimeAssistantDraftForGroupProvider(_groupId));
     final finalText = event.content ?? _latestRuntimePreviewResponseText ?? '';
 
     final message = ChatMessage(
       text: finalText,
       role: MessageRole.assistant,
-      status: MessageStatus.completed,
+      status:
+          event.isFailedAnswer ? MessageStatus.failed : MessageStatus.completed,
       reasoningContent: _resolvedFinalAnswerReasoning(runtimeDraft),
       // Distinguish the genuine terminal answer from intermediate planner
       // messages. `ChatBlockBuilder` reads this to scope the `logicalId`
@@ -541,11 +583,15 @@ class AgentEventProcessor {
     final insertedId = await dbHelper.insertMessage(message, _groupId);
     message.id = insertedId;
     _assistantDraftStage = _AssistantDraftStage.response;
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+    _ref
+        .read(chatReadingPositionProvider)
+        .noteDeliveredResult(_groupId, message);
 
     _assistantDraftStage = null;
-    _ref.read(runtimeAssistantDraftProvider.notifier).state = null;
-    _ref.read(chatSendStateProvider.notifier).update(
+    _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
+        null;
+    _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
           isGenerating: false,
           phase: ChatSendPhase.idle,
         );
@@ -558,11 +604,31 @@ class AgentEventProcessor {
       return;
     }
 
+    if (state.isEmpty) {
+      // A steer supersedes unfinished text within the same run. A next reply
+      // must never inherit that text as its final answer or recovery draft.
+      _latestRuntimePreviewResponseText = null;
+      _responseOwnedByRuntimePreview = false;
+      _lastPreviewCheckpoint = null;
+      return;
+    }
     final responseText = _resolvePairedRuntimePreviewResponseText(state);
     if (responseText == null) {
       return;
     }
     _latestRuntimePreviewResponseText = responseText;
+    // Checkpoint only user-visible answer text, never reasoning or tool JSON.
+    // The preview remains outside the transcript even after process death.
+    final now = DateTime.now();
+    final last = _lastPreviewCheckpoint;
+    if (last == null || now.difference(last) >= const Duration(seconds: 1)) {
+      _lastPreviewCheckpoint = now;
+      _ref.read(chatRecoveryRepositoryProvider).write(
+        _groupId,
+        'preview',
+        {'turn': _agentTurnId, 'text': responseText},
+      );
+    }
     if (_responseOwnedByRuntimePreview) {
       return;
     }
@@ -572,7 +638,7 @@ class AgentEventProcessor {
 
   bool _currentTurnHasVisibleRuntimePreviewResponse() {
     final responseText = _resolvePairedRuntimePreviewResponseText(
-      _ref.read(runtimeStreamingPreviewStateProvider),
+      _ref.read(runtimeStreamingPreviewForGroupProvider(_groupId)),
     );
     if (responseText == null) {
       return false;
@@ -621,7 +687,7 @@ class AgentEventProcessor {
         )) {
       final message = _toolUseReasoningMessage!;
       _ref
-          .read(messagesProvider.notifier)
+          .read(messagesForGroupProvider(_groupId).notifier)
           .appendReasoningToMessage(_toolUseReasoningMessageId!, content);
       await dbHelper.updateMessageReasoning(
         _toolUseReasoningMessageId!,
@@ -647,7 +713,7 @@ class AgentEventProcessor {
     message.id = id;
     _toolUseReasoningMessageId = id;
     _toolUseReasoningMessage = message;
-    _ref.read(messagesProvider.notifier).addMessage(message);
+    _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 
   bool _sameToolUseReasoningThread({

@@ -1,261 +1,72 @@
-# Provider Adapter / Runtime / Live Matrix 边界说明
+# 模型协议、执行运行时与真实服务验证
 
-## 目标
+[本地 Agent 循环](agent-loop-boundaries-and-decoupling.md) 只消费统一决策和规范化流事件。选择 DeepSeek 等模型供应商不会启用 Labs 的 DSH 会话后端。会话后端与模型协议的归属见[会话后端边界](chat-session-backend-boundary.md)。
 
-本文档用于固定当前 LLM provider 接入架构的稳定边界，避免后续在继续推进 Anthropic SDK、兼容 provider、或新增 API style 时，再次把 provider 特定差异回流到 `ConfigurableHttpLLM`、`TurnHarness` 或 UI 层。
+## 请求路径
 
-本文档重点回答三个问题：
+1. [AgentPlannerService](../../lib/services/agent_planner_service.dart) 调用 `BaseLLM.planTurnDecision`。请求包含 [PlannerContextCarrier](../../lib/models/context/planner_context_carrier.dart)、当前协议、可用工具和执行配置。[事件回放约束](append-only-transcript.md)规定哪部分输入可以进入模型。
+2. [ConfigurableHttpLLM](../../lib/models/llm/configurable_http_llm.dart) 解析执行配置，调用 [PlannerInvariantValidator](../../lib/models/llm/planner_invariant_validator.dart)，选择适配器与运行时。它负责请求用途、预算、重试、超时、取消、日志和流式结果汇总。
+3. [ApiStyleAdapter](../../lib/models/llm/adapters/api_style_adapter.dart) 描述协议能力，规范化请求选项，将载体映射到 [ProtocolRequestSpec](../../lib/models/llm/runtime/protocol_request_spec.dart)，把结果转换成统一决策。禁止在适配器中自行启动网络请求。
+4. [ProtocolRuntimeRegistry](../../lib/models/llm/runtime/protocol_runtime_registry.dart) 按协议选择 [ProtocolExecutionRuntime](../../lib/models/llm/runtime/protocol_execution_runtime.dart)。运行时负责 SDK、HTTP、传输兼容和不同协议流事件的归一化。
+5. 流式请求将规范化事件传给[预览管线](streaming-message-preview-and-projection-pipeline.md)与 [StreamingDecisionAccumulator](../../lib/models/llm/streaming_decision_accumulator.dart)。最终交给循环的对象是 [ModelTurnDecision](../../lib/models/agent/model_turn_decision.dart)。不得让控制器或 `TurnHarness` 解释提供方原始分片。
 
-1. 生产链路里，provider 差异应该停留在哪一层
-2. `TurnHarness` 与 provider adapter / runtime 的交互契约应该是什么
-3. 真实 provider 的不稳定行为应该如何表达，而不污染生产架构
+## 当前默认装配
 
-## 总体分层
+| `ApiStyle` | 协议适配器 | 执行运行时 |
+| --- | --- | --- |
+| `chatCompletions` | [SdkChatCompletionsAdapter](../../lib/models/llm/adapters/sdk_chat_completions_adapter.dart) | [OpenAiChatCompletionsRuntime](../../lib/models/llm/runtime/openai_chat_completions_runtime.dart) |
+| `responses` | [SdkResponsesAdapter](../../lib/models/llm/adapters/sdk_responses_adapter.dart) | [OpenAiResponsesRuntime](../../lib/models/llm/runtime/openai_responses_runtime.dart) |
+| `anthropicMessages` | [SdkAnthropicMessagesAdapter](../../lib/models/llm/adapters/sdk_anthropic_messages_adapter.dart) | [AnthropicMessagesRuntime](../../lib/models/llm/runtime/anthropic_messages_runtime.dart) |
 
-```mermaid
-flowchart LR
-    A["TurnHarness / Agent Loop Core"] --> B["ConfigurableHttpLLM"]
-    B --> C["ApiStyleAdapter"]
-    B --> D["ProtocolExecutionRuntime"]
-    D --> E["Provider SDK / HTTP"]
-    F["Live Capability Matrix"] -. test only .-> A
-    F -. test only .-> B
-```
+实际装配以 `ConfigurableHttpLLM` 的默认映射、运行时注册和 [LLMFactory](../../lib/models/llm/llm_factory.dart) 为准。Chat Completions 还可由已有偏好显式选中 `LegacyChatCompletionsAdapter`。它已标记弃用。新增能力应验证上表中的生产路径，仅通过同名非 SDK 实现的测试不能说明生产链路可用。
 
-其中：
+## Chat Completions 流式计时
 
-- `TurnHarness / Agent Loop Core`
-  - 只关心统一的 planner decision、tool round-trip、waiting state、turn stop/continue
-- `ConfigurableHttpLLM`
-  - 负责高层编排、重试、timeout、trace、accumulator 接线
-  - 负责把 runtime provider/model 解析为统一的 `ResolvedModelBudget`
-- `ApiStyleAdapter`
-  - 负责协议语义映射、payload 组装、provider raw response 到统一 decision 的解析
-- `ProtocolExecutionRuntime`
-  - 负责真实请求执行、SDK/HTTP 调用、流式事件归一化
-- `Live Capability Matrix`
-  - 只存在于测试层，用来表达具体 provider 的真实能力预期
+运行时按 SSE 数据帧转交增量。仅独立的 `[DONE]` 标记结束协议流，正文中的同名文本保留。尾部用量帧可以没有候选消息，消费完事件后从 `cacheUsage` 读取，不写入会话回放。非流式 JSON 仍等完整响应。
 
-补充运行时预算链路：
+`llm.first_chunk` 记录从规划请求开始到收到首个适配事件，可能包含重试等待。它与 HTTP 首字节、首段思考、首段正文和屏幕首次显示是不同时间点。排查时分别测量这些阶段，并区分工具参数生成与实际执行。用[增量交付测试](../../test/models/llm/runtime/chat_completions_incremental_test.dart)验证连接保持打开期间就能收到正文与工具参数。
 
-```mermaid
-flowchart LR
-    A["AppSettingsRepository.getLlmConfig()"] --> B["ModelCapabilityResolver"]
-    B --> C["ResolvedModelBudget"]
-    D["ModelBudgetRegistry policy"] --> C
-    C --> E["ConfigurableHttpLLM request options"]
-    C --> F["SessionTokenBudgetService / compaction"]
-```
+## 会话绑定与协议选择
 
-要求：
+- 主规划请求优先使用 `runtimeConfigOverride`。缺省时读取应用设置。会话绑定的配置由 [SessionLlmConfigResolver](../../lib/services/session_llm_config_resolver.dart) 解析。
+- [ApiProtocolResolver](../../lib/models/llm/api_protocol_resolver.dart) 为主规划、辅助文本、模型目录和[连接探测](../../lib/services/llm_model_test_service.dart)统一解析协议。已保存的 `apiStyle` 优先。缺省时识别 URL 路径中的协议后缀，没有已知后缀时使用 `responses`。流式传输、SDK 非流式传输和探测从同一规则构造请求路径，保留网关前缀。已知后缀与所选协议不同时按所选协议置换后缀。Anthropic Messages 在既有 `/v1` 之后追加 `/messages`。
+- `ConfigurableHttpLLM` 会检查实际请求协议与当前轮的协议是否一致。助手快照也须匹配当前协议。禁止遇到不匹配就丢弃快照、忽略工具结果或换用其他提供方重新发送。
+- 摘要、网页处理等辅助文本任务复用适配器和运行时。`_resolveSideRuntimeConfigFor` 优先使用 `sideRuntimeConfigOverride`，其次是主执行配置和应用设置。自动压缩与手动压缩需遵守[会话摘要的绑定规则](session-context-management.md)。
 
-- provider 请求侧与 session compaction 侧必须消费同一份 `ResolvedModelBudget`
-- 不允许一边用 provider metadata / cache，另一边仍用硬编码默认值
-- `ModelBudgetRegistry` 现在主要承担 policy/fallback 角色，不再是 runtime capability facts 的唯一事实源
+## 模型能力与预算
 
-## 生产层边界
+协议名称只决定消息格式与执行路径。某个上游是否支持流式或非流式请求、并行工具、图像、缓存提示和多轮回放，需要分别核实。
 
-### 1. `TurnHarness` 不理解 provider wire format
+[ModelCapabilityResolver](../../lib/services/model_capability_resolver.dart) 解析能力事实，[ModelBudgetRegistry](../../lib/services/model_budget_registry.dart) 提供预算策略。请求和上下文压缩对同一运行配置使用 [ResolvedModelBudget](../../lib/models/llm/resolved_model_budget.dart) 的一致口径。
 
-`TurnHarness` 的输入输出必须保持在统一语义层：
+- [ModelProfileResolver](../../lib/services/model_profile_resolver.dart) 按字段合并保守预算、[内置模型资料](../../lib/models/llm/builtin_model_catalog.dart)、已保存的供应商发现资料、运行时供应商资料和本地覆盖。后者优先。未声明的能力保持未知。
+- 内置资料必须使用明确的模型 ID，附官方来源和核对日期。移动别名的行为可能随上游变化。第三方目录不得自动参与运行时解析。
+- 输入上限、输出上限与总上下文分别记录。只有输入上限时不得将其与输出上限相加推导总窗口。预算策略可以保守估算可用输入量。
+- 供应商发现按所选协议发送认证信息。运行时官方资料按服务与模型缓存，失败时保留已有资料。更改服务地址或模型 ID 后必须清除对应的发现资料。
+- 推理强度必须属于该模型声明的档位。未指定时保留上游默认值。适配器负责将选项映射为对应协议字段。工具不可用时不得向模型发布工具。
+- 会话可保存主模型的推理强度覆盖。会话选择优先于模型默认设置，显式选择自动时使用上游默认值。未知档位仅允许用户明确选择的标准值，界面必须提示核对供应商支持情况。
+- 生图能力与图片输入能力分别记录。生图使用显式选定的供应商和模型，质量、尺寸、格式和背景受该模型的约束。当前生成入口使用 OpenAI Images 接口。资料中的编辑能力不代表应用已经提供编辑工具。
 
-- 输入：
-  - `ModelTurnDecision`
-  - `ChatEvent`
-  - `ChatTurnStep`
-- 输出：
-  - tool 执行
-  - interaction checkpoint
-  - turn 完成 / 等待 / 失败
+| 请求用途 | 输出上限来源 |
+| --- | --- |
+| `planner` | 默认使用 `plannerMaxOutputTokens`，显式启用推理档位时使用 `summaryMaxOutputTokens` |
+| `summary`、`webpageProcessing`、`sideTask` | `summaryMaxOutputTokens` |
 
-它不应该直接理解：
+适配器接收 `LlmRequestOptions.maxOutputTokens` 并转换成协议字段。上下文窗口、预留区与压缩阈值见[会话上下文管理](session-context-management.md)。提供方对流格式、超时和 SDK 路由的差异不得影响工具授权或轮次停止条件。
 
-- OpenAI `responses` chunk
-- OpenAI `chat/completions` delta
-- Anthropic `message_start` / `content_block_delta`
-- 某个 provider 是否使用 SDK / HTTP
+## 验证要求
 
-换句话说，provider 可以替换，但 `TurnHarness` 主状态机不应因此改写。
+修改真实请求、适配器、运行时或协议选择时，应按以下顺序核验。默认离线测试不得依赖凭据或外网。
 
-### 2. `ConfigurableHttpLLM` 是高层 orchestrator，不是协议实现层
+1. 先跑 [ConfigurableHttpLLM 契约测试](../../test/models/llm/configurable_http_llm_test.dart)，再按变更补充 [SDK 适配器测试](../../test/models/llm/adapters/)和[运行时测试](../../test/models/llm/runtime/)。对照三种协议在通用地址或不同协议后缀下的本机 HTTP 回环，核对主规划、摘要、网页处理和探测的实际请求路径、认证头及请求体。协议与当前轮次绑定不一致时应在发出请求前拒绝。
+2. 用 [live 脚本](../../scripts/run_live_llm_contract_tests.sh) 选择每种受影响协议的真实上游。脚本运行 [headless 集成测试](../../test/integration/chat_send_live/)。例如 `bash scripts/run_live_llm_contract_tests.sh --api-style chat-completions minimax-openai`。每个 `--api-style` 仅作用于紧随的提供方 ID。外部配置文件通过 `LIVE_LLM_LOCAL_DEFAULTS_PATH` 指定。
+3. 独立检查首轮决策解析、工具调用与结果配对、追加回放和最终交付。普通文本通路成功不能覆盖工具回合、非流式摘要和待决交互。握手失败、超时与真实返回格式异常必须单独定位，按[日志约束](logging.md)保留脱敏证据。
 
-`ConfigurableHttpLLM` 当前稳定职责应限制为：
+### 测试矩阵的边界
 
-- 根据 base URL 解析 `ApiStyle`
-- 选择 adapter 与 runtime
-- 组织 request purpose
-- 通过 `ModelCapabilityResolver.resolveCachedOrFallback()` 读取当前 runtime 的 `ResolvedModelBudget`
-- 统一接线日志、超时、重试、stream accumulator
-- 返回统一的 `ModelTurnDecision` 或 side-task 文本结果
+[选择器](../../test/test_utils/local_test_provider_selector.dart) 读取显式指定的提供方并检查协议。[实测预期矩阵](../../test/test_utils/headless_live_provider_matrix.dart) 仅定义 `askUserInteraction`、`toolConfirmation`、`multiToolContinuation` 三项测试预期。未登记的提供方默认按 `required` 处理。
 
-它不应继续承担：
+- `required` 要求模型稳定产出约定的结构化交互。
+- `opportunistic` 允许该上游不一定触发目标交互。记录实际观察到的分支，不能据此认定未触发的路径已经通过。
 
-- provider-specific HTTP path 修补
-- provider-specific SSE 事件解析
-- tool call draft 组装细节
-- 某个 provider 的 continuation 特判
-
-这些都应停留在 adapter / runtime 内部。
-
-当前 `ConfigurableHttpLLM` 的 request options 还承担一个正式约束：
-
-- `planner` 请求的 `maxOutputTokens`
-  - 来自 `ResolvedModelBudget.plannerMaxOutputTokens`
-- `summary` / `webpageProcessing` / `sideTask`
-  - 来自 `ResolvedModelBudget.summaryMaxOutputTokens`
-
-也就是说，provider 请求侧的输出上限已经与 session 预算侧共用同一份 resolved budget，而不是各自维护独立默认值。
-
-### 3. `ApiStyleAdapter` 与 `ProtocolExecutionRuntime` 的职责划分
-
-#### `ApiStyleAdapter`
-
-负责：
-
-- provider 语义层 payload 组装
-- capability 声明
-- request options 归一化
-- provider raw response -> `ModelTurnDecision`
-
-不负责：
-
-- 真实网络请求
-- SDK client 生命周期
-- SSE 字节流解析
-
-#### `ProtocolExecutionRuntime`
-
-负责：
-
-- SDK 请求执行
-- HTTP fallback
-- stream / non-stream 执行
-- provider 事件归一化
-- provider transport 级别兼容
-
-不负责：
-
-- turn loop 控制
-- planner / tool / UI 语义裁决
-
-## 三种 API style 的统一入口
-
-当前三种 API style 都应落在同一条高层链路上：
-
-1. `responses`
-2. `chat/completions`
-3. `anthropic/messages`
-
-共同要求：
-
-- 上层都返回统一 `ModelTurnDecision`
-- 上层都支持 append-only transcript replay
-- 上层都不把 provider-native continuation 当作语义主路径
-- 上层都从统一 `LlmRequestOptions.maxOutputTokens` 接收输出预算，而不是在 adapter 内部各自写死默认值
-
-差异只允许存在于：
-
-- adapter payload 结构
-- runtime 执行方式
-- streaming 事件归一化
-
-## Side Task 与主 planner 的关系
-
-`summary`、`webpage processing`、其他 side-task 也必须走同一套 adapter / runtime 边界，而不是回退到另一条隐藏协议栈。
-
-要求：
-
-- side-task 仍然通过 `ApiStyleAdapter` 组织请求
-- side-task 仍然通过 `ProtocolExecutionRuntime` 执行
-- provider 特定 path、SDK baseUrl、transport fallback 必须与主 planner 保持同一边界
-- side-task 的 `maxOutputTokens` 也必须复用 `ResolvedModelBudget.summaryMaxOutputTokens`
-
-这也是为什么兼容前缀路由这类问题应修在 runtime，而不是修在调用方。
-
-## Live Capability Matrix 的位置
-
-### 1. 为什么它必须只存在于测试层
-
-真实 provider 往往会出现这种情况：
-
-- API style 正确
-- tool round-trip 正确
-- append-only transcript replay 正确
-- 但某些 structured interaction checkpoint 不稳定
-
-例如：
-
-- `ask_user_question` 可能有时产出结构化 tool call，有时直接退化为普通 assistant 文本
-- 写操作 confirmation 可能有时进入共享 waiting state，有时直接 inline 完成
-
-这些差异属于“provider 真实行为画像”，不应倒灌回生产链路。
-
-因此它们应只表达在测试层：
-
-- live provider profile
-- shared live assertion helper
-- capability matrix
-
-而不应进入：
-
-- `TurnHarness`
-- `ConfigurableHttpLLM`
-- `ToolOrchestratorService`
-- UI 投影主语义
-
-### 2. matrix 的语义
-
-当前 capability matrix 推荐使用显式枚举，而不是简单布尔值：
-
-- `required`
-  - 该 provider 应稳定产出结构化 checkpoint
-- `opportunistic`
-  - 该 provider 可能产出结构化 checkpoint，但真实流量中允许退化
-
-这比 `supports / not supports` 更准确，因为很多兼容 provider 的真实行为不是绝对不支持，而是“不稳定支持”。
-
-### 3. matrix 的维护原则
-
-matrix 应满足：
-
-- 当前默认 provider 要显式登记
-- 当前首选 provider 要显式登记
-- 已知有特殊行为的 provider 要显式登记
-- selector 与 matrix 分离
-
-也就是说：
-
-- selector 负责“选谁”
-- matrix 负责“选中后按什么 live 预期验证”
-
-后续新增 provider 时，优先流程应是：
-
-1. 在 matrix 中补一行
-2. 说明 checkpoint 预期是 `required` 还是 `opportunistic`
-3. 再决定是否需要新的 live case 或新的断言分支
-
-## 当前推荐约束
-
-后续继续演进时，优先保持以下约束不变：
-
-1. `TurnHarness` 继续只消费统一 decision，不消费 provider chunk
-2. `ConfigurableHttpLLM` 继续只做 orchestrator，不回收 provider wire 特判
-3. adapter 负责语义映射，runtime 负责执行兼容
-4. live capability matrix 只存在于测试层
-5. provider 行为差异优先落在 matrix / assertion helper，而不是生产逻辑
-
-## 何时才允许上抬 provider 差异
-
-只有满足以下条件时，才应考虑把某个 provider 差异上抬到生产契约：
-
-1. 该差异不是单个 provider 的偶发现象，而是某一类协议/平台的稳定限制
-2. 该差异已经影响统一语义契约，而不仅是 live 测试表现
-3. 无法继续通过 runtime 兼容、adapter 归一化、或测试矩阵表达来吸收
-
-如果不满足以上条件，默认应留在：
-
-- runtime 兼容层
-- adapter capability / normalization 层
-- live capability matrix
-
-而不是回流到 `TurnHarness` 主循环。
+矩阵只用于解释真实服务测试结果。禁止把供应商名称或测试预期写入运行中的工具选择、授权规则或 UI 分支。

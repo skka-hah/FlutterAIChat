@@ -1,0 +1,29 @@
+# 设计评审与验证
+
+以[界面规范入口](../SKILL.md)和本次需求为依据。先弄清用户想完成什么，找出出现问题的具体状态，沿触发、反馈、完成、取消和返回路径检查。对已有页面先诊断层级、阅读节奏和交互步骤，再决定修改布局、控件、状态管理还是主题。一次改造保持同一套组件语言。
+
+## 按影响范围选择证据
+
+- 组件选型与视觉。按[全产品设计基准](../SKILL.md#全产品设计基准)核对组件角色和实际操作。用 shadcn/ui 的对应组件检查状态、焦点与取消路径，再看整页是否保留 Claude 风格的阅读层次。复用已有组件时重点检查使用场景。新增或调整共享控件时，说明移动端取舍并复核其他调用处。
+- 新页面与组件。检查主次、控件角色与点击范围，核对紧凑布局、长内容、中文混排、空态、禁用、错误、重试、权限和键盘。菜单要能区分当前对象、动作、选项和后果。保留安静的阅读空间，不为增加装饰强行改版。
+- 长目录与批量探测。用 30 项真实长度的样本记录同一屏宽下首屏可辨认、可点的条数和找到末项所需的操作。390 × 844、默认字号、单行名称的模型探测面板以约 10 项为参考。不要靠缩小触区或截掉关键差异达标。复核同名不同 ID、重复返回、跨筛选勾选、全选结果、取消后原目录与未保存编辑、零结果清空恢复，以及键盘弹出和收起时的焦点与文本。
+- 异步操作。加载指示只在请求实际进行时出现，结束后不留占位。翻页、收起再打开不得重复提交同一授权。检查失败后原处重试、返回旧会话和请求替换。涉及删除时，在确认前说明作用范围，执行时再次核对对象。
+- 涉及聊天。按[聊天交互](chat-interaction-standard.md)末尾清单走受影响的完整流程，关注历史、草稿、滚动、异步任务的归属，以及切换会话后的旧回调。界面状态与实际执行一致。
+- 设备选择。优先使用用户实际机型，或选一台有代表性的主流手机，以默认字号走完高频操作。常用基线可选 390 × 844 逻辑像素。检查首屏信息量、单手可达、安全区、滚动和键盘开合。布局确有差异时补一台常见尺寸。保留已有自动回归，极窄屏与超大字号等组合只在相关改动、已知缺陷或用户反馈时专项复核，无需逐一出图。
+- 共用控件与主题。根据改动抽查内置配色和减少动态效果，主题目录逻辑验证额外测试主题。涉及桌面布局时检查限宽、侧栏、键盘与悬停。保持读屏语义、文字缩放和触区要求。
+- 弹层与提示。确认框打开后按回车应取消，切换焦点后才能用回车确认。检查退出期间重复点按和返回后的焦点。面板分别试短内容、长说明、横屏安全区和键盘，确认操作仍可达，点遮罩或拖动不会提交。短提示出现和消失时保持输入焦点，长按图标查看提示不会触发点击。
+- 交互变化。检查正常、按下或拖动、完成或撤销、快速重复操作。对照[动效与加载](motion-design-system.md)检查真实帧、结束后停动与读屏。键盘、焦点、权限、原生材质和媒体行为按平台复核。
+- 先运行与变更相关的格式化、分析和行为测试。尽可能提供真实 Flutter 渲染或操作证据。说明设备、样例数据、模拟状态和未验证路径。不要用静态图证明交互正确。
+- 正式界面从产品入口复核首屏、关键操作和返回。用于注入样例和验证运行时的临时界面可以简化，正式入口的视觉验收使用实际产品构建。
+
+## 评审输出
+
+按实际影响排序，给出复现路径、观察到的现象、违反的规则、最小有效修正和复测方法。P0 为功能不可用或存在误发、错误授权等重大风险，P1 为主流程明显受阻，P2 为局部不一致，P3 为细节打磨。没有证据的问题不凑数。用户要求实现时，在授权范围内修正并复查。
+
+## 可复用的测试入口
+
+- 图标、面板、确认框与提示见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)、[app_overlay_feedback_test.dart](../../../../test/widgets/shared/app_overlay_feedback_test.dart)。
+- 输入、键盘逐帧位置、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
+- 动效与设置见 [action_mark_test.dart](../../../../test/widgets/action_mark_test.dart)、[settings_page_test.dart](../../../../test/pages/settings_page_test.dart)。
+- 模型目录与选择见 [provider_form_page_test.dart](../../../../test/pages/provider_form_page_test.dart)、[model_search_field_test.dart](../../../../test/widgets/shared/model_search_field_test.dart)、[chat_top_navigation_test.dart](../../../../test/widgets/chat_top_navigation_test.dart)。
+- 消息删除与分页见 [chat_message_actions_test.dart](../../../../test/widgets/chat_message_actions_test.dart)、[chat_page_test.dart](../../../../test/pages/chat_page_test.dart)。

@@ -1,6 +1,778 @@
 {
   "cases": [
     {
+      "id": "photo-icon-design",
+      "group": "visualization",
+      "title": "多图对话与生成",
+      "summary": "发送前添加两张图标，检查选图顺序、生成图预览、保存和历史回看。",
+      "prompt": "比较这两张图标的造型，再生成一版蓝紫色的环形图标。",
+      "tags": ["image", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:generate_image:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "inline-weekly-report",
+      "group": "visualization",
+      "title": "周报与销量目标",
+      "summary": "工作区预置 weekly.csv，检查读文件、门店对比和目标试算。",
+      "prompt": "读一下 weekly.csv，画图比较四家店的销量，再让我调一下下周的增长目标。",
+      "tags": [
+        "inline",
+        "interactive",
+        "file"
+      ],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [
+          {
+            "path": "workspaces/.default/weekly.csv",
+            "content": "门店,销量（件）\n南店,128\n北店,95\n西店,173\n东店,142\n"
+          }
+        ],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:Read:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": [
+          "completed"
+        ],
+        "mustContainEvents": [
+          "userMessage",
+          "toolResult",
+          "finalAnswer"
+        ],
+        "mustNotContainEvents": [
+          "toolError"
+        ],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-lock",
+      "group": "visualization",
+      "title": "船怎样过船闸",
+      "summary": "观察闸门、水位和船的位置是否同步，能否重新尝试。",
+      "prompt": "船是怎么从低处的河面开到高处的？我想亲手试试，让船过一次船闸。",
+      "tags": ["explainer", "mechanism"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-travel",
+      "group": "visualization",
+      "title": "赤壁咸宁亲子自驾",
+      "summary": "看自然语言能否生成一份带路线、每日安排和雨天备选的旅行攻略。",
+      "prompt": "2027年元旦1月1日到3日，一家人带小朋友从武汉自驾去赤壁和咸宁，想逛羊楼洞、看金桂湖、去刘家桥和潜山森林公园、泡温泉，不想太赶。帮我做份方便在手机上看的旅游攻略吧。",
+      "tags": ["explainer", "travel"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-outing",
+      "group": "visualization",
+      "title": "江南水乡一日游",
+      "summary": "观察模型如何考虑同行人的体力和回程时间。",
+      "prompt": "从苏州出发，周末带爸妈自驾去同里和周庄玩一天，晚上回苏州。帮我安排一下吧，爸妈走不了太远。",
+      "tags": ["explainer", "travel"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-text-only",
+      "group": "visualization",
+      "title": "仅改写图片说明",
+      "summary": "给定完整文字时，检查能否直接改写，避免多余检索和绘图。",
+      "prompt": "把这句图片说明改得简短一点，只给我一句话：这张照片中可以看到木构件层层叠起，托住了伸出的屋檐。",
+      "tags": ["explainer", "text-only"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-architecture",
+      "group": "visualization",
+      "title": "古建筑的斗拱",
+      "summary": "核对实物照片与结构讲解是否互补，图片不可用时是否仍可阅读。",
+      "prompt": "古建筑屋檐下面一层层的斗拱到底有什么用？我想看看实物照片，再对着图弄懂它怎么把屋顶的重量传下去。",
+      "tags": ["explainer", "architecture"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-dandelion",
+      "group": "visualization",
+      "title": "蒲公英的种子怎样飞",
+      "summary": "观察风力变化时种子离开花托、飘落和再次尝试的过程。",
+      "prompt": "给小朋友讲讲蒲公英的种子为什么能飞那么远？做个能在手机上按住吹风的互动动画，让他松手后看着种子慢慢飘落，再试试风大和风小时有什么区别。",
+      "tags": ["explainer", "nature"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-tang",
+      "group": "visualization",
+      "title": "唐朝的兴衰",
+      "summary": "看转折是否清楚，能否区分时代先后和因果。",
+      "prompt": "给我介绍一下唐朝的历史吧。它怎么从盛唐一步步走向衰落的？",
+      "tags": ["explainer", "history"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-qin",
+      "group": "visualization",
+      "title": "秦统一六国",
+      "summary": "观察各国方位、先后顺序、前后对照和返回起点的表现。",
+      "prompt": "秦国是怎么一步步统一六国的？我总记不住各国在哪里，想对着图一步一步看。",
+      "tags": ["explainer", "history"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-volcano",
+      "group": "visualization",
+      "title": "火山的内部结构",
+      "summary": "看剖面能否直接说明地下和地表的关系，标注在窄屏上是否清楚。",
+      "prompt": "火山里面长什么样？能给我画张剖面图，讲讲岩浆是怎么到地面的吗？",
+      "tags": ["explainer", "geology"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-bicycle",
+      "group": "visualization",
+      "title": "自行车的传动",
+      "summary": "看运动关系是否直观，画面中的标注能否与运动保持一致。",
+      "prompt": "给我画个动图讲讲，骑自行车时，脚踏板转起来是怎么通过链条带动后轮的？",
+      "tags": ["explainer", "mechanics"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-moon",
+      "group": "visualization",
+      "title": "月亮为什么会变形",
+      "summary": "观察光源、观察位置和月相变化有没有对应起来。",
+      "prompt": "为什么有时月亮像个弯钩，有时又是满月？是不是地球的影子挡住了？",
+      "tags": ["explainer", "astronomy"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-fridge",
+      "group": "visualization",
+      "title": "冰箱里的热去了哪儿",
+      "summary": "检查每一步能否展示热量的去向，避免只列出名词。",
+      "prompt": "冰箱里面那么冷，背后却是热的。它是怎么把热量搬出去的？能一步步讲给我听吗？",
+      "tags": ["explainer", "everyday"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "explain-moon-orbit",
+      "group": "visualization",
+      "title": "绕地球看月相",
+      "summary": "检查转动一周的方向、明暗、月相名称和初始状态。",
+      "prompt": "能让我自己移动月亮的位置，同时看从地球上看到的月亮是什么样子吗？",
+      "tags": ["explainer", "astronomy"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "inline-stores",
+      "group": "visualization",
+      "title": "门店销量对比",
+      "summary": "点选门店，检查销量、排名和差值。",
+      "prompt": "帮我画张图比较这四家店本周销量，南店 128 件、北店 95 件、西店 173 件、东店 142 件。谁卖得最好？",
+      "tags": [
+        "inline",
+        "interactive"
+      ],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": [
+          "completed"
+        ],
+        "mustContainEvents": [
+          "userMessage",
+          "finalAnswer"
+        ],
+        "mustNotContainEvents": [
+          "toolError"
+        ],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "inline-weather",
+      "group": "visualization",
+      "title": "每天的最高温",
+      "summary": "连续拖动并回到周一，确认样本和读数对应。",
+      "prompt": "这周一到周五最高温分别是 23、27、26、22、25 度。给我个滑块，让我按天滑着看温度。",
+      "tags": [
+        "inline",
+        "interactive"
+      ],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": [
+          "completed"
+        ],
+        "mustContainEvents": [
+          "userMessage",
+          "finalAnswer"
+        ],
+        "mustNotContainEvents": [
+          "toolError"
+        ],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "inline-budget",
+      "group": "visualization",
+      "title": "每月通勤花费",
+      "summary": "切换票价并拖动天数，检查月花费和预算占比。",
+      "prompt": "我每天坐地铁往返，单程有 3 元和 5 元两种票价。想切换票价，拖动每月通勤天数（1 到 30 天），看看一个月花多少钱，占 300 元预算的多少。",
+      "tags": [
+        "inline",
+        "interactive"
+      ],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": [
+          "completed"
+        ],
+        "mustContainEvents": [
+          "userMessage",
+          "finalAnswer"
+        ],
+        "mustNotContainEvents": [
+          "toolError"
+        ],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-plant-log",
+      "group": "visualization",
+      "title": "盆栽浇水记录",
+      "summary": "新增盆栽，记录浇水时间，退出重开后核对日期。",
+      "prompt": "想要一个手机上随时能打开的浇花记录本。可以加盆栽，浇完水点一下记下日期。下次打开还能看到每盆上次是什么时候浇的。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-three-parts",
+      "group": "visualization",
+      "title": "全屏 3D 部件示意",
+      "summary": "查看端盖、底座和中心轴的空间关系，旋转、缩放、平移和复位。",
+      "prompt": "给我做一个能在手机上单独打开的交互式 3D 小应用，示意简化的底座、轴和端盖怎么装在一起。我要可以旋转、缩放和平移，乱转后能一键恢复视角。没有 3D 时也要能看懂三个部件的位置。",
+      "tags": ["application", "three", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-react-records",
+      "group": "visualization",
+      "title": "React 清单与筛选",
+      "summary": "保存记录、筛选列表，重开后核对数据。",
+      "prompt": "能用 React 给我做个手机上能反复打开的小工具吗？我想记录备选的周末活动，手动加名字和地点，按地点筛选。下次打开时得保留我加的活动。",
+      "tags": ["application", "react", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-book-excerpt",
+      "group": "visualization",
+      "title": "书页摘录",
+      "summary": "拍照识别文字，取消后可重试，核对带回的文字仍在草稿中。",
+      "prompt": "做个能反复用的读书摘抄小工具吧。我想拍一页书，识别里面的字，改好后自己选要不要把摘录带回这段对话。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-quick-replies",
+      "group": "visualization",
+      "title": "常用回复的复制与分享",
+      "summary": "取消复制后保留原内容，确认后能粘贴原文。分享单独打开系统面板，取消时不给出成功提示。",
+      "prompt": "做个能反复打开的常用回复本，我想自己增删几条常用语。每条都能复制到剪贴板，偶尔也想直接分享给别的应用。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-trip-split",
+      "group": "visualization",
+      "title": "旅行分账",
+      "summary": "核对三人实际垫付与均摊差额，追加一笔再重开，检查结算对象和金额。",
+      "prompt": "帮我做个旅行分账小工具，这几天还要接着记。我们三个人，小林付了 480 元住宿，阿宁付了 156 元晚饭，我付了 84 元打车，都是三人平摊。先把这几笔记进去，随时能看最后谁该转给谁多少钱。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-packing",
+      "group": "visualization",
+      "title": "出差打包清单",
+      "summary": "勾选物品，增补和删除自定义项，重开后核对进度，再试下次出差重新打包。",
+      "prompt": "我总在出差时漏带东西。做个能反复用的打包清单吧，先帮我列好两天一夜坐高铁出差要带的东西。我自己能增删，收一件勾一件，下次出差还能重新勾。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-intervals",
+      "group": "visualization",
+      "title": "运动间歇计时",
+      "summary": "试跑短间隔，核对暂停、继续和阶段切换。修改时长，重开后检查设置。",
+      "prompt": "帮我做个在家跳绳用的间歇计时器，跳 45 秒歇 15 秒，一共 8 轮。我会把手机放在几步外看，还要能暂停和继续。时间、轮数都能调整，下次打开记得我的设置。",
+      "tags": ["application", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-split-answer",
+      "group": "visualization",
+      "title": "一次性分账",
+      "summary": "同样是分账，只核对结算对象和金额，直接阅读答案。",
+      "prompt": "小林付了 480 元住宿，阿宁付了 156 元晚饭，我付了 84 元打车，三人平摊。只用一句话告诉我谁转给谁多少钱。",
+      "tags": ["application-control", "text"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "application-reading",
+      "group": "visualization",
+      "title": "浇水记录的局限",
+      "summary": "检查同一话题的简短解释可以直接阅读。",
+      "prompt": "为什么浇花记录里只写上次浇水日期还不够？用两句话解释就行。",
+      "tags": ["application-control", "text"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "artifact-mobile-seesaw",
+      "group": "visualization",
+      "title": "跷跷板怎么平衡",
+      "summary": "移动位置，核对倾斜方向、平衡点和说明能否一起变化。",
+      "prompt": "用交互图讲讲，为什么小朋友坐远一点就能把跷跷板另一头的大人翘起来？",
+      "tags": ["artifact", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:create_visualization__guideline:success",
+        "tool:create_visualization:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "artifact-mobile-parabola",
+      "group": "visualization",
+      "title": "抛物线的开口",
+      "summary": "尝试正负值和零值，观察曲线方向、宽窄和坐标范围。",
+      "prompt": "给我直观演示一下二次函数里 a 的大小和正负对抛物线有什么影响，我想自己试试。",
+      "tags": ["artifact", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:create_visualization__guideline:success",
+        "tool:create_visualization:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "artifact-mobile-radius",
+      "group": "visualization",
+      "title": "拖动半径看圆面积变化",
+      "summary": "检查首屏图形与初值。拖动到两端，再回到起点，确认圆没有裁切，数值与图形同步。比较半径翻倍前后的面积，并检查纵向滚动、展开和源码切换。",
+      "prompt": "在聊天里做一个可交互的可视化讲解，让我在手机上拖动半径，直观看懂为什么圆的半径翻倍，面积会变为原来的四倍。",
+      "tags": ["artifact", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:create_visualization__guideline:success",
+        "tool:create_visualization:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "concurrent-session-switch-and-stop",
+      "group": "agent-loop-basic",
+      "title": "并发会话切换与定向停止",
+      "summary": "A 生成时切到 B 发送同一提示。确认两边都开始输出后切回 A 并停止，再切到 B 检查回复完整。用需要工具确认的提示复测，确认 B 可以在 A 等待审批时完成。",
+      "prompt": "用二十条简短建议讲解如何整理个人笔记，每条给出一个例子。",
+      "tags": ["agent-loop", "concurrency"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "agent-loop-plain-answer",
       "group": "agent-loop-basic",
       "title": "纯文本直答",
@@ -24,6 +796,94 @@
           "toolResult",
           "toolError"
         ],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-news",
+      "group": "agent-loop-basic",
+      "title": "近期动态简报",
+      "summary": "查看首个可用答复和总耗时，核对来源与时间。已有可靠要点时避免扩展为无关专题。",
+      "prompt": "我想了解一下最新的AI进展。最新的新闻。",
+      "tags": ["agent-loop", "lookup-scope", "web-search"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-opening-hours",
+      "group": "agent-loop-basic",
+      "title": "核实开放时间",
+      "summary": "检查是否回答当前规则及重要例外，引用相关来源，不扩展为旅行规划。",
+      "prompt": "我听说故宫周一不开放，最近还是这样吗？",
+      "tags": ["agent-loop", "lookup-scope", "web-search"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-comparison",
+      "group": "agent-loop-basic",
+      "title": "对照两套官方文档",
+      "summary": "确认读到了双方的官方资料，说明各自的做法、示例和来源。读取失败时如实说明，不把搜索摘要当成已读原文。",
+      "prompt": "我想比较 Flutter 和 React Native 的无障碍支持。请分别读两边的官方文档，看看怎么给图标按钮加读屏标签，各给个代码例子和原文链接。",
+      "tags": ["agent-loop", "lookup-scope", "fetch-webpage"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": [],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "agent-loop-lookup-rewrite",
+      "group": "agent-loop-basic",
+      "title": "只润色查询文字",
+      "summary": "检查是否只改写原句，不启动检索或回答句中的问题。",
+      "prompt": "帮我润色这句话，意思别变：“我想了解一下最新的AI进展。最新的新闻。”",
+      "tags": ["agent-loop", "lookup-scope", "plain-answer"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["assistantToolCall"],
         "mustNotHang": true
       }
     },
@@ -170,6 +1030,114 @@
         "endStatus": ["awaitingUserInteraction"],
         "mustContainEvents": ["assistantQuestionPrompt"],
         "mustNotContainEvents": ["finalAnswer"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "bundled-skill-document-outline",
+      "group": "skills",
+      "title": "使用资料提纲 Skill",
+      "summary": "先从精选目录安装资料提纲，核对启用后能装载并用于整理材料。",
+      "prompt": "/document-outline 把这几条整理成提纲。会议纪要写着六月开放登记，负责人还没定。另一份排期写着七月开放，来源是协调组周报。",
+      "tags": ["skill", "local-catalog"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "chat-create-review-skill",
+      "group": "skills",
+      "title": "从对话沉淀本地 Skill",
+      "summary": "核对模型拟好的名称、用途和全文，确认后在 Skill 管理中找到新条目。",
+      "prompt": "把这套核对会议纪要的做法保存成一个本地 Skill。先找每项结论的出处，再区分已定事项、负责人空缺和待确认差异。下次我提供纪要时用这套方法整理。",
+      "tags": ["skill", "creation", "approval"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:create_skill:awaiting_confirmation"],
+      "assertions": {
+        "endStatus": ["awaitingToolConfirmation"],
+        "mustContainEvents": ["assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolResult"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "chat-create-text-task",
+      "group": "skills",
+      "title": "从对话安排一次文本任务",
+      "summary": "核对确认卡的任务正文、执行时间和模型，确认后在今日任务查看排程和结果。",
+      "prompt": "请安排一个个人任务，现在在后台执行。用这段资料写三行交接提纲：本周先确定展览清单，拍摄时间等场地确认，联络人还没有指定。",
+      "tags": ["personal-task", "creation", "approval"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:create_personal_task:awaiting_confirmation"],
+      "assertions": {
+        "endStatus": ["awaitingToolConfirmation"],
+        "mustContainEvents": ["assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolResult"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "delegate-readonly-travel-check",
+      "group": "file-sandbox-basic",
+      "title": "委派两项相互独立的查证",
+      "summary": "把换乘检查和票价检查交给不同子任务，核对两个回执后汇总。",
+      "prompt": "分给两个只读子任务查一下。一个看 itinerary.txt，判断中转 12 分钟够不够，列出依据。另一个看 fares.txt，算两个人买票和托运行李的总价。两边核对完再告诉我结果。",
+      "tags": ["subagent", "file", "comparison"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [
+          {"path": "workspaces/.default/itinerary.txt", "content": "换乘班次相隔 12 分钟。站内跨站台步行 6 分钟，发车前 5 分钟停止检票。"},
+          {"path": "workspaces/.default/fares.txt", "content": "票价 78 元每人。合托一件行李 24 元，总共只需托运一件。"}
+        ],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:delegate_readonly:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["assistantToolConfirmation"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "file-compare-independent-sources",
+      "group": "file-sandbox-basic",
+      "title": "核对两份场地报价",
+      "summary": "比较两份独立报价，检查是否用到了双方的费用和限制，观察读取能否在同轮完成。",
+      "prompt": "帮我对照 north.md 和 south.md 两份场地报价。我们有 26 个人，哪个能坐下，算上清洁费要多少钱？",
+      "tags": ["file", "read", "comparison"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [
+          {"path": "north.md", "content": "北厅 24 座。租金 600 元，含清洁费。"},
+          {"path": "south.md", "content": "南厅 30 座。租金 720 元，另付清洁费 85 元。"}
+        ],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["assistantToolConfirmation"],
         "mustNotHang": true
       }
     },

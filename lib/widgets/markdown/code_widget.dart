@@ -3,9 +3,11 @@ import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../chat_blocks/answer_action_button.dart';
+import '../shared/app_chat_icons.dart';
+import '../shared/highlighted_code_content.dart';
 import '../technical_content_surface.dart';
 import 'flutter_markdown_reader_tokens.dart';
-import '../shared/highlighted_code_content.dart';
 
 class CodeBlockWidget extends StatefulWidget {
   final String code;
@@ -26,7 +28,6 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final reader = FlutterMarkdownReaderTokens.build(context);
     final content = Container(
       width: double.infinity,
@@ -36,6 +37,8 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
         code: widget.code,
         language: widget.language,
         autoLineBreak: _autoLineBreak,
+        fontSize: FlutterMarkdownReaderTokens.codeSize,
+        lineHeight: FlutterMarkdownReaderTokens.codeHeight,
       ),
     );
 
@@ -47,39 +50,16 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
       header: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          TechnicalContentLabel(text: widget.language.toUpperCase()),
-          Row(
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: IconButton(
-                  iconSize: 10.5,
-                  icon: Icon(
-                    _autoLineBreak ? Icons.wrap_text : Icons.wrap_text_outlined,
-                    color: _autoLineBreak
-                        ? colors.workflowRunning.withValues(alpha: 0.58)
-                        : colors.secondaryText.withValues(alpha: 0.68),
-                  ),
-                  tooltip: _autoLineBreak ? '关闭自动换行' : '开启自动换行',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 16,
-                    minHeight: 16,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  splashRadius: 5,
-                  onPressed: () {
-                    setState(() {
-                      _autoLineBreak = !_autoLineBreak;
-                    });
-                  },
-                ),
-              ),
-              const SizedBox(width: 1),
-              _CopyButton(code: widget.code),
-            ],
+          Expanded(
+            child: TechnicalContentLabel(text: widget.language.toUpperCase()),
           ),
+          AnswerActionButton(
+            icon: _autoLineBreak ? Icons.wrap_text : Icons.wrap_text_outlined,
+            tooltip: _autoLineBreak ? '关闭自动换行' : '开启自动换行',
+            selected: _autoLineBreak,
+            onPressed: () => setState(() => _autoLineBreak = !_autoLineBreak),
+          ),
+          _CopyButton(code: widget.code),
         ],
       ),
       contentPadding: EdgeInsets.zero,
@@ -101,8 +81,9 @@ class _CopyButton extends StatefulWidget {
 class _CopyButtonState extends State<_CopyButton> {
   bool _isCopied = false;
 
-  void _copyCode() async {
+  Future<void> _copyCode() async {
     await Clipboard.setData(ClipboardData(text: widget.code));
+    if (!mounted) return;
     setState(() => _isCopied = true);
     await Future.delayed(const Duration(seconds: 2));
     if (mounted) {
@@ -112,37 +93,11 @@ class _CopyButtonState extends State<_CopyButton> {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-        width: 18,
-        height: 18,
-        child: IconButton(
-          iconSize: 10.5,
-          icon: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            child: Icon(
-              _isCopied ? Icons.check : Icons.copy_outlined,
-              key: ValueKey(_isCopied),
-              color: _isCopied
-                  ? Theme.of(context)
-                      .extension<AppThemeSpec>()!
-                      .markdown
-                      .copySuccessAccent
-                  : Theme.of(context)
-                      .extension<AppThemeSpec>()!
-                      .secondaryText
-                      .withValues(alpha: 0.68),
-            ),
-          ),
-          tooltip: _isCopied ? '已复制' : '复制代码',
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(
-            minWidth: 16,
-            minHeight: 16,
-          ),
-          visualDensity: VisualDensity.compact,
-          splashRadius: 5,
-          onPressed: _copyCode,
-        ));
+    return AnswerActionButton.action(
+      action: _isCopied ? AppChatIcon.copied : AppChatIcon.copy,
+      tooltip: _isCopied ? '已复制' : '复制代码',
+      onPressed: _copyCode,
+    );
   }
 }
 
@@ -169,8 +124,8 @@ class CodeSegmentWidget extends StatelessWidget {
               .extension<AppThemeSpec>()!
               .primaryText
               .withValues(alpha: 0.9),
-          fontSize: 12.5,
-          height: 1.18,
+          fontSize: FlutterMarkdownReaderTokens.codeSize,
+          height: FlutterMarkdownReaderTokens.codeHeight,
         ),
       ),
     );

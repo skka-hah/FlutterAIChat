@@ -1,0 +1,57 @@
+34d58cc,b0fd08f	反转列表遇到同一时间戳时回复排到问题之前	test/providers/chat_collection_providers_test.dart	messagesProvider setMessages 在同一时间戳下保持用户消息先于助手回复	同一时间写入的问题必须排在回答之前
+4101848	同时间戳且无数据库编号的消息在移交时乱序	test/providers/chat_collection_providers_test.dart	messagesProvider setMessages 在同一时间戳且无 id 时仍保持稳定全序	未落库消息并列时仍保持稳定顺序
+3a7e957,4523761,8e9077e,0ad963e	首次加载从最早消息开始并一次读完历史	test/controllers/chat_controller_test.dart	opening history reads the latest page before loading older messages	首次加载长会话的最新一段，向前分页时核对每页连续且不重不漏，读完再停止
+0e9db58	Web 历史分页从旧消息开始取数	test/storage/web_chat_storage_test.dart	web storage uses latest-first pagination windows	同一会话两页从最新窗口向前读取
+0e9db58	翻到最早消息后仍继续加载	test/controllers/chat_controller_test.dart	loadMoreMessages prepends older page and clears exhausted pagination	较早消息前插且读完后关闭继续加载标记
+0e9db58	历史分页加载指示器出现在最新消息一侧	test/pages/chat_page_test.dart	history availability stays quiet and paging has one live indicator	加载旧消息时指示器位于时间线顶部
+24f2ecd,c099508,0e9db58	切换对话沿用上个对话的滚动位置	test/widgets/chat_message_list_interaction_test.dart	switching chat group resets scroll position to latest message	滚动后切换会话应显示新会话的最新消息
+0e9db58	切换会话期间短暂显示旧会话内容	test/controllers/chat_controller_test.dart	selectGroup clears stale messages before loading the next group	新历史尚未返回时先清除旧消息
+387b7c0	快速往返会话时第一次查询的旧历史覆盖新结果	test/controllers/chat_controller_test.dart	returning to A discards history from the first visit to A	从 A 转到 B 后再回 A，较早发出的 A 查询最后返回也不能覆盖当前记录
+387b7c0	迟到的历史分页跨会话写入消息并改坏翻页状态	test/controllers/chat_controller_test.dart	late pagination from A leaves B messages and pagination intact	A 的分页请求延迟至选中 B 后完成，B 的内容和翻页标记保持不变
+5cba1ad,95a3da3	清空历史入口未确认就直接删除记录	-	-	原全量清空入口已移除，仍缺少验证删除前必须确认的交互测试
+c92767f	跨页从轮次中间开始时消息与展示块错配	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering a page starting mid-turn matches each block by source first	残缺轮次按原消息标识对应各展示块
+721edef,b9b297e,2c2c452,ca9c423	用户上滑阅读历史时被流式更新强行拉回底部	test/widgets/chat_message_list_interaction_test.dart	scroll offset change away from latest anchor does not trigger forced re-follow	离开最新锚点后滚动位置不被强制追随
+4101848	流式输出结束时将正在浏览的用户拉回最终答案	test/widgets/chat_message_list_interaction_test.dart	stream completion does not snap back to final answer while user is browsing earlier runtime preview content	移交完成后保留此前预览区域的阅读位置
+cccf3da	离开最新回复后无法从输入框上方返回底部	test/pages/chat_page_test.dart	chat page shows a scroll-to-bottom button above the composer when not at the latest message	滚离末尾后显示回到底部按钮并校验其位置
+e42fbed,90d2ec7	提问卡内部列表吞掉时间线的滚动手势	test/widgets/chat_message_list_interaction_test.dart	dragging history beside the active decision panel scrolls only the timeline	原时间线内答题卡已移除，展开面板后历史与长选项可分别滚动且互不吞手势
+0b4d9ad,5a5e835,2272918,6de105b	消息列表及输入区错误嵌套 Expanded 触发布局异常	test/pages/chat_page_test.dart	chat page overlays input on top of the message list viewport	构建聊天页并检查输入区与列表视口的位置关系
+ce0617c	重复稳定键导致滚动列表复用错误行	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering ambiguous timeline keys cannot relocate a sliver child	冲突键不参与重定位，唯一键仍可定位到正确槽位
+e8f5eea,9c171b7,b73ebbb	新增回复时所有历史行一起重播入场动画	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering appending a reply animates only the new timeline row	追加消息后仅新增行启动动画
+32881ea,0117ba2,af9ecd2,1d6fd20	无有效消息的草稿也会持久化为空会话	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator only the first nonempty request persists and names a draft group	空白输入不建组，首条有效消息只新增一组并用其命名
+32881ea,0117ba2,af9ecd2,1d6fd20	新草稿在侧栏消失或排在已存会话之后	test/widgets/chat_drawer_test.dart	conversation list the selected draft precedes saved conversations only once	草稿只出现一次、排在已存会话前且有选中语义，切回已存会话后消失
+26d9541,4d4b6b8	流式推理在内存更新但重新打开后丢失	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator a completed reply persists all reasoning deltas across reload	重新读库后助手消息保留全部推理分段
+ee40331,f1fbe27	自动摘要误覆盖以新对话开头的自定义标题	test/controllers/chat_summary_controller_test.dart	DefaultChatSummaryController.isDefaultTitle rejects user-customized titles starting with 新对话	用户自定义前缀标题不匹配系统默认名称
+ee40331,f1fbe27,5fa3083	切换会话后摘要定时器影响其他对话	test/controllers/chat_summary_controller_test.dart	background summary timer renames only the originating group	A 到期只读取并重命名 A，单独取消 B 后不会继续摘要
+830c30c	切换对话时输入文本和附件跨会话残留	test/providers/composer_draft_test.dart	text, selection, document and media follow the session ID	编辑内容、选区、文档和媒体随会话恢复
+830c30c	发送失败后输入区丢失原文、选区或照片	test/widgets/chat_input_test.dart	in-flight messages and failed drafts failed send restores the exact text, selection and photos	失败后逐项核对恢复的草稿
+830c30c	延迟返回的发送失败覆盖另一个会话的输入	test/widgets/chat_input_test.dart	in-flight messages and failed drafts late failure protects another chat	切到其他对话后旧请求失败不污染当前编辑器
+830c30c	离开录音会话后识别回调继续写入输入区	test/widgets/chat_input_test.dart	in-flight messages and failed drafts leaving a recording discards interim edits and detaches the old stream	切换会话时丢弃临时识别内容并解绑旧流
+cd3650c	已被模型接收的补充输入在重开会话后消失	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration a consumed steer survives reload with a single terminal row (failure: false)	重载后保留已消费的补充消息且只有一个终态回复
+cd3650c	失败回复移交后重复出现或被当成成功结果	test/controllers/agent_event_processor_test.dart	failure handoff persists one failed row and keeps final identity	失败只落一行，保留失败状态和最终消息标识
+bb38d55	停止任务时尚未接收的追问丢失	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator unsent follow-up can be recovered after stop without restarting	停止后无需重启即可取回尚未发送的内容
+cc9a0f5,c2c6d33	工具准备期间用户消息和发送状态未及时显示	test/providers/chat_controller_tool_flow_test.dart	ChatController.sendMessage tool flow 发送时会立即进入 preparing 并插入用户消息，不等待工具准备完成	准备尚未结束时已插入用户消息并进入 preparing
+cc9a0f5,c2c6d33	等待用户确认时发送事务提前结束	test/providers/chat_controller_tool_flow_test.dart	ChatController.sendMessage tool flow 需要确认的工具会让发送事务停留在 awaitingConfirmation	工具需确认时事务停留在 awaitingConfirmation
+3d91d5b,a51bd79	工具执行期间输入区无法主动停止	test/widgets/chat_input_test.dart	chat input shows stop icon and cancels while executing tool	执行阶段展示停止按钮且点击触发取消
+5e002ea,1e386d0	尚无助手消息时取消生成因找不到记录而异常	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator cancelled turn during preparing appends visible cancellation summary	在准备阶段取消且无回复时正常结束并生成可见取消提示
+3d91d5b,a51bd79	取消发送后会话仍处于发送中	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator cancelStreamSubscription settles active send and marks turn cancelled without assistant placeholder	取消订阅后发送状态复位且轮次标记为取消
+3d91d5b,a51bd79,0a292fb	停止生成时已经看到的部分回复消失	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator cancelled preview-driven response projects interrupted partial text	取消流式预览后保留已生成片段并标记中断
+3d91d5b,a51bd79	取消后活动工具卡仍显示运行中	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator cancelled turn marks active tool workflow message as cancelled	取消操作同步将工作流消息标为已取消
+5748d79	中断后时间线仍留下等待确认的调用	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector interruption closes pending proposals and confirmations	中断后提议和确认中的步骤都关闭
+5748d79	回放一个工具结果误解除其他调用的确认	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService replayed outcomes resolve only their own confirmation	仅匹配调用的确认被解除
+5748d79	取消的调用被投影为成功交付	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService cancelled invocations never become successful deliveries	取消状态不会生成成功的交付结果
+5748d79	缺少提供方调用编号时并行结果串到其他步骤	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector tracks interleaved calls by ledger step without provider ids	无调用编号时按台账步骤归属交错结果
+5748d79	一个工具返回结果过早清空其他并行工具的运行状态	test/services/active_turn_status_resolver_test.dart	ActiveTurnStatusResolver later result only clears the matching running tool	仅匹配的运行中工具被清除
+6e2fb5e,8bbcd02	同一步骤下多个提供方调用被合为一张工具卡	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector a shared ledger step keeps different provider calls separate	共用步骤的两个调用各自保留，仅更新匹配的调用
+7c9747f,9e1ccdc,2446b43,a1255e4	连续写入不同文件误合并为同一条工作流	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector sequential writes to different files remain distinct	不同文件的写入分别保留展示块
+7e7dcdd,8d991d3	工具结果与已完成的工作流卡重复展示	test/services/tool_presentation_block_projector_test.dart	ToolPresentationBlockProjector result replaces the matching workflow block by default	结果默认替换对应工作流卡
+1746135,069f663	已完成工具名称继续出现在运行状态尾部	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering completed tool falls back to planning text instead of stale tool text	工具执行时状态可见，返回后切到规划状态并移除旧提示
+00f4b9b,5255841	网页读取卡片无法展开查看完整结果	test/widgets/tool_renderers/fetch_webpage_tool_cards_test.dart	fetch_webpage tool cards result card opens bottom sheet and shows markdown content sections	点击结果后打开详情并展示正文分区
+e8a2a13	多题确认时未作答就能进入下一题	test/widgets/interaction/ask_user_question_card_test.dart	selecting an option enables next question action	未作答点击仍停在首题，选答后可前进并保留答案
+d813ec3,fc283f7	已处理的问题仍在当前时间线等待作答	test/pages/chat_page_test.dart	resolved ask-user-question prompt does not stay active in timeline	已解决的提问不再展示活动输入卡
+9ae8b28,4101848,84e444e,3b43952	流式预览交接时同一段回答显示两次	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService hides runtime text preview once persisted final response carries same logicalId	相同逻辑标识的正式回答到达后移除预览
+9ae8b28,3b43952	流式内容移交时重新创建推理行	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering runtime reasoning preview reuses the same row element after truth takeover	正式记录接管时复用原推理行的元素
+9ae8b28	工具推理中夹入其他事件后被拆成多条消息	test/controllers/agent_event_processor_test.dart	tool-use reasoning deltas with the same logical thread stay in one truth message across non-reasoning events	同一逻辑线程的推理片段合并到一条持久消息
+3b43952	中间规划消息遮挡下一轮流式回复	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService lets iteration-2 streaming text through when only intermediate planner message exists	仅有中间规划消息时后续迭代预览仍可见
+9ae8b28	清理流式预览后同轮展示块重排	test/services/chat_timeline_projection_service_test.dart	ChatTimelineProjectionService keeps logical block order stable after runtime preview state is cleared	清理预览前后比较逻辑展示块的相对次序
+9051584,62d4a7a	工具执行和最终回答在同一轮中顺序颠倒	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator final answer stays after tool-use blocks in the projected timeline	投影中最终回复始终位于工具步骤之后
+3b4eec3,2cbbc60,dab7972,4c8ec8c	调用工具时已返回的可见推理未展示	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration tool-use visible reasoning lands in waiting timeline projection	等待用户确认时的实际时间线包含工具推理

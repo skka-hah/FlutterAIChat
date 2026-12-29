@@ -102,7 +102,10 @@ class LlmModelTestService {
   }) async {
     _validate(provider: provider, model: model);
 
-    final apiStyle = _protocolResolver.resolveStyle(provider.baseUrl);
+    final apiStyle = _protocolResolver.resolveStyle(
+      provider.baseUrl,
+      configuredStyle: provider.apiStyle,
+    );
     final stopwatch = Stopwatch()..start();
     final response = await _httpClient.post(
       _protocolResolver.buildRequestUri(provider.baseUrl, apiStyle),

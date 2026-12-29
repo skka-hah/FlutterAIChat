@@ -4,12 +4,19 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/application/application_react_compiler.dart';
 import '../../services/file_tools/file_tool_session_guard.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
+import 'artifact_source_publisher.dart';
 
 class WriteToolHandler extends ToolHandler {
+  WriteToolHandler({ArtifactSourcePublisher? applicationPublisher})
+      : _applicationPublisher = applicationPublisher;
+
+  final ArtifactSourcePublisher? _applicationPublisher;
+
   @override
   ToolDefinition get definition => const ToolDefinition(
         name: 'Write',
@@ -29,7 +36,8 @@ class WriteToolHandler extends ToolHandler {
         argumentSchema: ToolArgumentSchema(
           properties: {
             'file_path': ToolArgumentProperty.string(
-              description: 'Agent absolute or relative file path to create or overwrite.',
+              description:
+                  'Agent absolute or relative file path to create or overwrite.',
               localizedDescription: LocalizedToolText(
                 english:
                     'Agent absolute or relative file path to create or overwrite.',
@@ -79,6 +87,7 @@ class WriteToolHandler extends ToolHandler {
   Future<ToolResult> execute(ToolExecutionContext context) async {
     final fileTools = context.hostAdapters.fileTools;
     final writeService = fileTools?.writeService;
+    final applicationPublisher = _applicationPublisher;
     var effectiveAgentPath =
         (context.arguments['file_path'] as String).trim().replaceAll('\\', '/');
     if (fileTools == null || writeService == null) {
@@ -90,7 +99,7 @@ class WriteToolHandler extends ToolHandler {
       );
     }
 
-    final resolution = fileTools.pathPolicy.normalizeSandboxPath(
+    final resolution = fileTools.pathPolicy.normalizeWritablePath(
       context.arguments['file_path'] as String,
       cwd: context.cwd,
     );
@@ -113,24 +122,27 @@ class WriteToolHandler extends ToolHandler {
             .resolveFile(effectiveResolution.relativePath!)
             .existsSync();
         if (!existingFile) {
-          final transition = await context
-              .hostAdapters.workspace
+          final transition = await context.hostAdapters.workspace
               ?.ensureWorkspaceForLongLivedOutput(context.groupId);
           if (transition != null) {
             workspaceReminder = transition.reminderMessage ?? '';
             workspaceId = transition.workspace.workspaceId;
-            effectiveResolution = fileTools.pathPolicy.normalizeSandboxPath(
+            effectiveResolution = fileTools.pathPolicy.normalizeWritablePath(
               context.arguments['file_path'] as String,
               cwd: transition.workspace.fileRoot,
             );
           }
         }
       }
+      effectiveAgentPath = effectiveResolution.agentPath ?? effectiveAgentPath;
       final outcome = await writeService.writeFile(
         relativePath: effectiveResolution.relativePath!,
         content: context.arguments['content'] as String,
+        validate: applicationPublisher == null
+            ? null
+            : (path, previous, next) => applicationPublisher
+                .prepareApplicationWrite(context.groupId, path, previous, next),
       );
-      effectiveAgentPath = effectiveResolution.agentPath ?? effectiveAgentPath;
       return ToolResult(
         toolName: 'Write',
         status: ToolExecutionStatus.success,
@@ -143,6 +155,9 @@ class WriteToolHandler extends ToolHandler {
           ...outcome.toJson(),
         },
       );
+    } on ApplicationReactCompileException catch (error) {
+      return applicationCompilationFailure('Write', error,
+          path: effectiveAgentPath);
     } on FileToolGuardException catch (error) {
       return ToolResult(
         toolName: 'Write',
@@ -150,8 +165,7 @@ class WriteToolHandler extends ToolHandler {
         summary: '写入文件失败：文件未读取或状态已过期',
         data: {
           'filePath': effectiveAgentPath,
-          'message':
-              '写入文件失败：文件未读取或状态已过期\n实际文件路径：$effectiveAgentPath',
+          'message': '写入文件失败：文件未读取或状态已过期\n实际文件路径：$effectiveAgentPath',
         },
         errorMessage: error.code,
       );

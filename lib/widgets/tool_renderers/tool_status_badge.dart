@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../theme/app_control_style.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme_spec.dart';
 
@@ -8,10 +9,9 @@ import '../../theme/app_theme_spec.dart';
 /// 与传统"彩色药丸"不同的是，这里不会用状态色填充背景；状态信息由
 /// icon 形态 + 文字 label 承担，色彩只在 icon / label 上以低权重出现。
 ///
-/// 当 [isRunning] 为 true 时，文字直接采用 [statusColor]，并对整个 badge
-/// 施加柔和 opacity 呼吸动效（1.4s easeInOut），表达"还在进行中"。
+/// 运行时通过文字色传达状态，动态反馈由当前回合的状态行提供。
 /// 完成态（默认）文字使用 `secondaryText` 灰，色彩仅在 icon 上出现。
-class ToolStatusBadge extends StatefulWidget {
+class ToolStatusBadge extends StatelessWidget {
   const ToolStatusBadge({
     super.key,
     required this.label,
@@ -35,96 +35,25 @@ class ToolStatusBadge extends StatefulWidget {
   final bool isRunning;
 
   @override
-  State<ToolStatusBadge> createState() => _ToolStatusBadgeState();
-}
-
-class _ToolStatusBadgeState extends State<ToolStatusBadge>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-  Animation<double>? _opacity;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.isRunning) {
-      _startPulse();
-    }
-  }
-
-  @override
-  void didUpdateWidget(ToolStatusBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isRunning && _controller == null) {
-      _startPulse();
-    } else if (!widget.isRunning && _controller != null) {
-      _stopPulse();
-    }
-  }
-
-  void _startPulse() {
-    final controller = AnimationController(
-      duration: const Duration(milliseconds: 1400),
-      vsync: this,
-    );
-    _opacity = Tween<double>(begin: 0.62, end: 1.0).animate(
-      CurvedAnimation(parent: controller, curve: Curves.easeInOut),
-    );
-    controller.repeat(reverse: true);
-    _controller = controller;
-  }
-
-  void _stopPulse() {
-    _controller?.dispose();
-    _controller = null;
-    _opacity = null;
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
-    final labelColor = widget.isRunning && widget.statusColor != null
-        ? widget.statusColor!
-        : colors.secondaryText;
+    final labelColor =
+        isRunning && statusColor != null ? statusColor! : colors.secondaryText;
 
-    final row = Row(
+    return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (widget.icon != null) ...[
-          Icon(widget.icon, size: 11, color: widget.statusColor),
+        if (icon != null) ...[
+          Icon(icon, size: 14, color: statusColor),
           SizedBox(width: spacing.xxs),
         ],
-        Text(
-          widget.label,
-          style: TextStyle(
-            color: labelColor,
-            fontSize: 9.5,
-            fontWeight: widget.isRunning ? FontWeight.w700 : FontWeight.w600,
-            letterSpacing: 0.1,
-          ),
-        ),
+        Text(label,
+            style:
+                context.uiType(12, color: labelColor, weight: FontWeight.w500)),
       ],
     );
-
-    final opacityAnim = _opacity;
-    if (widget.isRunning && opacityAnim != null) {
-      return AnimatedBuilder(
-        animation: opacityAnim,
-        builder: (context, child) => Opacity(
-          opacity: opacityAnim.value,
-          child: child,
-        ),
-        child: row,
-      );
-    }
-    return row;
   }
 }
 

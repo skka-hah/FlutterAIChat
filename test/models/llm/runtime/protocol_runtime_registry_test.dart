@@ -3,7 +3,6 @@ import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_execution_runtime.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_request_spec.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_runtime_registry.dart';
-import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -41,6 +40,7 @@ class _FakeRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     return ProtocolStreamExecutionResult(events: const Stream.empty());
   }

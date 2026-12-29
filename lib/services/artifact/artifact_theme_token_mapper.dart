@@ -34,6 +34,11 @@ class ArtifactThemeTokenMapper {
   static Map<String, String> fromSpec(AppThemeSpec spec) {
     return <String, String>{
       '--app-artifact-page-bg': _hex(spec.artifactPageBackground),
+      '--app-artifact-panel': _hex(spec.semantic.surfaces.panelBackground),
+      '--app-artifact-control': _hex(spec.structuredSurface),
+      '--app-artifact-action': _hex(spec.actionInk),
+      '--app-artifact-on-action': _hex(spec.semantic.text.inverse),
+      '--app-artifact-disabled': _rgba(spec.primaryText.withValues(alpha: .38)),
       '--app-artifact-surface': _hex(spec.artifactSurface),
       '--app-artifact-surface-muted': _hex(spec.artifactSurfaceMuted),
       '--app-artifact-text-primary': _hex(spec.artifactTextPrimary),
@@ -42,6 +47,22 @@ class ArtifactThemeTokenMapper {
       '--app-artifact-border-subtle': _hex(spec.artifactBorderSubtle),
       '--app-artifact-border-strong': _hex(spec.artifactBorderStrong),
       '--app-artifact-accent': _hex(spec.artifactAccent),
+      '--app-artifact-accent-ink': _hex(Color.lerp(
+        spec.artifactAccent,
+        spec.artifactTextPrimary,
+        .28,
+      )!),
+      '--app-artifact-accent-halo':
+          _rgba(spec.artifactAccent.withValues(alpha: .18)),
+      '--app-artifact-press': '${spec.core.motion.instant.inMilliseconds}ms',
+      '--app-artifact-quick': '${spec.core.motion.quick.inMilliseconds}ms',
+      '--app-artifact-standard':
+          '${spec.core.motion.standard.inMilliseconds}ms',
+      '--app-artifact-emphasized':
+          '${spec.core.motion.emphasized.inMilliseconds}ms',
+      '--app-artifact-ease-out': _curve(spec.core.motion.easeOut),
+      '--app-artifact-ease-in-out': _curve(spec.core.motion.easeInOut),
+      '--app-artifact-focus-width': _px(spec.core.stroke.strong),
       '--app-artifact-success': _hex(spec.workflowSuccess),
       '--app-artifact-warning': _hex(spec.workflowWarning),
       '--app-artifact-error': _hex(spec.semantic.state.error),
@@ -74,6 +95,10 @@ class ArtifactThemeTokenMapper {
           '0 1px 3px ${_rgba(spec.core.elevation.shadowColor)}',
     };
   }
+
+  static String _curve(Curve curve) => curve is Cubic
+      ? 'cubic-bezier(${curve.a}, ${curve.b}, ${curve.c}, ${curve.d})'
+      : 'ease';
 
   static String _hex(Color color) {
     final a = (color.a * 255.0).round() & 0xff;

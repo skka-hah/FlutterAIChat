@@ -127,7 +127,9 @@ double _measureRunningSweepTextWidth({
     ellipsis: overflow == TextOverflow.ellipsis ? '\u2026' : null,
     textDirection: textDirection,
   )..layout(maxWidth: maxWidth);
-  return math.max(textPainter.width, 24.0);
+  final width = math.max(textPainter.width, 24.0);
+  textPainter.dispose();
+  return width;
 }
 
 Duration _resolveRunningSweepCycleDuration({
@@ -364,8 +366,7 @@ class _RunningSweepSurfaceState extends State<RunningSweepSurface>
               : (constraints.hasBoundedHeight ? constraints.maxHeight : 96.0);
           final sweepHeight = widget.usePreciseChildExtent
               ? math.max(
-                  baseHeight +
-                      (sweepWidth * math.sin(widget.sweepAngle.abs())),
+                  baseHeight + (sweepWidth * math.sin(widget.sweepAngle.abs())),
                   baseHeight,
                 )
               : baseHeight * 1.56;
@@ -529,256 +530,6 @@ class _RenderSweepMeasuredChild extends RenderProxyBox {
   }
 }
 
-/// Drives the status-copy dot with the same sweep phase as the text highlight.
-class RunningSweepStatusDot extends StatelessWidget {
-  const RunningSweepStatusDot({
-    super.key,
-    required this.color,
-    required this.isRunning,
-    required this.sweepProgress,
-    required this.sweepDuration,
-    this.size = 7,
-    this.minScale = 0.72,
-    this.minOpacity = 0.6,
-    this.margin,
-  });
-
-  final Color color;
-  final bool isRunning;
-  final double sweepProgress;
-  final Duration sweepDuration;
-  final double size;
-  final double minScale;
-  final double minOpacity;
-  final EdgeInsetsGeometry? margin;
-
-  @override
-  Widget build(BuildContext context) {
-    final compression = isRunning
-        ? math.sin(sweepProgress.clamp(0.0, 1.0) * math.pi)
-        : 0.0;
-    final scale = 1 - ((1 - minScale) * compression);
-    final opacity = 1 - ((1 - minOpacity) * compression);
-    final glowOpacity = (0.16 - (0.08 * compression)).clamp(0.06, 0.16);
-
-    return Container(
-      width: size,
-      height: size,
-      margin: margin,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: isRunning
-            ? [
-                BoxShadow(
-                  color: color.withValues(alpha: glowOpacity),
-                  blurRadius: 6 - (1.5 * compression),
-                  spreadRadius: 0.42 - (0.14 * compression),
-                ),
-              ]
-            : null,
-      ),
-      child: Transform.scale(
-        scale: scale,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: opacity),
-            shape: BoxShape.circle,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Keeps the primary running status dot and text on the same sweep cadence.
-class RunningSweepStatusLine extends StatefulWidget {
-  const RunningSweepStatusLine({
-    super.key,
-    required this.text,
-    required this.style,
-    required this.dotColor,
-    this.isRunning = true,
-    this.maxLines = 1,
-    this.overflow = TextOverflow.ellipsis,
-    this.visibleSweepDuration = const Duration(milliseconds: 2500),
-    this.pauseDuration = const Duration(milliseconds: 340),
-    this.dotSize = 7,
-    this.dotSpacing = 6,
-  });
-
-  final String text;
-  final TextStyle style;
-  final Color dotColor;
-  final bool isRunning;
-  final int maxLines;
-  final TextOverflow overflow;
-  final Duration visibleSweepDuration;
-  final Duration pauseDuration;
-  final double dotSize;
-  final double dotSpacing;
-
-  @override
-  State<RunningSweepStatusLine> createState() => _RunningSweepStatusLineState();
-}
-
-class _RunningSweepStatusLineState extends State<RunningSweepStatusLine>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: widget.visibleSweepDuration,
-  );
-  Duration? _lastResolvedDuration;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncAnimation();
-  }
-
-  @override
-  void didUpdateWidget(covariant RunningSweepStatusLine oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isRunning != widget.isRunning ||
-        oldWidget.visibleSweepDuration != widget.visibleSweepDuration ||
-        oldWidget.pauseDuration != widget.pauseDuration ||
-        oldWidget.text != widget.text ||
-        oldWidget.style != widget.style) {
-      _syncAnimation();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _syncAnimation() {
-    if (widget.isRunning) {
-      _controller.repeat();
-      return;
-    }
-    _controller.stop();
-    _controller.value = 0;
-  }
-
-  void _syncResolvedDuration(Duration duration) {
-    if (_lastResolvedDuration == duration) {
-      return;
-    }
-    _lastResolvedDuration = duration;
-    _controller.duration = duration;
-    if (widget.isRunning) {
-      _controller.repeat();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.isRunning) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          RunningSweepStatusDot(
-            color: widget.dotColor,
-            isRunning: false,
-            sweepProgress: 0,
-            sweepDuration: widget.visibleSweepDuration,
-            size: widget.dotSize,
-          ),
-          SizedBox(width: widget.dotSpacing),
-          Flexible(
-            child: RunningSweepText(
-              text: widget.text,
-              style: widget.style,
-              maxLines: widget.maxLines,
-              overflow: widget.overflow,
-              isRunning: false,
-              visibleSweepDuration: widget.visibleSweepDuration,
-              pauseDuration: widget.pauseDuration,
-            ),
-          ),
-        ],
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final textDirection = Directionality.of(context);
-        final maxWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : double.infinity;
-        final maxTextWidth = maxWidth.isFinite
-            ? math.max(maxWidth - widget.dotSize - widget.dotSpacing, 24.0)
-            : double.infinity;
-        final textWidth = _measureRunningSweepTextWidth(
-          text: widget.text,
-          style: widget.style,
-          maxLines: widget.maxLines,
-          overflow: widget.overflow,
-          maxWidth: maxTextWidth,
-          textDirection: textDirection,
-        );
-        final sweepWidth = math.max(textWidth * 0.72, 72.0);
-        final totalTravel = textWidth + (sweepWidth * 2);
-        final visibleTravel = textWidth + sweepWidth;
-        final cycleDuration = _resolveRunningSweepCycleDuration(
-          totalTravel: totalTravel,
-          visibleTravel: visibleTravel,
-          visibleSweepDuration: widget.visibleSweepDuration,
-          pauseDuration: widget.pauseDuration,
-        );
-        _syncResolvedDuration(cycleDuration);
-        final pauseFraction = _resolveRunningSweepPauseFraction(
-          cycleDuration: cycleDuration,
-          pauseDuration: widget.pauseDuration,
-        );
-
-        return AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final sweepProgress = _resolveRunningSweepProgress(
-              rawProgress: _controller.value,
-              pauseFraction: pauseFraction,
-            );
-            final easedSweepProgress =
-                Curves.easeInOutCubic.transform(sweepProgress);
-            final sweepCenterX =
-                (-sweepWidth * 0.5) + (totalTravel * easedSweepProgress);
-            final dotProgress =
-                (sweepCenterX / math.max(textWidth, 1)).clamp(0.0, 1.0);
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                RunningSweepStatusDot(
-                  color: widget.dotColor,
-                  isRunning: true,
-                  sweepProgress: dotProgress,
-                  sweepDuration: widget.visibleSweepDuration,
-                  size: widget.dotSize,
-                ),
-                SizedBox(width: widget.dotSpacing),
-                Flexible(
-                  child: RunningSweepText(
-                    text: widget.text,
-                    style: widget.style,
-                    maxLines: widget.maxLines,
-                    overflow: widget.overflow,
-                    isRunning: true,
-                    visibleSweepDuration: widget.visibleSweepDuration,
-                    pauseDuration: widget.pauseDuration,
-                    externalSweepProgress: sweepProgress,
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
 /// Adds a low-noise sweep highlight to the text glyphs themselves.
 class RunningSweepText extends StatefulWidget {
   const RunningSweepText({
@@ -790,7 +541,6 @@ class RunningSweepText extends StatefulWidget {
     this.isRunning = true,
     this.visibleSweepDuration = const Duration(milliseconds: 2500),
     this.pauseDuration = const Duration(milliseconds: 340),
-    this.externalSweepProgress,
   });
 
   final String text;
@@ -800,7 +550,6 @@ class RunningSweepText extends StatefulWidget {
   final bool isRunning;
   final Duration visibleSweepDuration;
   final Duration pauseDuration;
-  final double? externalSweepProgress;
 
   @override
   State<RunningSweepText> createState() => _RunningSweepTextState();
@@ -813,7 +562,6 @@ class _RunningSweepTextState extends State<RunningSweepText>
     duration: const Duration(milliseconds: 2100),
   );
   Duration? _lastResolvedDuration;
-  bool get _usesExternalSweepProgress => widget.externalSweepProgress != null;
 
   @override
   void initState() {
@@ -826,8 +574,7 @@ class _RunningSweepTextState extends State<RunningSweepText>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isRunning != widget.isRunning ||
         oldWidget.visibleSweepDuration != widget.visibleSweepDuration ||
-        oldWidget.pauseDuration != widget.pauseDuration ||
-        oldWidget.externalSweepProgress != widget.externalSweepProgress) {
+        oldWidget.pauseDuration != widget.pauseDuration) {
       _syncAnimation();
     }
   }
@@ -839,10 +586,6 @@ class _RunningSweepTextState extends State<RunningSweepText>
   }
 
   void _syncAnimation() {
-    if (_usesExternalSweepProgress) {
-      _controller.stop();
-      return;
-    }
     if (widget.isRunning) {
       _controller.repeat();
       return;
@@ -888,22 +631,15 @@ class _RunningSweepTextState extends State<RunningSweepText>
           visibleSweepDuration: widget.visibleSweepDuration,
           pauseDuration: widget.pauseDuration,
         );
-        if (!_usesExternalSweepProgress) {
-          _syncResolvedDuration(cycleDuration);
-        }
+        _syncResolvedDuration(cycleDuration);
         final bandFraction = (sweepWidth / math.max(totalTravel, 1)).clamp(
           0.12,
           0.48,
         );
-        final leadColor = const Color(0xFFCDD0D4).withValues(
-          alpha: (baseColor.a + 0.04).clamp(0.0, 1.0),
-        );
-        final centerColor = const Color(0xFFE8EAED).withValues(
-          alpha: (baseColor.a + 0.1).clamp(0.0, 1.0),
-        );
-        final trailColor = const Color(0xFFD9DCE0).withValues(
-          alpha: (baseColor.a + 0.06).clamp(0.0, 1.0),
-        );
+        final ink = Theme.of(context).colorScheme.onSurface;
+        final leadColor = Color.lerp(baseColor, ink, .45)!;
+        final centerColor = ink;
+        final trailColor = Color.lerp(baseColor, ink, .35)!;
         Widget buildMaskedText(double sweepProgress) {
           final easedProgress =
               Curves.easeInOutCubic.transform(sweepProgress.clamp(0.0, 1.0));
@@ -951,10 +687,6 @@ class _RunningSweepTextState extends State<RunningSweepText>
               ),
             ),
           );
-        }
-
-        if (_usesExternalSweepProgress) {
-          return buildMaskedText(widget.externalSweepProgress!);
         }
 
         final pauseFraction = _resolveRunningSweepPauseFraction(

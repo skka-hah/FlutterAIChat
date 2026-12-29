@@ -11,18 +11,25 @@ import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
 
 class DeleteToolHandler extends ToolHandler {
+  static const _description =
+      'Use only when the user clearly requests deletion. Delete can remove a '
+      'file or recursively remove a directory in the current workspace, or '
+      'remove a specific memory topic or subdirectory under /memories. '
+      'This is a high-risk operation. Inspect the target and verify directory '
+      'contents before recursive deletion. Never delete the workspace root, '
+      '/memories, /memories/MEMORY.md, or anything outside those two areas.';
+
   @override
   ToolDefinition get definition => const ToolDefinition(
         name: 'Delete',
         title: 'Delete',
         localizedTitle: LocalizedToolText(english: 'Delete', chinese: '删除文件'),
-        descriptionForModel:
-            'Use this when the user clearly wants content removed. It can delete a single file or recursively delete a directory inside the current workspace. Delete is a high-risk mutating action and must be used with great caution. Usually inspect the target with LS, Glob, Grep, or Read before deleting. Be especially careful with directory deletion and confirm the directory contents before proceeding. Any attempt to delete content outside the current workspace, or to delete the current workspace root itself, is strictly forbidden.',
+        descriptionForModel: _description,
         localizedDescriptionForModel: LocalizedToolText(
-          english:
-              'Use this when the user clearly wants content removed. It can delete a single file or recursively delete a directory inside the current workspace. Delete is a high-risk mutating action and must be used with great caution. Usually inspect the target with LS, Glob, Grep, or Read before deleting. Be especially careful with directory deletion and confirm the directory contents before proceeding. Any attempt to delete content outside the current workspace, or to delete the current workspace root itself, is strictly forbidden.',
+          english: _description,
           chinese:
-              '当用户明确要求删除内容时使用。它可以删除单个文件，也可以递归删除当前 workspace 内的目录。Delete 属于高风险变更操作，请务必谨慎使用。通常应先用 LS、Glob、Grep 或 Read 确认目标后再删除；对于目录删除，必须特别确认目录所包含的文件内容。任何删除当前 workspace 之外内容，或删除当前 workspace 根目录本身的行为，都将被绝对禁止。',
+              '仅在用户明确要求删除内容时使用。可以删除当前工作区内的文件或递归删除子目录，也可以删除 /memories 下的具体记忆主题或子目录。'
+              '删除属于高风险操作，请先检查目标，递归删除前务必核对目录内容。禁止删除工作区根目录、/memories、/memories/MEMORY.md 及这两个区域之外的任何内容。',
         ),
         requiresConfirmation: true,
         isConcurrencySafe: false,

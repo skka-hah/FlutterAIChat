@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/database_helper.dart';
 import '../models/skill/github_skill_source.dart';
 import '../models/skill/skill_catalog_entry.dart';
-import '../models/skill/skill_descriptor.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/attachments/chat_attachment_storage_service.dart';
+import '../services/attachments/managed_attachment_copies.dart';
 import '../services/artifact/artifact_file_storage_service.dart';
 import '../services/default_file_tool_adapters.dart';
 import '../services/file_tools/file_tool_host_adapters.dart';
@@ -75,11 +77,12 @@ Future<RuntimeHostServices> buildRuntimeHostServices({
     );
   }
 
-  final fileToolAdapters = await buildDefaultFileToolHostAdapters();
   final appSupportDirectory = await appSupportDirectoryProvider();
   final agentRootDirectory = Directory(
     path.join(appSupportDirectory.path, 'agent'),
   );
+  final fileToolAdapters =
+      await buildDefaultFileToolHostAdapters(agentRootDirectory.path);
   final artifactFileStorageService = ArtifactFileStorageService(
     rootDirectory: agentRootDirectory,
     workspaceIdResolver: (groupId) async {
@@ -103,8 +106,17 @@ Future<RuntimeHostServices> buildRuntimeHostServices({
     fetcher: GitHubSkillFetcher(),
   );
   await artifactFileStorageService.ensureReady();
+  // Only this cold-start boundary has no in-memory drafts or running turns.
+  final copies = storage is DatabaseHelper
+      ? await ManagedAttachmentCopies.open(
+          await storage.database,
+          await SharedPreferences.getInstance(),
+          agentRootDirectory,
+        )
+      : null;
   final chatAttachmentStorageService = ChatAttachmentStorageService(
     resolveRootDirectory: () async => agentRootDirectory,
+    copies: copies,
   );
   return RuntimeHostServices(
     artifactFileStorageService: artifactFileStorageService,
@@ -125,16 +137,7 @@ class _WebSkillRuntimeService extends SkillRuntimeService {
   });
 
   @override
-  Future<List<SkillDescriptor>> listAvailableSkills() async => const [];
-
-  @override
-  Future<List<SkillDescriptor>> listInstalledSkills() async => const [];
-
-  @override
-  Future<List<SkillCatalogEntry>> listSkillCatalogEntries() async => const [];
-
-  @override
-  Future<SkillDescriptor?> loadSkillById(String skillId) async => null;
+  Future<List<SkillCatalogEntry>> listInstalledSkills() async => const [];
 }
 
 class _WebSkillInstallerService extends SkillInstallerService {
@@ -142,7 +145,7 @@ class _WebSkillInstallerService extends SkillInstallerService {
     required super.storageService,
     required super.sourceResolver,
     required super.fetcher,
-  });
+  }) : super(supportsBundledInstallation: false);
 
   static const String _unsupportedMessage = 'Web 平台暂不支持本地 Skill 安装。';
 
@@ -172,7 +175,7 @@ class _UnsupportedSkillSourceFetcher implements SkillSourceFetcher {
   const _UnsupportedSkillSourceFetcher();
 
   @override
-  Future<Map<String, String>> fetchSkillFiles(GitHubSkillSource source) async {
+  Future<SkillSourceSnapshot> fetchSkillFiles(GitHubSkillSource source) async {
     throw const SkillInstallerException('Web 平台暂不支持本地 Skill 安装。');
   }
 }

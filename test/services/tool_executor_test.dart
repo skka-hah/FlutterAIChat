@@ -10,6 +10,8 @@ import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/session_runtime_marker.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -45,7 +47,7 @@ void main() {
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
-        query: '数据库',
+        queries: ['数据库'],
         maxResults: 2,
       );
 
@@ -64,7 +66,7 @@ void main() {
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
-        query: '   ',
+        queries: ['   '],
       );
 
       expect(result.status, ToolExecutionStatus.failure);
@@ -89,7 +91,7 @@ void main() {
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
-        query: '工具调用',
+        queries: ['工具调用'],
       );
 
       expect(result.status, ToolExecutionStatus.success);
@@ -103,7 +105,12 @@ void main() {
     test('web_search returns structured success with stub adapter', () async {
       final executor = ToolExecutor(
         chatStorage: const _FakeChatStorage(messages: []),
-        webSearcher: ({required query, maxResults}) async => const ToolResult(
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+        }) async =>
+            const ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
           summary: '已执行联网搜索',
@@ -133,6 +140,46 @@ void main() {
       expect((result.data['results'] as List).single['source'], 'example.com');
     });
 
+    test('image search requests visuals and keeps text search independent',
+        () async {
+      final requests = <bool>[];
+      final executor = ToolExecutor(
+        chatStorage: const _FakeChatStorage(messages: []),
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+        }) async {
+          requests.add(includeImages);
+          return const ToolResult(
+            toolName: 'web_search',
+            status: ToolExecutionStatus.success,
+          );
+        },
+      );
+      final registry = buildDefaultToolRuntimeRegistry(toolExecutor: executor);
+      final now = DateTime(2026, 12, 26);
+      for (final name in ['web_search', 'image_search']) {
+        final handler = registry.findHandler(name)!;
+        final args = await handler.normalizeArguments(
+          rawArguments: {'query': '  木结构  '},
+          userMessage: '比较一下木结构',
+          history: const [],
+          now: now,
+        );
+        expect(args.normalizedArguments['query'], '木结构');
+        final result = await handler.execute(ToolExecutionContext(
+          groupId: 1,
+          toolName: name,
+          arguments: args.normalizedArguments,
+          history: const [],
+          now: now,
+        ));
+        expect(result.toolName, name);
+      }
+      expect(requests, [false, true]);
+    });
+
     test('fetch_webpage returns structured success with stub fetcher',
         () async {
       final executor = ToolExecutor(
@@ -142,7 +189,8 @@ void main() {
           required url,
           required prompt,
           sideRuntimeConfigOverride,
-        }) async => const ToolResult(
+        }) async =>
+            const ToolResult(
           toolName: 'fetch_webpage',
           status: ToolExecutionStatus.success,
           summary: '已读取网页',
@@ -297,6 +345,11 @@ class _FakeChatStorage implements ChatStorage {
       throw UnimplementedError();
 
   @override
+  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
+      Stream.fromIterable(messages.where(
+          (row) => beforeMessageId == null || row.id! < beforeMessageId));
+
+  @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => messages;
 
   @override
@@ -376,7 +429,8 @@ class _FakeChatStorage implements ChatStorage {
   Future<void> insertMessageAttachments(
     int messageId,
     List<ChatAttachment> attachments,
-  ) => throw UnimplementedError();
+  ) =>
+      throw UnimplementedError();
 
   @override
   Future<List<ChatAttachment>> getMessageAttachments(int messageId) =>

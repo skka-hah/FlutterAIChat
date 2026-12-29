@@ -33,11 +33,6 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
 
   static const _tag = 'SdkResponsesAdapter';
 
-  static const Map<String, dynamic> _reasoningConfig = {
-    'effort': 'medium',
-    'summary': 'auto',
-  };
-
   @override
   ApiStyle get style => ApiStyle.responses;
 
@@ -74,7 +69,8 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
       modelName: modelName,
       requestOptions: requestOptions,
     );
-    return ResponsesRequestSpec(request: request);
+    return ResponsesRequestSpec(
+        request: request, additionalFields: _effortFields(requestOptions));
   }
 
   @override
@@ -91,8 +87,16 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
       modelName: modelName,
       requestOptions: requestOptions,
     );
-    return cleanNullsFromJson(request.toJson());
+    return cleanNullsFromJson(
+        {...request.toJson(), ..._effortFields(requestOptions)});
   }
+
+  Map<String, dynamic> _effortFields(LlmRequestOptions options) =>
+      options.reasoningEffort == 'max'
+          ? const {
+              'reasoning': {'effort': 'max'}
+            }
+          : const {};
 
   oai.CreateResponseRequest _buildResponsesRequest({
     required List<ChatMessage> messages,
@@ -111,7 +115,8 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
     final payload = <String, dynamic>{
       'model': modelName,
       'input': input,
-      'reasoning': _reasoningConfig,
+      if (requestOptions.reasoningEffort != null)
+        'reasoning': {'effort': requestOptions.reasoningEffort},
       'store': false,
       if (requestOptions.maxOutputTokens != null)
         'max_output_tokens': requestOptions.maxOutputTokens,
@@ -474,6 +479,7 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
     );
     return ResponsesRequestSpec(
       request: oai.CreateResponseRequest.fromJson(payload),
+      additionalFields: _effortFields(requestOptions),
     );
   }
 
@@ -539,7 +545,12 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
       if (instructions != null) 'instructions': instructions,
       'input': input,
       'store': false,
+      if (requestOptions.maxOutputTokens != null)
+        'max_output_tokens': requestOptions.maxOutputTokens,
+      if (requestOptions.reasoningEffort != null)
+        'reasoning': {'effort': requestOptions.reasoningEffort},
       if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty && !parallelToolCalls) 'parallel_tool_calls': false,
     };
     _applyCacheHints(payload, requestOptions.cache);
     return payload;
@@ -562,7 +573,8 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
       final type = normalizeText(normalizedItem['type']);
       switch (type) {
         case 'message':
-          final replayedMessage = _buildReplayableAssistantMessage(normalizedItem);
+          final replayedMessage =
+              _buildReplayableAssistantMessage(normalizedItem);
           if (replayedMessage != null) {
             replayable.add(replayedMessage);
           }

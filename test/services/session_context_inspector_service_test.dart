@@ -111,7 +111,7 @@ void main() {
           'status': 'success',
           'summary': '已读取 README',
           'data': {
-            'filePath': 'README.md',
+            'filePath': '/workspaces/personal/README.md',
             'message': 'Read README.md successfully',
           },
         },

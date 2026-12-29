@@ -7,12 +7,124 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:ai_chat/services/tool_ui_renderer_registry.dart';
+import 'package:ai_chat/widgets/tool_renderers/create_artifact_tool_renderer.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ToolPresentationBlockProjector', () {
     const projector = ToolPresentationBlockProjector();
+
+    ToolPresentationEvent fetch(
+      String? step,
+      int second,
+      ToolPresentationEventPhase phase, {
+      String? status,
+    }) =>
+        ToolPresentationEvent(
+          toolName: 'fetch_webpage',
+          turnId: '7_30',
+          stepId: step,
+          phase: phase,
+          sourceContentType: phase == ToolPresentationEventPhase.result
+              ? MessageContentType.toolResult
+              : MessageContentType.toolInvocation,
+          sourceMessageId: second,
+          timestamp: DateTime(2026, 6, 2, 10, 0, second),
+          data: {if (status != null) 'status': status},
+        );
+
+    test('sequential writes to different files remain distinct', () {
+      final blocks = projector.project(events: [
+        for (final (i, path) in ['docs/a.md', 'docs/b.md'].indexed)
+          ToolPresentationEvent(
+            toolName: 'Write',
+            turnId: 'one-turn',
+            stepId: 'write-$i',
+            phase: ToolPresentationEventPhase.running,
+            sourceContentType: MessageContentType.toolInvocation,
+            timestamp: DateTime(2026, 4, 25, 11, 0, i),
+            data: {
+              'arguments': {'file_path': path},
+            },
+          ),
+      ]);
+
+      expect(blocks, hasLength(2));
+      expect(blocks.map((b) => b.workflowSteps!.single.details['file_path']),
+          ['docs/a.md', 'docs/b.md']);
+    });
+
+    test('a shared ledger step keeps different provider calls separate', () {
+      final blocks = projector.project(events: [
+        for (final (i, call) in ['a', 'b', 'b'].indexed)
+          ToolPresentationEvent(
+            toolName: 'LS',
+            turnId: 'one-turn',
+            stepId: 'shared-step',
+            providerCallId: call,
+            phase: i < 2
+                ? ToolPresentationEventPhase.running
+                : ToolPresentationEventPhase.result,
+            sourceContentType: i < 2
+                ? MessageContentType.toolInvocation
+                : MessageContentType.toolResult,
+            timestamp: DateTime(2026, 4, 25, 11, 0, i),
+            data: i < 2
+                ? {
+                    'arguments': {'path': call}
+                  }
+                : const {'status': 'success', 'summary': 'completed b'},
+          ),
+      ]);
+
+      expect(blocks.map((b) => b.status), ['running', 'success']);
+      expect(blocks.first.workflowSteps!.single.details['path'], 'a');
+      expect(blocks.last.toolResult?.summary, 'completed b');
+    });
+
+    test('tracks interleaved calls by ledger step without provider ids', () {
+      final events = [
+        fetch('a', 1, ToolPresentationEventPhase.proposed),
+        fetch('b', 2, ToolPresentationEventPhase.running),
+        fetch('a', 3, ToolPresentationEventPhase.running),
+        fetch('a', 4, ToolPresentationEventPhase.result, status: 'failure'),
+        fetch('a', 5, ToolPresentationEventPhase.running),
+      ];
+      final blocks = projector.project(events: events);
+      expect(blocks, hasLength(2));
+      expect(blocks.first.toolResult?.status, ToolExecutionStatus.failure);
+      expect(blocks.first.createdAt, events.first.timestamp);
+      expect(blocks.first.payload?['sourceMessageId'], 4);
+      expect(blocks.last.workflowSteps?.single.stepId, 'b');
+      final completed = projector.project(events: [
+        ...events,
+        fetch('b', 6, ToolPresentationEventPhase.result, status: 'success'),
+      ]);
+      expect(completed.map((block) => block.status), ['failure', 'success']);
+    });
+
+    test('does not assign an ambiguous result to a parallel call', () {
+      final blocks = projector.project(events: [
+        fetch('a', 1, ToolPresentationEventPhase.running),
+        fetch('b', 2, ToolPresentationEventPhase.running),
+        fetch(null, 3, ToolPresentationEventPhase.result, status: 'success'),
+      ]);
+      expect(blocks.map((block) => block.status),
+          ['running', 'running', 'success']);
+    });
+
+    test('interruption closes pending proposals and confirmations', () {
+      final blocks = projector.project(interruptedTurns: {
+        '7_30'
+      }, events: [
+        fetch('a', 1, ToolPresentationEventPhase.awaitingConfirmation),
+        fetch('b', 2, ToolPresentationEventPhase.proposed),
+        fetch('c', 3, ToolPresentationEventPhase.result),
+      ]);
+      expect(blocks.map((block) => block.status),
+          ['cancelled', 'cancelled', 'failure']);
+    });
 
     test('projects proposed event into a workflow block', () {
       final blocks = projector.project(
@@ -231,6 +343,26 @@ void main() {
       expect(runningBlock.payload?['steps'][0]['providerCallId'], 'call_b');
     });
 
+    test('dedicated artifact rendering hides only successful results', () {
+      const projector = ToolPresentationBlockProjector(
+        registry:
+            ToolUiRendererRegistry(renderers: [CreateArtifactToolUiRenderer()]),
+      );
+      final blocks = projector.project(events: [
+        for (final status in ['success', 'failure'])
+          ToolPresentationEvent(
+            toolName: 'create_visualization',
+            phase: ToolPresentationEventPhase.result,
+            turnId: 'output',
+            stepId: status,
+            sourceContentType: MessageContentType.toolResult,
+            timestamp: DateTime(2026, 12, 26),
+            data: {'status': status, 'summary': '未能生成'},
+          ),
+      ]);
+      expect(blocks.single.toolResult?.status, ToolExecutionStatus.failure);
+    });
+
     test('skips hidden phases declared by renderer visibility policy', () {
       const projector = ToolPresentationBlockProjector(
         registry: ToolUiRendererRegistry(
@@ -344,7 +476,6 @@ void main() {
         isTrue,
       );
     });
-
   });
 }
 

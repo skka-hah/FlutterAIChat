@@ -1,355 +1,97 @@
 # 日志与 Trace 架构
 
-## 目标
+## 证据边界
 
-本文档是项目内日志、trace、临时调试日志的唯一规范来源。
+本地 App Agent 的执行记录、界面历史与诊断信息各自回答不同问题。
 
-目标是：
+| 问题 | 核对位置 |
+| --- | --- |
+| 模型收到过哪些消息、调用和结果 | `chat_events` 中按轮次和序号追加的事件及[上下文投影](append-only-transcript.md) |
+| 这轮是否结束、哪一步已执行或等待恢复 | `chat_turns`、`chat_turn_steps` 中的状态、结构化结果与恢复信息 |
+| 用户能看到什么 | 持久化的 `messages`、当前会话的运行时状态和[时间线投影](streaming-message-preview-and-projection-pipeline.md) |
+| 启动、模型请求、工具调用和展示耗时在哪里产生 | 原生安装私有的 `logs/app.log` 与运行时 Trace |
 
-- 为 agent loop、tool call、LLM 请求与恢复链路提供稳定排障入口
-- 让开发期偶现问题可以通过本地文件日志高效复盘
-- 明确 transcript、ledger、file log 三者职责，避免继续混用
-- 让正式日志与临时日志有清晰边界，便于后续清理和演进
+诊断日志不能决定恢复、执行或授权。并发会话的记录会交错，不能凭相邻行、最后一次 `tool.start` 或一条完成日志推断操作已经提交。外部会话的执行归属见[会话后端边界](chat-session-backend-boundary.md)。
 
-## 非目标
+## 统一入口与格式
 
-本文档不负责：
+[Logger](../../lib/utils/logger.dart) 统一输出控制台日志，原生平台初始化后由 [NativeLogFileSink](../../lib/utils/log_file_sink_native.dart) 按队列追加到应用支持目录中的 `logs/app.log`。Web 仅输出控制台。文件写入异步进行，不得把最后一行当作事务边界。
 
-- 定义数据库 schema 细节
-- 定义日志查看 UI
-- 定义日志上传或远端 observability 平台
-- 要求每条日志都携带完整结构化字段
+| API | 用途 |
+| --- | --- |
+| `Logger.runtime` | 启动、配置、存储与运行状态。`d/i/w/e` 是同类日志的快捷入口 |
+| `Logger.trace` | 跨模块时序、请求与执行阶段。[ChatTraceRecorder](../../lib/services/chat_trace_recorder.dart) 默认也通过此入口输出 |
+| `Logger.temp` | 临时插桩，附上 `reason`，用固定字符串 `[temp]` 检索。问题定位后删除或整理为正式事件 |
 
-## 当前阶段原则
-
-项目当前仍处于开发阶段，没有真实用户负载约束。
-因此本阶段的优先目标是排障效率，而不是日志量最小化。
-
-基于这个前提：
-
-- 日志主入口是本地文件 `logs/app.log`
-- 数据库不是主要排障入口
-- `logcat` 仍然有价值，但不应作为唯一稳定诊断来源
-
-## 三层语义边界
-
-### 1. Transcript
-
-Transcript 记录用户与系统在一个 turn 内的可读时间线事实。
-当前主要载体是 `chat_events`。
-
-适用内容：
-
-- 用户消息
-- assistant 中间文本与最终文本
-- tool call 的用户可见投影
-- ask-user-question 的提问与回答投影
-- 用户需要在 UI 或 transcript 中看到的状态节点
-
-不适用内容：
-
-- 仅用于开发排障的内部运行细节
-- 高频临时调试文本
-- 只服务于恢复控制流的内部执行状态
-
-### 2. Ledger
-
-Ledger 记录 turn 与 step 的执行状态真相。
-当前主要载体是 `chat_turn` 与 `chat_turn_step`。
-
-适用内容：
-
-- turn 当前状态
-- provider runtime state
-- step 的 planned/running/completed/failed 状态
-- tool result 摘要、错误码与 resume 所需结构化信息
-
-不适用内容：
-
-- 面向人类时序阅读的大量过程日志
-- 单次调试插桩的自由文本
-
-### 3. File Log
-
-File log 是开发期排障的主入口。
-当前主文件是原生平台上的 `logs/app.log`。
-
-适用内容：
-
-- turn 开始/结束/失败
-- planner 开始/完成
-- tool 开始/等待确认/成功/失败
-- interaction 挂起/恢复
-- LLM 请求开始、首 token、完成、失败
-- 明确的临时调试插桩
-
-不适用内容：
-
-- 作为业务真相源参与恢复判断
-- 替代 transcript 或 step 持久化
-
-## 权威来源
-
-当多个载体信息同时存在时，按以下规则解释：
-
-- 执行状态真相以 `chat_turn` / `chat_turn_step` 为准
-- 用户可见时间线以 `chat_events` 为准
-- 原因分析、时序复盘与偶现问题排查以 `logs/app.log` 为主
-
-这三者允许互相引用，但不能相互替代。
-
-## 单文件策略
-
-本阶段只维护一个主日志文件：
-
-- `logs/app.log`
-
-原因：
-
-- 全局时序连续，适合一口气复盘一次 turn
-- 避免跨多个文件来回跳转
-- 导出、grep、分享都更直接
-
-后续若出现明确需求，再讨论拆分文件；在此之前不新增 `trace.log`、`temp.log` 等多文件方案。
-
-## 日志分类
-
-所有正式日志都必须通过统一 `Logger` 入口输出，分为三类：
-
-### runtime
-
-正式运行日志，用于记录稳定且长期保留的运行信息。
-
-例子：
-
-- 应用启动
-- 数据库初始化
-- 运行时配置
-- 服务执行状态说明
-
-### trace
-
-关键链路观察日志，用于 turn/planner/tool/LLM 的时序排障。
-
-例子：
-
-- `turn.start`
-- `planner.start`
-- `planner.done`
-- `tool.start`
-- `tool.done`
-- `tool.failed`
-- `interaction.awaiting_user`
-- `interaction.resumed`
-
-### temp
-
-临时开发日志，用于短期定位具体问题。
-
-要求：
-
-- 必须显式调用临时日志 API
-- 必须可通过统一标记检索
-- 默认不提升为架构承诺
-- 一旦发现长期有价值，应升级为 `runtime` 或 `trace`
-
-## 临时日志治理
-
-临时日志不是坏事，但必须被视为可清理的调试插桩，而不是长期架构资产。
-
-规则如下：
-
-- 禁止用裸 `print` 或任意自由文本模拟临时日志
-- 临时日志必须走 `Logger.temp(...)`
-- 临时日志应尽量附带 `reason`
-- 临时日志必须能通过 `kind=temp` 一把检索
-- 若某条临时日志被反复依赖，应将其升级为正式 `runtime` 或 `trace`
-
-## 锚点日志规则
-
-本项目不要求每条日志都重复携带完整上下文字段。
-相反，我们要求每条关键链路至少出现可检索的锚点日志。
-
-### turn 锚点
-
-每个 turn 至少应有：
-
-- `turn.start`
-- `turn.done` 或 `turn.failed`
-
-### app 运行锚点
-
-每次应用启动至少应有：
-
-- `app_run.start`
-
-它用于切分同一个 `logs/app.log` 中的不同运行周期，避免重启后日志时序混淆。
-
-冷启动观测当前补充以下启动锚点：
-
-- `bootstrap.start`
-- `bootstrap.first_frame`
-- `bootstrap.composer_editable`
-- `bootstrap.ready`
-- `bootstrap.failed`
-
-这些日志统一带：
-
-- `elapsedMsSinceStart`
-
-用于直接估算：
-
-- 白屏结束时间：`bootstrap.first_frame - bootstrap.start`
-- 输入框可编辑时间：`bootstrap.composer_editable - bootstrap.start`
-- 完整可发送时间：`bootstrap.ready - bootstrap.start`
-
-当前实现会先在 bootstrap 阶段缓冲这些事件，等日志系统准备完成后再统一写入 `app.log`。
-因此它们在文件中的写入顺序可能晚于真实发生时刻，但判断耗时应以 `elapsedMsSinceStart` 为准，而不是文件行顺序。
-
-### planner 锚点
-
-每次 planner 决策至少应有：
-
-- `planner.start`
-- `planner.done`
-
-若发生异常，可补：
-
-- `planner.failed`
-
-若 planner 对同一批 decision 内的 tool calls 做了本地收敛，也应补充可检索日志：
-
-- `planner.sanitized`
-
-它用于说明本次 decision 是否发生了静默过滤，例如：
-
-- 同一 step 内模型重复输出了规格完全相同的 tool call
-- planner 输出了当前不可见或不可用的 tool
-
-注意：
-
-- `planner.sanitized` 只描述“本次 planner decision 输出”上的本地收敛
-- 不应用它表达跨 turn 或跨历史 step 的去重语义
-
-### tool 锚点
-
-每次 tool 流程至少应有：
-
-- `tool.start`
-- `tool.done` 或 `tool.failed`
-
-若需要用户确认或补充信息，可补：
-
-- `tool.awaiting_confirmation`
-- `interaction.awaiting_user`
-
-artifact / visualizer 相关日志建议沿用同一分类，不新增第二套日志体系：
-
-- `tool.start` / `tool.done` / `tool.failed`
-  - 适用于 `create_artifact`
-- `runtime`
-  - 适用于 artifact 文件保存、source 读取失败、registry 重建等基础设施日志
-- `trace`
-  - 适用于时间线 projection 阶段的 artifact refresh / stale 诊断
-  - 也适用于 inline artifact render-session 的异常摘要，例如：
-    - `artifact.preview.anomaly`
-    - `artifact.preview.session_done`
-  - 也适用于流式 timeline 的高信号阶段持久化，例如：
-    - `streaming.trace.stage`
-    - `streaming.trace.lifecycle`
-  - 这些仍写入同一个 `logs/app.log`，不构成第二条 observability 通道
-
-当前 repo 内与 `create_artifact` / 流式 timeline 相关的一键分析入口：
-
-- `bash scripts/analyze_create_artifact_render.sh ...`
-- `bash scripts/analyze_streaming_trace.sh ...`
-- `bash scripts/analyze_create_artifact_incident.sh ...`
-
-### interaction 锚点
-
-发生用户交互挂起与恢复时至少应有：
-
-- `interaction.awaiting_user`
-- `interaction.resume_confirmation` 或 `interaction.resumed`
-
-## 字段策略
-
-不要求每条日志带完整 `turnId/groupId/stepId/...`。
-
-要求是：
-
-- 链路切换点的锚点日志应尽量带必要关联字段
-- 同一连续上下文的跟随日志可以省略重复字段
-- 日志正文优先保持可读性，不强制全量结构化
-
-推荐但非强制字段：
-
-- `turnId`
-- `groupId`
-- `stepId`
-- `toolName`
-- `reason`
-- `error`
-
-## 格式约定
-
-单行日志格式为：
+新增业务日志必须走统一入口，禁止散落的 `print`、`debugPrint` 和独立调试日志文件。时间戳采用本地时间和显式时区偏移。每行依次包含时间、级别、分类、模块、事件或消息以及可选的键值字段。
 
 ```text
-<timestamp> <level> [<kind>] [<tag>] <message> <optional key=value...>
+2026-04-18T14:03:10.120+08:00 INFO [trace] [TurnHarness] turn.start sessionId=run_123 groupId=5 turnId=12 iteration=0 toolCalls=0
+2026-04-18T14:03:10.500+08:00 INFO [trace] [DecisionToolCallExecutor] tool.start sessionId=run_123 turnId=12 stepId=3 toolName=Read
 ```
 
-示例：
+`sessionId` 区分应用启动周期。排查具体执行时结合 `groupId`、`turnId`、`stepId` 和可用的调用标识。日志字段可能截断或省略。不得记录密钥、令牌或完整授权头。日志可能含请求片段、用户文本和设备路径，分享前必须脱敏。字段截断和局部过滤不能替代脱敏。
 
-```text
-2026-04-18T14:03:10.120Z INFO [trace] [TurnHarness] turn.start turnId=12 groupId=5
-2026-04-18T14:03:10.500Z INFO [trace] [TurnHarness] tool.start turnId=12 stepId=3 toolName=read
-2026-04-18T14:03:10.900Z DEBUG [temp] [ChatSendCoordinator] checking resumed payload mapping reason=ask-user-question-debug
+## 移动端个人诊断
+
+[日志投影](../../lib/utils/diagnostics/diagnostic_event.dart)在本地格式化之前处理每次 Logger 调用。Android 与 iOS 仅在私有配置存在且用户明确开启后收集新事件。保留所有级别、分类，不回传历史文件。Web 仅输出控制台。原生本地文件单份上限 8 MiB，另留一份 `app.log.1`。Android 清理脚本同时清除两份，查看和导出默认只读当前文件。
+
+- 远端只允许固定模块、事件、枚举、数字 ID、数值指标和有限错误类型。自由文本统一归为 `unstructured`。禁止上传用户输入、回复、模型或工具原始载荷、文件、路径、URL、凭据、设备标识及原始异常。自定义工具名称和模型名称也不透传。
+- `_time` 使用 UTC，`sessionId` 表示启动周期，`conversationId` 对应本地 `groupId`。并行执行从异步作用域读取所属会话和轮次。子任务沿用父会话与轮次，以自己的 `runId` 区分。模型请求用 `requestId` 关联。无会话的记录不猜测当前页面。按 `run.queued`、`run.started` 和执行终态排查调度，任务结束不等于业务成功。
+- [发送队列](../../lib/utils/diagnostics/diagnostic_upload.dart)与聊天存储独立。每 30 秒、积满 50 条、收到错误或进入后台时尝试发送。传输使用固定 HTTPS 数据集端点，拒绝重定向。请求异常保留并退避，自动重试间隔从 5 秒增加至最多 15 分钟。逐条拒收或超大请求拆分定位。仅确认整批接收后删除，无法接收的孤立事件单独计入丢弃。
+- 队列最多 10000 条，瞬时内存缓冲最多 1000 条，超限丢弃最旧项。设置显示待传数量和本次运行的丢弃数。传输可能重复，按 `eventId` 去重。仅已提交到队列的事件可在重启后补传，进程退出期间不会唤醒发送。清除系统缓存也可能移除 iOS 凭据和待传记录。
+- 关闭立即停止新记录、取消在途请求并使迟到回调失效。先持久化撤销再清空待传记录。存储错误必须向用户提示重试。关闭无法撤回服务端已接收的事件。
+
+### 配置与查询
+
+使用 [Axiom](https://axiom.co/docs/reference/tokens) 的 `flutter-ai-chat` 数据集，区域为美国东部，保留 30 天。免费额度以[官方限制](https://axiom.co/docs/reference/limits)为准。移动端只使用该数据集的 `ingest.create` 凭据，Mac 查询使用独立的 `query.read` 凭据。两者均不得配置组织权限。Mac 的 `$HOME/.config/flutteraichat/axiom/` 目录权限为 700，分别将令牌创建响应保存到权限 600 的 `ingest.json`、`query.json`。管理凭据不得进入应用、源码、构建资源或共享日志。
+
+在已安装的个人版本上使用[私有配置脚本](../../scripts/provision_diagnostics.py)。Android 通过 `run-as` 的标准输入写入应用私有 `no_backup`，iOS 写入不随备份迁移的 `Library/Caches`。重启后在「设置 → 对话 → 诊断日志」明确启用。客户端自动补传，设置只呈现选择、用途和需要操作的隐私设置保存失败提示。替换凭据前先在旧配置上关闭上传。
+
+```bash
+python3 scripts/provision_diagnostics.py android
+python3 scripts/provision_diagnostics.py ios --serial "$IOS_DEVICE_ID"
 ```
 
-## 平台策略
+[查询脚本](../../scripts/query_diagnostics.py)默认读最近一小时，按时间升序取最多 100 条，排除合成数据并去重。先找错误的启动与会话，再收窄到轮次或请求。时间必须带时区。高频时缩小时间范围或使用 `--limit`，单次最多取 10000 条，去重在本地进行。
 
-- 原生平台：控制台输出 + 追加写入 `logs/app.log`
-- Web：只输出控制台，不做文件写入
+```bash
+python3 scripts/query_diagnostics.py --level error
+python3 scripts/query_diagnostics.py --start 2026-12-29T15:40:00+08:00 --end 2026-12-29T16:00:00+08:00 --conversation 4003 --include-synthetic
+python3 scripts/query_diagnostics.py --session "$SESSION_ID" --conversation "$GROUP_ID" --turn "$TURN_ID"
+```
 
-Web 不具备本地文件日志能力，不应为兼容 Web 而降低原生日志架构质量。
+验证覆盖[投影与断网重试](../../test/utils/diagnostic_upload_test.dart)、[查询权限与过滤](../../scripts/ci/test_query_diagnostics.py)。调整远端字段时必须同步核对 Dart 投影与 Python 查询白名单，使用合成数据核验真实服务的接收数、重复记录和查询范围。
 
-## API 约束
+## 检索入口
 
-允许使用：
+- **启动**　从 `app_run.start` 区分启动周期。[BootstrapStartupProbe](../../lib/bootstrap/bootstrap_startup_probe.dart) 会缓存早期事件。核对 `bootstrap.start`、`bootstrap.first_frame`、`bootstrap.composer_editable`、`bootstrap.ready` 或 `bootstrap.failed` 时使用 `elapsedMsSinceStart`，避免将落盘时间误作发生时间。
+- **主循环**　沿 `turn.start`、`planner.start`、`planner.done` 核对决策。单次决策中的重复或不支持调用可见于 `planner.sanitized`，该事件不代表跨轮去重。`turn.terminal_response_ready` 之后仍需经过结束校验，结合 `turn.done`、`turn.failed` 和执行状态确认结果。
+- **模型请求**　核对 `llm.request.start`、`llm.first_chunk`、`llm.request.done` 或 `llm.request.failed`。收到首个数据块与正文首次可见是不同计时点。
+- **工具与交互**　`tool.start` 可能仅表示提出调用。结合 `tool.awaiting_confirmation`、`tool.done`、`tool.failed` 和步骤结果判断。提问和恢复可检索 `interaction.awaiting_user`、`interaction.resume_confirmation`、`interaction.resumed`。等待时没有终态日志不等于失败。
+- **流式时间线**　[StreamingTraceRecorder](../../lib/services/debug/streaming_trace_recorder.dart) 只将部分阶段写入 `streaming.trace.stage` 和 `streaming.trace.lifecycle`。按 `traceId` 关联请求、等待、首次可见和正式内容接管，不能依靠日志重放每个增量。[时间线分析器](../../lib/services/debug/streaming_trace_log_analyzer.dart)缺少 `uiFirstVisible` 时可用 `finalTakeover` 计算时间窗口。此时首次可见时间未知，不能据此认定画面在最后一秒才出现。
+- **HTML 交付**　`create_visualization` 与 `create_application` 都可沿工具调用排查。前者的内联渲染按 `flowId` 查 `artifact.preview.anomaly` 和 `artifact.preview.session_done`。小应用在用户打开前只有创建状态或入口卡片，没有内联代码渲染过程。
 
-- `Logger.runtime(...)`
-- `Logger.trace(...)`
-- `Logger.temp(...)`
-- `Logger.d/i/w/e(...)` 作为兼容层
+## Android 复现
 
-禁止新增：
+只在目标 Debug 安装上执行。脚本通过[产品登记表](../../scripts/android_targets.json) 选择包，使用 `run-as` 读取应用私有日志。每次复现前先清日志，复现后查看或导出。原生日志不足时再补查 `logcat`。
 
-- 裸 `print`
-- 裸 `debugPrint`
-- 新的平行日志工具类而不接入统一 `Logger`
+```bash
+export ANDROID_PRODUCT=standard  # Labs 使用 labs
+bash scripts/android_capture_app_log.sh clear "$ANDROID_SERIAL"
+# 在所选产品上复现问题
+bash scripts/android_capture_app_log.sh show "$ANDROID_SERIAL"
+bash scripts/android_capture_app_log.sh export repro "$ANDROID_SERIAL"
+```
 
-## 与其他文档的关系
+分析同一份导出文件可避免多次采集混入其他运行。以下命令分别检查时间线、内联可视化渲染或两者。根据脚本的 `--help` 可指定 `--trace-id` 或 `--flow-id`。
 
-- `README.md` 只保留能力说明与本文档引用
-- `AGENTS.md` 只保留实现约束入口与本文档引用
-- 日志分类、锚点规则、临时日志治理不得在其他文档重复维护
+```bash
+bash scripts/analyze_streaming_trace.sh file build/artifact-debug/repro.log
+bash scripts/analyze_create_artifact_render.sh file build/artifact-debug/repro.log
+bash scripts/analyze_create_artifact_incident.sh file build/artifact-debug/repro.log
+```
 
-## 本轮实施范围
+## 验证要求
 
-本轮应完成：
-
-- 统一 `Logger` API
-- 原生平台单文件 `logs/app.log`
-- `runtime` / `trace` / `temp` 三类日志入口
-- `ChatTraceRecorder` 接入统一 logger
-- 为 turn/planner/tool/interaction 主链路补齐关键锚点日志
-- `README.md` 与 `AGENTS.md` 收敛为引用本文档
-
-## 本轮明确不做
-
-- 不做日志上传
-- 不做日志查看面板
-- 不做多文件日志拆分
-- 不做新的复杂 trace 数据库表
-- 不要求每个文本 chunk 都持久化为日志
+调整日志格式或阶段名称时同步验证[时间戳](../../test/utils/logger_test.dart)、[聊天 Trace](../../test/services/chat_trace_recorder_test.dart)、[持久化阶段](../../test/services/debug/streaming_trace_recorder_test.dart)与[日志解析](../../test/services/debug/streaming_trace_log_analyzer_test.dart)。新增诊断字段时必须检查敏感信息、日志大小和并发会话归属。

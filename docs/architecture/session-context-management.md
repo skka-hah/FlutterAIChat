@@ -1,290 +1,75 @@
-# Session 上下文管理架构
+# 本地会话的上下文管理
 
-## 目标
+[本地 Agent](agent-loop-boundaries-and-decoupling.md) 按 `groupId` 管理上下文和压缩边界。工作区只决定文件访问范围，多个会话使用同一工作区也不能共享历史、摘要或授权。外部会话使用[所属后端](chat-session-backend-boundary.md)的历史。
 
-本文档定义项目当前的 Session 上下文管理架构。
-它说明同一个 `group` 内的多轮上下文如何进入 planner、何时触发压缩，以及为什么旧的消息裁剪策略已经被移除。
+## 规划输入
 
-## 核心定义
+[SessionContextService.preparePlannerIteration](../../lib/services/session_context_service.dart) 在每次决策前构建一次上下文，用同一份状态评估预算和准备请求。工具返回、交互恢复或收到已接收的追加输入后重新构建。若发生当前轮压缩，只返回压缩结果，在接续轮按新边界准备请求。
 
-### Session
+[AgentPlannerService](../../lib/services/agent_planner_service.dart) 组织系统提示和必要的历史检索提醒。系统提示包括基础规则、阶段差异和运行时段落。用户自定义系统提示只能作为补充。后续输入按以下顺序组织。
 
-当前项目中，一个 `group` 对应一个 Session 级上下文单元。
-Session 代表“同一个会话容器下的完整连续上下文对话”。
+| 输入 | 来源和边界 |
+| --- | --- |
+| 运行时用户上下文 | 日期、当前工作区、可用技能和允许使用的记忆。不得把运行时信息当作已发生的历史事件 |
+| 历史摘要 | 当前会话最近有效的 `session_context_snapshots` 记录，包含已压缩区间的 `summary_text` |
+| 近期历史 | 快照边界之后选取的已完成轮次和符合条件的中断记录 |
+| 当前轮 | 当前轮尚未被快照覆盖的事件。接续提示放在这些事件之前，工具进度和图片提醒按需附加 |
 
-### 三层边界
+历史摘要、近期历史和当前轮覆盖范围必须互斥。`covered_until_turn_id` 记录轮次边界。同一轮内还有 `covered_until_event_id` 时，仅回放该边界之后的事件。禁止直接发送 UI 的 `messages`。时间线可以显示 `contextBoundary` 压缩标记，不能写入摘要正文。
 
-项目中的上下文相关数据必须保持三层分离：
+## 同一份事件的不同投影
 
-1. UI 时间线层
-   - 载体：`messages`
-   - 作用：渲染用户可见聊天历史
-2. Turn Ledger 层
-   - 载体：`chat_turns`、`chat_turn_steps`、`chat_events`
-   - 作用：记录单轮执行状态、tool step、turn transcript
-3. Session Context 层
-   - 载体：`SessionContextService`、`session_context_snapshots`
-   - 作用：构建真正发给模型的 Session 上下文
+- **模型回放**使用 `SessionContextService.transcriptCarriers`。用户输入与带调用 ID 的工具或交互结果生成 `SyntheticCarrier`。`assistantTurnSnapshot` 生成 `RawAssistantCarrier`，承载原始助手消息。独立保存的 `assistantPlannerMessage`、`assistantToolCall` 和 `finalAnswer` 不会重复插入请求。配对与缺失数据的处理见[追加式事件与步骤](append-only-transcript.md)。
+- **文本投影**由 [SessionContextProjector](../../lib/services/session_context_projector.dart) 提取用户输入、工具结果与交互结果，供摘要、估算和检查使用。它不重建原生助手消息。压缩已完成的历史时，额外将已交付的非空正文标为历史助手回答。仅交付成果的空事件和未完成的正文不能充当已交付答案。
+- **工具语义**由 [ToolResultContextProjector](../../lib/services/tool_result_context_projector.dart) 从结构化结果提取。工具需在 `data` 中保存继续决策所需的路径、标识、返回内容和失败细节。`summary` 只承担紧凑展示。`create_visualization` 和 `create_application` 返回稳定的 `sourcePath`，创建应用只表明文件已保存，不能声称代码已运行。后续 `Write` 和 `Edit` 仍走真实工具回执。禁止另设 `contextText`、`toolResultText` 或 `additionalContextMessages` 绕过事件记录。
 
-基于这一层，项目还提供一个只读观察能力：
+新增事件类型必须分别检查模型回放、文本投影、预算、压缩、恢复和时间线，不能只改其中一种表示。
 
-- `SessionContextInspectorService`
-  - 作用：把当前真实 planner 上下文和预算保留区整理为 `ContextWindowSnapshot`，供主界面状态条和详情面板展示
+## 历史窗口与中断
 
-任何新逻辑都不应再把 UI `messages` 直接当成模型输入，也不应把压缩摘要伪装成 UI 消息。
+普通请求按时间向前分批读取事件。空轮次不占窗口名额。[默认窗口](../../lib/models/session/context_compaction_config.dart)给近期原文分配有效输入预算的 10%，有合格历史时至少保留最近一轮。超过六轮后，仅用剩余空间向前连续扩展，最多共 24 轮。遇到更早的附件或预算不足就停止，扩展窗口本身不应触发摘要。
 
-补充说明：
+快照和原文之间存在未覆盖区间时，只在预算允许且可使用 [search_chat_history](../../lib/tools/handlers/search_chat_history_tool_handler.dart) 的请求中提示历史边界。字面检索每次最多返回 10 条命中。范围检索可按 `earliest` 或 `earlier` 获取最多三组已完成文字问答，按时间正序返回首问和最终回答节选，可能省略中途修订。两种方式都受工具访问策略和本次请求之前的历史边界限制。
 
-- 长期记忆属于 `runtime user context` 的一部分，和当前 `group` 的 session summary、recent working set、current turn transcript 分离。
-- 记忆的 runtime 注入会先加载 `/memories/MEMORY.md` 索引，再通过 `side` 辅助选择少量 topic files。
-- 记忆内容只作为线索使用；如果记忆提到文件、函数、flag 或 repo 状态，必须先验证当前观察。
+手动停止（`cancelled_by_user`）和进程退出（`app_process_interrupted`）的轮次由 [InterruptedTurnContext](../../lib/services/interrupted_turn_context.dart) 生成标明未交付的只读历史。普通规划、自动压缩与手动压缩共享此投影和快照边界。执行中、待授权、待回答、其他失败或原因未知的取消不走这条路径。
 
-## 组件
+- 保留原问题、最近五项已提交补充或选择、最多十二条工具结果或错误节选、无回执的操作提示和明确标记的未完成正文。长任务优先保留外部操作和失败回执。裁剪与省略均需标记。
+- 跳过思考、系统提醒、原生调用、工具参数、媒体内容和未提交的草稿。禁止重放中断的原生调用链、假定操作已经成功或沿用旧授权。
 
-### SessionContextService
+## 运行时信息
 
-主入口，负责构建 planner 可见上下文。
+- [MemorySession](../../lib/services/memory/memory_session.dart) 绑定一次本地执行和辅助模型。跨对话召回与自动整理独立开启。辅助模型从当前用户消息和主题索引选择最多两个主题，召回内容只作为待核实线索。摘要生成后需重新校验已选记忆和使用权限。自动整理在主任务成功结束后异步执行，单次至多更新或创建一个主题。遵守设置、文件访问、忽略记忆、附件和本轮已操作记忆等限制。不得把附件或工具输出发送给记忆辅助请求。
+- [DocumentInput.context](../../lib/services/attachments/document_input.dart) 在当前轮和历史回放中使用同一份文档节选与截断标记，将文档内容标识为外部数据。图片单独进入图片协议。未发送的分享内容和恢复草稿不进入模型请求。
+- [网页查证提醒](../../lib/services/prompt/web_lookup_reminder.dart) 和[重复调用提醒](../../lib/services/prompt/repeat_tool_reminder.dart) 根据当前轮可见事件生成，附在工具结果之后，计入输入预算。候选网址不代表已核实的独立信源。重复调用可能是合理重试或轮询。提醒不能代表授权、改写工具回执或替代执行端策略，不能作为用户消息保存到历史或摘要中。
 
-输出结构固定为：
+## 预算与观察
 
-- 历史 snapshot 摘要
-- snapshot 边界之后的最近 working set
-- 当前 turn transcript
+`SessionContextService` 优先按会话读取运行配置并通过 [SessionLlmConfigResolver](../../lib/services/session_llm_config_resolver.dart) 解析。预算估算拿不到会话配置时可以读取应用设置，再缺失时按模型名称估算。估算时的回退不允许改变实际请求绑定。
 
-补充约束：
+[ModelCapabilityResolver](../../lib/services/model_capability_resolver.dart) 同步读取本地覆盖、能力缓存和内置默认值。异步刷新优先采用本地覆盖，按需查询提供方元数据和目录，缺失字段使用默认值补齐。[ModelBudgetRegistry](../../lib/services/model_budget_registry.dart) 负责输出、推理和安全预留以及压缩策略。两者形成 [ResolvedModelBudget](../../lib/models/llm/resolved_model_budget.dart)。
 
-- `history summary`、`recent working set`、`current turn transcript` 三段必须互斥
-- 若 snapshot 命中了当前 turn 且存在 event 级边界，则当前 turn 只保留边界之后的 transcript 后缀
-- active-turn 自动压缩后，会结束旧 turn 并立即切到一个新的 continuation turn；新的 planner 请求只依赖 `runtime user context + snapshot summary + continuation turn 新增 transcript`
+[SessionTokenBudgetService](../../lib/services/session_token_budget_service.dart) 按以下口径评估输入。
 
-### SessionContextProjector
+1. 总窗口优先采用模型的 `contextWindowTotal`，缺省时使用策略窗口。扣除输出、推理和安全预留后，若提供方或策略另有输入上限，取较小值作为 `effectiveInputBudget`。
+2. 从有效输入预算减去 `autoCompactBufferTokens`，将结果限制在零到有效输入预算之间，得到 `autoCompactTriggerTokens`。
+3. `totalInputTokens` 是固定前缀、摘要、近期历史、当前轮及传入的工具定义预算之和。达到或超过自动压缩阈值时 `shouldCompact` 为真。
 
-负责把消息和事件投影成模型可见上下文。
+[SessionContextInspectorService](../../lib/services/session_context_inspector_service.dart) 提供只读估算。三个比例的分子均为估算输入量。不能根据页面上的百分比代替压缩判断。
 
-保留：
+| 指标 | 分母 | 使用位置 |
+| --- | --- | --- |
+| `totalWindowUsageRatio` | 总上下文窗口 | [用量环](../../lib/widgets/context_window/context_window_usage_indicator.dart)、[颜色分级](../../lib/widgets/context_window/context_window_usage_color.dart)和详情 |
+| `effectiveInputUsageRatio` | 有效输入预算 | [详情面板](../../lib/widgets/context_window/context_window_bottom_sheet.dart) |
+| `plannerInputUsageRatio` | 自动压缩阈值 | 详情面板的压缩压力指标 |
 
-- 用户消息
-- tool result / tool error 的紧凑文本
-- ask-user-question 的提问与用户回答
-- `assistantTurnSnapshot` 对应的 provider-native assistant message
-- `assistantPlannerMessage` 对应的中间 assistant 文本（通过 carrier 路径继续参与后续 loop）
+## 压缩与接续
 
-过滤：
+1. 达到阈值后补齐快照边界之后的合格历史，先将较早轮次按时间顺序滚动压缩。历史摘要失败且原窗口低于有效输入上限时，继续使用原窗口，不推进边界。达到上限后也不得跳过尚未覆盖的历史。
+2. 若仍需压缩当前轮，覆盖快照后的历史和当前轮到边界事件为止的前缀。[SessionSummaryService](../../lib/services/session_summary_service.dart) 优先提取 `<summary>` 正文，找不到该标签时使用去除首尾空白的返回文本。空摘要会失败。自动压缩沿用执行绑定，手动压缩按会话解析辅助模型，已配置的绑定失效时停止生成。
+3. 若活跃轮摘要遗漏了不超过 1024 个 UTF-16 单元的原始短请求，快照保留原文作为参考并重算预算。按事件类型收集已提交的补充与问答选择，在剩余空间内最多保留估算 1024 个 token。从最新一项向前取完整记录，遇到放不下的记录即停止，再按原顺序写入。用户更新中不混入工具数据、运行时提示或授权。剩余预算可保留[有限的来源链接](../../lib/services/compacted_web_sources.dart)。取回过内容的网页优先，搜索候选与已取回的页面分别标记，不能据此宣称已核实。
+4. 旧轮以 `completed` 和 `auto_compacted_continue` 结束，创建关联的接续轮。`runtime_context` 记录前一轮编号和修订信息。接续提示说明摘要尚未交付，应按最新要求继续。长请求在提示中保留首尾各 256 个 Unicode 码点并标记省略。提示计入预算，不写入快照、事件或聊天消息。后续独立提问不继承接续状态。
+5. 进程中断后，仅沿同一会话显式关联的接续轮恢复已提交的输入、问答选择、附件与步骤状态。草稿区分已有返回与结果未确认的操作，不复制工具正文或授权。恢复只生成可编辑草稿，不能自动发送或重新执行。
 
-- `toolExecutionStarted`
-- `turnStatus`
-- 其他纯内部过程噪音
+## 回归入口
 
-说明：
-
-- 当前代码实现已经保留 `assistantToolCall` 对应的 tool use 结构语义
-- 文档中若出现“tool call 一律过滤”的旧描述，以当前实现为准，不再适用
-- `create_artifact` 与后续 `Write/Edit` 仍按真实 tool transcript 进入上下文；当前架构不为 artifact 额外注入 summary-style 派生回传
-
-### ToolResult 结果约定
-
-`ToolResult` 当前正式 contract 只保留两类核心结果字段：
-
-- `summary`
-- `data`
-
-两者职责固定如下：
-
-- `summary`
-  - 只面向 UI 时间线、tool result summary row、结果卡片等展示层
-  - 也用于 transcript event `content` 的紧凑可读文本
-  - 要求短、稳、易扫读
-- `data`
-  - 是 tool result 的唯一结构化结果真相
-  - 面向后续 planner / Session 上下文投影
-  - 承载搜索命中、网页片段、文件路径、动作标识、失败细节等真正可继续决策的结果
-
-统一规则如下：
-
-1. transcript payload 是 tool result 的唯一语义来源
-   - `toolResult` / `toolError` 事件必须持久化 `ToolResult.toJson()`
-   - `SessionContextProjector` 必须从 payload 解析结构化 `ToolResult`
-   - planner-visible tool result 文本必须由统一投影逻辑基于 `toolName + status + data + errorMessage` 派生
-2. `summary` 不得承担 planner 语义职责
-   - 不允许再把 `summary` 回退成模型上下文文本
-3. 不允许再引入 `contextText` / `toolResultText`
-   - 也不允许保留另一个与 `data` 平行的 planner-facing 文本字段
-4. 不允许再引入 `additionalContextMessages`
-   - handler 不得绕过 transcript，直接附加另一份“给模型看的消息列表”
-5. `TurnHarness` / orchestration 层不生成派生语义文本
-   - orchestration 只持久化 transcript event `content`
-   - 真实模型可见语义来自 payload 中的结构化结果投影
-
-文件类工具推荐做法：
-
-- 成功时：
-  - 若后续模型还需要稳定路径，应把真实相对路径稳定写入 `data`
-- 失败时：
-  - 若后续恢复/继续决策仍需要路径、原因、约束，也应进入 `data`
-
-artifact 相关补充：
-
-- `create_artifact` 应把稳定 `sourcePath` 写入 `data`
-- Session 上下文层不为 artifact 额外生成“摘要回投”文本；继续编辑所需的语义应尽量由真实 transcript 与结构化结果表达
-
-实现与防漂移约束：
-
-- 代码 contract 见 [`lib/models/tool/tool_result.dart`](/Users/skka/flutterSpace/FlutterAIChat/lib/models/tool/tool_result.dart)
-- transcript-only 约束见 [`append-only-transcript.md`](/Users/skka/flutterSpace/FlutterAIChat/docs/architecture/append-only-transcript.md)
-- 本轮收口设计见 [`2026-05-04-tool-result-single-source-context-design.md`](/Users/skka/flutterSpace/FlutterAIChat/docs/superpowers/specs/2026-05-04-tool-result-single-source-context-design.md)
-
-### SessionTokenBudgetService
-
-负责统一预算计算。
-
-当前预算链路已经拆成两层：
-
-1. capability facts
-   - 由 `ModelCapabilityResolver` 解析
-   - 来源顺序为：
-     - 当前选中 model 的 local override
-     - provider metadata cache
-     - built-in fallback
-   - 异步刷新顺序为：
-     - local override
-     - provider metadata
-     - catalog
-     - built-in fallback
-   - provider metadata 或 catalog 若字段不完整，允许按字段级回退到 fallback，而不是整条来源作废
-2. budget policy
-   - 由 `ModelBudgetRegistry` 提供 `ModelBudgetProfile`
-   - 负责 `reservedOutputTokens`、`reasoningReserveTokens`、`safetyMarginTokens`、`compactionConfig`
-
-两层合并后的正式运行时结果是 `ResolvedModelBudget`：
-
-- `capability`
-  - 表示当前 model/provider/baseUrl 对应的上下文事实
-- `policy`
-  - 表示 app 内部的保守预算策略
-
-`SessionContextService` 在构建 planner 上下文时，会优先从 `AppSettingsRepository.getLlmConfig()` 解析当前 runtime 配置，并通过 `SessionTokenBudgetService.resolveCachedBudgetForRuntime()` 读取 `ResolvedModelBudget`。
-只有在拿不到 runtime 配置时，才退回按 `modelName` 的旧兼容预算路径。
-
-正式输入预算公式：
-
-```text
-effectiveInputBudget =
-  min(
-    providerInputCap 或 +inf,
-    maxContextTokens
-      - reservedOutputTokens
-      - reasoningReserveTokens
-      - safetyMarginTokens
-  )
-```
-
-正式自动压缩阈值：
-
-```text
-autoCompactTriggerTokens =
-  effectiveInputBudget - autoCompactBufferTokens
-```
-
-其中 `plannerInputUsageRatio = estimatedPlannerInputTokens / autoCompactTriggerTokens` 是当前唯一正式主指标。
-
-补充说明：
-
-- `maxContextTokens`
-  - 取自 `ResolvedModelBudget.maxContextTokens`
-  - 即 capability `contextWindowTotal` 优先，缺省时回退到 policy `maxContextTokens`
-- `effectiveInputBudget`
-  - 由 capability `maxInputTokens` 与 policy 保留区共同裁剪得出
-- `shouldCompact`
-  - 现在严格由 `totalInputTokens >= autoCompactTriggerTokens` 判断
-- `capabilitySource`
-  - 会随 `SessionPlannerBudgetEvaluation` 一起输出，供 inspector/UI 显示当前预算事实来自 local override、provider metadata、catalog 还是 built-in fallback
-
-### SessionSummaryService
-
-负责把较早历史整理为稳定摘要。
-
-当前使用 Claude 风格 continuation summary prompt：
-
-- 输出要求包含 `<analysis>...</analysis>` 与 `<summary>...</summary>`
-- 持久化时只保留 `<summary>` body
-- summary 仍按一整块原始文本存储，不做字段级结构化解析
-
-### SessionContextSnapshotRepository
-
-负责读取与写入 `session_context_snapshots`。
-
-第一版只关心每个 `group` 的最近有效 snapshot。
-
-### SessionContextInspectorService
-
-负责把当前会话的真实上下文窗口整理为 UI 可见快照。
-
-输出重点包括：
-
-- `plannerInputUsageRatio`
-- 占总上下文窗口的比例
-- 占 effective input budget 的比例
-- planner 可见 segment 拆解
-- `reserved output`、`reasoning reserve`、`safety margin`、`free headroom`
-- 当前是否已经触发历史压缩
-- 当前 budget capability source
-
-UI 约束：
-
-- composer 小圆环与颜色分级只看 `plannerInputUsageRatio`
-- `totalWindowUsageRatio` 与 `effectiveInputUsageRatio` 只在 bottom sheet 中作为诊断值展示
-
-## 存储模型
-
-`session_context_snapshots` 字段：
-
-- `group_id`
-- `summary_text`
-- `covered_until_turn_id`
-- `covered_until_event_id`
-- `estimated_tokens`
-- `created_at`
-- `updated_at`
-
-其中：
-
-- `covered_until_turn_id` 用来定义 snapshot 已覆盖到哪个 turn
-- `covered_until_event_id` 允许同一 turn 内只覆盖到某个 event 前缀
-
-构建 working set 时：
-
-- `covered_until_turn_id` 之前的 whole turns 不再进入 planner
-- 若当前 turn 命中 `covered_until_turn_id` 且存在 `covered_until_event_id`，只读取该 turn 的后缀事件
-
-## 压缩触发
-
-压缩的主触发器是 `totalInputTokens >= autoCompactTriggerTokens`，而不是固定消息数或固定 turn 数。
-
-执行顺序：
-
-1. 估算 system prompt、runtime user context、snapshot、recent working set、当前 turn transcript 的 token
-2. 与 `effectiveInputBudget` / `autoCompactTriggerTokens` 比较
-3. 若 completed history 已足够缓解压力，则先滚动 summary 压缩历史
-4. 若压力仍然来自当前 active turn，则把“snapshot 后的 recent completed turns + 当前 turn 到边界 event 为止的 planner-visible 前缀”压成新的 summary
-5. 旧 turn 以 `completed + stopReason=auto_compacted_continue` 收口，并立即创建 summary-only continuation turn 自动续跑
-
-## 为什么删除旧 context strategy
-
-旧的 `context_strategies.dart` / `MessageContextStrategy` 只适用于“从单一历史消息列表中裁剪消息”的旧模型。
-
-它已经无法正确表达当前架构的关键问题：
-
-- UI 消息与模型输入分离
-- tool / interaction 事件需要投影而不是原样回填
-- 压缩边界应按 turn/交互闭环保护
-- 压缩必须由 token 预算驱动
-- 历史摘要需要独立持久化，不应混入 UI 时间线
-
-因此旧策略已退役，不应重新引入。
-
-## 实施约束
-
-- 新增上下文逻辑时，优先扩展 `SessionContext*` 服务，而不是把逻辑塞回 `ChatService`
-- 若需要新的上下文事件投影规则，先改 `SessionContextProjector`
-- 若需要新的压缩判断，先改 `SessionTokenBudgetService`
-- 若引入新等待态或 resumable interaction，必须同时考虑其是否进入 Session 上下文
+[窗口选择与预算](../../test/services/session_context_service_test.dart)、[当前轮压缩](../../test/services/session_context_service_active_turn_compaction_test.dart)、[摘要绑定](../../test/services/session_summary_binding_test.dart)、[中断历史](../../test/services/interrupted_turn_context_test.dart)、[接续轮恢复](../../test/services/turn_harness_auto_compaction_restart_test.dart)和[上下文检查](../../test/services/session_context_inspector_service_test.dart)分别验证上述边界。

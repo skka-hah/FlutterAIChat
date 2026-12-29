@@ -60,6 +60,7 @@ class MarkdownCalloutBlock extends StatelessWidget {
                   Text(
                     label,
                     style: AppTypography.uiStyle(
+                      context: context,
                       color: tone.headerColor,
                       fontSize: 11.5,
                       height: 1.15,
@@ -74,9 +75,10 @@ class MarkdownCalloutBlock extends StatelessWidget {
                         trimmedTitle,
                         overflow: TextOverflow.ellipsis,
                         style: AppTypography.documentStyle(
+                          context: context,
                           color: tone.titleColor,
-                          fontSize: 12.8,
-                          height: 1.2,
+                          fontSize: 14,
+                          height: 1.5,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -88,9 +90,10 @@ class MarkdownCalloutBlock extends StatelessWidget {
               const SizedBox(height: 7),
               DefaultTextStyle.merge(
                 style: AppTypography.documentStyle(
+                  context: context,
                   color: tone.bodyColor,
-                  fontSize: 13,
-                  height: 1.5,
+                  fontSize: 15,
+                  height: 23 / 15,
                 ),
                 child: child,
               ),

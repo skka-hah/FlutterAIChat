@@ -8,7 +8,6 @@ import '../../../utils/logger.dart';
 import '../api_protocol_resolver.dart';
 import '../llm_config.dart';
 import '../llm_usage_extractor.dart';
-import '../streaming_message_event.dart';
 import 'anthropic_stream_event_adapter.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';
@@ -64,6 +63,7 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
     required Duration overallTimeout,
+    Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as AnthropicMessagesRequestSpec;
     final payload = <String, dynamic>{
@@ -77,12 +77,13 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     };
     final streamedResponse = await (_httpClient ?? http.Client())
         .send(
-          http.Request(
+          http.AbortableRequest(
             'POST',
-            ApiProtocolResolver().buildRequestUri(
+            const ApiProtocolResolver().buildRequestUri(
               runtimeConfig.apiUrl,
               ApiStyle.anthropicMessages,
             ),
+            abortTrigger: abortTrigger,
           )
             ..headers.addAll(headers)
             ..body = jsonEncode(payload),
@@ -180,25 +181,13 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     return anthropic.AnthropicClient(
       config: anthropic.AnthropicConfig(
         authProvider: anthropic.ApiKeyProvider(runtimeConfig.apiKey),
-        baseUrl: _normalizeBaseUrl(runtimeConfig.apiUrl),
+        baseUrl: const ApiProtocolResolver().buildSdkBaseUrl(
+          runtimeConfig.apiUrl,
+          ApiStyle.anthropicMessages,
+        ),
         timeout: timeout,
       ),
       httpClient: _httpClient,
     );
-  }
-
-  String _normalizeBaseUrl(String apiUrl) {
-    final uri = Uri.parse(apiUrl.trim());
-    if (uri.path.endsWith('/v1/messages')) {
-      final basePath = uri.path.substring(
-        0,
-        uri.path.length - '/v1/messages'.length,
-      );
-      return uri
-          .replace(path: basePath, query: null, fragment: null)
-          .toString()
-          .replaceFirst(RegExp(r'/$'), '');
-    }
-    return apiUrl.trim().replaceFirst(RegExp(r'/$'), '');
   }
 }
