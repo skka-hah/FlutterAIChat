@@ -95,7 +95,7 @@ void main() {
     expect(await repository.getDisabledSkillIds(), {'papers'});
     expect(tester.widget<AppCompactSwitch>(toggle).value, isFalse);
     expect(find.text('已启用 0 / 1'), findsOneWidget);
-    expect(find.text('0/1'), findsOneWidget);
+    expect(find.text('0/1 已启用'), findsOneWidget);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(await repository.getDisabledSkillIds(), isEmpty);
