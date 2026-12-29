@@ -17,13 +17,18 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 - 诊断、改版、检查改动和交付前验证，读[设计评审与验证](references/review.md)。按影响范围选择实际场景。
 - 移动端默认以主流手机、常用字号和高频操作为设计与验收依据。优先解决日常操作中多余的步骤、信息拥挤和大片浪费的空间。特殊尺寸按实际问题补测，不为极端组合牺牲常用布局。
 
+## 全产品设计基准
+
+- **组件和交互以 [shadcn/ui](https://ui.shadcn.com/docs/components) 为参考。** 选用、开发和评审控件时，先按用户意图确定组件角色，再对照其结构、状态、焦点、键盘操作和退出行为。列出可执行的命令参考 Dropdown Menu，从几个选项中选择一个值参考 Select，确认不可逆操作参考 Alert Dialog。
+- **视觉以 Claude 为参考。** 从整页阅读体验判断层次。用微暖中性的阅读面、清晰的字重差异、紧凑的组内间距和充足的组间留白组织内容。强调色留给当前值、重要状态和主操作。避免用嵌套卡片、厚描边、重阴影或装饰性模糊区分内容。
+- **实现优先复用项目的 Flutter 共享控件。** 已有对应控件时沿用其交互与主题。缺少共用能力时先扩展共享控件并补行为测试。将桌面示例适配为移动触区、系统字号、安全区和原生返回手势，具体取舍以平台可用性、无障碍和项目规范为准。
+
 ## 所有页面共用
 
-- 沿用 Claude 风格的微暖白阅读面与 shadcn/ui 的组件分工。用排版、组内紧凑与组间留白、表面明度和少量强调色建立层次。不要仅靠换色、嵌套卡片、厚描边、重阴影或装饰性模糊做改版。
 - 从 `context.appThemeSpec` 读取语义色和 `AppSpacing`、`AppRadius`、`AppMotion`。公共默认值在 `AppComponentTheme` 组装。主题预览按目录生成，内置 Claude 和 Olive Paper 都是浅色。不得写死主题数量或按主题名称分支。新增语义先补主题定义。
 - 排版用 `AppTypography` 的 `documentStyle`、`uiStyle`、`codeStyle`。沿用打包的 Anthropic Sans、Noto Sans CJK SC 和 JetBrains Mono，尊重系统字号。长文本、混排、空值和错误都要看实际换行。
 - 展示字体适用于新对话问候等少量关键标题。首页用 `AppTypography.welcomeStyle`。保留真实文字、标题语义和系统字号，文字颜色随主题。按钮、设置与长文继续使用各自的常规字体。扩展展示文案时检查字体子集覆盖范围、授权和回退。
-- 优先复用 `lib/widgets/shared/`，共享控件只收数据和回调。会话、权限、路由、模型和任务调度交给对应页面、provider 或 controller。系统 Liquid Glass 仅用于支持它的 iOS 浮动导航，内容保持可读实底。
+- `lib/widgets/shared/` 的共享控件只收数据和回调。会话、权限、路由、模型和任务调度交给对应页面、provider 或 controller。系统 Liquid Glass 仅用于支持它的 iOS 浮动导航，内容保持可读实底。
 
 ## 操作与图标
 
