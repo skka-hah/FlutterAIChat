@@ -17,6 +17,7 @@ import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -274,6 +275,60 @@ void main() {
     await _tapEffortEnd(tester, high: true);
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
         'high');
+  });
+
+  testWidgets('cancelled slider drags restore the saved effort',
+      (tester) async {
+    final scope = await _pump(tester);
+    await _tap(tester, _picker);
+    expect(find.text('自动'), findsOneWidget);
+    final slider = tester.getRect(_effortSlider);
+    final gesture = await tester.startGesture(slider.center);
+    await gesture.moveTo(slider.centerRight - const Offset(4, 0));
+    await tester.pump();
+    expect(find.text('最高'), findsOneWidget);
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(find.text('自动'), findsOneWidget);
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+
+    await _tapEffortEnd(tester, high: true);
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'max');
+    tester
+        .widget<FocusableActionDetector>(find.descendant(
+            of: _effortSlider, matching: find.byType(FocusableActionDetector)))
+        .focusNode!
+        .requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'xhigh');
+  });
+
+  testWidgets('a second touch does not discard a completed reasoning drag',
+      (tester) async {
+    final scope = await _pump(tester);
+    await _tap(tester, _picker);
+    final slider = tester.getRect(_effortSlider);
+    final drag = await tester.startGesture(slider.center);
+    await drag.moveTo(slider.centerRight - const Offset(4, 0));
+    await tester.pump();
+    expect(find.text('最高'), findsOneWidget);
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+
+    final second =
+        await tester.startGesture(slider.centerLeft + const Offset(4, 0));
+    await drag.up();
+    await tester.pump();
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'max');
   });
 
   testWidgets(

@@ -166,6 +166,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   bool _savingEffort = false;
   bool _effortError = false;
   int? _previewLevel;
+  final _effortPointers = <int>{};
   String _query = '';
 
   Future<void> _setEffort(ChatModelSelection displayed, String effort) async {
@@ -229,22 +230,39 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ],
             ),
           ),
-          Semantics(
-            label: '推理强度',
-            child: Slider(
-              key: const ValueKey('chat-model-reasoning-slider'),
-              value: index.toDouble(),
-              max: (levels.length - 1).toDouble(),
-              divisions: levels.length - 1,
-              semanticFormatterCallback: (value) =>
-                  _effortLabel(levels[value.round()]),
-              onChanged: enabled
-                  ? (value) => setState(() => _previewLevel = value.round())
-                  : null,
-              onChangeEnd: enabled
-                  ? (value) =>
-                      unawaited(_setEffort(selection, levels[value.round()]))
-                  : null,
+          Listener(
+            onPointerDown: (event) => _effortPointers.add(event.pointer),
+            onPointerUp: (event) => _effortPointers.remove(event.pointer),
+            onPointerCancel: (event) {
+              // Slider reports cancellation through onChangeEnd. Keep this
+              // pointer present until the recognizer has handled the event.
+              scheduleMicrotask(() => _effortPointers.remove(event.pointer));
+              if (mounted && _previewLevel != null) {
+                setState(() => _previewLevel = null);
+              }
+            },
+            child: Semantics(
+              label: '推理强度',
+              child: Slider(
+                key: const ValueKey('chat-model-reasoning-slider'),
+                value: index.toDouble(),
+                max: (levels.length - 1).toDouble(),
+                divisions: levels.length - 1,
+                semanticFormatterCallback: (value) =>
+                    _effortLabel(levels[value.round()]),
+                onChanged: enabled
+                    ? (value) => setState(() => _previewLevel = value.round())
+                    : null,
+                onChangeEnd: enabled
+                    ? (value) {
+                        if (_effortPointers.isNotEmpty) {
+                          setState(() => _previewLevel = null);
+                          return;
+                        }
+                        unawaited(_setEffort(selection, levels[value.round()]));
+                      }
+                    : null,
+              ),
             ),
           ),
           if (_effortError)
