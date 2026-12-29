@@ -49,16 +49,18 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
   DshDebugConnection? get _connection => _ref.read(dshDebugConnectionProvider);
 
   /// Persist only the embedded host key, independently of model credentials.
-  Future<void> saveKey(String value) async {
-    if (state.pending) return;
+  Future<bool> saveKey(String value) async {
+    if (state.pending) return false;
     state = DshSettingsAction.saving;
     try {
       await _ref.read(dshSettingsRepositoryProvider).setDshApiKey(value);
-      if (!mounted) return;
+      if (!mounted) return false;
       _ref.invalidate(dshApiKeyProvider);
       state = DshSettingsAction.idle;
+      return true;
     } catch (_) {
       if (mounted) state = DshSettingsAction.saveFailed;
+      return false;
     }
   }
 

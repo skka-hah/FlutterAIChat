@@ -1,6 +1,7 @@
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/settings/settings_activity.dart';
 import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_summary_group.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';

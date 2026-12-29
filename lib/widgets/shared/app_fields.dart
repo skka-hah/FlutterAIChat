@@ -17,6 +17,7 @@ class AppTextInputField extends StatelessWidget {
     this.keyboardType,
     this.textInputAction,
     this.obscureText = false,
+    this.enabled = true,
     this.errorText,
   });
 
@@ -35,6 +36,9 @@ class AppTextInputField extends StatelessWidget {
   /// Conceals credentials and disables keyboard suggestions for this field.
   final bool obscureText;
 
+  /// Locks editing while the submitted value is being saved.
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     return _Field(
@@ -49,6 +53,7 @@ class AppTextInputField extends StatelessWidget {
             keyboardType: keyboardType,
             textInputAction: textInputAction,
             obscureText: obscureText,
+            enabled: enabled,
             autocorrect: !obscureText,
             enableSuggestions: !obscureText,
             style: context.uiType(14),

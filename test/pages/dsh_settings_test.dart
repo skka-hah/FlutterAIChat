@@ -31,14 +31,16 @@ void main() {
     double scale = 1,
     AppThemeSpec? theme,
     bool reduced = false,
+    bool useNativeCredentialStore = false,
   }) async {
     await tester.binding.setSurfaceSize(Size(width, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
     final scope = ProviderContainer(overrides: [
       ...labsOverrides(),
-      dshSettingsRepositoryProvider
-          .overrideWithValue(_MemoryDshSettingsRepository()),
+      if (!useNativeCredentialStore)
+        dshSettingsRepositoryProvider
+            .overrideWithValue(_MemoryDshSettingsRepository()),
       sharedPreferencesProvider
           .overrideWithValue(await SharedPreferences.getInstance()),
       dshAndroidHostStatusProvider.overrideWith((ref) async => host),
@@ -330,6 +332,53 @@ void main() {
     expect(calls, ['start', 'stop']);
     expect(scope.read(dshDebugConnectionProvider), isNull);
     expect(scope.read(dshSettingsControllerProvider), DshSettingsAction.idle);
+  });
+
+  testWidgets('unreadable credentials can be retried or replaced in place',
+      (tester) async {
+    const channel = MethodChannel('ai_chat/dsh_android_host');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var reads = 0;
+    var writes = 0;
+    String? stored;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readCredential') {
+        reads++;
+        if (stored == null) throw PlatformException(code: 'credential_failed');
+        return stored;
+      }
+      expect(call.method, 'writeCredential');
+      if (++writes == 1) throw PlatformException(code: 'credential_failed');
+      stored = call.arguments as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pumpLabs(tester,
+        host: DshHostStatus.ready, useNativeCredentialStore: true);
+    await tap(tester, overview);
+    expect(tester.widget<TextButton>(start).onPressed, isNull);
+    await tap(tester, find.text('重试读取'));
+    expect(reads, 2);
+    await tap(tester, find.text('重新输入密钥'));
+    final field = find.byType(TextField);
+    expect(tester.widget<TextField>(field).controller?.text, isEmpty);
+    expect(tester.widget<TextField>(field).obscureText, isTrue);
+    await tap(tester, find.text('保存'));
+    expect(find.text('请输入新密钥'), findsOneWidget);
+    expect(writes, 0);
+    await tester.enterText(field, ' replacement ');
+    await tap(tester, find.text('保存'));
+    expect(
+        find.descendant(
+          of: find.byType(AppBottomSheetScaffold),
+          matching: find.text('密钥保存失败，请重试'),
+        ),
+        findsOneWidget);
+    expect(tester.widget<TextField>(field).controller?.text, ' replacement ');
+    await tap(tester, find.text('保存'));
+    expect(stored, 'replacement');
+    expect(find.text('已设置'), findsOneWidget);
+    expect(tester.widget<TextButton>(start).onPressed, isNotNull);
   });
 
   testWidgets('key editing is separate from starting and stopping the host',

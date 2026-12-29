@@ -1,6 +1,6 @@
 part of 'dsh_settings.dart';
 
-enum _Editor { remote, apiKey }
+enum _Editor { remote, apiKey, replacementKey }
 
 /// Connection, credential entry and verification share one sheet. The editor
 /// owns only its draft and leaves both the connection and preference untouched
@@ -35,16 +35,13 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
         ? _CredentialForm(
             editor: editor,
             initial:
-                editor == _Editor.remote ? '' : credential?.valueOrNull ?? '',
+                editor == _Editor.apiKey ? credential?.valueOrNull ?? '' : '',
             onCancel: () => _edit(null),
             onConnect: (connection) {
               _edit(null);
               actions.connect(connection);
             },
-            onSaveKey: (value) {
-              _edit(null);
-              actions.saveKey(value);
-            },
+            onSaveKey: actions.saveKey,
           )
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -95,6 +92,8 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final available = !status.action.pending;
+    final readingKey = credential?.isLoading == true;
+    final keyUnreadable = credential?.hasError == true && !readingKey;
     final keyMessage = status.action == DshSettingsAction.saving ||
         status.action == DshSettingsAction.saveFailed;
     return [
@@ -127,9 +126,7 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
                     key: const ValueKey('dsh-embedded-start'),
                     onPressed: status.action == DshSettingsAction.starting
                         ? actions.cancelStart
-                        : available &&
-                                credential?.hasValue == true &&
-                                credential?.hasError == false
+                        : available && !readingKey && credential?.asData != null
                             ? actions.start
                             : null,
                     style: TextButton.styleFrom(
@@ -145,28 +142,46 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
           if (status.hostIssue == null)
             SettingsRow(
               title: 'DeepSeek API Key',
-              subtitle: credential?.hasError == true
-                  ? '无法读取密钥，点击重试'
-                  : keyMessage
-                      ? status.actionMessage
-                      : null,
-              leading: status.action == DshSettingsAction.saving
+              subtitle: keyMessage ? status.actionMessage : null,
+              leading: status.action == DshSettingsAction.saving || readingKey
                   ? _working
                   : const Icon(Icons.key_rounded),
               trailing: Text(
-                  credential?.isLoading == true
+                  readingKey
                       ? '读取中'
-                      : credential?.hasError == true
+                      : keyUnreadable
                           ? '读取失败'
                           : (credential?.valueOrNull ?? '').isEmpty
                               ? '未设置'
                               : '已设置',
                   style: context.captionStyle),
-              onTap: !available || credential?.isLoading == true
+              onTap: !available || readingKey || keyUnreadable
                   ? null
-                  : credential?.hasError == true
-                      ? () => ref.invalidate(dshApiKeyProvider)
-                      : () => _edit(_Editor.apiKey),
+                  : () => _edit(_Editor.apiKey),
+            ),
+          if (keyUnreadable)
+            Padding(
+              padding: EdgeInsets.fromLTRB(gap.lg, 0, gap.lg, gap.xs),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Wrap(
+                  spacing: gap.xs,
+                  children: [
+                    TextButton(
+                      onPressed: available
+                          ? () => ref.invalidate(dshApiKeyProvider)
+                          : null,
+                      child: const Text('重试读取'),
+                    ),
+                    TextButton(
+                      onPressed: available
+                          ? () => _edit(_Editor.replacementKey)
+                          : null,
+                      child: const Text('重新输入密钥'),
+                    ),
+                  ],
+                ),
+              ),
             ),
         ],
       ),
@@ -265,7 +280,7 @@ class _CredentialForm extends StatefulWidget {
   final String initial;
   final VoidCallback onCancel;
   final ValueChanged<DshDebugConnection> onConnect;
-  final ValueChanged<String> onSaveKey;
+  final Future<bool> Function(String) onSaveKey;
 
   @override
   State<_CredentialForm> createState() => _CredentialFormState();
@@ -276,7 +291,9 @@ class _CredentialFormState extends State<_CredentialForm> {
   final _focus = FocusNode();
   String? _error;
   String? _origin;
+  bool _saving = false;
   bool get _remote => widget.editor == _Editor.remote;
+  bool get _replacing => widget.editor == _Editor.replacementKey;
 
   @override
   void initState() {
@@ -307,10 +324,28 @@ class _CredentialFormState extends State<_CredentialForm> {
     });
   }
 
-  void _apply() {
-    if (ModalRoute.isCurrentOf(context) != true) return;
+  Future<void> _apply() async {
+    if (_saving || ModalRoute.isCurrentOf(context) != true) return;
     if (!_remote) {
-      widget.onSaveKey(_input.text.trim());
+      final value = _input.text.trim();
+      if (_replacing && value.isEmpty) {
+        setState(() => _error = '请输入新密钥');
+        return;
+      }
+      setState(() {
+        _saving = true;
+        _error = null;
+      });
+      final saved = await widget.onSaveKey(value);
+      if (!mounted) return;
+      if (saved) {
+        widget.onCancel();
+      } else {
+        setState(() {
+          _saving = false;
+          _error = '密钥保存失败，请重试';
+        });
+      }
       return;
     }
     try {
@@ -333,6 +368,7 @@ class _CredentialFormState extends State<_CredentialForm> {
           hintText: _remote ? '粘贴含令牌的启动地址' : '输入密钥',
           controller: _input,
           focusNode: _focus,
+          enabled: !_saving,
           obscureText: true,
           onChanged: _remote ? _preview : null,
           textInputAction: TextInputAction.done,
@@ -347,7 +383,11 @@ class _CredentialFormState extends State<_CredentialForm> {
                 style: context.uiType(14, weight: FontWeight.w600)),
           ),
         Text(
-          _remote ? '仅连接可信宿主，对话将保存在远端。' : '仅用于端内 DSH。留空使用宿主已有凭据。',
+          _remote
+              ? '仅连接可信宿主，对话将保存在远端。'
+              : _replacing
+                  ? '保存后替换无法读取的密钥，仅用于端内 DSH。'
+                  : '仅用于端内 DSH。留空使用宿主已有凭据。',
           style: context.captionStyle,
         ),
         SizedBox(height: gap.lg),
@@ -355,11 +395,15 @@ class _CredentialFormState extends State<_CredentialForm> {
           children: [
             Expanded(
                 child: TextButton(
-                    onPressed: widget.onCancel, child: const Text('取消'))),
+                    onPressed: _saving ? null : widget.onCancel,
+                    child: const Text('取消'))),
             SizedBox(width: gap.xs),
             Expanded(
                 child: FilledButton(
-                    onPressed: _apply, child: Text(_remote ? '应用' : '保存'))),
+                    onPressed: _saving ? null : _apply,
+                    child: _saving
+                        ? const SettingsActivity(label: '正在保存密钥')
+                        : Text(_remote ? '应用' : '保存'))),
           ],
         ),
       ],
