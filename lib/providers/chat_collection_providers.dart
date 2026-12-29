@@ -35,6 +35,10 @@ final visibleMessagesProvider = Provider<List<ChatMessage>>((ref) {
       ref.watch(messagesProvider);
 });
 
+/// Invalidates open file catalogs when an older attachment is removed.
+final removedAttachmentRevisionProvider =
+    StateProvider.family<int, int>((ref, groupId) => 0);
+
 final selectedMessagesNotifierProvider = Provider<MessagesNotifier>((ref) {
   return ref.watch(
       messagesForGroupProvider(ref.watch(currentGroupProvider)?.id).notifier);
@@ -181,6 +185,10 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
         canDelete: () => _canDelete() && removablePair(pair.question) == pair,
       );
       if (!committed || !mounted) return committed;
+      if (pair.question.attachments.isNotEmpty ||
+          pair.answer.attachments.isNotEmpty) {
+        _ref.read(removedAttachmentRevisionProvider(groupId).notifier).state++;
+      }
       _removeDeletedPair(groupId, deleted);
       return true;
     } catch (_) {

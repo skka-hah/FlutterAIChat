@@ -52,10 +52,16 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         version: 20,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
-        onOpen: (db) => db.execute(
-          'CREATE INDEX IF NOT EXISTS idx_messages_group_time '
-          'ON messages(group_id, timestamp, id)',
-        ),
+        onOpen: (db) async {
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_messages_group_time '
+            'ON messages(group_id, timestamp, id)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id '
+            'ON message_attachments(message_id)',
+          );
+        },
         onCreate: (Database db, int version) async {
           Logger.i(_tag, '创建数据库表...');
           // 创建分组表
@@ -155,6 +161,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             );
           }
           if (oldVersion < 20) {
+            await _createMessageAttachmentsTable(db);
             await _createSessionRuntimeConfigTable(db);
             final columns =
                 await db.rawQuery('PRAGMA table_info(session_runtime_configs)');
@@ -1188,6 +1195,67 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       ));
     }
     return rows;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> conversationAttachmentRows(
+      int groupId) async {
+    final db = await database;
+    return db.rawQuery('''
+      SELECT a.*, m.role AS owner_role, m.timestamp AS owner_timestamp
+      FROM messages m
+      JOIN message_attachments a ON a.message_id = m.id
+      WHERE m.group_id = ? AND a.status = ?
+        AND (m.role = 'user' OR (m.role = 'assistant' AND m.content_type = ?))
+      ORDER BY a.created_at, a.id
+    ''', [
+      groupId,
+      ChatAttachmentStatus.ready.name,
+      MessageContentType.toolResult.wireName,
+    ]);
+  }
+
+  @override
+  Stream<Map<String, dynamic>> historyToolResults(
+    int groupId, {
+    required Set<String> toolNames,
+    Set<String> payloadValues = const {},
+    bool includeOpeningMessage = false,
+  }) async* {
+    if (toolNames.isEmpty) return;
+    final db = await database;
+    final names = LocalChatHistory.historyPayloadTokens(toolNames);
+    final values = LocalChatHistory.historyPayloadTokens(payloadValues);
+    final nameFilter =
+        names.map((_) => 'instr(m.payload_json, ?) > 0').join(' OR ');
+    final valueFilter =
+        values.map((_) => 'instr(m.payload_json, ?) > 0').join(' OR ');
+    final opening = includeOpeningMessage
+        ? '''
+      , (SELECT u.id FROM messages u
+         WHERE u.group_id = m.group_id AND u.role = 'user'
+           AND u.timestamp <= m.timestamp
+           AND (u.timestamp != m.timestamp OR u.id < m.id)
+         ORDER BY u.timestamp DESC, u.id DESC LIMIT 1) AS opening_message_id
+      '''
+        : '';
+    final cursor = await db.rawQueryCursor('''
+      SELECT m.id, m.role, m.status, m.content_type, m.timestamp,
+        '' AS text, m.payload_json $opening
+      FROM messages m
+      WHERE m.group_id = ? AND m.role = 'assistant' AND m.content_type = ?
+        AND ($nameFilter)
+        ${values.isEmpty ? '' : 'AND ($valueFilter)'}
+      ORDER BY m.timestamp, m.id
+    ''', [groupId, MessageContentType.toolResult.wireName, ...names, ...values],
+        bufferSize: 32);
+    try {
+      while (await cursor.moveNext()) {
+        yield cursor.current;
+      }
+    } finally {
+      await cursor.close();
+    }
   }
 
   @override

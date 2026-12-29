@@ -34,9 +34,34 @@ class _Gallery extends Fake implements ChatAttachmentGallerySaveService {
       result.future;
 }
 
+class _CountingStorage extends WebChatStorage {
+  _CountingStorage(super.preferences);
+  var fileReads = 0;
+  Completer<void>? nextFileRead;
+
+  @override
+  Stream<Map<String, dynamic>> historyToolResults(
+    int groupId, {
+    required Set<String> toolNames,
+    Set<String> payloadValues = const {},
+    bool includeOpeningMessage = false,
+  }) async* {
+    if (toolNames.contains('create_visualization') && payloadValues.isEmpty) {
+      fileReads++;
+      await nextFileRead?.future;
+    }
+    yield* super.historyToolResults(
+      groupId,
+      toolNames: toolNames,
+      payloadValues: payloadValues,
+      includeOpeningMessage: includeOpeningMessage,
+    );
+  }
+}
+
 void main() {
   const internal = 'ws_20330223_123def';
-  late WebChatStorage storage;
+  late _CountingStorage storage;
   late ChatGroup group;
   late ProviderContainer container;
 
@@ -45,7 +70,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    storage = WebChatStorage(await SharedPreferences.getInstance());
+    storage = _CountingStorage(await SharedPreferences.getInstance());
     final id = await storage
         .insertGroup(ChatGroup(title: '笔记', workspaceId: internal));
     group = (await storage.getGroupById(id))!;
@@ -97,11 +122,13 @@ void main() {
     expect(container.exists(conversationFilesProvider(group.id!)), isFalse);
     final files = find.byKey(const ValueKey('header-conversation-files'));
     expect(tester.getSize(files).shortestSide, greaterThanOrEqualTo(44));
-    expect(tester.getCenter(find.byKey(const ValueKey('chat-top-model-chip'))).dx,
+    expect(
+        tester.getCenter(find.byKey(const ValueKey('chat-top-model-chip'))).dx,
         160);
     await tester.tap(files);
     await tester.pumpAndSettle();
-    expect(tester.state<ScaffoldState>(find.byType(Scaffold).first).isDrawerOpen,
+    expect(
+        tester.state<ScaffoldState>(find.byType(Scaffold).first).isDrawerOpen,
         isFalse);
     expect(find.text('这段对话里还没有文件'), findsOneWidget);
     expect(find.textContaining(internal), findsNothing);
@@ -245,6 +272,55 @@ void main() {
     expect(find.byType(ActionMark), findsNothing);
     expect(find.text('这段对话里还没有文件'), findsOneWidget);
     expect(calls, 2);
+  });
+
+  testWidgets('read-only results leave the sheet alone and reload keeps rows',
+      (tester) async {
+    Future<void> append(String tool, String file,
+        {String status = 'success', bool publish = true}) async {
+      final message = ChatMessage(
+        role: MessageRole.assistant,
+        text: tool,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.toolResult,
+        payloadJson: {
+          'toolName': tool,
+          'status': status,
+          'data': {'filePath': '/workspaces/$internal/$file'},
+        },
+      );
+      await tester.runAsync(() async {
+        message.id = await storage.insertMessage(message, group.id!);
+      });
+      if (publish) {
+        container
+            .read(messagesForGroupProvider(group.id).notifier)
+            .addMessage(message);
+      }
+    }
+
+    await append('Write', 'first.md', publish: false);
+    await openChat(tester);
+    await tester.tap(find.byTooltip('对话文件'));
+    await tester.pumpAndSettle();
+    expect(inFiles(find.text('first.md')), findsOneWidget);
+    expect(storage.fileReads, 1);
+
+    await append('Read', 'first.md');
+    await append('Write', 'not-written.md', status: 'failure');
+    await tester.pumpAndSettle();
+    expect(storage.fileReads, 1);
+
+    storage.nextFileRead = Completer<void>();
+    await append('Write', 'second.md');
+    await tester.pump();
+    expect(storage.fileReads, 2);
+    expect(inFiles(find.text('first.md')), findsOneWidget);
+    expect(find.text('正在整理文件'), findsNothing);
+    storage.nextFileRead!.complete();
+    await tester.pumpAndSettle();
+    expect(inFiles(find.text('second.md')), findsOneWidget);
+    expect(inFiles(find.text('not-written.md')), findsNothing);
   });
 
   testWidgets(

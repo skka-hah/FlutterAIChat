@@ -74,6 +74,11 @@ void main() {
             },
             status: 'failure')),
         isFalse);
+    expect(
+        ApplicationLifecycle.affectsApplications(result(7, 'Delete', {
+          'filePath': '/workspaces/shared/notes.txt',
+        })),
+        isFalse);
   });
 
   test('edits coalesce per turn and keep the original instance', () {

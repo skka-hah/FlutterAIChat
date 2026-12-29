@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../models/chat_group.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
@@ -46,6 +48,24 @@ mixin LocalChatHistory implements ChatStorage {
     required int answerId,
     required bool Function() canDelete,
   });
+
+  /// Candidate tool results in timeline order.
+  /// The optional payload values narrow a lookup before decoding candidates.
+  /// Callers must still validate the actual keys and owning action.
+  Stream<Map<String, dynamic>> historyToolResults(
+    int groupId, {
+    required Set<String> toolNames,
+    Set<String> payloadValues = const {},
+    bool includeOpeningMessage = false,
+  });
+
+  /// Ready attachments and their persisted message role/time for this group.
+  Future<List<Map<String, dynamic>>> conversationAttachmentRows(int groupId);
+
+  /// Match encoded string literals as a prefilter only. Including their
+  /// quotation marks avoids matching an ID or tool name by substring.
+  static Iterable<String> historyPayloadTokens(Set<String> values) =>
+      values.map(jsonEncode);
 
   /// Fetch the first completed pairs or the closest pairs before a cursor.
   /// Both the turn and its opening message must precede the active request.

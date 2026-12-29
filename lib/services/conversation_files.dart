@@ -118,6 +118,55 @@ bool _isFilePath(String path) {
       !parts.skip(2).any((s) => s.isEmpty || s == '.' || s == '..');
 }
 
+const _fileToolNames = {
+  'create_visualization',
+  'create_application',
+  'generate_image',
+  'Write',
+  'Edit',
+  'Delete',
+};
+
+/// A persisted row that can change the conversation's file list.
+bool affectsConversationFiles(ChatMessage message) {
+  if (message.isUser) return message.attachments.isNotEmpty;
+  if (!_isFileToolResult(message)) return false;
+  final payload = message.payloadJson!;
+  final tool = payload['toolName'];
+  if (tool == 'generate_image') return true;
+  final data = payload['data'];
+  final source = tool == 'create_visualization' || tool == 'create_application';
+  final path = data is Map ? data[source ? 'sourcePath' : 'filePath'] : null;
+  return path is String && _isFilePath(path);
+}
+
+bool _isFileToolResult(ChatMessage message) =>
+    message.isAssistant &&
+    message.contentType == MessageContentType.toolResult &&
+    message.payloadJson?['status'] == ToolExecutionStatus.success.name &&
+    _fileToolNames.contains(message.payloadJson?['toolName']);
+
+typedef _FileOperation = ({ChatMessage message, ToolResult result});
+
+Stream<_FileOperation> _fileOperations(
+  LocalChatHistory history,
+  int groupId, {
+  Set<String> payloadValues = const {},
+  bool Function()? cancelled,
+}) async* {
+  await for (final row in history.historyToolResults(
+    groupId,
+    toolNames: _fileToolNames,
+    payloadValues: payloadValues,
+  )) {
+    if (cancelled?.call() == true) return;
+    final message = ChatMessage.fromMap(row);
+    if (!affectsConversationFiles(message)) continue;
+    final result = ToolResult.fromJson(message.payloadJson!);
+    if (!result.isSkipped) yield (message: message, result: result);
+  }
+}
+
 /// Local history is the source of ownership. Multiple conversations can
 /// share one storage directory, and the timeline only loads a recent page.
 Future<List<ConversationFile>> loadConversationFiles(
@@ -125,48 +174,91 @@ Future<List<ConversationFile>> loadConversationFiles(
   int groupId, {
   bool Function()? cancelled,
 }) async {
-  final group = await history.getGroupById(groupId);
-  if (group?.isLocal != true) return const [];
-  final operations = <ChatMessage>[];
-  final owners = <int, ({bool uploaded, DateTime time})>{};
-  await for (final row in history.historyRows(groupId: groupId)) {
-    if (cancelled?.call() == true) return const [];
-    final id = row['id'] as int;
-    if (row['role'] == MessageRole.user.name) {
-      owners[id] = (
-        uploaded: true,
-        time: DateTime.fromMillisecondsSinceEpoch(row['timestamp'] as int)
-      );
-    } else if (row['role'] == MessageRole.assistant.name &&
-        row['content_type'] == MessageContentType.toolResult.wireName) {
-      final message = ChatMessage.fromMap(row);
-      final payload = message.payloadJson;
-      if (payload?['status'] != ToolExecutionStatus.success.name) continue;
-      switch (payload?['toolName']) {
-        case 'generate_image':
-          owners[id] = (uploaded: false, time: message.timestamp);
-        case 'create_visualization' ||
-              'create_application' ||
-              'Write' ||
-              'Edit' ||
-              'Delete':
-          operations.add(message);
-      }
+  if ((await history.getGroupById(groupId))?.isLocal != true) return const [];
+  final operations = <_FileOperation>[];
+  final generated = <int>{};
+  await for (final operation
+      in _fileOperations(history, groupId, cancelled: cancelled)) {
+    if (operation.result.toolName == 'generate_image') {
+      generated.add(operation.message.id!);
+    } else {
+      operations.add(operation);
     }
   }
+  if (cancelled?.call() == true) return const [];
+  final lifecycle = ApplicationLifecycle.resolve(
+      operations.map((op) => op.message).toList(), groupId);
+  final files =
+      _replayFileOperations(operations, groupId, lifecycle: lifecycle);
+  final attachments = <String, ConversationFile>{};
+  for (final row in await history.conversationAttachmentRows(groupId)) {
+    if (cancelled?.call() == true) return const [];
+    final id = row['message_id'] as int;
+    final uploaded = row['owner_role'] == MessageRole.user.name;
+    if (!uploaded && !generated.contains(id)) continue;
+    final item = ChatAttachment.fromDatabaseMap(row);
+    final path = item.localPath;
+    if (path != null && path.isNotEmpty && !_isFilePath(path)) continue;
+    attachments[item.localId] = ConversationFile._(
+      name: p.posix.basename(item.fileName),
+      attachment: item,
+      updatedAt:
+          DateTime.fromMillisecondsSinceEpoch(row['owner_timestamp'] as int),
+      messageId: id,
+      uploaded: uploaded,
+    );
+  }
+  return [...files.values, ...attachments.values]..sort((a, b) {
+      final time = b.updatedAt.compareTo(a.updatedAt);
+      return time != 0 ? time : b.messageId.compareTo(a.messageId);
+    });
+}
 
-  // Replay only successful mutations in stable chronological order. An edit
-  // retains a visual's title. A delete followed by recreation starts afresh.
-  final lifecycle =
-      ApplicationLifecycle.resolve(operations.reversed.toList(), groupId);
+/// Revalidate one previously saved application at the point of execution.
+/// A single path includes parent directory deletions and same-path rewrites.
+Future<ConversationFile?> loadConversationApplication(
+  LocalChatHistory history, {
+  required int groupId,
+  required String sourcePath,
+  required String instanceId,
+  bool Function()? cancelled,
+}) async {
+  if (!_isFilePath(sourcePath) ||
+      (await history.getGroupById(groupId))?.isLocal != true) {
+    return null;
+  }
+  final directory = p.posix.dirname(sourcePath);
+  final operations = await _fileOperations(
+    history,
+    groupId,
+    payloadValues: {sourcePath, directory},
+    cancelled: cancelled,
+  ).toList();
+  if (cancelled?.call() == true) return null;
+  final file = _replayFileOperations(operations, groupId,
+      onlyPath: sourcePath)[sourcePath];
+  return file?.application?.instanceId == instanceId ? file : null;
+}
+
+Map<String, ConversationFile> _replayFileOperations(
+  List<_FileOperation> operations,
+  int groupId, {
+  ApplicationLifecycle? lifecycle,
+  String? onlyPath,
+}) {
   final files = <String, ConversationFile>{};
-  for (final message in operations.reversed) {
-    final result = ToolResult.fromJson(message.payloadJson!);
+  for (final (:message, :result) in operations) {
     final data = result.data;
     final visual = result.toolName == 'create_visualization';
     final app = result.toolName == 'create_application';
     final path = data[visual || app ? 'sourcePath' : 'filePath'];
     if (path is! String || !_isFilePath(path)) continue;
+    if (onlyPath != null &&
+        path != onlyPath &&
+        (result.toolName != 'Delete' || !p.posix.isWithin(path, onlyPath))) {
+      continue;
+    }
+    if (result.toolName == 'generate_image') continue;
     if (result.toolName == 'Delete') {
       files.removeWhere((key, _) => key == path || p.posix.isWithin(path, key));
       continue;
@@ -187,7 +279,7 @@ Future<List<ConversationFile>> loadConversationFiles(
           turnId: '${groupId}_${message.id}',
         );
         if (application == null) continue;
-        final current = lifecycle.instances[application.instanceId];
+        final current = lifecycle?.instances[application.instanceId];
         if (current != null) {
           application = application.withApplicationEntry(
             turnId: application.turnId,
@@ -231,31 +323,5 @@ Future<List<ConversationFile>> loadConversationFiles(
       uploaded: false,
     );
   }
-  if (cancelled?.call() == true) return const [];
-  // Query attachments once, after the message cursor closes. Generated images
-  // are persisted here too, so never decode a second copy from a tool result.
-  final attachments = <String, ConversationFile>{};
-  if (owners.isNotEmpty) {
-    for (final row
-        in await history.historyAttachmentRows(owners.keys.toSet())) {
-      final id = row['message_id'] as int;
-      final owner = owners[id];
-      if (owner == null) continue;
-      final item = ChatAttachment.fromDatabaseMap(row);
-      if (item.status != ChatAttachmentStatus.ready) continue;
-      final path = item.localPath;
-      if (path != null && path.isNotEmpty && !_isFilePath(path)) continue;
-      attachments[item.localId] = ConversationFile._(
-        name: p.posix.basename(item.fileName),
-        attachment: item,
-        updatedAt: owner.time,
-        messageId: id,
-        uploaded: owner.uploaded,
-      );
-    }
-  }
-  return [...files.values, ...attachments.values]..sort((a, b) {
-      final time = b.updatedAt.compareTo(a.updatedAt);
-      return time != 0 ? time : b.messageId.compareTo(a.messageId);
-    });
+  return files;
 }

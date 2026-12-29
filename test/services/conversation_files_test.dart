@@ -9,6 +9,7 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/conversation_files.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
@@ -216,6 +217,67 @@ void main() {
         final rewritten = (await loadConversationFiles(history, chat)).single;
         expect(rewritten.application, isNull);
         expect(rewritten.visual, isNull);
+      });
+
+      test('long history narrows the catalog and revalidates one source path',
+          () async {
+        const path = '$base/artifacts/notes.html';
+        const instance = '0123456789abcdef0123456789abcdef';
+        final other = await history
+            .insertGroup(ChatGroup(title: 'B', workspaceId: workspace));
+        final opening = await history.insertMessage(
+            ChatMessage(
+                role: MessageRole.user, text: 'Create', timestamp: time),
+            chat);
+        final creation = await result('create_application', {
+          'artifactId': 'notes',
+          'title': 'Notes',
+          'type': 'html',
+          'sourcePath': path,
+          'instanceId': instance,
+          'uses': ['chat'],
+        });
+        for (var i = 0; i < 120; i++) {
+          await history.insertMessage(
+              ChatMessage(
+                  role: MessageRole.user, text: 'Question $i', timestamp: time),
+              chat);
+          await history.insertMessage(
+              ChatMessage(
+                  role: MessageRole.assistant,
+                  text: 'Answer $i',
+                  timestamp: time),
+              chat);
+          await mutate('Read', path);
+          await mutate('Write', '$base/other-$i.md');
+        }
+        final latestUser = await history.insertMessage(
+            ChatMessage(role: MessageRole.user, text: 'Edit', timestamp: time),
+            chat);
+        final edited = await mutate('Edit', path);
+        await mutate('Delete', '$base/artifacts', owner: other);
+        expect(await history.historyRows(groupId: chat).length, 484);
+        const tools = {'create_application', 'Write', 'Edit', 'Delete'};
+        expect(await history.historyToolResults(chat, toolNames: tools).length,
+            122);
+        final candidates = await history.historyToolResults(chat,
+            toolNames: tools,
+            payloadValues: {path, '$base/artifacts'}).toList();
+        expect(candidates.map((row) => row['id']), [creation, edited]);
+
+        final lifecycle = await loadApplicationLifecycle(history, chat);
+        expect(lifecycle.entries[creation]?.turnId, '${chat}_$opening');
+        expect(lifecycle.instances[instance]?.turnId, '${chat}_$latestUser');
+        expect((await loadConversationFiles(history, chat)).length, 121);
+        Future<ConversationFile?> open(int owner, String appId) =>
+            loadConversationApplication(history,
+                groupId: owner, sourcePath: path, instanceId: appId);
+        expect((await open(chat, instance))?.messageId, edited);
+        expect(await open(other, instance), isNull);
+        expect(await open(chat, 'fedcba9876543210fedcba9876543210'), isNull);
+        await mutate('Delete', '$base/artifacts');
+        await mutate('Write', path);
+        expect(await open(chat, instance), isNull);
       });
 
       test('conversation files retain the saved JSX source and runtime',

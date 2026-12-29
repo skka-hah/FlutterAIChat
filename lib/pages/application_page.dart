@@ -157,12 +157,15 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       }
       final blocked =
           ref.read(appSettingsRepositoryProvider).getBlockedToolNames;
-      final files = await loadConversationFiles(history, owner,
-          cancelled: () => !mounted);
+      final file = await loadConversationApplication(
+        history,
+        groupId: owner,
+        sourcePath: projection.sourcePath,
+        instanceId: projection.instanceId!,
+        cancelled: () => !mounted,
+      );
       if (!mounted) return;
-      final file = files.singleWhere((entry) =>
-          entry.agentPath == projection.sourcePath &&
-          entry.application?.instanceId == projection.instanceId);
+      if (file == null) throw StateError('Unavailable application source');
       final saved = file.application!;
       final modules =
           ApplicationCapabilities.enabled(saved.uses, await blocked());

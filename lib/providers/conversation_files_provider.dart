@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/response/message_content_type.dart';
 import '../services/conversation_files.dart';
 import '../services/application/application_lifecycle.dart';
 import '../storage/local_chat_history.dart';
@@ -13,13 +12,9 @@ final conversationFilesProvider = FutureProvider.autoDispose
     .family<List<ConversationFile>, int>((ref, groupId) async {
   final storage = ref.watch(databaseProvider);
   if (storage is! LocalChatHistory) return const [];
-  ref.watch(messagesForGroupProvider(groupId).select((messages) => messages
-      .reversed
-      .where((message) =>
-          message.attachments.isNotEmpty ||
-          message.contentType == MessageContentType.toolResult)
-      .firstOrNull
-      ?.id));
+  ref.watch(removedAttachmentRevisionProvider(groupId));
+  ref.watch(messagesForGroupProvider(groupId).select((messages) =>
+      messages.reversed.where(affectsConversationFiles).firstOrNull));
   var disposed = false;
   ref.onDispose(() => disposed = true);
   return loadConversationFiles(storage, groupId, cancelled: () => disposed);
@@ -33,8 +28,7 @@ final applicationLifecycleProvider = FutureProvider.autoDispose
   ref.watch(messagesForGroupProvider(groupId).select((messages) => messages
       .reversed
       .where(ApplicationLifecycle.affectsApplications)
-      .firstOrNull
-      ?.id));
+      .firstOrNull));
   if (storage is! LocalChatHistory) return null;
   var disposed = false;
   ref.onDispose(() => disposed = true);

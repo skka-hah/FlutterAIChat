@@ -830,6 +830,65 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
           .toList();
 
   @override
+  Future<List<Map<String, dynamic>>> conversationAttachmentRows(
+      int groupId) async {
+    final owners = {
+      for (final row in await _groupMessages(groupId))
+        if (row['role'] == MessageRole.user.name ||
+            row['role'] == MessageRole.assistant.name &&
+                row['content_type'] == MessageContentType.toolResult.wireName)
+          row['id']: row,
+    };
+    return [
+      for (final attachment in await _readMessageAttachments())
+        if (attachment['status'] == ChatAttachmentStatus.ready.name)
+          if (owners[attachment['message_id']] case final owner?)
+            {
+              ...attachment,
+              'owner_role': owner['role'],
+              'owner_timestamp': owner['timestamp'],
+            },
+    ];
+  }
+
+  @override
+  Stream<Map<String, dynamic>> historyToolResults(
+    int groupId, {
+    required Set<String> toolNames,
+    Set<String> payloadValues = const {},
+    bool includeOpeningMessage = false,
+  }) async* {
+    if (toolNames.isEmpty) return;
+    final names = LocalChatHistory.historyPayloadTokens(toolNames).toList();
+    final values =
+        LocalChatHistory.historyPayloadTokens(payloadValues).toList();
+    final candidates = (await _groupMessages(groupId)).where((row) {
+      if (includeOpeningMessage && row['role'] == MessageRole.user.name) {
+        return true;
+      }
+      final payload = row['payload_json'];
+      return row['role'] == MessageRole.assistant.name &&
+          row['content_type'] == MessageContentType.toolResult.wireName &&
+          payload is String &&
+          names.any(payload.contains) &&
+          (values.isEmpty || values.any(payload.contains));
+    }).toList()
+      ..sort(_compareTimelineRows);
+    int? openingMessage;
+    for (final row in candidates) {
+      if (row['role'] == MessageRole.user.name) {
+        openingMessage = row['id'] as int;
+      } else {
+        yield {
+          for (final key in LocalChatHistory.searchColumns) key: row[key],
+          'text': '',
+          if (includeOpeningMessage) 'opening_message_id': openingMessage,
+        };
+      }
+    }
+  }
+
+  @override
   Future<HistoryWindow?> historyWindow(
     int groupId, {
     required int aroundMessageId,
@@ -867,11 +926,14 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
             .where((row) => row['content_type'] == 'plainText')
             .toList()
         : await _groupMessages(groupId);
-    rows.sort((a, b) {
-      final time = (a['timestamp'] as int).compareTo(b['timestamp'] as int);
-      return time != 0 ? time : (a['id'] as int).compareTo(b['id'] as int);
-    });
+    rows.sort(_compareTimelineRows);
     return rows;
+  }
+
+  static int _compareTimelineRows(
+      Map<String, dynamic> a, Map<String, dynamic> b) {
+    final time = (a['timestamp'] as int).compareTo(b['timestamp'] as int);
+    return time != 0 ? time : (a['id'] as int).compareTo(b['id'] as int);
   }
 
   Stream<Map<String, dynamic>> _adjacentRows(

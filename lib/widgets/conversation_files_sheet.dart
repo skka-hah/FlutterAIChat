@@ -67,6 +67,7 @@ class _FileList extends ConsumerWidget {
         );
     return state.when(
       skipLoadingOnRefresh: false,
+      skipLoadingOnReload: true,
       loading: () => notice(
           '正在整理文件', const ActionMark(glyph: ActionGlyph.folder, running: true)),
       error: (_, __) => notice(

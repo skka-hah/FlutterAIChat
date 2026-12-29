@@ -18,6 +18,13 @@ class ApplicationLifecycle {
   /// The latest reference and state for each created instance.
   final Map<String, ArtifactTurnProjection> instances;
 
+  static const mutationToolNames = {
+    'create_application',
+    'Delete',
+    'Edit',
+    'Write'
+  };
+
   /// Whether this saved result can add or change an application entry.
   static bool affectsApplications(ChatMessage message) {
     final payload = message.payloadJson;
@@ -29,13 +36,23 @@ class ApplicationLifecycle {
     }
     final data = payload?['data'];
     return switch (payload?['toolName']) {
-      'create_application' || 'Delete' => true,
+      'create_application' => true,
+      'Delete' => data is Map && _canRemoveApplicationSource(data['filePath']),
       'Edit' ||
       'Write' =>
         data is Map && isApplicationSourcePath(data['filePath']),
       _ => false,
     };
   }
+
+  static bool _canRemoveApplicationSource(Object? path) =>
+      path is String &&
+      (isApplicationSourcePath(path) ||
+          path == '/workspaces' ||
+          _applicationDirectory.hasMatch(path));
+
+  static final _applicationDirectory =
+      RegExp(r'^/workspaces/[^/]+(?:/artifacts)?$');
 
   /// Resolve a source only when it belongs to a current application.
   ArtifactTurnProjection? currentAtPath(String path) {
@@ -48,7 +65,11 @@ class ApplicationLifecycle {
     return null;
   }
 
-  static ApplicationLifecycle resolve(List<ChatMessage> messages, int groupId) {
+  static ApplicationLifecycle resolve(
+    List<ChatMessage> messages,
+    int groupId, {
+    Map<int, int> openingMessages = const {},
+  }) {
     final sorted = [...messages]..sort(compareChatMessagesForTimeline);
     final originals = <String, ArtifactTurnProjection>{};
     final paths = <String, String>{};
@@ -62,6 +83,9 @@ class ApplicationLifecycle {
         userIndex++;
         turn = '${groupId}_${message.id ?? 'user_$userIndex'}';
         continue;
+      }
+      if (openingMessages[message.id] case final opening?) {
+        turn = '${groupId}_$opening';
       }
       if (turn.isEmpty) {
         turn = '${groupId}_${message.id ?? 'user_${userIndex + 1}'}';
@@ -187,19 +211,26 @@ Future<ApplicationLifecycle> loadApplicationLifecycle(
     return ApplicationLifecycle.resolve(const [], groupId);
   }
   final messages = <ChatMessage>[];
+  final openings = <int, int>{};
   if (storage is LocalChatHistory) {
-    await for (final row in storage.historyRows(groupId: groupId)) {
+    await for (final row in storage.historyToolResults(
+      groupId,
+      toolNames: ApplicationLifecycle.mutationToolNames,
+      includeOpeningMessage: true,
+    )) {
       if (cancelled?.call() == true) {
         return ApplicationLifecycle.resolve(const [], groupId);
       }
-      if (row['role'] == MessageRole.user.name ||
-          (row['role'] == MessageRole.assistant.name &&
-              row['content_type'] == MessageContentType.toolResult.wireName)) {
-        messages.add(ChatMessage.fromMap(row));
+      final message = ChatMessage.fromMap(row);
+      if (!ApplicationLifecycle.affectsApplications(message)) continue;
+      if (row['opening_message_id'] case final int opening) {
+        openings[message.id!] = opening;
       }
+      messages.add(message);
     }
   } else {
     messages.addAll(await storage.getMessagesByGroup(groupId));
   }
-  return ApplicationLifecycle.resolve(messages, groupId);
+  return ApplicationLifecycle.resolve(messages, groupId,
+      openingMessages: openings);
 }
