@@ -163,8 +163,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       settings: settingsRepository,
       runs: runManager,
     );
-    if (storage is DatabaseHelper && await PersonalTaskService.supported()) {
-      personalTaskService = PersonalTaskService(
+    if (storage is DatabaseHelper) {
+      personalTaskService = await PersonalTaskService.startIfSupported(
         repository: PersonalTaskRepository(storage),
         settings: settingsRepository,
       );

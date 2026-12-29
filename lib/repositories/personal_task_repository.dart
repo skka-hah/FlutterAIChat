@@ -96,14 +96,42 @@ class PersonalTaskRepository {
   Future<PersonalTask?> get(int id) async =>
       _find(await _database.database, id);
 
+  /// Returns only the identities of unacknowledged, unexpired plans.
+  /// The caller must recheck each revision before handing it to the host.
+  Future<List<(int, int)>> pendingSchedules() async {
+    final db = await _database.database;
+    final rows = await db.query(
+      _table,
+      columns: ['id', 'revision'],
+      where: 'status = ? AND enqueued_at IS NULL AND expires_at > ?',
+      whereArgs: [
+        PersonalTaskStatus.planned.name,
+        DateTime.now().millisecondsSinceEpoch,
+      ],
+      orderBy: 'run_at ASC, id ASC',
+    );
+    return [
+      for (final row in rows)
+        if (row case {'id': final int id, 'revision': final int revision})
+          (id, revision),
+    ];
+  }
+
   /// Records acceptance of the matching plan idempotently.
   Future<void> markEnqueued(int id, int revision, DateTime now) async {
     final db = await _database.database;
     await db.update(
       _table,
       {'enqueued_at': now.millisecondsSinceEpoch},
-      where: 'id = ? AND revision = ? AND enqueued_at IS NULL',
-      whereArgs: [id, revision],
+      where: 'id = ? AND revision = ? AND enqueued_at IS NULL '
+          'AND status NOT IN (?, ?) AND expires_at > ?',
+      whereArgs: [
+        id,
+        revision,
+        PersonalTaskStatus.cancelled.name,
+        PersonalTaskStatus.expired.name,
+        now.millisecondsSinceEpoch,
+      ],
     );
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 
 import '../models/llm/api_protocol_resolver.dart';
@@ -7,6 +9,7 @@ import '../models/session/session_runtime_config.dart';
 import '../models/session/turn_model_binding.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/personal_task_repository.dart';
+import '../utils/logger.dart';
 import 'session_llm_config_resolver.dart';
 import 'session_runtime_config_service.dart';
 
@@ -29,6 +32,10 @@ class PersonalTaskService {
   static const int maxPromptLength = 8000;
   static const executionWindow = Duration(minutes: 30);
 
+  // Chat and the task page have separate service instances but share one
+  // Android scheduler. WorkManager also keeps unique work across restarts.
+  static final _submissions = <(MethodChannel, int, int), Future<void>>{};
+
   final PersonalTaskRepository _repository;
   final AppSettingsRepository _settings;
   final MethodChannel _channel;
@@ -39,7 +46,21 @@ class PersonalTaskService {
       return await platformChannel.invokeMethod<bool>('supported') == true;
     } on MissingPluginException {
       return false;
+    } on PlatformException {
+      return false;
     }
+  }
+
+  /// Starts recovery on supported hosts without making chat wait for WorkManager.
+  static Future<PersonalTaskService?> startIfSupported({
+    required PersonalTaskRepository repository,
+    required AppSettingsRepository settings,
+  }) async {
+    if (!await supported()) return null;
+    final service =
+        PersonalTaskService(repository: repository, settings: settings);
+    unawaited(service._recoverSchedules());
+    return service;
   }
 
   /// Resolves the model for the confirmation form before it saves a task.
@@ -61,15 +82,20 @@ class PersonalTaskService {
     );
   }
 
+  Future<void> _recoverSchedules() async {
+    try {
+      for (final (id, revision) in await _repository.pendingSchedules()) {
+        await _enqueue(id, revision);
+      }
+    } catch (_) {
+      // Keep chat usable if the register cannot be read on this launch.
+      Logger.w('PersonalTask', 'task.recovery_failed');
+    }
+  }
+
   /// Loads current tasks and retries only scheduler submissions awaiting acknowledgement.
   Future<List<PersonalTask>> load() async {
-    final tasks = await _repository.list();
-    for (final task in tasks) {
-      if (task.status == PersonalTaskStatus.planned &&
-          task.enqueuedAt == null) {
-        await _enqueue(task);
-      }
-    }
+    await _recoverSchedules();
     return _repository.list();
   }
 
@@ -103,7 +129,7 @@ class PersonalTaskService {
       canCreate: canCreate,
     );
     if (task.enqueuedAt == null && task.status == PersonalTaskStatus.planned) {
-      await _enqueue(task);
+      await _enqueue(task.id, task.revision);
     }
     try {
       return await _repository.get(task.id) ?? task;
@@ -120,17 +146,38 @@ class PersonalTaskService {
     await _channel.invokeMethod<void>('cancel', _identity(task));
   }
 
-  Future<void> _enqueue(PersonalTask task) async {
+  Future<void> _enqueue(int id, int revision) {
+    final key = (_channel, id, revision);
+    return _submissions.putIfAbsent(
+      key,
+      () => _submit(id, revision).whenComplete(() {
+        _submissions.remove(key);
+      }),
+    );
+  }
+
+  Future<void> _submit(int id, int revision) async {
     try {
+      // A prior submission may have waited on WorkManager while this plan
+      // was cancelled, claimed, superseded or aged out of its original window.
+      final task = await _repository.get(id);
+      if (task == null ||
+          task.revision != revision ||
+          task.status != PersonalTaskStatus.planned ||
+          task.enqueuedAt != null ||
+          !task.expiresAt.isAfter(DateTime.now())) {
+        return;
+      }
       await _channel.invokeMethod<void>('schedule', {
         ..._identity(task),
         'earliestMs': task.runAt.millisecondsSinceEpoch,
-      });
+      }).timeout(const Duration(seconds: 10));
       await _repository.markEnqueued(task.id, task.revision, DateTime.now());
     } catch (_) {
       // The ID and revision form an idempotent scheduling key. The saved plan
       // remains pending until the next attempt receives an acknowledgement.
-      return;
+      Logger.trace('PersonalTask', 'task.schedule_pending',
+          data: {'taskId': id, 'revision': revision});
     }
   }
 
