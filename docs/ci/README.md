@@ -75,6 +75,19 @@ bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PR
 
 本地 [Skill 实测](../../test/integration/chat_send_live/chat_send_live_skills_test.dart) 使用独立的测试目录。可指定 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai`，验证自然请求选择 Skill、无关请求直接回答，以及多行显式调用能说明缺少脚本执行能力。
 
+### 模型推荐预算对照
+
+[模型推荐实测](../../test/integration/model_recommendation_live_test.dart) 需要单独开启，明确指定目录供应商和一个协议的分析模型供应商，并配置 Tavily。可用 `MODEL_RECOMMENDATION_LIVE_ANALYST_MODEL` 在选定供应商内指定模型 ID。以下命令会发起真实目录、模型和网页请求。
+
+```bash
+RUN_LIVE_MODEL_RECOMMENDATION=1 \
+MODEL_RECOMMENDATION_LIVE_CATALOG_PROVIDER="$CATALOG_PROVIDER_ID" \
+HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS="$ANALYST_PROVIDER_ID" \
+flutter test --no-pub test/integration/model_recommendation_live_test.dart
+```
+
+从目录接口实际获取并在内存中冻结一份目录，两档使用同一分析模型、用途和目录，经正常 `TurnHarness` 发起真实模型调用与联网请求。记录目录获取和推荐耗时、请求数、关键字段覆盖及上游明确返回的 token 数据。缺失用量保留为空。两档参数用于对照，产品默认值依据多次实测确定。
+
 ## 手机小应用与交互图解验收
 
 离线测试覆盖应用注册、会话隔离、额度、创建与重开、授权和迟到回调。实际 WebView 和系统识别能力可在 iOS 模拟器上分别运行以下测试。
