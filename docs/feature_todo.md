@@ -1,13 +1,13 @@
 # 功能待办与验收
 
-删除一致性、任务恢复、模型切换、个人日志、长会话以及后续产品方向统一跟进[架构与体验评审清单](superpowers/plans/2026-12-29-architecture-and-diagnostics.md)。
+删除一致性、任务恢复、模型切换、诊断、长会话以及后续产品方向统一跟进[架构与体验评审清单](superpowers/plans/2026-12-29-architecture-and-diagnostics.md)。
 
 ## 待验证
 
 | 范围 | 验收重点 |
 | --- | --- |
 | Android 双产品 | 按[第一阶段验收记录](superpowers/plans/2026-12-27-standard-labs-verification.md)在真机复核同包名同签名升级、系统分享与通知路由、相册授权变更和 Labs 端内会话恢复。送审前核实照片读取是否满足目标商店的用途要求。 |
-| 移动端接续 | 后台任务提醒依赖进程仍在运行。在真机复核锁屏、系统回收和点按通知后的任务状态与会话恢复。 |
+| 移动端接续 | [第三轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第三轮实施与验收)已覆盖首发中断、卡片校验和个人任务补调度。真机仍需复核进程回收时的图文草稿、排队时键盘、锁屏和通知跳转后的阅读位置。 |
 | 语音 | 在[同机合成语音对照和模拟断线交接](investigations/2026-12-27-offline-speech.md)基础上，补测 iOS 飞行模式冷启动、真人口音、中英混读、长停顿和多轮听写。用真机复核耳机和蓝牙切换、来电中断、弱网重连后的末句、草稿选区与朗读。 |
 | 长期记忆 | 已支持手动管理和可选的自动整理。用真实辅助模型继续验证跨主题召回、偏好纠正和忽略记忆。 |
 | 模型协议 | 主规划、辅助文本和探测共用显式 `apiStyle` 的本机契约已验证。按[协议选择规则](architecture/provider-adapter-runtime-and-live-matrix.md)补齐 Anthropic 真实验证，保留 Chat Completions 默认推理强度与函数工具组合的反例。见[第二轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第二轮实施与验收)。 |
@@ -24,7 +24,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | --- | --- |
 | React 小应用 | [首轮实施](superpowers/plans/2026-12-29-react-application-pilot.md)已在 Android 真机通过本地编译、源码编辑和重开。真实模型与 HTML 的交付成本对照仍待完成。 |
 | Three.js 小应用 | [首轮实施](superpowers/plans/2026-12-29-three-application-pilot.md)已在 Android 真机通过首帧、相机操作、停帧、重开和静态兜底。真实模型首轮交付与静态图的用户任务对照仍待完成。 |
-| Subagent | [首轮实施](superpowers/plans/2026-12-29-read-only-subagents-pilot.md)已在 Android 真机通过并行设置、单槽父子执行、越界拒绝和原轮回执。真实模型的自然任务对照仍待完成。 |
+| Subagent | [首轮实施](superpowers/plans/2026-12-29-read-only-subagents-pilot.md)已在 Android 真机通过并行设置、单槽父子执行、越界拒绝和原轮回执。[固定输入回放](investigations/2026-12-29-agent-cost-replay.md)已完成。真实模型的自然首轮、追问和计费用量对照仍待完成。 |
 | 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
 | 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
 | Personal Agent | [Android 首轮](superpowers/plans/2026-12-29-personal-task-android-pilot.md)已通过聊天确认创建、一次性文本任务的后台唤起和结果回收，模型使用替身。待验证真实模型、重启和实际执行窗口，并评估改期与提醒。 |
@@ -38,6 +38,8 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 
 | 能力 | 当前行为与实现入口 |
 | --- | --- |
+| 作品与小应用 | [跨对话目录](superpowers/plans/2026-12-29-artifact-library.md)支持最近、搜索、收藏、返回原消息和单个小应用的数据清理。真机已核对 Android 空目录和返回，待补有内容时的打开及长历史耗时。 |
+| 对话分支 | [新建分支草稿](superpowers/plans/2026-12-29-chat-branch-draft.md)支持引用本地已完成普通问答中的提问或回答。真机键盘、读屏和发送后上下文仍待核对。 |
 | 多会话并行 | [AgentRunManager](../lib/services/agent_run_manager.dart) 按会话保留主任务。切换会话时执行继续，同一会话的补充可排队或引导当前任务。 |
 | 按会话选择模型 | [会话运行时配置](../lib/services/session_runtime_config_service.dart) 按会话保存提供方和模型选择。新会话可使用全局默认值。 |
 | 生图 | [generate_image](../lib/tools/handlers/generate_image_tool_handler.dart) 已接入，使用[独立生图配置](../lib/services/image_generation_config_resolver.dart)。 |
