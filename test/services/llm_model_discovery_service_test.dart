@@ -276,6 +276,53 @@ void main() {
       expect(result.models.single.id, 'vision-model');
     });
 
+    test('keeps the metadata declared by the OpenRouter catalog', () async {
+      final service = LlmModelDiscoveryService(
+        httpClient: _FakeHttpClient(handler: (request) async {
+          expect(request.url.toString(), 'https://openrouter.ai/api/v1/models');
+          return page([
+            {
+              'id': 'openai/gpt-6-luna',
+              'name': 'OpenAI: GPT-6 Luna',
+              'context_length': 1050000,
+              'architecture': {
+                'input_modalities': ['file', 'image', 'text'],
+                'output_modalities': ['text'],
+              },
+              'top_provider': {
+                'context_length': 1050000,
+                'max_completion_tokens': 128000,
+              },
+            },
+            {'id': 'unannotated/model'},
+          ]);
+        }),
+      );
+      final result = await service.discoverCatalog(
+        provider: const LlmProviderConfig(
+          id: 'openrouter',
+          name: 'OpenRouter',
+          apiKey: 'test-key',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          apiStyle: ApiStyle.chatCompletions,
+          models: [],
+        ),
+        timeLimit: const Duration(seconds: 2),
+        maxPages: 1,
+      );
+
+      expect(result.isComplete, isTrue);
+      final luna = result.models.first;
+      expect(luna.id, 'openai/gpt-6-luna');
+      expect(luna.discoveredMetadata?.contextWindowTotal, 1050000);
+      expect(luna.discoveredMetadata?.maxOutputTokens, 128000);
+      expect(luna.discoveredMetadata?.maxInputTokens, isNull);
+      expect(luna.discoveredMetadata?.features?.inputModalities,
+          ['file', 'image', 'text']);
+      expect(luna.discoveredMetadata?.features?.outputModalities, ['text']);
+      expect(result.models.last.discoveredMetadata, isNull);
+    });
+
     for (final (label, reason, secondPage, maxPages, expectedPages) in [
       (
         'page limit',

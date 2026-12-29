@@ -32,11 +32,18 @@ abstract final class ModelMetadataParser {
     final imageInput = caps['image_input'];
     final thinking = caps['thinking'];
     final thinkingTypes = thinking is Map ? thinking['types'] : null;
+    // OpenRouter declares the model's modalities and the top provider's
+    // output limit in separate objects.
+    final architectureData = json['architecture'];
+    final architecture = architectureData is Map ? architectureData : const {};
+    final topProvider = json['top_provider'];
     final input = strings(json['input_modalities']) ??
+        strings(architecture['input_modalities']) ??
         (imageInput is Map && imageInput['supported'] is bool
             ? ['text', if (imageInput['supported'] == true) 'image']
             : null);
-    final output = strings(json['output_modalities']);
+    final output = strings(json['output_modalities']) ??
+        strings(architecture['output_modalities']);
     final features = ModelFeatures(
       inputModalities: input,
       outputModalities: output,
@@ -46,13 +53,17 @@ abstract final class ModelMetadataParser {
           : null,
     );
     return ModelCapabilityOverride(
-      contextWindowTotal: positive(json['context_window']),
+      contextWindowTotal:
+          positive(json['context_window']) ?? positive(json['context_length']),
       maxInputTokens: positive(json['max_input_tokens'] ??
           json['input_token_limit'] ??
           json['inputTokenLimit']),
       maxOutputTokens: positive(json['max_output_tokens'] ??
-          json['max_tokens'] ??
-          json['outputTokenLimit']),
+              json['max_tokens'] ??
+              json['outputTokenLimit']) ??
+          (topProvider is Map
+              ? positive(topProvider['max_completion_tokens'])
+              : null),
       features: features.toJson().isEmpty ? null : features,
     );
   }
