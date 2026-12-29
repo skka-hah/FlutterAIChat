@@ -1,0 +1,6 @@
+<resources>
+    <color name="launcher_background">#242834</color>
+    <color name="launcher_face">#FFF1D3</color>
+    <color name="launcher_fold">#FB854F</color>
+    <color name="launcher_lab_dot">#00000000</color>
+</resources>

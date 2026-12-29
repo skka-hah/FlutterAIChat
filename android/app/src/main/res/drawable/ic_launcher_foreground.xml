@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The fold and the gap stay inside the adaptive icon's safe area. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.82"
+        android:scaleY="0.82">
+        <path
+            android:fillColor="@color/launcher_face"
+            android:pathData="M26,62 L46,29 Q48,26 51.6,27 L76,32 Q80,33 78,37 L66,58 L48,52 L34.7,70 L26,67 Q23.8,66 26,62 Z" />
+        <path
+            android:fillColor="@color/launcher_fold"
+            android:pathData="M50,59 L68,65 L81,44 L84,48 Q85,49 84,51 L69,77 Q67,81 62,81 L40,76 Q37,75 39,72 Z" />
+        <path
+            android:fillColor="@color/launcher_lab_dot"
+            android:pathData="M82.8,28 A2.8,2.8 0,1 0 77.2,28 A2.8,2.8 0,1 0 82.8,28 Z" />
+    </group>
+</vector>
