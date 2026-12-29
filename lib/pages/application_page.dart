@@ -30,10 +30,15 @@ import '../widgets/technical_content_surface.dart';
 
 /// Full-screen host. Only an explicit open reads or executes the saved file.
 class ApplicationPage extends ConsumerStatefulWidget {
-  const ApplicationPage({super.key, required this.projection});
+  const ApplicationPage(
+      {super.key, required this.projection, this.onDraftAttached});
 
   /// Reference from the launch card. Revalidated against saved tool results.
   final ArtifactTurnProjection projection;
+
+  /// Returns to the owning chat after the user confirms adding a draft.
+  /// Regular back navigation stays with the entry point that opened the app.
+  final VoidCallback? onDraftAttached;
 
   @override
   ConsumerState<ApplicationPage> createState() => _ApplicationPageState();
@@ -234,7 +239,11 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
           );
           draft.document.setPlainText(content);
           _session?.dispose();
-          Navigator.of(context).pop();
+          if (widget.onDraftAttached case final onDraftAttached?) {
+            onDraftAttached();
+          } else {
+            Navigator.of(context).pop();
+          }
           return null;
         },
         onStatus: (status) {

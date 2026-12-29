@@ -61,14 +61,61 @@ class ArtifactLibraryPage extends ConsumerStatefulWidget {
 }
 
 class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
+  final _searchFocus = FocusNode();
   var _filter = _Filter.recent;
   var _query = '';
   String? _busy;
+  bool _awaitingConfirmation = false;
 
   bool get _active => mounted && ModalRoute.isCurrentOf(context) == true;
 
-  Future<void> _act(LibraryEntry item, _Action action) async {
+  bool _isChatRoute(Route<dynamic> route) =>
+      route.isFirst || route.settings.name == RouteConstant.chatPage;
+
+  String _timeLabel(DateTime value) {
+    final time = value.toLocal();
+    final hour = time.hour.toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '${time.month}月${time.day}日 $hour:$minute';
+  }
+
+  Map<String, String> _distinguishingLabels(List<LibraryEntry> entries) {
+    // Use the complete, sorted catalog so search and favorites keep the same
+    // identity and order as the confirmation, even with only one match shown.
+    final byLabel = <(String, String, bool), List<LibraryEntry>>{};
+    for (final item in entries) {
+      final label =
+          (item.title, item.owner.title, item.file.application != null);
+      (byLabel[label] ??= []).add(item);
+    }
+    final labels = <String, String>{};
+    for (final siblings in byLabel.values.where((items) => items.length > 1)) {
+      final byTime = <String, List<LibraryEntry>>{};
+      for (final item in siblings) {
+        (byTime[_timeLabel(item.file.updatedAt)] ??= []).add(item);
+      }
+      for (final MapEntry(key: time, value: matches) in byTime.entries) {
+        for (final (index, item) in matches.indexed) {
+          labels[item.key] =
+              matches.length == 1 ? time : '同名第 ${index + 1} 项 · $time';
+        }
+      }
+    }
+    return labels;
+  }
+
+  @override
+  void dispose() {
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _act(LibraryEntry item, _Action action,
+      {String? distinguishingLabel}) async {
     if (!_active || _busy != null) return;
+    final restoreSearch = action == _Action.open &&
+        _searchFocus.hasFocus &&
+        MediaQuery.viewInsetsOf(context).bottom > 0;
     FocusScope.of(context).unfocus();
     setState(() => _busy = item.key);
     final library = ref.read(_library);
@@ -80,18 +127,30 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
       if (!mounted || !_active) return;
       if (current == null) throw StateError('Stale entry');
       if (action == _Action.clearData) {
+        setState(() => _awaitingConfirmation = true);
         var confirmed = false;
+        final motion = context.appThemeSpec.core.motion;
+        final purpose = current.file.application?.description?.trim();
+        final target = [
+          '「${current.title}」 · ${current.owner.title}',
+          if (distinguishingLabel != null) distinguishingLabel,
+          if (purpose != null && purpose.isNotEmpty) purpose,
+        ].join('\n');
         await showDialog<void>(
           context: context,
+          animationStyle: AnimationStyle(
+            duration: context.motionDuration(motion.standard),
+            reverseDuration: context.motionDuration(motion.quick),
+          ),
           builder: (_) => ConfirmDialog(
             title: '清空小应用数据',
-            content:
-                '将删除「${current.owner.title}」中「${current.title}」保存的本机数据，无法恢复。小应用和原对话会保留。',
+            content: '$target\n\n将永久清空这个小应用保存的本机数据。小应用和原对话会保留。',
             confirmText: '清空',
             onConfirm: () => confirmed = true,
           ),
         );
         if (!confirmed || !_active) return;
+        setState(() => _awaitingConfirmation = false);
         final verified = await library.resolve(current);
         if (!_active) return;
         final root = ref.read(fileToolRootServiceProvider);
@@ -129,8 +188,8 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
         return;
       }
 
-      // Application SDK calls, including attaching an editable draft, belong
-      // to the original chat. Return to that chat when the application closes.
+      // Application SDK calls remain bound to the original chat while the
+      // catalog stays on the back stack.
       if (ref.read(currentGroupProvider)?.id != initial?.id) return;
       final found = await ref
           .read(chatHistoryLocatorProvider)
@@ -145,14 +204,17 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
           selected?.id != current.owner.id) {
         throw StateError('Owner changed');
       }
-      navigator.popUntil((route) =>
-          route.isFirst || route.settings.name == RouteConstant.chatPage);
-      if (action == _Action.open) {
-        await navigator.push<void>(MaterialPageRoute(
-          builder: (_) =>
-              ApplicationPage(projection: verified.file.application!),
-        ));
+      if (action == _Action.conversation) {
+        navigator.popUntil(_isChatRoute);
+        return;
       }
+      setState(() => _busy = null);
+      await navigator.push<void>(MaterialPageRoute(
+        builder: (_) => ApplicationPage(
+          projection: verified.file.application!,
+          onDraftAttached: () => navigator.popUntil(_isChatRoute),
+        ),
+      ));
     } catch (_) {
       if (!_active) return;
       ref.invalidate(_entries);
@@ -163,7 +225,13 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
         _ => '无法打开，内容可能已更新或移除',
       })));
     } finally {
-      if (mounted) setState(() => _busy = null);
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _awaitingConfirmation = false;
+        });
+        if (_active && restoreSearch) _searchFocus.requestFocus();
+      }
     }
   }
 
@@ -189,6 +257,7 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
             Expanded(
                 child: AppSearchField(
               hintText: '搜索名称或对话',
+              focusNode: _searchFocus,
               onChanged: (value) => setState(() => _query = value),
             )),
             SizedBox(width: gap.sm),
@@ -257,6 +326,7 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
     }
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
+    final distinguishingLabels = _distinguishingLabels(entries);
     return ListView.builder(
       key: ValueKey((_filter, _query)),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -268,6 +338,8 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
         final kind = app ? _Filter.apps : _Filter.visuals;
         final date = item.file.updatedAt.toLocal();
         final when = '${date.month}月${date.day}日';
+        final distinguishingLabel = distinguishingLabels[item.key];
+        final description = item.file.application?.description?.trim() ?? '';
         return ListTile(
           key: ValueKey('library-item-${item.key}'),
           contentPadding: EdgeInsetsDirectional.only(start: gap.xs),
@@ -278,20 +350,41 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: context.uiType(15, weight: FontWeight.w500)),
-          subtitle: Row(children: [
-            if (favorite) ...[
-              Icon(Icons.star_rounded,
-                  size: 15, color: spec.workflowRunning, semanticLabel: '已收藏'),
-              SizedBox(width: gap.xxs),
-            ],
-            Expanded(
-                child: Text('${kind.label} · $when · ${item.owner.title}',
-                    maxLines: 1,
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (description.isNotEmpty) ...[
+                Text(description,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: context.captionStyle)),
-          ]),
+                    style: context.uiType(13, color: spec.secondaryText)),
+                SizedBox(height: gap.xxs),
+              ],
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (favorite) ...[
+                  Icon(Icons.star_rounded,
+                      size: 15,
+                      color: spec.workflowRunning,
+                      semanticLabel: '已收藏'),
+                  SizedBox(width: gap.xxs),
+                ],
+                Expanded(
+                    child: Text(
+                        distinguishingLabel ??
+                            '${kind.label} · $when · ${item.owner.title}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.captionStyle)),
+              ]),
+              if (distinguishingLabel != null)
+                Text('${kind.label} · ${item.owner.title}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.captionStyle),
+            ],
+          ),
           onTap: _busy == null ? () => _act(item, _Action.open) : null,
-          trailing: _busy == item.key
+          trailing: _busy == item.key && !_awaitingConfirmation
               ? Semantics(
                   label: '处理中',
                   child: const SizedBox.square(
@@ -302,11 +395,15 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
                   ),
                 )
               : AppMenuButton<_Action>(
-                  tooltip: '${item.title}的操作',
+                  tooltip: distinguishingLabel == null
+                      ? '${item.title}的操作'
+                      : '${item.title}的操作（$distinguishingLabel）',
                   icon:
                       Icon(AppChatIcon.more.icon, size: AppChatIcon.more.size),
-                  onSelected:
-                      _busy == null ? (action) => _act(item, action) : null,
+                  onSelected: _busy == null
+                      ? (action) => _act(item, action,
+                          distinguishingLabel: distinguishingLabel)
+                      : null,
                   items: [
                     AppMenuItem(
                         value: _Action.favorite,

@@ -24,10 +24,16 @@ class ModelSearchField extends AppSearchField {
 /// A clearable search field for a local catalog.
 class AppSearchField extends StatefulWidget {
   const AppSearchField(
-      {super.key, required this.hintText, required this.onChanged});
+      {super.key,
+      required this.hintText,
+      required this.onChanged,
+      this.focusNode});
 
   /// Describes the fields matched by the catalog.
   final String hintText;
+
+  /// Allows a directory to restore search focus after opening a detail.
+  final FocusNode? focusNode;
 
   /// Called on input and on explicit clear.
   final ValueChanged<String> onChanged;
@@ -54,6 +60,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
     );
     return TextField(
       controller: _controller,
+      focusNode: widget.focusNode,
       onChanged: widget.onChanged,
       autocorrect: false,
       enableSuggestions: false,

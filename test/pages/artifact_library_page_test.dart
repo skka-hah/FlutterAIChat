@@ -16,6 +16,7 @@ import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
@@ -37,31 +38,40 @@ void main() {
   const otherInstance = 'fedcba9876543210fedcba9876543210';
   final shortcut = find.byTooltip(AppChatIcon.library.label);
 
-  Future<int> save(int index, {bool app = false}) => history.insertMessage(
-      ChatMessage(
-        role: MessageRole.assistant,
-        text: 'Saved',
-        timestamp: DateTime(2026, 10, 1).add(Duration(minutes: index)),
-        contentType: MessageContentType.toolResult,
-        status: MessageStatus.completed,
-        payloadJson: ToolResult(
-          toolName: app ? 'create_application' : 'create_visualization',
-          status: ToolExecutionStatus.success,
-          data: {
-            'title': app ? '花费记录' : '第$index周的销售数据',
-            'type': 'html',
-            'artifactId': 'week-$index',
-            'sourcePath': '/workspaces/private-id/artifacts/week-$index.html',
-            if (app) 'instanceId': instance,
-            if (app) 'uses': ['chat'],
-          },
-        ).toJson(),
-      ),
-      owner);
+  Future<int> save(int index,
+          {bool app = false,
+          String appInstance = instance,
+          String? name,
+          int? recordedMinute}) =>
+      history.insertMessage(
+          ChatMessage(
+            role: MessageRole.assistant,
+            text: 'Saved',
+            timestamp: DateTime(2026, 10, 1)
+                .add(Duration(minutes: recordedMinute ?? index)),
+            contentType: MessageContentType.toolResult,
+            status: MessageStatus.completed,
+            payloadJson: ToolResult(
+              toolName: app ? 'create_application' : 'create_visualization',
+              status: ToolExecutionStatus.success,
+              data: {
+                'title': name ?? (app ? '花费记录' : '第$index周的销售数据'),
+                'type': 'html',
+                'artifactId': 'week-$index',
+                'sourcePath':
+                    '/workspaces/private-id/artifacts/week-$index.html',
+                if (app) 'instanceId': appInstance,
+                if (app) 'uses': ['chat'],
+              },
+            ).toJson(),
+          ),
+          owner);
 
   Future<void> start(WidgetTester tester,
       {double scale = 1,
       int count = 1,
+      int appCount = 1,
+      bool duplicateApp = false,
       bool fromSettings = false,
       FileToolRootService? root}) async {
     tester.view.devicePixelRatio = 1;
@@ -82,6 +92,16 @@ void main() {
       await save(index);
     }
     appMessage = await save(count + 1, app: true);
+    if (duplicateApp) {
+      await save(count + 2,
+          app: true, appInstance: otherInstance, recordedMinute: count + 1);
+    }
+    for (var index = 1; index < appCount; index++) {
+      await save(count + 2 + index,
+          app: true,
+          appInstance: index.toRadixString(16).padLeft(32, '0'),
+          name: '运营应用 $index');
+    }
     scope = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(history),
       sharedPreferencesProvider.overrideWithValue(preferences),
@@ -131,14 +151,15 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<ApplicationStore> startWithData(WidgetTester tester) async {
+  Future<ApplicationStore> startWithData(WidgetTester tester,
+      {bool duplicateApp = false}) async {
     final directory = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('library-data-')))!;
     addTearDown(() => directory.delete(recursive: true));
     // Private data is a sibling of the sandbox, so isolate both directories.
     final root = FileToolRootService(
         rootDirectory: Directory('${directory.path}/agent'));
-    await start(tester, root: root);
+    await start(tester, root: root, duplicateApp: duplicateApp);
     final store = ApplicationStore.forHost(root);
     await tester.runAsync(() async {
       for (final id in [instance, otherInstance]) {
@@ -156,14 +177,49 @@ void main() {
           owner, id, 'storage.get', {'key': 'total'},
           active: () => true));
 
-  Future<void> requestClear(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('花费记录的操作'));
+  Future<void> requestClear(WidgetTester tester,
+      {String actionLabel = '花费记录的操作'}) async {
+    await tester.tap(find.byTooltip(actionLabel));
     await tester.pumpAndSettle();
     await tester.tap(find.text('清空数据'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('清空小应用数据'), findsOneWidget);
   }
+
+  Future<void> confirmClear(WidgetTester tester) async {
+    await tester.tap(find.text('清空'));
+    final cleared = find.text('已清空小应用数据');
+    // Alternate real filesystem completions with the widget's fake clock.
+    for (var i = 0; i < 100 && cleared.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+    expect(cleared, findsOneWidget);
+  }
+
+  testWidgets('same-name apps stay distinct in the list and before clearing',
+      (tester) async {
+    final store = await startWithData(tester, duplicateApp: true);
+    expect(find.text('花费记录'), findsNWidgets(2));
+    final newest = find.textContaining('同名第 1 项');
+    final oldest = find.textContaining('同名第 2 项');
+    expect(newest, findsOneWidget);
+    expect(oldest, findsOneWidget);
+    const second = '花费记录的操作（同名第 2 项 · 10月1日 00:02）';
+    await choose(tester, second, '收藏');
+    await choose(tester, '筛选作品与小应用', '收藏');
+    expect(newest, findsNothing);
+    expect(oldest, findsOneWidget);
+    await requestClear(tester, actionLabel: second);
+    expect(find.textContaining('同名第 2 项 · 10月1日 00:02'), findsNWidgets(2));
+    expect(find.byType(ActionMark, skipOffstage: false), findsNothing);
+    await tester.pumpAndSettle();
+    await confirmClear(tester);
+    expect(await total(tester, store), isNull);
+    expect(await total(tester, store, otherInstance), 42);
+  });
 
   testWidgets(
       'only an explicit confirmation clears the selected application data',
@@ -182,15 +238,7 @@ void main() {
     expect(find.text('已清空小应用数据'), findsNothing);
 
     await requestClear(tester);
-    await tester.tap(find.text('清空'));
-    final cleared = find.text('已清空小应用数据');
-    // Alternate real filesystem completions with the widget's fake clock.
-    for (var i = 0; i < 100 && cleared.evaluate().isEmpty; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)));
-    }
-    expect(cleared, findsOneWidget);
+    await confirmClear(tester);
     expect(await total(tester, store), isNull);
     expect(await total(tester, store, otherInstance), 42);
     expect(find.text('花费记录'), findsOneWidget);
@@ -256,9 +304,20 @@ void main() {
   });
 
   testWidgets(
-      'explicit open binds the app to its owner and respects disabled capabilities',
+      'opening binds the app to its owner and back restores the library search',
       (tester) async {
-    await start(tester);
+    await start(tester, appCount: 18);
+    await choose(tester, '筛选作品与小应用', '小应用');
+    final search = find.byType(TextField);
+    await tester.enterText(search, '运营复盘');
+    await tester.pumpAndSettle();
+    final scrollable = find.descendant(
+        of: find.byType(ListView), matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('花费记录'), 280,
+        scrollable: scrollable);
+    await tester.pumpAndSettle();
+    final offset = tester.state<ScrollableState>(scrollable).position.pixels;
+    expect(offset, greaterThan(0));
     await tester.tap(find.text('花费记录'));
     await tester.pumpAndSettle();
     expect(scope.read(currentGroupProvider)?.id, owner);
@@ -266,7 +325,10 @@ void main() {
     expect(find.text('应用功能已停用。'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(shortcut, findsOneWidget);
+    expect(find.byType(ArtifactLibraryPage), findsOneWidget);
+    expect(find.text('小应用'), findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, '运营复盘');
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, offset);
   });
 
   testWidgets('a stale settings catalog cannot launch a removed application',
@@ -279,5 +341,31 @@ void main() {
     expect(scope.read(currentGroupProvider)?.title, '原对话');
     expect(find.text('本地对话中还没有作品或小应用'), findsOneWidget);
     expect(find.text('无法打开，内容可能已更新或移除'), findsOneWidget);
+  });
+
+  testWidgets('only an opened search keyboard resumes after ordinary back',
+      (tester) async {
+    await start(tester);
+    final search = find.byType(TextField);
+    await tester.enterText(search, '花费');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('花费记录'));
+    await tester.pumpAndSettle();
+    tester.view.resetViewInsets();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<TextField>(search).controller!.text, '花费');
+
+    await tester.tap(find.text('花费记录'));
+    await tester.pumpAndSettle();
+    final page = tester.widget<ApplicationPage>(find.byType(ApplicationPage));
+    // Exercise only the route callback that a successful SDK attachment uses.
+    page.onDraftAttached!();
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtifactLibraryPage), findsNothing);
+    expect(scope.read(currentGroupProvider)?.id, owner);
+    expect(shortcut, findsOneWidget);
   });
 }
