@@ -40,6 +40,7 @@ void main() {
       (tester) async {
     var takes = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'hasShared') return takes == 0;
       if (call.method == 'takeShared') takes++;
       return [];
     });

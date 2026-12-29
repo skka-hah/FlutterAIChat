@@ -19,6 +19,10 @@ class MobileInput {
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.android);
 
+  /// The Android bridge emits a request-scoped document read start event.
+  static bool get reportsDocumentReads =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   static void listen(Future<void> Function()? onShare) {
     if (!supported) return;
     _channel.setMethodCallHandler(onShare == null
@@ -49,17 +53,15 @@ class MobileInput {
   static Future<bool> get hasShared async =>
       await _channel.invokeMethod<bool>('hasShared') == true;
 
-  /// Reads a selected or shared item. Android signals when a chosen document
-  /// starts native extraction, after the chooser has returned successfully.
+  /// Reads a selected, pasted or shared item. Android signals when a request
+  /// starts handling a document, including after a successful chooser result.
   static Future<List<ChatAttachment>> read(
     String method, {
     ValueChanged<int>? onSkipped,
     VoidCallback? onDocumentReadStarted,
   }) async {
     final String? requestId;
-    if (method == 'pick' &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        onDocumentReadStarted != null) {
+    if (reportsDocumentReads && onDocumentReadStarted != null) {
       requestId = '${++_documentReadSequence}';
       _documentReadCallbacks[requestId] = onDocumentReadStarted;
     } else {

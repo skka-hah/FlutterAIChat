@@ -57,14 +57,15 @@ class _ChatInputState extends ConsumerState<ChatInput>
     ),
   ];
   TextEditingController? _listenedController;
-  TextEditingController? _documentReadOwner;
+  final _documentReads =
+      <Object, ({TextEditingController draft, bool started})>{};
+  final _choosingAttachments = <TextEditingController>{};
   late VoidCallback _releaseEditor;
   ChangeNotifier? _listenedVoiceController;
   FocusNode? _listenedFocusNode;
   OverlayEntry? _slashSuggestionsOverlayEntry;
   List<_SlashSuggestionItem> _activeSlashSuggestions =
       const <_SlashSuggestionItem>[];
-  bool _choosingPhotos = false;
   String? _slashSuggestionsDismissedText;
   bool _didLogComposerEditable = false;
 
@@ -85,12 +86,12 @@ class _ChatInputState extends ConsumerState<ChatInput>
     _listenedFocusNode = ref.read(focusNodeProvider);
     _listenedFocusNode?.addListener(_handleFocusChanged);
     if (MobileInput.supported) {
-      MobileInput.listen(_acceptSharedFiles);
+      MobileInput.listen(() => _acceptSharedFiles(incoming: true));
       WidgetsBinding.instance.addPostFrameCallback((_) => _acceptSharedFiles());
     }
   }
 
-  Future<void> _acceptSharedFiles() async {
+  Future<void> _acceptSharedFiles({bool incoming = false}) async {
     if (!mounted ||
         !ref.read(appBootstrapStateProvider).isReady ||
         ref.read(isInitializingProvider) ||
@@ -98,33 +99,75 @@ class _ChatInputState extends ConsumerState<ChatInput>
       return;
     }
     final draft = ref.read(textControllerProvider);
+    final operation = Object();
+    bool ownsDraft() => identical(draft, ref.read(textControllerProvider));
     try {
       if (!ref.read(chatBackendCapabilitiesProvider).canAttachFiles ||
           !_isLocalBackend(ref.read(currentGroupProvider))) {
-        if (await MobileInput.hasShared && mounted) {
+        if (await MobileInput.hasShared && mounted && ownsDraft()) {
           throw const FormatException('当前会话不支持附件，请切换到本地会话接收分享');
         }
         return;
       }
-      final items = await MobileInput.read('takeShared', onSkipped: (count) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('有 $count 个文件未添加。一次最多分享 4 个文件，单个不超过 12 MB'),
-          ));
-        }
-      });
+      if (MobileInput.reportsDocumentReads) {
+        // Initialization can also check for a cold share. Only a received
+        // share or a confirmed pending item should reserve this draft.
+        if (!incoming && !await MobileInput.hasShared) return;
+        if (!mounted || !ownsDraft()) return;
+        _trackDocumentRead(operation, draft, started: false);
+      }
+      final items = await MobileInput.read(
+        'takeShared',
+        onDocumentReadStarted: () =>
+            _trackDocumentRead(operation, draft, started: true),
+        onSkipped: (count) {
+          if (mounted && ownsDraft()) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('有 $count 个文件未添加。一次最多分享 4 个文件，单个不超过 12 MB'),
+            ));
+          }
+        },
+      );
       if (items.isEmpty) return;
-      if (!mounted || !identical(draft, ref.read(textControllerProvider))) {
-        for (final item in items) {
-          await MobileInput.releaseTemporaryImage(item);
-        }
-        throw const FormatException('会话已切换，请在目标会话重新添加文件');
+      if (!mounted || !ownsDraft()) {
+        await _discardUnownedAttachments(items, showFeedback: true);
+        return;
       }
       await _prepareAttachments(items);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !ownsDraft()) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(e is FormatException ? e.message : '无法读取分享的文件，请检查格式和大小'),
+      ));
+    } finally {
+      _finishDocumentRead(operation);
+    }
+  }
+
+  bool _hasDocumentImport(TextEditingController draft) =>
+      _documentReads.values.any((read) => identical(read.draft, draft));
+
+  void _trackDocumentRead(Object operation, TextEditingController draft,
+      {required bool started}) {
+    if (mounted) {
+      setState(
+          () => _documentReads[operation] = (draft: draft, started: started));
+    }
+  }
+
+  void _finishDocumentRead(Object operation) {
+    if (!mounted || !_documentReads.containsKey(operation)) return;
+    setState(() => _documentReads.remove(operation));
+  }
+
+  Future<void> _discardUnownedAttachments(List<ChatAttachment> items,
+      {required bool showFeedback}) async {
+    for (final item in items) {
+      await MobileInput.releaseTemporaryImage(item);
+    }
+    if (mounted && showFeedback) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('会话已切换，请在目标会话重新添加文件'),
       ));
     }
   }
@@ -376,7 +419,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
       });
     }
     final textController = ref.watch(textControllerProvider);
-    final readingDocument = identical(_documentReadOwner, textController);
+    final importingDocument = _hasDocumentImport(textController);
+    final readingDocument = _documentReads.values
+        .any((read) => identical(read.draft, textController) && read.started);
     final focusNode = ref.watch(focusNodeProvider);
     final chatController = ref.read(chatControllerProvider);
     final voiceInputController = ref.watch(voiceInputControllerProvider);
@@ -450,7 +495,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final canSend = isBootstrapReady &&
         backendReady &&
         hasDraft &&
-        !readingDocument &&
+        !importingDocument &&
         !isAwaitingConfirmation &&
         (!isBackendBusy || canFollowUp) &&
         (!isVoiceSessionActive || voiceState!.isListening);
@@ -540,7 +585,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
               ref.read(currentGroupProvider)?.id == sendingGroup!.id) &&
           identical(ref.read(textControllerProvider), textController);
       bool canSubmit() {
-        if (!ownsDraft() || identical(_documentReadOwner, textController)) {
+        if (!ownsDraft() || _hasDocumentImport(textController)) {
           return false;
         }
         final current = ref.read(currentGroupProvider);
@@ -739,7 +784,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final moreActions = hasDraft && (isCancellablePhase || canFollowUp);
     final expanded = focusNode.hasFocus ||
         isVoiceSessionActive ||
-        readingDocument ||
+        importingDocument ||
         hasDraft ||
         textController.text.isNotEmpty;
     final motion = colors.core.motion;
@@ -773,8 +818,11 @@ class _ChatInputState extends ConsumerState<ChatInput>
     }
 
     Future<void> openActions() async {
-      if (_choosingPhotos) return;
-      _choosingPhotos = true;
+      if (_hasDocumentImport(textController) ||
+          !_choosingAttachments.add(textController)) {
+        return;
+      }
+      final operation = Object();
       final mobile = {TargetPlatform.android, TargetPlatform.iOS}
           .contains(Theme.of(context).platform);
       final wasEditing = focusNode.hasFocus && (!mobile || keyboardHeight > 0);
@@ -786,11 +834,6 @@ class _ChatInputState extends ConsumerState<ChatInput>
       final execution = currentExecution();
       var shouldRestore = wasEditing;
       focusNode.unfocus();
-      void finishReadingDocument() {
-        if (mounted && identical(_documentReadOwner, textController)) {
-          setState(() => _documentReadOwner = null);
-        }
-      }
 
       try {
         if (isVoiceSessionActive) await voiceInputController?.releaseStop();
@@ -798,9 +841,12 @@ class _ChatInputState extends ConsumerState<ChatInput>
         final result = await chooseComposerAction(
           context,
           canAttach ? attachmentPicker : null,
-          onDocumentReadStarted: () {
-            if (mounted) setState(() => _documentReadOwner = textController);
-          },
+          onPasteRequested: MobileInput.reportsDocumentReads
+              ? () =>
+                  _trackDocumentRead(operation, textController, started: false)
+              : null,
+          onDocumentReadStarted: () =>
+              _trackDocumentRead(operation, textController, started: true),
           allowStop: moreActions && readyForStop,
           alternate: canFollowUp &&
                   hasDraft &&
@@ -811,11 +857,10 @@ class _ChatInputState extends ConsumerState<ChatInput>
                   : ComposerAction.queue
               : null,
         );
-        finishReadingDocument();
         if (!context.mounted || !sameDraft()) {
-          for (final item in result.items) {
-            await MobileInput.releaseTemporaryImage(item);
-          }
+          await _discardUnownedAttachments(result.items,
+              showFeedback: result.items
+                  .any((item) => item.kind == ChatAttachmentKind.document));
           return;
         }
         if (result.items.isNotEmpty) {
@@ -846,8 +891,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(reason)));
       } finally {
-        finishReadingDocument();
-        _choosingPhotos = false;
+        _finishDocumentRead(operation);
+        _choosingAttachments.remove(textController);
         if (mounted &&
             shouldRestore &&
             sameDraft() &&
@@ -893,13 +938,13 @@ class _ChatInputState extends ConsumerState<ChatInput>
                   tooltip: moreActions
                       ? AppChatIcon.more.label
                       : AppChatIcon.attach.label,
-                  onPressed: readingDocument ? null : openActions,
+                  onPressed: importingDocument ? null : openActions,
                   constraints:
                       const BoxConstraints.tightFor(width: 44, height: 44),
                   padding: EdgeInsets.zero,
                   icon: Icon(AppChatIcon.attach.icon,
                       size: AppChatIcon.attach.size,
-                      color: readingDocument
+                      color: importingDocument
                           ? colors.secondaryText
                           : colors.primaryText))),
         if (expanded) const PendingDecisionButton(),
@@ -1103,18 +1148,21 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                                       colors.workflowRunning))),
                                     ]),
                               Semantics(label: '聊天输入框', child: field),
-                              if (readingDocument) ...[
+                              if (importingDocument) ...[
                                 SizedBox(height: spacing.xxs),
                                 Semantics(
                                   liveRegion: true,
                                   child: Row(children: [
-                                    const ActionMark(
-                                        glyph: ActionGlyph.read,
-                                        running: true,
-                                        size: 14),
-                                    SizedBox(width: spacing.xs),
+                                    if (readingDocument) ...[
+                                      const ActionMark(
+                                          glyph: ActionGlyph.read,
+                                          running: true,
+                                          size: 14),
+                                      SizedBox(width: spacing.xs),
+                                    ],
                                     Flexible(
-                                      child: Text('正在读取文档',
+                                      child: Text(
+                                          readingDocument ? '正在读取文档' : '等待添加附件',
                                           style: context.uiType(13,
                                               color: colors.secondaryText)),
                                     ),

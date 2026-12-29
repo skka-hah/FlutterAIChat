@@ -37,13 +37,13 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
 
     init {
         channel.setMethodCallHandler { call, reply ->
+            val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
             when (call.method) {
                 "pick" -> {
                     if (pending != null) {
                         reply.error("busy", null, null)
                         return@setMethodCallHandler
                     }
-                    val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
                     pending = PickerRequest(reply, requestId)
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
@@ -64,11 +64,11 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
                     val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     val clip = clipboard.primaryClip
                     val entry = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
-                    read(listOfNotNull(entry?.uri), entry?.text?.toString(), reply)
+                    read(listOfNotNull(entry?.uri), entry?.text?.toString(), reply, requestId = requestId)
                 }
                 "hasShared" -> reply.success(incoming.isNotEmpty() || sharedText != null || skipped > 0)
                 "takeShared" -> {
-                    read(incoming.toList(), sharedText, reply, skipped)
+                    read(incoming.toList(), sharedText, reply, skipped, requestId)
                     skipped = 0
                     incoming.clear()
                     sharedText = null
@@ -115,17 +115,32 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
         val request = pending ?: return
         pending = null
         val uri = intent?.data?.takeIf { resultCode == Activity.RESULT_OK }
-        if (uri != null && !request.id.isNullOrBlank()) {
-            channel.invokeMethod("documentReadStarted", request.id)
-        }
+        if (uri != null) notifyDocumentReadStarted(request.id)
         read(listOfNotNull(uri), null, request.reply)
     }
 
-    private fun read(uris: List<Uri>, text: String?, reply: MethodChannel.Result, omitted: Int = 0) {
+    private fun notifyDocumentReadStarted(requestId: String?) {
+        if (requestId.isNullOrBlank()) return
+        activity.runOnUiThread { channel.invokeMethod("documentReadStarted", requestId) }
+    }
+
+    private fun read(
+        uris: List<Uri>,
+        text: String?,
+        reply: MethodChannel.Result,
+        omitted: Int = 0,
+        requestId: String? = null,
+    ) {
         worker.execute {
+            var documentStarted = false
+            fun reportDocument() {
+                if (documentStarted) return
+                documentStarted = true
+                notifyDocumentReadStarted(requestId)
+            }
             try {
                 val values = uris.map {
-                    try { extract(it) } catch (_: Exception) { mapOf("skipped" to 1) }
+                    try { extract(it, ::reportDocument) } catch (_: Exception) { mapOf("skipped" to 1) }
                 }.toMutableList()
                 if (omitted > 0) values.add(mapOf("skipped" to omitted))
                 if (values.isEmpty() && !text.isNullOrBlank()) {
@@ -139,7 +154,7 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
         }
     }
 
-    private fun extract(uri: Uri): Map<String, Any> {
+    private fun extract(uri: Uri, onDocument: () -> Unit): Map<String, Any> {
         require(uri.scheme == "content")
         val provider = activity.packageManager.resolveContentProvider(uri.authority.orEmpty(), 0)
         require(provider?.packageName != activity.packageName)
@@ -152,6 +167,9 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
             "application/pdf" -> "File.pdf"
             else -> error("Missing display name")
         }
+        val ext = name.substringAfterLast('.').lowercase()
+        val image = ext in setOf("jpeg","jpg","png","webp")
+        if (!image) onDocument()
         val buffer = ByteArrayOutputStream()
         requireNotNull(resolver.openInputStream(uri)).use {
             val chunk = ByteArray(16384)
@@ -163,8 +181,7 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
             }
         }
         val data = buffer.toByteArray()
-        val ext = name.substringAfterLast('.').lowercase()
-        if (ext in setOf("jpeg","jpg","png","webp")) {
+        if (image) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
             require(bounds.outWidth > 0 && bounds.outHeight > 0)

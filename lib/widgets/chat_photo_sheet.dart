@@ -19,12 +19,14 @@ enum ComposerAction { stop, steer, queue, settings }
 
 /// Open one sheet for attachments and optional actions on the active reply.
 /// Ordinary desktop attachments still go straight to the platform picker.
+/// [onPasteRequested] runs before the clipboard is read for an explicit paste.
 Future<({List<ChatAttachment> items, ComposerAction? action})>
     chooseComposerAction(
   BuildContext context,
   ChatAttachmentPickerService? picker, {
   bool allowStop = false,
   ComposerAction? alternate,
+  VoidCallback? onPasteRequested,
   VoidCallback? onDocumentReadStarted,
 }) async {
   final native = !kIsWeb &&
@@ -53,6 +55,7 @@ Future<({List<ChatAttachment> items, ComposerAction? action})>
       picker == null) {
     return (items: <ChatAttachment>[], action: choice?.action);
   }
+  if (choice.method == 'paste') onPasteRequested?.call();
   final more = choice.method != null
       ? await MobileInput.read(choice.method!,
           onDocumentReadStarted: onDocumentReadStarted)

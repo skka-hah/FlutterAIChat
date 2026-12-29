@@ -2003,6 +2003,26 @@ void main() {
       await tester.pump();
     }
 
+    Future<void> finishScanWhen(bool Function() isFinished) async {
+      selected.complete([
+        {
+          'name': 'scan.pdf',
+          'size': 512,
+          'pdfText': '可检查的识别文字',
+          'truncated': true,
+        },
+      ]);
+      await tester.pump();
+      await tester.runAsync(() async {
+        final deadline = DateTime.now().add(const Duration(seconds: 3));
+        while (!isFinished() && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+    }
+
     await chooseDocument();
     expect(feedback, findsNothing);
     selected.complete([]);
@@ -2023,6 +2043,11 @@ void main() {
     groups.state = ChatGroup(id: 2, title: 'B');
     await tester.pump();
     expect(feedback, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('chat-input-add-image')));
+    await tester.pumpAndSettle();
+    expect(find.text('文档'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
     selected.complete([
       {'skipped': 1}
     ]);
@@ -2037,25 +2062,22 @@ void main() {
 
     await chooseDocument();
     await readingStarted(requestIds.last);
-    expect(feedback, findsOneWidget);
-    selected.complete([
-      {
-        'name': 'scan.pdf',
-        'size': 512,
-        'pdfText': '可检查的识别文字',
-        'truncated': true,
-      },
-    ]);
+    groups.state = ChatGroup(id: 2, title: 'B');
     await tester.pump();
-    await tester.runAsync(() async {
-      final deadline = DateTime.now().add(const Duration(seconds: 3));
-      while (scope.read(composerAttachmentsProvider).isEmpty &&
-          DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    final retry = find.text('会话已切换，请在目标会话重新添加文件');
+    await finishScanWhen(() => retry.evaluate().isNotEmpty);
+    expect(retry, findsOneWidget);
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+    groups.state = first;
     await tester.pumpAndSettle();
+    expect(feedback, findsNothing);
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+
+    await chooseDocument();
+    await readingStarted(requestIds.last);
+    expect(feedback, findsOneWidget);
+    await finishScanWhen(
+        () => scope.read(composerAttachmentsProvider).isNotEmpty);
     expect(feedback, findsNothing);
     expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
     final document = scope.read(composerAttachmentsProvider).single;
@@ -2065,6 +2087,140 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('仅发送以下文字节选'), findsOneWidget);
     expect(find.widgetWithText(SelectableText, '可检查的识别文字'), findsOneWidget);
+    expect(
+        (scope.read(chatControllerProvider) as _RecordingCompactChatController)
+            .sentRequests,
+        isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+      'paste and system share each keep document extraction in the draft',
+      (tester) async {
+    const input = MethodChannel('ai_chat/mobile_input');
+    const photos = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final paste = Completer<List<Object?>>();
+    final share = Completer<List<Object?>>();
+    final staging = Completer<void>();
+    final storage = _RecordingAttachmentStorageService(gate: staging);
+    final directory = Directory.systemTemp.createTempSync('document-share-');
+    addTearDown(() => directory.delete(recursive: true));
+    final image = File('${directory.path}/page.png')..writeAsBytesSync([1, 2]);
+    final requests = <String, String>{};
+    var hasIncomingShare = false;
+    messenger.setMockMethodCallHandler(input, (call) async {
+      if (call.method == 'hasShared') return hasIncomingShare;
+      if (call.method == 'paste' ||
+          (call.method == 'takeShared' && hasIncomingShare)) {
+        requests[call.method] = call.arguments['requestId'] as String;
+        return call.method == 'paste' ? paste.future : share.future;
+      }
+      return [];
+    });
+    messenger.setMockMethodCallHandler(
+        photos, (_) async => PermissionState.denied.index);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(input, null);
+      messenger.setMockMethodCallHandler(photos, null);
+    });
+    final scope = ProviderContainer(overrides: [
+      chatControllerProvider.overrideWith(_RecordingCompactChatController.new),
+      chatAttachmentPickerServiceProvider
+          .overrideWithValue(ImagePickerChatAttachmentPickerService()),
+      chatAttachmentStorageServiceProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(scope.dispose);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 1, title: 'A');
+    scope.read(isInitializingProvider.notifier).state = false;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: ChatInput()),
+      ),
+    ));
+    await tester.enterText(
+        find.byKey(const ValueKey('chat-input-field')), '和文档一起发送');
+    await tester.pumpAndSettle();
+    final waiting = find.text('等待添加附件');
+    final feedback = find.text('正在读取文档');
+    final sendButton = find.byKey(const ValueKey('chat-input-send-button'));
+    expect(waiting, findsNothing);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
+    expect(requests, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('chat-input-add-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('粘贴'));
+    await tester.pumpAndSettle();
+    expect(waiting, findsOneWidget);
+    expect(feedback, findsNothing);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+
+    Future<void> nativeMessage(String method, [Object? arguments]) =>
+        messenger.handlePlatformMessage(
+          input.name,
+          const StandardMethodCodec()
+              .encodeMethodCall(MethodCall(method, arguments)),
+          (_) {},
+        );
+
+    hasIncomingShare = true;
+    final incoming = nativeMessage('incoming');
+    await tester.pump();
+    expect(requests.keys, ['paste', 'takeShared']);
+    expect(requests.values.toSet(), hasLength(2));
+    await nativeMessage('documentReadStarted', requests['paste']);
+    await tester.pump();
+    expect(feedback, findsOneWidget);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+
+    Future<void> finish(
+        Completer<List<Object?>> operation, String file, int count,
+        {File? image}) async {
+      operation.complete([
+        {'name': file, 'size': 512, 'pdfText': '可检查的识别文字'},
+        if (image != null) {'imagePath': image.path},
+      ]);
+      await tester.pump();
+      await tester.runAsync(() async {
+        final deadline = DateTime.now().add(const Duration(seconds: 3));
+        while (scope.read(composerAttachmentsProvider).length < count &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      });
+      await tester.pump();
+    }
+
+    await finish(paste, 'paste.pdf', 1);
+    expect(feedback, findsNothing);
+    expect(waiting, findsOneWidget);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+    await nativeMessage('documentReadStarted', requests['takeShared']);
+    await tester.pump();
+    await finish(share, 'share.pdf', 3, image: image);
+    expect(storage.receivedAttachments, hasLength(1));
+    expect(feedback, findsOneWidget);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+    staging.complete();
+    await tester.pump();
+    await tester.runAsync(() async {
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (
+          feedback.evaluate().isNotEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(feedback, findsNothing);
+    await incoming;
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
+    expect(scope.read(composerAttachmentsProvider).map((item) => item.fileName),
+        ['paste.pdf', 'share.pdf', 'persisted-page.png']);
+    expect(scope.read(textControllerProvider).text, '和文档一起发送');
     expect(
         (scope.read(chatControllerProvider) as _RecordingCompactChatController)
             .sentRequests,
