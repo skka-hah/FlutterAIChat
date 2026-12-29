@@ -47,6 +47,32 @@ DiagnosticEvent event(int sequence,
 void main() {
   sqfliteFfiInit();
 
+  test('attachment cleanup reports counts and duration without file details',
+      () {
+    final fields = DiagnosticEvent.capture(
+        timestamp: DateTime.utc(2026, 12, 29),
+        startup: 1,
+        sequence: 1,
+        labs: false,
+        kind: 'runtime',
+        level: 'info',
+        tag: 'ManagedAttachmentCopies',
+        message: 'attachments.cleanup',
+        data: {
+          'attachmentCount': 7,
+          'deletedCount': 3,
+          'elapsedMs': 19,
+          'path': 'private',
+          'digest': 'private',
+        }).fields;
+    expect(fields['module'], 'ManagedAttachmentCopies');
+    expect(fields['event'], 'attachments.cleanup');
+    expect(fields['attachmentCount'], 7);
+    expect(fields['deletedCount'], 3);
+    expect(fields['elapsedMs'], 19);
+    expect(jsonEncode(fields), isNot(contains('private')));
+  });
+
   test('only fixed values and numeric measurements can leave the app', () {
     final fields = event(1, message: 'tool.done private').fields;
     expect(fields, {

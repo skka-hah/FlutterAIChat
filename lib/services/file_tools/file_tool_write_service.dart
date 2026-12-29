@@ -126,10 +126,18 @@ class FileToolWriteService {
           postWriteHook: _postWriteHook);
 
   Future<T> _withFileLock<T>(
-      String relativePath, Future<T> Function() operation) async {
+      String relativePath, Future<T> Function() operation) {
     final agentPath = _normalizeAgentPath(relativePath);
-    final filePath = path.normalize(
-        _rootService.resolveHostPath(_relativePathFromAgentPath(agentPath)));
+    return withHostFileLock(
+        _rootService.resolveHostPath(_relativePathFromAgentPath(agentPath)),
+        operation);
+  }
+
+  /// Serialize native attachment writes and cleanup with file tools, including
+  /// deletes of ancestor directories. Callers must validate their own paths.
+  static Future<T> withHostFileLock<T>(
+      String hostPath, Future<T> Function() operation) async {
+    final filePath = path.normalize(path.absolute(hostPath));
     final previous = _pendingByPath.entries
         .where((entry) =>
             entry.key == filePath ||

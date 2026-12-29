@@ -8,6 +8,7 @@ import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/composer/composer_node.dart';
 import 'package:ai_chat/repositories/chat_recovery_repository.dart';
+import 'package:ai_chat/services/attachments/mobile_input.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -117,6 +118,9 @@ class ComposerDraft {
   void _dispose() {
     if (_disposed) return;
     _disposed = true;
+    for (final photo in _photos) {
+      unawaited(MobileInput.releaseTemporaryImage(photo));
+    }
     if (_mountedEditors == 0) _releaseControllers();
   }
 

@@ -259,7 +259,6 @@ class _ChatInputState extends ConsumerState<ChatInput>
       ChatAttachment result;
       try {
         result = await storage.persistSelectedImage(attachment: item);
-        await MobileInput.releaseTemporaryImage(item);
       } catch (error) {
         Logger.w('ChatInput', 'Failed to prepare photo: ${error.runtimeType}');
         result = item.copyWith(status: ChatAttachmentStatus.failed);
@@ -269,6 +268,11 @@ class _ChatInputState extends ConsumerState<ChatInput>
         for (final photo in draft.state)
           if (photo.localId == item.localId) result else photo
       ];
+      // Switching editors keeps the original draft retryable. Only release
+      // the bridge file once this draft actually owns its durable copy.
+      if (result.status == ChatAttachmentStatus.ready) {
+        await MobileInput.releaseTemporaryImage(item);
+      }
     }
   }
 
@@ -782,7 +786,12 @@ class _ChatInputState extends ConsumerState<ChatInput>
                     ? ComposerAction.steer
                     : ComposerAction.queue
                 : null);
-        if (!context.mounted || !sameDraft()) return;
+        if (!context.mounted || !sameDraft()) {
+          for (final item in result.items) {
+            await MobileInput.releaseTemporaryImage(item);
+          }
+          return;
+        }
         if (result.items.isNotEmpty) {
           await _prepareAttachments(result.items);
           return;
@@ -1100,6 +1109,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                         .read(composerAttachmentsProvider
                                             .notifier)
                                         .state = next;
+                                    unawaited(MobileInput.releaseTemporaryImage(
+                                        attachment));
                                   },
                                 ),
                               ],

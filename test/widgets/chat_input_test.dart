@@ -31,6 +31,7 @@ import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_picker_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
+import 'package:ai_chat/services/attachments/mobile_input.dart';
 import 'package:ai_chat/services/audio/audio_capture_service.dart';
 import 'package:ai_chat/services/speech/speech_to_text_service.dart';
 import 'package:ai_chat/services/session_context_service.dart';
@@ -40,6 +41,7 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_input.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1886,6 +1888,59 @@ void main() {
     );
   });
 
+  testWidgets('switch during import keeps the temporary source until removal',
+      (tester) async {
+    const channel = MethodChannel('ai_chat/mobile_input');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final root = Directory.systemTemp.createTempSync('import-switch-');
+    addTearDown(() => root.delete(recursive: true));
+    final source = File('${root.path}/image.png')..writeAsBytesSync([1, 2]);
+    messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'paste'
+            ? [
+                {'imagePath': source.path}
+              ]
+            : []);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final items = await tester.runAsync(() => MobileInput.read('paste'));
+    final gate = Completer<void>();
+    final storage = _RecordingAttachmentStorageService(gate: gate);
+    final scope = ProviderContainer(overrides: [
+      chatAttachmentPickerServiceProvider
+          .overrideWithValue(_FakeAttachmentPickerService(attachments: items!)),
+      chatAttachmentStorageServiceProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(scope.dispose);
+    final groups = scope.read(currentGroupProvider.notifier);
+    final first = ChatGroup(id: 1, title: 'A');
+    groups.state = first;
+    await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: ChatInput()),
+        )));
+    await tester.tap(find.byKey(const ValueKey('chat-input-add-image')));
+    await tester.pump();
+    expect(storage.receivedAttachments, items);
+    groups.state = ChatGroup(id: 2, title: 'B');
+    await tester.pump();
+    gate.complete();
+    await tester.pump();
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+    groups.state = first;
+    await tester.pump();
+    expect(scope.read(composerAttachmentsProvider).single.status,
+        ChatAttachmentStatus.failed);
+    expect(source.existsSync(), isTrue);
+    await tester.tap(find.byTooltip('移除第 1 张图片'));
+    await tester.pump();
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+    expect(await tester.runAsync(() => source.exists()), isFalse);
+  });
+
   testWidgets('chat input sends request with selected image attachments', (
     tester,
   ) async {
@@ -2250,11 +2305,12 @@ class _FakeAttachmentPickerService implements ChatAttachmentPickerService {
 }
 
 class _RecordingAttachmentStorageService extends ChatAttachmentStorageService {
-  _RecordingAttachmentStorageService()
+  _RecordingAttachmentStorageService({this.gate})
       : super(
           resolveRootDirectory: () async => Directory.systemTemp,
         );
 
+  final Completer<void>? gate;
   final List<ChatAttachment> receivedAttachments = [];
 
   @override
@@ -2262,6 +2318,7 @@ class _RecordingAttachmentStorageService extends ChatAttachmentStorageService {
     required ChatAttachment attachment,
   }) async {
     receivedAttachments.add(attachment);
+    if (gate != null) await gate!.future;
     return attachment.copyWith(
       fileName: 'persisted-${attachment.fileName}',
       localPath: '/managed/${attachment.fileName}',

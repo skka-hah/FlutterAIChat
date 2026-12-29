@@ -49,6 +49,43 @@ class ChatRecoveryRepository {
 
   String _key(int id, String name) => 'chat.recovery.$id.$name';
 
+  /// Protect all saved drafts and queues, including an unassigned chat.
+  /// Propagate unreadable state so cleanup never treats it as an empty draft.
+  ({Set<String> paths, List<String> text}) attachmentReferences() {
+    final preferences = _preferences!;
+    final paths = <String>{};
+    final text = <String>[];
+    void addPhotos(Map<String, dynamic> snapshot) {
+      if (snapshot['text'] case final String value) text.add(value);
+      final photos = snapshot['photos'] as List?;
+      if (photos == null) return;
+      for (final item in photos.cast<Map<String, dynamic>>()) {
+        for (final key in ['localPath', 'thumbnailPath']) {
+          final path = item[key] as String?;
+          if (path != null) paths.add(path);
+        }
+      }
+    }
+
+    for (final key in preferences.getKeys()) {
+      if (!key.startsWith('chat.recovery.') ||
+          !(key.endsWith('.draft') || key.endsWith('.followUps'))) {
+        continue;
+      }
+      final data =
+          jsonDecode(preferences.getString(key)!) as Map<String, dynamic>;
+      if (key.endsWith('.draft')) {
+        addPhotos(data);
+      } else {
+        for (final entry
+            in (data['entries'] as List).cast<Map<String, dynamic>>()) {
+          addPhotos(entry);
+        }
+      }
+    }
+    return (paths: paths, text: text);
+  }
+
   /// Clear the per-session data when its conversation is deleted.
   void remove(int groupId) {
     for (final name in ['draft', 'reading', 'followUps', 'preview']) {

@@ -1,11 +1,10 @@
-import 'dart:io';
 import 'dart:convert';
-
-import 'package:path/path.dart' as p;
+import 'dart:io';
 
 import '../../models/chat/chat_attachment.dart';
 import '../../utils/logger.dart';
 import '../workspace/workspace_binding_service.dart';
+import 'managed_attachment_copies.dart';
 
 typedef AttachmentRootDirectoryResolver = Future<Directory> Function();
 typedef AttachmentWorkspaceIdResolver = Future<String?> Function();
@@ -16,23 +15,29 @@ class ChatAttachmentStorageService {
     required AttachmentRootDirectoryResolver resolveRootDirectory,
     AttachmentWorkspaceIdResolver? resolveWorkspaceId,
     WorkspaceBindingService? workspaceBindingService,
-  })  : _resolveRootDirectory = resolveRootDirectory,
+    ManagedAttachmentCopies? copies,
+  })  : _copies = copies,
+        _resolveRootDirectory = resolveRootDirectory,
         _resolveWorkspaceId = resolveWorkspaceId ?? _defaultWorkspaceIdResolver,
         _workspaceBindingService =
             workspaceBindingService ?? WorkspaceBindingService();
 
+  final ManagedAttachmentCopies? _copies;
   final AttachmentRootDirectoryResolver _resolveRootDirectory;
   final AttachmentWorkspaceIdResolver _resolveWorkspaceId;
   final WorkspaceBindingService _workspaceBindingService;
 
   /// Bind storage to the owning conversation, even when the active chat changes.
-  ChatAttachmentStorageService forWorkspace(AttachmentWorkspaceIdResolver resolve) =>
+  ChatAttachmentStorageService forWorkspace(
+          AttachmentWorkspaceIdResolver resolve) =>
       ChatAttachmentStorageService(
         resolveRootDirectory: _resolveRootDirectory,
         resolveWorkspaceId: resolve,
+        copies: _copies,
         workspaceBindingService: _workspaceBindingService,
       );
 
+  /// Import a copy without changing the picker original.
   Future<ChatAttachment> persistSelectedImage({
     required ChatAttachment attachment,
   }) async {
@@ -59,51 +64,20 @@ class ChatAttachmentStorageService {
       throw FileSystemException('Source image does not exist', sourcePath);
     }
 
-    final root = await _resolveRootDirectory();
-    final resolvedWorkspace = _workspaceBindingService.resolveWorkspaceId(
-      await _resolveWorkspaceId(),
+    final stored = await _persist(
+      folder: 'persisted',
+      localId: attachment.localId,
+      fileName: attachment.fileName,
+      write: (file) => sourceFile.openRead().pipe(file.openWrite()),
     );
-    final persistedDir = Directory(
-      p.join(
-        root.path,
-        'workspaces',
-        resolvedWorkspace.workspaceId,
-        'attachments',
-        'persisted',
-      ),
-    );
-    final thumbsDir = Directory(
-      p.join(
-        root.path,
-        'workspaces',
-        resolvedWorkspace.workspaceId,
-        'attachments',
-        'thumbs',
-      ),
-    );
-    await persistedDir.create(recursive: true);
-    await thumbsDir.create(recursive: true);
-
-    final storedFileName = '${attachment.localId}_${attachment.fileName}';
-    final persistedPath = p.join(persistedDir.path, storedFileName);
-    final stored = await sourceFile.copy(persistedPath);
     Logger.runtime(
-      'ChatAttachmentStorageService',
-      'persistSelectedImage completed',
-      data: {
-        'localId': attachment.localId,
-        'persistedPath': persistedPath,
-        'byteCount': await stored.length(),
-      },
-    );
-
+        'ChatAttachmentStorageService', 'persistSelectedImage completed',
+        data: {'byteCount': attachment.byteSize});
     return attachment.copyWith(
-      localPath: _agentPathFor(
-        'workspaces/${resolvedWorkspace.workspaceId}/attachments/persisted/$storedFileName',
-      ),
-      thumbnailPath: _agentPathFor(
-        'workspaces/${resolvedWorkspace.workspaceId}/attachments/thumbs/$storedFileName',
-      ),
+      localId: stored.id,
+      localPath: stored.path,
+      thumbnailPath: stored.path
+          .replaceFirst('/attachments/persisted/', '/attachments/thumbs/'),
       status: ChatAttachmentStatus.ready,
       providerFileRefJson: {
         ...?attachment.providerFileRefJson,
@@ -112,6 +86,7 @@ class ChatAttachmentStorageService {
     );
   }
 
+  /// Save each generated image before it can appear in a tool result.
   Future<ChatAttachment> persistGeneratedImageDataUrl({
     required String localId,
     required String fileName,
@@ -128,35 +103,20 @@ class ChatAttachmentStorageService {
     final decodedMimeType = match.group(1)!.trim();
     final bytes = base64Decode(match.group(2)!);
 
-    final root = await _resolveRootDirectory();
-    final resolvedWorkspace = _workspaceBindingService.resolveWorkspaceId(
-      await _resolveWorkspaceId(),
-    );
-    final generatedDir = Directory(
-      p.join(
-        root.path,
-        'workspaces',
-        resolvedWorkspace.workspaceId,
-        'attachments',
-        'generated',
-      ),
-    );
-    await generatedDir.create(recursive: true);
-
-    final storedFileName = '${localId}_$fileName';
-    final persistedPath = p.join(generatedDir.path, storedFileName);
-    await File(persistedPath).writeAsBytes(bytes, flush: true);
-
-    return ChatAttachment(
+    final stored = await _persist(
+      folder: 'generated',
       localId: localId,
+      fileName: fileName,
+      write: (file) => file.writeAsBytes(bytes, flush: true),
+    );
+    return ChatAttachment(
+      localId: stored.id,
       kind: ChatAttachmentKind.image,
       source: ChatAttachmentSource.providerFile,
       fileName: fileName,
       mimeType: mimeType.isNotEmpty ? mimeType : decodedMimeType,
       byteSize: bytes.length,
-      localPath: _agentPathFor(
-        'workspaces/${resolvedWorkspace.workspaceId}/attachments/generated/$storedFileName',
-      ),
+      localPath: stored.path,
       status: ChatAttachmentStatus.ready,
       providerFileRefJson: {
         ...?providerFileRefJson,
@@ -164,9 +124,47 @@ class ChatAttachmentStorageService {
     );
   }
 
-  String _agentPathFor(String relativePath) {
-    final normalized = relativePath.replaceAll('\\', '/');
-    return normalized.startsWith('/') ? normalized : '/$normalized';
+  Future<({String id, String path})> _persist({
+    required String folder,
+    required String localId,
+    required String fileName,
+    required Future<void> Function(File) write,
+  }) async {
+    final root = await _resolveRootDirectory();
+    final workspace = _workspaceBindingService
+        .resolveWorkspaceId(await _resolveWorkspaceId());
+    if (![workspace.workspaceId, localId, fileName]
+        .every(ManagedAttachmentCopies.validSegment)) {
+      throw const FormatException('Invalid attachment name');
+    }
+    // A retry after changing chats can reuse a local ID. Preserve any previous
+    // copy and keep the on-disk name consistent with the returned attachment.
+    Future<({String id, String path})> save(String id) {
+      final path = '${workspace.fileRoot}/attachments/$folder/${id}_$fileName';
+      return ManagedAttachmentCopies.withFile(root, path, create: true,
+          action: (file) async {
+        await file.create(exclusive: true);
+        try {
+          await write(file);
+        } catch (_) {
+          try {
+            await file.delete();
+          } on FileSystemException {
+            Logger.w('ChatAttachmentStorageService',
+                'Could not remove partial image');
+          }
+          rethrow;
+        }
+        await _copies?.record(path, file);
+        return (id: id, path: path);
+      });
+    }
+
+    try {
+      return await save(localId);
+    } on PathExistsException {
+      return save('${DateTime.now().microsecondsSinceEpoch}_$localId');
+    }
   }
 
   static Future<String?> _defaultWorkspaceIdResolver() async {

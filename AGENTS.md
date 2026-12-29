@@ -158,6 +158,7 @@ bash scripts/build_web_release.sh
   - `session context messages`
 - Workspace V1 follows the same rule: current workspace belongs in runtime user context and per-turn runtime reminders, not in persisted summaries or snapshots
 - Keep workspace assignment and IDs internal. Use conversation files for user-facing access, scoped to the owning conversation's persisted attachments and successful file operations. Do not list a shared directory as conversation history. Display relative file labels without changing tool targets, authorization, message bodies or exported contents.
+- Reclaim only registered, unchanged native image copies at cold start before editors and turns are active. Check all conversations, saved drafts, queues, artifacts and replay records. Never infer ownership from a workspace path or delete files inline during message removal.
 
 - Keep memory recall and automatic formation independently opt-in. Scope auxiliary requests to the bound side model, omit attachments and tool output, and keep recalled topics out of persisted summaries. Respect memory opt-out and file access settings.
 - Extract document text locally. Present the same bounded excerpt and truncation status in the draft, history and model context. Keep document bytes and paths out of image adapters and never submit shared input automatically.

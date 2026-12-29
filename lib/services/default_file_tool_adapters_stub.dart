@@ -1,5 +1,7 @@
 import 'file_tools/file_tool_host_adapters.dart';
 
-Future<FileToolHostAdapters?> buildPlatformFileToolHostAdapters() async {
+/// Non-native runtimes have no host file adapters.
+Future<FileToolHostAdapters?> buildPlatformFileToolHostAdapters(
+    String root) async {
   return null;
 }
