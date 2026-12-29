@@ -60,6 +60,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('restores only previously selected models still available to add',
+      (tester) async {
+    List<LlmProviderModel>? result;
+    await _openPicker(
+      tester,
+      const ModelDiscoverySheet(
+        models: [
+          LlmProviderModel(id: 'selected', name: '已勾选'),
+          LlmProviderModel(id: 'available', name: '可勾选'),
+          LlmProviderModel(id: 'existing', name: '已有模型'),
+        ],
+        existingIds: {'existing'},
+        initialSelection: {'selected', 'existing', 'missing'},
+      ),
+      onClosed: (value) => result = value,
+    );
+    expect(find.text('添加 1'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('discovered-selected'))),
+      containsSemantics(isChecked: true, isEnabled: true),
+    );
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('discovered-existing'))),
+      containsSemantics(isChecked: true, isEnabled: false),
+    );
+    await tester.tap(find.text('添加 1'));
+    await tester.pumpAndSettle();
+    expect(result!.map((model) => model.id), ['selected']);
+  });
+
   testWidgets(
       'pending confirmation is single-use and failed saves keep choices',
       (tester) async {

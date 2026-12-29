@@ -14,6 +14,7 @@ import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/services/model_recommendation_controller.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -22,7 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets(
-      'recommendation survives leaving settings and saves chosen models',
+      'recommendation previews model and parameter updates before confirmation',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -37,7 +38,10 @@ void main() {
       apiKey: 'mock-key',
       baseUrl: 'https://api.example.org/v1/chat/completions',
       apiStyle: ApiStyle.chatCompletions,
-      models: [LlmProviderModel(id: 'analyst', name: '分析模型 A')],
+      models: [
+        LlmProviderModel(id: 'analyst', name: '分析模型 A'),
+        LlmProviderModel(id: 'backup', name: '分析模型 B'),
+      ],
     ));
     await repository.saveModelRecommendationCheckpoint(
       'demo',
@@ -90,6 +94,13 @@ void main() {
     expect(find.text('分析模型 A · 示例'), findsOneWidget);
     expect(catalogRequests, 0);
     expect(modelRequests, 0);
+    final sheet = find.byType(AppBottomSheetScaffold);
+    await tester.tap(find.text('分析模型 A · 示例'));
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(find.text('分析模型 B'), findsOneWidget);
+    await tester.tap(find.descendant(of: sheet, matching: find.text('分析模型 A')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始推荐'));
     await tester.pump();
     expect(find.text('正在分析模型目录'), findsOneWidget);
@@ -97,7 +108,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     catalog.complete(http.Response(
-      '{"data":[{"id":"analyst"},{"id":"vision-model"},{"id":"luna-model"}]}',
+      '{"data":[{"id":"analyst"},{"id":"vision-model","context_window":8192},'
+      '{"id":"luna-model"}]}',
       200,
     ));
     for (var i = 0;
@@ -110,7 +122,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 25));
     }
     expect(controller.stateFor('demo').phase, ModelRecommendationPhase.ready);
-    expect((await repository.getProviders()).single.models, hasLength(1));
+    expect((await repository.getProviders()).single.models, hasLength(2));
 
     await showPage();
     await openRecommendations();
@@ -118,12 +130,34 @@ void main() {
     expect(find.textContaining('Luna · 用途待核实'), findsOneWidget);
     await tester.tap(find.text('vision-model'));
     await tester.pumpAndSettle();
-    expect((await repository.getProviders()).single.models, hasLength(1));
-    await tester.tap(find.textContaining('保存所选模型'));
+    expect((await repository.getProviders()).single.models, hasLength(2));
+    await tester.tap(find.text('预览更新 1'));
     await tester.pumpAndSettle();
-    expect(find.text('2 个模型'), findsOneWidget);
-    expect((await repository.getProviders()).single.models.map((m) => m.id),
-        ['analyst', 'vision-model']);
+    expect(sheet, findsOneWidget);
+    expect(find.text('将保存的目录参数'), findsOneWidget);
+    expect(find.text('总上下文上限 · 8192 tokens'), findsOneWidget);
+    expect((await repository.getProviders()).single.models, hasLength(2));
+
+    await tester.tap(find.text('返回选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('预览更新 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect((await repository.getProviders()).single.models, hasLength(2));
+
+    await openRecommendations();
+    await tester.tap(find.text('vision-model'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('预览更新 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认更新'));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(find.text('3 个模型'), findsOneWidget);
+    final saved = (await repository.getProviders()).single.models;
+    expect(saved.map((m) => m.id), ['analyst', 'backup', 'vision-model']);
+    expect(saved.last.discoveredMetadata?.contextWindowTotal, 8192);
     expect(modelRequests, 2);
   });
 

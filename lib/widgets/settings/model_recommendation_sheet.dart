@@ -8,10 +8,11 @@ import '../../services/model_recommendation_service.dart';
 import '../../services/prompt/prompt_locale.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
-import '../shared/app_bottom_sheet.dart';
 import '../shared/app_choice_tile.dart';
 import '../shared/app_fields.dart';
+import '../shared/model_search_field.dart';
 import 'model_catalog.dart';
+import 'model_recommendation_review.dart';
 import 'settings_activity.dart';
 
 /// Presents an app-owned recommendation task and its explicit save action.
@@ -43,6 +44,12 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
   int _prepareRevision = 0;
   bool _allowWeb = false;
   bool _restarting = false;
+  bool _choosingAnalyst = false;
+  String _analystQuery = '';
+  bool _showReview = false;
+  bool _saving = false;
+  String? _reviewRevision;
+  List<LlmProviderModel> _reviewSelection = const [];
   String? _applyError;
 
   @override
@@ -61,7 +68,12 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
         _restarting = true;
         _applyError = null;
         _analyst = null;
+        _choosingAnalyst = false;
+        _analystQuery = '';
         _allowWeb = false;
+        _showReview = false;
+        _reviewRevision = null;
+        _reviewSelection = const [];
         _inputs = _prepare();
       });
 
@@ -95,30 +107,40 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
     });
   }
 
-  Future<void> _selectAnalyst(
+  List<Widget> _analystChoices(
     List<ModelRecommendationAnalyst> analysts,
     ModelRecommendationAnalyst? selected,
-  ) async {
-    final analyst = await showAppBottomSheet<ModelRecommendationAnalyst>(
-      context: context,
-      title: '选择分析模型',
-      mode: AppBottomSheetMode.adaptive,
-      body: ListView.builder(
-        shrinkWrap: true,
-        itemCount: analysts.length,
-        itemBuilder: (context, index) {
-          final option = analysts[index];
-          return AppChoiceTile(
-            title: option.modelName,
-            detail: option.providerName,
-            selected: option == selected,
-            compact: true,
-            onSelect: () => Navigator.of(context).pop(option),
-          );
-        },
-      ),
-    );
-    if (mounted && analyst != null) setState(() => _analyst = analyst);
+  ) {
+    final query = _analystQuery.trim().toLowerCase();
+    final matching = analysts.where((option) => [
+          option.modelId,
+          option.modelName,
+          option.providerName
+        ].any((field) => field.toLowerCase().contains(query)));
+    return [
+      if (analysts.length >= modelSearchThreshold)
+        ModelSearchField(
+            onChanged: (value) => setState(() => _analystQuery = value)),
+      if (matching.isEmpty)
+        Text('没有匹配的分析模型', style: context.captionStyle)
+      else
+        Column(
+          children: [
+            for (final option in matching)
+              AppChoiceTile(
+                title: option.modelName,
+                detail: option.providerName,
+                selected: option == selected,
+                compact: true,
+                onSelect: () => setState(() {
+                  _analyst = option;
+                  _choosingAnalyst = false;
+                  _analystQuery = '';
+                }),
+              ),
+          ],
+        ),
+    ];
   }
 
   Widget _setup(bool failed) => FutureBuilder<ModelRecommendationInputs?>(
@@ -162,8 +184,12 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
                   : '${selected.modelName} · ${selected.providerName}',
               placeholder: '请先配置可调用的模型',
               enabled: inputs.analysts.length > 1,
-              onTap: () => _selectAnalyst(inputs.analysts, selected),
+              onTap: () => setState(() {
+                _choosingAnalyst = !_choosingAnalyst;
+                _analystQuery = '';
+              }),
             ),
+            if (_choosingAnalyst) ..._analystChoices(inputs.analysts, selected),
             if (inputs.searchConfigured)
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
@@ -209,30 +235,38 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
     );
   }
 
-  Future<bool> _apply(
-    ModelRecommendationReport report,
-    List<LlmProviderModel> selected,
-  ) async {
+  Future<void> _confirmUpdate(ModelRecommendationReport report) async {
+    if (_saving || _reviewRevision != report.catalogRevision) return;
+    final selected = _reviewSelection;
     final onApplied = widget.onApplied;
-    setState(() => _applyError = null);
-    final result = await widget.controller.apply(
-      providerId: widget.providerId,
-      catalogRevision: report.catalogRevision,
-      selectedModelIds: selected.map((model) => model.id),
-    );
-    if (result == ModelRecommendationApplyResult.applied) {
-      await onApplied();
-      return true;
+    setState(() {
+      _saving = true;
+      _applyError = null;
+    });
+    try {
+      final result = await widget.controller.apply(
+        providerId: widget.providerId,
+        catalogRevision: report.catalogRevision,
+        selectedModelIds: selected.map((model) => model.id),
+      );
+      if (result == ModelRecommendationApplyResult.applied) {
+        await onApplied();
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          Navigator.of(context).pop(selected);
+        }
+      } else if (mounted) {
+        setState(() => _applyError = switch (result) {
+              ModelRecommendationApplyResult.stale =>
+                'Provider 配置已更新，请返回选择并重新分析。',
+              ModelRecommendationApplyResult.invalidSelection =>
+                '所选模型已失效，请返回重新选择。',
+              ModelRecommendationApplyResult.noChanges => '所选模型已添加。',
+              _ => '保存失败，请重试。',
+            });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    if (mounted) {
-      setState(() => _applyError = switch (result) {
-            ModelRecommendationApplyResult.stale => 'Provider 配置已更新，请重新分析。',
-            ModelRecommendationApplyResult.invalidSelection => '所选模型已失效，请重新选择。',
-            ModelRecommendationApplyResult.noChanges => '所选模型已添加。',
-            _ => '保存失败，请重试。',
-          });
-    }
-    return false;
   }
 
   Widget _result(ModelRecommendationReport report, bool isApplying) {
@@ -299,8 +333,6 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
           Text('目录只读取了部分模型。', style: context.captionStyle),
         if (summaries.isNotEmpty)
           Text('候选能力与当前连接可用性仍需核验。', style: context.captionStyle),
-        if (_applyError case final error?)
-          Semantics(liveRegion: true, child: Text(error)),
         TextButton(
             onPressed: isApplying ? null : _restart, child: const Text('重新分析')),
       ],
@@ -314,10 +346,21 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
           if (!summaries.containsKey(model.id)) model,
       ],
       existingIds: widget.existingIds,
+      initialSelection: _reviewRevision == report.catalogRevision
+          ? {for (final model in _reviewSelection) model.id}
+          : const {},
       notes: summaries,
       summary: summary,
-      confirmLabel: '保存所选模型',
-      onConfirm: (selected) => _apply(report, selected),
+      confirmLabel: '预览更新',
+      onConfirm: (selected) async {
+        setState(() {
+          _reviewRevision = report.catalogRevision;
+          _reviewSelection = selected;
+          _showReview = true;
+          _applyError = null;
+        });
+        return false;
+      },
     );
   }
 
@@ -333,6 +376,16 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
             ]);
           }
           if (state.report case final report? when !_restarting) {
+            if (_showReview && _reviewRevision == report.catalogRevision) {
+              return ModelRecommendationReview(
+                models: _reviewSelection,
+                report: report,
+                isSaving: _saving || state.isApplying,
+                error: _applyError,
+                onBack: () => setState(() => _showReview = false),
+                onConfirm: () => unawaited(_confirmUpdate(report)),
+              );
+            }
             return _result(report, state.isApplying);
           }
           return _setup(

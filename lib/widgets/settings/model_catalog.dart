@@ -126,6 +126,7 @@ class ModelDiscoverySheet extends StatefulWidget {
     super.key,
     required this.models,
     required this.existingIds,
+    this.initialSelection = const {},
     this.notes = const {},
     this.summary,
     this.onConfirm,
@@ -138,14 +139,17 @@ class ModelDiscoverySheet extends StatefulWidget {
   /// Existing or unsaved rows that should not be overwritten.
   final Set<String> existingIds;
 
+  /// Previously checked IDs to restore when opening the picker.
+  final Set<String> initialSelection;
+
   /// Visible captions keyed by exact model ID.
   final Map<String, String> notes;
 
   /// Optional information placed above the search field.
   final Widget? summary;
 
-  /// Return true to close the sheet or false to keep the current selection.
-  /// The caller reports any error represented by false.
+  /// Return true to close the sheet. Return false when the caller keeps
+  /// control of the sheet to show a preview or an error.
   final Future<bool> Function(List<LlmProviderModel>)? onConfirm;
 
   /// Primary action label, displayed with the current selection count.
@@ -156,7 +160,12 @@ class ModelDiscoverySheet extends StatefulWidget {
 }
 
 class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
-  final _selected = <String>{};
+  late final _selected = {
+    for (final model in widget.models)
+      if (widget.initialSelection.contains(model.id) &&
+          !widget.existingIds.contains(model.id))
+        model.id,
+  };
   // Keep text and focus when a small keyboard viewport needs a scrollable footer.
   final _searchKey = GlobalKey();
   String _query = '';
