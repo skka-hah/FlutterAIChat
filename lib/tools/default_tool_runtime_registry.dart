@@ -100,6 +100,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
       SearchChatHistoryToolHandler(
         searcher: toolExecutor.executeSearchChatHistory,
         rangeReader: toolExecutor.readChatHistoryRange,
+        sourcesReader: toolExecutor.readChatHistorySources,
       ),
       WebSearchToolHandler(webSearcher: search),
       ImageSearchToolHandler(webSearcher: search),

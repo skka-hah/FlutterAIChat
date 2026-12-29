@@ -4,6 +4,7 @@ import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/chat_event.dart';
 import '../../models/chat_message.dart';
+import '../../services/chat_history_sources.dart';
 import '../../services/tool_executor.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
@@ -26,25 +27,51 @@ typedef ChatHistoryRangeReader = Future<ToolResult> Function({
   int? beforeTurnId,
 });
 
+/// Read saved web excerpts with both active boundaries supplied by the host.
+typedef ChatHistorySourcesReader = Future<ToolResult> Function({
+  required int groupId,
+  required int currentTurnId,
+  required int beforeMessageId,
+  required List<String> queries,
+  required Uri? sourceUrl,
+  required int maxResults,
+  required DateTime now,
+});
+
 /// Handles the complete runtime behavior for the `search_chat_history` tool.
 class SearchChatHistoryToolHandler extends ToolHandler {
   SearchChatHistoryToolHandler({
     required ChatHistorySearcher searcher,
     ChatHistoryRangeReader? rangeReader,
+    ChatHistorySourcesReader? sourcesReader,
   })  : _searcher = searcher,
-        _rangeReader = rangeReader;
+        _rangeReader = rangeReader,
+        _sourcesReader = sourcesReader;
 
   final ChatHistorySearcher _searcher;
   final ChatHistoryRangeReader? _rangeReader;
+  final ChatHistorySourcesReader? _sourcesReader;
 
   static const _description =
       'Look up missing context from earlier in this chat. Use query and/or '
       'queries for independent terms in one scan, or use a range of '
       'completed text exchanges. Prefer newer instructions '
-      'over historical excerpts. This does not search the web or open URLs.';
+      'over historical excerpts. When the user asks to reuse sources already '
+      'read in this conversation, use range sources with specific terms or '
+      'the source URL. It returns saved excerpts with the original retrieval '
+      'time. This tool does not search the web or open URLs.';
   static const _range =
-      'Omit query and queries. Use earliest for the first exchanges or earlier for the '
-      'exchanges immediately preceding beforeTurnId. Both exclude the current request.';
+      'Use earliest for the first completed exchanges or earlier for those '
+      'preceding beforeTurnId, without query or queries. Use sources with query, '
+      'queries or sourceUrl to find earlier fetched pages. All ranges exclude the current request.';
+  static const _query =
+      'A short literal term from chat history or a saved source. '
+      'Omit range for text search, or set it to sources.';
+  static const _queries = 'Up to 4 independent literal terms including query. '
+      'Terms share maxResults. Omit range for text search, or set it to sources.';
+  static const _sourceUrl =
+      'Only for sources. Match this exact earlier requested '
+      'or final URL, ignoring the fragment.';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -58,7 +85,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english: _description,
           chinese:
-              '查找本对话中缺失的前文。query 和 queries 可只填一个，也可同时填写并合并扫描；或按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。此工具不联网搜索或读取网址。',
+              '查找本对话中缺失的前文。query 和 queries 可合并扫描，也可按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。用户要求复用本会话已读取的来源时，填 range 为 sources，再按具体词或网址查已有节选及原读取时间。此工具不联网搜索或读取网址。',
         ),
         isConcurrencySafe: true,
         canReadAlongsideQuestion: true,
@@ -67,29 +94,26 @@ class SearchChatHistoryToolHandler extends ToolHandler {
           'queries': 'string[]?',
           'range': 'string?',
           'beforeTurnId': 'int?',
+          'sourceUrl': 'string?',
           'maxResults': 'int?',
         },
         argumentSchema: ToolArgumentSchema(
           properties: {
             'query': ToolArgumentProperty.string(
-              description:
-                  'Use a short literal query from chat history. Omit range.',
+              description: _query,
               localizedDescription: LocalizedToolText(
-                english:
-                    'Use a short literal query from chat history. Omit range.',
-                chinese: '用聊天历史中的简短原文搜索。不要同时填写 range。',
+                english: _query,
+                chinese: '输入历史正文或旧来源的简短原文。正文搜索省略 range，来源搜索填 sources。',
               ),
             ),
             'queries': ToolArgumentProperty(
               type: 'array',
               maxItems: ToolExecutor.maxHistoryQueries,
-              description:
-                  'Optionally add independent literal terms to query in one scan; combined total must not exceed 4. Omit or use an empty list when there are no additional terms. Omit range. Results share maxResults.',
+              description: _queries,
               localizedDescription: LocalizedToolText(
-                english:
-                    'Optionally add independent literal terms to query in one scan; combined total must not exceed 4. Omit or use an empty list when there are no additional terms. Omit range. Results share maxResults.',
+                english: _queries,
                 chinese:
-                    'query 和 queries 可选填一个或同时填写，合并后最多 4 个字面词；没有额外词时可省略 queries 或传空列表。不填 range。',
+                    '与 query 合并后最多 4 个字面词，共用 maxResults。正文搜索省略 range，来源搜索填 sources。',
               ),
               items: ToolArgumentProperty.string(
                 description: 'One literal term.',
@@ -101,11 +125,11 @@ class SearchChatHistoryToolHandler extends ToolHandler {
             ),
             'range': ToolArgumentProperty.string(
               description: _range,
-              enumValues: ['earliest', 'earlier'],
+              enumValues: ['earliest', 'earlier', 'sources'],
               localizedDescription: LocalizedToolText(
                 english: _range,
                 chinese:
-                    '不填 query 和 queries。earliest 从最早的问答开始，earlier 取紧邻 beforeTurnId 之前的问答，不含该轮。两者都排除本次请求。',
+                    'earliest 读取最早的问答，earlier 读取 beforeTurnId 之前的问答，与 query、queries 互斥。sources 查已读取网页，需提供 query、queries 或 sourceUrl。所有范围都排除本次请求。',
               ),
             ),
             'beforeTurnId': ToolArgumentProperty.integer(
@@ -117,13 +141,20 @@ class SearchChatHistoryToolHandler extends ToolHandler {
                 chinese: '仅 earlier 必填。使用历史边界或上次返回的第一轮 turnId。',
               ),
             ),
+            'sourceUrl': ToolArgumentProperty.string(
+              description: _sourceUrl,
+              localizedDescription: LocalizedToolText(
+                english: _sourceUrl,
+                chinese: '仅用于 sources。按之前的请求地址或最终地址精确匹配，忽略锚点。',
+              ),
+            ),
             'maxResults': ToolArgumentProperty.integer(
               description:
-                  'Default 3 or one per term if larger. Up to 10 excerpts or 3 completed exchanges.',
+                  'Default 3 or one per term if larger. Up to 10 text excerpts, 3 completed exchanges, or 3 saved sources.',
               localizedDescription: LocalizedToolText(
                 english:
-                    'Default 3 or one per term if larger. Up to 10 excerpts or 3 completed exchanges.',
-                chinese: '默认 3，多于 3 个词时按词数。最多 10 条摘录或 3 组已完成问答。',
+                    'Default 3 or one per term if larger. Up to 10 text excerpts, 3 completed exchanges, or 3 saved sources.',
+                chinese: '默认 3，多于 3 个词时按词数。最多 10 条摘录、3 组已完成问答或 3 项旧网页来源。',
               ),
             ),
           },
@@ -141,14 +172,17 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     final queries = rawArguments['queries'];
     final range = rawArguments['range'];
     final before = rawArguments['beforeTurnId'];
+    final rawSourceUrl = rawArguments['sourceUrl'];
+    final sources = range == 'sources';
     final maxResults = rawArguments['maxResults'];
     final count = maxResults is num && maxResults.isFinite
         ? maxResults.toInt()
         : queries is List && queries.length > 3
             ? 4
             : 3;
-    if (range != null || before != null) {
+    if (!sources && (range != null || before != null)) {
       if (query != null ||
+          rawSourceUrl != null ||
           (queries != null && (queries is! List || queries.isNotEmpty)) ||
           !(range == 'earliest' && before == null ||
               range == 'earlier' && before is int && before > 0)) {
@@ -189,6 +223,30 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         errorSummary: '请提供不超过 4 个有效查询词',
       );
     }
+    if (sources) {
+      final sourceUrl = historySourceUrl(rawSourceUrl);
+      if (before != null ||
+          terms.any((term) => term.length > 120) ||
+          (rawSourceUrl != null && sourceUrl == null) ||
+          (terms.isEmpty && sourceUrl == null)) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_history_source_filter',
+          errorSummary: '请提供简短的来源查询词或一个完整的网址',
+        );
+      }
+      return ToolArgumentResolution.valid({
+        'range': 'sources',
+        'queries': terms.toSet().toList(),
+        if (sourceUrl != null) 'sourceUrl': sourceUrl.toString(),
+        'maxResults': count.clamp(1, 3),
+      });
+    }
+    if (rawSourceUrl != null) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_history_source_filter',
+        errorSummary: '按网址查找仅适用于已读取的网页来源',
+      );
+    }
     if (terms.isNotEmpty) {
       final normalizedTerms = terms.toSet().toList();
       return ToolArgumentResolution.valid({
@@ -216,12 +274,33 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     // an identical question from an earlier turn can still be found.
     final start = ChatEvent.firstInputMessageId(
         context.currentTurnEvents, context.groupId);
-    if (context.arguments['range'] != null) {
-      final reader = _rangeReader;
+    final range = context.arguments['range'];
+    if (range != null) {
       final current = context.currentTurnEvents
           .where((event) => event.groupId == context.groupId)
           .firstOrNull;
-      if (reader == null || start == null || current == null) {
+      if (start == null || current == null) {
+        return Future.value(const ToolResult(
+          toolName: 'search_chat_history',
+          status: ToolExecutionStatus.failure,
+          summary: '无法确认本轮对话的历史范围',
+          errorMessage: 'history_boundary_unavailable',
+        ));
+      }
+      final sourcesReader = _sourcesReader;
+      if (range == 'sources' && sourcesReader != null) {
+        return sourcesReader(
+          groupId: context.groupId,
+          currentTurnId: current.turnId,
+          beforeMessageId: start,
+          queries: (context.arguments['queries'] as List).cast<String>(),
+          sourceUrl: historySourceUrl(context.arguments['sourceUrl']),
+          maxResults: context.arguments['maxResults'] as int,
+          now: context.now,
+        );
+      }
+      final reader = _rangeReader;
+      if (range == 'sources' || reader == null) {
         return Future.value(const ToolResult(
           toolName: 'search_chat_history',
           status: ToolExecutionStatus.failure,

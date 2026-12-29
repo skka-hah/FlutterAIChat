@@ -2,6 +2,7 @@ import '../models/llm/llm_config.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/chat_storage.dart';
 import '../storage/local_chat_history.dart';
+import 'chat_history_sources.dart';
 
 export '../models/tool/tool_result.dart';
 
@@ -219,6 +220,32 @@ class ToolExecutor {
             }
         ],
       },
+    );
+  }
+
+  /// Reads existing web evidence with both active boundaries supplied by the host.
+  Future<ToolResult> readChatHistorySources({
+    required int groupId,
+    required int currentTurnId,
+    required int beforeMessageId,
+    required List<String> queries,
+    required Uri? sourceUrl,
+    required int maxResults,
+    required DateTime now,
+  }) async {
+    final storage = _chatStorage;
+    if (storage is! LocalChatHistory) {
+      return _unsupportedToolResult('search_chat_history');
+    }
+    return readSavedWebSources(
+      storage: storage,
+      groupId: groupId,
+      currentTurnId: currentTurnId,
+      beforeMessageId: beforeMessageId,
+      queries: queries,
+      sourceUrl: sourceUrl,
+      maxResults: maxResults,
+      now: now,
     );
   }
 

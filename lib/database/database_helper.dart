@@ -1465,6 +1465,40 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<ChatEvent>> recentWebFetchEvents(
+    int groupId, {
+    required Set<int> turnIds,
+    required DateTime from,
+    required DateTime through,
+    required int limit,
+  }) async {
+    if (turnIds.isEmpty) return const [];
+    final db = await database;
+    final ids = List.filled(turnIds.length, '?').join(',');
+    final rows = await db.rawQuery('''
+      SELECT e.id, e.turn_id, e.group_id, e.sequence, e.event_type,
+             e.created_at, e.payload_json
+      FROM chat_events e
+      JOIN chat_turns t ON t.id = e.turn_id AND t.group_id = e.group_id
+      WHERE e.group_id = ? AND t.id IN ($ids) AND t.status = 'completed'
+        AND e.created_at BETWEEN ? AND ? AND e.event_type = 'toolResult'
+        AND length(e.payload_json) <= ?
+        AND instr(e.payload_json, ?) > 0 AND instr(e.payload_json, ?) > 0
+      ORDER BY e.created_at DESC, e.id DESC LIMIT ?
+    ''', [
+      groupId,
+      ...turnIds,
+      from.millisecondsSinceEpoch,
+      through.millisecondsSinceEpoch,
+      LocalChatHistory.webFetchPayloadLimit,
+      LocalChatHistory.webFetchNameToken,
+      LocalChatHistory.webFetchSuccessToken,
+      limit,
+    ]);
+    return rows.map(ChatEvent.fromMap).toList(growable: false);
+  }
+
+  @override
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     final db = await database;

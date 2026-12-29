@@ -93,6 +93,21 @@ mixin LocalChatHistory implements ChatStorage {
     int? beforeTurnId,
   });
 
+  /// Saved fetch results in verified earlier turn IDs, newest first.
+  Future<List<ChatEvent>> recentWebFetchEvents(
+    int groupId, {
+    required Set<int> turnIds,
+    required DateTime from,
+    required DateTime through,
+    required int limit,
+  });
+
+  // Bound the payload transferred and decoded for each candidate. Large or
+  // unsupported results remain in history but are outside this lookup.
+  static const webFetchPayloadLimit = 524288;
+  static const webFetchNameToken = '"toolName":"fetch_webpage"';
+  static const webFetchSuccessToken = '"status":"success"';
+
   /// An explicit skill reminder can precede the opening user event. A
   /// compacted turn instead records its opening message on a status event.
   static HistoryTurn? readHistoryTurn(

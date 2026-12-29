@@ -1075,6 +1075,53 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<ChatEvent>> recentWebFetchEvents(
+    int groupId, {
+    required Set<int> turnIds,
+    required DateTime from,
+    required DateTime through,
+    required int limit,
+  }) async {
+    if (turnIds.isEmpty) return const [];
+    return _writes.run(() async {
+      final completed = {
+        for (final turn in await _readTurns())
+          if (turn['group_id'] == groupId &&
+              turn['status'] == ChatTurnStatus.completed.name &&
+              turnIds.contains(turn['id']))
+            turn['id'],
+      };
+      if (completed.isEmpty) return const <ChatEvent>[];
+      final fromMs = from.millisecondsSinceEpoch;
+      final throughMs = through.millisecondsSinceEpoch;
+      final candidates = (await _readEvents()).where((event) {
+        final payload = event['payload_json'];
+        final time = event['created_at'] as int;
+        return event['group_id'] == groupId &&
+            completed.contains(event['turn_id']) &&
+            event['event_type'] == ChatEventType.toolResult.name &&
+            time >= fromMs &&
+            time <= throughMs &&
+            payload is String &&
+            payload.length <= LocalChatHistory.webFetchPayloadLimit &&
+            payload.contains(LocalChatHistory.webFetchNameToken) &&
+            payload.contains(LocalChatHistory.webFetchSuccessToken);
+      }).toList()
+        ..sort((a, b) {
+          final recent =
+              (b['created_at'] as int).compareTo(a['created_at'] as int);
+          return recent != 0
+              ? recent
+              : (b['id'] as int).compareTo(a['id'] as int);
+        });
+      return candidates
+          .take(limit)
+          .map(ChatEvent.fromMap)
+          .toList(growable: false);
+    });
+  }
+
+  @override
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     // Preferences stores all message rows in one JSON array. Decode it once,

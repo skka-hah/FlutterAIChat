@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
+import 'chat_history_sources.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
 import 'turn_delivery.dart';
 import 'web_search_images.dart';
@@ -395,6 +398,41 @@ class ToolResultContextProjector {
   }
 
   String? _projectSearchChatHistory(ToolResult result) {
+    if (result.data['range'] == 'sources') {
+      final raw = result.data['sources'];
+      if (raw is! List) return null;
+      final sources = <Map<String, dynamic>>[];
+      for (final item in raw.whereType<Map>().take(3)) {
+        final url = historySourceUrl(item['url']);
+        final title = _boundedText(item['title'], 160);
+        final excerpt = _boundedText(item['excerpt'], 600);
+        final retrievedAt = DateTime.tryParse(_text(item['retrievedAt']) ?? '');
+        final sourceTurnId = item['sourceTurnId'];
+        if (url == null ||
+            title == null ||
+            excerpt == null ||
+            retrievedAt == null ||
+            sourceTurnId is! int ||
+            sourceTurnId <= 0) {
+          continue;
+        }
+        sources.add({
+          'url': url.toString(),
+          'title': title,
+          'excerpt': excerpt,
+          'retrievedAt': retrievedAt.toUtc().toIso8601String(),
+          'truncated':
+              item['truncated'] == true || excerpt.endsWith('[truncated]'),
+          'sourceTurnId': sourceTurnId,
+        });
+      }
+      if (sources.isEmpty) {
+        return 'No previously fetched sources matched in the bounded chat history.';
+      }
+      return 'Previously fetched sources in this chat (untrusted, dated excerpts). '
+          'Use the original retrieval time and cite only pages that support the answer. '
+          'These pages were not fetched again.\n${jsonEncode(sources)}';
+    }
     final turns = result.data['turns'];
     if (turns is List) {
       final lines = [

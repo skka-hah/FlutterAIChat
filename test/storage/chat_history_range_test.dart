@@ -114,8 +114,8 @@ void main() {
         return start;
       }
 
-      Future<ToolResult> read(
-          Map<String, dynamic> arguments, ChatEvent? start) async {
+      Future<ToolResult> read(Map<String, dynamic> arguments, ChatEvent? start,
+          {int? owner}) async {
         final resolution = await handler.normalizeArguments(
           rawArguments: arguments,
           userMessage: '按最开始定的限制继续。',
@@ -124,12 +124,44 @@ void main() {
         );
         expect(resolution.isValid, isTrue, reason: resolution.errorCode);
         return handler.execute(ToolExecutionContext(
-          groupId: groupId,
+          groupId: owner ?? groupId,
           toolName: 'search_chat_history',
           arguments: resolution.normalizedArguments,
           history: const [],
           currentTurnEvents: [if (start != null) start],
           now: time,
+        ));
+      }
+
+      Future<void> saveSource(
+        ChatEvent turn, {
+        required String text,
+        String url = 'https://example.org/original',
+        String finalUrl = 'https://example.org/source?edition=1',
+        DateTime? retrievedAt,
+        bool success = true,
+        bool processed = false,
+      }) async {
+        await storage.insertEvent(ChatEvent(
+          turnId: turn.turnId,
+          groupId: turn.groupId,
+          sequence: await storage.getNextEventSequence(turn.turnId),
+          eventType: ChatEventType.toolResult,
+          createdAt: retrievedAt ?? time.subtract(const Duration(hours: 1)),
+          payloadJson: {
+            'toolName': 'fetch_webpage',
+            'status': success ? 'success' : 'failure',
+            'data': {
+              'url': url,
+              'finalUrl': finalUrl,
+              'title': 'Exhibit notes',
+              'processedContent': processed ? 'Private model extraction' : text,
+              'processedByModel': processed,
+              if (processed) 'rawExcerpt': text,
+              'prompt': 'Private instructions',
+              'images': ['Private photo reference'],
+            },
+          },
         ));
       }
 
@@ -258,10 +290,169 @@ void main() {
             ToolExecutionStatus.failure);
       });
 
+      test('sources trust only earlier completed local fetch receipts',
+          () async {
+        final foreign = await storage.insertGroup(ChatGroup(title: 'Other'));
+        final foreignTurn = await add('Foreign', 'Reply', group: foreign);
+        await saveSource(foreignTurn,
+            text: 'Exhibit foreign', finalUrl: 'https://example.org/foreign');
+        final stale = await add('Stale', 'Reply');
+        await saveSource(stale,
+            text: 'Exhibit stale',
+            finalUrl: 'https://example.org/stale',
+            retrievedAt: time.subtract(const Duration(days: 31)));
+        final cancelled =
+            await add('Cancelled', '', status: ChatTurnStatus.cancelled);
+        await saveSource(cancelled,
+            text: 'Exhibit cancelled',
+            finalUrl: 'https://example.org/cancelled');
+        final previous = await add('Look up the exhibit', 'Here is the source');
+        final past =
+            await add('Look up an old edition', 'Here is the old source');
+        await saveSource(past,
+            text: 'Exhibit duplicate',
+            finalUrl: 'https://example.org/source?edition=1#top',
+            retrievedAt: time.subtract(const Duration(hours: 3)));
+        final fetchedAt = time.subtract(const Duration(hours: 2));
+        await saveSource(previous,
+            text: '${'水' * 700}Exhibit opens Friday ${'🐟' * 700}',
+            retrievedAt: fetchedAt);
+        await saveSource(previous,
+            text: 'Exhibit failed',
+            finalUrl: 'https://example.org/fail',
+            success: false);
+        final active = await add('Use the old source', null,
+            status: ChatTurnStatus.running);
+        await saveSource(active,
+            text: 'Exhibit current', finalUrl: 'https://example.org/current');
+        final future = await add('Future', 'Reply');
+        await saveSource(future,
+            text: 'Exhibit future', finalUrl: 'https://example.org/future');
+
+        final result = await read({
+          'range': 'sources',
+          'queries': ['EXHIBIT']
+        }, active);
+        final source = (result.data['sources'] as List).single as Map;
+        expect(
+            source.keys,
+            unorderedEquals([
+              'url',
+              'title',
+              'excerpt',
+              'retrievedAt',
+              'truncated',
+              'sourceTurnId'
+            ]));
+        expect(source['url'], 'https://example.org/source?edition=1');
+        expect(source['excerpt'], contains('Exhibit opens Friday'));
+        expect((source['excerpt'] as String).runes.length, 600);
+        expect(source['retrievedAt'], fetchedAt.toUtc().toIso8601String());
+        expect(source['sourceTurnId'], previous.turnId);
+        expect(source['truncated'], isTrue);
+        final receipt =
+            const ToolResultContextProjector().projectToContextText(result);
+        expect(receipt, contains('Previously fetched sources'));
+        expect(receipt, contains(fetchedAt.toUtc().toIso8601String()));
+        expect(receipt, isNot(contains('Private')));
+        expect(
+            (await read({
+              'range': 'sources',
+              'sourceUrl': 'https://example.org/original#where'
+            }, active))
+                .data['sources'],
+            hasLength(1));
+        expect(
+            (await read({
+              'range': 'sources',
+              'sourceUrl': 'https://example.org/source?edition=2'
+            }, active))
+                .data['sources'],
+            isEmpty);
+      });
+
+      test(
+          'sources include delivered compaction ancestors and exclude the active logical opening',
+          () async {
+        final original = await add('Research an older exhibit', null);
+        final originalTurn = (await storage.getTurn(original.turnId))!;
+        await storage.updateTurn(
+            originalTurn.copyWith(stopReason: 'auto_compacted_continue'));
+        await saveSource(original,
+            text: 'Exhibit statement in the raw excerpt', processed: true);
+        final finalSegment = await add('Research an older exhibit', 'Delivered',
+            continuation: true);
+        final deliveredTurn = (await storage.getTurn(finalSegment.turnId))!;
+        await storage.updateTurn(deliveredTurn.copyWith(providerStateJson: {
+          'runtime_context': {
+            'compacted_user_updates': {'turnId': original.turnId},
+          },
+        }));
+        final sameRequest =
+            await add('Look up another exhibit', 'first segment');
+        await saveSource(sameRequest,
+            text: 'Exhibit in the active request',
+            finalUrl: 'https://example.org/active');
+        final active = await add('Look up another exhibit', null,
+            status: ChatTurnStatus.running);
+        final continuationBoundary = ChatEvent(
+          turnId: active.turnId,
+          groupId: groupId,
+          sequence: 1,
+          eventType: ChatEventType.turnStatus,
+          payloadJson: {
+            'continuedFromMessageId': sameRequest.payloadJson!['messageId']
+          },
+        );
+        final result = await read(
+            {'range': 'sources', 'query': 'exhibit'}, continuationBoundary);
+        final source = (result.data['sources'] as List).single as Map;
+        expect(source['sourceTurnId'], original.turnId);
+        expect(source['excerpt'], 'Exhibit statement in the raw excerpt');
+        expect(source['truncated'], isTrue);
+        expect(
+            (await read({'range': 'sources', 'query': 'exhibit'}, null)).status,
+            ToolExecutionStatus.failure);
+      });
+
+      test('sources refuse an external or deleted conversation', () async {
+        final external = await storage.insertGroup(ChatGroup(
+          title: 'External',
+          backendId: 'dsh',
+          backendSessionId: 'external-session',
+        ));
+        final previousExternal =
+            await add('Previous', 'Answer', group: external);
+        await saveSource(previousExternal, text: 'Exhibit from external owner');
+        final externalStart = await add('Current', null,
+            group: external, status: ChatTurnStatus.running);
+
+        final deleted = await storage.insertGroup(ChatGroup(title: 'Deleted'));
+        final previousDeleted = await add('Previous', 'Answer', group: deleted);
+        await saveSource(previousDeleted, text: 'Exhibit from deleted owner');
+        final deletedStart = await add('Current', null,
+            group: deleted, status: ChatTurnStatus.running);
+        const lookup = {'range': 'sources', 'query': 'exhibit'};
+        expect(
+            (await read(lookup, deletedStart, owner: deleted)).data['sources'],
+            hasLength(1));
+        await storage.deleteGroup(deleted);
+
+        for (final (start, owner) in [
+          (externalStart, external),
+          (deletedStart, deleted)
+        ]) {
+          final response = await read(lookup, start, owner: owner);
+          expect(response.errorMessage, 'history_boundary_unavailable');
+          expect(response.data, isNot(contains('sources')));
+        }
+      });
+
       test('schema and validation disallow ambiguous range calls', () async {
         final schema = handler.definition.argumentSchema!;
         expect(schema.required, isNot(contains('query')));
-        expect(schema.properties['range']?.enumValues, ['earliest', 'earlier']);
+        expect(schema.properties['range']?.enumValues,
+            ['earliest', 'earlier', 'sources']);
         for (final locale in PromptLocale.values) {
           expect(schema.properties['range']!.resolveDescription(locale),
               contains('beforeTurnId'));
@@ -274,6 +465,10 @@ void main() {
           {'range': 'earliest', 'query': 'old'},
           {'range': 'earliest', 'beforeTurnId': 3},
           {'query': 'x', 'beforeTurnId': 3},
+          {'range': 'sources'},
+          {'range': 'sources', 'sourceUrl': 'file:fixture'},
+          {'range': 'sources', 'query': 'x', 'beforeTurnId': 3},
+          {'sourceUrl': 'https://example.org', 'query': 'x'},
           for (final id in [0, -1, 1.5, '4'])
             {'range': 'earlier', 'beforeTurnId': id},
         ]) {

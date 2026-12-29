@@ -284,7 +284,7 @@ class ChatTurnRepository {
     var hasAmendment = false;
     final attachments = <String, ChatAttachment>{};
     final steps = <ChatTurnStep>[];
-    for (final id in await _taskTurnIds(turn)) {
+    for (final id in await taskTurnIds(turn)) {
       final events = await _storage.getEventsByTurn(id);
       Map<String, dynamic>? question;
       for (final event in events) {
@@ -425,11 +425,11 @@ class ChatTurnRepository {
     );
   }
 
-  // Follow only the host's explicit compaction links. Identical prompts or
-  // adjacent turns do not establish that two requests belong to one task.
-  Future<Iterable<int>> _taskTurnIds(ChatTurn turn) async {
+  /// Follows the host's explicit compaction links, newest first when applying
+  /// the limit, and returns the selected IDs in chronological order.
+  Future<Iterable<int>> taskTurnIds(ChatTurn turn, {int? limit}) async {
     final ids = [turn.id!];
-    while (true) {
+    while (limit == null || ids.length < limit) {
       final runtime = turn.providerStateJson?['runtime_context'];
       final link = runtime is Map ? runtime['compacted_user_updates'] : null;
       final parentId = link is Map ? link['turnId'] : null;

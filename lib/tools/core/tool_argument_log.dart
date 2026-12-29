@@ -4,6 +4,9 @@ String toolArgumentsForLog(String name, Map<String, dynamic> arguments) {
   if (name == 'create_skill' || name == 'create_personal_task') {
     return '(private creation arguments)';
   }
+  if (name == 'search_chat_history' && arguments['range'] == 'sources') {
+    return '(saved web source lookup)';
+  }
   if (name.trim() == 'delegate_readonly') {
     final tasks = arguments['tasks'];
     return 'delegation(taskCount=${tasks is List ? tasks.length : 0})';
