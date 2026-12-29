@@ -1001,9 +1001,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
   Future<void> _showMessageOptionMenu(
       ChatMessage message, Offset globalPosition) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final anchor = overlay.globalToLocal(globalPosition);
     final group = ref.read(currentGroupProvider);
     final owner = ref.read(selectedMessagesNotifierProvider);
     final pair = owner.removablePair(message);
@@ -1012,26 +1009,23 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         identical(ref.read(selectedMessagesNotifierProvider), owner) &&
         ref.read(currentGroupProvider)?.id == group?.id;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final action = await showMenu<_MessageAction>(
+    final action = await showAppMenu<_MessageAction>(
       context: context,
-      position: RelativeRect.fromRect(
-          (anchor + Offset(0, spacing.xs)) & Size.zero,
-          Offset.zero & overlay.size),
-      constraints: const BoxConstraints(minWidth: 148, maxWidth: 280),
-      popUpAnimationStyle: appMenuAnimation(context),
+      semanticLabel: '消息操作',
+      globalPosition: globalPosition,
       items: [
         if (message.text.trim().isNotEmpty)
-          appMenuItem(context,
+          const AppMenuItem(
               value: _MessageAction.copy,
               icon: Icons.copy_outlined,
               label: '复制'),
         if (message.isUser)
-          appMenuItem(context,
+          const AppMenuItem(
               value: _MessageAction.edit,
               icon: Icons.edit_outlined,
               label: '重新编辑'),
         if (group == null || group.isLocal)
-          appMenuItem(context,
+          AppMenuItem(
               value: _MessageAction.delete,
               icon: Icons.delete_outline_rounded,
               label: '删除',

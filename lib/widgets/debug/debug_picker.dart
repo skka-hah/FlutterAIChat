@@ -36,28 +36,15 @@ class DebugPicker<T extends Object> extends StatelessWidget {
     return Material(
       color: spec.structuredSurface,
       borderRadius: radius,
-      child: PopupMenuButton<T>(
+      child: AppMenuButton<T>(
         tooltip: label,
-        enabled: enabled,
-        borderRadius: radius,
-        popUpAnimationStyle: appMenuAnimation(context),
-        position: PopupMenuPosition.under,
-        onSelected: onChanged,
-        itemBuilder: (context) => [
+        selectedValue: value,
+        onSelected: enabled ? onChanged : null,
+        items: [
           for (final option in options.entries)
-            PopupMenuItem(
+            AppMenuItem(
               value: option.key,
-              child: Semantics(
-                selected: option.key == value,
-                inMutuallyExclusiveGroup: true,
-                child: Row(children: [
-                  Expanded(
-                      child: Text(option.value, style: context.uiType(14))),
-                  SizedBox(width: gap.xs),
-                  Icon(option.key == value ? Icons.check_rounded : null,
-                      size: 18, color: spec.workflowRunning),
-                ]),
-              ),
+              label: option.value,
             ),
         ],
         child: ConstrainedBox(

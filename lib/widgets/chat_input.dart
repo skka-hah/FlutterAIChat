@@ -11,7 +11,7 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
-import 'package:ai_chat/widgets/shared/app_surface.dart';
+import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -316,7 +316,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     if (_slashSuggestionsOverlayEntry == null) {
       _slashSuggestionsOverlayEntry = OverlayEntry(
         builder: (context) => _AnchoredSlashSuggestionsOverlay(
-          anchorRect: _resolveSlashSuggestionsAnchorRect(
+          anchorBuilder: () => _resolveSlashSuggestionsAnchorRect(
             composerRenderObject: composerRenderObject,
             overlay: overlay,
           ),
@@ -1372,166 +1372,41 @@ class _CommandChip extends StatelessWidget {
   }
 }
 
-class _AnchoredMenuPanel extends StatelessWidget {
-  const _AnchoredMenuPanel({
-    super.key,
-    required this.anchor,
-    required this.onDismiss,
-    required this.children,
-  });
-  final Rect anchor;
-  final VoidCallback onDismiss;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final gap = colors.core.spacing;
-    final motion = colors.core.motion;
-    final media = MediaQuery.of(context);
-    final width = math.min(
-        media.size.width < 700 ? 300.0 : 340.0,
-        math.max(
-            0.0, media.size.width - 2 * gap.md - media.padding.horizontal));
-    final left = anchor.left.clamp(
-        media.padding.left + gap.md,
-        math.max(media.padding.left + gap.md,
-            media.size.width - media.padding.right - gap.md - width));
-    final above = anchor.top - media.padding.top - gap.lg;
-    final below = media.size.height -
-        anchor.bottom -
-        gap.lg -
-        math.max(media.padding.bottom, media.viewInsets.bottom);
-    final up = above >= below;
-    final height = math.max(0.0, math.max(above, below));
-    final alignment = up ? Alignment.bottomLeft : Alignment.topLeft;
-    final duration = context.motionDuration(motion.quick);
-    return Material(
-      type: MaterialType.transparency,
-      child: Stack(children: [
-        Positioned.fill(
-            child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onDismiss,
-                excludeFromSemantics: true)),
-        Positioned(
-          left: left.toDouble(),
-          width: width,
-          top: up ? null : anchor.bottom + gap.xs,
-          bottom: up ? media.size.height - anchor.top + gap.xs : null,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: 1),
-            duration: duration,
-            curve: motion.easeOut,
-            builder: (context, value, child) => Transform.scale(
-                scale: .965 + .035 * value, alignment: alignment, child: child),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: height),
-              child: AppSurface(
-                role: AppSurfaceRole.menu,
-                padding: EdgeInsets.all(gap.xs),
-                child: AnimatedSize(
-                  alignment: alignment,
-                  duration: duration,
-                  curve: motion.easeOut,
-                  child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Flexible(
-                            child: SingleChildScrollView(
-                          child: Column(children: [
-                            ...children,
-                          ]),
-                        )),
-                      ]),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
-class _PickerActionTile extends StatelessWidget {
-  const _PickerActionTile({
-    required this.title,
-    required this.onTap,
-    this.subtitle,
-  });
-  final String title;
-  final String? subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final gap = colors.core.spacing;
-    final radius = BorderRadius.circular(colors.core.radius.md);
-    return Semantics(
-      button: true,
-      child: Material(
-        color: colors.paper,
-        borderRadius: radius,
-        child: InkWell(
-          borderRadius: radius,
-          onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xs),
-            child: Row(children: [
-              Expanded(
-                  child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.uiType(14, weight: FontWeight.w500)),
-                  if (subtitle?.trim().isNotEmpty == true)
-                    Text(subtitle!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.captionStyle),
-                ],
-              )),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _AnchoredSlashSuggestionsOverlay extends StatelessWidget {
   const _AnchoredSlashSuggestionsOverlay({
-    required this.anchorRect,
+    required this.anchorBuilder,
     required this.suggestions,
     required this.onSelected,
     required this.onDismiss,
   });
 
-  final Rect anchorRect;
+  final ValueGetter<Rect> anchorBuilder;
   final List<_SlashSuggestionItem> suggestions;
   final ValueChanged<_SlashSuggestionItem> onSelected;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    return _AnchoredMenuPanel(
-      key: const ValueKey('chat-input-skill-suggestions'),
-      anchor: anchorRect,
-      onDismiss: onDismiss,
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        for (final item in suggestions)
-          _PickerActionTile(
-            title: item.title,
-            subtitle: item.subtitle,
-            onTap: () => onSelected(item),
-          ),
+        GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: onDismiss),
+        AppMenuPanel(
+          key: const ValueKey('chat-input-skill-suggestions'),
+          anchorBuilder: anchorBuilder,
+          preferredWidth: MediaQuery.sizeOf(context).width < 700 ? 300 : 340,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final item in suggestions)
+              AppMenuRow(
+                label: item.title,
+                description: item.subtitle,
+                onTap: () => onSelected(item),
+              ),
+          ]),
+        ),
       ],
     );
   }

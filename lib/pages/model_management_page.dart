@@ -419,7 +419,7 @@ class _ProviderListTile extends StatelessWidget {
                 ],
               ),
             ),
-            PopupMenuButton<_ProviderAction>(
+            AppMenuButton<_ProviderAction>(
               tooltip: '${provider.name} 的更多操作',
               icon: Icon(Icons.more_horiz_rounded,
                   size: 18, color: colors.secondaryText),
@@ -428,19 +428,17 @@ class _ProviderListTile extends StatelessWidget {
                 _ProviderAction.recommend => onRecommend?.call(),
                 _ProviderAction.delete => onDelete(),
               },
-              popUpAnimationStyle: appMenuAnimation(context),
-              constraints: const BoxConstraints(minWidth: 148, maxWidth: 280),
-              itemBuilder: (context) => [
-                appMenuItem(context,
+              items: [
+                const AppMenuItem(
                     value: _ProviderAction.edit,
                     icon: Icons.edit_outlined,
                     label: '编辑'),
                 if (onRecommend != null)
-                  appMenuItem(context,
+                  const AppMenuItem(
                       value: _ProviderAction.recommend,
                       icon: Icons.auto_awesome_outlined,
                       label: 'AI 推荐模型'),
-                appMenuItem(context,
+                const AppMenuItem(
                     value: _ProviderAction.delete,
                     icon: Icons.delete_outline_rounded,
                     label: '删除',

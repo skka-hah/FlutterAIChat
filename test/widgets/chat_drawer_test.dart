@@ -23,6 +23,7 @@ void main() {
     Future<ProviderContainer> pumpGroups(
       WidgetTester tester, {
       bool navigate = false,
+      double? textScale,
     }) async {
       final scope = ProviderContainer(overrides: [
         if (navigate)
@@ -47,6 +48,13 @@ void main() {
         container: scope,
         child: MaterialApp(
           theme: AppTheme.dark(),
+          builder: textScale == null
+              ? null
+              : (context, child) => MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(textScaler: TextScaler.linear(textScale)),
+                    child: child!,
+                  ),
           home: const Scaffold(body: ChatDrawer()),
         ),
       ));
@@ -86,6 +94,12 @@ void main() {
         await tester.tapAt(Offset(target.left + 3, target.center.dy));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          tester
+              .getRect(find.byKey(const ValueKey('drawer-task-option-recent')))
+              .top,
+          greaterThanOrEqualTo(target.bottom),
+        );
         await tester.tap(find.byKey(ValueKey('drawer-task-option-$name')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
@@ -118,6 +132,84 @@ void main() {
       expect(find.text('暂无新结果'), findsOneWidget);
       expect(scope.read(chatSendStateForGroupProvider(2)).phase,
           ChatSendPhase.queued);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('drawer task filter keeps its selection on both dismissals',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 700);
+      addTearDown(tester.view.reset);
+      final scope = await pumpGroups(tester, textScale: 2);
+      scope
+          .read(chatSendStateForGroupProvider(3).notifier)
+          .setPhase(ChatSendPhase.awaitingConfirmation);
+      await tester.pump();
+
+      final trigger = find.byKey(const ValueKey('drawer-task-filter'));
+      Finder option(String name) =>
+          find.byKey(ValueKey('drawer-task-option-$name'));
+      final recent = option('recent');
+      final pending = option('pending');
+
+      Future<void> openMenu() async {
+        final anchor = tester.getRect(trigger);
+        await tester.tapAt(Offset(anchor.left + 3, anchor.center.dy));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(recent).top, greaterThanOrEqualTo(anchor.bottom));
+        expect(
+            tester.getRect(option('newResult')).bottom, lessThanOrEqualTo(700));
+      }
+
+      void expectSelection(Finder row, String labelText) {
+        final label = find.descendant(of: row, matching: find.text(labelText));
+        final leading = find.descendant(
+          of: row,
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Icon &&
+              widget.icon != null &&
+              widget.icon != Icons.check_rounded),
+        );
+        final check = find.descendant(
+            of: row, matching: find.byIcon(Icons.check_rounded));
+        expect(tester.getRect(leading).right,
+            lessThanOrEqualTo(tester.getRect(label).left));
+        expect(tester.getRect(check).left,
+            greaterThanOrEqualTo(tester.getRect(label).right));
+        expect(tester.getSemantics(row).flagsCollection.isSelected, isTrue);
+        expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      }
+
+      await openMenu();
+      expectSelection(recent, '最近');
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pumpAndSettle();
+      expect(recent, findsNothing);
+      expect(find.text('Calendar'), findsOneWidget);
+
+      await openMenu();
+      expectSelection(recent, '最近');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(pending, findsNothing);
+      expect(find.text('Calendar'), findsOneWidget);
+      expect(scope.read(currentGroupProvider)?.id, 1);
+
+      await openMenu();
+      await tester.tap(pending);
+      await tester.pumpAndSettle();
+      expect(find.text('Calendar'), findsNothing);
+      expect(find.text('Notes'), findsOneWidget);
+      expect(scope.read(currentGroupProvider)?.id, 1);
+      expect(scope.read(chatSendStateForGroupProvider(3)).phase,
+          ChatSendPhase.awaitingConfirmation);
+
+      await openMenu();
+      expectSelection(pending, '待我处理');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Notes'), findsOneWidget);
+      expect(find.text('Calendar'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

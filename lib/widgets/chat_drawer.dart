@@ -43,6 +43,12 @@ enum _TaskFilter {
   newResult('有新结果');
 
   const _TaskFilter(this.label);
+  IconData get icon => switch (this) {
+        recent => Icons.history_rounded,
+        pending => AppChatIcon.pending.icon,
+        running => Icons.timelapse_rounded,
+        newResult => Icons.mark_unread_chat_alt_outlined,
+      };
   final String label;
 
   bool includes(_DrawerActivity activity) => switch (this) {
@@ -202,29 +208,25 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                       Expanded(
                         child: Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: PopupMenuButton<_TaskFilter>(
+                          child: AppMenuButton<_TaskFilter>(
                             key: const ValueKey('drawer-task-filter'),
                             tooltip: '筛选任务会话',
-                            initialValue: archivedOnly ? null : _filter,
-                            popUpAnimationStyle: appMenuAnimation(context),
+                            selectedValue: archivedOnly ? null : _filter,
                             onSelected: (filter) => setState(() {
                               _filter = filter;
                               _showArchive = false;
                             }),
-                            itemBuilder: (context) => [
+                            items: [
                               for (final filter in _TaskFilter.values)
-                                CheckedPopupMenuItem(
+                                AppMenuItem(
                                   key: ValueKey(
                                       'drawer-task-option-${filter.name}'),
                                   value: filter,
-                                  checked: !archivedOnly && _filter == filter,
-                                  child: Text(filter.label),
+                                  icon: filter.icon,
+                                  label: filter.label,
                                 ),
                             ],
-                            child: Container(
-                              color: Colors.transparent,
-                              constraints: const BoxConstraints(
-                                  minWidth: 44, minHeight: 44),
+                            child: Padding(
                               padding:
                                   EdgeInsets.symmetric(horizontal: spacing.md),
                               child: Row(
@@ -237,7 +239,12 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                                             : !taskFilter && query.isNotEmpty
                                                 ? '搜索结果'
                                                 : _filter.label,
-                                        style: context.captionStyle,
+                                        style: context.uiType(14,
+                                            weight: FontWeight.w600,
+                                            color: taskFilter
+                                                ? colors
+                                                    .semantic.interaction.focus
+                                                : colors.secondaryText),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),

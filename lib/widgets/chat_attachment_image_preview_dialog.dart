@@ -72,24 +72,19 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
     final photo = widget.photo;
     final details = widget.generationDetails;
     final box = context.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final anchor =
-        position ?? box.localToGlobal(box.size.bottomRight(Offset.zero));
-    final action = await showMenu<_PhotoAction>(
+    final action = await showAppMenu<_PhotoAction>(
       context: context,
-      position: RelativeRect.fromSize(
-          overlay.globalToLocal(anchor) & Size.zero, overlay.size),
-      popUpAnimationStyle: appMenuAnimation(context),
+      semanticLabel: '图片操作',
+      globalPosition: position,
       items: [
-        appMenuItem(context,
+        const AppMenuItem(
             value: _PhotoAction.save,
             icon: CupertinoIcons.arrow_down_to_line,
             label: '保存到相册'),
-        appMenuItem(context,
+        const AppMenuItem(
             value: _PhotoAction.share, icon: CupertinoIcons.share, label: '分享'),
         if (details != null)
-          appMenuItem(context,
+          const AppMenuItem(
               value: _PhotoAction.details,
               icon: CupertinoIcons.slider_horizontal_3,
               label: '生成详情'),

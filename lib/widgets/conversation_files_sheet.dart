@@ -380,18 +380,17 @@ class _FileRowState extends ConsumerState<_FileRow> {
         icon: Icon(CupertinoIcons.share, color: color, size: 18),
       );
     }
-    return PopupMenuButton<_Action>(
+    return AppMenuButton<_Action>(
       tooltip: '文件操作',
-      popUpAnimationStyle: appMenuAnimation(context),
       icon: Icon(AppChatIcon.more.icon,
           size: AppChatIcon.more.size, color: color),
       onSelected: _run,
-      itemBuilder: (context) => [
-        appMenuItem(context,
+      items: const [
+        AppMenuItem(
             value: _Action.save,
             icon: CupertinoIcons.arrow_down_to_line,
             label: '另存为'),
-        appMenuItem(context,
+        AppMenuItem(
             value: _Action.share, icon: CupertinoIcons.share, label: '分享'),
       ],
     );

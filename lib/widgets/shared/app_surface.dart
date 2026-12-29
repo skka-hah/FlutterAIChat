@@ -18,15 +18,36 @@ class AppSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
-    final menu = role == AppSurfaceRole.menu;
+    final radius = BorderRadius.circular(spec.core.radius.lg);
+    if (role == AppSurfaceRole.menu) {
+      final shadow = spec.core.elevation.shadowColor;
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [
+            BoxShadow(
+                color: shadow, offset: const Offset(0, 6), blurRadius: 24),
+            BoxShadow(
+                color: shadow.withValues(alpha: shadow.a * .5),
+                offset: const Offset(0, 1),
+                blurRadius: 4),
+          ],
+        ),
+        child: Material(
+          color: spec.paper,
+          shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(color: spec.divider, width: 0)),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(padding: padding, child: child),
+        ),
+      );
+    }
     return Material(
         color: spec.paper,
-        elevation: menu ? 4 : 0,
-        shadowColor: spec.core.elevation.shadowColor,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(spec.core.radius.lg),
-            side: BorderSide(color: spec.divider)),
+            borderRadius: radius, side: BorderSide(color: spec.divider)),
         child: Padding(padding: padding, child: child));
   }
 }

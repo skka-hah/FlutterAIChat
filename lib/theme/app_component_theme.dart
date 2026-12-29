@@ -18,7 +18,8 @@ class AppComponentTheme {
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(r.md));
     final panel =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(r.lg));
-    final floating = panel.copyWith(side: BorderSide(color: spec.divider));
+    final floating =
+        panel.copyWith(side: BorderSide(color: spec.divider, width: 0));
     TextStyle text(double size,
             {Color? color, FontWeight weight = FontWeight.w400}) =>
         AppTypography.uiStyle(
@@ -140,6 +141,8 @@ class AppComponentTheme {
           contentTextStyle: text(14, color: spec.secondaryText)),
       popupMenuTheme: PopupMenuThemeData(
           color: spec.paper,
+          surfaceTintColor: Colors.transparent,
+          position: PopupMenuPosition.under,
           shape: floating,
           elevation: 3,
           shadowColor: spec.core.elevation.shadowColor,

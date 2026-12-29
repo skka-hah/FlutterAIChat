@@ -23,23 +23,20 @@ void main() {
     final font = find.byKey(const ValueKey('layout-debug-font-picker'));
     final example = find.byKey(const ValueKey('layout-debug-case-picker'));
     expect(tester.getSize(font).height, greaterThanOrEqualTo(44));
-    final menu = tester.widget<PopupMenuButton<Object>>(find.descendant(
-      of: font,
-      matching:
-          find.byWidgetPredicate((item) => item is PopupMenuButton<Object>),
-    ));
-    expect(menu.popUpAnimationStyle?.duration, Duration.zero);
-    expect(menu.popUpAnimationStyle?.reverseDuration, Duration.zero);
     expect(tester.getTopLeft(font).dy,
         greaterThan(tester.getBottomLeft(example).dy));
     await tester.tap(font);
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     final option = find.text('OPPO Sans').last;
+    final animation = ModalRoute.of(tester.element(option))!.animation!;
+    expect(animation.status, AnimationStatus.completed);
     await tester.ensureVisible(option);
     await tester.pumpAndSettle();
     await tester.tap(option);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(animation.status, AnimationStatus.dismissed);
+    expect(find.text('MiSans'), findsNothing);
     expect(find.text('OPPO Sans'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
