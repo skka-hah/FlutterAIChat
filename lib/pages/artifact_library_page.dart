@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../constants/route_constant.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_providers.dart';
+import '../services/application/application_store.dart';
 import '../services/application/capabilities.dart';
 import '../services/artifact/artifact_library.dart';
 import '../storage/local_chat_history.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/shared/app_chat_icons.dart';
@@ -47,7 +49,7 @@ enum _Filter {
   final IconData icon;
 }
 
-enum _Action { open, favorite, conversation }
+enum _Action { open, favorite, conversation, clearData }
 
 /// A metadata-only catalog. Opening an item is always an explicit action.
 class ArtifactLibraryPage extends ConsumerStatefulWidget {
@@ -75,8 +77,38 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final current = await library.resolve(item);
-      if (!_active) return;
+      if (!mounted || !_active) return;
       if (current == null) throw StateError('Stale entry');
+      if (action == _Action.clearData) {
+        var confirmed = false;
+        await showDialog<void>(
+          context: context,
+          builder: (_) => ConfirmDialog(
+            title: '清空小应用数据',
+            content:
+                '将删除「${current.owner.title}」中「${current.title}」保存的本机数据，无法恢复。小应用和原对话会保留。',
+            confirmText: '清空',
+            onConfirm: () => confirmed = true,
+          ),
+        );
+        if (!confirmed || !_active) return;
+        final verified = await library.resolve(current);
+        if (!_active) return;
+        final root = ref.read(fileToolRootServiceProvider);
+        final instance = verified?.file.application?.instanceId;
+        if (verified == null || root == null || instance == null) {
+          throw StateError('Missing application');
+        }
+        await ApplicationStore.forHost(root).clearValues(
+            verified.owner.id!, instance,
+            active: () =>
+                _active &&
+                identical(root, ref.read(fileToolRootServiceProvider)));
+        if (_active) {
+          messenger.showSnackBar(const SnackBar(content: Text('已清空小应用数据')));
+        }
+        return;
+      }
       if (action == _Action.favorite) {
         if (!await library.setFavorite(current, !library.isFavorite(current))) {
           throw StateError('Favorite not saved');
@@ -125,8 +157,11 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
       if (!_active) return;
       ref.invalidate(_entries);
       messenger.showSnackBar(SnackBar(
-          content: Text(
-              action == _Action.favorite ? '无法更新收藏，请重试' : '无法打开，内容可能已更新或移除')));
+          content: Text(switch (action) {
+        _Action.favorite => '无法更新收藏，请重试',
+        _Action.clearData => '无法清空，内容可能已更新或移除',
+        _ => '无法打开，内容可能已更新或移除',
+      })));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -283,6 +318,13 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
                         value: _Action.conversation,
                         label: '回到原对话',
                         icon: Icons.chat_bubble_outline_rounded),
+                    if (item.file.application != null)
+                      const AppMenuItem(
+                        value: _Action.clearData,
+                        label: '清空数据',
+                        icon: Icons.delete_outline_rounded,
+                        destructive: true,
+                      ),
                   ],
                 ),
         );

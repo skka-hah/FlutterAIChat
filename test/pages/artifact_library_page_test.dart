@@ -10,6 +10,7 @@ import 'package:ai_chat/pages/artifact_library_page.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/application/application_store.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
@@ -32,6 +33,8 @@ void main() {
   late int owner;
   late int appMessage;
   late ProviderContainer scope;
+  const instance = '0123456789abcdef0123456789abcdef';
+  const otherInstance = 'fedcba9876543210fedcba9876543210';
   final shortcut = find.byTooltip(AppChatIcon.library.label);
 
   Future<int> save(int index, {bool app = false}) => history.insertMessage(
@@ -49,7 +52,7 @@ void main() {
             'type': 'html',
             'artifactId': 'week-$index',
             'sourcePath': '/workspaces/private-id/artifacts/week-$index.html',
-            if (app) 'instanceId': '0123456789abcdef0123456789abcdef',
+            if (app) 'instanceId': instance,
             if (app) 'uses': ['chat'],
           },
         ).toJson(),
@@ -57,7 +60,10 @@ void main() {
       owner);
 
   Future<void> start(WidgetTester tester,
-      {double scale = 1, int count = 1, bool fromSettings = false}) async {
+      {double scale = 1,
+      int count = 1,
+      bool fromSettings = false,
+      FileToolRootService? root}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -82,7 +88,7 @@ void main() {
       appSettingsRepositoryProvider.overrideWithValue(settings),
       skillRuntimeServiceProvider.overrideWithValue(_EmptySkills()),
       fileToolRootServiceProvider.overrideWithValue(
-          FileToolRootService(rootDirectory: Directory('unused-root'))),
+          root ?? FileToolRootService(rootDirectory: Directory('unused-root'))),
     ]);
     addTearDown(scope.dispose);
     scope.read(groupsProvider.notifier).setGroups([original, team]);
@@ -124,6 +130,87 @@ void main() {
     await tester.tap(find.text(option).last);
     await tester.pumpAndSettle();
   }
+
+  Future<ApplicationStore> startWithData(WidgetTester tester) async {
+    final directory = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('library-data-')))!;
+    addTearDown(() => directory.delete(recursive: true));
+    // Private data is a sibling of the sandbox, so isolate both directories.
+    final root = FileToolRootService(
+        rootDirectory: Directory('${directory.path}/agent'));
+    await start(tester, root: root);
+    final store = ApplicationStore.forHost(root);
+    await tester.runAsync(() async {
+      for (final id in [instance, otherInstance]) {
+        await store.invoke(
+            owner, id, 'storage.set', {'key': 'total', 'value': 42},
+            active: () => true);
+      }
+    });
+    return store;
+  }
+
+  Future<Object?> total(WidgetTester tester, ApplicationStore store,
+          [String id = instance]) =>
+      tester.runAsync<Object?>(() => store.invoke(
+          owner, id, 'storage.get', {'key': 'total'},
+          active: () => true));
+
+  Future<void> requestClear(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('花费记录的操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空数据'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('清空小应用数据'), findsOneWidget);
+  }
+
+  testWidgets(
+      'only an explicit confirmation clears the selected application data',
+      (tester) async {
+    final store = await startWithData(tester);
+    await tester.tap(find.byTooltip('第1周的销售数据的操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('清空数据'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await requestClear(tester);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(await total(tester, store), 42);
+    expect(find.text('已清空小应用数据'), findsNothing);
+
+    await requestClear(tester);
+    await tester.tap(find.text('清空'));
+    final cleared = find.text('已清空小应用数据');
+    // Alternate real filesystem completions with the widget's fake clock.
+    for (var i = 0; i < 100 && cleared.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+    expect(cleared, findsOneWidget);
+    expect(await total(tester, store), isNull);
+    expect(await total(tester, store, otherInstance), 42);
+    expect(find.text('花费记录'), findsOneWidget);
+    expect(find.byType(ApplicationPage), findsNothing);
+    expect(scope.read(currentGroupProvider)?.title, '原对话');
+  });
+
+  testWidgets(
+      'removing the owner during confirmation invalidates the clear request',
+      (tester) async {
+    final store = await startWithData(tester);
+    await requestClear(tester);
+    await history.deleteGroup(owner);
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.text('无法清空，内容可能已更新或移除'), findsOneWidget);
+    expect(find.text('已清空小应用数据'), findsNothing);
+    expect(await total(tester, store), 42);
+    expect(find.byType(ApplicationPage), findsNothing);
+  });
 
   testWidgets(
       'search, clear, star, filter and revisit a 30-item catalog without opening code',

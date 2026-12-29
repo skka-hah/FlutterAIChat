@@ -125,6 +125,28 @@ class ApplicationStore {
         return null;
       });
 
+  /// Host-only reset of one instance's saved values. Serialized with writes,
+  /// independent of application source, compilation cache and other versions.
+  Future<void> clearValues(int groupId, String instanceId,
+          {required bool Function() active}) =>
+      _operations.run(() async {
+        if (groupId <= 0 ||
+            !ApplicationCapabilities.isValidInstanceId(instanceId)) {
+          throw ArgumentError('Invalid application owner');
+        }
+        final directory = _group(groupId);
+        final file = File(p.join(directory.path, '$instanceId.json'));
+        if (!active()) throw PlatformException(code: 'unavailable');
+        if (await FileSystemEntity.isLink(_directory.path) ||
+            await FileSystemEntity.isLink(directory.path) ||
+            await FileSystemEntity.isLink(file.path)) {
+          throw PlatformException(code: 'unavailable');
+        }
+        if (!await file.exists()) return;
+        if (!active()) throw PlatformException(code: 'unavailable');
+        await file.delete();
+      });
+
   /// Deleting a conversation also removes application data for all its versions.
   Future<void> removeGroup(int groupId) => _operations.run(() async {
         final directory = _group(groupId);

@@ -81,6 +81,33 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test('a host reset clears only saved values of the confirmed instance',
+      () async {
+    const other = 'fedcba9876543210fedcba9876543210';
+    Future<Object?> value(int group, String id) => store
+        .invoke(group, id, 'storage.get', {'key': 'note'}, active: () => true);
+    for (final (group, id) in [(1, instance), (1, other), (2, instance)]) {
+      await store.invoke(
+          group, id, 'storage.set', {'key': 'note', 'value': 'saved'},
+          active: () => true);
+    }
+    await store.saveBuild(1, instance, 'runtime', 'source', 'compiled',
+        active: () => true);
+    await expectLater(store.clearValues(1, instance, active: () => false),
+        throwsA(isA<PlatformException>()));
+    await expectLater(store.clearValues(1, '../bad', active: () => true),
+        throwsArgumentError);
+    expect(await value(1, instance), 'saved');
+    expect(await call('storage.clear'), 'denied');
+    expect(await value(1, instance), 'saved');
+    await store.clearValues(1, instance, active: () => true);
+    await store.clearValues(1, instance, active: () => true);
+    expect(await value(1, instance), isNull);
+    expect(await value(1, other), 'saved');
+    expect(await value(2, instance), 'saved');
+    expect(await store.readBuild(1, instance, 'runtime', 'source'), 'compiled');
+  });
+
   test('concurrent edits, new loads, instances, and conversation deletion',
       () async {
     await Future.wait([
