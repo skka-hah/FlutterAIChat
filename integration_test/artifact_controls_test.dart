@@ -13,6 +13,7 @@ const _source = r'''
   .actions {display:flex; flex-wrap:wrap; gap:6px}
   .sample {display:block; margin:auto; width:13px; height:8px; background:var(--app-artifact-chart-2)}
   .custom {width:68px; height:52px; background:var(--app-artifact-chart-1)}
+  .form-fields {display:grid; gap:6px}
 </style>
 <div class="actions">
   <button id="target" aria-label="Sample" data-variant="quiet"><span class="sample"></span></button>
@@ -28,6 +29,12 @@ const _source = r'''
   <button role="radio" aria-checked="false">Second</button>
 </div>
 <div class="viz"><output class="viz-readout">&amp;lt;</output></div>
+<div class="form-fields">
+  <label for="count">Count</label><input id="count" type="number" value="12">
+  <label for="unit">Unit</label><select id="unit"><option>minutes</option></select>
+  <label for="notes">Notes</label><textarea id="notes" rows="2">A short note</textarea>
+</div>
+<label for="level">Level</label><input id="level" type="range" min="0" max="10" value="3">
 ''';
 
 void main() {
@@ -72,11 +79,22 @@ void main() {
           const long = document.getElementById('long');
           const mixed = document.querySelector('.viz-controls');
           const choice = document.querySelector('[role=radiogroup]');
+          const count = document.getElementById('count');
+          const unit = document.getElementById('unit');
+          const notes = document.getElementById('notes');
+          const level = document.getElementById('level');
+          const rangeBounds = level.getBoundingClientRect();
+          const rootBounds = document.getElementById('artifact-root').getBoundingClientRect();
           const min = ${ArtifactHostStyleBuilder.touchTarget};
           const fits = b => b.offsetWidth >= min && b.offsetHeight >= min;
           const rect = target.getBoundingClientRect();
           const hit = document.elementFromPoint(rect.left + 3, rect.top + 12);
           return fits(target) && fits(ordinary) && fits(long) &&
+            [count, unit, notes, level].every(fits) &&
+            count.value === '12' && unit.value === 'minutes' &&
+            notes.value === 'A short note' && level.value === '3' &&
+            rangeBounds.left > rootBounds.left && rangeBounds.right < rootBounds.right &&
+            getComputedStyle(level).touchAction === 'pan-y' &&
             getComputedStyle(mixed).display === 'grid' &&
             getComputedStyle(choice).display === 'grid' &&
             !choice.hasAttribute('data-artifact-marker') &&
