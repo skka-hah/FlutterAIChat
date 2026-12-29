@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/llm/llm_provider_config.dart';
-import '../models/llm/model_features.dart';
 import '../pages/model_management_page.dart';
 import '../providers/chat_model_selection_provider.dart';
 import '../providers/chat_providers.dart';
@@ -136,10 +135,9 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
 
 typedef _Choice = ({String providerId, String modelId});
 
-String _effortLabel(String? value) => switch (value) {
-      null => '默认',
+String _effortLabel(String value) => switch (value) {
       'auto' => '自动',
-      'none' => '关闭',
+      'none' => '关',
       'minimal' => '极低',
       'low' => '低',
       'medium' => '中',
@@ -170,7 +168,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   int? _previewLevel;
   String _query = '';
 
-  Future<void> _setEffort(ChatModelSelection displayed, String? effort) async {
+  Future<void> _setEffort(ChatModelSelection displayed, String effort) async {
     if (_savingEffort ||
         !widget.isCurrent() ||
         ModalRoute.isCurrentOf(context) != true ||
@@ -181,7 +179,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     if (selection == null ||
         selection.provider?.id != displayed.provider?.id ||
         selection.model?.id != displayed.model?.id ||
-        effort == selection.reasoningEffort) {
+        effort == selection.effectiveReasoningEffort) {
       setState(() => _previewLevel = null);
       return;
     }
@@ -206,15 +204,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     }
   }
 
-  Widget _reasoningSlider(ChatModelSelection selection,
+  Widget _reasoningSlider(ChatModelSelection selection, List<String> levels,
       {required bool enabled}) {
     final styles = context.appThemeSpec;
-    final levels = <String?>{
-      null,
-      'auto',
-      ...(selection.reasoningLevels ?? ModelFeatures.standardReasoningLevels),
-    }.toList(growable: false);
-    final savedIndex = levels.indexOf(selection.reasoningEffort);
+    final savedIndex = levels.indexOf(selection.effectiveReasoningEffort);
     final index = (_previewLevel ?? savedIndex).clamp(0, levels.length - 1);
     final label = _effortLabel(levels[index]);
 
@@ -275,11 +268,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final usage = ref.watch(contextWindowSnapshotProvider).asData?.value;
     final canSwitch = selection.providers.length > 1;
     final showModels = !_choosingProvider;
-    final levels = selection.reasoningLevels;
+    final levels = selection.reasoningChoices;
     final showEffort = showModels &&
         _provider.id == selection.provider?.id &&
         selection.model != null &&
-        levels?.isEmpty != true;
+        levels.length > 1;
     final eligible = selection.modelsByProvider[_provider.id] ?? const [];
     final searchable = showModels && eligible.length >= modelSearchThreshold;
     final models =
@@ -352,7 +345,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       children: [
         providerControls,
         if (showEffort)
-          _reasoningSlider(selection,
+          _reasoningSlider(selection, levels,
               enabled: !_savingEffort && widget.isCurrent()),
       ],
     );

@@ -2,6 +2,8 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_override.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_model_selection_provider.dart';
@@ -193,6 +195,10 @@ void main() {
           models: [
             LlmProviderModel(
                 id: 'gpt-5.4', name: 'GPT-6 Luna', reasoningEffort: 'medium'),
+            LlmProviderModel(
+                id: 'gpt-5.4-2026-03-05',
+                name: '备用模型',
+                reasoningEffort: 'high'),
           ],
         ),
       ],
@@ -204,7 +210,8 @@ void main() {
     expect(
         tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isFalse);
     await _tap(tester, _picker);
-    expect(find.text('默认'), findsOneWidget);
+    expect(find.text('默认'), findsNothing);
+    expect(find.text('中'), findsOneWidget);
     expect(tester.getSize(_effortSlider).height, greaterThanOrEqualTo(44));
     final slider = tester.getRect(_effortSlider);
     final gesture =
@@ -222,8 +229,51 @@ void main() {
     expect(find.text('很高'), findsOneWidget);
     await _tapEffortEnd(tester, high: false);
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'none');
+    expect(find.text('关'), findsOneWidget);
+    tester.semantics.increase(find.semantics.byValue('关'));
+    await tester.pumpAndSettle();
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'auto');
+    expect(find.text('自动'), findsOneWidget);
+
+    await _tap(tester, find.text('备用模型'));
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
         isNull);
-    expect(find.text('默认'), findsOneWidget);
+    await _tap(tester, _picker);
+    expect(find.text('高'), findsOneWidget);
+  });
+
+  testWidgets('an unsupported model effort falls back to automatic',
+      (tester) async {
+    const defaults = LlmLocalDefaults(providers: [
+      LlmProviderConfig(
+        id: 'example',
+        name: 'Example',
+        apiKey: 'test',
+        baseUrl: 'https://example.test/v1',
+        models: [
+          LlmProviderModel(
+            id: 'example-model',
+            name: '',
+            reasoningEffort: 'none',
+            capabilityOverride: ModelCapabilityOverride(
+                features: ModelFeatures(reasoningLevels: ['high', 'low'])),
+          ),
+        ],
+      ),
+    ]);
+    final scope = await _pump(tester, defaults: defaults);
+    await _tap(tester, _picker);
+    expect(find.text('自动'), findsOneWidget);
+    final slider = tester.widget<Slider>(_effortSlider);
+    final label = slider.semanticFormatterCallback!;
+    expect(slider.value, 0);
+    expect(slider.divisions, 2);
+    expect([label(0), label(1), label(2)], ['自动', '低', '高']);
+    await _tapEffortEnd(tester, high: true);
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'high');
   });
 
   testWidgets(
@@ -232,6 +282,7 @@ void main() {
     final scope = await _pump(tester);
     await _tap(tester, _picker);
     expect(_effortSlider, findsOneWidget);
+    expect(find.text('自动'), findsOneWidget);
     expect(tester.widget<Slider>(_effortSlider).onChanged, isNotNull);
     scope.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 19, title: '其他对话');
@@ -299,7 +350,7 @@ void main() {
     expect(tester.getRect(close), origin);
     await _tapEffortEnd(tester, high: false);
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
-        isNull);
+        'none');
     expect(tester.widget<TextField>(filter).controller?.text, 'ID29');
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     await tester.enterText(filter, '找不到');

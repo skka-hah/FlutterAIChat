@@ -1,12 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
-import '../repositories/app_settings_repository.dart';
-import '../services/session_runtime_config_service.dart';
-import '../services/model_profile_resolver.dart';
-import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/model_capability_source_kind.dart';
+import '../models/llm/model_features.dart';
+import '../repositories/app_settings_repository.dart';
+import '../services/model_profile_resolver.dart';
+import '../services/session_runtime_config_service.dart';
 import 'chat_collection_providers.dart';
 import 'chat_dependency_providers.dart';
 
@@ -48,8 +49,27 @@ class ChatModelSelection {
   /// Null means the provider has not declared its levels.
   final List<String>? reasoningLevels;
 
-  /// Updates only the conversation that opened the picker. Null inherits.
-  final Future<void> Function(String? effort) setReasoningEffort;
+  /// The off position when supported, automatic, then the model's levels.
+  List<String> get reasoningChoices {
+    final supported = reasoningLevels ?? ModelFeatures.standardReasoningLevels;
+    return <String>{
+      if (supported.contains('none')) 'none',
+      'auto',
+      ...ModelFeatures.standardReasoningLevels.where(supported.contains),
+      ...supported,
+    }.toList(growable: false);
+  }
+
+  /// The session override or the model's configured level when it is usable.
+  /// Automatic leaves the level to the provider.
+  String get effectiveReasoningEffort {
+    final effort = reasoningEffort ?? model?.reasoningEffort ?? 'auto';
+    final supported = reasoningLevels ?? ModelFeatures.standardReasoningLevels;
+    return supported.contains(effort) ? effort : 'auto';
+  }
+
+  /// Updates only the conversation that opened the picker.
+  final Future<void> Function(String effort) setReasoningEffort;
 }
 
 /// Refresh on session, runtime or settings changes, not on every draft edit.
@@ -130,7 +150,6 @@ final chatModelSelectionProvider =
                 providerId: provider.id,
                 modelId: model.id,
                 reasoningEffort: effort,
-                inheritModelEffort: effort == null,
                 currentRuntime: runtime,
               );
       if (!active) return;
