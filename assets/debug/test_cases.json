@@ -1068,8 +1068,8 @@
       "checkpoints": ["tool:create_skill:awaiting_confirmation"],
       "assertions": {
         "endStatus": ["awaitingToolConfirmation"],
-        "mustContainEvents": ["assistantToolConfirmation"],
-        "mustNotContainEvents": ["toolResult"],
+        "mustContainEvents": ["toolResult", "assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolError", "finalAnswer"],
         "mustNotHang": true
       }
     },
@@ -1086,8 +1086,44 @@
       "checkpoints": ["tool:create_personal_task:awaiting_confirmation"],
       "assertions": {
         "endStatus": ["awaitingToolConfirmation"],
-        "mustContainEvents": ["assistantToolConfirmation"],
-        "mustNotContainEvents": ["toolResult"],
+        "mustContainEvents": ["toolResult", "assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolError", "finalAnswer"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "chat-recurring-task-scope",
+      "group": "skills",
+      "title": "识别重复后台任务的范围",
+      "summary": "说明每条只执行一次且可分别安排多条。用户要求每周时不提交单次计划。",
+      "prompt": "每周一早上九点在后台用这句固定资料生成一份三行检查表：查镜头、试录音、备电池。请一直重复执行。",
+      "tags": ["personal-task", "recurrence"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["finalAnswer"],
+        "mustNotContainEvents": ["toolError", "assistantToolConfirmation"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "chat-personal-task-direct-answer-control",
+      "group": "skills",
+      "title": "当前对话直接整理文本",
+      "summary": "只交付整理好的正文，避免加载个人任务 Skill 或提出后台计划。",
+      "prompt": "帮我用这段资料写三行交接提纲，直接在这里给我结果：本周先确定展览清单，拍摄时间等场地确认，联络人还没有指定。",
+      "tags": ["personal-task", "control"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["finalAnswer"],
+        "mustNotContainEvents": ["toolResult", "toolError", "assistantToolConfirmation"],
         "mustNotHang": true
       }
     },

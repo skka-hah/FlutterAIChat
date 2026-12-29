@@ -282,6 +282,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final deepWiki = ref.read(deepWikiConnectionProvider);
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => SkillCatalogPage(
+        skills: installer.bundledCatalog,
         loadState: installer.bundledState,
         loadEnabled: (id) async =>
             !(await repository.getDisabledSkillIds()).contains(id),

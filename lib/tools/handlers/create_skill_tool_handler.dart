@@ -1,4 +1,5 @@
 import '../../models/chat_message.dart';
+import '../../models/skill/bundled_skill.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
@@ -20,15 +21,9 @@ class CreateSkillToolHandler extends ToolHandler {
 
   static const name = 'create_skill';
   static const _english =
-      'Use when the user explicitly asks to save a reusable workflow as a local '
-      'Skill. Apply any available skill-creator guidance to prepare short '
-      'instructions covering when to use it, required input, steps and checks. '
-      'Submit one name, description and Markdown instruction body for the user '
-      'to review and approve. The host generates the SKILL.md header. The '
-      'tool installs a new instruction-only skill for future use.';
-  static const _chinese = '当用户明确要求把可复用的流程保存为本地技能时使用。如果已有 skill-creator '
-      '指导，按它梳理适用条件、输入、步骤和检查。提交一个名称、一句描述和 Markdown '
-      '指令正文供用户审阅确认。宿主生成 SKILL.md 文件头，安装的新技能可在之后使用。';
+      'Submit a local Skill draft for confirmation. After approval, the host '
+      'generates the SKILL.md header and installs the instruction package.';
+  static const _chinese = '提交本地 Skill 草稿供用户确认。确认后由宿主生成 SKILL.md 文件头并安装指令包。';
 
   final SkillInstallerService _installer;
   final bool Function(ToolExecutionContext) _consumeApproval;
@@ -46,6 +41,7 @@ class CreateSkillToolHandler extends ToolHandler {
             LocalizedToolText(english: _english, chinese: _chinese),
         requiresConfirmation: true,
         requiresExplicitApproval: true,
+        requiredPreinstalledSkillId: skillCreatorId,
         supportedPlatforms: ['android', 'ios', 'macos', 'windows', 'linux'],
         argumentSchema: ToolArgumentSchema(
           properties: {

@@ -1,9 +1,11 @@
+import '../models/chat_event.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_definition.dart';
 import '../models/tool/tool_policy.dart';
 import '../repositories/app_settings_repository.dart';
 import '../tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'image_generation_config_resolver.dart';
+import 'skills/skill_invocation_guard.dart';
 import '../utils/logger.dart';
 
 class ToolPolicyService {
@@ -38,7 +40,18 @@ class ToolPolicyService {
     return _repository.saveToolExecutionModeName(mode.name);
   }
 
-  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async {
+  /// Resolves exposure and execution against the owning turn's persisted events.
+  Future<ToolAccessSnapshot> resolveToolAccess(
+    ToolDefinition tool, {
+    List<ChatEvent> currentTurnEvents = const [],
+  }) async {
+    final skillId = tool.requiredPreinstalledSkillId;
+    if (skillId != null &&
+        (!const SkillInvocationGuard()
+                .hasPreinstalledActivation(currentTurnEvents, skillId) ||
+            (await _repository.getDisabledSkillIds()).contains(skillId))) {
+      return _buildToolAccess(tool, ToolPolicyDecision.blocked);
+    }
     if (tool.name == 'generate_image' &&
         !await _hasImageGenerationRuntimeConfig()) {
       Logger.i(

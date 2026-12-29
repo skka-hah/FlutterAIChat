@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:ai_chat/bootstrap/runtime_host_services.dart';
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
@@ -17,10 +18,6 @@ import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
-import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
-import 'package:ai_chat/services/skills/skill_installer_service.dart';
-import 'package:ai_chat/services/skills/skill_runtime_service.dart';
-import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
@@ -81,24 +78,21 @@ void main() {
     final tasks = PersonalTaskRepository(database);
     final taskService = PersonalTaskService(
         repository: tasks, settings: settings, channel: scheduler);
-    final skillStorage =
-        SkillStorageService(rootDirectoryProvider: () async => directory);
-    final skillRuntime = SkillRuntimeService(
-        storageService: skillStorage, settingsRepository: settings);
+    final host = await buildRuntimeHostServices(
+      isWeb: false,
+      storage: database,
+      settingsRepository: settings,
+      appSupportDirectoryProvider: () async => directory,
+      supportsPersonalTaskScheduling: true,
+    );
+    final skillRuntime = host.skillRuntimeService;
     final skillParser =
         ExplicitSkillInvocationParser(skillRuntimeService: skillRuntime);
-    final skillInstaller = SkillInstallerService(
-      storageService: skillStorage,
-      sourceResolver: const GitHubSkillSourceResolver(),
-      fetcher: _UnusedSkillFetcher(),
-    );
-
-    ModelTurnDecision? proposed;
-    final model = PersonalTaskFixtureModel(respond: () {
-      final next = proposed;
-      proposed = null;
-      return next ?? PersonalTaskFixtureModel.terminal;
-    });
+    final proposed = <ModelTurnDecision>[];
+    final model = PersonalTaskFixtureModel(
+        respond: () => proposed.isEmpty
+            ? PersonalTaskFixtureModel.terminal
+            : proposed.removeAt(0));
     final toolExecutor = ToolExecutor(chatStorage: database);
     final turns = ChatTurnRepository(database);
     final steps = ChatTurnStepRepository(database);
@@ -109,6 +103,7 @@ void main() {
       sharedPreferencesProvider.overrideWithValue(preferences),
       appSettingsRepositoryProvider.overrideWithValue(settings),
       chatServiceProvider.overrideWithValue(ChatService(llm: model)),
+      skillRuntimeServiceProvider.overrideWithValue(skillRuntime),
       turnHarnessFactoryProvider.overrideWith((ref) => (groupId) {
             final runs = ref.read(agentRunManagerProvider);
             final owner = runs.mainTurnForGroup(groupId);
@@ -138,7 +133,7 @@ void main() {
                         canCreate: ownsExecution),
               ),
               createSkillHandler: CreateSkillToolHandler(
-                installer: skillInstaller,
+                installer: host.skillInstallerService,
                 consumeApproval: (context) {
                   final callId = context.callId;
                   return ownsExecution() &&
@@ -150,6 +145,7 @@ void main() {
             );
             return TurnHarness(
               explicitSkillParser: skillParser,
+              sessionContextService: ref.read(sessionContextServiceProvider),
               plannerService: AgentPlannerService(
                 llm: model,
                 toolPolicyService: policy,
@@ -205,21 +201,29 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    ModelTurnDecision call(String name, String id, Map<String, dynamic> args) =>
+        ModelTurnDecision(
+          toolCalls: [
+            ModelToolCall(
+              toolName: name,
+              providerCallId: id,
+              sequence: 0,
+              arguments: args,
+            ),
+          ],
+          assistantMessage: null,
+          providerState: const {},
+          isTerminal: false,
+        );
+
     Future<int> propose(String input, String name, String callId,
-        Map<String, dynamic> arguments, String approval) async {
-      proposed = ModelTurnDecision(
-        toolCalls: [
-          ModelToolCall(
-            toolName: name,
-            providerCallId: callId,
-            sequence: 0,
-            arguments: arguments,
-          ),
-        ],
-        assistantMessage: null,
-        providerState: const {},
-        isTerminal: false,
-      );
+        Map<String, dynamic> arguments, String approval,
+        {required String skillId, bool slash = false}) async {
+      final requestIndex = model.requests.length;
+      if (!slash) {
+        proposed.add(call('skill', '$callId-load', {'skill': skillId}));
+      }
+      proposed.add(call(name, callId, arguments));
       await controller.sendMessage(input);
       await tester.pumpAndSettle();
       if (find.text(approval).evaluate().isEmpty) {
@@ -232,10 +236,22 @@ void main() {
       expect(pending.invocation.providerCallId, callId);
       expect((await turns.getTurn(turnId))?.status,
           ChatTurnStatus.awaitingToolConfirmation);
+      final requests = model.requests.skip(requestIndex).toList();
+      expect(requests, hasLength(slash ? 1 : 2));
+      if (!slash) {
+        expect(requests.first.tools, contains('skill'));
+        expect(requests.first.tools, isNot(contains(name)));
+        expect(
+            requests.first.inputs.any((text) => text.contains('- $skillId:')),
+            isTrue);
+      }
+      expect(requests.last.tools, contains(name));
+      final transcript = await events.listEventsByTurn(turnId);
       expect(
-          (await events.listEventsByTurn(turnId))
-              .map((event) => event.eventType),
-          isNot(contains(ChatEventType.toolExecutionStarted)));
+          transcript.where((event) =>
+              event.eventType == ChatEventType.toolExecutionStarted &&
+              event.payloadJson?['toolName'] == name),
+          isEmpty);
       return turnId;
     }
 
@@ -256,7 +272,7 @@ void main() {
 
     Future<ToolResult> toolResult(int turnId) async {
       final result = (await events.listEventsByTurn(turnId))
-          .singleWhere((event) => event.eventType == ChatEventType.toolResult);
+          .lastWhere((event) => event.eventType == ChatEventType.toolResult);
       return ToolResult.fromJson(result.payloadJson!);
     }
 
@@ -270,8 +286,13 @@ void main() {
       'prompt': taskPrompt,
       'runAt': '${date}T06:15:00+05:30',
     };
-    Future<int> proposeTask(String identity) => propose('到指定时间帮我自动核对交付条件。',
-        CreatePersonalTaskToolHandler.name, identity, taskArgs, '确认安排');
+    Future<int> proposeTask(String identity) => propose(
+        '到 $date 早上 6:15（印度时间），请在后台核对这些交付条件。$taskPrompt',
+        CreatePersonalTaskToolHandler.name,
+        identity,
+        taskArgs,
+        '确认安排',
+        skillId: 'create-personal-task');
 
     final declinedTask = await proposeTask('task-declined');
     expect(await tasks.list(), isEmpty);
@@ -306,8 +327,8 @@ void main() {
 
     const skillId = 'release-review';
     const instructions = '## 核对步骤\n先读交付记录，再提炼缺口和截止日期。';
-    Future<int> proposeSkill(String identity) => propose(
-          '把交付记录核对流程创建为一个 Skill。',
+    Future<int> proposeSkill(String identity, {bool slash = false}) => propose(
+          '${slash ? '/skill-creator ' : ''}把交付记录核对流程创建为一个 Skill。',
           CreateSkillToolHandler.name,
           identity,
           const {
@@ -316,28 +337,35 @@ void main() {
             'instructions': instructions,
           },
           '确认创建',
+          skillId: 'skill-creator',
+          slash: slash,
         );
+    Future<List<String>> authoredSkills() async =>
+        (await skillRuntime.listInstalledSkills())
+            .where((item) => !item.isPreinstalled)
+            .map((item) => item.id)
+            .toList();
     final declinedSkill = await proposeSkill('skill-declined');
-    expect(await skillRuntime.listInstalledSkills(), isEmpty);
+    expect(await authoredSkills(), isEmpty);
     await tap(find.text('拒绝'));
     await waitForDecision(declinedSkill, ChatTurnStatus.cancelled);
-    expect(await skillRuntime.listInstalledSkills(), isEmpty);
+    expect(await authoredSkills(), isEmpty);
     expect(installApprovals, isEmpty);
 
-    final approvedSkill = await proposeSkill('skill-approved');
+    final approvedSkill = await proposeSkill('skill-approved', slash: true);
     final stepId = container
         .read(activePendingToolConfirmationProvider)!
         .invocation
         .stepId;
     expect(stepId, isNotNull);
-    expect(await skillRuntime.listInstalledSkills(), isEmpty);
+    expect(await authoredSkills(), isEmpty);
     await tap(find.text('查看完整指令'));
     expect(find.widgetWithText(SelectableText, instructions), findsOneWidget);
-    expect(await skillRuntime.listInstalledSkills(), isEmpty);
+    expect(await authoredSkills(), isEmpty);
     await tap(find.byTooltip('关闭'));
     await tap(find.text('确认创建'));
     await waitForDecision(approvedSkill, ChatTurnStatus.completed);
-    expect((await skillRuntime.listInstalledSkills()).single.id, skillId);
+    expect(await authoredSkills(), [skillId]);
     final result = await toolResult(approvedSkill);
     expect(result.status, ToolExecutionStatus.success);
     expect(result.providerCallId, 'skill-approved');
@@ -353,5 +381,3 @@ void main() {
     debugPrint('CHAT_CREATION_APPROVAL_PASSED');
   }, timeout: const Timeout(Duration(minutes: 2)));
 }
-
-class _UnusedSkillFetcher extends Fake implements SkillSourceFetcher {}

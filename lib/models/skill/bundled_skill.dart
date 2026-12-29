@@ -1,3 +1,16 @@
+/// Preinstalled workflow for authoring and saving a local Skill.
+const skillCreatorId = 'skill-creator';
+
+/// Preinstalled workflow for preparing a background task.
+const personalTaskSkillId = 'create-personal-task';
+
+/// Host-managed directory name within the agent's `/skills` root.
+const preinstalledSkillDirectoryName = 'builtin';
+
+/// Canonical path used to verify an activation of a preinstalled Skill.
+String preinstalledSkillPath(String id) =>
+    '/skills/$preinstalledSkillDirectoryName/$id';
+
 /// One first-party, versioned instruction package in the local catalog.
 class BundledSkill {
   const BundledSkill({
@@ -7,6 +20,7 @@ class BundledSkill {
     required this.category,
     required this.version,
     required this.contents,
+    this.preinstalled = false,
   });
 
   /// Identifies the package and its slash command.
@@ -26,6 +40,9 @@ class BundledSkill {
 
   /// Complete SKILL.md text published into the installed catalog.
   final String contents;
+
+  /// The host installs and maintains this package. The user can disable it.
+  final bool preinstalled;
 }
 
 /// Free packages shipped with the app. None require scripts or extra accounts.
@@ -85,11 +102,12 @@ description: Proofread short text while preserving its facts, voice, audience, a
 ''',
   ),
   BundledSkill(
-    id: 'skill-creator',
+    id: skillCreatorId,
     title: '技能制作',
     description: '把已验证的流程整理成 Skill',
     category: '流程沉淀',
     version: '1.0.0',
+    preinstalled: true,
     contents: '''
 ---
 name: skill-creator
@@ -102,4 +120,31 @@ description: Turn a demonstrated reusable workflow into a focused local Skill wh
 检查流程能否在另一项同类任务中使用，指出缺失的材料或能力。只写步骤与条件，文件内容和工具权限仍由实际执行时决定。用户要求保存时，用 `create_skill` 提交一个可读的名字、描述和完整正文供确认。确认成功后给出调用命令。
 ''',
   ),
+  BundledSkill(
+    id: personalTaskSkillId,
+    title: '个人任务',
+    description: '安排 AI 在指定时间后台处理文本',
+    category: '任务安排',
+    version: '1.0.0',
+    preinstalled: true,
+    contents: '''
+---
+name: create-personal-task
+description: Arrange background AI work for a specified time. Use when the user wants the app to do the work later, including requests about recurring runs.
+---
+# 个人任务
+
+用户希望应用在后台完成一项文本工作时，准备任务计划。只需要届时提醒用户时用提醒能力，要在当前对话马上拿到答案时直接作答。
+
+每条个人任务执行一次，可以分别安排多条。当前没有每日、每周等重复规则。用户要求重复执行时，说明这一限制，等用户同意改为单次后再安排。
+
+将目标、交付格式和用户提供的必要资料写成独立指令。后台任务只读取这段文字。它无法调用工具，也无法读取本对话、附件或文件。需要这些能力时，先判断能否在当前会话取得必要文本并写入指令。执行时间或必要材料未明确时，只追问缺失的信息。
+
+用 `create_personal_task` 提交名称、独立指令和带时区的最早执行时间。用户明确要求立即交由后台执行时，时间传 `now`。系统可在最早时间起 30 分钟内启动任务。等待用户审核计划和模型，确认后根据宿主回执说明已安排、等待系统排程，或未能安排。
+''',
+  ),
 ];
+
+/// Preinstalled identities are reserved across all installation sources.
+bool isPreinstalledSkillId(String id) =>
+    bundledSkills.any((skill) => skill.preinstalled && skill.id == id);

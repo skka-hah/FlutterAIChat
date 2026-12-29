@@ -12,15 +12,16 @@ Agent 使用独立的文件根 `/`。原生平台由 [RuntimeHostServices](../..
 | `/workspaces/<workspaceId>/attachments/thumbs/` | 图片缩略图路径 |
 | `/workspaces/<workspaceId>/attachments/generated/` | 本地持久化的生成图 |
 | `/skills/installed/<skillId>/SKILL.md` | 已安装技能的入口 |
+| `/skills/builtin/<skillId>/SKILL.md` | 宿主管理的预装 Skill 入口 |
 | `/memories/MEMORY.md` 与 `/memories/<topic>.md` | 当前安装内跨会话共享的记忆索引与主题文件 |
 
 数据库、日志、凭据与小应用私有数据由宿主管理。不得把这些目录挂入 Agent 根。宿主绝对路径、导入前的文件位置不得进入模型上下文、工具结果、技能上下文或用户可见文件标签。
 
-已安装 Skill 及其配套文件由宿主安装器维护，文件工具对 `/skills/` 只读。GitHub 安装绑定一个提交，内置精选安装绑定应用中的 Skill ID 和版本。两条入口均准备完整包，通过校验后发布。同源重装替换整包，异源同名包不能覆盖，发布中断时恢复上一份完整包。聊天创建 Skill 每次须确认名称、描述和正文，由宿主生成文件头并原子发布单个 `SKILL.md`。创建受已安装名称、别名及内置 ID 保护。见 [Skill 安装测试](../../test/services/skills/skill_installer_service_test.dart)。
+已安装 Skill 及其配套文件由宿主安装器维护，文件工具对 `/skills/` 只读。GitHub 安装绑定一个提交，随包提供的 Skill 绑定应用中的 ID 和版本。所有入口均准备完整包，通过校验后发布。同源重装替换整包，异源同名包不能覆盖，发布中断时恢复上一份完整包。聊天创建 Skill 每次须确认名称、描述和正文，由宿主生成文件头并原子发布单个 `SKILL.md`。创建受已安装名称、别名及内置 ID 保护。预装 ID 与发布目录由应用管理。见[预装与调用](skill-and-host-actions.md)和[安装测试](../../test/services/skills/skill_installer_service_test.dart)。
 
 本地目录扫描只解析 Skill 的 frontmatter。模型先收到有预算上限的目录，可通过 `skill` 的 `catalog_query` 查找并分页，再按 ID 加载所选正文。长正文仍可通过 `Read` 分段读取。作者声明的 `compatibility` 随调用返回，实际可用能力由当前会话的工具与权限决定。
 
-Skill 可以声明 `disable-model-invocation: true` 或 `user-invocable: false`，目录与加载遵守同一调用策略。用户可在本地输入开头使用 `/名称`，其后可接多行任务。Skill 激活在本轮 transcript 中保留来源与正文投影，模型和用户入口共享同轮调用记录。加载 Skill 不授予脚本执行或其他工具权限。
+Skill 可以声明 `disable-model-invocation: true` 或 `user-invocable: false`，目录与加载遵守同一调用策略。用户可在本地输入开头使用 `/名称`，其后可接多行任务。Skill 激活在本轮 transcript 中保留来源与正文投影，模型和用户入口共享同轮调用记录。加载 Skill 后仍须按宿主策略检查动作权限和单次确认。
 
 ## 工作区与文件工具
 

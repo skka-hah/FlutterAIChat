@@ -43,6 +43,7 @@ Android 两个产品有独立应用 ID、私有存储和系统授权。公共 Ac
 | 会话 | 后端绑定、[模型运行配置](../../lib/services/session_runtime_config_service.dart)、历史、摘要、队列、草稿和[阅读位置](../../lib/providers/chat_reading_position_providers.dart)。抽屉按会话筛选任务，浏览不得触发授权。未读标记跟随已交付的本地消息，按消息 ID 核销 |
 | 本地轮次与执行尝试 | `turnId` 标记持久化轮次和原模型绑定，`runId` 区分执行尝试。启动仅恢复有事件和步骤支持的本地交互。迟到的回调不得修改新的执行或其他会话 |
 | 工作区与全局资产 | [文件沙盒](file-sandbox-architecture.md)管理工作区、记忆和技能。共享目录不授予其他会话的历史访问权。原生图片副本只在冷启动时按创建登记、跨会话引用和文件版本回收 |
+| Skill 与宿主动作 | [Skill](skill-and-host-actions.md)定义可复用流程。宿主动作负责执行需要应用、系统或外部服务介入的操作，按轮校验预装 Skill 的激活与用户授权 |
 | HTML 成果 | `create_visualization` 在消息中展示。`create_application` 保存后由用户打开，数据按实例隔离。宿主校验声明、前台归属和用户确认，脚本不能调用 DSH |
 | 排障与回归 | [日志](logging.md)记录运行过程。个人移动端开启后仅传输白名单诊断字段，按启动和会话检索。[CI 回归清单](../ci/README.md)将历史故障关联到实际执行的断言 |
 

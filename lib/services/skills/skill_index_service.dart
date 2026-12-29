@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../models/skill/bundled_skill.dart';
 import '../../models/skill/installed_skill_record.dart';
 import '../../models/skill/skill_catalog_entry.dart';
 import '../../models/skill/skill_descriptor.dart';
@@ -22,27 +23,39 @@ class SkillIndexService {
   SkillIndexService({
     required SkillStorageService storageService,
     SkillFrontmatterParser frontmatterParser = const SkillFrontmatterParser(),
+    Set<String> preinstalledSkillIds = const {},
   })  : _storageService = storageService,
-        _frontmatterParser = frontmatterParser;
+        _frontmatterParser = frontmatterParser,
+        _preinstalledSkillIds = preinstalledSkillIds;
 
   final SkillStorageService _storageService;
   final SkillFrontmatterParser _frontmatterParser;
+  final Set<String> _preinstalledSkillIds;
 
   Future<SkillIndexResult> loadIndex({
     Set<String> disabledSkillIds = const {},
   }) async {
     final directory = await _storageService.installedSkillsDirectory();
+    final builtin = _preinstalledSkillIds.isEmpty
+        ? null
+        : await _storageService.installedSkillsDirectory(preinstalled: true);
     final entries = <SkillCatalogEntry>[];
     final invalid = <InstalledSkillRecord>[];
     final ids = <String>{};
-    final children = directory
-        .listSync(followLinks: false)
-        .whereType<Directory>()
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
+    final children = [
+      if (builtin != null)
+        ...builtin.listSync(followLinks: false).whereType<Directory>(),
+      ...directory.listSync(followLinks: false).whereType<Directory>(),
+    ]..sort((a, b) => a.path.compareTo(b.path));
     for (final child in children) {
       final folder = p.basename(child.path);
       final id = normalizeSkillId(folder);
+      final preinstalled = child.parent.path == builtin?.path;
+      if (preinstalled
+          ? !_preinstalledSkillIds.contains(folder)
+          : isPreinstalledSkillId(id)) {
+        continue;
+      }
       try {
         if (id.isEmpty || ids.contains(id)) {
           throw const SkillFrontmatterFormatException(
@@ -58,8 +71,11 @@ class SkillIndexService {
           compatibility: metadata.compatibility,
           modelInvocable: metadata.modelInvocable,
           userInvocable: metadata.userInvocable,
-          qualifiedPath: '/skills/installed/$folder',
+          qualifiedPath: preinstalled
+              ? preinstalledSkillPath(id)
+              : '/skills/installed/$folder',
           isEnabled: !disabledSkillIds.contains(id),
+          isPreinstalled: preinstalled,
         ));
       } on SkillFrontmatterFormatException catch (error) {
         invalid.add(_invalid(id, error.message));
@@ -76,6 +92,7 @@ class SkillIndexService {
   Future<SkillDescriptor?> loadSkill(SkillCatalogEntry entry) async {
     final installed = await _storageService.skillDirectory(
       p.posix.basename(entry.qualifiedPath),
+      preinstalled: entry.isPreinstalled,
     );
     try {
       final file = File(p.join(installed.path, 'SKILL.md'));
@@ -95,6 +112,7 @@ class SkillIndexService {
         entryFilePath: '${entry.qualifiedPath}/SKILL.md',
         sourceType: await _sourceType(installed, entry.id),
         isEnabled: entry.isEnabled,
+        isPreinstalled: entry.isPreinstalled,
       );
     } on SkillFrontmatterFormatException {
       return null;

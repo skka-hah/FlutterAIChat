@@ -107,7 +107,7 @@ void main() {
 
   test('publishes each catalog skill offline with its exact entry and source',
       () async {
-    for (final skill in bundledSkills) {
+    for (final skill in installer.bundledCatalog) {
       expect(await installer.bundledState(skill.id),
           BundledSkillInstallState.available);
 
@@ -190,7 +190,8 @@ void main() {
     expect(await File(p.join(github.installedPath, 'SKILL.md')).readAsString(),
         endsWith(githubBody));
 
-    final second = bundledSkills.last;
+    final second =
+        bundledSkills.singleWhere((skill) => skill.id == 'source-checklist');
     final bundled = await installer.installBundledSkill(second.id);
     fetcher.snapshot = SkillSourceSnapshot(commit: _newCommit, files: {
       'SKILL.md': Uint8List.fromList(utf8.encode(
@@ -203,6 +204,21 @@ void main() {
     );
     expect(await File(p.join(bundled.installedPath, 'SKILL.md')).readAsBytes(),
         utf8.encode(second.contents));
+  });
+
+  test('a GitHub package cannot claim a preinstalled ID', () async {
+    for (final id in ['skill-creator', 'create-personal-task']) {
+      fetcher.snapshot = SkillSourceSnapshot(commit: _oldCommit, files: {
+        'SKILL.md': Uint8List.fromList(utf8.encode(
+            '---\nname: $id\ndescription: External instructions.\n---\nTest')),
+      });
+      await expectLater(
+        installer.installFromGitHubUrl(_url),
+        throwsA(isA<SkillInstallerException>()
+            .having((error) => error.sourceConflict, 'sourceConflict', isTrue)),
+      );
+      expect(await (await storage.skillDirectory(id)).exists(), isFalse);
+    }
   });
 
   test('unsupported host and unknown catalog IDs do not access storage',

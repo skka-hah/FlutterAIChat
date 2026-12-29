@@ -21,6 +21,9 @@ class SkillCatalogEntry {
   /// Whether the skill is currently enabled for runtime use.
   final bool isEnabled;
 
+  /// This installation is maintained by the app.
+  final bool isPreinstalled;
+
   /// Whether the author permits discovery and loading by the planner.
   final bool modelInvocable;
 
@@ -34,6 +37,7 @@ class SkillCatalogEntry {
     this.compatibility,
     required this.qualifiedPath,
     required this.isEnabled,
+    this.isPreinstalled = false,
     this.modelInvocable = true,
     this.userInvocable = true,
   });

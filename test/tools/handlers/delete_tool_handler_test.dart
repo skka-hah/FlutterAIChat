@@ -134,6 +134,17 @@ void main() {
       }
     });
 
+    test('execute cannot delete a preinstalled Skill or its files', () async {
+      const skill = '/skills/builtin/skill-creator';
+      final entry = File('${rootService.rootPath}$skill/SKILL.md');
+      await entry.create(recursive: true);
+      for (final path in [skill, '$skill/SKILL.md']) {
+        final result = await handler.execute(contextForDelete(path));
+        expect(result.status, ToolExecutionStatus.failure);
+        expect(await entry.exists(), isTrue);
+      }
+    });
+
     test('execute rejects deleting the current workspace root', () async {
       final target =
           File('${rootService.rootPath}/workspaces/ws_current/keep.txt');

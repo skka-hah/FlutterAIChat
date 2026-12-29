@@ -205,9 +205,12 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
                       for (final skill in _skills)
                         SettingsRow.toggle(
                           title: skill.name,
-                          subtitle: skill.userInvocable && !skill.modelInvocable
-                              ? '仅手动调用 · ${skill.description}'
-                              : skill.description,
+                          subtitle: [
+                            if (skill.isPreinstalled) '预装',
+                            if (skill.userInvocable && !skill.modelInvocable)
+                              '仅手动调用',
+                            skill.description,
+                          ].join(' · '),
                           leading: _changing == skill.id
                               ? const ActionMark(
                                   glyph: ActionGlyph.skill, running: true)

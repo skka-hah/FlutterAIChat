@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_access_snapshot.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
@@ -22,6 +23,45 @@ void main() {
         localDefaultsLoader: () async => null,
       );
       service = ToolPolicyService(repository: repository);
+    });
+
+    test(
+        'a scoped action requires an enabled first-party activation and approval',
+        () async {
+      const definition = ToolDefinition(
+        name: 'schedule',
+        requiredPreinstalledSkillId: 'task-skill',
+        requiresExplicitApproval: true,
+      );
+      await service.saveExecutionMode(ToolExecutionMode.aggressive);
+      await service.trustTool(definition.name);
+      Future<ToolPolicyDecision> access(List<ChatEvent> events) async =>
+          (await service.resolveToolAccess(definition,
+                  currentTurnEvents: events))
+              .executionDecision;
+      ChatEvent loaded(String path, {String status = 'success'}) => ChatEvent(
+            turnId: 1,
+            groupId: 1,
+            sequence: 1,
+            eventType: ChatEventType.toolResult,
+            payloadJson: {
+              'toolName': 'skill',
+              'status': status,
+              'data': {'skillId': 'task-skill', 'qualifiedPath': path},
+            },
+          );
+      final firstParty = loaded('/skills/builtin/task-skill');
+      expect(await access([]), ToolPolicyDecision.blocked);
+      expect(await access([loaded('/skills/installed/task-skill')]),
+          ToolPolicyDecision.blocked);
+      expect(
+          await access(
+              [loaded('/skills/builtin/task-skill', status: 'failure')]),
+          ToolPolicyDecision.blocked);
+      expect(
+          await access([firstParty]), ToolPolicyDecision.requireConfirmation);
+      await repository.disableSkillId('task-skill');
+      expect(await access([firstParty]), ToolPolicyDecision.blocked);
     });
 
     test('balanced mode auto-runs read-only tools', () async {

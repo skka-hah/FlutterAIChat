@@ -320,14 +320,19 @@ class _TaskToolPolicyService extends ToolPolicyService {
   final Duration Function() timeLeft;
 
   @override
-  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async {
+  Future<ToolAccessSnapshot> resolveToolAccess(
+    ToolDefinition tool, {
+    List<ChatEvent> currentTurnEvents = const [],
+  }) async {
     final remaining = timeLeft();
     ToolAccessSnapshot blocked() => ToolAccessSnapshot.fromDecision(
           definition: tool,
           executionDecision: ToolPolicyDecision.blocked,
         );
     if (remaining <= Duration.zero) return blocked();
-    return super.resolveToolAccess(tool).timeout(remaining, onTimeout: blocked);
+    return super
+        .resolveToolAccess(tool, currentTurnEvents: currentTurnEvents)
+        .timeout(remaining, onTimeout: blocked);
   }
 }
 

@@ -139,19 +139,31 @@ class SkillInstallerService {
     required SkillSourceFetcher fetcher,
     SkillFrontmatterParser frontmatterParser = const SkillFrontmatterParser(),
     bool supportsBundledInstallation = true,
+    bool supportsPersonalTaskScheduling = false,
   })  : _storageService = storageService,
         _sourceResolver = sourceResolver,
         _fetcher = fetcher,
         _frontmatterParser = frontmatterParser,
-        _supportsBundledInstallation = supportsBundledInstallation;
+        _supportsBundledInstallation = supportsBundledInstallation,
+        _supportsPersonalTaskScheduling = supportsPersonalTaskScheduling;
 
   final SkillStorageService _storageService;
   final GitHubSkillSourceResolver _sourceResolver;
   final SkillSourceFetcher _fetcher;
   final SkillFrontmatterParser _frontmatterParser;
   final bool _supportsBundledInstallation;
+  final bool _supportsPersonalTaskScheduling;
 
   SkillStorageService get storageService => _storageService;
+
+  /// Catalog packages supported by this host, including preinstalled Skills.
+  List<BundledSkill> get bundledCatalog => [
+        if (!kIsWeb && _supportsBundledInstallation)
+          for (final skill in bundledSkills)
+            if (skill.id != personalTaskSkillId ||
+                _supportsPersonalTaskScheduling)
+              skill,
+      ];
 
   Future<SkillInstallPreview> previewFromGitHubUrl(String input) async {
     final source = _sourceResolver.resolve(input);
@@ -183,6 +195,9 @@ class SkillInstallerService {
     final parsed = _frontmatterParser.parse(utf8.decode(skillContent));
     if (normalizeSkillId(parsed.name).isEmpty) {
       throw const SkillInstallerException('Skill name needs a usable ID.');
+    }
+    if (isPreinstalledSkillId(normalizeSkillId(parsed.name))) {
+      throw _sourceConflict;
     }
     return SkillInstallPreview(
       source: source,
@@ -257,6 +272,19 @@ class SkillInstallerService {
     return _stateForBundledSkill(skill);
   }
 
+  /// Installs or updates the runtime's first-party packages before discovery.
+  Future<void> ensurePreinstalledSkills() async {
+    for (final skill in bundledCatalog.where((skill) => skill.preinstalled)) {
+      final directory =
+          await _storageService.skillDirectory(skill.id, preinstalled: true);
+      if (_hasBundledSource(directory, skill.id, version: skill.version) &&
+          File(p.join(directory.path, 'SKILL.md')).existsSync()) {
+        continue;
+      }
+      await installBundledSkill(skill.id);
+    }
+  }
+
   /// Publishes a fixed catalog package offline using the normal installer.
   Future<SkillInstallResult> installBundledSkill(String id) async {
     final skill = _bundledSkill(id);
@@ -277,6 +305,7 @@ class SkillInstallerService {
         'version': skill.version
       },
       canReplace: (directory) => _hasBundledSource(directory, skill.id),
+      preinstalled: skill.preinstalled,
     );
   }
 
@@ -284,7 +313,7 @@ class SkillInstallerService {
     if (kIsWeb || !_supportsBundledInstallation) {
       throw const SkillInstallerException('Web 平台暂不支持本地 Skill 安装。');
     }
-    for (final skill in bundledSkills) {
+    for (final skill in bundledCatalog) {
       if (skill.id == id &&
           id.isNotEmpty &&
           normalizeSkillId(id) == id &&
@@ -297,7 +326,8 @@ class SkillInstallerService {
 
   Future<BundledSkillInstallState> _stateForBundledSkill(
       BundledSkill skill) async {
-    final installed = await _storageService.installedSkillsDirectory();
+    final installed = await _storageService.installedSkillsDirectory(
+        preinstalled: skill.preinstalled);
     var state = BundledSkillInstallState.available;
     // Indexing normalizes directory names. A manual alias occupies the ID too.
     for (final entry in installed.listSync(followLinks: false)) {
@@ -313,7 +343,7 @@ class SkillInstallerService {
     return state;
   }
 
-  bool _hasBundledSource(Directory directory, String id) {
+  bool _hasBundledSource(Directory directory, String id, {String? version}) {
     try {
       if (FileSystemEntity.typeSync(directory.path, followLinks: false) !=
           FileSystemEntityType.directory) {
@@ -328,9 +358,11 @@ class SkillInstallerService {
         {
           'kind': 'bundled',
           'id': final String storedId,
-          'version': final String version
+          'version': final String storedVersion
         } =>
-          storedId == id && version.trim().isNotEmpty,
+          storedId == id &&
+              storedVersion.trim().isNotEmpty &&
+              (version == null || version == storedVersion),
         _ => false,
       };
     } on FileSystemException {
@@ -346,6 +378,7 @@ class SkillInstallerService {
     required bool Function(Directory) canReplace,
     Map<String, Object?>? sourceRecord,
     bool Function(Directory)? allowPublish,
+    bool preinstalled = false,
   }) async {
     final staging = await _storageService.createInstallStagingDirectory();
     try {
@@ -365,6 +398,7 @@ class SkillInstallerService {
         skillId: skillId,
         canReplace: canReplace,
         allowPublish: allowPublish,
+        preinstalled: preinstalled,
       );
       if (installed == null) {
         throw _sourceConflict;

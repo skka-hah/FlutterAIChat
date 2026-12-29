@@ -2573,14 +2573,20 @@ class _HistoryPolicy extends Fake implements ToolPolicyService {
   final bool blocked;
 
   @override
-  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
+  Future<ToolAccessSnapshot> resolveToolAccess(
+    ToolDefinition tool, {
+    List<ChatEvent> currentTurnEvents = const [],
+  }) async =>
       ToolAccessSnapshot.fromLegacyDefinition(
           definition: tool, isBlocked: blocked);
 }
 
 class _AllowPlannerTools extends Fake implements ToolPolicyService {
   @override
-  Future<ToolAccessSnapshot> resolveToolAccess(ToolDefinition tool) async =>
+  Future<ToolAccessSnapshot> resolveToolAccess(
+    ToolDefinition tool, {
+    List<ChatEvent> currentTurnEvents = const [],
+  }) async =>
       ToolAccessSnapshot.autoRun(definition: tool);
 }
 

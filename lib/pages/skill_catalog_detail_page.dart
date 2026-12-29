@@ -150,7 +150,8 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
                             runSpacing: spacing.xxs,
                             children: [
                               Text(skill.category, style: context.captionStyle),
-                              Text('应用内置 · 免费', style: context.captionStyle),
+                              Text(skill.preinstalled ? '应用预装' : '应用内置 · 免费',
+                                  style: context.captionStyle),
                               Text('版本 ${skill.version}',
                                   style: context.captionStyle),
                             ],

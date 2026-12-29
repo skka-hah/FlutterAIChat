@@ -134,11 +134,6 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     );
   }
 
-  final hostServices = await buildRuntimeHostServices(
-    isWeb: kIsWeb,
-    storage: storage,
-    settingsRepository: settingsRepository,
-  );
   final chatAttachmentPickerService = ImagePickerChatAttachmentPickerService();
   final runtimeAwareWorkspaceService = WorkspaceRuntimeService(
     storage: storage,
@@ -170,6 +165,12 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       );
     }
   }
+  final hostServices = await buildRuntimeHostServices(
+    isWeb: kIsWeb,
+    storage: storage,
+    settingsRepository: settingsRepository,
+    supportsPersonalTaskScheduling: personalTaskService != null,
+  );
   for (final turn in checkpoints) {
     runManager.restoreSuspendedTurn(groupId: turn.groupId, turnId: turn.id!);
     if (turn.status == ChatTurnStatus.awaitingToolConfirmation) {
@@ -363,6 +364,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       tokenBudgetService: budget,
       summaryService: SessionSummaryService(chatService: runChatService),
       chatService: runChatService,
+      runtimeUserContextService:
+          container.read(runtimeUserContextServiceProvider),
       settingsRepository: settingsRepository,
     );
     return TurnHarness(

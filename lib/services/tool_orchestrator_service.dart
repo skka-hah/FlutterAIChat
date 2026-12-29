@@ -75,7 +75,8 @@ class ToolOrchestratorService {
     final alreadyConfirmed =
         invocation.status == ToolInvocationStatus.awaitingConfirmation &&
             (!explicit || explicitlyConfirmed);
-    final toolAccess = await _resolveToolAccess(toolDefinition);
+    final toolAccess =
+        await _resolveToolAccess(toolDefinition, currentTurnEvents);
     if (!explicit &&
         !alreadyConfirmed &&
         toolAccess.executionDecision ==
@@ -270,14 +271,18 @@ class ToolOrchestratorService {
     );
   }
 
-  Future<ToolAccessSnapshot> _resolveToolAccess(ToolDefinition tool) async {
+  Future<ToolAccessSnapshot> _resolveToolAccess(
+    ToolDefinition tool,
+    List<ChatEvent> currentTurnEvents,
+  ) async {
     final toolPolicyService = _toolPolicyService;
     if (toolPolicyService == null) {
       throw StateError(
         'toolPolicyService is required when runtime resolves tool access',
       );
     }
-    return toolPolicyService.resolveToolAccess(tool);
+    return toolPolicyService.resolveToolAccess(tool,
+        currentTurnEvents: currentTurnEvents);
   }
 
   ToolResult _attachToolAccess(

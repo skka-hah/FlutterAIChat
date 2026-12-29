@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../models/skill/bundled_skill.dart';
+
 typedef SkillsRootDirectoryProvider = Future<Directory> Function();
 
 class SkillStorageService {
@@ -22,16 +24,21 @@ class SkillStorageService {
     return directory;
   }
 
-  Future<Directory> installedSkillsDirectory() async {
+  /// Returns the managed or user-installed catalog and repairs interrupted swaps.
+  Future<Directory> installedSkillsDirectory(
+      {bool preinstalled = false}) async {
     final root = await skillsRootDirectory();
-    final directory = Directory(p.join(root.path, 'installed'));
+    final directory = Directory(p.join(root.path,
+        preinstalled ? preinstalledSkillDirectoryName : 'installed'));
     directory.createSync(recursive: true);
-    _recoverReplacements(root, directory);
+    _recoverReplacements(directory);
     return directory;
   }
 
-  Future<Directory> skillDirectory(String skillId) async {
-    final installedRoot = await installedSkillsDirectory();
+  Future<Directory> skillDirectory(String skillId,
+      {bool preinstalled = false}) async {
+    final installedRoot =
+        await installedSkillsDirectory(preinstalled: preinstalled);
     return Directory(p.join(installedRoot.path, skillId));
   }
 
@@ -51,8 +58,9 @@ class SkillStorageService {
     required String skillId,
     required bool Function(Directory installed) canReplace,
     bool Function(Directory installedRoot)? allowPublish,
+    bool preinstalled = false,
   }) async {
-    final installed = await skillDirectory(skillId);
+    final installed = await skillDirectory(skillId, preinstalled: preinstalled);
     if (allowPublish?.call(installed.parent) == false) return null;
     if (!installed.existsSync()) {
       return staging.renameSync(installed.path);
@@ -60,8 +68,7 @@ class SkillStorageService {
     if (!canReplace(installed)) {
       return null;
     }
-    final backups =
-        Directory(p.join(p.dirname(p.dirname(installed.path)), '.backup'));
+    final backups = _backupDirectory(installed.parent);
     backups.createSync(recursive: true);
     // Keep both renames in one synchronous section so app readers see either
     // complete version. A later scan repairs an interruption between renames.
@@ -76,8 +83,14 @@ class SkillStorageService {
     return installed;
   }
 
-  void _recoverReplacements(Directory root, Directory installed) {
-    final backups = Directory(p.join(root.path, '.backup'));
+  Directory _backupDirectory(Directory installed) => Directory(p.join(
+      installed.parent.path,
+      p.basename(installed.path) == preinstalledSkillDirectoryName
+          ? '.builtin-backup'
+          : '.backup'));
+
+  void _recoverReplacements(Directory installed) {
+    final backups = _backupDirectory(installed);
     if (!backups.existsSync()) {
       return;
     }

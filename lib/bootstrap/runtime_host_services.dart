@@ -48,6 +48,7 @@ Future<RuntimeHostServices> buildRuntimeHostServices({
   required bool isWeb,
   required ChatStorage storage,
   required AppSettingsRepository settingsRepository,
+  bool supportsPersonalTaskScheduling = false,
   AppSupportDirectoryProvider appSupportDirectoryProvider =
       getApplicationSupportDirectory,
 }) async {
@@ -92,18 +93,24 @@ Future<RuntimeHostServices> buildRuntimeHostServices({
   final skillStorageService = SkillStorageService(
     rootDirectoryProvider: () async => agentRootDirectory,
   );
+  final skillInstallerService = SkillInstallerService(
+    storageService: skillStorageService,
+    sourceResolver: const GitHubSkillSourceResolver(),
+    fetcher: GitHubSkillFetcher(),
+    supportsPersonalTaskScheduling: supportsPersonalTaskScheduling,
+  );
+  await skillInstallerService.ensurePreinstalledSkills();
   final skillIndexService = SkillIndexService(
     storageService: skillStorageService,
+    preinstalledSkillIds: {
+      for (final skill in skillInstallerService.bundledCatalog)
+        if (skill.preinstalled) skill.id,
+    },
   );
   final skillRuntimeService = SkillRuntimeService(
     storageService: skillStorageService,
     settingsRepository: settingsRepository,
     indexService: skillIndexService,
-  );
-  final skillInstallerService = SkillInstallerService(
-    storageService: skillStorageService,
-    sourceResolver: const GitHubSkillSourceResolver(),
-    fetcher: GitHubSkillFetcher(),
   );
   await artifactFileStorageService.ensureReady();
   // Only this cold-start boundary has no in-memory drafts or running turns.

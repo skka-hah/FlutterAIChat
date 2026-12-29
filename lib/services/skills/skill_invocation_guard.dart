@@ -1,10 +1,21 @@
 import '../../models/chat_event.dart';
+import '../../models/skill/bundled_skill.dart';
 import '../../models/skill/invoked_skill_context.dart';
 import '../../models/skill/skill_catalog_entry.dart';
 
 /// Detects whether a skill has already been successfully invoked in a turn.
 class SkillInvocationGuard {
   const SkillInvocationGuard();
+
+  /// Checks host-recorded activation. Metadata and third-party aliases cannot
+  /// make an action scoped to a first-party Skill available.
+  bool hasPreinstalledActivation(List<ChatEvent> events, String skillId) =>
+      events.any((event) {
+        final activation =
+            explicitActivationFor(event) ?? _toolActivationFor(event);
+        return activation?['skillId'] == skillId &&
+            activation?['qualifiedPath'] == preinstalledSkillPath(skillId);
+      });
 
   bool wasSkillInvoked({
     required List<ChatEvent> events,
@@ -17,22 +28,8 @@ class SkillInvocationGuard {
       if (explicitActivationFor(event)?['skillId'] == skillId) {
         return true;
       }
-      if (event.eventType != ChatEventType.toolResult) {
-        continue;
-      }
-      final payload = event.payloadJson;
-      if (payload == null ||
-          payload['toolName']?.toString().trim() != 'skill') {
-        continue;
-      }
-      if (payload['status']?.toString().trim() != 'success') {
-        continue;
-      }
-      final rawData = payload['data'];
-      if (rawData is! Map) {
-        continue;
-      }
-      final data = Map<String, dynamic>.from(rawData);
+      final data = _toolActivationFor(event);
+      if (data == null) continue;
       final existingId = normalizeSkillId(
         data['skillId']?.toString().trim() ?? '',
       );
@@ -49,6 +46,18 @@ class SkillInvocationGuard {
       }
     }
     return false;
+  }
+
+  static Map? _toolActivationFor(ChatEvent event) {
+    final payload = event.payloadJson;
+    final data = payload?['data'];
+    if (event.eventType == ChatEventType.toolResult &&
+        payload?['toolName']?.toString().trim() == 'skill' &&
+        payload?['status']?.toString().trim() == 'success' &&
+        data is Map) {
+      return data;
+    }
+    return null;
   }
 
   /// Returns activation metadata only from a persisted slash reminder event.

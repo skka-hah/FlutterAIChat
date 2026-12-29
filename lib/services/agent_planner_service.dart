@@ -110,7 +110,10 @@ class AgentPlannerService {
         planner?.isCancellationRequested == true ||
         run?.isCancellationRequested == true;
     if (isCancelled()) return null;
-    final visibleToolAccess = await _resolveVisibleToolAccess(turn.userInput);
+    final visibleToolAccess = await _resolveVisibleToolAccess(
+      turn.userInput,
+      transcript,
+    );
     if (isCancelled()) return null;
     final visibleTools = visibleToolAccess
         .map((access) => access.definition)
@@ -438,13 +441,14 @@ class AgentPlannerService {
 
   Future<List<ToolAccessSnapshot>> _resolveVisibleToolAccess(
     String userInput,
+    List<ChatEvent> transcript,
   ) async {
     if (_availableTools.isEmpty) {
       return const [];
     }
     final accessSnapshots = <ToolAccessSnapshot>[];
     for (final tool in _availableTools) {
-      accessSnapshots.add(await _resolveToolAccess(tool));
+      accessSnapshots.add(await _resolveToolAccess(tool, transcript));
     }
     return _toolExposureService.selectVisibleToolAccess(
       userInput: userInput,
@@ -468,14 +472,18 @@ class AgentPlannerService {
         .toList(growable: false);
   }
 
-  Future<ToolAccessSnapshot> _resolveToolAccess(ToolDefinition tool) async {
+  Future<ToolAccessSnapshot> _resolveToolAccess(
+    ToolDefinition tool,
+    List<ChatEvent> transcript,
+  ) async {
     final toolPolicyService = _toolPolicyService;
     if (toolPolicyService == null) {
       throw StateError(
         'toolPolicyService is required when planner resolves tool access',
       );
     }
-    return toolPolicyService.resolveToolAccess(tool);
+    return toolPolicyService.resolveToolAccess(tool,
+        currentTurnEvents: transcript);
   }
 
   List<String> _resolveAllowedToolNames(List<ToolDefinition> visibleTools) {

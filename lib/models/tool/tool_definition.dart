@@ -23,6 +23,9 @@ class ToolDefinition {
   /// Requires approval for this call regardless of saved trust or execution mode.
   final bool requiresExplicitApproval;
 
+  /// First-party Skill that must have been activated in the current turn.
+  final String? requiredPreinstalledSkillId;
+
   /// Whether this tool can safely run in parallel with other tool calls from
   /// the same planner decision without depending on shared mutable ordering.
   final bool isConcurrencySafe;
@@ -43,6 +46,7 @@ class ToolDefinition {
     this.argumentSchema,
     this.requiresConfirmation = false,
     this.requiresExplicitApproval = false,
+    this.requiredPreinstalledSkillId,
     this.isConcurrencySafe = false,
     this.canReadAlongsideQuestion = false,
     this.runtimeKind = ToolRuntimeKind.immediate,

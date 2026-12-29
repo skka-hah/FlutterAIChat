@@ -1,6 +1,7 @@
 import '../../models/chat_message.dart';
 import '../../models/personal_task.dart';
 import '../../models/session/turn_model_binding.dart';
+import '../../models/skill/bundled_skill.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
@@ -52,6 +53,7 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         supportedPlatforms: ['android'],
         requiresConfirmation: true,
         requiresExplicitApproval: true,
+        requiredPreinstalledSkillId: personalTaskSkillId,
         argumentSchema: ToolArgumentSchema(
           properties: {
             'title': ToolArgumentProperty.string(
@@ -234,16 +236,8 @@ DateTime? _parseTime(Object? value) {
 }
 
 const _descriptionEnglish =
-    'Prepare one Personal Task when the user explicitly wants the app to run a '
-    'one-time AI task in the background. The user must confirm the exact '
-    'instructions, model and earliest start time before anything is saved. The '
-    'system has a 30-minute window to start the run. The scheduled model can '
-    'use only the supplied text, with no tools, links to files, attachment '
-    'access or conversation history. Ask if the execution time or necessary '
-    'text is unclear. Reminders, calendar events and immediate chat answers '
-    'are separate capabilities. A saved plan awaiting scheduler acknowledgement '
-    'has not been scheduled yet.';
-const _descriptionChinese = '当用户明确希望应用在后台执行一次 AI 任务时，准备一项个人任务。保存前需由用户确认'
-    '完整指令、模型和最早开始时间。系统有 30 分钟的启动窗口。任务只能使用提供的文本，'
-    '无法调用工具、访问文件或附件、读取聊天历史。执行时间或必要文本不明确时先询问。'
-    '提醒、日历事件和当前对话的即时答复使用各自的能力。计划保存后仍需等待系统确认排程。';
+    'Submit a one-time background AI task for confirmation. The user approves '
+    'the instructions, model and earliest start before the host saves the plan. '
+    'The result reports whether the scheduler acknowledged it.';
+const _descriptionChinese = '提交单次后台 AI 任务供用户确认。用户审核指令、模型和最早开始时间后，'
+    '宿主保存计划。结果会报告系统是否已确认排程。';

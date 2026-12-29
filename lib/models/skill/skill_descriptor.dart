@@ -30,6 +30,7 @@ class SkillDescriptor extends SkillCatalogEntry {
     required this.entryFilePath,
     required this.sourceType,
     required super.isEnabled,
+    super.isPreinstalled,
     super.modelInvocable,
     super.userInvocable,
   }) : super(qualifiedPath: skillRootPath);
