@@ -91,7 +91,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('子任务并行数'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('1 个'));
+    await tester.tap(find.text('最多 1 个'));
     await tester.pumpAndSettle();
     final preference =
         (await settings.getAdditionalConfig())[readOnlySubagentParallelismKey];

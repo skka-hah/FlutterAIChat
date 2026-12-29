@@ -41,23 +41,23 @@ void main() {
     await _pumpSettingsPage(tester, repository: repository);
     await _settle(tester);
     final row = find.byKey(const ValueKey('settings-row-shell-子任务并行数'));
-    expect(
-        find.descendant(of: row, matching: find.text('2 个')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('最多 2 个')),
+        findsOneWidget);
     await tester.tap(row);
     await _settle(tester);
-    await tester.tap(find.text('1 个'));
+    await tester.tap(find.text('最多 1 个'));
     await _settle(tester);
     expect(
         (await repository
             .getAdditionalConfig())[readOnlySubagentParallelismKey],
         '1');
-    expect(
-        find.descendant(of: row, matching: find.text('1 个')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('最多 1 个')),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await _pumpSettingsPage(tester, repository: repository);
     await _settle(tester);
-    expect(
-        find.descendant(of: row, matching: find.text('1 个')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('最多 1 个')),
+        findsOneWidget);
   });
 
   testWidgets('the inline follow-up default persists without a dialog',

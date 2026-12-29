@@ -9,6 +9,7 @@ import '../../providers/speech_recognition_providers.dart';
 import '../../providers/turn_presentation_providers.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import '../animations/action_mark.dart';
 import '../chat_timeline/turn_presentation_sheet.dart';
 import '../shared/app_chat_icons.dart';
 import '../shared/app_menu.dart';
@@ -52,51 +53,85 @@ final _subagentParallelismProvider =
       values[readOnlySubagentParallelismKey]);
 });
 
-class _SubagentParallelismRow extends ConsumerWidget {
+class _SubagentParallelismRow extends ConsumerStatefulWidget {
   const _SubagentParallelismRow();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final count = ref.watch(_subagentParallelismProvider).valueOrNull;
+  ConsumerState<_SubagentParallelismRow> createState() =>
+      _SubagentParallelismRowState();
+}
+
+class _SubagentParallelismRowState
+    extends ConsumerState<_SubagentParallelismRow> {
+  bool _saving = false;
+
+  Future<void> _choose(int count) async {
+    if (_saving) return;
+    final overlay =
+        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+    final box = context.findRenderObject()! as RenderBox;
+    final choice = await showMenu<int>(
+      context: context,
+      semanticLabel: '子任务并行数',
+      popUpAnimationStyle: appMenuAnimation(context),
+      positionBuilder: (_, __) {
+        final end = box.localToGlobal(box.size.bottomRight(Offset.zero),
+            ancestor: overlay);
+        return RelativeRect.fromSize(end & Size.zero, overlay.size);
+      },
+      items: [
+        for (final option in [1, 2])
+          CheckedPopupMenuItem(
+              value: option,
+              checked: count == option,
+              child: Text('最多 $option 个')),
+      ],
+    );
+    if (choice == null || choice == count || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(appSettingsRepositoryProvider).saveAdditionalConfigValue(
+            key: readOnlySubagentParallelismKey,
+            value: '$choice',
+          );
+      if (mounted) ref.invalidate(_subagentParallelismProvider);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未能保存子任务并行数，请重试。')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = ref.watch(_subagentParallelismProvider);
+    final count = value.valueOrNull;
     final color = context.appThemeSpec.secondaryText;
+    final currentLabel = count == null ? '' : '最多 $count 个';
+    final pending = _saving || value.isLoading;
     return SettingsRow(
       title: '子任务并行数',
       leading: const Icon(Icons.call_split_rounded),
-      trailing: Text(count == null ? '' : '$count 个',
-          style: context.uiType(13, color: color)),
+      trailing: pending
+          ? Semantics(
+              label: _saving ? '正在保存' : '正在读取',
+              child: const ActionMark(
+                  glyph: ActionGlyph.process, running: true, size: 16),
+            )
+          : Text(value.hasError ? '重试' : currentLabel,
+              style: context.uiType(13, color: color)),
       disclosureIcon: Icons.keyboard_arrow_down_rounded,
-      onTap: count == null
+      onTap: pending
           ? null
-          : () async {
-              final overlay = Navigator.of(context)
-                  .overlay!
-                  .context
-                  .findRenderObject()! as RenderBox;
-              final box = context.findRenderObject()! as RenderBox;
-              final end = box.localToGlobal(box.size.bottomRight(Offset.zero),
-                  ancestor: overlay);
-              final choice = await showMenu<int>(
-                context: context,
-                semanticLabel: '子任务并行数',
-                popUpAnimationStyle: appMenuAnimation(context),
-                position: RelativeRect.fromSize(end & Size.zero, overlay.size),
-                items: [
-                  for (final option in [1, 2])
-                    CheckedPopupMenuItem(
-                        value: option,
-                        checked: count == option,
-                        child: Text('$option 个')),
-                ],
-              );
-              if (choice == null || !context.mounted || choice == count) return;
-              await ref
-                  .read(appSettingsRepositoryProvider)
-                  .saveAdditionalConfigValue(
-                    key: readOnlySubagentParallelismKey,
-                    value: '$choice',
-                  );
-              if (context.mounted) ref.invalidate(_subagentParallelismProvider);
-            },
+          : value.hasError
+              ? () => ref.invalidate(_subagentParallelismProvider)
+              : count == null
+                  ? null
+                  : () => _choose(count),
     );
   }
 }
