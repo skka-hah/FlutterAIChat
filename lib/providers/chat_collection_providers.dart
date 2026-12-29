@@ -3,6 +3,7 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/storage/local_chat_history.dart';
 import 'package:ai_chat/storage/question_answer_deletion.dart';
@@ -201,6 +202,10 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   }
 
   void _removeDeletedPair(int groupId, Set<int> deleted) {
+    final unread = _ref.read(unreadConversationResultIdProvider(groupId));
+    if (unread != null && deleted.contains(unread)) {
+      _ref.read(chatReadingPositionProvider).acknowledgeResult(groupId, unread);
+    }
     final window = _ref.read(currentGroupProvider)?.id == groupId
         ? _ref.read(readingWindowProvider)
         : null;

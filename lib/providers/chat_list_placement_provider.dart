@@ -24,6 +24,7 @@ List<ChatGroup> visibleConversations(
   Map<int, ChatPlacement> placements, {
   required String query,
   required bool archivedOnly,
+  bool includeArchived = false,
 }) {
   final pinned = <ChatGroup>[];
   final rest = <ChatGroup>[];
@@ -32,7 +33,9 @@ List<ChatGroup> visibleConversations(
     final place = placements[group.id];
     final archived = place == ChatPlacement.archived;
     if (archivedOnly && !archived) continue;
-    if (!archivedOnly && archived && needle.isEmpty) continue;
+    if (!archivedOnly && !includeArchived && archived && needle.isEmpty) {
+      continue;
+    }
     if (!group.title.toLowerCase().contains(needle)) continue;
     (place == ChatPlacement.pinned ? pinned : rest).add(group);
   }

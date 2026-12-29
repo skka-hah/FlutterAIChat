@@ -66,6 +66,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   ChatHistoryTarget? _highlight;
   double _headerInset = 0;
   late final ScrollController _scrollController;
+  late final AppLifecycleListener _readingLifecycle;
   final GlobalKey _activeStatusAnchorKey = GlobalKey(
     debugLabel: 'active-turn-status-anchor',
   );
@@ -91,13 +92,58 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     super.initState();
     _scrollController = ref.read(scrollControllerProvider);
     _scrollController.addListener(_scrollListener);
+    _readingLifecycle =
+        AppLifecycleListener(onStateChange: _readingStateChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state != null) _readingStateChanged(state);
+    });
   }
 
   @override
   void dispose() {
     _scrollController.removeListener(_scrollListener);
+    _readingLifecycle.dispose();
     _floatingVisibilityGraceTimer?.cancel();
     super.dispose();
+  }
+
+  void _readingStateChanged(AppLifecycleState state) {
+    ref.read(chatReaderForegroundProvider.notifier).state =
+        state == AppLifecycleState.resumed ||
+            state == AppLifecycleState.inactive;
+    if (state != AppLifecycleState.resumed) return;
+    final owner = ref.read(currentGroupProvider)?.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          owner != null &&
+          ref.read(currentGroupProvider)?.id == owner) {
+        _acknowledgeVisibleResult(owner);
+      }
+    });
+  }
+
+  void _acknowledgeVisibleResult(int groupId) {
+    final reading = ref.read(chatReadingPositionProvider);
+    if (!_hasPositionedInitialHistory ||
+        !_scrollController.hasClients ||
+        _scrollController.position.extentAfter >
+            _scrollToBottomVisibilityThreshold ||
+        ref.read(readingWindowProvider) != null ||
+        ref.read(chatHistoryTargetProvider) != null ||
+        reading.get(groupId) != null ||
+        ref.read(isInitializingProvider) ||
+        !ref.read(chatReaderForegroundProvider) ||
+        ModalRoute.isCurrentOf(context) == false ||
+        Scaffold.maybeOf(context)?.isDrawerOpen == true) {
+      return;
+    }
+    final unread = ref.read(unreadConversationResultIdProvider(groupId));
+    if (unread != null &&
+        ref.read(messagesProvider).any((row) => row.id == unread)) {
+      reading.acknowledgeResult(groupId, unread);
+    }
   }
 
   void _stopScrollActivity() {
@@ -193,7 +239,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final position = _scrollController.position;
     if (ref.read(readingWindowProvider) == null &&
         position.extentAfter <= _scrollToBottomVisibilityThreshold) {
-      reading.save(group!.id!, null);
+      final groupId = group!.id!;
+      reading.save(groupId, null);
+      _acknowledgeVisibleResult(groupId);
       return;
     }
     final list = _historySliverKey.currentContext?.findRenderObject();

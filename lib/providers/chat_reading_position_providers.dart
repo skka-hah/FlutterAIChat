@@ -13,6 +13,18 @@ final chatReadingPositionProvider = Provider<ChatReadingPosition>((ref) {
   return ChatReadingPosition(ref, ref.watch(chatRecoveryRepositoryProvider));
 });
 
+/// Mobile and desktop chat readers publish app visibility to result delivery.
+final chatReaderForegroundProvider = StateProvider<bool>((ref) => true);
+
+/// The latest delivered result this conversation's reader has yet to open.
+final unreadConversationResultIdProvider =
+    StateProvider.autoDispose.family<int?, int>((ref, groupId) {
+  final value = ref
+      .watch(chatRecoveryRepositoryProvider)
+      .read(groupId, 'reading')?['unreadResultId'];
+  return value is int ? value : null;
+});
+
 /// Per-conversation scroll anchors and the last known answer on leaving bottom.
 class ChatReadingPosition {
   ChatReadingPosition(this._ref, this._storage);
@@ -27,8 +39,10 @@ class ChatReadingPosition {
 
   /// Keep the result watermark stable when the user scrolls through history.
   void save(int groupId, int? messageId) {
+    final unread = _ref.read(unreadConversationResultIdProvider(groupId));
     if (messageId == null) {
-      _storage.write(groupId, 'reading', null);
+      _storage.write(groupId, 'reading',
+          unread == null ? null : {'unreadResultId': unread});
       return;
     }
     final previous = _storage.read(groupId, 'reading');
@@ -36,31 +50,69 @@ class ChatReadingPosition {
       'anchor': messageId,
       'lastResult': previous?['lastResult'] ??
           _latestResult(_ref.read(messagesForGroupProvider(groupId))),
+      if (unread != null) 'unreadResultId': unread,
     });
   }
 
+  /// Mark durable results delivered while the reader is elsewhere.
+  void noteDeliveredResult(int groupId, ChatMessage result) {
+    if (!_isResult(result)) return;
+    if (_ref.read(currentGroupProvider)?.id == groupId &&
+        get(groupId) == null &&
+        _ref.read(chatReaderForegroundProvider)) {
+      return;
+    }
+    final provider = unreadConversationResultIdProvider(groupId);
+    final id = result.id!;
+    if (id <= (_ref.read(provider) ?? 0)) return;
+    _storage.write(groupId, 'reading', {
+      ...?_storage.read(groupId, 'reading'),
+      'unreadResultId': id,
+    });
+    _ref.read(provider.notifier).state = id;
+  }
+
+  /// A late navigation cannot acknowledge a newer result in the same group.
+  void acknowledgeResult(int groupId, int messageId) {
+    final provider = unreadConversationResultIdProvider(groupId);
+    if (_ref.read(provider) != messageId) return;
+    final previous = _storage.read(groupId, 'reading');
+    final remaining = <String, dynamic>{...?previous}..remove('unreadResultId');
+    if (remaining['anchor'] is int) remaining['lastResult'] = messageId;
+    _storage.write(groupId, 'reading', remaining.isEmpty ? null : remaining);
+    _ref.read(provider.notifier).state = null;
+  }
+
   /// Ignore intermediate progress, previews, failed answers and older pages.
-  bool hasNewResult(int groupId, List<ChatMessage> messages) {
+  bool hasNewResult(int groupId, List<ChatMessage> messages) =>
+      newResultId(groupId, messages) != null;
+
+  /// Latest result beyond the conversation's reading watermark.
+  int? newResultId(int groupId, List<ChatMessage> messages) {
+    final unread = _ref.read(unreadConversationResultIdProvider(groupId));
+    if (unread != null) return unread;
     final previous = _storage.read(groupId, 'reading')?['lastResult'];
-    return previous is int && _latestResult(messages) > previous;
+    if (previous is! int) return null;
+    final latest = _latestResult(messages);
+    return latest > previous ? latest : null;
   }
 
   int _latestResult(List<ChatMessage> messages) {
     for (final message in messages.reversed) {
-      if (!message.isAssistant ||
-          message.status != MessageStatus.completed ||
-          message.id == null) {
-        continue;
-      }
-      final payload = message.payloadJson;
-      if (payload == null) continue;
-      if (payload['isFinalAnswer'] == true ||
-          (message.contentType == MessageContentType.toolResult &&
-              TurnDelivery.hasDisplayableResult(
-                  ToolResult.fromJson(payload)))) {
-        return message.id!;
-      }
+      if (_isResult(message)) return message.id!;
     }
     return 0;
+  }
+
+  bool _isResult(ChatMessage message) {
+    final payload = message.payloadJson;
+    return message.isAssistant &&
+        message.status == MessageStatus.completed &&
+        message.id != null &&
+        payload != null &&
+        (payload['isFinalAnswer'] == true ||
+            (message.contentType == MessageContentType.toolResult &&
+                TurnDelivery.hasDisplayableResult(
+                    ToolResult.fromJson(payload))));
   }
 }

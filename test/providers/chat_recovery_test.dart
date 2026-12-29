@@ -261,4 +261,38 @@ void main() {
     expect(position.hasNewResult(1, [message(5)]), isFalse);
     expect(position.get(1), isNull);
   });
+
+  test('unopened results survive restart without replacing the reading anchor',
+      () {
+    ChatMessage result(int id, {bool finalAnswer = true}) => ChatMessage(
+          id: id,
+          role: MessageRole.assistant,
+          text: '结果 $id',
+          status: MessageStatus.completed,
+          payloadJson: {'isFinalAnswer': finalAnswer},
+        );
+    final before = scope.read(chatReadingPositionProvider);
+    before.save(2, 15);
+    before.noteDeliveredResult(2, result(20, finalAnswer: false));
+    before.noteDeliveredResult(
+        2, result(21).copyWith(status: MessageStatus.failed));
+    expect(scope.read(unreadConversationResultIdProvider(2)), isNull);
+    before.noteDeliveredResult(2, result(22));
+    expect(scope.read(unreadConversationResultIdProvider(1)), isNull);
+
+    restart(first);
+    final after = scope.read(chatReadingPositionProvider);
+    expect(after.get(2), 15);
+    expect(after.newResultId(2, []), 22);
+    after.noteDeliveredResult(2, result(23));
+    after.acknowledgeResult(2, 22);
+    expect(after.newResultId(2, []), 23);
+    after.acknowledgeResult(2, 23);
+    expect(after.newResultId(2, [result(23)]), isNull);
+    expect(after.get(2), 15);
+
+    restart(other);
+    expect(scope.read(chatReadingPositionProvider).get(2), 15);
+    expect(scope.read(unreadConversationResultIdProvider(2)), isNull);
+  });
 }

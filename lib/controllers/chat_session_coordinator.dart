@@ -322,6 +322,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       }
       try {
         _ref.read(chatRecoveryRepositoryProvider).remove(id);
+        _ref.invalidate(unreadConversationResultIdProvider(id));
         await _ref
             .read(chatListPlacementProvider.notifier)
             .move(id, ChatPlacement.recent);
@@ -698,6 +699,19 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       _ref.read(currentSessionRuntimeConfigProvider.notifier).state = runtime;
       final anchor = _ref.read(chatReadingPositionProvider).get(groupId);
       await loadMessages();
+      if (anchor == null &&
+          _isSelected(selection, groupId) &&
+          _ref.read(chatHistoryTargetProvider) == null) {
+        final unread = _ref.read(unreadConversationResultIdProvider(groupId));
+        if (unread != null &&
+            _ref
+                .read(messagesForGroupProvider(groupId))
+                .any((row) => row.id == unread)) {
+          _ref
+              .read(chatReadingPositionProvider)
+              .acknowledgeResult(groupId, unread);
+        }
+      }
       if (anchor != null &&
           _isSelected(selection, groupId) &&
           _ref.read(chatReadingPositionProvider).get(groupId) == anchor &&

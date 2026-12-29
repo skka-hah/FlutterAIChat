@@ -4,6 +4,7 @@ import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
@@ -47,9 +48,11 @@ void main() {
   late ProviderContainer scope;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    storage = _Storage(await SharedPreferences.getInstance());
+    final preferences = await SharedPreferences.getInstance();
+    storage = _Storage(preferences);
     scope = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(storage),
+      sharedPreferencesProvider.overrideWithValue(preferences),
       hasMoreMessagesProvider.overrideWith((ref) => false),
     ]);
     addTearDown(scope.dispose);
@@ -92,15 +95,23 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await mount(tester);
+    final delivered = scope
+        .read(messagesProvider)
+        .last
+        .copyWith(payloadJson: const {'isFinalAnswer': true});
+    scope.read(chatReaderForegroundProvider.notifier).state = false;
+    scope.read(chatReadingPositionProvider).noteDeliveredResult(1, delivered);
     await confirm(tester);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(storage.deleted, isEmpty);
+    expect(scope.read(unreadConversationResultIdProvider(1)), 2);
     await confirm(tester);
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(storage.deleted, [1, 2]);
     expect(scope.read(messagesProvider), isEmpty);
+    expect(scope.read(unreadConversationResultIdProvider(1)), isNull);
     expect(tester.takeException(), isNull);
   });
   for (final switchSession in [true, false]) {

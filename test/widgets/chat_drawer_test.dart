@@ -6,7 +6,9 @@ import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
+import 'package:ai_chat/providers/chat_list_placement_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
@@ -18,8 +20,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('conversation list', () {
-    Future<ProviderContainer> pumpGroups(WidgetTester tester) async {
+    Future<ProviderContainer> pumpGroups(
+      WidgetTester tester, {
+      bool navigate = false,
+    }) async {
       final scope = ProviderContainer(overrides: [
+        if (navigate)
+          chatSessionCoordinatorProvider
+              .overrideWith((ref) => _StubSessionCoordinator(onSelect: (group) {
+                    ref.read(currentGroupProvider.notifier).state = group;
+                  })),
         chatHistorySearchProvider.overrideWith((ref, query) async {
           await Future<void>.delayed(const Duration(seconds: 1));
           return [];
@@ -42,6 +52,74 @@ void main() {
       ));
       return scope;
     }
+
+    testWidgets(
+        'task filters open owning chats and only read a selected result',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 700);
+      addTearDown(tester.view.reset);
+      final scope = await pumpGroups(tester, navigate: true);
+      final phase = scope.read(chatSendStateForGroupProvider(2).notifier);
+      final awaiting = scope.read(chatSendStateForGroupProvider(3).notifier);
+      phase.setPhase(ChatSendPhase.queued);
+      awaiting.setPhase(ChatSendPhase.awaitingConfirmation);
+      await scope
+          .read(chatListPlacementProvider.notifier)
+          .move(3, ChatPlacement.archived);
+      final delivered = ChatMessage(
+        id: 12,
+        text: '新的最终答复',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        payloadJson: const {'isFinalAnswer': true},
+      );
+      scope.read(messagesForGroupProvider(2).notifier).addMessage(delivered);
+      scope.read(chatReadingPositionProvider).noteDeliveredResult(2, delivered);
+      await tester.pump();
+
+      Future<void> filter(String name) async {
+        final button = find.byKey(const ValueKey('drawer-task-filter'));
+        final target = tester.getRect(button);
+        expect(target.height, greaterThanOrEqualTo(44));
+        expect(target.width, greaterThanOrEqualTo(44));
+        await tester.tapAt(Offset(target.left + 3, target.center.dy));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(ValueKey('drawer-task-option-$name')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await filter('pending');
+      expect(find.text('Notes'), findsOneWidget);
+      expect(find.text('行程'), findsNothing);
+      expect(find.text('Calendar'), findsNothing);
+      await tester.tap(find.text('Notes'));
+      await tester.pump();
+      expect(scope.read(currentGroupProvider)?.id, 3);
+      expect(scope.read(chatSendStateForGroupProvider(3)).phase,
+          ChatSendPhase.awaitingConfirmation);
+      expect(scope.read(unreadConversationResultIdProvider(2)), 12);
+
+      await filter('running');
+      expect(find.text('行程'), findsOneWidget);
+      expect(find.text('Notes'), findsNothing);
+      await filter('newResult');
+      expect(find.text('行程'), findsOneWidget);
+      expect(find.byTooltip('有新结果'), findsOneWidget);
+      expect(scope.read(unreadConversationResultIdProvider(2)), 12);
+      await tester.tap(find.text('行程'));
+      await tester.pump();
+      expect(scope.read(currentGroupProvider)?.id, 2);
+      expect(scope.read(chatHistoryTargetProvider)?.messageId, 12);
+      expect(scope.read(chatHistoryTargetProvider)?.ready, isTrue);
+      expect(scope.read(unreadConversationResultIdProvider(2)), isNull);
+      expect(find.text('暂无新结果'), findsOneWidget);
+      expect(scope.read(chatSendStateForGroupProvider(2)).phase,
+          ChatSendPhase.queued);
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('the selected draft precedes saved conversations only once',
         (tester) async {
@@ -459,6 +537,10 @@ class _StubSendCoordinator implements ChatSendCoordinator {
 }
 
 class _StubSessionCoordinator implements ChatSessionCoordinator {
+  _StubSessionCoordinator({this.onSelect});
+
+  final void Function(ChatGroup)? onSelect;
+
   @override
   Future<void> createNewGroup() async {}
 
@@ -478,7 +560,7 @@ class _StubSessionCoordinator implements ChatSessionCoordinator {
   Future<void> loadMoreMessages({bool newer = false}) async {}
 
   @override
-  Future<void> selectGroup(ChatGroup group) async {}
+  Future<void> selectGroup(ChatGroup group) async => onSelect?.call(group);
 
   Future<void> syncDraftGroupProviderStyle() async {}
 

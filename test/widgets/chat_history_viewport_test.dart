@@ -119,6 +119,63 @@ void main() {
   final lastReply = find
       .byWidgetPredicate((w) => w is FinalResponseBlock && w.text == _latest);
 
+  testWidgets('resuming reads a visible result and preserves an older anchor',
+      (tester) async {
+    await open(tester);
+    load(mixed: false);
+    await tester.pumpAndSettle();
+    final reading = scope.read(chatReadingPositionProvider);
+
+    Future<void> lifecycle(List<AppLifecycleState> states) async {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+      }
+    }
+
+    const pause = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const resume = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+    void deliver(int id) {
+      final result = ChatMessage(
+        id: id,
+        text: '后台结果 $id',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        payloadJson: {'isFinalAnswer': true},
+      );
+      scope.read(selectedMessagesNotifierProvider).addMessage(result);
+      reading.noteDeliveredResult(7, result);
+    }
+
+    await lifecycle(pause);
+    expect(scope.read(chatReaderForegroundProvider), isFalse);
+    deliver(82);
+    expect(reading.newResultId(7, []), 82);
+    await tester.pumpAndSettle();
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await lifecycle(resume);
+    await tester.pumpAndSettle();
+    expect(reading.newResultId(7, []), isNull);
+
+    scroll.jumpTo(12);
+    await tester.pumpAndSettle();
+    reading.save(7, 42);
+    await lifecycle(pause);
+    deliver(84);
+    await lifecycle(resume);
+    await tester.pumpAndSettle();
+    expect(reading.newResultId(7, []), 84);
+    expect(reading.get(7), 42);
+  });
+
   // Sample the frame just painted, before the list's own post-frame jumps can
   // change the controller or the coordinates returned by the render objects.
   Future<double?> edge(WidgetTester tester, Finder target,

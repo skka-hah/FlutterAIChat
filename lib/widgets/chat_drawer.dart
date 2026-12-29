@@ -8,17 +8,20 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/chat_group.dart';
 import '../models/chat_message.dart';
 import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_list_placement_provider.dart';
+import '../providers/chat_reading_position_providers.dart';
 import '../providers/memory_providers.dart';
 import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
 import 'conversation_actions_sheet.dart';
 import 'shared/app_chat_icons.dart';
+import 'shared/app_menu.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
 
@@ -33,12 +36,48 @@ class ChatDrawer extends ConsumerStatefulWidget {
   ConsumerState<ChatDrawer> createState() => _ChatDrawerState();
 }
 
+enum _TaskFilter {
+  recent('最近'),
+  pending('待我处理'),
+  running('进行中'),
+  newResult('有新结果');
+
+  const _TaskFilter(this.label);
+  final String label;
+
+  bool includes(_DrawerActivity activity) => switch (this) {
+        recent => true,
+        pending => activity.pendingLabel != null,
+        running => activity.running != null,
+        newResult => activity.resultId != null,
+      };
+}
+
 class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   final _search = TextEditingController();
   bool _showArchive = false;
+  _TaskFilter _filter = _TaskFilter.recent;
 
   void _close() {
     if (!widget.persistent) Scaffold.maybeOf(context)?.closeDrawer();
+  }
+
+  Future<void> _openResult(ChatGroup group, int messageId) async {
+    final locator = ref.read(chatHistoryLocatorProvider);
+    final reading = ref.read(chatReadingPositionProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    _close();
+    var found = false;
+    try {
+      found = await locator.openMessage(group, messageId);
+    } catch (_) {
+      // Leave the result available for retry when its history cannot load.
+    }
+    if (found) {
+      reading.acknowledgeResult(group.id!, messageId);
+    } else if (messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('这条结果已不可用')));
+    }
   }
 
   @override
@@ -65,15 +104,24 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     final archiveCount =
         groups.where((g) => placements[g.id] == ChatPlacement.archived).length;
     final archivedOnly = _showArchive && archiveCount > 0;
-    final results = query.isEmpty
+    final taskFilter = _filter != _TaskFilter.recent;
+    final results = query.isEmpty || taskFilter
         ? null
         : ref.watch(archivedOnly
             ? archivedHistorySearchProvider(_search.text.trim())
             : chatHistorySearchProvider(_search.text.trim()));
     final hits = results?.valueOrNull ?? const [];
-    final visibleGroups = visibleConversations(groups, placements,
-        query: query, archivedOnly: archivedOnly);
+    final filterGroups = taskFilter
+        ? groups.where((group) {
+            final id = group.id;
+            return id != null &&
+                ref.watch(_drawerActivityProvider(id).select(_filter.includes));
+          }).toList(growable: false)
+        : groups;
+    final visibleGroups = visibleConversations(filterGroups, placements,
+        query: query, archivedOnly: archivedOnly, includeArchived: taskFilter);
     final showDraftGroup = !archivedOnly &&
+        !taskFilter &&
         currentGroup != null &&
         currentGroup.id == null &&
         currentGroup.title.toLowerCase().contains(query);
@@ -115,9 +163,11 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                     decoration: InputDecoration(
                       hintText: archivedOnly
                           ? '搜索已归档对话'
-                          : compact
-                              ? '搜索对话'
-                              : '搜索标题和本地消息',
+                          : taskFilter
+                              ? '搜索会话标题'
+                              : compact
+                                  ? '搜索对话'
+                                  : '搜索标题和本地消息',
                       hintStyle:
                           context.uiType(14, color: colors.secondaryText),
                       filled: true,
@@ -150,25 +200,63 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                     constraints: const BoxConstraints(minHeight: 40),
                     child: Row(children: [
                       Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(left: spacing.md),
-                          child: Text(
-                            archivedOnly
-                                ? '已归档'
-                                : query.isEmpty
-                                    ? '最近'
-                                    : '搜索结果',
-                            style: context.captionStyle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: PopupMenuButton<_TaskFilter>(
+                            key: const ValueKey('drawer-task-filter'),
+                            tooltip: '筛选任务会话',
+                            initialValue: archivedOnly ? null : _filter,
+                            popUpAnimationStyle: appMenuAnimation(context),
+                            onSelected: (filter) => setState(() {
+                              _filter = filter;
+                              _showArchive = false;
+                            }),
+                            itemBuilder: (context) => [
+                              for (final filter in _TaskFilter.values)
+                                CheckedPopupMenuItem(
+                                  key: ValueKey(
+                                      'drawer-task-option-${filter.name}'),
+                                  value: filter,
+                                  checked: !archivedOnly && _filter == filter,
+                                  child: Text(filter.label),
+                                ),
+                            ],
+                            child: Container(
+                              color: Colors.transparent,
+                              constraints: const BoxConstraints(
+                                  minWidth: 44, minHeight: 44),
+                              padding:
+                                  EdgeInsets.symmetric(horizontal: spacing.md),
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        archivedOnly
+                                            ? '已归档'
+                                            : !taskFilter && query.isNotEmpty
+                                                ? '搜索结果'
+                                                : _filter.label,
+                                        style: context.captionStyle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    SizedBox(width: spacing.xxs),
+                                    Icon(Icons.keyboard_arrow_down_rounded,
+                                        size: 16, color: colors.secondaryText),
+                                  ]),
+                            ),
                           ),
                         ),
                       ),
                       if (archiveCount > 0)
                         TextButton(
                           key: const ValueKey('drawer-archive-filter'),
-                          onPressed: () =>
-                              setState(() => _showArchive = !archivedOnly),
+                          onPressed: () => setState(() {
+                            _filter = _TaskFilter.recent;
+                            _showArchive = !archivedOnly;
+                          }),
                           style: TextButton.styleFrom(
                             foregroundColor: colors.secondaryText,
                             textStyle:
@@ -179,7 +267,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                         ),
                     ]),
                   ),
-                if (query.isNotEmpty &&
+                if ((query.isNotEmpty || taskFilter) &&
                     visibleGroups.isEmpty &&
                     hits.isEmpty &&
                     results?.isLoading != true &&
@@ -187,7 +275,17 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                     !showDraftGroup)
                   Padding(
                     padding: EdgeInsets.all(spacing.md),
-                    child: Text('没有匹配的对话', style: context.captionStyle),
+                    child: Text(
+                      query.isNotEmpty
+                          ? '没有匹配的对话'
+                          : switch (_filter) {
+                              _TaskFilter.pending => '暂无待处理的对话',
+                              _TaskFilter.running => '暂无进行中的对话',
+                              _TaskFilter.newResult => '暂无新结果',
+                              _TaskFilter.recent => '没有匹配的对话',
+                            },
+                      style: context.captionStyle,
+                    ),
                   ),
                 ...List.generate(
                     visibleGroups.length + (showDraftGroup ? 1 : 0), (
@@ -229,6 +327,15 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                     isSelected: isSelected,
                     enabled: true,
                     onTap: () {
+                      final id = group.id;
+                      if (_filter == _TaskFilter.newResult && id != null) {
+                        final resultId =
+                            ref.read(_drawerActivityProvider(id)).resultId;
+                        if (resultId != null) {
+                          _openResult(group, resultId);
+                          return;
+                        }
+                      }
                       chatController.selectGroup(group);
                       _close();
                     },
@@ -493,6 +600,69 @@ class _DrawerGroupTile extends ConsumerWidget {
 
 /// A running operation and questions can coexist. Only the live tail of this
 /// conversation can supply local question counts, never the reader's old page.
+typedef _DrawerActivity = ({
+  (ActionGlyph, String)? running,
+  int count,
+  String? pendingLabel,
+  MessageStatus? terminal,
+  int? resultId,
+});
+
+final _drawerActivityProvider =
+    Provider.autoDispose.family<_DrawerActivity, int>((ref, groupId) {
+  final phase =
+      ref.watch(chatSendStateForGroupProvider(groupId).select((s) => s.phase));
+  final running = switch (phase) {
+    ChatSendPhase.queued => (ActionGlyph.history, '排队中'),
+    ChatSendPhase.preparing => (ActionGlyph.thinking, '准备中'),
+    ChatSendPhase.executingTool => (ActionGlyph.process, '执行中'),
+    ChatSendPhase.streamingResponse => (ActionGlyph.thinking, '生成中'),
+    ChatSendPhase.awaitingConfirmation || ChatSendPhase.idle => null,
+  };
+  final messages = messagesForGroupProvider(groupId);
+  final latest = ref.watch(messages.select((rows) => rows.lastOrNull));
+  final backend =
+      ref.watch(chatBackendPendingInteractionsForSessionProvider(groupId));
+  final hasQuestion = latest != null &&
+      latest.isAssistant &&
+      latest.contentType == MessageContentType.askUserQuestionPrompt &&
+      latest.payloadJson?['agentTurnId'] is int &&
+      (latest.payloadJson?['status'] == null ||
+          latest.payloadJson?['status'] ==
+              QuestionCardPayloadStatus.awaitingResponse.name);
+  final restored = latest == null &&
+      phase == ChatSendPhase.idle &&
+      ref.watch(agentRunManagerProvider).mainTurnForGroup(groupId)?.phase ==
+          AgentRunPhase.suspended;
+  final waiting = phase == ChatSendPhase.awaitingConfirmation;
+  final count = countPendingDecisions(
+    question: hasQuestion ? latest : null,
+    toolConfirmation: waiting && backend.isEmpty && !hasQuestion,
+    backend: backend,
+  );
+  final hasPending = count > 0 || restored || hasQuestion;
+  final pendingLabel = !hasPending
+      ? null
+      : hasQuestion || backend.any((e) => e.questions.isNotEmpty)
+          ? '待回答'
+          : restored
+              ? '待处理'
+              : '待确认';
+  final terminal = running == null &&
+          !hasPending &&
+          latest?.isAssistant == true &&
+          latest?.contentType == MessageContentType.plainText
+      ? latest?.status
+      : null;
+  return (
+    running: running,
+    count: count,
+    pendingLabel: pendingLabel,
+    terminal: terminal,
+    resultId: ref.watch(unreadConversationResultIdProvider(groupId)),
+  );
+});
+
 class _Activity extends ConsumerWidget {
   const _Activity({required this.groupId});
   final int groupId;
@@ -501,58 +671,15 @@ class _Activity extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
-    final phase = ref
-        .watch(chatSendStateForGroupProvider(groupId).select((s) => s.phase));
-    // The radial activity mark stays distinct from the nearby ellipsis menu.
-    final running = switch (phase) {
-      ChatSendPhase.queued => (ActionGlyph.history, '排队中'),
-      ChatSendPhase.preparing => (ActionGlyph.thinking, '准备中'),
-      ChatSendPhase.executingTool => (ActionGlyph.process, '执行中'),
-      ChatSendPhase.streamingResponse => (ActionGlyph.thinking, '生成中'),
-      ChatSendPhase.awaitingConfirmation || ChatSendPhase.idle => null,
-    };
-    final latest = ref.watch(messagesForGroupProvider(groupId)
-        .select((messages) => messages.lastOrNull));
-    final backend =
-        ref.watch(chatBackendPendingInteractionsForSessionProvider(groupId));
-    final hasQuestion = latest != null &&
-        latest.isAssistant &&
-        latest.contentType == MessageContentType.askUserQuestionPrompt &&
-        latest.payloadJson?['agentTurnId'] is int &&
-        (latest.payloadJson?['status'] == null ||
-            latest.payloadJson?['status'] ==
-                QuestionCardPayloadStatus.awaitingResponse.name);
-    final restored = latest == null &&
-        phase == ChatSendPhase.idle &&
-        ref.watch(agentRunManagerProvider).mainTurnForGroup(groupId)?.phase ==
-            AgentRunPhase.suspended;
-    final waiting = phase == ChatSendPhase.awaitingConfirmation;
-    final count = countPendingDecisions(
-      question: hasQuestion ? latest : null,
-      toolConfirmation: waiting && backend.isEmpty && !hasQuestion,
-      backend: backend,
-    );
-    final hasPending = count > 0 || restored || hasQuestion;
-    final pendingLabel =
-        hasQuestion || backend.any((e) => e.questions.isNotEmpty)
-            ? '待回答'
-            : restored
-                ? '待处理'
-                : '待确认';
-    final terminal = running == null &&
-            !hasPending &&
-            latest?.isAssistant == true &&
-            latest?.contentType == MessageContentType.plainText
-        ? latest?.status
-        : null;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
+    final (:running, :count, :pendingLabel, :terminal, :resultId) =
+        ref.watch(_drawerActivityProvider(groupId));
+    return Row(mainAxisSize: MainAxisSize.min, spacing: gap.xs, children: [
       if (running != null)
         Tooltip(
           message: running.$2,
           child: ActionMark(glyph: running.$1, running: true, size: 19),
         ),
-      if (running != null && hasPending) SizedBox(width: gap.xs),
-      if (hasPending)
+      if (pendingLabel != null)
         Tooltip(
           message: count > 0 ? '$pendingLabel · $count' : pendingLabel,
           child: ExcludeSemantics(
@@ -589,6 +716,17 @@ class _Activity extends ConsumerWidget {
             message: '已中断',
             child: Icon(Icons.pause_circle_outline_rounded,
                 color: colors.secondaryText, size: 18)),
+      if (resultId != null)
+        Tooltip(
+          message: '有新结果',
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.workflowRunning,
+              shape: BoxShape.circle,
+            ),
+            child: const SizedBox.square(dimension: 8),
+          ),
+        ),
     ]);
   }
 }

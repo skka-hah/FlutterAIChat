@@ -752,9 +752,10 @@ class _ScrollToBottomButton extends ConsumerWidget {
     final id = group?.id;
     final hasResult = id != null &&
         group?.isLocal == true &&
-        ref
-            .watch(chatReadingPositionProvider)
-            .hasNewResult(id, ref.watch(messagesProvider));
+        (ref.watch(unreadConversationResultIdProvider(id)) != null ||
+            ref
+                .watch(chatReadingPositionProvider)
+                .hasNewResult(id, ref.watch(messagesProvider)));
     final colors = AppThemeSpec.of(context);
     return Badge(
       key: const ValueKey('chat-new-result-indicator'),

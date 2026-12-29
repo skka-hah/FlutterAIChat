@@ -13,6 +13,7 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
@@ -416,6 +417,11 @@ class AgentEventProcessor {
       await dbHelper.insertMessageAttachments(id, attachments);
     }
     _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+    if (event.eventType == ChatEventType.toolResult) {
+      _ref
+          .read(chatReadingPositionProvider)
+          .noteDeliveredResult(_groupId, message);
+    }
   }
 
   List<ChatAttachment> _generatedImageAttachmentsFromToolResult(
@@ -578,6 +584,9 @@ class AgentEventProcessor {
     message.id = insertedId;
     _assistantDraftStage = _AssistantDraftStage.response;
     _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+    _ref
+        .read(chatReadingPositionProvider)
+        .noteDeliveredResult(_groupId, message);
 
     _assistantDraftStage = null;
     _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
