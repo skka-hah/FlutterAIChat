@@ -73,11 +73,14 @@ class SessionRuntimeConfigService {
     return _runtimeConfigRepository?.getByGroup(groupId);
   }
 
+  /// Updates a selection or changes reasoning effort on the same model.
+  /// [inheritModelEffort] removes the session override.
   Future<SessionRuntimeConfig> updateRuntime({
     required int groupId,
     required String providerId,
     required String modelId,
     String? reasoningEffort,
+    bool inheritModelEffort = false,
     SessionRuntimeConfig? currentRuntime,
   }) async {
     final settingsRepository = _settingsRepository;
@@ -119,21 +122,25 @@ class SessionRuntimeConfigService {
       }
     }
     final sideModel = _resolveExplicitSideModel(provider);
+    final updatingEffort = reasoningEffort != null || inheritModelEffort;
     var existing = currentRuntime;
-    if (reasoningEffort != null && groupId != draftGroupId) {
+    if (updatingEffort && groupId != draftGroupId) {
       existing =
           await _runtimeConfigRepository?.getByGroup(groupId) ?? existing;
     }
-    if (reasoningEffort != null &&
+    if (updatingEffort &&
         existing != null &&
         (existing.groupId != groupId ||
             existing.providerId != providerId ||
             existing.modelId != modelId)) {
       throw StateError('会话模型已更改，请重新选择推理强度');
     }
-    final canUpdateExisting = reasoningEffort != null && existing != null;
+    final canUpdateExisting = updatingEffort && existing != null;
     final runtime = canUpdateExisting
-        ? existing.copyWith(reasoningEffort: reasoningEffort)
+        ? existing.copyWith(
+            reasoningEffort: reasoningEffort,
+            clearReasoningEffort: inheritModelEffort,
+          )
         : SessionRuntimeConfig(
             groupId: groupId,
             providerId: provider.id,

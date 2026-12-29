@@ -38,21 +38,21 @@ class ChatModelSelection {
   /// Assign a specific model to the conversation that opened the picker.
   final Future<void> Function(String providerId, String modelId) select;
 
-  /// The session value, falling back to the model default and then `auto`.
-  final String reasoningEffort;
+  /// Null means the conversation inherits the model's default.
+  final String? reasoningEffort;
 
   /// Null means the provider has not declared its levels.
   final List<String>? reasoningLevels;
 
-  /// Updates only the conversation that opened the picker.
-  final Future<void> Function(String effort) setReasoningEffort;
+  /// Updates only the conversation that opened the picker. Null inherits.
+  final Future<void> Function(String? effort) setReasoningEffort;
 }
 
 /// Refresh on session, runtime or settings changes, not on every draft edit.
 final chatModelSelectionProvider =
     FutureProvider.autoDispose<ChatModelSelection?>((ref) async {
-  final owner =
-      ref.watch(currentGroupProvider.select((g) => (g?.id, g?.isLocal)));
+  final owner = ref.watch(currentGroupProvider
+      .select((g) => (g?.id, g?.isLocal, g?.id == null ? g?.createdAt : null)));
   if (owner.$2 == false) return null;
   final runtime = ref.watch(currentSessionRuntimeConfigProvider);
   final AppSettingsRepository repository;
@@ -104,8 +104,7 @@ final chatModelSelectionProvider =
     provider: provider,
     model: model,
     label: missing ? '${runtime.modelId} · 不可用' : model?.displayName ?? '未配置模型',
-    reasoningEffort:
-        runtime?.reasoningEffort ?? model?.reasoningEffort ?? 'auto',
+    reasoningEffort: runtime?.reasoningEffort,
     reasoningLevels: levels,
     setReasoningEffort: (effort) async {
       if (!active || provider == null || model == null) return;
@@ -115,6 +114,7 @@ final chatModelSelectionProvider =
                 providerId: provider.id,
                 modelId: model.id,
                 reasoningEffort: effort,
+                inheritModelEffort: effort == null,
                 currentRuntime: runtime,
               );
       if (!active) return;

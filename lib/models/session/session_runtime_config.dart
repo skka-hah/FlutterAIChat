@@ -78,6 +78,7 @@ class SessionRuntimeConfig {
     bool clearSideProviderId = false,
     bool clearSideModelId = false,
     bool clearSideProviderStyle = false,
+    bool clearReasoningEffort = false,
     DateTime? updatedAt,
   }) {
     return SessionRuntimeConfig(
@@ -92,7 +93,8 @@ class SessionRuntimeConfig {
       sideProviderStyle: clearSideProviderStyle
           ? null
           : sideProviderStyle ?? this.sideProviderStyle,
-      reasoningEffort: reasoningEffort ?? this.reasoningEffort,
+      reasoningEffort:
+          clearReasoningEffort ? null : reasoningEffort ?? this.reasoningEffort,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }

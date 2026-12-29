@@ -142,22 +142,32 @@ void main() {
           name: 'OpenAI',
           apiKey: 'test',
           baseUrl: 'https://api.openai.com/v1/responses',
-          models: [LlmProviderModel(id: 'gpt-5.4', name: '')],
+          models: [
+            LlmProviderModel(
+                id: 'gpt-5.4', name: '', reasoningEffort: 'medium'),
+          ],
         ),
       ],
     );
     final scope = await _pump(tester, defaults: defaults);
     await _tap(tester, _picker);
+    expect(find.text('默认 · 中 · medium'), findsOneWidget);
     await _tap(tester, find.text('推理强度'));
     await _tap(tester, find.text('高 · high'));
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
         'high');
-    await _tap(tester, _picker);
+    expect(_sheet, findsOneWidget);
+    expect(find.text('跟随模型默认'), findsNothing);
     expect(find.text('高 · high'), findsOneWidget);
     await _tap(tester, find.text('推理强度'));
     await _tap(tester, find.text('自动'));
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
         'auto');
+    await _tap(tester, find.text('推理强度'));
+    await _tap(tester, find.text('跟随模型默认'));
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        isNull);
+    expect(find.text('默认 · 中 · medium'), findsOneWidget);
   });
 
   testWidgets(
@@ -165,7 +175,7 @@ void main() {
       (tester) async {
     final scope = await _pump(tester);
     await _tap(tester, _picker);
-    expect(find.text('档位支持情况未知'), findsOneWidget);
+    expect(find.text('当前会话 · 档位支持情况未知'), findsOneWidget);
     await _tap(tester, find.text('推理强度'));
     expect(find.text('供应商尚未声明支持的档位，请选择已确认支持的值。'), findsOneWidget);
     scope.read(currentGroupProvider.notifier).state =
@@ -188,7 +198,7 @@ void main() {
 
   testWidgets('long model list keeps provider and close actions pinned',
       (tester) async {
-    await _pump(tester,
+    final scope = await _pump(tester,
         defaults: LlmLocalDefaults(
           defaultProviderId: 'claude',
           defaultModelId: 'id0',
@@ -218,6 +228,14 @@ void main() {
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     expect(tester.getRect(close), origin);
     expect(tester.getRect(provider), position);
+    final modelPosition = tester.getRect(find.text('模型 29'));
+    await _tap(tester, find.text('推理强度'));
+    final high = find.widgetWithText(AppChoiceTile, '高 · high');
+    await tester.ensureVisible(high);
+    await tester.pumpAndSettle();
+    await _tap(tester, high);
+    expect(find.text('模型 29').hitTestable(), findsOneWidget);
+    expect(tester.getRect(find.text('模型 29')), modelPosition);
     final filter = find.descendant(
         of: find.byType(ModelSearchField), matching: find.byType(TextField));
     await tester.enterText(filter, 'ID29');
@@ -225,6 +243,15 @@ void main() {
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     expect(find.text('模型 28'), findsNothing);
     expect(tester.getRect(close), origin);
+    await _tap(tester, find.text('推理强度'));
+    final low = find.widgetWithText(AppChoiceTile, '低 · low');
+    await tester.ensureVisible(low);
+    await tester.pumpAndSettle();
+    await _tap(tester, low);
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'low');
+    expect(tester.widget<TextField>(filter).controller?.text, 'ID29');
+    expect(find.text('模型 29').hitTestable(), findsOneWidget);
     await tester.enterText(filter, '找不到');
     await tester.pumpAndSettle();
     expect(find.text('没有匹配的模型'), findsOneWidget);

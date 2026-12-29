@@ -160,6 +160,14 @@ void main() {
       expect(adjusted.reasoningEffort, 'high');
       expect(adjusted.sideModelId, 'gpt-5.4');
       expect(repository.stored?.reasoningEffort, 'high');
+      final inherited = await service.updateRuntime(
+        groupId: 42,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        inheritModelEffort: true,
+      );
+      expect(inherited.sideModelId, 'gpt-5.4');
+      expect(repository.stored?.reasoningEffort, isNull);
       await expectLater(
         service.updateRuntime(
           groupId: 42,
