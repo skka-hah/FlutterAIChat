@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 
+import '../../models/skill/bundled_skill.dart';
 import '../../models/skill/github_skill_source.dart';
 import '../../models/skill/skill_catalog_entry.dart';
 import 'github_skill_source_resolver.dart';
@@ -57,8 +59,15 @@ class SkillInstallerException implements Exception {
   String toString() => 'SkillInstallerException: $message';
 }
 
+/// Local status of a catalog package, independent of its invocation setting.
+enum BundledSkillInstallState { available, installed, conflict }
+
 class SkillInstallerService {
   static const _sourceRecord = '.skill-source.json';
+  static const _sourceConflict = SkillInstallerException(
+    'A skill with this name is installed from another source.',
+    sourceConflict: true,
+  );
   static final _unsafePathCharacter = RegExp(r'[<>:"\\|?*\x00-\x1f]');
   static final _reservedBasename = RegExp(
       r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)',
@@ -68,15 +77,18 @@ class SkillInstallerService {
     required GitHubSkillSourceResolver sourceResolver,
     required SkillSourceFetcher fetcher,
     SkillFrontmatterParser frontmatterParser = const SkillFrontmatterParser(),
+    bool supportsBundledInstallation = true,
   })  : _storageService = storageService,
         _sourceResolver = sourceResolver,
         _fetcher = fetcher,
-        _frontmatterParser = frontmatterParser;
+        _frontmatterParser = frontmatterParser,
+        _supportsBundledInstallation = supportsBundledInstallation;
 
   final SkillStorageService _storageService;
   final GitHubSkillSourceResolver _sourceResolver;
   final SkillSourceFetcher _fetcher;
   final SkillFrontmatterParser _frontmatterParser;
+  final bool _supportsBundledInstallation;
 
   SkillStorageService get storageService => _storageService;
 
@@ -123,34 +135,133 @@ class SkillInstallerService {
     final source = _sourceResolver.resolve(input);
     final snapshot = await _fetcher.fetchSkillFiles(source);
     final preview = _validate(source, snapshot);
-    final skillId = normalizeSkillId(preview.name);
+    return _installPackage(
+      skillId: normalizeSkillId(preview.name),
+      files: snapshot.files,
+      sourceRecord: {
+        'owner': source.owner,
+        'repo': source.repo,
+        'ref': source.ref,
+        'subdirectory': source.subdirectory,
+        'commit': preview.commit,
+      },
+      canReplace: (directory) => _hasSameSource(directory, source),
+    );
+  }
+
+  /// Finds whether the bundled identity can be installed or already exists.
+  Future<BundledSkillInstallState> bundledState(String id) async {
+    final skill = _bundledSkill(id);
+    return _stateForBundledSkill(skill);
+  }
+
+  /// Publishes a fixed catalog package offline using the normal installer.
+  Future<SkillInstallResult> installBundledSkill(String id) async {
+    final skill = _bundledSkill(id);
+    final parsed = _frontmatterParser.parse(skill.contents);
+    if (normalizeSkillId(parsed.name) != skill.id) {
+      throw const SkillInstallerException('Invalid bundled skill metadata.');
+    }
+    if (await _stateForBundledSkill(skill) ==
+        BundledSkillInstallState.conflict) {
+      throw _sourceConflict;
+    }
+    return _installPackage(
+      skillId: skill.id,
+      files: {'SKILL.md': Uint8List.fromList(utf8.encode(skill.contents))},
+      sourceRecord: {
+        'kind': 'bundled',
+        'id': skill.id,
+        'version': skill.version
+      },
+      canReplace: (directory) => _hasBundledSource(directory, skill.id),
+    );
+  }
+
+  BundledSkill _bundledSkill(String id) {
+    if (kIsWeb || !_supportsBundledInstallation) {
+      throw const SkillInstallerException('Web 平台暂不支持本地 Skill 安装。');
+    }
+    for (final skill in bundledSkills) {
+      if (skill.id == id &&
+          id.isNotEmpty &&
+          normalizeSkillId(id) == id &&
+          !_reservedBasename.hasMatch(id)) {
+        return skill;
+      }
+    }
+    throw const SkillInstallerException('Bundled skill is not in the catalog.');
+  }
+
+  Future<BundledSkillInstallState> _stateForBundledSkill(
+      BundledSkill skill) async {
+    final installed = await _storageService.installedSkillsDirectory();
+    var state = BundledSkillInstallState.available;
+    // Indexing normalizes directory names. A manual alias occupies the ID too.
+    for (final entry in installed.listSync(followLinks: false)) {
+      final name = p.basename(entry.path);
+      if (normalizeSkillId(name) != skill.id) continue;
+      if (name != skill.id ||
+          entry is! Directory ||
+          !_hasBundledSource(entry, skill.id)) {
+        return BundledSkillInstallState.conflict;
+      }
+      state = BundledSkillInstallState.installed;
+    }
+    return state;
+  }
+
+  bool _hasBundledSource(Directory directory, String id) {
+    try {
+      if (FileSystemEntity.typeSync(directory.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return false;
+      }
+      final recordFile = File(p.join(directory.path, _sourceRecord));
+      if (FileSystemEntity.typeSync(recordFile.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return false;
+      }
+      return switch (jsonDecode(recordFile.readAsStringSync())) {
+        {
+          'kind': 'bundled',
+          'id': final String storedId,
+          'version': final String version
+        } =>
+          storedId == id && version.trim().isNotEmpty,
+        _ => false,
+      };
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  Future<SkillInstallResult> _installPackage({
+    required String skillId,
+    required Map<String, Uint8List> files,
+    required Map<String, Object?> sourceRecord,
+    required bool Function(Directory) canReplace,
+  }) async {
     final staging = await _storageService.createInstallStagingDirectory();
     try {
-      for (final entry in snapshot.files.entries) {
+      for (final entry in files.entries) {
         final target = File(p.joinAll([staging.path, ...entry.key.split('/')]));
         await target.parent.create(recursive: true);
         await target.writeAsBytes(entry.value, flush: true);
       }
       await File(p.join(staging.path, _sourceRecord)).writeAsString(
-        jsonEncode({
-          'owner': source.owner,
-          'repo': source.repo,
-          'ref': source.ref,
-          'subdirectory': source.subdirectory,
-          'commit': preview.commit,
-        }),
+        jsonEncode(sourceRecord),
         flush: true,
       );
       final installed = await _storageService.publishInstall(
         staging: staging,
         skillId: skillId,
-        canReplace: (directory) => _hasSameSource(directory, source),
+        canReplace: canReplace,
       );
       if (installed == null) {
-        throw const SkillInstallerException(
-          'A skill with this name is installed from another source.',
-          sourceConflict: true,
-        );
+        throw _sourceConflict;
       }
       return SkillInstallResult(
           skillId: skillId, installedPath: installed.path);

@@ -1034,6 +1034,28 @@
       }
     },
     {
+      "id": "bundled-skill-document-outline",
+      "group": "skills",
+      "title": "使用资料提纲 Skill",
+      "summary": "先从精选目录安装资料提纲，核对启用后能装载并用于整理材料。",
+      "prompt": "/document-outline 把这几条整理成提纲。会议纪要写着六月开放登记，负责人还没定。另一份排期写着七月开放，来源是协调组周报。",
+      "tags": ["skill", "local-catalog"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "delegate-readonly-travel-check",
       "group": "file-sandbox-basic",
       "title": "委派两项相互独立的查证",

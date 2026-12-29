@@ -93,10 +93,7 @@ class SkillIndexService {
         bodyText: parsed.body,
         skillRootPath: entry.qualifiedPath,
         entryFilePath: '${entry.qualifiedPath}/SKILL.md',
-        sourceType:
-            File(p.join(installed.path, '.skill-source.json')).existsSync()
-                ? SkillSourceType.githubInstalled
-                : SkillSourceType.localInstalled,
+        sourceType: await _sourceType(installed, entry.id),
         isEnabled: entry.isEnabled,
       );
     } on SkillFrontmatterFormatException {
@@ -106,6 +103,22 @@ class SkillIndexService {
     } on FormatException {
       return null;
     }
+  }
+
+  Future<SkillSourceType> _sourceType(Directory installed, String id) async {
+    final record = File(p.join(installed.path, '.skill-source.json'));
+    if (!await record.exists()) return SkillSourceType.localInstalled;
+    try {
+      final data = jsonDecode(await record.readAsString());
+      if (data is Map && data['kind'] == 'bundled' && data['id'] == id) {
+        return SkillSourceType.bundledInstalled;
+      }
+    } on FormatException {
+      // Keep the original source classification for older records.
+    } on FileSystemException {
+      // The entry was already validated independently from its provenance.
+    }
+    return SkillSourceType.githubInstalled;
   }
 
   Future<String> _readFrontmatter(File file) async {

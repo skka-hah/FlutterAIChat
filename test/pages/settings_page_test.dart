@@ -184,6 +184,7 @@ void main() {
     expect(find.text('模型提供方'), findsOneWidget);
     expect(find.text('主题'), findsOneWidget);
     expect(find.text('模型管理'), findsOneWidget);
+    expect(find.text('精选 Skills'), findsOneWidget);
     expect(find.text('管理 Skills'), findsOneWidget);
     expect(find.text('测试'), findsOneWidget);
 
@@ -361,7 +362,7 @@ void main() {
 
     final providerText = tester.widget<Text>(find.text('AIGoCode').first);
     final modelText = tester.widget<Text>(find.text('gpt-5.4').first);
-    final skillText = tester.widget<Text>(find.text('1/2').first);
+    final skillText = tester.widget<Text>(find.text('1/2 已启用').first);
     final executionModeText = tester.widget<Text>(find.text('平衡').first);
     expect(providerText.style?.fontSize, 12);
     expect(modelText.style?.fontSize, 12);
@@ -623,8 +624,11 @@ void main() {
 
     await _pumpSettingsPage(tester, repository: repository);
 
-    expect(find.text('已安装 Skills'), findsOneWidget);
-    expect(find.text('1/2'), findsOneWidget);
+    expect(find.text('已安装 Skills'), findsNothing);
+    final management =
+        find.byKey(const ValueKey('settings-row-shell-管理 Skills'));
+    expect(find.descendant(of: management, matching: find.text('1/2 已启用')),
+        findsOneWidget);
   });
 
   testWidgets(
@@ -663,7 +667,7 @@ void main() {
     );
 
     final overviewRowHeight = tester
-        .getSize(find.byKey(const ValueKey('settings-row-display-已安装 Skills')))
+        .getSize(find.byKey(const ValueKey('settings-row-shell-管理 Skills')))
         .height;
     final toggleRowHeight = tester
         .getSize(find.byKey(const ValueKey('settings-row-display-重复调用时重载')))

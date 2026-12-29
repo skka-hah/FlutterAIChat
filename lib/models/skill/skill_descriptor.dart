@@ -3,6 +3,7 @@ import 'skill_catalog_entry.dart';
 enum SkillSourceType {
   localInstalled,
   githubInstalled,
+  bundledInstalled,
 }
 
 /// An installed skill with its instructions loaded for invocation.

@@ -1,6 +1,6 @@
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +17,7 @@ import '../providers/chat_model_selection_provider.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
 import '../widgets/settings/chat_preferences_panel.dart';
+import '../widgets/settings/skill_catalog_sheet.dart';
 import '../widgets/settings/skill_install_sheet.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
@@ -251,6 +252,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } finally {
       if (mounted) setState(() => _isInstallingSkill = false);
     }
+  }
+
+  Future<void> _openSkillCatalog() async {
+    final installer = ref.read(skillInstallerServiceProvider);
+    final repository = ref.read(appSettingsRepositoryProvider);
+    await showAppBottomSheet<void>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      body: SkillCatalogSheet(
+        loadState: installer.bundledState,
+        loadEnabled: (id) async =>
+            !(await repository.getDisabledSkillIds()).contains(id),
+        onInstall: (id) async {
+          await installer.installBundledSkill(id);
+          if (!mounted) return;
+          ref.invalidate(enabledSkillCatalogProvider);
+          await _loadSkills();
+        },
+        onSetEnabled: (id, enabled) async {
+          await _toggleSkill(id, enabled);
+        },
+      ),
+    );
   }
 
   Future<List<SkillCatalogEntry>> _toggleSkill(String id, bool enabled) async {
@@ -504,23 +528,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   SettingsSummaryGroup(
                     title: '扩展能力',
                     children: [
-                      SettingsRow(
-                        title: '已安装 Skills',
-                        leading: const Icon(Icons.extension_outlined),
-                        trailing: _TrailingTextValue(
-                          label: '$enabledSkillCount/${_skills.length}',
-                          emphasize: enabledSkillCount > 0,
+                      if (!kIsWeb)
+                        SettingsRow(
+                          title: '精选 Skills',
+                          leading: const Icon(Icons.storefront_outlined),
+                          trailing: const SizedBox.shrink(),
+                          onTap: _openSkillCatalog,
                         ),
-                      ),
                       SettingsRow(
                         title: '管理 Skills',
                         leading: _isInstallingSkill
                             ? working
-                            : const Icon(Icons.folder_open_outlined),
+                            : const Icon(Icons.extension_outlined),
                         onTap: _isInstallingSkill ? null : _openSkillManagement,
                         trailing: _isInstallingSkill
                             ? const Text('安装中')
-                            : const SizedBox.shrink(),
+                            : _TrailingTextValue(
+                                label: _skills.isEmpty
+                                    ? '未安装'
+                                    : '$enabledSkillCount/${_skills.length} 已启用',
+                                emphasize: enabledSkillCount > 0,
+                              ),
                       ),
                       SettingsRow.toggle(
                         title: '重复调用时重载',

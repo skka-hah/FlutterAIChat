@@ -125,7 +125,6 @@ class _WebSkillRuntimeService extends SkillRuntimeService {
 
   @override
   Future<List<SkillCatalogEntry>> listInstalledSkills() async => const [];
-
 }
 
 class _WebSkillInstallerService extends SkillInstallerService {
@@ -133,7 +132,7 @@ class _WebSkillInstallerService extends SkillInstallerService {
     required super.storageService,
     required super.sourceResolver,
     required super.fetcher,
-  });
+  }) : super(supportsBundledInstallation: false);
 
   static const String _unsupportedMessage = 'Web 平台暂不支持本地 Skill 安装。';
 
