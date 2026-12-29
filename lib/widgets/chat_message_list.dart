@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_chat/controllers/chat_branch_controller.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat_group.dart';
@@ -23,6 +24,7 @@ import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/chat_empty_state.dart';
 import 'package:ai_chat/widgets/confirm_dialog.dart';
+import 'package:ai_chat/widgets/chat_timeline/chat_branch_sheet.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_item.dart';
 import 'package:ai_chat/widgets/chat_timeline/chat_timeline_row.dart';
 import 'package:ai_chat/widgets/chat_timeline/history_viewport.dart';
@@ -34,7 +36,7 @@ import 'package:flutter/rendering.dart' show RenderSliverList;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-enum _MessageAction { copy, edit, delete }
+enum _MessageAction { copy, edit, branch, delete }
 
 class ChatMessageList extends ConsumerStatefulWidget {
   const ChatMessageList({
@@ -1004,6 +1006,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final group = ref.read(currentGroupProvider);
     final owner = ref.read(selectedMessagesNotifierProvider);
     final pair = owner.removablePair(message);
+    final branches = ref.read(chatBranchControllerProvider);
+    final source = pair == null ? null : branches.capture(message);
     bool current() =>
         mounted &&
         identical(ref.read(selectedMessagesNotifierProvider), owner) &&
@@ -1024,6 +1028,11 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
               value: _MessageAction.edit,
               icon: Icons.edit_outlined,
               label: '重新编辑'),
+        if (source != null)
+          const AppMenuItem(
+              value: _MessageAction.branch,
+              icon: Icons.fork_right_rounded,
+              label: '从这里新建分支'),
         if (group == null || group.isLocal)
           AppMenuItem(
               value: _MessageAction.delete,
@@ -1038,6 +1047,12 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     }
     if (action == _MessageAction.edit) {
       MessageDraftActions(context, ref).edit(message);
+      return;
+    }
+    if (action == _MessageAction.branch) {
+      if (source != null && branches.capture(message) == source) {
+        await showChatBranchSheet(context, branches, source);
+      }
       return;
     }
     if (action == _MessageAction.delete) {

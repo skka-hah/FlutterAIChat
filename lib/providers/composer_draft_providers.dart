@@ -91,6 +91,13 @@ class ComposerDraft {
   int _mountedEditors = 0;
   bool _disposed = false;
 
+  /// Includes transient speech, commands and attachments still being prepared.
+  bool get hasContent =>
+      text.text.isNotEmpty ||
+      document.plainText.isNotEmpty ||
+      document.nodes.isNotEmpty ||
+      _photos.isNotEmpty;
+
   /// Keep the controllers alive until the input replaces its TextField or
   /// unmounts. Focus notifications can arrive between selection and rebuild.
   VoidCallback attachEditor() {
@@ -169,6 +176,13 @@ class ComposerDraftStore {
   final _groups = <int, ComposerDraft>{};
   ChatGroup? _newGroupOwner;
   ComposerDraft? _newGroup;
+
+  /// Opening a fresh conversation would replace the one unassigned editor.
+  /// It can belong to another backend or exist only as a recovery checkpoint.
+  bool get hasUnassignedInput =>
+      (_newGroup?.hasContent ?? false) ||
+      _recovery.latestOpeningDraft != null ||
+      _recovery.read(SessionRuntimeConfigService.draftGroupId, 'draft') != null;
 
   ComposerDraft _resolve(ChatGroup? group) {
     final id = group?.id;
