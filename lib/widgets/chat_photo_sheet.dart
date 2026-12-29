@@ -25,6 +25,7 @@ Future<({List<ChatAttachment> items, ComposerAction? action})>
   ChatAttachmentPickerService? picker, {
   bool allowStop = false,
   ComposerAction? alternate,
+  VoidCallback? onDocumentReadStarted,
 }) async {
   final native = !kIsWeb &&
       {TargetPlatform.android, TargetPlatform.iOS}
@@ -53,7 +54,8 @@ Future<({List<ChatAttachment> items, ComposerAction? action})>
     return (items: <ChatAttachment>[], action: choice?.action);
   }
   final more = choice.method != null
-      ? await MobileInput.read(choice.method!)
+      ? await MobileInput.read(choice.method!,
+          onDocumentReadStarted: onDocumentReadStarted)
       : choice.additional
           ? (choice.camera && picker is CameraAttachmentPicker
               ? await picker.takePhoto()
