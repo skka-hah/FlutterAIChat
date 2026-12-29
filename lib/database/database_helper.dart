@@ -10,6 +10,7 @@ import '../models/chat_message.dart';
 import '../models/response/message_content_type.dart';
 import '../models/chat_group.dart';
 import '../models/chat_turn.dart';
+import '../storage/question_answer_deletion.dart';
 import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
@@ -49,6 +50,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       return await openDatabase(
         path,
         version: 20,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) => db.execute(
           'CREATE INDEX IF NOT EXISTS idx_messages_group_time '
@@ -500,6 +502,109 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       Logger.e(_tag, '删除分组失败', e);
       rethrow;
     }
+  }
+
+  @override
+  Future<List<ChatTurn>> unfinishedLocalTurns() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT t.* FROM chat_turns t
+      JOIN chat_groups g ON g.id = t.group_id
+      WHERE g.backend_id = ? AND g.backend_session_id IS NULL
+        AND t.status IN (?, ?, ?)
+      ORDER BY t.group_id, t.created_at, t.id
+    ''', [localAgentBackendId, ...unfinishedTurnStatuses]);
+    return rows.map(ChatTurn.fromMap).toList();
+  }
+
+  @override
+  Future<bool> deletePlainQuestionAndAnswer({
+    required int groupId,
+    required int questionId,
+    required int answerId,
+    required bool Function() canDelete,
+  }) async {
+    final db = await database;
+    return db.transaction((tx) async {
+      if (!canDelete()) return false;
+      final groups = await tx.query(
+        'chat_groups',
+        where: 'id = ? AND backend_id = ? AND backend_session_id IS NULL',
+        whereArgs: [groupId, localAgentBackendId],
+      );
+      if (groups.isEmpty) return false;
+      final questions = await tx.query('messages',
+          where: 'group_id = ? AND id = ?', whereArgs: [groupId, questionId]);
+      if (questions.isEmpty) return false;
+      final first = questions.single;
+      final next = await tx.query(
+        'messages',
+        where: 'group_id = ? AND timestamp >= ? '
+            'AND (timestamp != ? OR id > ?)',
+        whereArgs: [
+          groupId,
+          first['timestamp'],
+          first['timestamp'],
+          questionId
+        ],
+        orderBy: 'timestamp ASC, id ASC',
+        limit: 1,
+      );
+      if (next.singleOrNull?['id'] != answerId) return false;
+      final answer = ChatMessage.fromMap(next.single);
+      if (!isPlainQuestionAndAnswer(ChatMessage.fromMap(first), answer)) {
+        return false;
+      }
+      final turnId = answer.payloadJson?['agentTurnId'] as int?;
+      final activeOrUnlinked = await tx.query(
+        'chat_turns',
+        columns: ['id'],
+        where: turnId == null
+            ? 'group_id = ?'
+            : 'group_id = ? AND status IN (?, ?, ?)',
+        whereArgs: [groupId, if (turnId != null) ...unfinishedTurnStatuses],
+        limit: 1,
+      );
+      if (activeOrUnlinked.isNotEmpty) return false;
+      if (turnId != null) {
+        final turns = await tx.query('chat_turns',
+            where: 'id = ? AND group_id = ?', whereArgs: [turnId, groupId]);
+        if (turns.isEmpty) return false;
+        final steps = await tx.query('chat_turn_steps',
+            columns: ['id'],
+            where: 'turn_id = ?',
+            whereArgs: [turnId],
+            limit: 1);
+        if (steps.isNotEmpty) return false;
+        final events = await tx.query('chat_events',
+            where: 'turn_id = ?', whereArgs: [turnId], orderBy: 'sequence ASC');
+        if (!ownsPlainQuestionAndAnswer(
+          turn: ChatTurn.fromMap(turns.single),
+          events: events.map(ChatEvent.fromMap).toList(),
+          groupId: groupId,
+          questionId: questionId,
+          answer: answer,
+        )) {
+          return false;
+        }
+      }
+      if (!canDelete()) return false;
+      await tx.delete('messages',
+          where: 'group_id = ? AND id IN (?, ?)',
+          whereArgs: [groupId, questionId, answerId]);
+      if (turnId != null) {
+        await tx.delete('chat_turns',
+            where: 'id = ? AND group_id = ?', whereArgs: [turnId, groupId]);
+      }
+      await tx.delete(
+        'session_context_snapshots',
+        where: turnId == null
+            ? 'group_id = ?'
+            : 'group_id = ? AND covered_until_turn_id >= ?',
+        whereArgs: [groupId, if (turnId != null) turnId],
+      );
+      return true;
+    });
   }
 
   @override

@@ -1003,17 +1003,23 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       final text = pair.question.text.trim().characters;
       final snippet = text.length > 36 ? '${text.take(36)}…' : text.toString();
       final subject = snippet.isEmpty ? '这条提问' : '“$snippet”';
+      var confirmed = false;
       await showDialog<void>(
         context: context,
         builder: (_) => ConfirmDialog(
           title: '删除这组问答？',
           content: '$subject 和对应的回答会从聊天记录中一起删除，无法恢复。',
           confirmText: '删除',
-          onConfirm: () {
-            if (current()) owner.deleteMessagePair(pair);
-          },
+          onConfirm: () => confirmed = true,
         ),
       );
+      if (!confirmed || !current()) return;
+      final removed = await owner.deleteMessagePair(pair);
+      if (!removed && mounted && current()) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未能删除这组问答，请重试')),
+        );
+      }
       return;
     }
     final answer =

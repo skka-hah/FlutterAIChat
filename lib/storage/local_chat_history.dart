@@ -3,6 +3,7 @@ import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat/send_message_request.dart';
 import '../models/chat_message.dart';
+import '../models/chat_turn.dart';
 import 'chat_storage.dart';
 
 /// A chronological page whose first turn includes its opening user message.
@@ -34,6 +35,18 @@ typedef HistoryHit = ({
 /// The two local stores can scan text without loading attachment contents and
 /// can page by the oldest persisted row instead of a changing UI row count.
 mixin LocalChatHistory implements ChatStorage {
+  /// Opening and suspended turns in local conversations, ordered for recovery.
+  Future<List<ChatTurn>> unfinishedLocalTurns();
+
+  /// Atomically remove these two persisted rows and any owned transcript.
+  /// Returns false for a stale, foreign or unsupported pair.
+  Future<bool> deletePlainQuestionAndAnswer({
+    required int groupId,
+    required int questionId,
+    required int answerId,
+    required bool Function() canDelete,
+  });
+
   /// Fetch the first completed pairs or the closest pairs before a cursor.
   /// Both the turn and its opening message must precede the active request.
   Future<List<HistoryTurn>> completedTextTurns(

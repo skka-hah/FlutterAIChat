@@ -17,6 +17,7 @@ import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
 import '../utils/logger.dart';
 import 'local_chat_history.dart';
+import 'question_answer_deletion.dart';
 import 'turn_event_reader.dart';
 
 class WebChatStorage with LocalChatHistory implements TurnEventReader {
@@ -32,10 +33,12 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   static const String _artifactRegistryKey = 'web.artifact_registry';
   static const String _turnsKey = 'web.chat_turns';
   static const String _turnStepsKey = 'web.chat_turn_steps';
+  static const String _deletionKey = 'web.history_deletion';
+  static const String _idHighWaterKey = 'web.history_id_high_water';
 
   static final _writesByPreferences = Expando<SerialOperations>();
-  final String? Function(String key) _readString;
-  final Future<bool> Function(String key, String value) _writeString;
+  final String? Function(String key) _readRawString;
+  final Future<bool> Function(String key, String value) _writeRawString;
   final SerialOperations Function() _createWrites;
   // Initialize the queue when the first operation runs in its caller's zone.
   late final SerialOperations _writes = _createWrites();
@@ -43,11 +46,92 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   WebChatStorage(SharedPreferences preferences)
       : this._(
           preferences.getString,
-          preferences.setString,
+          (key, value) async {
+            try {
+              if (await preferences.setString(key, value)) return true;
+            } catch (_) {
+              // SharedPreferences changes its cache before persisting a write.
+              await preferences.reload();
+              rethrow;
+            }
+            await preferences.reload();
+            return false;
+          },
           () => _writesByPreferences[preferences] ??= SerialOperations(),
         );
 
-  WebChatStorage._(this._readString, this._writeString, this._createWrites);
+  WebChatStorage._(
+      this._readRawString, this._writeRawString, this._createWrites);
+
+  String? _knownDeletion;
+  Map<String, dynamic> _deletion = const {};
+  int? _legacyAttachmentMessageId;
+
+  Map<String, dynamic> _pendingDeletion() {
+    final raw = _readRawString(_deletionKey);
+    if (raw != _knownDeletion) {
+      _knownDeletion = raw;
+      _deletion = raw == null || raw.isEmpty
+          ? const {}
+          : (jsonDecode(raw) as Map).cast<String, dynamic>();
+    }
+    return _deletion;
+  }
+
+  String? _readString(String key) {
+    final removal = _pendingDeletion()[key] as Map?;
+    final raw = _readRawString(key);
+    if (removal == null) return raw;
+    if (key == _idHighWaterKey) return jsonEncode(removal);
+    final rows = raw == null ? const [] : jsonDecode(raw) as List;
+    final values = (removal['values'] as List).toSet();
+    final minTurnId = removal['minTurnId'] as int?;
+    return jsonEncode(rows.where((row) {
+      if (row is! Map || !values.contains(row[removal['column']])) return true;
+      return minTurnId != null &&
+          (row['covered_until_turn_id'] as int? ?? 0) < minTurnId;
+    }).toList());
+  }
+
+  Future<void> _persistString(String key, String value) async {
+    if (!await _writeRawString(key, value)) {
+      throw StateError('Unable to persist local chat history');
+    }
+  }
+
+  Future<void> _finishDeletion() async {
+    final pending = _pendingDeletion();
+    if (pending.isEmpty) return;
+    for (final key in pending.keys) {
+      await _persistString(key, _readString(key)!);
+    }
+    await _persistString(_deletionKey, '');
+  }
+
+  Future<void> _writeString(String key, String value) async {
+    await _finishDeletion();
+    await _persistString(key, value);
+  }
+
+  /// One persisted record commits the deletion for every reader. Then remove
+  /// the old data; a later write can finish that work after an interruption.
+  Future<void> _commitDeletion(Map<String, Object> changes) async {
+    await _finishDeletion();
+    await _persistString(_deletionKey, jsonEncode(changes));
+    try {
+      await _finishDeletion();
+    } catch (_) {
+      Logger.w(_tag, 'Local history deletion cleanup will be retried');
+    }
+  }
+
+  static Map<String, Object> _removal(String column, Iterable<int> values,
+          {int? minTurnId}) =>
+      {
+        'column': column,
+        'values': values.toList(),
+        if (minTurnId != null) 'minTurnId': minTurnId,
+      };
 
   /// Uses the same records and serialized writes in an isolated process-local
   /// store. The task's turns never reach the user's conversation catalog.
@@ -66,7 +150,12 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   @override
   Future<int> insertGroup(ChatGroup group) => _writes.run(() async {
         final groups = await _readGroups();
-        final nextId = _nextId(groups.map((item) => item['id'] as int?));
+        // Historical group deletions could leave a provider binding behind.
+        final configs = await _readSessionRuntimeConfigs();
+        final nextId = _nextId([
+          ...groups.map((row) => row['id'] as int?),
+          ...configs.map((row) => row['group_id'] as int?),
+        ], key: _groupsKey);
         final storedGroup = group.copyWith(id: nextId);
         groups.add(storedGroup.toMap());
         await _writeGroups(groups);
@@ -169,66 +258,147 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
 
   @override
   Future<void> deleteGroup(int groupId) => _writes.run(() async {
-        final events = await _readEvents();
         final groups = await _readGroups();
-        final messages = await _readMessages();
-        final attachments = await _readMessageAttachments();
-        final snapshots = await _readSessionContextSnapshots();
-        final runtimeMarkers = await _readSessionRuntimeMarkers();
-        final artifacts = await _readArtifactRegistry();
         final turns = await _readTurns();
-        final turnSteps = await _readTurnSteps();
-        await _writeEvents(
-            events.where((event) => event['group_id'] != groupId).toList());
-        await _writeGroups(
-            groups.where((group) => group['id'] != groupId).toList());
-        await _writeMessages(messages
-            .where((message) => message['group_id'] != groupId)
-            .toList());
-        final deletedMessageIds = messages
-            .where((message) => message['group_id'] == groupId)
-            .map((message) => message['id'])
-            .toSet();
-        await _writeMessageAttachments(
-          attachments
-              .where(
-                (attachment) =>
-                    !deletedMessageIds.contains(attachment['message_id']),
-              )
-              .toList(),
-        );
-        await _writeSessionContextSnapshots(
-          snapshots
-              .where((snapshot) => snapshot['group_id'] != groupId)
-              .toList(),
-        );
-        await _writeSessionRuntimeMarkers(
-          runtimeMarkers
-              .where((marker) => marker['group_id'] != groupId)
-              .toList(),
-        );
-        await _writeArtifactRegistry(
-          artifacts
-              .where((artifact) => artifact['group_id'] != groupId)
-              .toList(),
-        );
-        await _writeTurns(
-            turns.where((turn) => turn['group_id'] != groupId).toList());
-        final deletedTurnIds = turns
-            .where((turn) => turn['group_id'] == groupId)
-            .map((turn) => turn['id'])
-            .toSet();
-        await _writeTurnSteps(
-          turnSteps
-              .where((step) => !deletedTurnIds.contains(step['turn_id']))
-              .toList(),
-        );
+        final events = await _readEvents();
+        final messages = await _readMessages();
+        final messageIds = _ownedIds(messages, groupId);
+        final turnIds = _ownedIds(turns, groupId);
+        await _commitDeletion({
+          _groupsKey: _removal('id', [groupId]),
+          _eventsKey: _removal('group_id', [groupId]),
+          _messagesKey: _removal('group_id', [groupId]),
+          _messageAttachmentsKey: _removal('message_id', messageIds),
+          _sessionContextSnapshotsKey: _removal('group_id', [groupId]),
+          _sessionRuntimeConfigsKey: _removal('group_id', [groupId]),
+          _sessionRuntimeMarkersKey: _removal('group_id', [groupId]),
+          _artifactRegistryKey: _removal('group_id', [groupId]),
+          _turnsKey: _removal('group_id', [groupId]),
+          _turnStepsKey: _removal('turn_id', turnIds),
+          _idHighWaterKey: _keepIdHistory({
+            _groupsKey: groups,
+            _messagesKey: messages,
+            _turnsKey: turns,
+            _eventsKey: events,
+          }),
+        });
       });
 
   @override
-  Future<int> insertTurn(ChatTurn turn) => _writes.run(() async {
+  Future<List<ChatTurn>> unfinishedLocalTurns() async {
+    final localIds = (await _readGroups())
+        .map(ChatGroup.fromMap)
+        .where((group) => group.isLocal)
+        .map((group) => group.id)
+        .toSet();
+    final turns = (await _readTurns())
+        .where((row) =>
+            localIds.contains(row['group_id']) &&
+            unfinishedTurnStatuses.contains(row['status']))
+        .map(ChatTurn.fromMap)
+        .toList();
+    return turns
+      ..sort((a, b) {
+        final group = a.groupId.compareTo(b.groupId);
+        if (group != 0) return group;
+        final created = a.createdAt.compareTo(b.createdAt);
+        return created != 0 ? created : a.id!.compareTo(b.id!);
+      });
+  }
+
+  @override
+  Future<bool> deletePlainQuestionAndAnswer({
+    required int groupId,
+    required int questionId,
+    required int answerId,
+    required bool Function() canDelete,
+  }) =>
+      _writes.run(() async {
+        if (!canDelete() || (await getGroupById(groupId))?.isLocal != true) {
+          return false;
+        }
+        final messages = await _readMessages();
+        final groupMessages =
+            messages.where((row) => row['group_id'] == groupId).toList()
+              ..sort((a, b) {
+                final time =
+                    (a['timestamp'] as int).compareTo(b['timestamp'] as int);
+                return time != 0
+                    ? time
+                    : (a['id'] as int).compareTo(b['id'] as int);
+              });
+        final index =
+            groupMessages.indexWhere((row) => row['id'] == questionId);
+        if (index < 0 ||
+            index + 1 >= groupMessages.length ||
+            groupMessages[index + 1]['id'] != answerId) {
+          return false;
+        }
+        final question = ChatMessage.fromMap(groupMessages[index]);
+        final answer = ChatMessage.fromMap(groupMessages[index + 1]);
+        if (!isPlainQuestionAndAnswer(question, answer)) return false;
+        final turnId = answer.payloadJson?['agentTurnId'] as int?;
         final turns = await _readTurns();
-        final nextId = _nextId(turns.map((item) => item['id'] as int?));
+        final groupTurns = turns.where((row) => row['group_id'] == groupId);
+        if (groupTurns.any((row) =>
+            turnId == null || unfinishedTurnStatuses.contains(row['status']))) {
+          return false;
+        }
+        final events = await _readEvents();
+        if (turnId != null) {
+          final turn =
+              groupTurns.where((row) => row['id'] == turnId).singleOrNull;
+          final steps = await _readTurnSteps();
+          final ownedEvents = events
+              .where((row) => row['turn_id'] == turnId)
+              .toList()
+            ..sort((a, b) =>
+                (a['sequence'] as int).compareTo(b['sequence'] as int));
+          if (turn == null ||
+              steps.any((row) => row['turn_id'] == turnId) ||
+              !ownsPlainQuestionAndAnswer(
+                turn: ChatTurn.fromMap(turn),
+                events: ownedEvents.map(ChatEvent.fromMap).toList(),
+                groupId: groupId,
+                questionId: questionId,
+                answer: answer,
+              )) {
+            return false;
+          }
+        }
+        if (!canDelete()) return false;
+        final ids = [questionId, answerId];
+        await _commitDeletion({
+          _messagesKey: _removal('id', ids),
+          _messageAttachmentsKey: _removal('message_id', ids),
+          if (turnId != null) ...{
+            _turnsKey: _removal('id', [turnId]),
+            _eventsKey: _removal('turn_id', [turnId]),
+          },
+          _sessionContextSnapshotsKey:
+              _removal('group_id', [groupId], minTurnId: turnId),
+          _idHighWaterKey: _keepIdHistory({
+            _messagesKey: messages,
+            if (turnId != null) _turnsKey: turns,
+            if (turnId != null) _eventsKey: events,
+          }),
+        });
+        return true;
+      });
+
+  static Iterable<int> _ownedIds(
+          List<Map<String, dynamic>> rows, int groupId) =>
+      rows
+          .where((row) => row['group_id'] == groupId)
+          .map((row) => row['id'])
+          .whereType<int>();
+
+  @override
+  Future<int> insertTurn(ChatTurn turn) => _writes.run(() async {
+        await _ensureGroupExists(turn.groupId);
+        final turns = await _readTurns();
+        final nextId =
+            _nextId(turns.map((row) => row['id'] as int?), key: _turnsKey);
         turns.add({
           ...turn.toMap(),
           'id': nextId,
@@ -411,7 +581,8 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   @override
   Future<int> insertEvent(ChatEvent event) => _writes.run(() async {
         final events = await _readEvents();
-        final nextId = _nextId(events.map((item) => item['id'] as int?));
+        final nextId =
+            _nextId(events.map((row) => row['id'] as int?), key: _eventsKey);
         events.add({
           ...event.toMap(),
           'id': nextId,
@@ -450,9 +621,12 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
 
   @override
   Future<List<ChatEvent>> getEventsForTurns(int groupId, Set<int> turnIds) =>
-      turnIds.isEmpty ? Future.value(const []) : _queryGroupEvents(groupId, turnIds);
+      turnIds.isEmpty
+          ? Future.value(const [])
+          : _queryGroupEvents(groupId, turnIds);
 
-  Future<List<ChatEvent>> _queryGroupEvents(int groupId, [Set<int>? ids]) async {
+  Future<List<ChatEvent>> _queryGroupEvents(int groupId,
+      [Set<int>? ids]) async {
     // Preferences contains one array. Decode nested payloads only for rows
     // that belong to both the selected group and the requested turns.
     final events = await _readEvents();
@@ -602,8 +776,16 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   @override
   Future<int> insertMessage(ChatMessage message, int groupId) =>
       _writes.run(() async {
+        await _ensureGroupExists(groupId);
         final messages = await _readMessages();
-        final nextId = _nextId(messages.map((item) => item['id'] as int?));
+        // Older stores could leave attachments behind after deleting a row.
+        _legacyAttachmentMessageId ??= _nextId((await _readMessageAttachments())
+                .map((row) => row['message_id'] as int?)) -
+            1;
+        final nextId = _nextId([
+          ...messages.map((row) => row['id'] as int?),
+          _legacyAttachmentMessageId,
+        ], key: _messagesKey);
         final storedMessage = {
           ...message.copyWith(id: nextId).toMap(),
           'group_id': groupId,
@@ -641,7 +823,8 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> historyAttachmentRows(Set<int> ids) async =>
+  Future<List<Map<String, dynamic>>> historyAttachmentRows(
+          Set<int> ids) async =>
       (await _readMessageAttachments())
           .where((row) => ids.contains(row['message_id']))
           .toList();
@@ -847,20 +1030,8 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   @override
   Future<void> deleteGroupMessages(int groupId) => _writes.run(() async {
         final messages = await _readMessages();
-        final deletedIds = messages
-            .where((message) => message['group_id'] == groupId)
-            .map((message) => message['id'])
-            .toSet();
-        await _writeMessages(messages
-            .where((message) => message['group_id'] != groupId)
-            .toList());
-        final attachments = await _readMessageAttachments();
-        await _writeMessageAttachments(
-          attachments
-              .where((attachment) =>
-                  !deletedIds.contains(attachment['message_id']))
-              .toList(),
-        );
+        final ids = _ownedIds(messages, groupId);
+        await _deleteMessageRows(messages, ids);
       });
 
   @override
@@ -904,8 +1075,15 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   @override
   Future<void> deleteMessage(int id) => _writes.run(() async {
         final messages = await _readMessages();
-        await _writeMessages(
-            messages.where((message) => message['id'] != id).toList());
+        await _deleteMessageRows(messages, [id]);
+      });
+
+  Future<void> _deleteMessageRows(
+          List<Map<String, dynamic>> messages, Iterable<int> ids) =>
+      _commitDeletion({
+        _messagesKey: _removal('id', ids),
+        _messageAttachmentsKey: _removal('message_id', ids),
+        _idHighWaterKey: _keepIdHistory({_messagesKey: messages}),
       });
 
   Future<void> _updateMessageRecord(int id, Map<String, dynamic> patch) async {
@@ -929,6 +1107,12 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
 
   Future<List<Map<String, dynamic>>> _readGroups() async {
     return _readList(_groupsKey);
+  }
+
+  Future<void> _ensureGroupExists(int groupId) async {
+    if (!(await _readGroups()).any((row) => row['id'] == groupId)) {
+      throw StateError('Chat group no longer exists');
+    }
   }
 
   Future<List<Map<String, dynamic>>> _readMessages() async {
@@ -1101,12 +1285,29 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     await _writeString(_eventsKey, jsonEncode(events));
   }
 
-  int _nextId(Iterable<int?> ids) {
-    final values = ids.whereType<int>().toList();
-    if (values.isEmpty) {
-      return 1;
+  Map<String, int> _idHistory() {
+    final raw = _readString(_idHighWaterKey);
+    return raw == null ? {} : (jsonDecode(raw) as Map).cast<String, int>();
+  }
+
+  Map<String, int> _keepIdHistory(
+      Map<String, List<Map<String, dynamic>>> collections) {
+    final history = _idHistory();
+    for (final collection in collections.entries) {
+      history[collection.key] = _nextId(
+            collection.value.map((row) => row['id'] as int?),
+            key: collection.key,
+          ) -
+          1;
     }
-    values.sort();
-    return values.last + 1;
+    return history;
+  }
+
+  int _nextId(Iterable<int?> ids, {String? key}) {
+    var high = key == null ? 0 : _idHistory()[key] ?? 0;
+    for (final id in ids.whereType<int>()) {
+      if (id > high) high = id;
+    }
+    return high + 1;
   }
 }

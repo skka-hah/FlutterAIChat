@@ -58,6 +58,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   final ChatBackendRegistry _backendRegistry;
   final String Function()? _defaultBackendId;
   final Map<ChatGroup, Future<ChatGroup>> _externalDrafts = {};
+  final _deletingGroups = <int>{};
   // Keep an allocated binding for a retry, without retaining abandoned drafts.
   final _createdExternalSessionIds = Expando<String>();
   int _selectionVersion = 0;
@@ -277,11 +278,11 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
 
   @override
   Future<void> deleteGroup(int id) async {
+    if (!_deletingGroups.add(id)) return;
+    var removed = false;
     try {
       final dbHelper = _ref.read(databaseProvider);
       final manager = _ref.read(agentRunManagerProvider);
-      final queue = _ref.read(followUpDispatchQueueProvider(id));
-      queue.takeAllForNextTurn(id);
       final run = manager.mainTurnForGroup(id);
       if (run != null) {
         if (run.phase == AgentRunPhase.suspended) {
@@ -292,6 +293,8 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         }
       }
       final group = await dbHelper.getGroupById(id);
+      await dbHelper.deleteGroup(id);
+      removed = true;
       if (group != null && !group.isLocal) {
         final session = chatBackendSessionFor(group);
         final backend = _backendRegistry.availability(group) ==
@@ -301,22 +304,14 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
         _ref
             .read(chatBackendPresentationGenerationProvider(id).notifier)
             .state++;
-        if (backend != null) {
-          if (backend is ChatBackendSessionObserver) {
-            try {
-              await backend.deleteSession(session);
-            } catch (_) {
-              Logger.w(_tag, 'Remote session observer could not be released');
-            }
-          } else {
-            final presentation =
-                RiverpodChatBackendPresentationSink(_ref, session);
-            await backend.stop(session, presentation);
+        if (backend != null && backend is ChatBackendSessionObserver) {
+          try {
             await backend.deleteSession(session);
+          } catch (_) {
+            Logger.w(_tag, 'Remote session observer could not be released');
           }
         }
       }
-      await dbHelper.deleteGroup(id);
       final sandbox = _ref.read(fileToolRootServiceProvider);
       if (sandbox != null) {
         try {
@@ -325,11 +320,15 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
           Logger.w(_tag, 'Could not remove private application data');
         }
       }
-      _ref.read(chatRecoveryRepositoryProvider).remove(id);
-      await _ref
-          .read(chatListPlacementProvider.notifier)
-          .move(id, ChatPlacement.recent);
-      await _ref.read(memoryPausedProvider(id).notifier).clear();
+      try {
+        _ref.read(chatRecoveryRepositoryProvider).remove(id);
+        await _ref
+            .read(chatListPlacementProvider.notifier)
+            .move(id, ChatPlacement.recent);
+        await _ref.read(memoryPausedProvider(id).notifier).clear();
+      } catch (_) {
+        Logger.w(_tag, 'Could not clear saved preferences for removed group');
+      }
       _ref.invalidate(followUpDispatchQueueProvider(id));
       _ref.invalidate(fileToolHostAdaptersForGroupProvider(id));
       _ref.invalidate(messagesForGroupProvider(id));
@@ -366,6 +365,9 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       }
     } catch (e) {
       Logger.e(_tag, '删除分组失败', e);
+      if (!removed) rethrow;
+    } finally {
+      _deletingGroups.remove(id);
     }
   }
 

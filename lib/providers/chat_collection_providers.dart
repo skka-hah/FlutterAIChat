@@ -1,10 +1,12 @@
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/storage/local_chat_history.dart';
+import 'package:ai_chat/storage/question_answer_deletion.dart';
+import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // 消息列表提供者
@@ -12,7 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 final messagesForGroupProvider =
     StateNotifierProvider.family<MessagesNotifier, List<ChatMessage>, int?>(
         (ref, groupId) {
-  return MessagesNotifier(ref);
+  return MessagesNotifier(ref, groupId);
 });
 
 final messagesProvider = Provider<List<ChatMessage>>((ref) {
@@ -44,8 +46,10 @@ typedef VisibleQuestionAndAnswer = ({ChatMessage question, ChatMessage answer});
 
 class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   final Ref _ref;
+  final int? _groupId;
+  bool _deletingPair = false;
 
-  MessagesNotifier(this._ref) : super([]);
+  MessagesNotifier(this._ref, this._groupId) : super([]);
 
   List<ChatMessage> _sorted(List<ChatMessage> messages) {
     final next = [...messages]..sort(compareChatMessagesForTimeline);
@@ -129,33 +133,69 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   /// a pair. In particular, a tool event or another user input is not a reply.
   VisibleQuestionAndAnswer? removablePair(ChatMessage selected) {
     final group = _ref.read(currentGroupProvider);
-    if (group == null || group.id == null || !group.isLocal) return null;
+    if (group == null ||
+        _groupId == null ||
+        group.id != _groupId ||
+        !group.isLocal ||
+        !_canDelete()) {
+      return null;
+    }
     final rows = _ref.read(readingWindowProvider)?.messages ?? state;
     final index = rows.indexOf(selected);
     final first = selected.isUser ? index : index - 1;
     if (first < 0 || first + 1 >= rows.length) return null;
     final question = rows[first];
     final answer = rows[first + 1];
-    if (!question.isUser ||
-        !answer.isAssistant ||
-        question.contentType != MessageContentType.plainText ||
-        answer.contentType != MessageContentType.plainText ||
-        answer.status == MessageStatus.generating ||
-        answer.status == MessageStatus.initial ||
-        question.id == null ||
-        answer.id == null ||
-        question.id == answer.id) {
+    if (!isPlainQuestionAndAnswer(question, answer)) {
       return null;
     }
     return (question: question, answer: answer);
   }
 
-  /// Remove only the confirmed records from the displayed page and any
-  /// overlapping live tail. Never substitute rows at an old list index.
-  void deleteMessagePair(VisibleQuestionAndAnswer pair) {
-    if (removablePair(pair.question) != pair) return;
-    final window = _ref.read(readingWindowProvider);
+  bool _canDelete() {
+    final groupId = _groupId;
+    return mounted &&
+        groupId != null &&
+        _ref.read(agentRunManagerProvider).mainTurnForGroup(groupId) == null &&
+        _ref.read(chatSendStateForGroupProvider(groupId)).phase ==
+            ChatSendPhase.idle;
+  }
+
+  /// Remove the confirmed rows from both views only after storage succeeds.
+  Future<bool> deleteMessagePair(VisibleQuestionAndAnswer pair) async {
+    final groupId = _groupId;
+    final storage = _ref.read(databaseProvider);
+    if (_deletingPair ||
+        groupId == null ||
+        storage is! LocalChatHistory ||
+        removablePair(pair.question) != pair) {
+      return false;
+    }
     final deleted = {pair.question.id!, pair.answer.id!};
+    _deletingPair = true;
+    try {
+      final committed = await storage.deletePlainQuestionAndAnswer(
+        groupId: groupId,
+        questionId: pair.question.id!,
+        answerId: pair.answer.id!,
+        canDelete: () => _canDelete() && removablePair(pair.question) == pair,
+      );
+      if (!committed || !mounted) return committed;
+      _removeDeletedPair(groupId, deleted);
+      return true;
+    } catch (_) {
+      Logger.w(
+          'MessagesNotifier', 'Could not delete a saved question and answer');
+      return false;
+    } finally {
+      _deletingPair = false;
+    }
+  }
+
+  void _removeDeletedPair(int groupId, Set<int> deleted) {
+    final window = _ref.read(currentGroupProvider)?.id == groupId
+        ? _ref.read(readingWindowProvider)
+        : null;
     if (window != null) {
       final remaining =
           window.messages.where((m) => !deleted.contains(m.id)).toList();
@@ -168,10 +208,8 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
             );
     }
     state = state.where((m) => !deleted.contains(m.id)).toList();
-    final storage = _ref.read(databaseProvider);
-    for (final id in deleted) {
-      storage.deleteMessage(id);
-    }
+    final catalog = _ref.read(groupsProvider.notifier);
+    catalog.setGroups([..._ref.read(groupsProvider)]);
   }
 
   void clearMessages() {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
@@ -14,8 +16,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Storage extends WebChatStorage {
   _Storage(super.preferences);
   final deleted = <int>[];
+  Completer<bool>? pending;
+  bool fail = false;
+
   @override
-  Future<void> deleteMessage(int id) async => deleted.add(id);
+  Future<bool> deletePlainQuestionAndAnswer({
+    required int groupId,
+    required int questionId,
+    required int answerId,
+    required bool Function() canDelete,
+  }) async {
+    if (fail) throw StateError('Write failed');
+    if (pending != null && !await pending!.future) return false;
+    if (!canDelete()) return false;
+    deleted.addAll([questionId, answerId]);
+    return true;
+  }
 }
 
 ChatMessage _message(int id, {bool answer = false}) => ChatMessage(
@@ -116,6 +132,26 @@ void main() {
     await menu(tester);
     expect(find.text('复制'), findsOneWidget);
     expect(find.text('删除'), findsNothing);
+  });
+
+  testWidgets('a failed delete preserves both rows and can be retried',
+      (tester) async {
+    await mount(tester);
+    storage.fail = true;
+    await confirm(tester);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(scope.read(messagesProvider), hasLength(2));
+    expect(find.text('未能删除这组问答，请重试'), findsOneWidget);
+    storage.fail = false;
+    storage.pending = Completer<bool>();
+    await confirm(tester);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(scope.read(messagesProvider), hasLength(2));
+    storage.pending!.complete(true);
+    await tester.pumpAndSettle();
+    expect(scope.read(messagesProvider), isEmpty);
   });
 
   test(

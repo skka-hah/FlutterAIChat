@@ -69,6 +69,7 @@ Future<void> showConversationActions(
       }
       final label = group.title.characters;
       final name = label.length > 48 ? '${label.take(48)}…' : group.title;
+      var confirmed = false;
       await showDialog<void>(
         context: context,
         builder: (_) => ConfirmDialog(
@@ -76,9 +77,17 @@ Future<void> showConversationActions(
           content:
               external ? '将从此设备移除“$name”。远端会话记录将保留。' : '确定要删除“$name”吗？此操作不可恢复。',
           confirmText: external ? '移除' : '删除',
-          onConfirm: () => controller.deleteGroup(id),
+          onConfirm: () => confirmed = true,
         ),
       );
+      if (!confirmed || !context.mounted) return;
+      try {
+        await controller.deleteGroup(id);
+      } catch (_) {
+        if (messenger.mounted) {
+          messenger.showSnackBar(const SnackBar(content: Text('未能删除对话，请重试')));
+        }
+      }
       return;
   }
   if (!saved && messenger.mounted) {
