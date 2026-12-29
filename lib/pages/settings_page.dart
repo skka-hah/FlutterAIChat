@@ -17,7 +17,6 @@ import '../providers/chat_model_selection_provider.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
 import '../widgets/settings/chat_preferences_panel.dart';
-import '../widgets/settings/skill_catalog_sheet.dart';
 import '../widgets/settings/skill_install_sheet.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
@@ -37,6 +36,7 @@ import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import 'model_management_page.dart';
+import 'skill_catalog_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -257,10 +257,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _openSkillCatalog() async {
     final installer = ref.read(skillInstallerServiceProvider);
     final repository = ref.read(appSettingsRepositoryProvider);
-    await showAppBottomSheet<void>(
-      context: context,
-      mode: AppBottomSheetMode.adaptive,
-      body: SkillCatalogSheet(
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => SkillCatalogPage(
         loadState: installer.bundledState,
         loadEnabled: (id) async =>
             !(await repository.getDisabledSkillIds()).contains(id),
@@ -274,7 +272,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           await _toggleSkill(id, enabled);
         },
       ),
-    );
+    ));
   }
 
   Future<List<SkillCatalogEntry>> _toggleSkill(String id, bool enabled) async {

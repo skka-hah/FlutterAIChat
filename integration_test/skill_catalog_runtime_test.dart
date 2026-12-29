@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:ai_chat/models/skill/github_skill_source.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
+import 'package:ai_chat/pages/skill_catalog_detail_page.dart';
+import 'package:ai_chat/pages/skill_catalog_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
@@ -15,8 +17,6 @@ import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/skill_tool_handler.dart';
-import 'package:ai_chat/widgets/settings/skill_catalog_sheet.dart';
-import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -90,20 +90,21 @@ void main() {
           body: Builder(
             builder: (context) => Center(
               child: TextButton(
-                onPressed: () => showAppBottomSheet<void>(
-                  context: context,
-                  mode: AppBottomSheetMode.adaptive,
-                  body: SkillCatalogSheet(
-                    loadState: installer.bundledState,
-                    onInstall: (id) async {
-                      installs.add(id);
-                      await installer.installBundledSkill(id);
-                    },
-                    loadEnabled: (id) async =>
-                        !(await repository.getDisabledSkillIds()).contains(id),
-                    onSetEnabled: (id, enabled) => enabled
-                        ? repository.enableSkillId(id)
-                        : repository.disableSkillId(id),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SkillCatalogPage(
+                      loadState: installer.bundledState,
+                      onInstall: (id) async {
+                        installs.add(id);
+                        await installer.installBundledSkill(id);
+                      },
+                      loadEnabled: (id) async =>
+                          !(await repository.getDisabledSkillIds())
+                              .contains(id),
+                      onSetEnabled: (id, enabled) => enabled
+                          ? repository.enableSkillId(id)
+                          : repository.disableSkillId(id),
+                    ),
                   ),
                 ),
                 child: const Text('打开技能目录'),
@@ -113,7 +114,8 @@ void main() {
         ),
       ),
     ));
-    final sheet = find.byType(SkillCatalogSheet);
+    final catalog = find.byType(SkillCatalogPage);
+    final detail = find.byType(SkillCatalogDetailPage);
     final search = find.byKey(const ValueKey('skill-catalog-search'));
     final primaryRow =
         find.byKey(const ValueKey('skill-catalog-entry-$primary'));
@@ -123,7 +125,6 @@ void main() {
         find.byKey(const ValueKey('skill-catalog-entry-writing-review'));
     final install = find.byKey(const ValueKey('skill-catalog-install'));
     final toggle = find.byKey(const ValueKey('skill-catalog-enabled'));
-    final back = find.byKey(const ValueKey('skill-catalog-back'));
 
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
@@ -137,8 +138,18 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    Future<void> goBack() async {
+      final sharedBack = find.byTooltip('返回').hitTestable();
+      if (sharedBack.evaluate().isNotEmpty) {
+        await tap(sharedBack);
+      } else {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+    }
+
     await tap(find.text('打开技能目录'));
-    expect(sheet, findsOneWidget);
+    expect(catalog, findsOneWidget);
     expect(primaryRow, findsOneWidget);
     expect(controlRow, findsOneWidget);
     expect(writingRow, findsOneWidget);
@@ -153,7 +164,8 @@ void main() {
     expect(primaryRow, findsOneWidget);
     expect(controlRow, findsNothing);
     await tap(primaryRow);
-    expect(back, findsOneWidget);
+    expect(detail, findsOneWidget);
+    expect(search, findsNothing);
     expect(install, findsOneWidget);
     expect(installs, isEmpty);
     expect(await runtime.listInstalledSkills(), isEmpty);
@@ -161,8 +173,8 @@ void main() {
     expect(installs, [primary]);
     expect(install, findsNothing);
     expect(tester.widget<AppCompactSwitch>(toggle).value, isTrue);
-    expect(
-        find.descendant(of: sheet, matching: find.text('已启用')), findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('已启用')),
+        findsOneWidget);
 
     final activated = await explicit.parse(request);
     expect(activated.cleanedUserText, '整理本次调研资料');
@@ -179,30 +191,32 @@ void main() {
 
     await tap(toggle);
     expect(tester.widget<AppCompactSwitch>(toggle).value, isFalse);
-    expect(
-        find.descendant(of: sheet, matching: find.text('已停用')), findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('已停用')),
+        findsOneWidget);
     expect(await repository.getDisabledSkillIds(), {primary});
     expect((await explicit.parse(request)).invokedSkill, isNull);
     expect((await callSkill(primary)).errorMessage, 'skill_not_available');
     expect(await runtime.listSkillCatalogEntries(), isEmpty);
 
-    await tap(back);
+    await goBack();
     expect(primaryRow, findsOneWidget);
-    await tap(find.byTooltip('关闭'));
-    expect(sheet, findsNothing);
+    expect(controlRow, findsNothing);
+    expect(detail, findsNothing);
+    await goBack();
+    expect(catalog, findsNothing);
     await tap(find.text('打开技能目录'));
     await enterSearch('来源核对');
     expect(primaryRow, findsNothing);
     await tap(controlRow);
     expect(install, findsOneWidget);
     expect(installs, [primary]);
-    await tap(back);
+    await goBack();
     await enterSearch('资料提纲');
     await tap(primaryRow);
     expect(install, findsNothing);
     expect(tester.widget<AppCompactSwitch>(toggle).value, isFalse);
-    expect(
-        find.descendant(of: sheet, matching: find.text('已停用')), findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('已停用')),
+        findsOneWidget);
     final installed = (await runtime.listInstalledSkills()).single;
     expect(installed.id, primary);
     expect(installed.isEnabled, isFalse);

@@ -1,0 +1,106 @@
+import 'package:ai_chat/models/skill/bundled_skill.dart';
+import 'package:ai_chat/pages/skill_catalog_detail_page.dart';
+import 'package:ai_chat/services/skills/skill_installer_service.dart';
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/settings/skill_catalog_emblem.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _id = 'document-outline';
+const _install = ValueKey('skill-catalog-install');
+const _enabled = ValueKey('skill-catalog-enabled');
+const _retryStatus = ValueKey('skill-catalog-retry-status');
+
+void main() {
+  testWidgets('detail assigns one explicit action and reports enable state',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var installed = false;
+    var enabled = true;
+    var installs = 0;
+    await _open(tester,
+        loadState: (id) async => installed
+            ? BundledSkillInstallState.installed
+            : BundledSkillInstallState.available,
+        onInstall: (id) async {
+          expect(id, _id);
+          installed = true;
+          installs++;
+        },
+        loadEnabled: (_) async => enabled,
+        onSetEnabled: (_, value) async => enabled = value);
+    expect(find.text('资料提纲'), findsOneWidget);
+    expect(find.byType(SkillCatalogEmblem), findsOneWidget);
+    expect(find.text('版本 1.0.0'), findsOneWidget);
+    expect(find.byTooltip('复制调用命令'), findsNothing);
+    expect(installs, 0);
+    final install = find.byKey(_install);
+    expect(tester.getSize(install).height, greaterThanOrEqualTo(44));
+    await tester.tap(install);
+    await tester.pumpAndSettle();
+    expect(installs, 1);
+    expect(install, findsNothing);
+    expect(find.text('已启用'), findsOneWidget);
+    expect(find.byTooltip('复制调用命令'), findsOneWidget);
+    await tester.tap(find.byKey(_enabled));
+    await tester.pumpAndSettle();
+    expect(enabled, isFalse);
+    expect(find.text('已停用'), findsOneWidget);
+    expect(find.byTooltip('复制调用命令'), findsNothing);
+  });
+
+  testWidgets('installed package is preserved when refreshing status fails',
+      (tester) async {
+    var installed = false;
+    var reads = 0;
+    var installs = 0;
+    await _open(tester, loadState: (_) async {
+      if (++reads == 2) throw StateError('temporary unavailable');
+      return installed
+          ? BundledSkillInstallState.installed
+          : BundledSkillInstallState.available;
+    }, onInstall: (_) async {
+      installed = true;
+      installs++;
+    });
+    await tester.tap(find.byKey(_install));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_install), findsNothing);
+    expect(find.text('暂时无法读取此 Skill 的状态。'), findsOneWidget);
+    await tester.tap(find.byKey(_retryStatus));
+    await tester.pumpAndSettle();
+    expect(find.text('已启用'), findsOneWidget);
+    expect(installs, 1);
+  });
+
+  testWidgets('existing same-name package cannot be overwritten',
+      (tester) async {
+    await _open(tester,
+        loadState: (_) async => BundledSkillInstallState.conflict,
+        onInstall: (_) async =>
+            fail('An installation conflict cannot publish'));
+    expect(find.textContaining('其他来源的同名 Skill'), findsOneWidget);
+    expect(find.byKey(_install), findsNothing);
+    expect(find.byKey(_enabled), findsNothing);
+  });
+}
+
+Future<void> _open(
+  WidgetTester tester, {
+  required Future<BundledSkillInstallState> Function(String) loadState,
+  required Future<void> Function(String) onInstall,
+  Future<bool> Function(String)? loadEnabled,
+  Future<void> Function(String, bool)? onSetEnabled,
+}) async {
+  await tester.pumpWidget(MaterialApp(
+    theme: AppTheme.light(),
+    home: SkillCatalogDetailPage(
+        skill: bundledSkills.first,
+        loadState: loadState,
+        onInstall: onInstall,
+        loadEnabled: loadEnabled,
+        onSetEnabled: onSetEnabled),
+  ));
+  await tester.pumpAndSettle();
+}
