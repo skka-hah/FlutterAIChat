@@ -261,7 +261,7 @@ final followUpDispatchQueueProvider =
 /// Keep separate drafts isolated until the coordinator transfers the queue.
 final draftFollowUpDispatchQueueProvider = Provider.autoDispose
     .family<FollowUpDispatchQueue, DateTime>((ref, createdAt) {
-  return FollowUpDispatchQueue();
+  return ref.watch(chatRecoveryRepositoryProvider).draftFollowUps(createdAt);
 });
 
 final activeTurnStatusResolverProvider =

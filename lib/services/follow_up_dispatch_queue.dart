@@ -89,7 +89,7 @@ class FollowUpDispatchQueue extends ChangeNotifier {
 
   /// Preserve the initial submission while its run waits for an execution slot.
   PendingFollowUpRequest trackPrimarySend(
-      int groupId, SendMessageRequest request) {
+      int? groupId, SendMessageRequest request) {
     final entry =
         PendingFollowUpRequest._(groupId, request, null, isPrimary: true)
           .._stage = FollowUpStage.sending;
@@ -98,8 +98,38 @@ class FollowUpDispatchQueue extends ChangeNotifier {
     return entry;
   }
 
+  /// Hand off all draft inputs in a single destination checkpoint. Only live
+  /// additions may be claimed. Recovered and withdrawn inputs stay inert.
+  PendingFollowUpRequest promoteDraft({
+    required int groupId,
+    required FollowUpDispatchQueue destination,
+    required PendingFollowUpRequest primary,
+  }) {
+    late final PendingFollowUpRequest promoted;
+    for (final entry in entriesForGroup(null)) {
+      final binding = entry.runtime;
+      final copy = PendingFollowUpRequest._(
+        groupId,
+        entry.request,
+        binding == null
+            ? null
+            : (
+                runtime: binding.runtime?.copyWith(groupId: groupId),
+                prompt: binding.prompt,
+              ),
+        isPrimary: entry.isPrimary,
+      ).._stage = entry.stage;
+      if (identical(entry, primary)) promoted = copy;
+      destination._entries.add(copy);
+    }
+    destination.notifyListeners();
+    _entries.removeWhere((entry) => entry.groupId == null);
+    notifyListeners();
+    return promoted;
+  }
+
   /// Restored input is editable only. Never claim or submit it automatically.
-  void recover(int groupId, SendMessageRequest request,
+  void recover(int? groupId, SendMessageRequest request,
       {bool isPrimary = false}) {
     _entries.add(
         PendingFollowUpRequest._(groupId, request, null, isPrimary: isPrimary)
@@ -181,16 +211,6 @@ class FollowUpDispatchQueue extends ChangeNotifier {
   void endPending(int? groupId, {required bool cancelled}) {
     _setStage(entriesForGroup(groupId).where((entry) => entry.canWithdraw),
         cancelled ? FollowUpStage.cancelled : FollowUpStage.failed);
-  }
-
-  /// Remove only unclaimed entries on deletion or draft promotion.
-  List<PendingFollowUpRequest> takeAllForNextTurn(int? groupId) {
-    final pending = entriesForGroup(groupId)
-        .where((entry) => entry.canWithdraw)
-        .toList(growable: false);
-    _entries.removeWhere(pending.contains);
-    if (pending.isNotEmpty) notifyListeners();
-    return pending;
   }
 
   /// Freeze all late steers as next-turn inputs, even across model changes.

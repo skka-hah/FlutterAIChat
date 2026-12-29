@@ -27,7 +27,9 @@ import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
+import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -380,6 +382,102 @@ void main() {
       final photoMessage = persisted.singleWhere((message) => message.isUser);
       expect(photoMessage.text, isEmpty);
       expect(photoMessage.attachments.single.localId, 'att-1');
+    });
+
+    test(
+        'first input is editable before group creation and through turn insert',
+        () async {
+      final db = _createTestDatabaseHelper();
+      final harness = _FakeTurnHarness(databaseHelper: db, events: const []);
+      // The factory runs after message and attachment insertion and before
+      // creating the turn. Read from preferences as a fresh process would.
+      List<PendingFollowUpRequest>? afterMessage;
+      late ChatRecoveryRepository recovery;
+      final container = await _createContainer(
+        databaseHelper: db,
+        harness: harness,
+        onCreateHarness: (id) {
+          afterMessage = recovery.followUps(id).entriesForGroup(id);
+        },
+      );
+      addTearDown(container.dispose);
+      final initial = ChatGroup(title: 'Opening');
+      container.read(currentGroupProvider.notifier).state = initial;
+      final chat = container.read(chatControllerProvider);
+      recovery = ChatRecoveryRepository(await SharedPreferences.getInstance());
+      final request = SendMessageRequest(text: '图片里是什么', attachments: [
+        ChatAttachment.image(
+            localId: 'park',
+            fileName: 'park.png',
+            mimeType: 'image/png',
+            status: ChatAttachmentStatus.ready,
+            localPath: '/workspaces/.default/attachments/persisted/park.png'),
+      ]);
+      final send = chat.sendMessageRequest(request);
+      final opening = recovery.latestOpeningDraft;
+      expect(opening, initial.createdAt);
+      final beforeGroup = recovery.draftFollowUps(opening!);
+      expect(beforeGroup.pendingCountForGroup(null), 0);
+      final first = beforeGroup.entriesForGroup(null).single;
+      expect(first.stage, FollowUpStage.recovered);
+      expect(first.request.text, request.text);
+      expect(first.request.attachments.single.localId, 'park');
+      await send;
+      final id = container.read(currentGroupProvider)!.id!;
+      expect(recovery.latestOpeningDraft, isNull);
+      expect(afterMessage!.single.request.text, request.text);
+      expect(afterMessage!.single.request.attachments.single.localId, 'park');
+      expect(recovery.followUps(id).entriesForGroup(id), isEmpty);
+
+      // Simulate a process exit before the very first event. No tools, user
+      // events or duplicate messages should be written while restoring input.
+      final turn = harness.recordedTurns.single;
+      final turns = ChatTurnRepository(db);
+      await turns.interruptAbandonedTurns(recovery: recovery);
+      await turns.interruptAbandonedTurns(recovery: recovery);
+      final draft = await turns.continuationDraft(id, turn.id!);
+      expect(draft!.text.split(request.text), hasLength(2));
+      expect(draft.attachments.single.localId, 'park');
+      expect(await db.getEventsByTurn(turn.id!), isEmpty);
+      final messages = await db.getMessagesByGroup(id);
+      expect(messages.where((m) => m.isUser), hasLength(1));
+      expect(messages.where((m) => m.status == MessageStatus.interrupted),
+          hasLength(1));
+    });
+
+    test('releasing a scheduler slot never dismisses a later draft', () async {
+      final db = _createTestDatabaseHelper();
+      final focus = _SubmissionFocusNode();
+      addTearDown(focus.dispose);
+      final container = await _createContainer(
+        databaseHelper: db,
+        focusNode: focus,
+        harness: _FakeTurnHarness(databaseHelper: db, events: const []),
+      );
+      addTearDown(container.dispose);
+      final id = await db.insertGroup(ChatGroup(title: 'Queued'));
+      container.read(currentGroupProvider.notifier).state =
+          await db.getGroupById(id);
+      final runs = container.read(agentRunManagerProvider);
+      final release = Completer<void>();
+      final blockers = List.generate(
+          runs.maxConcurrentRuns,
+          (_) => runs.startDetached(execute: (_) async {
+                await release.future;
+                return AgentRunOutcome.completed;
+              }));
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await Future.wait(blockers.map((run) => run.done));
+      });
+      final send = container.read(chatControllerProvider).sendMessage('first');
+      expect(runs.mainTurnForGroup(id)!.phase, AgentRunPhase.queued);
+      expect(focus.dismissals, 1);
+      container.read(textControllerProvider).text = 'still editing';
+      release.complete();
+      await send;
+      expect(focus.dismissals, 1);
+      expect(container.read(textControllerProvider).text, 'still editing');
     });
 
     test('only the first nonempty request persists and names a draft group',
@@ -2363,6 +2461,7 @@ Future<ProviderContainer> _createContainer({
   required DatabaseHelper databaseHelper,
   required TurnHarness harness,
   FocusNode? focusNode,
+  ValueChanged<int>? onCreateHarness,
   SkillRuntimeService? skillRuntimeService,
   BaseLLM? llm,
   AppSettingsRepository? settingsRepository,
@@ -2382,7 +2481,10 @@ Future<ProviderContainer> _createContainer({
       appSettingsRepositoryProvider
           .overrideWith((ref) => resolvedSettingsRepository),
       chatServiceProvider.overrideWith((ref) => ChatService(llm: resolvedLlm)),
-      turnHarnessFactoryProvider.overrideWith((ref) => (_) => harness),
+      turnHarnessFactoryProvider.overrideWith((ref) => (id) {
+            onCreateHarness?.call(id);
+            return harness;
+          }),
       if (skillRuntimeService != null)
         skillRuntimeServiceProvider.overrideWith((ref) => skillRuntimeService),
       if (skillRuntimeService == null)

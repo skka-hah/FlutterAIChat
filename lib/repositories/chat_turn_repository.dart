@@ -320,6 +320,40 @@ class ChatTurnRepository {
           }
         }
       }
+      // A persisted turn owns its opening messages before the harness emits
+      // their events. Recover any missing suffix only into the editable draft.
+      if (id == turnId && turn.stopReason == 'app_process_interrupted') {
+        final context = turn.providerStateJson?['runtime_context'];
+        final seeds = context is Map ? context['seeded_user_messages'] : null;
+        if (seeds is List) {
+          final recorded = events
+              .where((event) =>
+                  event.groupId == groupId &&
+                  event.turnId == id &&
+                  event.eventType == ChatEventType.userMessage &&
+                  event.userMessageKind == ChatEventUserMessageKind.start)
+              .map((event) => event.payloadJson?['messageId'])
+              .toSet();
+          for (final seed in seeds.whereType<Map>()) {
+            final messageId = seed['messageId'];
+            if (messageId is! int ||
+                seed['kind'] != ChatEventUserMessageKind.start.name ||
+                !recorded.add(messageId)) {
+              continue;
+            }
+            final text = seed['text'];
+            if (text is String && text.trim().isNotEmpty) {
+              inputs.add(text.trim());
+            }
+            for (final file in ChatRecoveryRepository.readPhotos({
+              'photos': seed['attachments'],
+            })) {
+              attachments[file.localId] = file;
+            }
+            hasStart = true;
+          }
+        }
+      }
       steps.addAll(await _storage.getTurnSteps(id));
     }
     if (!hasStart && turn.userInput.trim().isNotEmpty) {

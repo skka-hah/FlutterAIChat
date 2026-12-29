@@ -196,6 +196,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     var runtime = _ref.read(currentSessionRuntimeConfigProvider);
     final prompt = _ref.read(systemPromptProvider);
     var groupId = group.id;
+    PendingFollowUpRequest? opening;
     if (groupId == null) {
       final pending = _draftFollowUps[group.createdAt];
       if (pending != null) {
@@ -209,6 +210,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       final draft =
           _ref.read(draftFollowUpDispatchQueueProvider(group.createdAt));
       _draftFollowUps[group.createdAt] = draft;
+      final primary = draft.trackPrimarySend(null, request);
+      _ref.read(focusNodeProvider).unfocus();
       _sendState(null).setPhase(ChatSendPhase.preparing);
       try {
         final db = _ref.read(databaseProvider);
@@ -224,18 +227,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           _ref.read(currentGroupProvider.notifier).state =
               persisted.copyWith(id: groupId);
         }
-        for (final followUp in draft.takeAllForNextTurn(null)) {
-          _ref.read(followUpDispatchQueueProvider(groupId)).enqueue(
-            groupId: groupId,
-            request: followUp.request,
-            runtime: (
-              runtime: followUp.runtime?.runtime?.copyWith(groupId: groupId),
-              prompt: followUp.runtime?.prompt,
-            ),
-          );
-        }
+        opening = draft.promoteDraft(
+          groupId: groupId,
+          destination: _ref.read(followUpDispatchQueueProvider(groupId)),
+          primary: primary,
+        );
         unawaited(_loadGroups());
       } catch (_) {
+        draft.reject([primary]);
         draft.endPending(null, cancelled: false);
         rethrow;
       } finally {
@@ -246,6 +245,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     await _dispatchToGroup(
       request,
       groupId: groupId,
+      opening: opening,
       runtime: runtime,
       prompt: prompt,
       scheduleAutoSummary: scheduleAutoSummary,
@@ -258,12 +258,17 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required SessionRuntimeConfig? runtime,
     required String? prompt,
     required VoidCallback scheduleAutoSummary,
+    PendingFollowUpRequest? opening,
     List<PendingFollowUpRequest> batch = const [],
   }) async {
     final pending = _ref.read(followUpDispatchQueueProvider(groupId));
     if (_interactionClaims.contains(groupId) ||
         _runs.mainTurnForGroup(groupId) != null) {
       // Draining already claimed a batch. Never enqueue its merged copy.
+      if (opening != null) {
+        pending.reject([opening]);
+        return;
+      }
       if (batch.isNotEmpty) {
         pending.reject(batch);
         return;
@@ -282,10 +287,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           _sendState(groupId).setPhase(ChatSendPhase.preparing);
           await _executeSend(request,
               run: run,
-              isQueuedFollowUp: batch.isNotEmpty,
-              onPrimaryInputPersisted:
+              onTurnStarted: () => pending.acknowledge(receipts),
+              onSavedCancellation:
                   batch.isEmpty ? () => pending.acknowledge(receipts) : null,
-              onTurnStarted: () => pending.acknowledge(batch),
               runtime: runtime,
               prompt: prompt,
               scheduleAutoSummary: scheduleAutoSummary);
@@ -293,7 +297,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         })!;
     if (batch.isEmpty) {
       // The scheduler starts executors in a microtask after reservation.
-      receipts.add(pending.trackPrimarySend(groupId, request));
+      receipts.add(opening ?? pending.trackPrimarySend(groupId, request));
+      // Never dismiss a new editor when a queued executor finally gets a slot.
+      if (opening == null && _ref.read(currentGroupProvider)?.id == groupId) {
+        _ref.read(focusNodeProvider).unfocus();
+      }
     }
     _sendState(groupId).setPhase(ChatSendPhase.queued);
     final AgentRunOutcome outcome;
@@ -347,9 +355,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
   Future<void> _executeSend(
     SendMessageRequest request, {
     required AgentRun run,
-    required bool isQueuedFollowUp,
-    required VoidCallback? onPrimaryInputPersisted,
     required VoidCallback onTurnStarted,
+    required VoidCallback? onSavedCancellation,
     required SessionRuntimeConfig? runtime,
     required String? prompt,
     required VoidCallback scheduleAutoSummary,
@@ -409,12 +416,6 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         );
         return;
       }
-    }
-    // A queued send can start minutes after submission, while the user is
-    // typing a new draft. It must not dismiss that draft's keyboard.
-    if (!isQueuedFollowUp &&
-        _ref.read(currentGroupProvider)?.id == currentGroupId) {
-      _ref.read(focusNodeProvider).unfocus();
     }
     Logger.d(
       _tag,
@@ -526,12 +527,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         }
       }
 
-      onPrimaryInputPersisted?.call();
       if (run.isCancellationRequested) {
         await _projectCancelledTurnOutcome(
           groupId: currentGroupId,
           assistantMessageId: null,
         );
+        // An explicit stop is terminal once the original input and its stop
+        // marker are visible. Unsent additions still need their own receipts.
+        onSavedCancellation?.call();
         _sendState(currentGroupId).update(
           isGenerating: false,
           phase: ChatSendPhase.idle,

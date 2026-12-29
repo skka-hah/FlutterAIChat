@@ -673,10 +673,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
         allowUnsupportedImageInputAttempt: allowUnsupportedImageInputAttempt,
       );
       try {
-        // A saved local conversation synchronously hands the request to its
-        // queue or reserves a turn. Keep its recovery record ahead of clearing
-        // the editor checkpoint.
-        final reserved = !isRemote && sendingGroup?.id != null
+        // Local sends checkpoint the input before the first database await,
+        // including while a new conversation is still waiting for its ID.
+        final reserved = !isRemote && sendingGroup != null
             ? chatController.sendMessageRequest(request)
             : null;
         textController.clear();
@@ -696,7 +695,16 @@ class _ChatInputState extends ConsumerState<ChatInput>
       } catch (error, stackTrace) {
         Logger.e('ChatInput', 'send message request failed', error);
         Logger.e('ChatInput', 'send message request stack trace', stackTrace);
-        submission.restoreIfEmpty();
+        final retained = ownsDraft() &&
+            sendingGroup != null &&
+            sendingGroup.isLocal &&
+            sendingGroup.id == null &&
+            ref
+                .read(
+                    draftFollowUpDispatchQueueProvider(sendingGroup.createdAt))
+                .entriesForGroup(null)
+                .any((item) => identical(item.request, request));
+        if (!retained) submission.restoreIfEmpty();
         if (!ownsDraft() || !submission.isLatest) return;
         messenger
           ..hideCurrentSnackBar()

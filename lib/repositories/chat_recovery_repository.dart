@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat/send_message_request.dart';
 import '../services/follow_up_dispatch_queue.dart';
+import '../services/session_runtime_config_service.dart';
 import '../utils/logger.dart';
 
 /// Best-effort UI checkpoints only. No checkpoint is an executable request,
@@ -93,11 +94,44 @@ class ChatRecoveryRepository {
     }
   }
 
+  /// A draft has no database ID yet. Keep overlapping first sends separate.
+  FollowUpDispatchQueue draftFollowUps(DateTime owner) => _queue(
+        null,
+        SessionRuntimeConfigService.draftGroupId,
+        '${owner.microsecondsSinceEpoch}.followUps',
+      );
+
+  /// Only a local draft can display these receipts after a process restart.
+  DateTime? get latestOpeningDraft {
+    final prefix = _key(SessionRuntimeConfigService.draftGroupId, '');
+    const suffix = '.followUps';
+    int? latest;
+    for (final key in _preferences?.getKeys() ?? const <String>{}) {
+      if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue;
+      final name = key.substring(prefix.length);
+      if (name.length <= suffix.length) continue;
+      final micros =
+          int.tryParse(name.substring(0, name.length - suffix.length));
+      if (micros == null ||
+          micros < 0 ||
+          micros > 8640000000000000 ||
+          (latest != null && micros <= latest)) {
+        continue;
+      }
+      final entries =
+          read(SessionRuntimeConfigService.draftGroupId, name)?['entries'];
+      if (entries is List && entries.isNotEmpty) latest = micros;
+    }
+    return latest == null ? null : DateTime.fromMicrosecondsSinceEpoch(latest);
+  }
+
   /// Restore unsent input into a non-dispatchable state. A crash between a
   /// database append and acknowledgement must never replay tools or input.
-  FollowUpDispatchQueue followUps(int id) {
+  FollowUpDispatchQueue followUps(int id) => _queue(id, id, 'followUps');
+
+  FollowUpDispatchQueue _queue(int? id, int storageId, String name) {
     final queue = FollowUpDispatchQueue();
-    final saved = read(id, 'followUps')?['entries'];
+    final saved = read(storageId, name)?['entries'];
     if (saved is List) {
       for (final item in saved.whereType<Map<String, dynamic>>()) {
         final text = item['text'];
@@ -121,7 +155,7 @@ class ChatRecoveryRepository {
               if (entry.isPrimary) 'primary': true,
             },
       ];
-      write(id, 'followUps', entries.isEmpty ? null : {'entries': entries});
+      write(storageId, name, entries.isEmpty ? null : {'entries': entries});
     });
     return queue;
   }

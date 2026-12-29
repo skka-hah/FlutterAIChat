@@ -140,11 +140,12 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final latestGroup = await _latestVisibleGroup();
       if (selection != _selectionVersion) return;
 
-      final pendingDraft = _ref
-          .read(chatRecoveryRepositoryProvider)
-          .read(SessionRuntimeConfigService.draftGroupId, 'draft');
-      if (pendingDraft != null) {
-        await _createDraft(localAgentBackendId);
+      final recovery = _ref.read(chatRecoveryRepositoryProvider);
+      final opening = recovery.latestOpeningDraft;
+      if (opening != null ||
+          recovery.read(SessionRuntimeConfigService.draftGroupId, 'draft') !=
+              null) {
+        await _createDraft(localAgentBackendId, createdAt: opening);
       } else if (latestGroup != null) {
         final now = DateTime.now();
         final lastMessageTime = latestGroup.lastMessageAt;
@@ -170,10 +171,11 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> createNewGroup() =>
       _createDraft(_defaultBackendId?.call() ?? localAgentBackendId);
 
-  Future<void> _createDraft(String backendId) {
+  Future<void> _createDraft(String backendId, {DateTime? createdAt}) {
     final groups = _ref.read(groupsProvider);
     final previous = _ref.read(currentGroupProvider);
     final newGroup = ChatGroup(
+      createdAt: createdAt,
       title: '新对话 ${groups.length + 1}',
       systemPrompt: (previous == null || previous.isLocal) &&
               backendId == localAgentBackendId

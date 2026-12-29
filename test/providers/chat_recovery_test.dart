@@ -119,6 +119,41 @@ void main() {
     expect(scope.read(textControllerProvider).text, '等待首轮保存');
   });
 
+  test(
+      'an opening checkpoint survives newer typing without dispatch or cross-draft transfer',
+      () {
+    final owner = ChatGroup(title: 'Draft');
+    select(owner);
+    final draft =
+        scope.read(draftFollowUpDispatchQueueProvider(owner.createdAt));
+    draft.trackPrimarySend(null, const SendMessageRequest(text: 'First'));
+    draft.enqueue(
+        groupId: null, request: const SendMessageRequest(text: 'Second'));
+    scope.read(textControllerProvider).text = 'Newer draft';
+    restart(owner);
+    final recovery = scope.read(chatRecoveryRepositoryProvider);
+    expect(recovery.latestOpeningDraft, owner.createdAt);
+    expect(scope.read(textControllerProvider).text, 'Newer draft');
+    final reloaded =
+        scope.read(draftFollowUpDispatchQueueProvider(owner.createdAt));
+    expect(reloaded.entriesForGroup(null).map((item) => item.request.text),
+        ['First', 'Second']);
+    expect(reloaded.pendingCountForGroup(null), 0);
+    final unrelated = scope.read(draftFollowUpDispatchQueueProvider(
+        owner.createdAt.add(const Duration(seconds: 1))));
+    expect(unrelated.entriesForGroup(null), isEmpty);
+    final active = reloaded.trackPrimarySend(
+        null, const SendMessageRequest(text: 'Third'));
+    final destination = scope.read(followUpDispatchQueueProvider(9));
+    final promoted = reloaded.promoteDraft(
+        groupId: 9, destination: destination, primary: active);
+    destination.acknowledge([promoted]);
+    expect(recovery.latestOpeningDraft, isNull);
+    expect(destination.takeNextTurn(9), isEmpty);
+    expect(destination.entriesForGroup(9).map((item) => item.request.text),
+        ['First', 'Second']);
+  });
+
   test('a fresh install queues by default and remembers the chosen mode',
       () async {
     expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
