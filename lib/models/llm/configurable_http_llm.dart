@@ -952,8 +952,10 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
   }
 
   ApiStyle _resolveApiStyle(LLMConfig runtimeConfig) {
-    return runtimeConfig.apiStyle ??
-        _protocolResolver.resolveStyle(runtimeConfig.apiUrl);
+    return _protocolResolver.resolveStyle(
+      runtimeConfig.apiUrl,
+      configuredStyle: runtimeConfig.apiStyle,
+    );
   }
 
   _RequestTraceContext _requestTraceContext({
@@ -1125,7 +1127,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     Duration? timeout,
   }) async {
     final effectiveTimeout = timeout ?? _requestTimeout;
-    final apiStyle = _protocolResolver.resolveStyle(runtimeConfig.apiUrl);
+    final apiStyle = _resolveApiStyle(runtimeConfig);
     final adapter = _adapterFor(apiStyle);
     final modelName = _resolveModelName(runtimeConfig, config);
     final purpose = switch (requestLabel) {

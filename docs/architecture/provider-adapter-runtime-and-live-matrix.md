@@ -28,10 +28,10 @@
 
 ## 会话绑定与协议选择
 
-- 主规划请求优先使用 `runtimeConfigOverride`。缺省时读取应用设置。会话绑定的配置由 [SessionLlmConfigResolver](../../lib/services/session_llm_config_resolver.dart) 解析。规划器优先使用配置的 `apiStyle`，缺省时由 [ApiProtocolResolver](../../lib/models/llm/api_protocol_resolver.dart) 识别 URL 路径。没有明确协议后缀时解析为 `responses`。
+- 主规划请求优先使用 `runtimeConfigOverride`。缺省时读取应用设置。会话绑定的配置由 [SessionLlmConfigResolver](../../lib/services/session_llm_config_resolver.dart) 解析。
+- [ApiProtocolResolver](../../lib/models/llm/api_protocol_resolver.dart) 为主规划、辅助文本、模型目录和[连接探测](../../lib/services/llm_model_test_service.dart)统一解析协议。已保存的 `apiStyle` 优先。缺省时识别 URL 路径中的协议后缀，没有已知后缀时使用 `responses`。流式传输、SDK 非流式传输和探测从同一规则构造请求路径，保留网关前缀。已知后缀与所选协议不同时按所选协议置换后缀。Anthropic Messages 在既有 `/v1` 之后追加 `/messages`。
 - `ConfigurableHttpLLM` 会检查实际请求协议与当前轮的协议是否一致。助手快照也须匹配当前协议。禁止遇到不匹配就丢弃快照、忽略工具结果或换用其他提供方重新发送。
 - 摘要、网页处理等辅助文本任务复用适配器和运行时。`_resolveSideRuntimeConfigFor` 优先使用 `sideRuntimeConfigOverride`，其次是主执行配置和应用设置。自动压缩与手动压缩需遵守[会话摘要的绑定规则](session-context-management.md)。
-- 辅助文本请求 `_runSideModelTextTask` 和[模型探测](../../lib/services/llm_model_test_service.dart) 直接按 URL 推断协议。只配置通用 Base URL、另行指定 `apiStyle` 时，这些路径可能与主规划请求不同。核验兼容性时要分别检查主请求、辅助请求和探测实际使用的协议。
 
 ## 模型能力与预算
 
@@ -58,7 +58,7 @@
 
 修改真实请求、适配器、运行时或协议选择时，应按以下顺序核验。默认离线测试不得依赖凭据或外网。
 
-1. 先跑 [ConfigurableHttpLLM 契约测试](../../test/models/llm/configurable_http_llm_test.dart)，再按变更补充 [SDK 适配器测试](../../test/models/llm/adapters/)和[运行时测试](../../test/models/llm/runtime/)。检查实际请求路径、请求体、数据流和错误处理。
+1. 先跑 [ConfigurableHttpLLM 契约测试](../../test/models/llm/configurable_http_llm_test.dart)，再按变更补充 [SDK 适配器测试](../../test/models/llm/adapters/)和[运行时测试](../../test/models/llm/runtime/)。对照三种协议在通用地址或不同协议后缀下的本机 HTTP 回环，核对主规划、摘要、网页处理和探测的实际请求路径、认证头及请求体。协议与当前轮次绑定不一致时应在发出请求前拒绝。
 2. 用 [live 脚本](../../scripts/run_live_llm_contract_tests.sh) 选择每种受影响协议的真实上游。脚本运行 [headless 集成测试](../../test/integration/chat_send_live/)。例如 `bash scripts/run_live_llm_contract_tests.sh --api-style chat-completions minimax-openai`。每个 `--api-style` 仅作用于紧随的提供方 ID。外部配置文件通过 `LIVE_LLM_LOCAL_DEFAULTS_PATH` 指定。
 3. 独立检查首轮决策解析、工具调用与结果配对、追加回放和最终交付。普通文本通路成功不能覆盖工具回合、非流式摘要和待决交互。握手失败、超时与真实返回格式异常必须单独定位，按[日志约束](logging.md)保留脱敏证据。
 

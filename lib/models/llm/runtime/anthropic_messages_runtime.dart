@@ -79,7 +79,7 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
         .send(
           http.AbortableRequest(
             'POST',
-            ApiProtocolResolver().buildRequestUri(
+            const ApiProtocolResolver().buildRequestUri(
               runtimeConfig.apiUrl,
               ApiStyle.anthropicMessages,
             ),
@@ -181,25 +181,13 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     return anthropic.AnthropicClient(
       config: anthropic.AnthropicConfig(
         authProvider: anthropic.ApiKeyProvider(runtimeConfig.apiKey),
-        baseUrl: _normalizeBaseUrl(runtimeConfig.apiUrl),
+        baseUrl: const ApiProtocolResolver().buildSdkBaseUrl(
+          runtimeConfig.apiUrl,
+          ApiStyle.anthropicMessages,
+        ),
         timeout: timeout,
       ),
       httpClient: _httpClient,
     );
-  }
-
-  String _normalizeBaseUrl(String apiUrl) {
-    final uri = Uri.parse(apiUrl.trim());
-    if (uri.path.endsWith('/v1/messages')) {
-      final basePath = uri.path.substring(
-        0,
-        uri.path.length - '/v1/messages'.length,
-      );
-      return uri
-          .replace(path: basePath, query: null, fragment: null)
-          .toString()
-          .replaceFirst(RegExp(r'/$'), '');
-    }
-    return apiUrl.trim().replaceFirst(RegExp(r'/$'), '');
   }
 }

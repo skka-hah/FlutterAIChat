@@ -20,8 +20,10 @@ class SessionLlmConfigResolver {
     if (!_settingsRepository.canUseModelForChat(provider, model)) {
       throw StateError('当前模型不适用于对话，请切换模型');
     }
-    final apiStyle = provider.apiStyle ??
-        const ApiProtocolResolver().resolveStyle(provider.baseUrl);
+    final apiStyle = const ApiProtocolResolver().resolveStyle(
+      provider.baseUrl,
+      configuredStyle: provider.apiStyle,
+    );
 
     return LLMConfig(
       apiKey: provider.apiKey,

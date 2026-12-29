@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
@@ -18,6 +19,7 @@ import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/llm_request_purpose.dart';
 import 'package:ai_chat/models/llm/llm_request_options.dart';
+import 'package:ai_chat/models/llm/planner_invariant_validator.dart';
 import 'package:ai_chat/models/llm/model_capability_override.dart';
 import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
@@ -34,6 +36,7 @@ import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -101,6 +104,143 @@ void main() {
         'https://api.example.com/v1/messages',
       );
     });
+  });
+
+  group('configured protocol over the real SDK request path', () {
+    for (final style in ApiStyle.values) {
+      for (final conflictingSuffix in [false, true]) {
+        test(
+            '${style.name} with ${conflictingSuffix ? 'another endpoint' : 'a generic prefix'}',
+            () {
+          return HttpOverrides.runWithHttpOverrides(() async {
+            final requests = <({
+              String method,
+              String path,
+              String? bearer,
+              String? anthropicKey,
+              Map<String, dynamic> payload,
+            })>[];
+            final server =
+                await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+            addTearDown(() => server.close(force: true));
+            final probeClient = http.Client();
+            addTearDown(probeClient.close);
+            server.listen((request) async {
+              final payload =
+                  jsonDecode(await utf8.decoder.bind(request).join())
+                      as Map<String, dynamic>;
+              requests.add((
+                method: request.method,
+                path: request.uri.path,
+                bearer: request.headers.value('authorization'),
+                anthropicKey: request.headers.value('x-api-key'),
+                payload: payload,
+              ));
+              request.response.headers.contentType = ContentType.json;
+              request.response.write(jsonEncode(_loopbackResponse(style)));
+              await request.response.close();
+            });
+            const prefix = '/gateway/tenant/v1';
+            final otherSuffix = style == ApiStyle.responses
+                ? '/chat/completions/'
+                : '/responses/';
+            final endpoint =
+                'http://127.0.0.1:${server.port}$prefix${conflictingSuffix ? otherSuffix : '/'}';
+            final expectedPath = prefix +
+                switch (style) {
+                  ApiStyle.chatCompletions => '/chat/completions',
+                  ApiStyle.responses => '/responses',
+                  ApiStyle.anthropicMessages => '/messages',
+                };
+            const model =
+                LlmProviderModel(id: 'fixture-model', name: 'Fixture');
+            final runtime = LLMConfig(
+              apiUrl: endpoint,
+              apiKey: 'loopback-test',
+              model: model.id,
+              apiStyle: style,
+            );
+            final llm = await _buildLlm(
+              baseUrl: endpoint,
+              mainFlowNetworkRetryAttempts: 1,
+            );
+            final config = ChatConfig(
+              systemPrompt: '',
+              runtimeConfigOverride: runtime,
+              sideRuntimeConfigOverride: runtime,
+            );
+            await expectLater(
+              llm.planTurnDecision(
+                carriers: const [SyntheticCarrier.user('Synthetic prompt')],
+                activeApiStyle: (style == ApiStyle.responses
+                        ? ApiStyle.chatCompletions
+                        : ApiStyle.responses)
+                    .toChatTurnProviderStyle(),
+                currentTurnRunning: true,
+                config: config,
+                availableTools: const [],
+              ),
+              throwsA(isA<InconsistentProviderStateError>()),
+            );
+            expect(requests, isEmpty);
+            final decision = await llm.planTurnDecision(
+              carriers: const [SyntheticCarrier.user('Synthetic prompt')],
+              activeApiStyle: style.toChatTurnProviderStyle(),
+              currentTurnRunning: true,
+              config: config,
+              availableTools: const [],
+            );
+            expect(decision?.assistantMessage, 'pong');
+            expect(
+                await llm.summarizeConversationWithConfig(
+                  [
+                    ChatMessage(
+                        text: 'Synthetic history', role: MessageRole.user)
+                  ],
+                  config: config,
+                ),
+                'pong');
+            expect(
+                await llm.processWebpageContentWithConfig(
+                  webpageContent: 'Synthetic page excerpt',
+                  prompt: 'Extract the answer',
+                  config: config,
+                ),
+                'pong');
+            expect(
+                await LlmModelTestService(httpClient: probeClient).testModel(
+                  provider: LlmProviderConfig(
+                    id: 'loopback',
+                    name: 'Loopback',
+                    apiKey: runtime.apiKey,
+                    baseUrl: endpoint,
+                    apiStyle: style,
+                    models: const [model],
+                  ),
+                  model: model,
+                ),
+                'pong');
+
+            expect(requests.map((r) => r.method), everyElement('POST'));
+            expect(requests.map((r) => r.path), List.filled(4, expectedPath));
+            for (final request in requests) {
+              final anthropic = style == ApiStyle.anthropicMessages;
+              expect(
+                  request.bearer, anthropic ? isNull : 'Bearer loopback-test');
+              expect(
+                  request.anthropicKey, anthropic ? 'loopback-test' : isNull);
+              expect(request.payload['model'], model.id);
+              expect(
+                  request.payload.keys,
+                  contains(
+                    style == ApiStyle.responses ? 'input' : 'messages',
+                  ));
+              expect(request.payload['tools'], isNull);
+            }
+          }, _LoopbackHttpOverrides());
+        });
+      }
+    }
   });
 
   group('ConfigurableHttpLLM.planTurnDecision', () {
@@ -3179,6 +3319,51 @@ void main() {
     });
   });
 }
+
+class _LoopbackHttpOverrides extends HttpOverrides {}
+
+Map<String, dynamic> _loopbackResponse(ApiStyle style) => switch (style) {
+      ApiStyle.chatCompletions => {
+          'id': 'chat_fixture',
+          'object': 'chat.completion',
+          'created': 1,
+          'model': 'fixture-model',
+          'choices': [
+            {
+              'index': 0,
+              'message': {'role': 'assistant', 'content': 'pong'},
+              'finish_reason': 'stop',
+            },
+          ],
+        },
+      ApiStyle.responses => {
+          'id': 'resp_fixture',
+          'object': 'response',
+          'status': 'completed',
+          'output': [
+            {
+              'id': 'msg_fixture',
+              'type': 'message',
+              'role': 'assistant',
+              'status': 'completed',
+              'content': [
+                {'type': 'output_text', 'text': 'pong', 'annotations': []},
+              ],
+            },
+          ],
+        },
+      ApiStyle.anthropicMessages => {
+          'id': 'msg_fixture',
+          'type': 'message',
+          'role': 'assistant',
+          'model': 'fixture-model',
+          'content': [
+            {'type': 'text', 'text': 'pong'},
+          ],
+          'stop_reason': 'end_turn',
+          'usage': {'input_tokens': 1, 'output_tokens': 1},
+        },
+    };
 
 Future<ConfigurableHttpLLM> _buildLlm({
   required String baseUrl,

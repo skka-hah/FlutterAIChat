@@ -220,8 +220,10 @@ class LlmModelDiscoveryService {
     }
   }
 
-  ApiStyle _style(LlmProviderConfig provider) =>
-      provider.apiStyle ?? _protocolResolver.resolveStyle(provider.baseUrl);
+  ApiStyle _style(LlmProviderConfig provider) => _protocolResolver.resolveStyle(
+        provider.baseUrl,
+        configuredStyle: provider.apiStyle,
+      );
 
   Uri _buildModelsUri(LlmProviderConfig provider) {
     final uri = _protocolResolver.buildModelsUri(provider.baseUrl);

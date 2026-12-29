@@ -94,7 +94,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         .send(
           http.AbortableRequest(
             'POST',
-            ApiProtocolResolver().buildRequestUri(
+            const ApiProtocolResolver().buildRequestUri(
               runtimeConfig.apiUrl,
               ApiStyle.responses,
             ),
@@ -178,21 +178,6 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     );
   }
 
-  String _normalizeBaseUrl(String apiUrl) {
-    final uri = Uri.parse(apiUrl.trim());
-    if (uri.path.endsWith('/responses')) {
-      final basePath = uri.path.substring(
-        0,
-        uri.path.length - '/responses'.length,
-      );
-      return uri
-          .replace(path: basePath, query: null, fragment: null)
-          .toString()
-          .replaceFirst(RegExp(r'/$'), '');
-    }
-    return apiUrl.trim().replaceFirst(RegExp(r'/$'), '');
-  }
-
   oai.OpenAIClient _buildClient(
     LLMConfig runtimeConfig, {
     required Duration timeout,
@@ -200,7 +185,10 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     return oai.OpenAIClient(
       config: oai.OpenAIConfig(
         authProvider: oai.ApiKeyProvider(runtimeConfig.apiKey),
-        baseUrl: _normalizeBaseUrl(runtimeConfig.apiUrl),
+        baseUrl: const ApiProtocolResolver().buildSdkBaseUrl(
+          runtimeConfig.apiUrl,
+          ApiStyle.responses,
+        ),
         timeout: timeout,
       ),
       httpClient: _SdkCompatibleResponsesHttpClient(
