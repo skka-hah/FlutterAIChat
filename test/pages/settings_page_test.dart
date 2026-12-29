@@ -26,6 +26,7 @@ import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
 import 'package:flutter/material.dart';
@@ -639,6 +640,72 @@ void main() {
 
     expect(
         find.byKey(const ValueKey('settings-row-shell-模型管理')), findsOneWidget);
+  });
+
+  testWidgets('settings manages image models independently of the chat model',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = await _buildRepository();
+    await repository.getProviders();
+    await repository.appendProviderModels(
+        providerId: 'aigocode',
+        buildAdditions: (_) => const [
+              LlmProviderModel(
+                  id: 'gpt-image-2', name: '', supportsImageGeneration: true),
+            ]);
+    await _pumpSettingsPage(tester, repository: repository);
+    await tester.ensureVisible(find.text('生图模型'));
+    await tester.tap(find.text('生图模型'));
+    await _settle(tester);
+    expect(find.text('gpt-image-2'), findsOneWidget);
+    expect(find.text('gpt-5.4'), findsNothing);
+    await tester.tap(find.text('gpt-image-2'));
+    await _settle(tester);
+    expect(find.text('编辑生图模型'), findsOneWidget);
+    expect(find.text('生图质量'), findsOneWidget);
+    expect(find.text('推理强度'), findsNothing);
+    expect(find.text('连接与鉴权'), findsNothing);
+    await repository.appendProviderModels(
+        providerId: 'aigocode',
+        buildAdditions: (_) =>
+            const [LlmProviderModel(id: 'new-chat-model', name: '')]);
+    final useModel = find.text('设为全局生图模型');
+    await tester.ensureVisible(useModel);
+    await tester.tap(useModel);
+    await _settle(tester);
+    expect((await repository.getSelectionState()).selectedModelId, 'gpt-5.4');
+    expect(
+        (await repository
+            .getAdditionalConfig())['image_generation.default_model_id'],
+        'gpt-image-2');
+    expect((await repository.getProviders()).single.models.map((m) => m.id),
+        ['gpt-5.4', 'gpt-5-mini', 'gpt-image-2', 'new-chat-model']);
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.text('当前使用'), findsOneWidget);
+    await tester.tap(find.text('添加生图模型'));
+    await _settle(tester);
+    final selector = find.byType(AppBottomSheetScaffold);
+    await tester
+        .tap(find.descendant(of: selector, matching: find.text('AIGoCode')));
+    await _settle(tester);
+    await tester.enterText(
+        find.widgetWithText(TextFormField, '模型 ID'), 'custom-image');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    final save = find.text('保存');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await _settle(tester);
+    expect(find.text('custom-image'), findsOneWidget);
+    expect(
+        (await repository.getProviders())
+            .single
+            .models
+            .last
+            .supportsImageGeneration,
+        isTrue);
   });
 
   testWidgets(

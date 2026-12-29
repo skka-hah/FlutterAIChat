@@ -216,6 +216,53 @@ class AppSettingsRepository {
         await _writeSelection(selection);
       });
 
+  /// Saves one model from a focused editor without replacing other catalog rows.
+  Future<LlmProviderConfig> saveProviderModel({
+    required LlmProviderConfig baseline,
+    required LlmProviderModel model,
+    required bool adding,
+  }) =>
+      _writes.run(() async {
+        final providers = [...await getProviders()];
+        final providerIndex = providers.indexWhere((p) => p.id == baseline.id);
+        if (providerIndex < 0) throw StateError('供应商已移除');
+        final current = providers[providerIndex];
+        if (current.apiKey != baseline.apiKey ||
+            current.baseUrl != baseline.baseUrl ||
+            current.apiStyle != baseline.apiStyle) {
+          throw StateError('供应商连接已更改');
+        }
+        final models = [...current.models];
+        final modelIndex = models.indexWhere((m) => m.id == model.id);
+        if (adding) {
+          if (modelIndex >= 0) throw StateError('模型已存在');
+          models.add(model);
+        } else {
+          final original =
+              baseline.models.where((m) => m.id == model.id).firstOrNull;
+          if (modelIndex < 0 ||
+              original == null ||
+              jsonEncode(models[modelIndex].toJson()) !=
+                  jsonEncode(original.toJson())) {
+            throw StateError('模型已更改');
+          }
+          models[modelIndex] = model;
+        }
+        final updated = LlmProviderConfig(
+          id: current.id,
+          name: current.name,
+          apiKey: current.apiKey,
+          baseUrl: current.baseUrl,
+          apiStyle: current.apiStyle,
+          models: models,
+          sideModelId: current.sideModelId,
+        );
+        providers[providerIndex] = updated;
+        if (!await _writeProviders(providers)) throw StateError('未能保存模型');
+        await getSelectionState();
+        return updated;
+      });
+
   /// Writes a checkpoint only while its target provider is still saved.
   Future<bool> saveModelRecommendationCheckpoint(
           String providerId, ModelRecommendationCheckpoint checkpoint) =>
@@ -580,31 +627,29 @@ class AppSettingsRepository {
   Future<void> saveAdditionalConfigValue({
     required String key,
     required String? value,
-  }) async {
-    final config = _readStoredAdditionalConfig();
-    final trimmedKey = key.trim();
-    final trimmedValue = value?.trim();
-    if (trimmedValue == null || trimmedValue.isEmpty) {
-      config.remove(trimmedKey);
-    } else {
-      config[trimmedKey] = trimmedValue;
-    }
-    await _writeStoredAdditionalConfig(config);
-  }
+  }) =>
+      _writes.run(() async {
+        final config = _readStoredAdditionalConfig();
+        final trimmedKey = key.trim();
+        final trimmedValue = value?.trim();
+        if (trimmedValue == null || trimmedValue.isEmpty) {
+          config.remove(trimmedKey);
+        } else {
+          config[trimmedKey] = trimmedValue;
+        }
+        await _writeStoredAdditionalConfig(config);
+      });
 
   Future<void> saveImageGenerationSelection({
     required String providerId,
     required String modelId,
-  }) async {
-    await saveAdditionalConfigValue(
-      key: 'image_generation.default_provider_id',
-      value: providerId,
-    );
-    await saveAdditionalConfigValue(
-      key: 'image_generation.default_model_id',
-      value: modelId,
-    );
-  }
+  }) =>
+      _writes.run(() async {
+        final config = _readStoredAdditionalConfig()
+          ..['image_generation.default_provider_id'] = providerId.trim()
+          ..['image_generation.default_model_id'] = modelId.trim();
+        await _writeStoredAdditionalConfig(config);
+      });
 
   Future<LLMConfig> getLlmConfig() async {
     final providers = await getProviders();

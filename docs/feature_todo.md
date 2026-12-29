@@ -42,4 +42,4 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | 对话分支 | [新建分支草稿](superpowers/plans/2026-12-29-chat-branch-draft.md)支持引用本地已完成普通问答中的提问或回答。真机键盘、读屏和发送后上下文仍待核对。 |
 | 多会话并行 | [AgentRunManager](../lib/services/agent_run_manager.dart) 按会话保留主任务。切换会话时执行继续，同一会话的补充可排队或引导当前任务。 |
 | 按会话选择模型 | [会话运行时配置](../lib/services/session_runtime_config_service.dart) 按会话保存提供方和模型选择。新会话可使用全局默认值。 |
-| 生图 | [generate_image](../lib/tools/handlers/generate_image_tool_handler.dart) 已接入，使用[独立生图配置](../lib/services/image_generation_config_resolver.dart)。 |
+| 生图 | [生图模型入口](../lib/pages/image_model_management_page.dart)可浏览、添加、编辑和选择生图模型。[generate_image](../lib/tools/handlers/generate_image_tool_handler.dart)使用[独立生图配置](../lib/services/image_generation_config_resolver.dart)。 |

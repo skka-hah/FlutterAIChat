@@ -42,6 +42,7 @@ import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
 import 'artifact_library_page.dart';
+import 'image_model_management_page.dart';
 import 'model_management_page.dart';
 import 'personal_tasks_page.dart';
 import 'skill_catalog_page.dart';
@@ -220,6 +221,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
       ),
     );
+    if (!mounted) return;
+    ref.invalidate(chatModelSelectionProvider);
+    await _loadSettings();
+  }
+
+  Future<void> _openImageModels() async {
+    final repository = ref.read(appSettingsRepositoryProvider);
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ImageModelManagementPage(repository: repository),
+    ));
     if (!mounted) return;
     ref.invalidate(chatModelSelectionProvider);
     await _loadSettings();
@@ -507,6 +518,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         title: '模型管理',
                         leading: const Icon(Icons.tune_rounded),
                         onTap: _openModelManagement,
+                        trailing: const SizedBox.shrink(),
+                      ),
+                      SettingsRow(
+                        title: '生图模型',
+                        leading: const Icon(Icons.image_outlined),
+                        onTap: _openImageModels,
                         trailing: const SizedBox.shrink(),
                       ),
                     ],
