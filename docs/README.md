@@ -18,6 +18,7 @@
 
 ## 双产品与实验
 
+- [架构与体验评审清单](superpowers/plans/2026-12-29-architecture-and-diagnostics.md)汇总复现依据、优化顺序、诊断方案与未验收项。
 - Android 的 Standard 与 Labs 入口、专属能力与授权规则见[双产品设计](superpowers/specs/2026-12-27-standard-labs-architecture.md)。[分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)记录尚未完成的 OS Agent 工作。[验收记录](superpowers/plans/2026-12-27-standard-labs-verification.md)区分包名切换前后的结果。
 - Labs 的 [DSH 端内宿主](superpowers/plans/2026-11-28-dsh-android-host-plan.md)有单独的准备和验证步骤。远端 DSH、端内运行时和普通 DeepSeek 模型配置是不同入口。
 - 远端连接先看[会话后端测试](../test/services/dsh_session_backend_test.dart)和[投影测试](../test/services/dsh_projection_test.dart)。[Gateway 探针](../scripts/probe_dsh_gateway.dart)会在目标宿主创建真实会话。仅对受控宿主使用，`reply` 和 `stop` 模式还会发送真实请求。
