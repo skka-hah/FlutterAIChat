@@ -657,20 +657,24 @@ class _ChatInputState extends ConsumerState<ChatInput>
       _lastSubmitted = DateTime.now();
       final submission =
           ref.read(activeComposerDraftProvider).beginSubmission();
+      final request = SendMessageRequest(
+        text: pendingText,
+        attachments: pendingAttachments,
+        dispatchMode: followUp ?? SendMessageDispatchMode.steer,
+        allowUnsupportedImageInputAttempt: allowUnsupportedImageInputAttempt,
+      );
       try {
+        // A saved local conversation synchronously hands the request to its
+        // queue or reserves a turn. Keep its recovery record ahead of clearing
+        // the editor checkpoint.
+        final reserved = !isRemote && sendingGroup?.id != null
+            ? chatController.sendMessageRequest(request)
+            : null;
         textController.clear();
         ref.read(composerDocumentControllerProvider).setPlainText('');
         ref.read(composerAttachmentsProvider.notifier).state =
             const <ChatAttachment>[];
-        await chatController.sendMessageRequest(
-          SendMessageRequest(
-            text: pendingText,
-            attachments: pendingAttachments,
-            dispatchMode: followUp ?? SendMessageDispatchMode.steer,
-            allowUnsupportedImageInputAttempt:
-                allowUnsupportedImageInputAttempt,
-          ),
-        );
+        await (reserved ?? chatController.sendMessageRequest(request));
         Logger.runtime(
           'ChatInput',
           'sendMessageRequest completed',
@@ -1115,8 +1119,8 @@ class _ChatInputState extends ConsumerState<ChatInput>
       container: true,
       label: '聊天输入停靠区',
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-            spacing.md, spacing.xxs, spacing.md, bottomGap),
+        padding:
+            EdgeInsets.fromLTRB(spacing.md, spacing.xxs, spacing.md, bottomGap),
         child: LayoutBuilder(builder: (context, constraints) {
           // Always leave a full tap target for the newest queued message
           // when a small keyboard and attachments compete for vertical space.

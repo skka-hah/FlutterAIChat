@@ -43,6 +43,12 @@
 - [QuestionCheckpoint](../../lib/services/question_checkpoint.dart) 的合并表单只用于交互。回答或明确跳过后，原请求逐项写回 `ChatTurnStep.resultJson` 和交互事件。禁止把合并后的表单 ID 作为新的工具调用 ID。
 - 已停止或进程中断的历史走[只读投影](../../lib/services/interrupted_turn_context.dart)，不重放未闭合的原生调用链，不继承授权。
 
+## 删除范围
+
+追加规则适用于保留中的记录。删除普通问答必须验证所属本地会话、完整单轮与用户消息引用。多输入、工具链、接续轮及活跃会话不得拆删。存储同时移除对应消息、附件引用、轮次和事件，并使相关上下文快照失效。整组删除只处理所属本地数据，禁止清扫共享工作区或代删外部服务历史。
+
+SQLite 连接必须启用外键，删除在事务内提交。Web 持久化删除意图后即从读取中排除相应记录，并按意图继续清理。已删除消息的 ID 不得重新关联旧附件。验证见[删除一致性用例](../../test/storage/question_answer_deletion_test.dart)。
+
 ## 回归入口
 
 - [协议和配对校验](../../test/models/llm/planner_invariant_validator_test.dart) 覆盖协议不匹配、运行中的等待项和已结束的未配对调用。

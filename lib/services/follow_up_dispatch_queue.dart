@@ -21,7 +21,9 @@ enum FollowUpStage {
 
 /// One submission, including the acknowledgement shown by its own composer.
 class PendingFollowUpRequest {
-  PendingFollowUpRequest._(this.groupId, SendMessageRequest request, this.runtime)
+  PendingFollowUpRequest._(
+      this.groupId, SendMessageRequest request, this.runtime,
+      {this.isPrimary = false})
       : _request = request,
         _stage = request.dispatchMode == SendMessageDispatchMode.steer
             ? FollowUpStage.waiting
@@ -29,6 +31,9 @@ class PendingFollowUpRequest {
 
   /// Null only until a new conversation is saved.
   final int? groupId;
+
+  /// A new turn's initial input, before the scheduler can start it.
+  final bool isPrimary;
 
   SendMessageRequest _request;
 
@@ -82,10 +87,23 @@ class FollowUpDispatchQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Preserve the initial submission while its run waits for an execution slot.
+  PendingFollowUpRequest trackPrimarySend(
+      int groupId, SendMessageRequest request) {
+    final entry =
+        PendingFollowUpRequest._(groupId, request, null, isPrimary: true)
+          .._stage = FollowUpStage.sending;
+    _entries.add(entry);
+    notifyListeners();
+    return entry;
+  }
+
   /// Restored input is editable only. Never claim or submit it automatically.
-  void recover(int groupId, SendMessageRequest request) {
-    _entries.add(PendingFollowUpRequest._(groupId, request, null)
-      .._stage = FollowUpStage.recovered);
+  void recover(int groupId, SendMessageRequest request,
+      {bool isPrimary = false}) {
+    _entries.add(
+        PendingFollowUpRequest._(groupId, request, null, isPrimary: isPrimary)
+          .._stage = FollowUpStage.recovered);
     notifyListeners();
   }
 
@@ -143,6 +161,8 @@ class FollowUpDispatchQueue extends ChangeNotifier {
         _ => entry.stage,
       };
     }
+    _entries.removeWhere(
+        (entry) => entry.isPrimary && entry.stage == FollowUpStage.sent);
     notifyListeners();
   }
 

@@ -227,14 +227,19 @@ void main() {
     expect(draft.attachments.last.documentTruncated, isTrue);
   });
 
-  test('waiting and user-cancelled tasks stay out of process recovery',
+  test(
+      'status-only waits are editable interruptions, user cancellations stay closed',
       () async {
     final id = await start();
     await turns.markAwaitingUserInteraction(id);
-    expect((await turns.interruptAbandonedTurns()).single.id, id);
-    expect(await turns.continuationDraft(group, id), isNull);
-    await turns.markCancelled(id, stopReason: 'cancelled_by_user');
-    expect(await turns.continuationDraft(group, id), isNull);
+    final cancelled = await start(request: 'A different request');
+    await turns.markCancelled(cancelled, stopReason: 'cancelled_by_user');
+
+    expect(await turns.interruptAbandonedTurns(), isEmpty);
+    expect((await turns.getTurn(id))?.stopReason, 'app_process_interrupted');
+    expect((await turns.continuationDraft(group, id))?.text,
+        '请继续上次中断的任务。\n安排周末行程');
+    expect(await turns.continuationDraft(group, cancelled), isNull);
   });
 
   test('same request text never links independent tasks or other groups',

@@ -184,9 +184,7 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
   bool _owns(PendingFollowUpRequest entry) {
     if (!mounted) return false;
     final group = ref.read(currentGroupProvider);
-    if (group == null ||
-        !group.isLocal ||
-        group.id != entry.groupId) {
+    if (group == null || !group.isLocal || group.id != entry.groupId) {
       return false;
     }
     final queue = group.id == null
@@ -231,7 +229,11 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
   @override
   Widget build(BuildContext context) {
     final spec = AppThemeSpec.of(context);
-    final entries = widget.queue.entriesForGroup(widget.groupId);
+    final entries = widget.queue
+        .entriesForGroup(widget.groupId)
+        .where(
+            (entry) => !entry.isPrimary || entry.stage != FollowUpStage.sending)
+        .toList(growable: false);
     final duration = context.motionDuration(spec.core.motion.quick);
     ref.listen(scrollToLatestRequestProvider, (_, __) => _showLatest());
     final canSteer = entries.isNotEmpty && ref.watch(_canSteer);
@@ -537,17 +539,17 @@ class _Receipt extends StatelessWidget {
         ),
       FollowUpStage.cancelled => (
           CupertinoIcons.nosign,
-          '追加已取消',
+          entry.isPrimary ? '发送已停止' : '追加已取消',
           spec.secondaryText
         ),
       FollowUpStage.failed => (
           CupertinoIcons.exclamationmark_circle,
-          '追加发送失败',
+          entry.isPrimary ? '发送失败' : '追加发送失败',
           spec.semantic.state.error
         ),
       FollowUpStage.recovered => (
           CupertinoIcons.arrow_counterclockwise,
-          '上次追加待核对',
+          entry.isPrimary ? '上次发送待核对' : '上次追加待核对',
           spec.workflowWarning
         ),
     };
@@ -606,7 +608,7 @@ class _Receipt extends StatelessWidget {
                 Icon(AppChatIcon.undo.icon, size: AppChatIcon.undo.size),
                 onRestore),
           if (recoverable)
-            _action(context, '移除追加记录',
+            _action(context, entry.isPrimary ? '移除发送记录' : '移除追加记录',
                 const Icon(CupertinoIcons.xmark, size: 16), onDismiss),
           if (!entry.canWithdraw && !recoverable) SizedBox(width: gap.md),
         ],

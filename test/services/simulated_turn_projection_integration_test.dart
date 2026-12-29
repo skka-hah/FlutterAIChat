@@ -10,6 +10,7 @@ import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/stop_verification_result.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
@@ -35,6 +36,7 @@ import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_backends/local_agent_session_backend.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
@@ -160,7 +162,8 @@ void main() {
     }
 
     for (final promote in [false, true]) {
-      test('steer interrupts only the live preview, keeping other queued input '
+      test(
+          'steer interrupts only the live preview, keeping other queued input '
           '(promote: $promote)', () async {
         final database = _createTestDatabaseHelper();
         final groupId = await database.insertGroup(ChatGroup(title: 'active'));
@@ -257,13 +260,13 @@ void main() {
         await active;
         expect(entries.first.stage, FollowUpStage.sent);
         expect(await database.getTurnsByGroup(groupId), hasLength(2));
-        expect(
-            (await database.getMessagesByGroup(groupId)).map((m) => m.text),
+        expect((await database.getMessagesByGroup(groupId)).map((m) => m.text),
             ['初始问题', '调整问题', '调整后的回答', '下轮问题', '另一个回答']);
       });
     }
 
-    test('startup recovery preserves events and restores only suspended turns',
+    test(
+        'startup recovery preserves events and restores actionable checkpoints',
         () async {
       final database = _createTestDatabaseHelper();
       final group = await database.insertGroup(ChatGroup(title: 'interrupted'));
@@ -283,6 +286,31 @@ void main() {
       final events = ChatEventRepository(database);
       await events.appendUserMessage(
           turnId: turn, groupId: group, content: 'interrupted request');
+      final stepId = await database.insertTurnStep(ChatTurnStep(
+        turnId: checkpoint,
+        stepIndex: 0,
+        providerCallId: 'call_restore_reminder',
+        toolName: 'create_reminder',
+        toolArgsJson: const {'title': 'Check packing list'},
+        status: ChatTurnStepStatus.planned,
+      ));
+      final invocation = ToolInvocation(
+        toolName: 'create_reminder',
+        arguments: const {'title': 'Check packing list'},
+        status: ToolInvocationStatus.awaitingConfirmation,
+        summary: 'Add a reminder',
+        requiresConfirmation: true,
+        stepId: stepId,
+        providerCallId: 'call_restore_reminder',
+      );
+      await events.appendToolConfirmation(
+        turnId: checkpoint,
+        groupId: waitingGroup,
+        toolName: invocation.toolName,
+        arguments: invocation.arguments,
+        summary: invocation.summary,
+        payloadJson: invocation.toJson(),
+      );
 
       final checkpoints = await repository.interruptAbandonedTurns();
       expect(checkpoints.map((turn) => turn.id), [checkpoint]);
@@ -293,11 +321,110 @@ void main() {
       expect((await repository.getTurn(checkpoint))?.status,
           ChatTurnStatus.awaitingToolConfirmation);
       await repository.interruptAbandonedTurns();
+      final card = (await database.getMessagesByGroup(waitingGroup)).single;
+      expect(card.contentType, MessageContentType.actionConfirmation);
+      expect(card.payloadJson, {
+        ...invocation.toJson(),
+        'agentTurnId': checkpoint,
+      });
+      expect((await events.listEventsByTurn(checkpoint)).single.eventType,
+          ChatEventType.assistantToolConfirmation);
       expect((await database.getMessagesByGroup(group)).single.status,
           MessageStatus.interrupted);
+
+      final container = await _createContainer(databaseHelper: database);
+      addTearDown(container.dispose);
+      final manager = container.read(agentRunManagerProvider);
+      manager.restoreSuspendedTurn(groupId: waitingGroup, turnId: checkpoint);
+      final chat = container.read(chatControllerProvider);
+      await chat.selectGroup((await database.getGroupById(waitingGroup))!);
+      final visible = container.read(activePendingToolConfirmationProvider);
+      expect(visible?.message.id, card.id);
+      await chat.cancelToolInvocation(visible!.message);
+      expect((await repository.getTurn(checkpoint))?.status,
+          ChatTurnStatus.cancelled);
+      expect(manager.mainTurnForGroup(waitingGroup), isNull);
+      expect(
+        (await events.listEventsByTurn(checkpoint))
+            .map((item) => item.eventType),
+        [ChatEventType.assistantToolConfirmation, ChatEventType.toolError],
+      );
     });
 
-    test('process recovery keeps partial text and prepares a reviewable task '
+    test(
+        'a stopped slot wait keeps the original input and newer draft editable',
+        () async {
+      final database = _createTestDatabaseHelper();
+      final group = await database.insertGroup(ChatGroup(title: 'Queued chat'));
+      final current = (await database.getGroupById(group))!;
+      final container = await _createContainer(
+        databaseHelper: database,
+        harnessFactory: (_) => throw StateError('The queued send must not run'),
+      );
+      addTearDown(container.dispose);
+      final chat = container.read(chatControllerProvider);
+      await chat.selectGroup(current);
+      final manager = container.read(agentRunManagerProvider);
+      final occupied = Completer<void>();
+      final blockers = List.generate(
+        manager.maxConcurrentRuns,
+        (_) => manager.startDetached(execute: (_) async {
+          await occupied.future;
+          return AgentRunOutcome.completed;
+        }),
+      );
+      addTearDown(() async {
+        occupied.complete();
+        await Future.wait(blockers.map((run) => run.done));
+      });
+
+      final original = SendMessageRequest(
+        text: '  Compare the map with the packing list.\n',
+        attachments: [
+          ChatAttachment.image(
+            localId: 'map',
+            fileName: 'map.png',
+            mimeType: 'image/png',
+            status: ChatAttachmentStatus.ready,
+            localPath: '/workspaces/.default/attachments/persisted/map.png',
+          ),
+        ],
+      );
+      final send = chat.sendMessageRequest(original);
+      expect(manager.mainTurnForGroup(group)?.phase, AgentRunPhase.queued);
+      container.read(textControllerProvider).text = 'Still editing this note';
+
+      final preferences = await SharedPreferences.getInstance();
+      final reopened = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+      ]);
+      addTearDown(reopened.dispose);
+      reopened.read(currentGroupProvider.notifier).state = current;
+      final restored = reopened.read(followUpDispatchQueueProvider(group));
+      final recovered = restored.entriesForGroup(group).single;
+      expect(recovered.stage, FollowUpStage.recovered);
+      expect(recovered.request.text, original.text);
+      expect(recovered.request.attachments.single.localId, 'map');
+      expect(restored.takeNextTurn(group), isEmpty);
+      expect(reopened.read(textControllerProvider).text,
+          'Still editing this note');
+
+      chat.cancelStreamSubscription();
+      await send;
+      final item = container
+          .read(followUpDispatchQueueProvider(group))
+          .entriesForGroup(group)
+          .single;
+      expect(item.stage, FollowUpStage.cancelled);
+      expect(item.request, same(original));
+      expect(container.read(textControllerProvider).text,
+          'Still editing this note');
+      expect(await database.getTurnsByGroup(group), isEmpty);
+      expect(await database.getMessagesByGroup(group), isEmpty);
+    });
+
+    test(
+        'process recovery keeps partial text and prepares a reviewable task '
         'without replaying tool calls or system reminders', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -314,13 +441,19 @@ void main() {
       await events.appendUserMessage(
           turnId: turn, groupId: group, content: '整理行程');
       await events.appendUserMessage(
-          turnId: turn, groupId: group, content: '内部提醒',
+          turnId: turn,
+          groupId: group,
+          content: '内部提醒',
           kind: ChatEventUserMessageKind.systemReminder);
       await events.appendUserMessage(
-          turnId: turn, groupId: group, content: '带上地图',
+          turnId: turn,
+          groupId: group,
+          content: '带上地图',
           kind: ChatEventUserMessageKind.followUp);
       await database.insertTurnStep(ChatTurnStep(
-        turnId: turn, stepIndex: 0, toolName: 'Write',
+        turnId: turn,
+        stepIndex: 0,
+        toolName: 'Write',
         toolArgsJson: const {'raw': '不应复用'},
         status: ChatTurnStepStatus.completed,
       ));

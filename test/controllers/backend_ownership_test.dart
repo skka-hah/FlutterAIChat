@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/pages/chat_page.dart';
@@ -11,6 +13,7 @@ import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
@@ -134,12 +137,36 @@ void main() {
         backendId: 'external',
         backendSessionId: 'A/1',
         systemPrompt: 'private'));
-    for (final group in [first, old]) {
-      await storage.insertTurn(ChatTurn(
-          groupId: group.id!,
-          userInput: 'question',
-          status: ChatTurnStatus.awaitingToolConfirmation));
-    }
+    final localTurn = await storage.insertTurn(ChatTurn(
+        groupId: first.id!,
+        userInput: 'question',
+        status: ChatTurnStatus.awaitingUserInteraction));
+    const questions = [
+      {'id': 'when', 'question': 'When should we meet?'}
+    ];
+    final localStep = await storage.insertTurnStep(ChatTurnStep(
+      turnId: localTurn,
+      stepIndex: 0,
+      toolName: 'ask_user_question',
+      toolArgsJson: const {'questions': questions},
+      providerCallId: 'local_question',
+      status: ChatTurnStepStatus.planned,
+    ));
+    await ChatEventRepository(storage).appendAssistantQuestionPrompt(
+      turnId: localTurn,
+      groupId: first.id!,
+      request: AskUserQuestionRequest.fromJson({
+        'agentTurnId': localTurn,
+        'stepId': localStep,
+        'providerCallId': 'local_question',
+        'questions': questions,
+      }),
+      content: 'When should we meet?',
+    );
+    await storage.insertTurn(ChatTurn(
+        groupId: old.id!,
+        userInput: 'question',
+        status: ChatTurnStatus.awaitingToolConfirmation));
     await storage.insertTurn(ChatTurn(
         groupId: old.id!,
         userInput: 'foreign',

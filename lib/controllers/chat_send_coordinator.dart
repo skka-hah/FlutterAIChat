@@ -271,6 +271,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       );
       return;
     }
+    final receipts = [...batch];
     final run = _runs.start(
         groupId: groupId,
         execute: (run) async {
@@ -278,18 +279,24 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           await _executeSend(request,
               run: run,
               isQueuedFollowUp: batch.isNotEmpty,
+              onPrimaryInputPersisted:
+                  batch.isEmpty ? () => pending.acknowledge(receipts) : null,
               onTurnStarted: () => pending.acknowledge(batch),
               runtime: runtime,
               prompt: prompt,
               scheduleAutoSummary: scheduleAutoSummary);
           return _runOutcome(run);
         })!;
+    if (batch.isEmpty) {
+      // The scheduler starts executors in a microtask after reservation.
+      receipts.add(pending.trackPrimarySend(groupId, request));
+    }
     _sendState(groupId).setPhase(ChatSendPhase.queued);
     final AgentRunOutcome outcome;
     try {
       outcome = await run.done;
     } catch (_) {
-      pending.reject(batch, cancelled: run.isCancellationRequested);
+      pending.reject(receipts, cancelled: run.isCancellationRequested);
       pending.endPending(groupId, cancelled: run.isCancellationRequested);
       _sendState(groupId)
           .update(phase: ChatSendPhase.idle, isGenerating: false);
@@ -299,7 +306,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       // Validation can fail before a turn exists. A queued attempt can also
       // be stopped before its executor gets a slot.
       final cancelled = outcome == AgentRunOutcome.cancelled;
-      pending.reject(batch, cancelled: cancelled);
+      pending.reject(receipts, cancelled: cancelled);
       _sendState(groupId)
           .update(phase: ChatSendPhase.idle, isGenerating: false);
       if (cancelled || run.turnId == null) {
@@ -337,6 +344,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     SendMessageRequest request, {
     required AgentRun run,
     required bool isQueuedFollowUp,
+    required VoidCallback? onPrimaryInputPersisted,
     required VoidCallback onTurnStarted,
     required SessionRuntimeConfig? runtime,
     required String? prompt,
@@ -514,6 +522,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         }
       }
 
+      onPrimaryInputPersisted?.call();
       if (run.isCancellationRequested) {
         await _projectCancelledTurnOutcome(
           groupId: currentGroupId,

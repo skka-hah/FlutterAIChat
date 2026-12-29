@@ -67,7 +67,10 @@ class ChatRecoveryRepository {
         final attachments = readPhotos(item);
         if (text is! String || (text.isEmpty && attachments.isEmpty)) continue;
         queue.recover(
-            id, SendMessageRequest(text: text, attachments: attachments));
+          id,
+          SendMessageRequest(text: text, attachments: attachments),
+          isPrimary: item['primary'] == true,
+        );
       }
     }
     queue.addListener(() {
@@ -78,6 +81,7 @@ class ChatRecoveryRepository {
             {
               'text': entry.request.text,
               'photos': photos(entry.request.attachments),
+              if (entry.isPrimary) 'primary': true,
             },
       ];
       write(id, 'followUps', entries.isEmpty ? null : {'entries': entries});

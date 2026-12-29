@@ -7,7 +7,12 @@ import '../models/tool/tool_result.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
 import '../models/chat_message.dart';
+import '../models/interaction/ask_user_question_request.dart';
+import '../models/response/message_content_type.dart';
+import '../models/tool/tool_invocation.dart';
+import '../services/question_checkpoint.dart';
 import '../storage/chat_storage.dart';
+import '../storage/local_chat_history.dart';
 import 'chat_recovery_repository.dart';
 
 class ChatTurnRepository {
@@ -20,20 +25,21 @@ class ChatTurnRepository {
     ChatRecoveryRepository? recovery,
   }) async {
     final checkpoints = <ChatTurn>[];
-    for (final group in await _storage.getAllGroups()) {
-      final groupId = group.id;
-      // External history, checkpoints and previews belong to their host.
-      if (groupId == null || !group.isLocal) continue;
-      final turns = await _storage.getTurnsByGroup(groupId);
-      final waiting = turns.where((turn) =>
-          turn.id != null &&
-          (turn.status == ChatTurnStatus.awaitingToolConfirmation ||
-              turn.status == ChatTurnStatus.awaitingUserInteraction));
-      if (waiting.isNotEmpty) checkpoints.add(waiting.last);
-      for (final turn in turns) {
+    final groups = <int, List<ChatTurn>>{};
+    for (final turn in await _unfinishedLocalTurns()) {
+      (groups[turn.groupId] ??= []).add(turn);
+    }
+    for (final MapEntry(key: groupId, value: unfinished) in groups.entries) {
+      final messages = await _storage.getMessagesByGroup(groupId);
+      for (final turn in unfinished) {
         final turnId = turn.id;
-        if (turnId == null || turn.status != ChatTurnStatus.running) continue;
-        final messages = await _storage.getMessagesByGroup(groupId);
+        if (turnId == null) continue;
+        if (identical(turn, unfinished.last) &&
+            turn.status != ChatTurnStatus.running &&
+            await _restorePendingInteraction(turn, messages)) {
+          checkpoints.add(turn);
+          continue;
+        }
         final owned = messages.where((message) =>
             message.isAssistant &&
             message.payloadJson?['agentTurnId'] == turnId);
@@ -73,6 +79,147 @@ class ChatTurnRepository {
       recovery?.write(groupId, 'preview', null);
     }
     return checkpoints;
+  }
+
+  Future<List<ChatTurn>> _unfinishedLocalTurns() async {
+    final storage = _storage;
+    if (storage is LocalChatHistory) return storage.unfinishedLocalTurns();
+    // Other ChatStorage implementations may only expose per-group reads.
+    return [
+      for (final group in await storage.getAllGroups())
+        if (group.id case final int groupId when group.isLocal)
+          ...(await storage.getTurnsByGroup(groupId)).where(_isUnfinished),
+    ];
+  }
+
+  bool _isUnfinished(ChatTurn turn) => switch (turn.status) {
+        ChatTurnStatus.running ||
+        ChatTurnStatus.awaitingToolConfirmation ||
+        ChatTurnStatus.awaitingUserInteraction =>
+          true,
+        _ => false,
+      };
+
+  /// An interrupted write can leave the turn status ahead of the event or
+  /// the timeline behind it. Restore one actionable card from the ledger.
+  Future<bool> _restorePendingInteraction(
+    ChatTurn turn,
+    List<ChatMessage> messages,
+  ) async {
+    final turnId = turn.id!;
+    final isQuestion = turn.status == ChatTurnStatus.awaitingUserInteraction;
+    final eventType = isQuestion
+        ? ChatEventType.assistantQuestionPrompt
+        : ChatEventType.assistantToolConfirmation;
+    final contentType = isQuestion
+        ? MessageContentType.askUserQuestionPrompt
+        : MessageContentType.actionConfirmation;
+    final events = (await _storage.getEventsByTurn(turnId))
+        .where((item) => item.groupId == turn.groupId && item.turnId == turnId)
+        .toList(growable: false);
+    final pending = events
+        .where((item) =>
+            item.eventType == ChatEventType.assistantQuestionPrompt ||
+            item.eventType == ChatEventType.assistantToolConfirmation)
+        .lastOrNull;
+    final payload = pending?.payloadJson;
+    final stepId = payload?['stepId'];
+    if (pending == null ||
+        pending.eventType != eventType ||
+        payload == null ||
+        (payload.containsKey('agentTurnId') &&
+            payload['agentTurnId'] != turnId) ||
+        stepId is! int) {
+      return false;
+    }
+    if (messages.any((message) =>
+        (message.isUser || message.payloadJson?['isFinalAnswer'] == true) &&
+        message.timestamp.isAfter(pending.createdAt))) {
+      return false;
+    }
+    final step = await _storage.getTurnStep(stepId);
+    final callId = payload['providerCallId'];
+    if (step == null ||
+        step.turnId != turnId ||
+        step.status != ChatTurnStepStatus.planned ||
+        (step.providerCallId ?? '') != (callId ?? '')) {
+      return false;
+    }
+    final closed = events.any((item) {
+      if (item.sequence <= pending.sequence) return false;
+      final resultStep = item.payloadJson?['stepId'];
+      return switch (item.eventType) {
+        ChatEventType.finalAnswer => true,
+        ChatEventType.toolExecutionStarted ||
+        ChatEventType.toolResult ||
+        ChatEventType.toolError ||
+        ChatEventType.userInteractionResult =>
+          resultStep != null
+              ? resultStep == stepId
+              : callId != null && item.payloadJson?['providerCallId'] == callId,
+        _ => false,
+      };
+    });
+    if (closed) return false;
+    final cardPayload = {
+      ...payload,
+      'agentTurnId': turnId,
+    };
+    try {
+      if (isQuestion) {
+        final request = AskUserQuestionRequest.fromJson(payload);
+        if (request.agentTurnId != turnId ||
+            step.toolName != 'ask_user_question' ||
+            QuestionCheckpoint.restore(
+                    request, await _storage.getTurnSteps(turnId)) ==
+                null) {
+          return false;
+        }
+      } else {
+        final invocation = ToolInvocation.fromJson(cardPayload);
+        if (invocation.toolName != step.toolName ||
+            invocation.status != ToolInvocationStatus.awaitingConfirmation ||
+            !invocation.requiresConfirmation) {
+          return false;
+        }
+      }
+    } on FormatException {
+      return false;
+    } on TypeError {
+      return false;
+    }
+    // Only reuse a card still on the live edge of the timeline.
+    for (final message in messages.reversed) {
+      if (message.isUser ||
+          message.status == MessageStatus.interrupted ||
+          message.status == MessageStatus.failed ||
+          message.payloadJson?['isFinalAnswer'] == true ||
+          (isQuestion &&
+              message.contentType ==
+                  MessageContentType.askUserQuestionResult)) {
+        break;
+      }
+      if (message.contentType != contentType) continue;
+      final existing = message.payloadJson;
+      if (message.id != null &&
+          existing != null &&
+          cardPayload.entries.every((entry) =>
+              jsonEncode(existing[entry.key]) == jsonEncode(entry.value))) {
+        return true;
+      }
+      break;
+    }
+    await _storage.insertMessage(
+      ChatMessage(
+        text: pending.content ?? (isQuestion ? '请先回答几个问题' : '等待工具确认'),
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: contentType,
+        payloadJson: cardPayload,
+      ),
+      turn.groupId,
+    );
+    return true;
   }
 
   /// Reviewable input for a new turn. Completed steps are evidence only.

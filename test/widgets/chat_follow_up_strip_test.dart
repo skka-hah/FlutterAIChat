@@ -105,6 +105,31 @@ void main() {
         ));
   }
 
+  testWidgets('a stopped first send can be edited without overwriting a draft',
+      (tester) async {
+    await pumpStrip(tester);
+    final entry = queue.trackPrimarySend(
+        1, const SendMessageRequest(text: 'First message before the wait'));
+    await tester.pump();
+    expect(find.text('First message before the wait'), findsNothing);
+
+    final editor = scope.read(textControllerProvider);
+    editor.text = 'A second message under edit';
+    queue.reject([entry], cancelled: true);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('发送已停止'), findsOneWidget);
+    await tester.tap(find.byTooltip('放回输入框'));
+    await tester.pumpAndSettle();
+    expect(editor.text, 'A second message under edit');
+    expect(queue.entriesForGroup(1), [entry]);
+
+    editor.clear();
+    await tester.tap(find.byTooltip('放回输入框'));
+    await tester.pumpAndSettle();
+    expect(editor.text, 'First message before the wait');
+    expect(queue.entriesForGroup(1), isEmpty);
+  });
+
   testWidgets(
       'shows three newest single-line previews and folds earlier ones in place',
       (tester) async {
