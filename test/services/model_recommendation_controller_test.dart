@@ -133,9 +133,9 @@ void main() {
     expect(calls, isEmpty);
     expect(manager.mainTurnForGroup(7), same(chat));
     expect(controller.stateFor(_primary.id).phase,
-        ModelRecommendationPhase.running);
+        ModelRecommendationPhase.queued);
     expect(
-        controller.stateFor(_other.id).phase, ModelRecommendationPhase.running);
+        controller.stateFor(_other.id).phase, ModelRecommendationPhase.queued);
 
     completion.complete(AgentRunOutcome.completed);
     await Future.wait([first, second]).timeout(const Duration(seconds: 5));
@@ -155,6 +155,73 @@ void main() {
     expect(controller.stateFor(_primary.id).report, same(firstReport));
     expect((await repository.getProviderById(_primary.id))!.models.single.name,
         'My alias');
+  });
+
+  test('cancelled queued recommendation preserves inputs without dispatching',
+      () async {
+    final completion = Completer<AgentRunOutcome>();
+    final chat = manager.start(groupId: 7, execute: (_) => completion.future)!;
+    addTearDown(() {
+      if (!completion.isCompleted) {
+        completion.complete(AgentRunOutcome.completed);
+      }
+    });
+    final analyst = (await controller.prepare(_primary.id))!.analysts.last;
+    final recommendation = _start(controller, _primary.id, analyst);
+    expect(controller.stateFor(_primary.id).phase,
+        ModelRecommendationPhase.queued);
+    final stopped = controller.stop(_primary.id);
+    expect(controller.stateFor(_primary.id).phase,
+        ModelRecommendationPhase.stopping);
+    expect(await stopped, isTrue);
+    await recommendation;
+
+    expect(
+        controller.stateFor(_primary.id).phase, ModelRecommendationPhase.idle);
+    expect((await controller.prepare(_primary.id))?.recoveredDraft?.analyst,
+        analyst);
+    expect(manager.mainTurnForGroup(7), same(chat));
+    expect(chat.isCancellationRequested, isFalse);
+    completion.complete(AgentRunOutcome.completed);
+    await chat.done;
+    expect(calls, isEmpty);
+  });
+
+  test('stopping a running recommendation discards its late catalog result',
+      () async {
+    final requested = Completer<void>();
+    final pendingCatalog = Completer<http.Response>();
+    final slow = ModelRecommendationController(
+      repository: repository,
+      runManager: manager,
+      createClient: () => MockClient((request) {
+        expect(request.url.path, '/v1/models');
+        requested.complete();
+        return pendingCatalog.future;
+      }),
+    );
+    addTearDown(slow.dispose);
+    final analyst = (await slow.prepare(_primary.id))!.analysts.last;
+    final recommendation = slow.start(
+      providerId: _primary.id,
+      analyst: analyst,
+      purpose: 'Compare screenshot support',
+      allowWebResearch: false,
+    );
+    await requested.future.timeout(const Duration(seconds: 2));
+    expect(slow.stateFor(_primary.id).phase, ModelRecommendationPhase.running);
+    final stopped = slow.stop(_primary.id);
+    expect(slow.stateFor(_primary.id).phase, ModelRecommendationPhase.stopping);
+    final reopening = slow.prepare(_primary.id);
+    pendingCatalog
+        .complete(http.Response('{"data":[{"id":"late-model"}]}', 200));
+    expect(await stopped, isTrue);
+    await recommendation;
+    expect(slow.stateFor(_primary.id).phase, ModelRecommendationPhase.idle);
+    expect(slow.stateFor(_primary.id).report, isNull);
+    final recovered = (await reopening)?.recoveredDraft;
+    expect(recovered?.purpose, 'Compare screenshot support');
+    expect(recovered?.analyst, analyst);
   });
 
   test('only applies active catalog picks and preserves concurrent additions',

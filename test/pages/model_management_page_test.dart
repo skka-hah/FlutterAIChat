@@ -15,6 +15,7 @@ import 'package:ai_chat/services/model_recommendation_controller.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/settings/model_recommendation_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -22,6 +23,62 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('recommendation panel can cancel a queued attempt and edit it',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => null,
+    );
+    await repository.saveProvider(const LlmProviderConfig(
+      id: 'demo',
+      name: '示例',
+      apiKey: 'mock-key',
+      baseUrl: 'https://api.example.org/v1/chat/completions',
+      apiStyle: ApiStyle.chatCompletions,
+      models: [LlmProviderModel(id: 'analyst', name: '分析模型')],
+    ));
+    final manager = AgentRunManager(maxConcurrentRuns: 1);
+    final active = Completer<AgentRunOutcome>();
+    final chat = manager.start(groupId: 1, execute: (_) => active.future)!;
+    addTearDown(() {
+      if (!active.isCompleted) active.complete(AgentRunOutcome.completed);
+    });
+    final controller = ModelRecommendationController(
+      repository: repository,
+      runManager: manager,
+      createClient: () => fail('The queued attempt should be cancelled'),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: ModelRecommendationSheet(
+          controller: controller,
+          providerId: 'demo',
+          existingIds: const {'analyst'},
+          onApplied: () async {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '分析截图和长文档');
+    await tester.tap(find.text('开始推荐'));
+    await tester.pumpAndSettle();
+    expect(find.text('等待执行额度'), findsOneWidget);
+    expect(find.text('正在分析模型目录'), findsNothing);
+
+    await tester.tap(find.text('取消排队'));
+    await tester.pumpAndSettle();
+    expect(find.text('分析截图和长文档'), findsOneWidget);
+    expect(find.text('开始推荐'), findsOneWidget);
+    expect(find.text('等待执行额度'), findsNothing);
+    expect(chat.isCancellationRequested, isFalse);
+    active.complete(AgentRunOutcome.completed);
+    await chat.done;
+  });
+
   testWidgets(
       'recommendation previews model and parameter updates before confirmation',
       (tester) async {
@@ -104,6 +161,7 @@ void main() {
     await tester.tap(find.text('开始推荐'));
     await tester.pump();
     expect(find.text('正在分析模型目录'), findsOneWidget);
+    expect(find.text('停止推荐'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

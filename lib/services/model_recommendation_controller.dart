@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -86,7 +88,14 @@ class ModelRecommendationInputs {
 }
 
 /// A provider's current in-process recommendation lifecycle.
-enum ModelRecommendationPhase { idle, running, ready, failure }
+enum ModelRecommendationPhase {
+  idle,
+  queued,
+  running,
+  stopping,
+  ready,
+  failure
+}
 
 /// Presentation state. Failure details remain internal to the task.
 class ModelRecommendationState {
@@ -96,7 +105,7 @@ class ModelRecommendationState {
     this.isApplying = false,
   });
 
-  /// Running includes waiting for a shared execution slot.
+  /// Whether the recommendation is queued, executing, settling or finished.
   final ModelRecommendationPhase phase;
 
   /// Latest report, including partial results when a budget was reached.
@@ -142,7 +151,7 @@ class ModelRecommendationController extends ChangeNotifier {
   final http.Client Function()? _createClient;
   final _states = <String, ModelRecommendationState>{};
   final _results = <String, ModelRecommendationResult>{};
-  final _runs = <String, AgentRun>{};
+  final _runs = <String, ({AgentRun run, Future<void> settled})>{};
   bool _disposed = false;
 
   /// Returns the same task state after closing and reopening Settings.
@@ -153,6 +162,9 @@ class ModelRecommendationController extends ChangeNotifier {
   /// Reads saved options on demand and exposes no endpoint or API key.
   Future<ModelRecommendationInputs?> prepare(String providerId) async {
     try {
+      if (stateFor(providerId).phase == ModelRecommendationPhase.stopping) {
+        await _runs[providerId]?.settled;
+      }
       final providers = await _repository.getProviders();
       final provider = _provider(providers, providerId);
       if (provider == null || !_hasConnection(provider)) return null;
@@ -244,6 +256,8 @@ class ModelRecommendationController extends ChangeNotifier {
         .onError((Object _, StackTrace __) => false);
     ModelRecommendationResult? result;
     final run = _runManager.startDetached(execute: (owner) async {
+      _setState(providerId,
+          const ModelRecommendationState._(ModelRecommendationPhase.running));
       if (!await saved || owner.isCancellationRequested) {
         return AgentRunOutcome.completed;
       }
@@ -290,35 +304,63 @@ class ModelRecommendationController extends ChangeNotifier {
       }
       return AgentRunOutcome.completed;
     });
-    _runs[providerId] = run;
+    final settled = Completer<void>();
+    _runs[providerId] = (run: run, settled: settled.future);
     _setState(providerId,
-        const ModelRecommendationState._(ModelRecommendationPhase.running));
+        const ModelRecommendationState._(ModelRecommendationPhase.queued));
     try {
-      await run.done;
-    } on Object {
-      result = null;
-    } finally {
-      if (!_disposed) {
+      try {
+        await run.done;
+      } on Object {
+        result = null;
+      }
+      final stopped =
+          stateFor(providerId).phase == ModelRecommendationPhase.stopping;
+      if (stopped) {
+        // Keep the editable inputs even if the user stopped before admission.
+        await saved;
+      } else if (!_disposed) {
         await _repository.recommendationRecovery.clear(
           providerId,
           revision: checkpoint.revision,
         );
       }
       _runs.remove(providerId);
+      if (_disposed) return;
+      if (stopped) {
+        _setState(providerId,
+            const ModelRecommendationState._(ModelRecommendationPhase.idle));
+        return;
+      }
+      final completed = result;
+      if (completed == null) {
+        _setState(providerId,
+            const ModelRecommendationState._(ModelRecommendationPhase.failure));
+        return;
+      }
+      _results[providerId] = completed;
+      _setState(
+        providerId,
+        ModelRecommendationState._(ModelRecommendationPhase.ready,
+            report: completed.report),
+      );
+    } finally {
+      settled.complete();
     }
-    if (_disposed) return;
-    final completed = result;
-    if (completed == null) {
-      _setState(providerId,
-          const ModelRecommendationState._(ModelRecommendationPhase.failure));
-      return;
+  }
+
+  /// Stops just this provider's attempt and leaves its settings available to edit.
+  Future<bool> stop(String providerId) async {
+    final attempt = _runs[providerId];
+    if (_disposed ||
+        attempt == null ||
+        !_runManager.cancel(attempt.run.runId)) {
+      return false;
     }
-    _results[providerId] = completed;
-    _setState(
-      providerId,
-      ModelRecommendationState._(ModelRecommendationPhase.ready,
-          report: completed.report),
-    );
+    _setState(providerId,
+        const ModelRecommendationState._(ModelRecommendationPhase.stopping));
+    await attempt.settled;
+    return true;
   }
 
   /// Rechecks the current revision in the provider's serialized write stream.
@@ -385,8 +427,8 @@ class ModelRecommendationController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    for (final run in _runs.values) {
-      _runManager.cancel(run.runId);
+    for (final attempt in _runs.values) {
+      _runManager.cancel(attempt.run.runId);
     }
     super.dispose();
   }

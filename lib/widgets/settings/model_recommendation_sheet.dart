@@ -107,6 +107,19 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
     });
   }
 
+  Future<void> _stop() async {
+    final providerId = widget.providerId;
+    if (!await widget.controller.stop(providerId) ||
+        !mounted ||
+        widget.providerId != providerId) {
+      return;
+    }
+    final inputs = _prepare();
+    setState(() {
+      _inputs = inputs;
+    });
+  }
+
   List<Widget> _analystChoices(
     List<ModelRecommendationAnalyst> analysts,
     ModelRecommendationAnalyst? selected,
@@ -369,10 +382,25 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
         listenable: widget.controller,
         builder: (context, _) {
           final state = widget.controller.stateFor(widget.providerId);
-          if (state.phase == ModelRecommendationPhase.running) {
+          final queued = state.phase == ModelRecommendationPhase.queued;
+          final running = state.phase == ModelRecommendationPhase.running;
+          final stopping = state.phase == ModelRecommendationPhase.stopping;
+          if (queued || running || stopping) {
             return _form([
-              const SettingsActivity(label: '正在分析模型目录'),
-              Text('可以关闭面板，稍后回来查看结果。', style: context.captionStyle),
+              if (running)
+                const SettingsActivity(label: '正在分析模型目录')
+              else
+                Semantics(
+                  liveRegion: true,
+                  child: Text(queued ? '等待执行额度' : '正在停止推荐'),
+                ),
+              if (!stopping) ...[
+                Text('可以关闭面板，稍后回来查看结果。', style: context.captionStyle),
+                OutlinedButton(
+                  onPressed: _stop,
+                  child: Text(queued ? '取消排队' : '停止推荐'),
+                ),
+              ],
             ]);
           }
           if (state.report case final report? when !_restarting) {
