@@ -1,8 +1,16 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math';
 
 /// In-process phase of a single execution attempt.
-enum AgentRunPhase { queued, running, cancelling, suspended, finished }
+enum AgentRunPhase {
+  queued,
+  running,
+  waitingForChildren,
+  cancelling,
+  suspended,
+  finished,
+}
 
 /// A suspension keeps the main turn reserved while releasing its execution slot.
 enum AgentRunOutcome { completed, suspended, cancelled }
@@ -45,6 +53,8 @@ class AgentRun {
   AgentRun? _previousSuspension;
   final _completion = Completer<AgentRunOutcome>();
   final _cancellation = Completer<void>();
+  final _children = <AgentRun>{};
+  Completer<void>? _reacquire;
   PlannerRequest? _plannerRequest;
   int? _turnId;
   AgentRunPhase _phase = AgentRunPhase.queued;
@@ -113,12 +123,12 @@ class AgentRunManager {
   final _runs = <int, AgentRun>{};
   final _mainTurns = <int, AgentRun>{};
   final _ready = Queue<AgentRun>();
+  final _slotOwners = <AgentRun>{};
   int _nextRunId = 0;
   // -1 is reserved for the unsent chat draft. Persisted groups are positive.
   int _nextDetachedGroupId = -1;
-  int _runningCount = 0;
 
-  /// Includes queued, executing and suspended main turns for this group.
+  /// Returns the reserved main turn, including waits for children or interaction.
   AgentRun? mainTurnForGroup(int groupId) => _mainTurns[groupId];
 
   /// Reserves a persisted checkpoint after application startup.
@@ -144,6 +154,79 @@ class AgentRunManager {
   /// Detached runs have no saved chat owner and cannot suspend for interaction.
   AgentRun startDetached({required AgentRunExecutor execute}) {
     return _enqueue(--_nextDetachedGroupId, null, execute, detached: true);
+  }
+
+  /// Runs one batch of detached children while the main turn keeps its reservation.
+  /// The parent executor must await this at a boundary between planner requests.
+  /// The optional [timeLimit] includes queued time. On expiry, unstarted work
+  /// is discarded and admitted children are cancelled and allowed to settle.
+  /// Unless stopped, the parent rejoins the FIFO queue before continuing.
+  Future<void> runChildren({
+    required AgentRun parent,
+    required List<AgentRunExecutor> children,
+    required int maxConcurrentChildren,
+    Duration? timeLimit,
+  }) async {
+    if (maxConcurrentChildren < 1) {
+      throw ArgumentError.value(
+          maxConcurrentChildren, 'maxConcurrentChildren', 'Must be positive');
+    }
+    if (!identical(_mainTurns[parent.groupId], parent) ||
+        parent.phase != AgentRunPhase.running ||
+        parent.plannerRequest != null) {
+      throw StateError('Run ${parent.runId} cannot delegate at this boundary');
+    }
+    if (children.isEmpty || (timeLimit != null && timeLimit <= Duration.zero)) {
+      return;
+    }
+
+    final pending = Queue<AgentRunExecutor>.of(children);
+    final workerCount =
+        min(pending.length, min(maxConcurrentChildren, maxConcurrentRuns));
+    parent._phase = AgentRunPhase.waitingForChildren;
+    _releaseSlot(parent);
+    var expired = false;
+    final deadline = timeLimit == null
+        ? null
+        : Timer(timeLimit, () {
+            expired = true;
+            _cancelChildren(parent);
+          });
+    (Object, StackTrace)? failure;
+
+    Future<void> runNextChildren() async {
+      while (
+          !expired && !parent.isCancellationRequested && pending.isNotEmpty) {
+        final child = startDetached(execute: pending.removeFirst());
+        parent._children.add(child);
+        try {
+          await child.done;
+        } catch (error, stackTrace) {
+          if (!expired && !parent.isCancellationRequested) {
+            failure ??= (error, stackTrace);
+          }
+        } finally {
+          parent._children.remove(child);
+        }
+      }
+    }
+
+    try {
+      await Future.wait(List.generate(workerCount, (_) => runNextChildren()));
+    } finally {
+      deadline?.cancel();
+    }
+    if (!parent.isCancellationRequested) {
+      final reacquire = Completer<void>();
+      parent._reacquire = reacquire;
+      _ready.addLast(parent);
+      scheduleMicrotask(_drain);
+      await reacquire.future;
+    }
+    if (failure case (final error, final stackTrace)
+        when !parent.isCancellationRequested) {
+      Error.throwWithStackTrace(error, stackTrace);
+    }
   }
 
   /// Schedules a new attempt for the matching suspended turn.
@@ -173,7 +256,8 @@ class AgentRunManager {
   }
 
   /// Cancels by attempt ID. Running attempts keep their slot until cleanup
-  /// settles. Cancelling a queued resume restores the suspended reservation.
+  /// settles. A waiting parent cancels its children and skips reacquiring a
+  /// slot. Cancelling a queued resume restores the suspended reservation.
   bool cancel(int runId) {
     final run = _runs[runId];
     if (run == null || run.isCancellationRequested) {
@@ -182,7 +266,9 @@ class AgentRunManager {
 
     run._cancellation.complete();
     run.plannerRequest?._cancel();
-    if (_ready.remove(run)) {
+    _cancelChildren(run);
+    final wasReady = _ready.remove(run);
+    if (wasReady && run._executor != null) {
       final previous = run._previousSuspension;
       run._previousSuspension = null;
       run._executor = null;
@@ -194,8 +280,18 @@ class AgentRunManager {
       run._completion.complete(AgentRunOutcome.cancelled);
     } else {
       run._phase = AgentRunPhase.cancelling;
+      if (wasReady) {
+        run._reacquire!.complete();
+        run._reacquire = null;
+      }
     }
     return true;
+  }
+
+  void _cancelChildren(AgentRun parent) {
+    for (final child in parent._children) {
+      cancel(child.runId);
+    }
   }
 
   AgentRun _enqueue(int groupId, int? turnId, AgentRunExecutor execute,
@@ -210,13 +306,19 @@ class AgentRunManager {
   }
 
   void _drain() {
-    while (_runningCount < maxConcurrentRuns && _ready.isNotEmpty) {
+    while (_slotOwners.length < maxConcurrentRuns && _ready.isNotEmpty) {
       final run = _ready.removeFirst();
       run._phase = AgentRunPhase.running;
+      _slotOwners.add(run);
+      final reacquire = run._reacquire;
+      if (reacquire != null) {
+        run._reacquire = null;
+        reacquire.complete();
+        continue;
+      }
       run._previousSuspension = null;
       final execute = run._executor!;
       run._executor = null;
-      _runningCount++;
       unawaited(_execute(run, execute));
     }
   }
@@ -236,9 +338,12 @@ class AgentRunManager {
       _finish(run, AgentRunOutcome.completed);
       run._completion.completeError(error, stackTrace);
     } finally {
-      _runningCount--;
-      scheduleMicrotask(_drain);
+      _releaseSlot(run);
     }
+  }
+
+  void _releaseSlot(AgentRun run) {
+    if (_slotOwners.remove(run)) scheduleMicrotask(_drain);
   }
 
   void _finish(AgentRun run, AgentRunOutcome outcome) {

@@ -29,6 +29,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_controller.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/utils/logger.dart';
+import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -39,6 +40,7 @@ import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/deepseek_model_capability_source.dart';
 import 'package:ai_chat/services/model_capability_sources/gemini_model_capability_source.dart';
+import 'package:ai_chat/services/read_only_subagent_runner.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -60,6 +62,7 @@ import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/delegate_readonly_tool_handler.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -227,6 +230,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
         ),
       ),
     );
+    final fileTools =
+        container.read(fileToolHostAdaptersForGroupProvider(groupId));
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
       skillRuntimeService: hostServices.skillRuntimeService,
@@ -236,6 +241,34 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
           ? null
           : CreateArtifactToolHandler.withPublisher(publisher),
       applicationPublisher: publisher,
+      delegateReadonlyHandler: owner == null ||
+              fileTools == null ||
+              groupId <= 0
+          ? null
+          : DelegateReadonlyToolHandler(
+              manager: runManager,
+              maxParallel: () async {
+                final options = await settingsRepository.getAdditionalConfig();
+                return resolveReadOnlySubagentParallelism(
+                    options[readOnlySubagentParallelismKey]);
+              },
+              runChild: (parent, child, task) async {
+                final group = await storage.getGroupById(groupId);
+                if (group?.isLocal != true || child.isCancellationRequested) {
+                  throw StateError('Local subagent owner is unavailable');
+                }
+                final execution = parent.localAgentExecution!;
+                return runReadOnlySubagent(
+                    task: task,
+                    child: child,
+                    manager: runManager,
+                    model: execution.model,
+                    promptLocale: execution.locale,
+                    settingsRepository: settingsRepository,
+                    fileTools: fileTools,
+                    workspace: parent.workspace!);
+              },
+            ),
     );
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
@@ -246,8 +279,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       toolExecutor: toolExecutor,
       toolPolicyService: toolPolicyService,
       hostAdapters: ToolHostAdapters(
-        fileTools:
-            container.read(fileToolHostAdaptersForGroupProvider(groupId)),
+        fileTools: fileTools,
         workspace: WorkspaceToolHostAdapters(
           resolveWorkspaceForGroup:
               runtimeAwareWorkspaceService.resolveWorkspaceForGroup,

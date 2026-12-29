@@ -40,6 +40,7 @@ import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
@@ -2770,6 +2771,7 @@ class _QueuedToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final queue = _queuedResultsByTool[invocation.toolName];

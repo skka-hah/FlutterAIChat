@@ -35,6 +35,7 @@ class ToolResultContextProjector {
       'create_application__guideline' =>
         _projectArtifactGuideline(result),
       'create_application' => _projectApplication(result),
+      'delegate_readonly' => _projectDelegation(result),
       'search_chat_history' => _projectSearchChatHistory(result),
       'fetch_webpage' => _projectFetchWebpage(result),
       'LS' || 'Glob' || 'Grep' => _projectDiscoveryResult(result),
@@ -61,6 +62,24 @@ class ToolResultContextProjector {
     if (text == null) return null;
     final excerpt = String.fromCharCodes(text.runes.take(runeLimit));
     return excerpt.length == text.length ? text : '$excerpt… [truncated]';
+  }
+
+  String? _projectDelegation(ToolResult result) {
+    final tasks = result.data['subagents'];
+    if (tasks is! List) return null;
+    final lines = <String>['Read-only subagent findings from this batch.'];
+    for (final (index, task) in tasks.take(2).indexed) {
+      if (task is! Map || task['status'] is! String) continue;
+      lines.add('Task ${index + 1}: ${_boundedText(task['status'], 40)}');
+      final answer = _boundedText(task['answer'], 1600);
+      if (answer != null) lines.add(answer);
+      if (task['sources'] case final List sources) {
+        for (final source in sources.whereType<String>().take(4)) {
+          lines.add('Read source: ${_boundedText(source, 320)}');
+        }
+      }
+    }
+    return lines.join('\n');
   }
 
   // The planner receives only the projected string, never the raw tool data.

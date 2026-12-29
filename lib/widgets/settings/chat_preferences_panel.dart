@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/agent/read_only_subagent.dart';
+import '../../providers/chat_dependency_providers.dart';
 import '../../providers/follow_up_mode_provider.dart';
 import '../../providers/speech_recognition_providers.dart';
 import '../../providers/turn_presentation_providers.dart';
@@ -24,6 +27,7 @@ class ChatPreferencesPanel extends ConsumerWidget {
       title: '对话',
       children: [
         const _FollowUpRow(),
+        if (!kIsWeb) const _SubagentParallelismRow(),
         SettingsRow(
           title: '对话过程',
           leading: const Icon(Icons.account_tree_outlined),
@@ -36,6 +40,63 @@ class ChatPreferencesPanel extends ConsumerWidget {
         if (ref.watch(appleSpeechSupportedPlatformProvider))
           const SpeechRecognitionSettingsRow(),
       ],
+    );
+  }
+}
+
+final _subagentParallelismProvider =
+    FutureProvider.autoDispose<int>((ref) async {
+  final settings = ref.watch(appSettingsRepositoryProvider);
+  final values = await settings.getAdditionalConfig();
+  return resolveReadOnlySubagentParallelism(
+      values[readOnlySubagentParallelismKey]);
+});
+
+class _SubagentParallelismRow extends ConsumerWidget {
+  const _SubagentParallelismRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final count = ref.watch(_subagentParallelismProvider).valueOrNull;
+    final color = context.appThemeSpec.secondaryText;
+    return SettingsRow(
+      title: '子任务并行数',
+      leading: const Icon(Icons.call_split_rounded),
+      trailing: Text(count == null ? '' : '$count 个',
+          style: context.uiType(13, color: color)),
+      disclosureIcon: Icons.keyboard_arrow_down_rounded,
+      onTap: count == null
+          ? null
+          : () async {
+              final overlay = Navigator.of(context)
+                  .overlay!
+                  .context
+                  .findRenderObject()! as RenderBox;
+              final box = context.findRenderObject()! as RenderBox;
+              final end = box.localToGlobal(box.size.bottomRight(Offset.zero),
+                  ancestor: overlay);
+              final choice = await showMenu<int>(
+                context: context,
+                semanticLabel: '子任务并行数',
+                popUpAnimationStyle: appMenuAnimation(context),
+                position: RelativeRect.fromSize(end & Size.zero, overlay.size),
+                items: [
+                  for (final option in [1, 2])
+                    CheckedPopupMenuItem(
+                        value: option,
+                        checked: count == option,
+                        child: Text('$option 个')),
+                ],
+              );
+              if (choice == null || !context.mounted || choice == count) return;
+              await ref
+                  .read(appSettingsRepositoryProvider)
+                  .saveAdditionalConfigValue(
+                    key: readOnlySubagentParallelismKey,
+                    value: '$choice',
+                  );
+              if (context.mounted) ref.invalidate(_subagentParallelismProvider);
+            },
     );
   }
 }

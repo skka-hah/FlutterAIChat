@@ -30,6 +30,7 @@ import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:flutter/widgets.dart';
@@ -2083,6 +2084,7 @@ class _FakeChatService extends ChatService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     confirmedTrustFlags.add(trustTool);

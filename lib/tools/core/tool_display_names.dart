@@ -19,6 +19,8 @@ String resolveToolDisplayName(String toolName) {
       return '搜索文件内容';
     case 'Read':
       return '读取文件';
+    case 'delegate_readonly':
+      return '委派只读子任务';
     case 'Write':
       return '写入文件';
     case 'Edit':

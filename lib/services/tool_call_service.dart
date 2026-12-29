@@ -10,6 +10,7 @@ import 'tool_executor.dart';
 import 'tool_orchestrator_service.dart';
 import 'tool_policy_service.dart';
 import '../tools/adapters/tool_host_adapters.dart';
+import '../tools/core/tool_execution_context.dart';
 import '../tools/core/tool_runtime_registry.dart';
 import '../tools/default_tool_runtime_registry.dart';
 
@@ -80,6 +81,7 @@ class ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) {
     return _orchestrator.executeToolInvocation(
@@ -89,6 +91,7 @@ class ToolCallService {
       turnId: turnId,
       currentTurnEvents: currentTurnEvents,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      localAgentExecution: localAgentExecution,
       onExecutionStarted: onExecutionStarted,
     );
   }

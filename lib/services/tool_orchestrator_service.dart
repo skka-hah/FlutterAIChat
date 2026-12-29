@@ -44,6 +44,7 @@ class ToolOrchestratorService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     if (trustTool) {
@@ -184,6 +185,7 @@ class ToolOrchestratorService {
       cwd: resolvedWorkspace?.fileRoot ?? '/',
       workspace: resolvedWorkspace,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      localAgentExecution: localAgentExecution,
     );
     Logger.i(
       _tag,

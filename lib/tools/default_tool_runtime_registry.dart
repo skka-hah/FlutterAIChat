@@ -14,6 +14,7 @@ import 'handlers/create_artifact_tool_handler.dart';
 import 'handlers/create_artifact_guideline_tool_handler.dart';
 import 'handlers/create_reminder_tool_handler.dart';
 import 'handlers/delete_tool_handler.dart';
+import 'handlers/delegate_readonly_tool_handler.dart';
 import 'handlers/edit_tool_handler.dart';
 import 'handlers/fetch_webpage_tool_handler.dart';
 import 'handlers/generate_image_tool_handler.dart';
@@ -41,6 +42,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   CreateArtifactGuidelineToolHandler? createArtifactGuidelineHandler,
   ArtifactSourcePublisher? applicationPublisher,
   bool? applicationPlatformSupported,
+  DelegateReadonlyToolHandler? delegateReadonlyHandler,
 }) {
   // Omit both handlers at the registry boundary so a stale call also cannot
   // execute without a supported host, a policy source and local storage.
@@ -66,6 +68,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
 
   return ToolRuntimeRegistry(
     handlers: [
+      if (delegateReadonlyHandler != null) delegateReadonlyHandler,
       if (createArtifactGuidelineHandler != null)
         createArtifactGuidelineHandler,
       if (createArtifactHandler != null) createArtifactHandler,

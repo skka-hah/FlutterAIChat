@@ -2,7 +2,17 @@ import '../../models/chat_event.dart';
 import '../../models/chat_message.dart';
 import '../../models/llm/llm_config.dart';
 import '../../models/workspace/resolved_workspace.dart';
+import '../../services/agent_run_manager.dart';
+import '../../services/prompt/prompt_locale.dart';
 import '../adapters/tool_host_adapters.dart';
+
+/// The local execution and model that produced this planned tool call.
+typedef LocalAgentToolExecution = ({
+  AgentRun run,
+  int turnId,
+  LLMConfig model,
+  PromptLocale locale,
+});
 
 /// Provides normalized runtime input required by a tool handler execution.
 class ToolExecutionContext {
@@ -39,6 +49,9 @@ class ToolExecutionContext {
   /// Optional side-task runtime override forwarded from session runtime.
   final LLMConfig? sideRuntimeConfigOverride;
 
+  /// Present when a bound local planner supplied the current tool call.
+  final LocalAgentToolExecution? localAgentExecution;
+
   ToolExecutionContext({
     required this.groupId,
     required this.toolName,
@@ -50,6 +63,7 @@ class ToolExecutionContext {
     this.cwd = '/',
     this.workspace,
     this.sideRuntimeConfigOverride,
+    this.localAgentExecution,
   })  : arguments = Map<String, dynamic>.unmodifiable(arguments),
         history = List<ChatMessage>.unmodifiable(history),
         currentTurnEvents = List<ChatEvent>.unmodifiable(currentTurnEvents);

@@ -16,6 +16,7 @@ import 'package:ai_chat/models/tool/tool_access_snapshot.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
@@ -23,10 +24,17 @@ import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
+import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
+import 'package:ai_chat/tools/core/tool_argument_resolution.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/core/tool_handler.dart';
+import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('DefaultDecisionToolCallExecutor', () {
@@ -40,6 +48,91 @@ void main() {
       },
       sequence: 0,
     );
+
+    test('only a matching planned local attempt supplies delegation metadata',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final handler = _RecordingExecutionHandler();
+      final turns = _InMemoryChatTurnRepository();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '检查资料',
+      ));
+      final turn = (await turns.getTurn(turnId))!;
+      final runs = AgentRunManager();
+      final executor = DefaultDecisionToolCallExecutor(
+        turnRepository: turns,
+        eventRepository: _InMemoryChatEventRepository(),
+        toolCallService: ToolCallService(
+          toolExecutor: ToolExecutor(chatStorage: _NoopChatStorage()),
+          runtimeRegistry: ToolRuntimeRegistry(handlers: [handler]),
+          toolPolicyService:
+              ToolPolicyService(repository: AppSettingsRepository(prefs)),
+        ),
+        limits: const AgentLoopLimits(),
+      );
+      const model = LLMConfig(
+          apiKey: '', apiUrl: 'https://primary.example.invalid', model: 'main');
+      const side = LLMConfig(
+          apiKey: '', apiUrl: 'https://side.example.invalid', model: 'side');
+
+      Future<void> collect(ChatConfig config) => executor
+          .executeDecisionToolCalls(
+            turn: turn,
+            decision: const ModelTurnDecision(
+              toolCalls: [
+                ModelToolCall(
+                    toolName: 'observe_execution', arguments: {}, sequence: 0),
+              ],
+              assistantMessage: null,
+              providerState: {},
+              isTerminal: false,
+            ),
+            config: config,
+            consecutiveFailures: 0,
+          )
+          .drain<void>();
+
+      Future<AgentRun> attempt(
+          int groupId, int boundTurnId, LLMConfig? config) async {
+        final run = runs.start(
+          groupId: groupId,
+          execute: (run) async {
+            run.bindTurn(boundTurnId);
+            await collect(ChatConfig(
+              systemPrompt: '',
+              run: run,
+              runtimeConfigOverride: config,
+              sideRuntimeConfigOverride: side,
+              promptLocale: PromptLocale.chinese,
+            ));
+            return AgentRunOutcome.completed;
+          },
+        )!;
+        expect(await run.done, AgentRunOutcome.completed);
+        return run;
+      }
+
+      final owner = await attempt(1, turnId, model);
+      final verified = handler.contexts.single.localAgentExecution!;
+      expect(verified.run, same(owner));
+      expect(verified.turnId, turnId);
+      expect(verified.model, same(model));
+      expect(verified.locale, PromptLocale.chinese);
+
+      await attempt(1, turnId + 1, model);
+      await attempt(2, turnId, model);
+      await attempt(1, turnId, null);
+      await collect(
+          ChatConfig(systemPrompt: '', sideRuntimeConfigOverride: side));
+      expect(handler.contexts, hasLength(5));
+      expect(handler.contexts.skip(1).map((c) => c.localAgentExecution),
+          everyElement(isNull));
+      expect(handler.contexts.map((c) => c.sideRuntimeConfigOverride),
+          everyElement(same(side)));
+    });
 
     test('only independent local reads can precede a question checkpoint',
         () async {
@@ -1199,6 +1292,33 @@ Future<ToolPreparationResult> _delayedFailure(
   );
 }
 
+class _RecordingExecutionHandler extends ToolHandler {
+  final contexts = <ToolExecutionContext>[];
+
+  @override
+  ToolDefinition get definition =>
+      const ToolDefinition(name: 'observe_execution');
+
+  @override
+  Future<ToolArgumentResolution> normalizeArguments({
+    required Map<String, dynamic> rawArguments,
+    required String userMessage,
+    required List<ChatMessage> history,
+    required DateTime now,
+  }) async =>
+      ToolArgumentResolution.valid(rawArguments);
+
+  @override
+  Future<ToolResult> execute(ToolExecutionContext context) async {
+    contexts.add(context);
+    return const ToolResult(
+      toolName: 'observe_execution',
+      status: ToolExecutionStatus.success,
+      summary: 'Observed execution',
+    );
+  }
+}
+
 class _TrackingToolCallService extends ToolCallService {
   final bool announceStart;
   final Map<String, ToolDefinition> definitionsByName;
@@ -1232,6 +1352,7 @@ class _TrackingToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final key =

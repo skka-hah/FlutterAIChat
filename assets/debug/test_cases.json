@@ -1034,6 +1034,31 @@
       }
     },
     {
+      "id": "delegate-readonly-travel-check",
+      "group": "file-sandbox-basic",
+      "title": "委派两项相互独立的查证",
+      "summary": "把换乘检查和票价检查交给不同子任务，核对两个回执后汇总。",
+      "prompt": "分给两个只读子任务查一下。一个看 itinerary.txt，判断中转 12 分钟够不够，列出依据。另一个看 fares.txt，算两个人买票和托运行李的总价。两边核对完再告诉我结果。",
+      "tags": ["subagent", "file", "comparison"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [
+          {"path": "workspaces/.default/itinerary.txt", "content": "换乘班次相隔 12 分钟。站内跨站台步行 6 分钟，发车前 5 分钟停止检票。"},
+          {"path": "workspaces/.default/fares.txt", "content": "票价 78 元每人。合托一件行李 24 元，总共只需托运一件。"}
+        ],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:delegate_readonly:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["assistantToolConfirmation"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "file-compare-independent-sources",
       "group": "file-sandbox-basic",
       "title": "核对两份场地报价",

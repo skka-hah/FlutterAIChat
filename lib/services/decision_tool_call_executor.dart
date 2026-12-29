@@ -18,7 +18,9 @@ import '../repositories/chat_turn_step_repository.dart';
 import '../services/chat_service.dart';
 import '../tools/core/tool_argument_log.dart';
 import '../tools/core/tool_display_names.dart';
+import '../tools/core/tool_execution_context.dart';
 import '../utils/logger.dart';
+import 'agent_run_manager.dart';
 import 'question_checkpoint.dart';
 import 'tool_call_service.dart';
 
@@ -697,12 +699,28 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       try {
         final currentTurnEvents =
             batchEvents ?? await _eventRepository.listEventsByTurn(turn.id!);
-        if (config.run?.isCancellationRequested == true) return;
+        final run = config.run;
+        if (run?.isCancellationRequested == true) return;
+        final turnId = turn.id!;
+        final model = config.runtimeConfigOverride;
+        final LocalAgentToolExecution? localAgentExecution = run != null &&
+                run.phase == AgentRunPhase.running &&
+                run.groupId == turn.groupId &&
+                run.turnId == turnId &&
+                model != null
+            ? (
+                run: run,
+                turnId: turnId,
+                model: model,
+                locale: config.promptLocale
+              )
+            : null;
         final execution = await _toolCallService.executeToolInvocation(
           groupId: turn.groupId,
           invocation: invocation,
           currentTurnEvents: currentTurnEvents,
           sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
+          localAgentExecution: localAgentExecution,
           onExecutionStarted: (
               {required invocation, required toolAccess}) async {
             final toolPayload = _buildToolInvocationPayload(
@@ -711,7 +729,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
             );
             controller.add(
               await _eventRepository.appendToolExecutionStarted(
-                turnId: turn.id!,
+                turnId: turnId,
                 groupId: turn.groupId,
                 content: invocation.summary,
                 payloadJson: toolPayload,

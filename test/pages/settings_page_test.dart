@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/constants/route_constant.dart';
+import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
@@ -34,6 +35,31 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('subagent parallelism is saved from the inline preference',
+      (tester) async {
+    final repository = await _buildRepository();
+    await _pumpSettingsPage(tester, repository: repository);
+    await _settle(tester);
+    final row = find.byKey(const ValueKey('settings-row-shell-子任务并行数'));
+    expect(
+        find.descendant(of: row, matching: find.text('2 个')), findsOneWidget);
+    await tester.tap(row);
+    await _settle(tester);
+    await tester.tap(find.text('1 个'));
+    await _settle(tester);
+    expect(
+        (await repository
+            .getAdditionalConfig())[readOnlySubagentParallelismKey],
+        '1');
+    expect(
+        find.descendant(of: row, matching: find.text('1 个')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSettingsPage(tester, repository: repository);
+    await _settle(tester);
+    expect(
+        find.descendant(of: row, matching: find.text('1 个')), findsOneWidget);
+  });
+
   testWidgets('the inline follow-up default persists without a dialog',
       (tester) async {
     final repository = await _buildRepository();
