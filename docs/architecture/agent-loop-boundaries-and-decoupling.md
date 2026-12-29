@@ -1,6 +1,6 @@
 # 本地 Agent 的执行边界
 
-[项目架构总览](project-architecture-overview.md)中的 Standard 与 Labs 共用本地 Agent。本文只描述本地会话的执行。命令先按[会话后端边界](chat-session-backend-boundary.md)校验归属。Labs 的 DSH 会话由 DSH 持有历史和运行状态，连接失效时禁止改交本地执行。
+[项目架构总览](project-architecture-overview.md)中的 Standard 与 Labs 共用本地 Agent。本文描述本地会话和无界面任务的执行。会话命令先按[会话后端边界](chat-session-backend-boundary.md)校验归属。Labs 的 DSH 会话由 DSH 持有历史和运行状态，连接失效时禁止改交本地执行。
 
 ## 一次请求由谁负责
 
@@ -16,6 +16,8 @@
 `groupId` 标识会话，`turnId` 标识持久化轮次，`runId` 标识一次执行尝试。一次交互恢复可以保留 `turnId` 并取得新的 `runId`。当前轮压缩后，执行尝试也可以切换到关联的接续轮。三种标识不得相互代替。
 
 `TurnHarness` 是本地循环的唯一入口。提示、摘要与历史窗口可以改变模型看到的内容，不能定义停止或恢复规则。数据库读写通过[轮次](../../lib/repositories/chat_turn_repository.dart)、[步骤](../../lib/repositories/chat_turn_step_repository.dart)和[事件](../../lib/repositories/chat_event_repository.dart)仓库完成。判断待决状态不能只扫描 `ChatMessage.payloadJson`。
+
+由模型选择工具或根据中间结果继续规划的任务，无论是否有界面，都必须进入 `TurnHarness`。同一循环通过 `AgentPlannerService.planNextDecision` 请求模型决策，再运行获准的工具并处理后续规划。业务入口只负责装配输入、工具和预算，以及交付结果。连接和协议探测、摘要、记忆判断与网页内容提取等固定用途请求使用各自的既有入口，由宿主确定请求和结果校验规则。
 
 [无界面模型推荐](../../lib/services/model_recommendation_runner.dart)也从 `TurnHarness.runTurn` 进入。任务装配独立的存储、运行管理器、工具集合与截止时间，复用规划、工具批次和 transcript。报告从任务轮次中已记录的成功工具结果取得。配置保存属于显式用户操作。
 

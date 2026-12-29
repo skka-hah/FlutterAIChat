@@ -119,10 +119,11 @@ bash scripts/build_web_release.sh
 
 ### Agent / Planner Guardrails
 
-- `TurnHarness` is the only main loop for local Agent turns. DSH owns execution for external sessions.
+- `TurnHarness` is the entry point for every local Agent task, including model recommendation and any task where the model chooses tools or drives further model calls. This rule covers UI, headless, and background execution, including feature-level integration tests. DSH owns execution for external sessions.
 - `AgentRunManager` owns app-wide execution slots and per-group main-turn reservations. Bind send, resume, preview callbacks and stop actions to the owning group and execution. Reserve the group before asynchronous work and release the slot when an interaction suspends the turn.
 - Build a fresh `TurnHarness` and planner/tool execution graph for each execution attempt. Keep follow-up inputs, file-read history, and automatic summary timers scoped to their conversation. Coordinate writes at the shared storage or file resource.
-- `planNextDecision()` is the planner entry within the local loop.
+- `TurnHarness` calls `AgentPlannerService.planNextDecision()` and coordinates tool execution, transcript replay, cancellation checks, and completion. A feature may supply task instructions, tool definitions, budgets, and result validation.
+- Do not bypass the harness with direct `BaseLLM.planTurnDecision()` calls from a feature or with a feature-managed sequence of planning, execution, and resubmission. This includes fixed-stage flows and tasks that return only JSON.
 - `ToolDefinition.descriptionForModel` is the only planner-facing tool description source; new tools must provide `descriptionForModel` and structured `argumentSchema`.
 - Do not reintroduce hard-coded planner routing, keyword-trigger tool rules, prompt-only safety patches, or legacy JSON planner compatibility.
 - Prefer execution-time safeguards such as confirmation, policy checks, verifier rules, and availability filtering over decision-time heuristics.
@@ -159,6 +160,8 @@ bash scripts/build_web_release.sh
 
 ### LLM Integration
 
+- New production features must use a shared model service entry point. Extend that entry point when needed. Do not add direct provider SDK or HTTP calls in widgets, controllers, providers, or feature orchestration services.
+- Provider catalog and connectivity probes, image generation, and bounded tool-free auxiliary tasks such as summarization and memory use their dedicated entry points. These entry points must not orchestrate an Agent task. Unit and contract tests may exercise the lower-level component they verify.
 - `ConfigurableHttpLLM` remains a high-level orchestrator only.
 - Protocol semantic mapping belongs in `lib/models/llm/adapters/`.
 - Transport / SDK execution belongs in `lib/models/llm/runtime/`.
