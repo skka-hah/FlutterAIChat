@@ -26,7 +26,6 @@ const _purpose = 'Choose a model for reviewing screenshots in chat and, where '
     'uncertain capabilities unknown.';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
   final enabled = Platform.environment['RUN_LIVE_MODEL_RECOMMENDATION'] == '1';
   test(
     'live model recommendation compares two budgets on one frozen catalog',
@@ -171,6 +170,7 @@ Future<void> _compareBudgets() async {
       'readEvidencePages': evidenceCount,
       'recommendations': recommendationCount,
       'analystRequests': client.analystRequests,
+      'analystHttpStatuses': client.analystHttpStatuses,
       'searches': report.searches,
       'pageReads': report.pagesRead,
       ...usage.toJson(),
@@ -186,6 +186,9 @@ Future<void> _compareBudgets() async {
           'elapsedMs': snapshotClock.elapsedMilliseconds,
           'pages': frozen.snapshot.pagesRead,
           'models': frozen.snapshot.models.length,
+          if (analystProvider.id == provider.id)
+            'analystListed': frozen.snapshot.models
+                .any((model) => model.id == analystModel.id),
         })}',
   );
   expect(
@@ -279,6 +282,7 @@ class _LiveReplayClient extends http.BaseClient {
   final _inner = http.Client();
   var catalogReplays = 0;
   var analystRequests = 0;
+  final analystHttpStatuses = <String, int>{};
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -292,6 +296,11 @@ class _LiveReplayClient extends http.BaseClient {
     }
     if (request.method == 'POST' && request.url == _analystEndpoint) {
       analystRequests++;
+      final response = await _inner.send(request);
+      final status = response.statusCode.toString();
+      analystHttpStatuses.update(status, (count) => count + 1,
+          ifAbsent: () => 1);
+      return response;
     }
     return _inner.send(request);
   }
