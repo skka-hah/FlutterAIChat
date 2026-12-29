@@ -11,6 +11,7 @@ import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_reading_position_providers.dart';
+import '../providers/conversation_files_provider.dart';
 import '../providers/pending_decision_providers.dart'
     show pendingDecisionHeightProvider;
 import '../providers/task_notifications.dart';
@@ -90,11 +91,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   Widget build(BuildContext context) {
     final bootstrapState = ref.watch(appBootstrapStateProvider);
     final isBootstrapReady = bootstrapState.isReady;
+    final isInitializing = ref.watch(isInitializingProvider);
     final isLoadingMore = ref.watch(isLoadingMoreProvider);
     final wide = MediaQuery.sizeOf(context).width >= 1040;
     final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
     final selectedGroup = ref.watch(currentGroupProvider);
     final selectedGroupId = selectedGroup?.id;
+    final groupWithFiles = !isInitializing &&
+            selectedGroupId != null &&
+            selectedGroup?.isLocal == true &&
+            ref.watch(conversationFilesProvider(selectedGroupId).select(
+                  (files) => files.valueOrNull?.isNotEmpty ?? false,
+                ))
+        ? selectedGroupId
+        : null;
     final unavailable = selectedGroup == null
         ? null
         : ref
@@ -125,7 +135,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // A selection can supersede the initial catalog read. Wait for its own
     // history, then keep the timeline mounted through subsequent reloads.
     if (isBootstrapReady && !_initialHistorySettled) {
-      _initialHistorySettled = !ref.watch(isInitializingProvider);
+      _initialHistorySettled = !isInitializing;
     }
     if (isBootstrapReady && !_didScheduleBootstrapReadyLoad) {
       _didScheduleBootstrapReadyLoad = true;
@@ -423,12 +433,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           },
                           onNewChatPressed:
                               ref.read(chatControllerProvider).createNewGroup,
-                          onConversationFilesPressed:
-                              selectedGroupId != null &&
-                                      selectedGroup?.isLocal == true
-                                  ? () => showConversationFiles(
-                                      context, selectedGroupId)
-                                  : null,
+                          onConversationFilesPressed: groupWithFiles == null
+                              ? null
+                              : () => showConversationFiles(
+                                  context, groupWithFiles),
                           onDebugCasesPressed: kDebugMode
                               ? () => _showDebugTestCases(context)
                               : null,

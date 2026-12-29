@@ -16,6 +16,7 @@ import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/conversation_files_sheet.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -116,28 +117,63 @@ void main() {
     expect(find.textContaining(internal), findsNothing);
   }
 
-  testWidgets('opening files from chat navigation keeps the drawer closed',
+  testWidgets(
+      'navigation follows the current conversation files and keeps the drawer closed',
       (tester) async {
     await openChat(tester);
-    expect(container.exists(conversationFilesProvider(group.id!)), isFalse);
     final files = find.byKey(const ValueKey('header-conversation-files'));
+    final newChat = find.byKey(const ValueKey('header-new-chat-button'));
+    final model = find.byKey(const ValueKey('chat-top-model-chip'));
+    expect(files, findsNothing);
+    expect(newChat, findsOneWidget);
+    expect(tester.getCenter(model).dx, 160);
+
+    Future<void> persistFileResult(String tool) async {
+      final result = ChatMessage(
+        text: '',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.toolResult,
+        payloadJson: {
+          'toolName': tool,
+          'status': 'success',
+          'data': {'filePath': '/workspaces/$internal/first.md'},
+        },
+      );
+      result.id =
+          await tester.runAsync(() => storage.insertMessage(result, group.id!));
+      container
+          .read(messagesForGroupProvider(group.id).notifier)
+          .addMessage(result);
+      await tester.pumpAndSettle();
+    }
+
+    await persistFileResult('Write');
     expect(tester.getSize(files).shortestSide, greaterThanOrEqualTo(44));
-    expect(
-        tester.getCenter(find.byKey(const ValueKey('chat-top-model-chip'))).dx,
-        160);
+    expect(tester.getCenter(model).dx, 160);
     await tester.tap(files);
     await tester.pumpAndSettle();
     expect(
         tester.state<ScaffoldState>(find.byType(Scaffold).first).isDrawerOpen,
         isFalse);
-    expect(find.text('这段对话里还没有文件'), findsOneWidget);
+    expect(inFiles(find.text('first.md')), findsOneWidget);
     expect(find.textContaining(internal), findsNothing);
     expect(container.read(currentGroupProvider)?.id, group.id);
     expect(container.read(currentGroupProvider)?.workspaceId, internal);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(files, findsOneWidget);
-    expect(container.exists(conversationFilesProvider(group.id!)), isFalse);
+    final emptyId = await tester
+        .runAsync(() => storage.insertGroup(ChatGroup(title: '空对话')));
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: emptyId, title: '空对话');
+    await tester.pumpAndSettle();
+    expect(files, findsNothing);
+    container.read(currentGroupProvider.notifier).state = group;
+    await tester.pumpAndSettle();
+    expect(files, findsOneWidget);
+    await persistFileResult('Delete');
+    expect(files, findsNothing);
   });
 
   testWidgets(
@@ -238,7 +274,9 @@ void main() {
     await openChat(tester, overrides: [
       conversationFilesProvider(group.id!).overrideWith((_) => wait.future),
     ]);
-    await tester.tap(find.byTooltip('对话文件'));
+    expect(find.byTooltip('对话文件'), findsNothing);
+    unawaited(showConversationFiles(
+        tester.element(find.byType(ChatPage)), group.id!));
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
     expect(find.text('正在整理文件'), findsOneWidget);
@@ -247,6 +285,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ActionMark), findsNothing);
     expect(find.text('这段对话里还没有文件'), findsOneWidget);
+    expect(find.byTooltip('对话文件'), findsNothing);
   });
 
   testWidgets('retry replaces the file error with one live progress mark',
@@ -259,7 +298,9 @@ void main() {
         return retry.future;
       }),
     ]);
-    await tester.tap(find.byTooltip('对话文件'));
+    expect(find.byTooltip('对话文件'), findsNothing);
+    unawaited(showConversationFiles(
+        tester.element(find.byType(ChatPage)), group.id!));
     await tester.pumpAndSettle();
     await tester.tap(find.text('重试'));
     await tester.pump();

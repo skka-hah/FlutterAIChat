@@ -6,8 +6,8 @@ import '../storage/local_chat_history.dart';
 import 'chat_collection_providers.dart';
 import 'chat_dependency_providers.dart';
 
-/// Read on demand. Refresh an open sheet when a new result or attachment
-/// is persisted, never for each token of an assistant response.
+/// Shared by the active conversation's header and file sheet. Refresh on
+/// persisted file changes. File contents are read only when opened or exported.
 final conversationFilesProvider = FutureProvider.autoDispose
     .family<List<ConversationFile>, int>((ref, groupId) async {
   final storage = ref.watch(databaseProvider);
