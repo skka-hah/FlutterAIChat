@@ -57,6 +57,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     ),
   ];
   TextEditingController? _listenedController;
+  TextEditingController? _documentReadOwner;
   late VoidCallback _releaseEditor;
   ChangeNotifier? _listenedVoiceController;
   FocusNode? _listenedFocusNode;
@@ -375,6 +376,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
       });
     }
     final textController = ref.watch(textControllerProvider);
+    final readingDocument = identical(_documentReadOwner, textController);
     final focusNode = ref.watch(focusNodeProvider);
     final chatController = ref.read(chatControllerProvider);
     final voiceInputController = ref.watch(voiceInputControllerProvider);
@@ -448,6 +450,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final canSend = isBootstrapReady &&
         backendReady &&
         hasDraft &&
+        !readingDocument &&
         !isAwaitingConfirmation &&
         (!isBackendBusy || canFollowUp) &&
         (!isVoiceSessionActive || voiceState!.isListening);
@@ -537,7 +540,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
               ref.read(currentGroupProvider)?.id == sendingGroup!.id) &&
           identical(ref.read(textControllerProvider), textController);
       bool canSubmit() {
-        if (!ownsDraft()) return false;
+        if (!ownsDraft() || identical(_documentReadOwner, textController)) {
+          return false;
+        }
         final current = ref.read(currentGroupProvider);
         if ((current != null &&
                 ref.read(sessionAvailabilityProvider(current)) !=
@@ -726,6 +731,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final moreActions = hasDraft && (isCancellablePhase || canFollowUp);
     final expanded = focusNode.hasFocus ||
         isVoiceSessionActive ||
+        readingDocument ||
         hasDraft ||
         textController.text.isNotEmpty;
     final motion = colors.core.motion;
@@ -772,20 +778,32 @@ class _ChatInputState extends ConsumerState<ChatInput>
       final execution = currentExecution();
       var shouldRestore = wasEditing;
       focusNode.unfocus();
+      void finishReadingDocument() {
+        if (mounted && identical(_documentReadOwner, textController)) {
+          setState(() => _documentReadOwner = null);
+        }
+      }
+
       try {
         if (isVoiceSessionActive) await voiceInputController?.releaseStop();
         if (!context.mounted || !sameDraft()) return;
         final result = await chooseComposerAction(
-            context, canAttach ? attachmentPicker : null,
-            allowStop: moreActions && readyForStop,
-            alternate: canFollowUp &&
-                    hasDraft &&
-                    backendCapabilities.canSteer &&
-                    backendCapabilities.canQueueInput
-                ? followUpMode == SendMessageDispatchMode.queue
-                    ? ComposerAction.steer
-                    : ComposerAction.queue
-                : null);
+          context,
+          canAttach ? attachmentPicker : null,
+          onDocumentReadStarted: () {
+            if (mounted) setState(() => _documentReadOwner = textController);
+          },
+          allowStop: moreActions && readyForStop,
+          alternate: canFollowUp &&
+                  hasDraft &&
+                  backendCapabilities.canSteer &&
+                  backendCapabilities.canQueueInput
+              ? followUpMode == SendMessageDispatchMode.queue
+                  ? ComposerAction.steer
+                  : ComposerAction.queue
+              : null,
+        );
+        finishReadingDocument();
         if (!context.mounted || !sameDraft()) {
           for (final item in result.items) {
             await MobileInput.releaseTemporaryImage(item);
@@ -814,12 +832,13 @@ class _ChatInputState extends ConsumerState<ChatInput>
                   : SendMessageDispatchMode.queue));
         }
       } catch (error) {
-        if (!context.mounted) return;
+        if (!context.mounted || !sameDraft()) return;
         final reason =
             error is FormatException ? error.message : '无法读取附件，请检查格式、大小或访问权限';
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(reason)));
       } finally {
+        finishReadingDocument();
         _choosingPhotos = false;
         if (mounted &&
             shouldRestore &&
@@ -866,13 +885,15 @@ class _ChatInputState extends ConsumerState<ChatInput>
                   tooltip: moreActions
                       ? AppChatIcon.more.label
                       : AppChatIcon.attach.label,
-                  onPressed: openActions,
+                  onPressed: readingDocument ? null : openActions,
                   constraints:
                       const BoxConstraints.tightFor(width: 44, height: 44),
                   padding: EdgeInsets.zero,
                   icon: Icon(AppChatIcon.attach.icon,
                       size: AppChatIcon.attach.size,
-                      color: colors.primaryText))),
+                      color: readingDocument
+                          ? colors.secondaryText
+                          : colors.primaryText))),
         if (expanded) const PendingDecisionButton(),
         const Spacer(),
         if (!expanded) const PendingDecisionButton(),
@@ -1074,6 +1095,24 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                                       colors.workflowRunning))),
                                     ]),
                               Semantics(label: '聊天输入框', child: field),
+                              if (readingDocument) ...[
+                                SizedBox(height: spacing.xxs),
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Row(children: [
+                                    const ActionMark(
+                                        glyph: ActionGlyph.read,
+                                        running: true,
+                                        size: 14),
+                                    SizedBox(width: spacing.xs),
+                                    Flexible(
+                                      child: Text('正在读取文档',
+                                          style: context.uiType(13,
+                                              color: colors.secondaryText)),
+                                    ),
+                                  ]),
+                                ),
+                              ],
                               if (composerAttachments.isNotEmpty) ...[
                                 if (imageUnsupported)
                                   TextButton(

@@ -31,6 +31,7 @@ import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_picker_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
+import 'package:ai_chat/services/attachments/image_picker_chat_attachment_picker_service.dart';
 import 'package:ai_chat/services/attachments/mobile_input.dart';
 import 'package:ai_chat/services/audio/audio_capture_service.dart';
 import 'package:ai_chat/services/speech/speech_to_text_service.dart';
@@ -41,9 +42,11 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_input.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, StandardMethodCodec;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photo_manager/photo_manager.dart' show PermissionState;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -1940,6 +1943,133 @@ void main() {
     expect(scope.read(composerAttachmentsProvider), isEmpty);
     expect(await tester.runAsync(() => source.exists()), isFalse);
   });
+
+  testWidgets('selected documents report extraction only for the owning draft',
+      (tester) async {
+    const input = MethodChannel('ai_chat/mobile_input');
+    const photos = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final requestIds = <String>[];
+    late Completer<List<Object?>> selected;
+    messenger.setMockMethodCallHandler(input, (call) async {
+      if (call.method == 'pick') {
+        requestIds.add(call.arguments['requestId'] as String);
+        return selected.future;
+      }
+      return [];
+    });
+    messenger.setMockMethodCallHandler(photos, (call) async {
+      expect(call.method, 'getPermissionState');
+      return PermissionState.denied.index;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(input, null);
+      messenger.setMockMethodCallHandler(photos, null);
+    });
+    final scope = ProviderContainer(overrides: [
+      chatControllerProvider.overrideWith(_RecordingCompactChatController.new),
+      chatAttachmentPickerServiceProvider
+          .overrideWithValue(ImagePickerChatAttachmentPickerService()),
+    ]);
+    addTearDown(scope.dispose);
+    final groups = scope.read(currentGroupProvider.notifier);
+    final first = ChatGroup(id: 1, title: 'A');
+    groups.state = first;
+    await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: ChatInput()),
+        )));
+    await tester.enterText(
+        find.byKey(const ValueKey('chat-input-field')), '保留此草稿');
+    final feedback = find.text('正在读取文档');
+
+    Future<void> chooseDocument() async {
+      selected = Completer<List<Object?>>();
+      await tester.tap(find.byKey(const ValueKey('chat-input-add-image')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('文档'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> readingStarted(String requestId) async {
+      await messenger.handlePlatformMessage(
+        input.name,
+        const StandardMethodCodec()
+            .encodeMethodCall(MethodCall('documentReadStarted', requestId)),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    await chooseDocument();
+    expect(feedback, findsNothing);
+    selected.complete([]);
+    await tester.pumpAndSettle();
+    expect(feedback, findsNothing);
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+    expect(scope.read(textControllerProvider).text, '保留此草稿');
+
+    await chooseDocument();
+    expect(requestIds.toSet(), hasLength(2));
+    final sendButton = find.byKey(const ValueKey('chat-input-send-button'));
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
+    await readingStarted(requestIds.first);
+    expect(feedback, findsNothing);
+    await readingStarted(requestIds.last);
+    expect(feedback, findsOneWidget);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+    groups.state = ChatGroup(id: 2, title: 'B');
+    await tester.pump();
+    expect(feedback, findsNothing);
+    selected.complete([
+      {'skipped': 1}
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('无法读取文件'), findsNothing);
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+    groups.state = first;
+    await tester.pumpAndSettle();
+    expect(feedback, findsNothing);
+    expect(scope.read(textControllerProvider).text, '保留此草稿');
+    expect(scope.read(composerAttachmentsProvider), isEmpty);
+
+    await chooseDocument();
+    await readingStarted(requestIds.last);
+    expect(feedback, findsOneWidget);
+    selected.complete([
+      {
+        'name': 'scan.pdf',
+        'size': 512,
+        'pdfText': '可检查的识别文字',
+        'truncated': true,
+      },
+    ]);
+    await tester.pump();
+    await tester.runAsync(() async {
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (scope.read(composerAttachmentsProvider).isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(feedback, findsNothing);
+    expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
+    final document = scope.read(composerAttachmentsProvider).single;
+    expect(document.documentText, '可检查的识别文字');
+    expect(document.documentTruncated, isTrue);
+    await tester.tap(find.text('scan.pdf'));
+    await tester.pumpAndSettle();
+    expect(find.text('仅发送以下文字节选'), findsOneWidget);
+    expect(find.widgetWithText(SelectableText, '可检查的识别文字'), findsOneWidget);
+    expect(
+        (scope.read(chatControllerProvider) as _RecordingCompactChatController)
+            .sentRequests,
+        isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('chat input sends request with selected image attachments', (
     tester,

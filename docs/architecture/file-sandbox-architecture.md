@@ -38,6 +38,7 @@ Skill 可以声明 `disable-model-invocation: true` 或 `user-invocable: false`�
 - [ArtifactFileStorageService](../../lib/services/artifact/artifact_file_storage_service.dart) 为每次创建保留独立文件名。[发布器](../../lib/tools/handlers/artifact_source_publisher.dart) 先校验源码，再按需分配工作区并保存。重名时不覆盖已有作品。打开和编辑必须使用成功结果中的 `sourcePath`，不得根据作品 ID 或当前工作区重建路径。
 - `create_visualization` 交付可内联展示的作品。`create_application` 交付需主动打开的 HTML 小应用。小应用的 `instanceId` 独立于文件名。[ApplicationStore](../../lib/services/application/application_store.dart) 以会话和实例为单位，将数据存放在与原生 `agent` 同级的 `application-data` 下。取得 HTML 路径不授予实例数据或设备能力访问权。
 - [ChatAttachmentStorageService](../../lib/services/attachments/chat_attachment_storage_service.dart) 保存图片后返回 Agent 路径。图片上传由适配器处理，不能将沙盒路径当作上游可读地址。文档在本地提取受限文本，草稿、历史和模型上下文必须保留相同摘录及截断状态，文档字节与路径不得进入图片适配器。
+- Android 在 PDF 通过复制权限检查且文本层提取为空时，以随包 OCR 模型处理前 8 页。页数、字数或时间窗口导致只保留部分识别结果时必须沿用文档截断状态。识别结束只更新发起选择的草稿。见[真机验收](../investigations/2026-12-29-android-scanned-pdf.md)。
 - [原生图片回收](../../lib/services/attachments/managed_attachment_copies.dart)只处理创建时登记的导入图和生成图。创建必须独占新文件，重名时保留旧内容。移除草稿、删除问答或会话只解除引用，回收在下次冷启动、编辑器和执行任务启动前分批进行。各会话的消息、附件、执行历史、摘要、作品源路径、草稿和待发队列均可保留副本。恢复记录不可读时跳过回收。
 - 回收与文件工具共用路径锁，必须核对目录、文件类型、长度、修改时间和 SHA-256。不得跟随链接、遍历目录推断归属，或清理原件、导出、未登记文件与被替换的副本。系统分享和粘贴产生的临时图仅由移动端桥接层按实际发放记录释放。
 - [会话文件](../../lib/services/conversation_files.dart) 依据本会话持久化附件和成功的文件操作重建，禁止枚举共享目录作为会话历史。展示相对标签时不得改变操作目标、授权、消息正文或导出内容。显式打开或导出时重新验证文件位置与可用性。

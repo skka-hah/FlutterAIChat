@@ -12,6 +12,8 @@ import 'image_picker_chat_attachment_picker_service.dart';
 /// Incoming data never starts a conversation or sends anything automatically.
 class MobileInput {
   static const _channel = MethodChannel('ai_chat/mobile_input');
+  static final _documentReadCallbacks = <String, VoidCallback>{};
+  static int _documentReadSequence = 0;
   static bool get supported =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.iOS ||
@@ -22,7 +24,12 @@ class MobileInput {
     _channel.setMethodCallHandler(onShare == null
         ? null
         : (call) async {
-            if (call.method == 'incoming') await onShare();
+            if (call.method == 'incoming') {
+              await onShare();
+            } else if (call.method == 'documentReadStarted' &&
+                call.arguments is String) {
+              _documentReadCallbacks.remove(call.arguments)?.call();
+            }
           });
   }
 
@@ -42,9 +49,29 @@ class MobileInput {
   static Future<bool> get hasShared async =>
       await _channel.invokeMethod<bool>('hasShared') == true;
 
-  static Future<List<ChatAttachment>> read(String method,
-      {ValueChanged<int>? onSkipped}) async {
-    final items = await _channel.invokeListMethod<Object?>(method);
+  /// Reads a selected or shared item. Android signals when a chosen document
+  /// starts native extraction, after the chooser has returned successfully.
+  static Future<List<ChatAttachment>> read(
+    String method, {
+    ValueChanged<int>? onSkipped,
+    VoidCallback? onDocumentReadStarted,
+  }) async {
+    final String? requestId;
+    if (method == 'pick' &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        onDocumentReadStarted != null) {
+      requestId = '${++_documentReadSequence}';
+      _documentReadCallbacks[requestId] = onDocumentReadStarted;
+    } else {
+      requestId = null;
+    }
+    final List<Object?>? items;
+    try {
+      items = await _channel.invokeListMethod<Object?>(
+          method, requestId == null ? null : {'requestId': requestId});
+    } finally {
+      if (requestId != null) _documentReadCallbacks.remove(requestId);
+    }
     if (items == null || items.isEmpty) {
       if (method == 'paste') throw const FormatException('剪贴板中没有可添加的图片或文档');
       return const [];

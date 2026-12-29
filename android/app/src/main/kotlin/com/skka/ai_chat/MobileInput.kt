@@ -20,9 +20,11 @@ import java.util.concurrent.Executors
 /** User-initiated picker, paste and system share. Never dereference file://
  * paths from external intents, or request access to broad device storage. */
 class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
+    private data class PickerRequest(val reply: MethodChannel.Result, val id: String?)
+
     private val channel = MethodChannel(messenger, "ai_chat/mobile_input")
     private val worker = Executors.newSingleThreadExecutor()
-    private var pending: MethodChannel.Result? = null
+    private var pending: PickerRequest? = null
     private val incoming = mutableListOf<Uri>()
     private var sharedText: String? = null
     private var skipped = 0
@@ -41,7 +43,8 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
                         reply.error("busy", null, null)
                         return@setMethodCallHandler
                     }
-                    pending = reply
+                    val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
+                    pending = PickerRequest(reply, requestId)
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
@@ -109,9 +112,13 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
     }
 
     fun picked(resultCode: Int, intent: Intent?) {
-        val reply = pending ?: return
+        val request = pending ?: return
         pending = null
-        read(if (resultCode == Activity.RESULT_OK) listOfNotNull(intent?.data) else emptyList(), null, reply)
+        val uri = intent?.data?.takeIf { resultCode == Activity.RESULT_OK }
+        if (uri != null && !request.id.isNullOrBlank()) {
+            channel.invokeMethod("documentReadStarted", request.id)
+        }
+        read(listOfNotNull(uri), null, request.reply)
     }
 
     private fun read(uris: List<Uri>, text: String?, reply: MethodChannel.Result, omitted: Int = 0) {
@@ -167,7 +174,7 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
         }
         if (ext != "pdf") return mapOf("name" to name, "bytes" to data)
         PDFBoxResourceLoader.init(activity.applicationContext)
-        PDDocument.load(data).use { doc ->
+        val (text, textTruncated) = PDDocument.load(data).use { doc ->
             require(!doc.isEncrypted && doc.currentAccessPermission.canExtractContent())
             val out = StringBuilder()
             val sink = object : Writer() {
@@ -180,8 +187,15 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
             val reader = PDFTextStripper()
             reader.endPage = minOf(100, doc.numberOfPages)
             reader.writeText(doc, sink)
-            return mapOf("name" to name, "size" to data.size, "pdfText" to out.toString(),
-                "truncated" to (out.length > MAX_TEXT || doc.numberOfPages > 100))
+            out.toString() to (out.length > MAX_TEXT || doc.numberOfPages > 100)
         }
+        if (text.isNotBlank()) return pdfResult(name, data.size, text, textTruncated)
+        // Only render bytes that passed the same document and copy checks as
+        // the native text path. Release PDFBox before allocating raster pages.
+        val scan = ScannedPdfText.extract(data, activity.cacheDir, MAX_TEXT)
+        return pdfResult(name, data.size, scan.text, scan.truncated)
     }
+
+    private fun pdfResult(name: String, size: Int, text: String, truncated: Boolean) =
+        mapOf("name" to name, "size" to size, "pdfText" to text, "truncated" to truncated)
 }

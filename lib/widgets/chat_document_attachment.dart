@@ -44,7 +44,7 @@ Future<void> showDocumentExcerpt(BuildContext context, ChatAttachment document,
         text: document.documentText,
         subtitle: draft
             ? document.documentTruncated
-                ? '内容过长，仅发送以下节选'
+                ? '仅发送以下文字节选'
                 : '发送提取的文字，不上传原文件'
             : document.documentTruncated
                 ? '仅保留发送的文字节选'
