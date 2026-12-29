@@ -55,6 +55,12 @@ class ToolExecutionContext {
   /// Present when a bound local planner supplied the current tool call.
   final LocalAgentToolExecution? localAgentExecution;
 
+  /// Approval carried by the owning turn's explicit confirmation resume.
+  final bool explicitlyConfirmed;
+
+  /// Stable identity of the persisted turn and step for an approved action.
+  final String? callId;
+
   ToolExecutionContext({
     required this.groupId,
     required this.toolName,
@@ -68,6 +74,8 @@ class ToolExecutionContext {
     this.sideRuntimeConfigOverride,
     this.sideModelUnavailable = false,
     this.localAgentExecution,
+    this.explicitlyConfirmed = false,
+    this.callId,
   })  : arguments = Map<String, dynamic>.unmodifiable(arguments),
         history = List<ChatMessage>.unmodifiable(history),
         currentTurnEvents = List<ChatEvent>.unmodifiable(currentTurnEvents);

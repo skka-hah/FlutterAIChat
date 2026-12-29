@@ -1056,6 +1056,42 @@
       }
     },
     {
+      "id": "chat-create-review-skill",
+      "group": "skills",
+      "title": "从对话沉淀本地 Skill",
+      "summary": "核对模型拟好的名称、用途和全文，确认后在 Skill 管理中找到新条目。",
+      "prompt": "把这套核对会议纪要的做法保存成一个本地 Skill。先找每项结论的出处，再区分已定事项、负责人空缺和待确认差异。下次我提供纪要时用这套方法整理。",
+      "tags": ["skill", "creation", "approval"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:create_skill:awaiting_confirmation"],
+      "assertions": {
+        "endStatus": ["awaitingToolConfirmation"],
+        "mustContainEvents": ["assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolResult"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "chat-create-text-task",
+      "group": "skills",
+      "title": "从对话安排一次文本任务",
+      "summary": "核对确认卡的任务正文、执行时间和模型，确认后在今日任务查看排程和结果。",
+      "prompt": "请安排一个个人任务，现在在后台执行。用这段资料写三行交接提纲：本周先确定展览清单，拍摄时间等场地确认，联络人还没有指定。",
+      "tags": ["personal-task", "creation", "approval"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:create_personal_task:awaiting_confirmation"],
+      "assertions": {
+        "endStatus": ["awaitingToolConfirmation"],
+        "mustContainEvents": ["assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolResult"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "delegate-readonly-travel-check",
       "group": "file-sandbox-basic",
       "title": "委派两项相互独立的查证",

@@ -66,7 +66,7 @@ void main() {
     db = await storage.database;
     repository = PersonalTaskRepository(storage);
 
-    expect(await db.getVersion(), 21);
+    expect(await db.getVersion(), 22);
     expect((await storage.getGroupById(groupId))?.title, 'Existing');
     expect(await repository.list(now: _runAt), isEmpty);
     final task = await plan();
@@ -85,6 +85,51 @@ void main() {
     await repository.markEnqueued(task.id, task.revision, acceptedAt);
     await repository.markEnqueued(task.id, task.revision, _runAt);
     expect((await repository.get(task.id))?.enqueuedAt, acceptedAt);
+  });
+
+  test('adds creation identities without modifying a version 21 plan', () async {
+    final original = await plan();
+    await db.execute('DROP INDEX idx_personal_tasks_request');
+    await db.execute('ALTER TABLE personal_tasks DROP COLUMN request_key');
+    await db.setVersion(21);
+    await db.close();
+
+    storage = DatabaseHelper(databaseName: filename);
+    db = await storage.database;
+    repository = PersonalTaskRepository(storage);
+
+    expect((await repository.get(original.id))?.prompt, _prompt);
+    final saved = await repository.plan(
+      title: 'New plan',
+      prompt: _prompt,
+      model: _model,
+      runAt: _runAt,
+      expiresAt: _expiresAt,
+      requestId: '2:3',
+    );
+    expect(saved.id, isNot(original.id));
+    expect(await db.getVersion(), 22);
+  });
+
+  test('one approved chat step persists only one exact task plan', () async {
+    Future<PersonalTask> save(String id, String prompt, {bool active = true}) =>
+        repository.plan(
+          title: 'Short plan',
+          prompt: prompt,
+          model: _model,
+          runAt: _runAt,
+          expiresAt: _expiresAt,
+          requestId: id,
+          canCreate: () => active,
+        );
+    final plans = await Future.wait([
+      save('5:9', _prompt),
+      save('5:9', _prompt),
+    ]);
+    expect(plans[0].id, plans[1].id);
+    await expectLater(save('5:9', 'Changed prompt'), throwsStateError);
+    await expectLater(save('5:10', _prompt, active: false), throwsStateError);
+    expect(await repository.list(now: _runAt), hasLength(1));
   });
 
   test('admits a single concurrent claim at the start of the execution window',

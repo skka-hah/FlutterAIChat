@@ -49,7 +49,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
       return await openDatabase(
         path,
-        version: 21,
+        version: 22,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) async {
@@ -176,6 +176,10 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           }
           if (oldVersion < 21) {
             await _createPersonalTasksTable(db);
+          } else if (oldVersion < 22) {
+            await db.execute(
+                'ALTER TABLE personal_tasks ADD COLUMN request_key TEXT');
+            await _createPersonalTaskRequestIndex(db);
           }
         },
       );
@@ -275,10 +279,15 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         enqueued_at INTEGER,
         result_group_id INTEGER UNIQUE,
         failure_code TEXT,
+        request_key TEXT,
         FOREIGN KEY (result_group_id) REFERENCES chat_groups (id) ON DELETE SET NULL
       )
     ''');
+    await _createPersonalTaskRequestIndex(db);
   }
+
+  Future<void> _createPersonalTaskRequestIndex(Database db) => db.execute(
+      'CREATE UNIQUE INDEX idx_personal_tasks_request ON personal_tasks(request_key)');
 
   Future<void> _createSessionContextSnapshotTable(Database db) async {
     await db.execute('''

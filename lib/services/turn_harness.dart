@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../tools/core/tool_execution_context.dart';
+
 import 'turn_delivery.dart';
 import 'web_lookup_budget.dart';
 import 'prompt/web_lookup_reminder.dart';
@@ -28,6 +30,7 @@ import '../repositories/chat_turn_step_repository.dart';
 import '../storage/chat_storage.dart';
 import '../utils/logger.dart';
 import 'agent_planner_service.dart';
+import 'agent_run_manager.dart';
 import 'chat_service.dart';
 import 'decision_tool_call_executor.dart';
 import 'follow_up_dispatch_queue.dart';
@@ -275,6 +278,27 @@ class TurnHarness {
         config.run?.isCancellationRequested == true) {
       return;
     }
+    final explicit = _toolCallService
+            .findDefinition(invocation.toolName)
+            ?.requiresExplicitApproval ==
+        true;
+    final approvedEvents =
+        explicit ? await _eventRepository.listEventsByTurn(turnId) : null;
+    final confirmed =
+        explicit ? _approvedCreation(approvedEvents!, invocation) : invocation;
+    if (confirmed == null || config.run?.isCancellationRequested == true) {
+      return;
+    }
+    final run = config.run;
+    final model = config.runtimeConfigOverride;
+    final LocalAgentToolExecution? localAgentExecution = run != null &&
+            run.phase == AgentRunPhase.running &&
+            run.groupId == currentTurn.groupId &&
+            run.turnId == turnId &&
+            model != null
+        ? (run: run, turnId: turnId, model: model, locale: config.promptLocale)
+        : null;
+    if (explicit && localAgentExecution == null) return;
     Logger.trace(
       _tag,
       'interaction.resume_confirmation',
@@ -289,38 +313,51 @@ class TurnHarness {
     final controller = StreamController<ChatEvent>();
     unawaited(() async {
       try {
-        final currentTurnEvents = await _eventRepository.listEventsByTurn(turnId);
+        final currentTurnEvents =
+            approvedEvents ?? await _eventRepository.listEventsByTurn(turnId);
         if (config.run?.isCancellationRequested == true) return;
-        final execution = await _toolCallService.executeToolInvocation(
-          groupId: currentTurn.groupId,
-          invocation: invocation,
-          trustTool: trustTool,
-          currentTurnEvents: currentTurnEvents,
-          sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
-          sideModelUnavailable: config.sideModelUnavailable,
-          onExecutionStarted: (
-              {required invocation, required toolAccess}) async {
-            final toolPayload = _buildToolInvocationPayload(
-              invocation: invocation,
-              toolAccess: toolAccess,
-            );
-            controller.add(
-              await _eventRepository.appendToolExecutionStarted(
-                turnId: turnId,
+        Future<void> onExecutionStarted({
+          required ToolInvocation invocation,
+          required ToolAccessSnapshot toolAccess,
+        }) async {
+          final toolPayload = _buildToolInvocationPayload(
+            invocation: invocation,
+            toolAccess: toolAccess,
+          );
+          controller.add(
+            await _eventRepository.appendToolExecutionStarted(
+              turnId: turnId,
+              groupId: currentTurn.groupId,
+              content: invocation.summary,
+              payloadJson: toolPayload,
+            ),
+          );
+          if (invocation.stepId != null) {
+            await _stepRepository?.markRunning(invocation.stepId!);
+          }
+        }
+
+        final execution = explicit
+            ? await _toolCallService.executeApprovedToolInvocation(
                 groupId: currentTurn.groupId,
-                content: invocation.summary,
-                payloadJson: toolPayload,
-              ),
-            );
-            if (invocation.stepId != null) {
-              await _stepRepository?.markRunning(invocation.stepId!);
-            }
-          },
-        );
+                invocation: confirmed,
+                currentTurnEvents: currentTurnEvents,
+                localAgentExecution: localAgentExecution!,
+                onExecutionStarted: onExecutionStarted,
+              )
+            : await _toolCallService.executeToolInvocation(
+                groupId: currentTurn.groupId,
+                invocation: confirmed,
+                trustTool: trustTool,
+                currentTurnEvents: currentTurnEvents,
+                sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
+                sideModelUnavailable: config.sideModelUnavailable,
+                onExecutionStarted: onExecutionStarted,
+              );
 
         await for (final event in _handleToolExecution(
           turn: currentTurn,
-          invocation: invocation,
+          invocation: confirmed,
           execution: execution,
           stepId: invocation.stepId,
         )) {
@@ -360,6 +397,31 @@ class TurnHarness {
     }());
 
     yield* controller.stream;
+  }
+
+  ToolInvocation? _approvedCreation(
+    List<ChatEvent> events,
+    ToolInvocation selected,
+  ) {
+    if (selected.stepId == null ||
+        selected.status != ToolInvocationStatus.awaitingConfirmation) {
+      return null;
+    }
+    final event = events
+        .where((event) =>
+            event.eventType == ChatEventType.assistantToolConfirmation)
+        .lastOrNull;
+    final payload = event?.payloadJson;
+    if (payload == null) return null;
+    final stored = ToolInvocation.fromJson(payload);
+    if (stored.toolName != selected.toolName ||
+        stored.stepId != selected.stepId ||
+        stored.providerCallId != selected.providerCallId ||
+        stored.status != ToolInvocationStatus.awaitingConfirmation ||
+        !stored.requiresConfirmation) {
+      return null;
+    }
+    return stored;
   }
 
   Stream<ChatEvent> resumeAfterQuestionAnswered({

@@ -13,11 +13,14 @@ import 'package:ai_chat/pages/webview_debug_page.dart';
 import 'package:ai_chat/pages/test_page.dart';
 import 'package:ai_chat/pages/chat_page.dart';
 import 'package:ai_chat/pages/settings_page.dart';
+import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/llm/llm_factory.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
 import 'package:ai_chat/services/personal_task_worker.dart';
+import 'package:ai_chat/services/personal_task_service.dart';
+import 'package:ai_chat/repositories/personal_task_repository.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
@@ -64,6 +67,8 @@ import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/create_skill_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/delegate_readonly_tool_handler.dart';
 import 'package:flutter/foundation.dart';
@@ -152,11 +157,18 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     recovery: ChatRecoveryRepository(preferences),
   );
   final runManager = container.read(agentRunManagerProvider);
+  PersonalTaskService? personalTaskService;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await registerPersonalTaskWorkerHost(
       settings: settingsRepository,
       runs: runManager,
     );
+    if (storage is DatabaseHelper && await PersonalTaskService.supported()) {
+      personalTaskService = PersonalTaskService(
+        repository: PersonalTaskRepository(storage),
+        settings: settingsRepository,
+      );
+    }
   }
   for (final turn in checkpoints) {
     runManager.restoreSuspendedTurn(groupId: turn.groupId, turnId: turn.id!);
@@ -184,6 +196,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     bool ownsExecution() =>
         owner?.phase == AgentRunPhase.running &&
         identical(runManager.mainTurnForGroup(groupId), owner);
+    final tasks = personalTaskService;
+    final consumedSkillApprovals = <String>{};
     final deepWikiHandler = kIsWeb || owner == null || groupId <= 0
         ? null
         : DeepWikiStructureToolHandler(
@@ -258,6 +272,39 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
           : CreateArtifactToolHandler.withPublisher(publisher),
       applicationPublisher: publisher,
       deepWikiStructureHandler: deepWikiHandler,
+      createPersonalTaskHandler: tasks == null || owner == null || groupId <= 0
+          ? null
+          : CreatePersonalTaskToolHandler(
+              modelChoice: tasks.modelChoice,
+              ownsExecution: ownsExecution,
+              schedule: ({
+                required title,
+                required prompt,
+                required runAt,
+                required model,
+                required requestId,
+              }) =>
+                  tasks.schedule(
+                title: title,
+                prompt: prompt,
+                runAt: runAt,
+                model: model,
+                requestId: requestId,
+                canCreate: ownsExecution,
+              ),
+            ),
+      createSkillHandler: kIsWeb || owner == null || groupId <= 0
+          ? null
+          : CreateSkillToolHandler(
+              installer: hostServices.skillInstallerService,
+              consumeApproval: (context) {
+                final callId = context.callId;
+                return ownsExecution() &&
+                    identical(context.localAgentExecution?.run, owner) &&
+                    callId != null &&
+                    consumedSkillApprovals.add(callId);
+              },
+            ),
       delegateReadonlyHandler: owner == null ||
               fileTools == null ||
               groupId <= 0

@@ -79,6 +79,8 @@ class PersonalTaskService {
     required String prompt,
     required DateTime runAt,
     required TurnModelBinding model,
+    String? requestId,
+    bool Function()? canCreate,
   }) async {
     final normalizedTitle = title.trim();
     if (normalizedTitle.isEmpty || normalizedTitle.length > maxTitleLength) {
@@ -97,8 +99,12 @@ class PersonalTaskService {
       model: model,
       runAt: runAt,
       expiresAt: runAt.add(executionWindow),
+      requestId: requestId,
+      canCreate: canCreate,
     );
-    await _enqueue(task);
+    if (task.enqueuedAt == null && task.status == PersonalTaskStatus.planned) {
+      await _enqueue(task);
+    }
     try {
       return await _repository.get(task.id) ?? task;
     } catch (_) {

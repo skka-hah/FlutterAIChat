@@ -31,6 +31,10 @@ String resolveToolDisplayName(String toolName) {
       return '删除文件';
     case 'skill':
       return '读取技能';
+    case 'create_skill':
+      return '创建 Skill';
+    case 'create_personal_task':
+      return '安排个人任务';
     case 'create_visualization__guideline':
       return '读取可视化指南';
     case 'create_visualization':

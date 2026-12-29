@@ -16,7 +16,7 @@ Agent 使用独立的文件根 `/`。原生平台由 [RuntimeHostServices](../..
 
 数据库、日志、凭据与小应用私有数据由宿主管理。不得把这些目录挂入 Agent 根。宿主绝对路径、导入前的文件位置不得进入模型上下文、工具结果、技能上下文或用户可见文件标签。
 
-已安装 Skill 及其配套文件由宿主安装器维护，文件工具对 `/skills/` 只读。GitHub 安装绑定一个提交，内置精选安装绑定应用中的 Skill ID 和版本。两条入口均准备完整包，通过校验后发布。同源重装替换整包，异源同名包不能覆盖，发布中断时恢复上一份完整包。见 [Skill 安装测试](../../test/services/skills/skill_installer_service_test.dart)。
+已安装 Skill 及其配套文件由宿主安装器维护，文件工具对 `/skills/` 只读。GitHub 安装绑定一个提交，内置精选安装绑定应用中的 Skill ID 和版本。两条入口均准备完整包，通过校验后发布。同源重装替换整包，异源同名包不能覆盖，发布中断时恢复上一份完整包。聊天创建 Skill 每次须确认名称、描述和正文，由宿主生成文件头并原子发布单个 `SKILL.md`。创建受已安装名称、别名及内置 ID 保护。见 [Skill 安装测试](../../test/services/skills/skill_installer_service_test.dart)。
 
 本地目录扫描只解析 Skill 的 frontmatter。模型先收到有预算上限的目录，可通过 `skill` 的 `catalog_query` 查找并分页，再按 ID 加载所选正文。长正文仍可通过 `Read` 分段读取。作者声明的 `compatibility` 随调用返回，实际可用能力由当前会话的工具与权限决定。
 

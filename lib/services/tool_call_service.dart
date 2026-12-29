@@ -97,4 +97,22 @@ class ToolCallService {
       onExecutionStarted: onExecutionStarted,
     );
   }
+
+  /// Runs the exact proposal recorded for an explicit approval checkpoint.
+  Future<ToolPreparationResult> executeApprovedToolInvocation({
+    required int groupId,
+    required ToolInvocation invocation,
+    required List<ChatEvent> currentTurnEvents,
+    required LocalAgentToolExecution localAgentExecution,
+    ToolExecutionStartedCallback? onExecutionStarted,
+  }) {
+    return _orchestrator.executeToolInvocation(
+      groupId: groupId,
+      invocation: invocation,
+      explicitlyConfirmed: true,
+      currentTurnEvents: currentTurnEvents,
+      localAgentExecution: localAgentExecution,
+      onExecutionStarted: onExecutionStarted,
+    );
+  }
 }

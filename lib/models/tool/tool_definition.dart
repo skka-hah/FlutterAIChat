@@ -20,6 +20,9 @@ class ToolDefinition {
   final ToolArgumentSchema? argumentSchema;
   final bool requiresConfirmation;
 
+  /// Requires approval for this call regardless of saved trust or execution mode.
+  final bool requiresExplicitApproval;
+
   /// Whether this tool can safely run in parallel with other tool calls from
   /// the same planner decision without depending on shared mutable ordering.
   final bool isConcurrencySafe;
@@ -39,6 +42,7 @@ class ToolDefinition {
     this.localizedDescriptionForModel,
     this.argumentSchema,
     this.requiresConfirmation = false,
+    this.requiresExplicitApproval = false,
     this.isConcurrencySafe = false,
     this.canReadAlongsideQuestion = false,
     this.runtimeKind = ToolRuntimeKind.immediate,
@@ -70,7 +74,7 @@ class ToolDefinition {
     if (runtimeKind != ToolRuntimeKind.immediate) {
       return runtimeKind;
     }
-    if (requiresConfirmation) {
+    if (requiresConfirmation || requiresExplicitApproval) {
       return ToolRuntimeKind.requiresConfirmation;
     }
     return ToolRuntimeKind.immediate;

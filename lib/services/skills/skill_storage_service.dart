@@ -44,13 +44,16 @@ class SkillStorageService {
   }
 
   /// Publishes a complete package and keeps the old version recoverable until
-  /// the replacement is in place. Returns null for a conflicting source.
+  /// the replacement is in place. Returns null if publication or replacement
+  /// is denied. A publication guard runs synchronously alongside the rename.
   Future<Directory?> publishInstall({
     required Directory staging,
     required String skillId,
     required bool Function(Directory installed) canReplace,
+    bool Function(Directory installedRoot)? allowPublish,
   }) async {
     final installed = await skillDirectory(skillId);
+    if (allowPublish?.call(installed.parent) == false) return null;
     if (!installed.existsSync()) {
       return staging.renameSync(installed.path);
     }

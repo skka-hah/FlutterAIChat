@@ -89,6 +89,9 @@ class ToolPolicyService {
         return _buildToolAccess(tool, ToolPolicyDecision.blocked);
       }
     }
+    if (tool.requiresExplicitApproval) {
+      return _buildToolAccess(tool, ToolPolicyDecision.requireConfirmation);
+    }
     final trustedTools = await _repository.getTrustedToolNames();
     if (trustedTools.contains(tool.name)) {
       Logger.i(

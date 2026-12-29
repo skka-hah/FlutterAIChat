@@ -35,6 +35,7 @@ class SkillCatalogEmblem extends StatelessWidget {
       'document-outline' => Icons.subject_rounded,
       'source-checklist' => Icons.fact_check_outlined,
       'writing-review' => Icons.edit_note_rounded,
+      'skill-creator' => Icons.add_box_outlined,
       _ => Icons.extension_outlined,
     };
     return ExcludeSemantics(

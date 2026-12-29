@@ -84,4 +84,22 @@ description: Proofread short text while preserving its facts, voice, audience, a
 如果用户需要可直接使用的文字，先给校对后的全文，再简短说明影响理解的改动。如果用户只要求找问题，逐项给位置和建议。无法核实的事实保留原意，将疑点交回用户确认。
 ''',
   ),
+  BundledSkill(
+    id: 'skill-creator',
+    title: '技能制作',
+    description: '把已验证的流程整理成 Skill',
+    category: '流程沉淀',
+    version: '1.0.0',
+    contents: '''
+---
+name: skill-creator
+description: Turn a demonstrated reusable workflow into a focused local Skill when the user asks to save it.
+---
+# 技能制作
+
+从用户确认过的做法、有效步骤和验收结果中提炼一项可复用的能力。保留能影响后续执行的判断、必要输入和检查。把样例中的人名、临时文件、账号和数值改成通用条件。描述写清什么时候适用，指令正文保持短小完整。
+
+检查流程能否在另一项同类任务中使用，指出缺失的材料或能力。只写步骤与条件，文件内容和工具权限仍由实际执行时决定。用户要求保存时，用 `create_skill` 提交一个可读的名字、描述和完整正文供确认。确认成功后给出调用命令。
+''',
+  ),
 ];

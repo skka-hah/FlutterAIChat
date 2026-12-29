@@ -35,6 +35,8 @@ class ToolResultContextProjector {
       'create_application__guideline' =>
         _projectArtifactGuideline(result),
       'create_application' => _projectApplication(result),
+      'create_personal_task' => _projectPersonalTask(result),
+      'create_skill' => _projectCreatedSkill(result),
       'delegate_readonly' => _projectDelegation(result),
       'deepwiki_read_structure' => _projectDeepWikiStructure(result),
       'search_chat_history' => _projectSearchChatHistory(result),
@@ -163,6 +165,43 @@ class ToolResultContextProjector {
       if (data['runtime'] case final String runtime) 'Saved runtime: $runtime',
       'Declared modules: ${data['uses']}',
     ].join('\n');
+  }
+
+  String? _projectPersonalTask(ToolResult result) {
+    final data = result.data;
+    final runAt = DateTime.tryParse(_text(data['runAt']) ?? '');
+    final expiresAt = DateTime.tryParse(_text(data['expiresAt']) ?? '');
+    if (data['taskId'] is! int ||
+        (data['taskId'] as int) <= 0 ||
+        runAt == null ||
+        !runAt.isUtc ||
+        expiresAt == null ||
+        !expiresAt.isUtc ||
+        !expiresAt.isAfter(runAt)) {
+      return null;
+    }
+    final receipt = switch (data['scheduleStatus']) {
+      'scheduled' =>
+        'Android confirmed the schedule for the saved personal task.',
+      'awaiting_scheduler' =>
+        'The personal task was saved. Android scheduler acknowledgement is still pending. '
+            'Opening the personal task list retries the same saved plan.',
+      _ => null,
+    };
+    if (receipt == null) return null;
+    return '$receipt\nEarliest start (UTC): ${runAt.toIso8601String()}\n'
+        'Start window ends (UTC): ${expiresAt.toIso8601String()}';
+  }
+
+  String? _projectCreatedSkill(ToolResult result) {
+    final id = result.data['skillId'];
+    if (id is! String ||
+        id.length > 64 ||
+        !_localSkillId.hasMatch(id) ||
+        result.data['command'] != '/$id') {
+      return null;
+    }
+    return 'The local Skill was installed. Invoke it in a future request with /$id.';
   }
 
   String? _projectGenerateImage(ToolResult result) {
@@ -662,3 +701,5 @@ class ToolResultContextProjector {
     ].join('\n');
   }
 }
+
+final _localSkillId = RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$');

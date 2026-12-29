@@ -34,6 +34,8 @@ class PersonalTaskRepository {
     required TurnModelBinding model,
     required DateTime runAt,
     required DateTime expiresAt,
+    String? requestId,
+    bool Function()? canCreate,
   }) async {
     if (title.trim().isEmpty || prompt.trim().isEmpty) {
       throw ArgumentError('A task requires a title and prompt');
@@ -51,8 +53,27 @@ class PersonalTaskRepository {
       'expires_at': expiresAt.millisecondsSinceEpoch,
       'status': PersonalTaskStatus.planned.name,
     };
-    final id = await db.insert(_table, row);
-    return _readTask({...row, 'id': id});
+    if (requestId == null) {
+      final id = await db.insert(_table, row);
+      return _readTask({...row, 'id': id});
+    }
+    return db.transaction((tx) async {
+      final existing = await tx.query(_table,
+          where: 'request_key = ?', whereArgs: [requestId], limit: 1);
+      if (existing.isNotEmpty) {
+        final saved = existing.single;
+        if (['title', 'prompt', 'model_json', 'run_at', 'expires_at']
+            .any((key) => saved[key] != row[key])) {
+          throw StateError('The approved task has already been saved');
+        }
+        return _readTask(saved);
+      }
+      if (canCreate?.call() == false) {
+        throw StateError('The approving execution is no longer active');
+      }
+      final id = await tx.insert(_table, {...row, 'request_key': requestId});
+      return _readTask({...row, 'id': id});
+    });
   }
 
   /// Returns the saved tasks after expiring any elapsed unclaimed plans.

@@ -15,14 +15,14 @@ ActionGlyph toolActionGlyph(String? toolName) => switch (toolName?.trim()) {
       'Write' => ActionGlyph.write,
       'Edit' => ActionGlyph.edit,
       'Delete' => ActionGlyph.delete,
-      'skill' => ActionGlyph.skill,
+      'skill' || 'create_skill' => ActionGlyph.skill,
       'ask_user_question' => ActionGlyph.question,
       'create_visualization__guideline' ||
       'create_application__guideline' =>
         ActionGlyph.artifactGuide,
       'create_visualization' || 'create_application' => ActionGlyph.artifact,
       'create_reminder' => ActionGlyph.reminder,
-      'create_calendar_event' => ActionGlyph.calendar,
+      'create_calendar_event' || 'create_personal_task' => ActionGlyph.calendar,
       'share_result' => ActionGlyph.share,
       _ => ActionGlyph.tool,
     };

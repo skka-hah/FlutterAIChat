@@ -12,6 +12,61 @@ void main() {
         data: data,
       ))!;
 
+  test(
+      'personal task receipts distinguish saved plans from system acknowledgement',
+      () {
+    const data = {
+      'taskId': 42,
+      'runAt': '2026-07-02T05:10:30.000Z',
+      'expiresAt': '2026-07-02T05:40:30.000Z',
+      'title': 'Private details',
+      'prompt': 'Private instructions',
+    };
+    final scheduled = project('create_personal_task', {
+      ...data,
+      'scheduleStatus': 'scheduled',
+    });
+    final pending = project('create_personal_task', {
+      ...data,
+      'scheduleStatus': 'awaiting_scheduler',
+    });
+    expect(scheduled, contains('Android confirmed the schedule'));
+    expect(pending, contains('The personal task was saved'));
+    expect(pending,
+        contains('Android scheduler acknowledgement is still pending'));
+    expect(pending, isNot(contains('Android confirmed the schedule')));
+    for (final receipt in [scheduled, pending]) {
+      expect(
+          receipt, contains('Earliest start (UTC): 2026-07-02T05:10:30.000Z'));
+      expect(receipt,
+          contains('Start window ends (UTC): 2026-07-02T05:40:30.000Z'));
+      expect(receipt, isNot(contains('Private')));
+    }
+    expect(project('create_personal_task', data), isNot(contains('was saved')));
+  });
+
+  test('skill creation receipt projects only the verified local slash command',
+      () {
+    final verified = project('create_skill', {
+      'skillId': 'check-release',
+      'command': '/check-release',
+      'instructions': 'Private instructions',
+    });
+    expect(verified, contains('The local Skill was installed'));
+    expect(verified, contains('/check-release'));
+    expect(verified, isNot(contains('Private instructions')));
+    expect(
+      project(
+          'create_skill', {'skillId': 'check-release', 'command': '/other'}),
+      isNot(contains('/other')),
+    );
+    expect(
+      project(
+          'create_skill', {'skillId': '../release', 'command': '/../release'}),
+      isNot(contains('/../release')),
+    );
+  });
+
   test('authoring guides end with usage after the relevant host reference', () {
     for (final (tool, field) in [
       ('create_application__guideline', 'sdk'),

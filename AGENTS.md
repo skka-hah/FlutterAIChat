@@ -199,6 +199,7 @@ To add or extend provider support:
 - Workspace is a file container only; do not make it a new session context, transcript, or summary ownership boundary.
 - Agent-visible file paths use a file-native `/` root and may include `/workspaces`, `/skills`, `/memories`; host filesystem paths must remain internal-only.
 - Keep installed Skill packages read-only to agent file tools. Model discovery and explicit invocation must enforce the package's invocation policy and record activation in the owning turn. Loading a Skill grants no additional tool or script execution capability.
+- Creating a local Skill or Personal Task from chat requires per-call approval. The owning turn records the normalized proposal before showing it. Resume uses the approved proposal and refuses a stale owner. Save tasks by turn-and-step identity. Keep Skill creation inside the installer and MCP connection changes inside settings.
 - On each platform, the physical app-private storage root may differ, but it is always mapped behind the same agent path semantics.
 - When generating or modifying code, add concise comments for public interfaces, payload models, schema fields, DTO fields, and externally consumed tool/message payloads.
 - Keep `README.md` focused on the product, setup, and user-visible behaviors. Document implementation and verification under `docs/`. Update the product description when capabilities change. Reuse current screenshots or frames from development recordings, and check them for private data before committing.
