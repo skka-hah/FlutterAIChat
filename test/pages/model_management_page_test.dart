@@ -7,6 +7,7 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/llm_selection_state.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/model_recommendation_recovery_repository.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
@@ -38,13 +39,25 @@ void main() {
       apiStyle: ApiStyle.chatCompletions,
       models: [LlmProviderModel(id: 'analyst', name: '分析模型 A')],
     ));
+    await repository.saveModelRecommendationCheckpoint(
+      'demo',
+      ModelRecommendationCheckpoint.start(
+        purpose: '用来理解截图',
+        analystProviderId: 'demo',
+        analystModelId: 'analyst',
+      ),
+    );
     final catalog = Completer<http.Response>();
+    var catalogRequests = 0;
     var modelRequests = 0;
     final controller = ModelRecommendationController(
       repository: repository,
       runManager: AgentRunManager(),
       createClient: () => MockClient((request) async {
-        if (request.url.path == '/v1/models') return catalog.future;
+        if (request.url.path == '/v1/models') {
+          catalogRequests++;
+          return catalog.future;
+        }
         expect(request.url.path, '/v1/chat/completions');
         modelRequests++;
         return _recommendationDecision(modelRequests);
@@ -72,7 +85,11 @@ void main() {
 
     await showPage();
     await openRecommendations();
+    expect(find.text('已恢复上次的推荐草稿。'), findsOneWidget);
+    expect(find.text('用来理解截图'), findsOneWidget);
     expect(find.text('分析模型 A · 示例'), findsOneWidget);
+    expect(catalogRequests, 0);
+    expect(modelRequests, 0);
     await tester.tap(find.text('开始推荐'));
     await tester.pump();
     expect(find.text('正在分析模型目录'), findsOneWidget);

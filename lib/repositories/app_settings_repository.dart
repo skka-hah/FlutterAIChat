@@ -16,6 +16,7 @@ import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/speech/speech_input_config.dart';
 import '../services/model_profile_resolver.dart';
 import 'llm_local_defaults.dart';
+import 'model_recommendation_recovery_repository.dart';
 
 class AppSettingsRepository {
   static const String _providersJsonKey = 'llm.providers_json';
@@ -49,6 +50,10 @@ class AppSettingsRepository {
       _writesByPreferences[_preferences] ??= SerialOperations();
   final Future<LlmLocalDefaults?> Function()? _localDefaultsLoader;
   Future<LlmLocalDefaults?>? _cachedLocalDefaults;
+
+  /// Stores editable recommendation checkpoints separately from connection data.
+  late final recommendationRecovery =
+      ModelRecommendationRecoveryRepository(_preferences);
 
   AppSettingsRepository(
     this._preferences, {
@@ -179,12 +184,25 @@ class AppSettingsRepository {
         final providers = (await getProviders())
             .where((item) => item.id != providerId)
             .toList(growable: false);
-        await _writeProviders(providers);
+        if (await _writeProviders(providers)) {
+          await recommendationRecovery.clear(providerId);
+        }
         final selection = await _normalizeSelection(
           await getSelectionState(),
           providers: providers,
         );
         await _writeSelection(selection);
+      });
+
+  /// Writes a checkpoint only while its target provider is still saved.
+  Future<bool> saveModelRecommendationCheckpoint(
+          String providerId, ModelRecommendationCheckpoint checkpoint) =>
+      _writes.run(() async {
+        if (!_readProvidersFromPreferences()
+            .any((item) => item.id == providerId)) {
+          return false;
+        }
+        return recommendationRecovery.write(providerId, checkpoint);
       });
 
   /// Adds models to the latest saved provider in the same write queue as

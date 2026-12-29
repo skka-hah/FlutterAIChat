@@ -35,9 +35,12 @@ class ModelRecommendationSheet extends StatefulWidget {
 }
 
 class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
-  final _purpose = TextEditingController(text: '日常对话，兼顾图片理解和生图');
+  static const _defaultPurpose = '日常对话，兼顾图片理解和生图';
+  final _purpose = TextEditingController(text: _defaultPurpose);
   late Future<ModelRecommendationInputs?> _inputs;
   ModelRecommendationAnalyst? _analyst;
+  ModelRecommendationRecoveryDraft? _recovery;
+  int _prepareRevision = 0;
   bool _allowWeb = false;
   bool _restarting = false;
   String? _applyError;
@@ -45,7 +48,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
   @override
   void initState() {
     super.initState();
-    _inputs = widget.controller.prepare(widget.providerId);
+    _inputs = _prepare();
   }
 
   @override
@@ -59,8 +62,38 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
         _applyError = null;
         _analyst = null;
         _allowWeb = false;
-        _inputs = widget.controller.prepare(widget.providerId);
+        _inputs = _prepare();
       });
+
+  Future<ModelRecommendationInputs?> _prepare() async {
+    final revision = ++_prepareRevision;
+    final inputs = await widget.controller.prepare(widget.providerId);
+    final recovery = inputs?.recoveredDraft;
+    if (mounted &&
+        revision == _prepareRevision &&
+        recovery != null &&
+        recovery.revision != _recovery?.revision) {
+      _recovery = recovery;
+      _purpose.text = recovery.purpose;
+      _analyst = recovery.analyst;
+      _allowWeb = false;
+    }
+    return inputs;
+  }
+
+  Future<void> _dismissRecovery(ModelRecommendationRecoveryDraft draft) async {
+    final cleared = await widget.controller.dismissRecovery(
+      providerId: widget.providerId,
+      revision: draft.revision,
+    );
+    if (!mounted || _recovery?.revision != draft.revision || !cleared) return;
+    setState(() {
+      _recovery = null;
+      _purpose.text = _defaultPurpose;
+      _analyst = null;
+      _allowWeb = false;
+    });
+  }
 
   Future<void> _selectAnalyst(
     List<ModelRecommendationAnalyst> analysts,
@@ -105,6 +138,17 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
               _analyst ?? inputs.selectedAnalyst ?? inputs.analysts.firstOrNull;
           return _form([
             if (failed) const Text('推荐未完成，请检查模型连接后重试。'),
+            if (_recovery case final draft?)
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('已恢复上次的推荐草稿。', style: context.captionStyle),
+                  TextButton(
+                    onPressed: () => _dismissRecovery(draft),
+                    child: const Text('丢弃草稿'),
+                  ),
+                ],
+              ),
             AppTextInputField(
               label: '用途',
               hintText: '例如处理截图、写代码或生成图片',
@@ -132,7 +176,10 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
                   ? null
                   : () {
                       FocusScope.of(context).unfocus();
-                      setState(() => _restarting = false);
+                      setState(() {
+                        _restarting = false;
+                        _recovery = null;
+                      });
                       unawaited(widget.controller.start(
                         providerId: widget.providerId,
                         analyst: selected,

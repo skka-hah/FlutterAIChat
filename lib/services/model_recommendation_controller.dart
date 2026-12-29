@@ -6,6 +6,7 @@ import '../models/llm/llm_config.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../repositories/app_settings_repository.dart';
+import '../repositories/model_recommendation_recovery_repository.dart';
 import 'agent_run_manager.dart';
 import 'model_profile_resolver.dart';
 import 'model_recommendation_draft.dart';
@@ -40,6 +41,24 @@ class ModelRecommendationAnalyst {
   int get hashCode => Object.hash(providerId, modelId);
 }
 
+/// Editable settings from a previous attempt, awaiting a fresh user action.
+class ModelRecommendationRecoveryDraft {
+  const ModelRecommendationRecoveryDraft._({
+    required this.revision,
+    required this.purpose,
+    required this.analyst,
+  });
+
+  /// Opaque token used to dismiss exactly this draft.
+  final String revision;
+
+  /// The last submitted recommendation purpose.
+  final String purpose;
+
+  /// Previously chosen model when it is still eligible at the saved provider.
+  final ModelRecommendationAnalyst? analyst;
+}
+
 /// Options shown before scheduling a task for a saved provider.
 class ModelRecommendationInputs {
   const ModelRecommendationInputs._({
@@ -47,6 +66,7 @@ class ModelRecommendationInputs {
     required this.analysts,
     required this.selectedAnalyst,
     required this.searchConfigured,
+    required this.recoveredDraft,
   });
 
   /// Visible label of the provider whose catalog will be read.
@@ -60,6 +80,9 @@ class ModelRecommendationInputs {
 
   /// Whether this installation can offer the optional web tools.
   final bool searchConfigured;
+
+  /// Inputs to review after an interrupted attempt from an earlier process.
+  final ModelRecommendationRecoveryDraft? recoveredDraft;
 }
 
 /// A provider's current in-process recommendation lifecycle.
@@ -145,6 +168,11 @@ class ModelRecommendationController extends ChangeNotifier {
                 modelName: model.displayName,
               ),
       ];
+      final searchConfigured = await _searchConfigured();
+      final checkpoint = !_disposed &&
+              stateFor(providerId).phase == ModelRecommendationPhase.idle
+          ? _repository.recommendationRecovery.read(providerId)
+          : null;
       return ModelRecommendationInputs._(
         providerName: provider.name,
         analysts: List.unmodifiable(analysts),
@@ -153,11 +181,35 @@ class ModelRecommendationController extends ChangeNotifier {
                 analyst.providerId == selection.selectedProviderId &&
                 analyst.modelId == selection.selectedModelId)
             .firstOrNull,
-        searchConfigured: await _searchConfigured(),
+        searchConfigured: searchConfigured,
+        recoveredDraft: checkpoint == null
+            ? null
+            : ModelRecommendationRecoveryDraft._(
+                revision: checkpoint.revision,
+                purpose: checkpoint.purpose,
+                analyst: analysts
+                    .where((analyst) =>
+                        analyst.providerId == checkpoint.analystProviderId &&
+                        analyst.modelId == checkpoint.analystModelId)
+                    .firstOrNull,
+              ),
       );
     } on Object {
       return null;
     }
+  }
+
+  /// Discards only the restored draft currently shown in the editor.
+  Future<bool> dismissRecovery({
+    required String providerId,
+    required String revision,
+  }) async {
+    if (_disposed ||
+        stateFor(providerId).phase != ModelRecommendationPhase.idle) {
+      return false;
+    }
+    return _repository.recommendationRecovery
+        .clear(providerId, revision: revision);
   }
 
   /// Runs the chosen analyst with saved configuration and the shared quota.
@@ -175,13 +227,26 @@ class ModelRecommendationController extends ChangeNotifier {
       return;
     }
     _results.remove(providerId);
-    if (purpose.trim().isEmpty) {
+    final normalizedPurpose = purpose.trim();
+    if (normalizedPurpose.isEmpty) {
       _setState(providerId,
           const ModelRecommendationState._(ModelRecommendationPhase.failure));
       return;
     }
+    final checkpoint = ModelRecommendationCheckpoint.start(
+      purpose: normalizedPurpose,
+      analystProviderId: analyst.providerId,
+      analystModelId: analyst.modelId,
+    );
+    // Record the accepted inputs even while waiting for a shared slot.
+    final saved = _repository
+        .saveModelRecommendationCheckpoint(providerId, checkpoint)
+        .onError((Object _, StackTrace __) => false);
     ModelRecommendationResult? result;
     final run = _runManager.startDetached(execute: (owner) async {
+      if (!await saved || owner.isCancellationRequested) {
+        return AgentRunOutcome.completed;
+      }
       final (providers, canSearch) = await (
         _repository.getProviders().timeout(_budget.requestTimeout),
         allowWebResearch ? _searchConfigured() : Future.value(false),
@@ -192,7 +257,9 @@ class ModelRecommendationController extends ChangeNotifier {
           .where((model) => model.id == analyst.modelId)
           .firstOrNull;
       if (owner.isCancellationRequested) return AgentRunOutcome.cancelled;
-      if (provider == null ||
+      if (_repository.recommendationRecovery.read(providerId)?.revision !=
+              checkpoint.revision ||
+          provider == null ||
           !_hasConnection(provider) ||
           analystProvider == null ||
           !_hasConnection(analystProvider) ||
@@ -200,7 +267,7 @@ class ModelRecommendationController extends ChangeNotifier {
           !_canAnalyze(analystProvider, analystModel)) {
         return AgentRunOutcome.completed;
       }
-      result = await runModelRecommendation(
+      final completed = await runModelRecommendation(
         repository: _repository,
         provider: provider,
         analyst: LLMConfig(
@@ -210,13 +277,17 @@ class ModelRecommendationController extends ChangeNotifier {
           apiStyle: _style(analystProvider),
           modelSettings: analystModel,
         ),
-        purpose: purpose.trim(),
+        purpose: normalizedPurpose,
         budget: _budget,
         allowWebResearch: canSearch,
         promptLocale: promptLocale,
         createClient: _createClient,
         execution: (manager: _runManager, run: owner),
       );
+      if (_repository.recommendationRecovery.read(providerId)?.revision ==
+          checkpoint.revision) {
+        result = completed;
+      }
       return AgentRunOutcome.completed;
     });
     _runs[providerId] = run;
@@ -227,6 +298,12 @@ class ModelRecommendationController extends ChangeNotifier {
     } on Object {
       result = null;
     } finally {
+      if (!_disposed) {
+        await _repository.recommendationRecovery.clear(
+          providerId,
+          revision: checkpoint.revision,
+        );
+      }
       _runs.remove(providerId);
     }
     if (_disposed) return;
