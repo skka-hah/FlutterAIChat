@@ -91,6 +91,9 @@ void main() {
     expect(displayable('html'), isTrue);
     expect(displayable('jsx', runtime: 'react-18.3.1'), isTrue);
     expect(displayable('html', runtime: 'react-18.3.1'), isFalse);
+    expect(displayable('html', runtime: 'three-0.180.0'), isTrue);
+    expect(displayable('jsx', runtime: 'three-0.180.0'), isFalse);
+    expect(displayable('html', runtime: 'three-0.181.0'), isFalse);
     expect(displayable('jsx', runtime: 'react-99.0.0'), isFalse);
     expect(displayable('jsx'), isFalse);
   });

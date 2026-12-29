@@ -34,7 +34,7 @@ void main() {
       ]).single as SyntheticCarrier;
     }
 
-    test('application guide replays React authoring, HTML, and SDK contracts',
+    test('application guide replays React, Three.js, HTML and SDK contracts',
         () async {
       final guide = CreateApplicationGuidelineToolHandler(
           availableModules: () async => {'storage', 'chat'});
@@ -54,6 +54,13 @@ void main() {
       expect(carrier.content,
           contains('document.getElementById("artifact-root")'));
       expect(carrier.content, contains('Edit the .jsx sourcePath'));
+      expect(carrier.content, contains('runtime "three"'));
+      expect(carrier.content, contains('window.artifact3d'));
+      expect(
+          carrier.content,
+          contains(
+              'mount({canvas, scene, camera, resetButton, fallback, target})'));
+      expect(carrier.content, contains('fallback content visible by default'));
       expect(carrier.content, contains('storage.get'));
       expect(carrier.content, contains('For HTML, write the inner HTML'));
       expect(carrier.content, isNot(contains('UI summary only')));

@@ -68,7 +68,10 @@ class ApplicationSession {
     final request = envelope['request'];
     if (request is! Map) return null;
     final event = request['event'];
-    if (event == 'ready' || event == 'error') {
+    if (event == 'ready' ||
+        event == 'error' ||
+        event == 'threeReady' ||
+        event == 'threeFallback') {
       onStatus(event as String);
       return null;
     }

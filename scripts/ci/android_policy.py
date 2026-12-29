@@ -264,7 +264,10 @@ def check_contents(archive, product, *, bundle=False):
         check_payload(read, (HERE.parent / 'dsh_android/node.sha256').read_text())
     if FLUTTER + 'AssetManifest.bin' not in names:
         raise ValueError('Missing Flutter assets')
-    for asset in ('config/local_defaults.example.json', 'fonts/AIChatWelcomeSerif-OFL.txt'):
+    application_assets = (asset for asset in POLICY['flutterAssets']
+                          if asset.startswith('assets/application/'))
+    for asset in ('config/local_defaults.example.json', 'fonts/AIChatWelcomeSerif-OFL.txt',
+                  *application_assets):
         if FLUTTER + asset not in names or read(FLUTTER + asset) != Path(asset).read_bytes():
             raise ValueError(f'Missing or changed Flutter asset {asset}')
     if 'CI' in os.environ and FLUTTER + 'config/local_defaults.json' in names:

@@ -475,6 +475,28 @@
       }
     },
     {
+      "id": "application-three-parts",
+      "group": "visualization",
+      "title": "全屏 3D 部件示意",
+      "summary": "查看端盖、底座和中心轴的空间关系，旋转、缩放、平移和复位。",
+      "prompt": "给我做一个能在手机上单独打开的交互式 3D 小应用，示意简化的底座、轴和端盖怎么装在一起。我要可以旋转、缩放和平移，乱转后能一键恢复视角。没有 3D 时也要能看懂三个部件的位置。",
+      "tags": ["application", "three", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "application-react-records",
       "group": "visualization",
       "title": "React 清单与筛选",

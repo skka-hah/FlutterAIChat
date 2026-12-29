@@ -76,16 +76,21 @@ class ToolResultContextProjector {
         lines.add('${entry.key}: ${names.isEmpty ? "no match" : names}');
       }
     }
-    // The React guide shares the HTML host contract. Only replay its guidance.
-    if (result.data['react'] case final Map react
-        when result.toolName == 'create_application__guideline' &&
-            react['runtime'] == 'react') {
-      final authoring = _boundedText(react['authoring'], 600);
-      final revision = _boundedText(react['revision'], 400);
-      if (authoring != null || revision != null) {
-        lines.add('React JSX authoring (runtime "react")');
-        if (authoring != null) lines.add(authoring);
-        if (revision != null) lines.add(revision);
+    // Replay only guidance for the supported application formats.
+    if (result.toolName == 'create_application__guideline') {
+      for (final (runtime, label) in const [
+        ('react', 'React JSX'),
+        ('three', 'Three.js'),
+      ]) {
+        final format = result.data[runtime];
+        if (format is! Map || format['runtime'] != runtime) continue;
+        final authoring = _boundedText(format['authoring'], 600);
+        final revision = _boundedText(format['revision'], 400);
+        if (authoring != null || revision != null) {
+          lines.add('$label authoring (runtime "$runtime")');
+          if (authoring != null) lines.add(authoring);
+          if (revision != null) lines.add(revision);
+        }
       }
     }
     for (final key in const [
@@ -115,6 +120,7 @@ class ToolResultContextProjector {
       'create_application path: ${data['sourcePath']}',
       'Application ${data['artifactId']} saved for the user to open. '
           'Execution and device actions are unverified.',
+      if (data['runtime'] case final String runtime) 'Saved runtime: $runtime',
       'Declared modules: ${data['uses']}',
     ].join('\n');
   }

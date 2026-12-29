@@ -69,6 +69,8 @@ def artifact(product, *, bundle=False):
         strings.extend(['ai_chat/dsh_android_host', 'libdsh_node.so', 'dsh-android.zip', 'DSH_HOME'])
     files = {FLUTTER + 'AssetManifest.bin': b'example', FLUTTER + 'config/local_defaults.example.json': b'cases',
              FLUTTER + 'fonts/AIChatWelcomeSerif-OFL.txt': b'cases', 'classes.dex': dex(types, strings)}
+    files.update({FLUTTER + asset: b'cases' for asset in POLICY['flutterAssets']
+                  if asset.startswith('assets/application/')})
     files.update({'lib/arm64-v8a/' + lib: b'library' for lib in POLICY['libraries']})
     snapshot = b'dsh_session_backend' if product.labs else b'DeepSeek provider'
     if product.debug:
@@ -191,6 +193,24 @@ class AndroidPolicyTests(unittest.TestCase):
             bundle = channel == 'standardBundle'
             files = artifact(product, bundle=bundle)
             self.assertEqual(self.inspect(files, product, bundle=bundle)['dexCount'], 1)
+
+    def test_application_runtime_and_license_are_required_and_byte_checked(self):
+        product = Product('standardRelease')
+        original = artifact(product)
+        for asset in ('react/react.production.min.js', 'react/LICENSE.react.txt',
+                      'three/three.production.min.js', 'three/LICENSE.three.txt'):
+            name = FLUTTER + 'assets/application/' + asset
+            self.assertIn(name, original)
+            files = dict(original)
+            del files[name]
+            with self.subTest(missing=asset), self.assertRaisesRegex(ValueError, 'Missing or changed Flutter asset'):
+                self.inspect(files, product)
+            files[name] = b'changed'
+            with self.subTest(changed=asset), self.assertRaisesRegex(ValueError, 'Missing or changed Flutter asset'):
+                self.inspect(files, product)
+        unexpected = FLUTTER + 'assets/application/three/unlisted.js'
+        with self.assertRaisesRegex(ValueError, 'Unexpected Flutter asset'):
+            self.inspect({**original, unexpected: b'extra'}, product)
 
     def test_renamed_host_in_secondary_dex_debug_data_and_secrets_are_blocked(self):
         product = Product('standardRelease')

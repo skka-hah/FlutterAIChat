@@ -23,6 +23,7 @@ import '../services/conversation_files.dart';
 import '../storage/local_chat_history.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
+import '../utils/logger.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/technical_content_surface.dart';
@@ -49,14 +50,46 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
   String? _source;
   bool _ready = false;
   bool _showSource = false;
+  bool _usesThree = false;
+  bool? _threeVisible;
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _finishReturn);
+    _lifecycle = AppLifecycleListener(onStateChange: (state) {
+      if (state == AppLifecycleState.resumed) _finishReturn();
+      _syncThreeVisibility();
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_open());
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncThreeVisibility();
+  }
+
+  void _syncThreeVisibility({bool force = false}) {
+    if (!_usesThree || _controller == null) return;
+    final routeCurrent = ModalRoute.of(context)?.isCurrent == true;
+    final visible = routeCurrent &&
+        !_showSource &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (!force && visible == _threeVisible) return;
+    _threeVisible = visible;
+    _sendThreeVisibility(visible ? 'show' : 'hide');
+  }
+
+  void _sendThreeVisibility(String command) {
+    final controller = _controller;
+    final session = _session;
+    if (controller == null || session == null) return;
+    unawaited(controller
+        .runJavaScript(
+            'window.__setArtifactVisibility?.(${jsonEncode(session.token)},${jsonEncode(command)});')
+        .catchError((Object _) {}));
   }
 
   void _finishReturn() {
@@ -83,6 +116,9 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
   }
 
   void _close() {
+    if (_usesThree) _sendThreeVisibility('close');
+    _usesThree = false;
+    _threeVisible = null;
     _finishReturn();
     _deadline?.cancel();
     _session?.dispose();
@@ -145,6 +181,9 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       _source = source;
       final store = ApplicationStore.forHost(root);
       ({String runtime, String script})? react;
+      final usesThree = saved.applicationRuntime == ApplicationRuntime.three180;
+      final three = usesThree ? await loadApplicationThreeRuntime() : null;
+      if (!mounted) return;
       if (saved.applicationRuntime == ApplicationRuntime.react18) {
         final script = await store.readBuild(owner, saved.instanceId!,
             saved.applicationRuntime.wireValue, source);
@@ -197,9 +236,15 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
         },
         onStatus: (status) {
           if (!mounted || _controller != controller) return;
+          final threeStatus =
+              status == 'threeReady' || status == 'threeFallback';
+          if ((threeStatus && !usesThree) || (status == 'ready' && usesThree)) {
+            return;
+          }
           _deadline?.cancel();
-          if (status == 'ready') {
-            setState(() => _ready = true);
+          if (status == 'ready' || threeStatus) {
+            if (threeStatus) Logger.i('ApplicationPage', status);
+            if (!_ready) setState(() => _ready = true);
           } else if (!_ready) {
             _fail('应用脚本运行出错，请检查源码或请助手修改。');
           } else if (ModalRoute.of(context)?.isCurrent == true &&
@@ -219,9 +264,17 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
         theme: ArtifactThemeTokenMapper.fromSpec(context.appThemeSpec),
         reducedMotion: MediaQuery.disableAnimationsOf(context),
         react: react,
+        three: three,
       );
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await controller.setNavigationDelegate(NavigationDelegate(
+        onPageFinished: usesThree
+            ? (_) {
+                if (mounted && _controller == controller) {
+                  _syncThreeVisibility(force: true);
+                }
+              }
+            : null,
         onNavigationRequest: (request) =>
             const {'about:blank', 'about:srcdoc'}.contains(request.url)
                 ? NavigationDecision.navigate
@@ -233,6 +286,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
             unawaited(_receive(session, controller, message.message)),
       );
       if (!mounted) return;
+      _usesThree = usesThree;
       setState(() => _controller = controller);
       _deadline = Timer(const Duration(seconds: 15), () {
         if (mounted && !_ready) _fail('应用启动超时。');
@@ -328,7 +382,10 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
             SourceViewToggle(
               showingSource: _showSource,
               returnLabel: '返回应用',
-              onToggle: () => setState(() => _showSource = !_showSource),
+              onToggle: () {
+                setState(() => _showSource = !_showSource);
+                _syncThreeVisibility();
+              },
             ),
           SizedBox(width: spacing.xxs),
         ],

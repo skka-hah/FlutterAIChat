@@ -33,10 +33,11 @@ for raw in sources.split(b'\0'):
         shutil.copyfile(item, stage / item)
 
 # Omit the mobile-only compiler, runtime and licenses from the staged manifest.
-mobile_declarations = {b'    - assets/application/react/' + name for name in (
-    b'compiler.html', b'compiler.js', b'babel.min.js', b'react.production.min.js',
-    b'react-dom.production.min.js', b'LICENSE.babel.txt', b'LICENSE.react.txt',
-    b'LICENSE.react-dom.txt',
+mobile_declarations = {b'    - assets/application/' + name for name in (
+    b'react/compiler.html', b'react/compiler.js', b'react/babel.min.js',
+    b'react/react.production.min.js', b'react/react-dom.production.min.js',
+    b'react/LICENSE.babel.txt', b'react/LICENSE.react.txt', b'react/LICENSE.react-dom.txt',
+    b'three/three.production.min.js', b'three/LICENSE.three.txt',
 )}
 manifest = stage / 'pubspec.yaml'
 manifest.write_bytes(b''.join(

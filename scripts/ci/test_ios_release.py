@@ -29,9 +29,10 @@ class IosReleaseTests(unittest.TestCase):
     def test_stage_excludes_private_and_previous_products_and_rejects_symlinks(self):
         public = ('lib/main.dart', ios.EXAMPLE, ios.FONT_LICENSE, 'ios/Runner/Info.plist',
                   'ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json',
-                  *ios.REACT_ASSETS)
+                  *ios.APPLICATION_ASSETS)
         private = ('fonts/unlisted.txt', 'config/local_defaults.json', 'web/config/local_defaults.json',
                    'assets/debug/test_cases.json', 'assets/application/react/unlisted.js',
+                   'assets/application/three/unlisted.js',
                    'ios/Runner/key.p12', 'ios/Flutter/Generated.xcconfig',
                    'ios/Runner/GeneratedPluginRegistrant.m', 'lib/labs/test.dart',
                    'lib/main_labs.dart', 'build/ios/iphoneos/Runner.app/Runner')
@@ -97,34 +98,36 @@ class IosReleaseTests(unittest.TestCase):
         self.write(assets, ios.FONT_LICENSE)
         self.write(self.stage, ios.EXAMPLE)
         self.write(assets, ios.EXAMPLE)
-        manifest = {name: [name] for name in (ios.EXAMPLE, *ios.REACT_ASSETS)}
+        manifest = {name: [name] for name in (ios.EXAMPLE, *ios.APPLICATION_ASSETS)}
         self.write(assets, 'AssetManifest.json', json.dumps(manifest))
-        for name in ios.REACT_ASSETS:
+        for name in ios.APPLICATION_ASSETS:
             self.write(self.stage, name, name)
             self.write(assets, name, name)
         runner = self.write(app, 'Runner', ' '.join(ios.PLUGINS.values()))
         self.write(app, 'Frameworks/App.framework/App')
         ios.verify_resources(self.stage, app)
         for name in ('assets/application/react/react.production.min.js',
-                     'assets/application/react/LICENSE.react.txt'):
+                     'assets/application/react/LICENSE.react.txt',
+                     'assets/application/three/three.production.min.js',
+                     'assets/application/three/LICENSE.three.txt'):
             packaged = assets / name
             packaged.unlink()
-            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, 'React asset'):
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, 'application asset'):
                 ios.verify_resources(self.stage, app)
             self.write(assets, name, 'changed')
-            with self.subTest(changed=name), self.assertRaisesRegex(ValueError, 'React asset'):
+            with self.subTest(changed=name), self.assertRaisesRegex(ValueError, 'application asset'):
                 ios.verify_resources(self.stage, app)
             self.write(assets, name, name)
-        unseen = self.write(assets, 'assets/application/react/unlisted.js')
-        with self.assertRaisesRegex(ValueError, 'Unexpected iOS application assets'):
-            ios.verify_resources(self.stage, app)
-        unseen.unlink()
-        missing_license = dict(manifest)
-        del missing_license['assets/application/react/LICENSE.react.txt']
-        self.write(assets, 'AssetManifest.json', json.dumps(missing_license))
-        with self.assertRaisesRegex(ValueError, 'Unexpected Flutter assets'):
-            ios.verify_resources(self.stage, app)
-        self.write(assets, 'AssetManifest.json', json.dumps(manifest))
+            incomplete = {key: value for key, value in manifest.items() if key != name}
+            self.write(assets, 'AssetManifest.json', json.dumps(incomplete))
+            with self.subTest(manifest_missing=name), self.assertRaisesRegex(ValueError, 'Unexpected Flutter assets'):
+                ios.verify_resources(self.stage, app)
+            self.write(assets, 'AssetManifest.json', json.dumps(manifest))
+        for name in ('assets/application/react/unlisted.js', 'assets/application/three/unlisted.js'):
+            unseen = self.write(assets, name)
+            with self.subTest(unexpected=name), self.assertRaisesRegex(ValueError, 'Unexpected iOS application assets'):
+                ios.verify_resources(self.stage, app)
+            unseen.unlink()
         for name in ('DebugAssets/test_cases.json', 'local_defaults.json', 'embedded.mobileprovision'):
             path = self.write(app, name)
             with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'resource'):

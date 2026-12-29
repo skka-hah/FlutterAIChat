@@ -204,7 +204,7 @@ void main() {
       expect(fields['uses']['items']['enum'],
           unorderedEquals(ApplicationCapabilities.modules));
       expect(fields['final_delivery']['type'], 'boolean');
-      expect(fields['runtime']['enum'], ['html', 'react']);
+      expect(fields['runtime']['enum'], ['html', 'react', 'three']);
       expect(fields['source']['description'], contains('#artifact-root'));
       for (final property in fields.values) {
         expect(property['description'], isNotEmpty);
@@ -287,6 +287,41 @@ void main() {
           groupId, '/workspaces/owner/artifacts/reference.jsx', source, second),
       isNull,
     );
+  });
+
+  test('Three.js saves sanitized HTML and a versioned openable receipt',
+      () async {
+    const source = '<script src="https://example.org/external.js"></script>'
+        '<canvas aria-label="Assembly"></canvas>'
+        '<button type="button">Reset view</button><p>Exploded view fallback</p>'
+        '<script>const {THREE,mount} = window.artifact3d;</script>';
+    final result = await execute(_app, {
+      ..._args,
+      'runtime': 'three',
+      'source': source,
+    });
+
+    expect(result.status, ToolExecutionStatus.success);
+    expect(result.data['runtime'], 'three-0.180.0');
+    expect(TurnDelivery.hasDisplayableResult(result), isTrue);
+    final path = result.data['sourcePath'] as String;
+    expect(path, endsWith('.html'));
+    final saved = await publisher.fileStorageService.readArtifactSource(path);
+    expect(saved, contains('window.artifact3d'));
+    expect(saved, contains('Exploded view fallback'));
+    expect(saved, isNot(contains('https://example.org/external.js')));
+
+    final store =
+        ApplicationStore.forSandbox(publisher.fileStorageService.rootDirectory);
+    expect(
+      await store.readBuild(groupId, result.data['instanceId'] as String,
+          'three-0.180.0', source),
+      isNull,
+    );
+    final carrier = _replay(result);
+    expect(carrier, contains('Saved runtime: three-0.180.0'));
+    expect(carrier, contains('Execution and device actions are unverified'));
+    expect(carrier, isNot(contains('window.artifact3d')));
   });
 
   test(
@@ -478,6 +513,7 @@ void main() {
       {
         'uses': [1]
       },
+      {'runtime': 'three-0.180.0'},
       {'source': '   '},
     ]) {
       final result = await execute(_app, {..._args, ...changes});

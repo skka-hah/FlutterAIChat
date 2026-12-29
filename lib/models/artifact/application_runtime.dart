@@ -1,7 +1,8 @@
 /// Versioned runtime recorded by the host when publishing an application.
 enum ApplicationRuntime {
   html('html', '.html'),
-  react18('react-18.3.1', '.jsx');
+  react18('react-18.3.1', '.jsx'),
+  three180('three-0.180.0', '.html');
 
   const ApplicationRuntime(this.wireValue, this.extension);
 

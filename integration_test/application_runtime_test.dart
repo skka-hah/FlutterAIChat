@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_chat/models/chat_group.dart';
@@ -160,6 +161,7 @@ void main() {
     // Flutter resets lifecycle state between test cases, while the device
     // stays in the foreground. Continue on this same actual app launch.
     await _verifyReactApplication(tester);
+    await _verifyThreeApplication(tester);
   });
 }
 
@@ -323,6 +325,237 @@ Future<void> _verifyReactApplication(WidgetTester tester) async {
   }
   debugPrint('React application runtime passed');
 }
+
+Future<void> _verifyThreeApplication(WidgetTester tester) async {
+  final temp = await Directory.systemTemp.createTemp('three-runtime-');
+  addTearDown(() => temp.delete(recursive: true));
+  final root =
+      FileToolRootService(rootDirectory: Directory('${temp.path}/agent'));
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final storage = WebChatStorage(prefs);
+  final group = await storage.insertGroup(ChatGroup(title: '测试 3D'));
+  final creator = CreateApplicationToolHandler(
+    publisher: ArtifactSourcePublisher(
+        artifactRepository: ArtifactRepository(storage),
+        fileStorageService:
+            ArtifactFileStorageService(rootDirectory: root.rootDirectory)),
+    availableModules: () async => {'storage'},
+  );
+  for (final (id, title, available) in [
+    ('parts', '打开部件', true),
+    ('parts-static', '打开静态部件', false),
+  ]) {
+    final result = await creator.execute(ToolExecutionContext(
+      groupId: group,
+      toolName: creator.definition.name,
+      history: const [],
+      now: DateTime.now(),
+      arguments: {
+        'id': id,
+        'title': title,
+        'uses': [],
+        'runtime': 'three',
+        'source': _threeSource.replaceFirst('/* webgl availability */',
+            available ? '' : 'canvas.getContext = () => null;'),
+      },
+    ));
+    expect(result.errorMessage, isNull, reason: result.data.toString());
+    expect(result.data['runtime'], 'three-0.180.0');
+    await storage.insertMessage(
+        ChatMessage(
+            text: '',
+            role: MessageRole.assistant,
+            status: MessageStatus.completed,
+            contentType: MessageContentType.toolResult,
+            payloadJson: result.toJson()),
+        group);
+  }
+  final files = await loadConversationFiles(storage, group);
+  final container = ProviderContainer(overrides: [
+    databaseProvider.overrideWithValue(storage),
+    fileToolRootServiceProvider.overrideWithValue(root),
+    appSettingsRepositoryProvider
+        .overrideWithValue(AppSettingsRepository(prefs)),
+  ]);
+  addTearDown(container.dispose);
+  container.read(currentGroupProvider.notifier).state =
+      await storage.getGroupById(group);
+  await tester.pumpWidget(UncontrolledProviderScope(
+    container: container,
+    child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (context) => Scaffold(
+              body: Column(children: [
+            for (final file in files)
+              TextButton(
+                child: Text(file.application!.title),
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          ApplicationPage(projection: file.application!),
+                    )),
+              ),
+          ])),
+        )),
+  ));
+
+  Future<WebViewController> open(String title) async {
+    final watch = Stopwatch()..start();
+    await tester.tap(find.text(title));
+    final ready = find.byTooltip('查看源码');
+    for (int n = 0; n < 150 && ready.evaluate().isEmpty; n++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (find.text('重试').evaluate().isNotEmpty) break;
+    }
+    final view = find.byType(WebViewWidget);
+    expect(view, findsOneWidget,
+        reason: tester
+            .widgetList<Text>(find.byType(Text))
+            .map((text) => text.data)
+            .join(' '));
+    expect(ready, findsOneWidget);
+    debugPrint(
+        'Three.js $title content ready: ${watch.elapsedMilliseconds} ms');
+    await tester.pumpAndSettle();
+    final controller =
+        tester.widget<WebViewWidget>(view).platform.params.controller;
+    await controller.runJavaScript('''
+      window.addEventListener('message', event => {
+        if (event.source === document.getElementById('app').contentWindow && event.data.threeTestReport) {
+          window.__threeTestReport = event.data.threeTestReport;
+        }
+      });''');
+    return WebViewController.fromPlatform(controller);
+  }
+
+  Future<Map<String, dynamic>> report(WebViewController controller,
+      [String event = 'state']) async {
+    await controller.runJavaScript('''
+      window.__threeTestReport = null;
+      document.getElementById('app').contentWindow.postMessage({threeTest: ${jsonEncode(event)}}, '*');
+    ''');
+    for (int retry = 0; retry < 50; retry++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      final raw = await controller.runJavaScriptReturningResult(
+          'JSON.stringify(window.__threeTestReport ?? null)');
+      final decoded = jsonDecode(raw as String);
+      final value = decoded is String ? jsonDecode(decoded) : decoded;
+      if (value is Map<String, dynamic>) return value;
+    }
+    throw StateError('3D application did not report graphics state');
+  }
+
+  final live = await open('打开部件');
+  final first = await report(live);
+  expect(first['fallback'], isFalse);
+  expect(first['frames'], greaterThan(0));
+  final pixel = (first['pixel'] as List).cast<int>();
+  expect(pixel[0], greaterThan(80));
+  expect(pixel[0], greaterThan(pixel[2]));
+  expect(pixel[3], 255);
+  expect((await report(live))['frames'], first['frames']);
+
+  final bounds = tester.getRect(find.byType(WebViewWidget));
+  final touch = bounds.topLeft + Offset(bounds.width / 2, bounds.height / 4);
+  await tester.dragFrom(touch, const Offset(52, 15));
+  final rotated = await report(live);
+  expect(rotated['position'], isNot(equals(first['position'])));
+  final finger1 = await tester.startGesture(touch - const Offset(35, 0));
+  final finger2 = await tester.startGesture(touch + const Offset(35, 0));
+  await finger1.moveBy(const Offset(36, 20));
+  await finger2.moveBy(const Offset(36, 20));
+  await finger2.up();
+  await finger1.up();
+  final panned = await report(live);
+  expect(panned['position'], isNot(equals(rotated['position'])));
+
+  await report(live, 'zoom');
+  final zoomed = await report(live);
+  expect(zoomed['distance'], isNot(panned['distance']));
+
+  await report(live, 'reset');
+  final reset = await report(live);
+  expect(reset['distance'], closeTo(first['distance'] as num, 0.001));
+  expect(reset['position'], first['position']);
+  final visible = find.byTooltip('查看源码');
+  await tester.tap(visible);
+  await tester.pumpAndSettle();
+  final hidden = await report(live, 'invalidate');
+  expect(hidden['frames'], reset['frames']);
+  await tester.tap(find.byTooltip('返回应用'));
+  await tester.pumpAndSettle();
+
+  final lost = await report(live, 'lose');
+  expect(lost['lost'], isTrue);
+  expect((await report(live))['fallback'], isTrue);
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+  final reopened = await open('打开部件');
+  expect((await report(reopened))['fallback'], isFalse);
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+  final fixed = await open('打开静态部件');
+  final fallback = await report(fixed);
+  expect(fallback['fallback'], isTrue);
+  expect(fallback['frames'], 0);
+  debugPrint(
+      'Three.js application rendered, reset, paused, fell back and reopened');
+}
+
+const _threeSource = r'''
+<style>
+  .part { display:grid; height:52vh; min-height:180px; background:#f6f3eb }
+  .part > * { grid-area:1/1; width:100%; height:100%; min-height:0; min-width:0 }
+  canvas { display:block; touch-action:none }
+</style>
+<div class="part">
+  <canvas id="part" aria-label="可旋转的端盖和底座"></canvas>
+  <p id="fallback">端盖位于底座上方，中心孔与底座轴线重合。</p>
+</div>
+<button type="button" id="reset">复位视角</button>
+<script>
+const {THREE, mount} = window.artifact3d;
+const canvas = document.getElementById('part');
+const fallback = document.getElementById('fallback');
+const resetButton = document.getElementById('reset');
+/* webgl availability */
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+camera.position.set(3, 2, 6);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf6f3eb);
+scene.add(new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.MeshBasicMaterial({color:0xba3820})));
+const base = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.28, 24), new THREE.MeshBasicMaterial({color:0x505d64}));
+base.position.y = -1;
+scene.add(base);
+let frames = 0;
+let pixel = [];
+scene.onAfterRender = () => {
+  frames++;
+  const gl = canvas.getContext('webgl2');
+  const center = new Uint8Array(4);
+  gl.readPixels(Math.floor(gl.drawingBufferWidth/2), Math.floor(gl.drawingBufferHeight/2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, center);
+  pixel = Array.from(center);
+};
+const viewer = mount({canvas, scene, camera, resetButton, fallback, target:new THREE.Vector3()});
+addEventListener('message', event => {
+  if (event.source !== parent || !event.data.threeTest) return;
+  switch (event.data.threeTest) {
+    case 'zoom': canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-160,cancelable:true})); break;
+    case 'reset': resetButton.click(); break;
+    case 'invalidate': viewer.invalidate(); break;
+    case 'lose': canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); break;
+  }
+  setTimeout(() => parent.postMessage({threeTestReport:{
+    fallback: !fallback.hidden, frames, pixel,
+    distance: camera.position.length(), position:camera.position.toArray(),
+    lost: canvas.getContext('webgl2')?.isContextLost() ?? false,
+  }}, '*'), 120);
+});
+</script>
+''';
 
 const _reactSource = r'''
 import React, {useState} from 'react';

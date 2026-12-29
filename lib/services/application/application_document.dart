@@ -19,6 +19,10 @@ Future<String> loadApplicationReactRuntime() async {
   return scripts.join('\n;\n');
 }
 
+/// Loads the fixed Three.js bundle for the standalone 3D host.
+Future<String> loadApplicationThreeRuntime() =>
+    rootBundle.loadString('assets/application/three/three.production.min.js');
+
 /// Only the outer, trusted document gets the channel credential. The generated
 /// fragment executes in an opaque-origin sandbox with no navigation privileges.
 /// This also separates its browser storage from all other application instances.
@@ -29,7 +33,12 @@ String buildApplicationDocument({
   required Map<String, String> theme,
   required bool reducedMotion,
   ({String runtime, String script})? react,
+  String? three,
 }) {
+  if (three != null &&
+      (react != null || three.isEmpty || _unsafeScript.hasMatch(three))) {
+    throw const FormatException('Invalid Three.js runtime');
+  }
   final checked =
       react == null ? const ArtifactSourceSanitizer().sanitize(source) : null;
   if (checked != null &&
@@ -42,9 +51,13 @@ String buildApplicationDocument({
           _unsafeScript.hasMatch(react.runtime))) {
     throw const FormatException('Invalid React script');
   }
-  final readyScript = react == null
-      ? "window.addEventListener('DOMContentLoaded', () => send({event:'ready'}));"
-      : _reactReadyScript;
+  final readyScript = switch ((react, three)) {
+    (null, null) =>
+      "window.addEventListener('DOMContentLoaded', () => send({event:'ready'}));",
+    (_, null) => _reactReadyScript,
+    _ => '',
+  };
+  final runtime = three == null ? '' : '<script>$three</script>';
   final body = react == null
       ? '<main id="artifact-root">${checked!.sanitizedSource}</main>'
       : '<main id="artifact-root"></main><script>${react.runtime}</script>'
@@ -113,7 +126,7 @@ $artifactControlScript
   window.addEventListener('unhandledrejection', () => send({event:'error'}));
   $readyScript
 })();
-</script></head><body>$body</body></html>''';
+</script></head><body>$runtime$body</body></html>''';
   final escaped = const HtmlEscape(HtmlEscapeMode.attribute).convert(inner);
   return '''
 <!doctype html><html><head><meta charset="utf-8">
@@ -141,6 +154,7 @@ $artifactControlScript
   window.__deliver = (key, json) => {
     if (session === key) frame()?.contentWindow.postMessage(JSON.parse(json),'*');
   };
+  ${three == null ? '' : _threeHostScript}
 })();
 </script></head><body><iframe id="app" title="应用" sandbox="allow-scripts"
 allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
@@ -161,4 +175,21 @@ const _reactReadyScript = '''
     observer.observe(root, {childList:true, subtree:true, characterData:true});
     ready();
   });
+''';
+
+const _threeHostScript = '''
+  let visible = true;
+  let closed = false;
+  const notify = () => frame()?.contentWindow.postMessage(closed
+    ? {type:'artifact-dispose'}
+    : {type:'artifact-visibility',visible}, '*');
+  window.__setArtifactVisibility = (key, next) => {
+    if (session !== key || closed) return;
+    closed = next === 'close';
+    visible = next === 'show';
+    notify();
+  };
+  document.addEventListener('load', event => {
+    if (event.target === frame()) notify();
+  }, true);
 ''';

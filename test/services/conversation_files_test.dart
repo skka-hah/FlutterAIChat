@@ -245,6 +245,35 @@ void main() {
             source.application?.applicationRuntime, ApplicationRuntime.react18);
       });
 
+      test('editing a Three.js source retains the original runtime and data ID',
+          () async {
+        const path = '$base/artifacts/assembly.html';
+        const instance = '0123456789abcdef0123456789abcdef';
+        await result('create_application', {
+          'artifactId': 'assembly',
+          'title': '装配图',
+          'type': 'html',
+          'sourcePath': path,
+          'instanceId': instance,
+          'runtime': 'three-0.180.0',
+          'uses': ['chat'],
+        });
+        await result('Edit', {
+          'filePath': path,
+          'instanceId': 'ab' * 16,
+          'runtime': 'html',
+          'uses': ['photo'],
+        });
+
+        final source = (await loadConversationFiles(history, chat)).single;
+        expect(source.name, '装配图.html');
+        expect(source.visual, isNull);
+        expect(source.application?.applicationRuntime,
+            ApplicationRuntime.three180);
+        expect(source.application?.instanceId, instance);
+        expect(source.application?.uses, ['chat']);
+      });
+
       test('reopens the exact saved visual when titles and IDs are reused',
           () async {
         final artifacts = ArtifactFileStorageService(

@@ -50,8 +50,11 @@ class DevelopmentAssetTests(unittest.TestCase):
         original_manifest = (SCRIPTS.parent / 'pubspec.yaml').read_text()
         (self.root / 'pubspec.yaml').write_text(original_manifest)
         mobile_assets = [line.removeprefix('    - ') for line in original_manifest.splitlines()
-                         if line.startswith('    - assets/application/react/')]
-        self.assertTrue(mobile_assets)
+                         if line.startswith('    - assets/application/')]
+        for name in ('assets/application/react/react.production.min.js',
+                     'assets/application/three/three.production.min.js',
+                     'assets/application/three/LICENSE.three.txt'):
+            self.assertIn(name, mobile_assets)
         for name in mobile_assets:
             item = self.root / name
             item.parent.mkdir(parents=True, exist_ok=True)
@@ -69,7 +72,7 @@ case "$1" in
       test ! -e "$private"
     done
     test -f lib/main.dart
-    if grep -q '^    - assets/application/react/' pubspec.yaml; then
+    if grep -q '^    - assets/application/' pubspec.yaml; then
       exit 1
     fi
     grep -q '^    - fonts/AIChatWelcomeSerif-OFL.txt$' pubspec.yaml
@@ -82,6 +85,12 @@ case "$1" in
       mkdir -p build/web/assets/assets/application/react
       echo unexpected > build/web/assets/assets/application/react/react.production.min.js
     fi
+    if test "$WEB_MARKER" = 'three-runtime' || test "$WEB_MARKER" = 'three-license'; then
+      mkdir -p build/web/assets/assets/application/three
+      asset=three.production.min.js
+      if test "$WEB_MARKER" = 'three-license'; then asset=LICENSE.three.txt; fi
+      echo unexpected > "build/web/assets/assets/application/three/$asset"
+    fi
     cp config/local_defaults.example.json build/web/assets/config/
     cp web/index.html build/web/
     echo "$WEB_MARKER" > build/web/main.dart.js
@@ -90,7 +99,7 @@ case "$1" in
 esac
 """)
         flutter.chmod(0o755)
-        for marker in ('public', 'changed-license', 'mobile-runtime',
+        for marker in ('public', 'changed-license', 'mobile-runtime', 'three-runtime', 'three-license',
                        'config/local_defaults.json', 'assets/debug/test_cases.json'):
             env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'], WEB_MARKER=marker)
             result = subprocess.run(['bash', script], env=env, cwd=self.root, capture_output=True)

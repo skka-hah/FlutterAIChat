@@ -90,13 +90,12 @@ class CreateApplicationToolHandler extends ToolHandler {
             ),
             'final_delivery': finalDeliveryProperty,
             'runtime': ToolArgumentProperty.string(
-              enumValues: ['html', 'react'],
-              description:
-                  'Optional authoring runtime. Defaults to html. Select react for single-file JSX.',
+              enumValues: _runtimes,
+              description: _runtimeDescription,
               localizedDescription: LocalizedToolText(
-                english:
-                    'Optional authoring runtime. Defaults to html. Select react for single-file JSX.',
-                chinese: '可选创作运行时，默认 html。单文件 JSX 选择 react。',
+                english: _runtimeDescription,
+                chinese:
+                    '可选创作运行时，默认 html。单文件 JSX 用 react，全屏 Three.js 场景用 three。',
               ),
             ),
             'source': ToolArgumentProperty.string(
@@ -104,7 +103,7 @@ class CreateApplicationToolHandler extends ToolHandler {
               localizedDescription: LocalizedToolText(
                 english: _source,
                 chinese:
-                    '填写 #artifact-root 内的 HTML，或在 runtime 为 react 时填写单文件 JSX。沿用指南的主题和控件。',
+                    'html 或 three 填写 #artifact-root 内的 HTML，react 填写单文件 JSX。沿用指南的主题和控件。',
               ),
             ),
           },
@@ -151,8 +150,8 @@ class CreateApplicationToolHandler extends ToolHandler {
       return invalid('source',
           'Provide HTML or a single JSX file for the selected runtime.');
     }
-    if (runtime != null && runtime != 'html' && runtime != 'react') {
-      return invalid('runtime', 'Choose html or react.');
+    if (runtime != null && !_runtimes.contains(runtime)) {
+      return invalid('runtime', 'Choose html, react, or three.');
     }
 
     final replaces = rawArguments['replaces_source_path'];
@@ -168,7 +167,7 @@ class CreateApplicationToolHandler extends ToolHandler {
       if (description is String && description.trim().isNotEmpty)
         'description': description.trim(),
       'uses': uses.cast<String>().toSet().toList(growable: false),
-      if (runtime == 'react') 'runtime': runtime,
+      if (runtime != null && runtime != 'html') 'runtime': runtime,
       'source': source,
     });
   }
@@ -226,16 +225,23 @@ class CreateApplicationToolHandler extends ToolHandler {
         instanceId: instanceId,
         description: context.arguments['description'] as String? ?? '',
         uses: uses.cast<String>(),
-        runtime: context.arguments['runtime'] == 'react'
-            ? ApplicationRuntime.react18
-            : ApplicationRuntime.html,
+        runtime: switch (context.arguments['runtime']) {
+          'react' => ApplicationRuntime.react18,
+          'three' => ApplicationRuntime.three180,
+          _ => ApplicationRuntime.html,
+        },
       ),
     );
   }
 }
 
+const _runtimes = ['html', 'react', 'three'];
+
+const _runtimeDescription =
+    'Optional authoring runtime. Defaults to html. Use react for single-file JSX or three for a full-screen Three.js scene.';
+
 const _source =
-    'Inner HTML of #artifact-root, or a single JSX file when runtime is react. Use the guide’s theme and controls.';
+    'Inner HTML of #artifact-root for html or three, or single-file JSX for react. Use the guide’s theme and controls.';
 
 const _english = '''
 Create a standalone application the user can open full screen and return to, even when it needs no device access. Keep explanations and interactive illustrations in the reply.
@@ -243,6 +249,7 @@ Create a standalone application the user can open full screen and return to, eve
 <authoring_protocol>
 - Read create_application__guideline before the first version. Apply its mobile design and SDK contract to the initial screen and subsequent states. Declare only needed modules.
 - HTML is the default. Use the React runtime for a single JSX entry when the user asks for React.
+- Use three for a standalone 3D scene when rotating or zooming helps the user understand spatial relationships. Provide a readable fallback with the same key information.
 - When the user wants to bring results back to this conversation, offer an explicit action to place text in the chat draft. The user decides whether to send it.
 </authoring_protocol>
 
@@ -260,6 +267,7 @@ const _chinese = '''
 <authoring_protocol>
 - 首次创建前先读取 create_application__guideline。首屏和后续状态都遵循其中的手机设计规范和 SDK 约定。仅声明所需模块。
 - 默认使用 HTML。用户要求 React 时，使用单入口 JSX。
+- 旋转或缩放能帮助理解空间关系时，可用 three 创建独立 3D 场景，并提供包含同等关键信息的可读备选内容。
 - 用户希望把结果带回本对话时，提供明确操作将文字放入对话草稿，由用户决定是否发送。
 </authoring_protocol>
 
