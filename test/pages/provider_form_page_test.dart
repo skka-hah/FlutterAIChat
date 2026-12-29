@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/llm/image_generation_preferences.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_override.dart';
 import 'package:ai_chat/pages/provider_form_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
@@ -26,6 +28,155 @@ final _providerApiKeyInput = find.byKey(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('model settings drafts on a phone', () {
+    Future<AppSettingsRepository> open(
+        WidgetTester tester, LlmProviderModel model) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final repository = await _createRepository();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: ProviderFormPage(
+          initialProvider: LlmProviderConfig(
+            id: 'reviewed-provider',
+            name: 'Provider',
+            apiKey: 'test',
+            baseUrl: 'https://example.test/v1',
+            models: [model],
+          ),
+          repository: repository,
+          discoveryService: _FakeDiscoveryService(),
+          testService: _FakeModelTestService(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return repository;
+    }
+
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(target), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    const configuredModel = LlmProviderModel(
+      id: 'custom-model',
+      name: 'Custom',
+      supportsImageGeneration: true,
+      supportsImageInput: true,
+      reasoningEffort: 'high',
+      capabilityOverride: ModelCapabilityOverride(contextWindowTotal: 120000),
+      discoveredMetadata: ModelCapabilityOverride(maxOutputTokens: 24000),
+      imagePreferences: ImageGenerationPreferences(format: 'webp'),
+    );
+
+    for (final restore in [true, false]) {
+      testWidgets(
+          restore
+              ? 'restoring the original ID restores its settings'
+              : 'saving a different ID does not carry old model settings',
+          (tester) async {
+        final repository = await open(tester, configuredModel);
+        final id = find.widgetWithText(TextFormField, '模型 ID');
+        await tester.ensureVisible(id);
+        await tester.enterText(id, 'new-model');
+        await tester.pumpAndSettle();
+        if (restore) {
+          await tester.enterText(id, configuredModel.id);
+          await tester.pumpAndSettle();
+        }
+        await tap(tester, find.text('保存'));
+        final saved = (await repository.getProviders()).single.models.single;
+        expect(saved.id, restore ? configuredModel.id : 'new-model');
+        expect(saved.reasoningEffort, restore ? 'high' : null);
+        expect(saved.supportsImageGeneration, restore);
+        expect(saved.supportsImageInput, restore);
+        expect(saved.capabilityOverride?.contextWindowTotal,
+            restore ? 120000 : null);
+        expect(
+            saved.discoveredMetadata?.maxOutputTokens, restore ? 24000 : null);
+        expect(saved.imagePreferences?.format, restore ? 'webp' : null);
+      });
+    }
+
+    testWidgets('a closed capability section still validates typed limits',
+        (tester) async {
+      final repository = await open(tester, configuredModel);
+      final capabilities = find.text('模型能力与参数');
+      await tap(tester, capabilities);
+      final limit = find.widgetWithText(TextFormField, '总上下文上限覆盖');
+      await tester.ensureVisible(limit);
+      await tester.enterText(limit, '0');
+      await tap(tester, capabilities);
+      expect(limit, findsNothing);
+      await tap(tester, find.text('保存'));
+      expect(await repository.getProviders(), isEmpty);
+      expect(find.text('请输入正整数'), findsOneWidget);
+      await tester.ensureVisible(limit);
+      await tester.enterText(limit, '150000');
+      await tap(tester, find.text('保存'));
+      final saved = (await repository.getProviders()).single.models.single;
+      expect(saved.capabilityOverride?.contextWindowTotal, 150000);
+    });
+
+    testWidgets('image choices prevent incompatible JPEG and transparency',
+        (tester) async {
+      final repository = await open(
+          tester,
+          const LlmProviderModel(
+            id: 'gpt-image-1',
+            name: '',
+            supportsImageGeneration: true,
+          ));
+      Finder choice(String label) => find.widgetWithText(AppChoiceTile, label);
+      await tap(tester, find.text('模型能力与参数'));
+      await tap(tester, find.text('输出格式'));
+      await tap(tester, choice('jpeg'));
+      await tap(tester, find.text('背景'));
+      expect(
+          tester.widget<AppChoiceTile>(choice('transparent')).onSelect, isNull);
+      expect(find.text('JPEG 不支持透明背景'), findsOneWidget);
+      await tap(tester, choice('opaque'));
+      await tap(tester, find.text('输出格式'));
+      await tap(tester, choice('webp'));
+      await tap(tester, find.text('背景'));
+      await tap(tester, choice('transparent'));
+      await tap(tester, find.text('输出格式'));
+      expect(tester.widget<AppChoiceTile>(choice('jpeg')).onSelect, isNull);
+      await tap(tester, choice('webp'));
+      await tap(tester, find.text('保存'));
+      final saved = (await repository.getProviders()).single.models.single;
+      expect(saved.imagePreferences?.format, 'webp');
+      expect(saved.imagePreferences?.background, 'transparent');
+    });
+
+    testWidgets(
+        'saving a legacy incompatible image pair opens the model details',
+        (tester) async {
+      final repository = await open(
+          tester,
+          const LlmProviderModel(
+            id: 'gpt-image-1',
+            name: '',
+            supportsImageGeneration: true,
+            imagePreferences: ImageGenerationPreferences(
+              format: 'jpeg',
+              background: 'transparent',
+            ),
+          ));
+      await tap(tester, find.text('保存'));
+      expect(await repository.getProviders(), isEmpty);
+      expect(find.text('透明背景需要 PNG 或 WebP'), findsOneWidget);
+      expect(find.text('输出格式'), findsOneWidget);
+    });
+  });
+
   group('local model catalog', () {
     const initial = LlmProviderModel(
       id: 'model-00',

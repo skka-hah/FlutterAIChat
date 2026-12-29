@@ -1,5 +1,6 @@
 import '../../services/turn_delivery.dart';
 import '../../models/chat_message.dart';
+import '../../models/llm/image_generation_preferences.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
@@ -132,8 +133,8 @@ class GenerateImageToolHandler extends ToolHandler {
       return ToolArgumentResolution.invalid(
           errorCode: 'invalid_image_size', errorSummary: '当前模型不支持此图片尺寸');
     }
-    if (runtimeConfig.backgroundDefault == 'transparent' &&
-        runtimeConfig.formatDefault == 'jpeg') {
+    if (!ImageGenerationPreferences.allowsFormatAndBackground(
+        runtimeConfig.formatDefault, runtimeConfig.backgroundDefault)) {
       return ToolArgumentResolution.invalid(
           errorCode: 'invalid_image_format', errorSummary: '透明背景需要 PNG 或 WebP');
     }

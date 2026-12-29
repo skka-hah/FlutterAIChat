@@ -12,6 +12,10 @@ class ImageGenerationPreferences {
   final String? format;
   final String? background;
 
+  /// A transparent background requires a format that can carry alpha.
+  static bool allowsFormatAndBackground(String? format, String? background) =>
+      format != 'jpeg' || background != 'transparent';
+
   factory ImageGenerationPreferences.fromJson(Map<String, dynamic> json) =>
       ImageGenerationPreferences(
         quality: json['quality'] as String?,
