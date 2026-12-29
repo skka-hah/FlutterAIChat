@@ -5,7 +5,7 @@
 ## 一屏内的职责
 
 - 手机顶部保留居中的模型选择，左侧为会话列表，右侧为对话文件和新建对话。对话文件入口仅随已保存的本地会话显示。模型名可截断，完整名称与上下文用量在选择面板可读。调试入口不挤占手机主导航。宽屏支持可收合侧栏，正文与输入居中限宽，来源可在右侧查看。
-- 模型列表内就地展开当前会话的推理选项，保存后收起并恢复搜索和列表位置。「跟随模型默认」继承设置中的档位，「自动」交由供应商决定。设置页明确显示模型默认的作用范围。
+- 在模型列表上方用离散滑块调整当前会话的推理强度。显示当前档位，松手后保存，保留搜索与列表位置。「默认」继承模型设置，「自动」交由供应商决定。
 - 首屏问候与短建议一起出现、一起淡出。建议只填入可编辑草稿，光标落在末尾。隐藏时退出点击和读屏顺序。窄屏允许换行。
 - 新对话的插画按进入时的本地时段选取，停留时不轮播。入场只动一次，结束后和系统减少动态效果时都保留完整静帧。清空草稿不重播。装饰不响应点击、不参与读屏、不推移按钮，空间不足或需要配置模型时优先保留操作。
 - 回答直接排在纸面上，用户消息以低对比底色定位。阅读时空草稿失焦收为约 56 高的一行。聚焦、有草稿、附件或收音时，文字占满上排，控件独占下排。单行约 96，两行约 120，最多四行后内部滚动。输入框和按键不得遮挡最后一段。
@@ -16,7 +16,7 @@
 
 顶部导航和「回到最新」复用同一套系统材质与可用性检测。只给浮在阅读面上、改变浏览位置的控件使用玻璃。队列、表单、正文与弹层内容不叠玻璃。侧栏开始露出时就隐藏背后的浮动控件，直到完全关闭，半途松手也要恢复。保持原有草稿和阅读位置。
 
-iOS 26 支持时，导航优先使用系统 Liquid Glass 与同义 SF Symbols。导航图形以 16 pt Regular、模型名以 14 pt 中等字重起步，按相邻文字视觉重量校正。这些是项目取值。正文、输入文字、设置和面板内容使用可读实底。旧系统及其他平台使用相同层级与触区的 Flutter 控件。遵循 Apple [材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[按钮](https://developer.apple.com/design/human-interface-guidelines/buttons)、[图标](https://developer.apple.com/design/human-interface-guidelines/icons)与[工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars)设计指引。
+iOS 26 支持时，导航优先使用系统 Liquid Glass 与同义 SF Symbols。导航图形以 16 pt Regular、模型名以 12 pt 中等字重起步，按相邻文字视觉重量校正。这些是项目取值。正文、输入文字、设置和面板内容使用可读实底。旧系统及其他平台使用相同层级与触区的 Flutter 控件。遵循 Apple [材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[按钮](https://developer.apple.com/design/human-interface-guidelines/buttons)、[图标](https://developer.apple.com/design/human-interface-guidelines/icons)与[工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars)设计指引。
 
 ## 输入、生成与排队
 

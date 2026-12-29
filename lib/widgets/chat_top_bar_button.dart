@@ -79,7 +79,7 @@ class ChatTopBarButton extends StatelessWidget {
     final gap = colors.core.spacing;
     final reduced = MediaQuery.disableAnimationsOf(context);
     final focus = reduced ? 0.0 : motion?.shadowTightenProgress ?? 0.0;
-    final style = context.uiType(14, weight: FontWeight.w500);
+    final style = context.uiType(12, weight: FontWeight.w500);
     final title = label;
     final showChevron = title != null && onPressed != null;
     final radius = BorderRadius.circular(colors.core.radius.pill);
@@ -103,7 +103,8 @@ class ChatTopBarButton extends StatelessWidget {
                 'enabled': onPressed != null,
                 'longPress': onLongPress != null,
                 'dark': colors.brightness == Brightness.dark,
-                'fontSize': MediaQuery.textScalerOf(context).scale(14),
+                'fontSize':
+                    MediaQuery.textScalerOf(context).scale(style.fontSize!),
                 'color': colors.primaryText.toARGB32(),
               },
               onPressed: onPressed,
@@ -146,7 +147,7 @@ class ChatTopBarButton extends StatelessWidget {
                               size: action?.size ?? 18,
                               color: colors.primaryText)
                           : Padding(
-                              padding: EdgeInsets.symmetric(horizontal: gap.lg),
+                              padding: EdgeInsets.symmetric(horizontal: gap.md),
                               child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [

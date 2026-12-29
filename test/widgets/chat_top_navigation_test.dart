@@ -14,6 +14,7 @@ import 'package:ai_chat/widgets/chat_top_navigation.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -59,6 +60,7 @@ class _RetryRepository extends AppSettingsRepository {
 
 final _picker = find.byKey(const ValueKey('chat-top-model-chip'));
 final _sheet = find.byKey(const ValueKey('chat-top-model-menu'));
+final _effortSlider = find.byKey(const ValueKey('chat-model-reasoning-slider'));
 
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
@@ -130,6 +132,13 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _tapEffortEnd(WidgetTester tester, {required bool high}) async {
+  final slider = tester.getRect(_effortSlider);
+  await tester.tapAt(
+      Offset(high ? slider.right - 4 : slider.left + 4, slider.center.dy));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets(
       'conversation picker excludes dedicated generators while keeping image chat',
@@ -170,7 +179,7 @@ void main() {
     expect(scope.read(chatModelImageUnsupportedProvider), isFalse);
   });
 
-  testWidgets('reasoning effort can be changed directly for the current draft',
+  testWidgets('a compact model title opens the draft reasoning slider',
       (tester) async {
     const defaults = LlmLocalDefaults(
       defaultProviderId: 'openai',
@@ -183,44 +192,52 @@ void main() {
           baseUrl: 'https://api.openai.com/v1/responses',
           models: [
             LlmProviderModel(
-                id: 'gpt-5.4', name: '', reasoningEffort: 'medium'),
+                id: 'gpt-5.4', name: 'GPT-6 Luna', reasoningEffort: 'medium'),
           ],
         ),
       ],
     );
-    final scope = await _pump(tester, defaults: defaults);
+    final scope = await _pump(tester, defaults: defaults, width: 320);
+    final name =
+        find.descendant(of: _picker, matching: find.text('GPT-6 Luna'));
+    expect(tester.widget<Text>(name).style?.fontSize, 12);
+    expect(
+        tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isFalse);
     await _tap(tester, _picker);
-    expect(find.text('默认 · 中 · medium'), findsOneWidget);
-    await _tap(tester, find.text('推理强度'));
-    await _tap(tester, find.text('高 · high'));
+    expect(find.text('默认'), findsOneWidget);
+    expect(tester.getSize(_effortSlider).height, greaterThanOrEqualTo(44));
+    final slider = tester.getRect(_effortSlider);
+    final gesture =
+        await tester.startGesture(slider.centerLeft + const Offset(4, 0));
+    await gesture.moveTo(slider.center);
+    await gesture.moveTo(slider.centerRight - const Offset(4, 0));
+    await tester.pump();
+    expect(find.text('很高'), findsOneWidget);
+    expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
+    await gesture.up();
+    await tester.pumpAndSettle();
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
-        'high');
+        'xhigh');
     expect(_sheet, findsOneWidget);
-    expect(find.text('跟随模型默认'), findsNothing);
-    expect(find.text('高 · high'), findsOneWidget);
-    await _tap(tester, find.text('推理强度'));
-    await _tap(tester, find.text('自动'));
-    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
-        'auto');
-    await _tap(tester, find.text('推理强度'));
-    await _tap(tester, find.text('跟随模型默认'));
+    expect(find.text('很高'), findsOneWidget);
+    await _tapEffortEnd(tester, high: false);
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
         isNull);
-    expect(find.text('默认 · 中 · medium'), findsOneWidget);
+    expect(find.text('默认'), findsOneWidget);
   });
 
   testWidgets(
-      'unknown effort is labeled and a stale picker cannot change a new session',
+      'unknown effort still has a slider and a stale picker cannot change a new session',
       (tester) async {
     final scope = await _pump(tester);
     await _tap(tester, _picker);
-    expect(find.text('当前会话 · 档位支持情况未知'), findsOneWidget);
-    await _tap(tester, find.text('推理强度'));
-    expect(find.text('供应商尚未声明支持的档位，请选择已确认支持的值。'), findsOneWidget);
+    expect(_effortSlider, findsOneWidget);
+    expect(tester.widget<Slider>(_effortSlider).onChanged, isNotNull);
     scope.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 19, title: '其他对话');
     await tester.pumpAndSettle();
-    await _tap(tester, find.text('高 · high'));
+    expect(tester.widget<Slider>(_effortSlider).onChanged, isNull);
+    await _tapEffortEnd(tester, high: true);
     expect(scope.read(currentSessionRuntimeConfigProvider), isNull);
   });
 
@@ -268,11 +285,9 @@ void main() {
     expect(tester.getRect(close), origin);
     expect(tester.getRect(provider), position);
     final modelPosition = tester.getRect(find.text('模型 29'));
-    await _tap(tester, find.text('推理强度'));
-    final high = find.widgetWithText(AppChoiceTile, '高 · high');
-    await tester.ensureVisible(high);
-    await tester.pumpAndSettle();
-    await _tap(tester, high);
+    await _tapEffortEnd(tester, high: true);
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
+        'max');
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     expect(tester.getRect(find.text('模型 29')), modelPosition);
     final filter = find.descendant(
@@ -282,13 +297,9 @@ void main() {
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     expect(find.text('模型 28'), findsNothing);
     expect(tester.getRect(close), origin);
-    await _tap(tester, find.text('推理强度'));
-    final low = find.widgetWithText(AppChoiceTile, '低 · low');
-    await tester.ensureVisible(low);
-    await tester.pumpAndSettle();
-    await _tap(tester, low);
+    await _tapEffortEnd(tester, high: false);
     expect(scope.read(currentSessionRuntimeConfigProvider)?.reasoningEffort,
-        'low');
+        isNull);
     expect(tester.widget<TextField>(filter).controller?.text, 'ID29');
     expect(find.text('模型 29').hitTestable(), findsOneWidget);
     await tester.enterText(filter, '找不到');

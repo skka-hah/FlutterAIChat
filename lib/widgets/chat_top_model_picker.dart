@@ -11,6 +11,7 @@ import '../providers/chat_providers.dart';
 import '../providers/model_recommendation_provider.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
+import 'animations/action_mark.dart';
 import 'chat_top_bar_button.dart';
 import 'context_window/context_window_bottom_sheet.dart';
 import 'context_window/context_window_usage_indicator.dart';
@@ -18,8 +19,6 @@ import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_choice_tile.dart';
 import 'shared/model_search_field.dart';
-import 'settings/settings_activity.dart';
-import 'settings/settings_row.dart';
 
 /// The same selector serves both direct navigation and model recovery actions.
 class ChatTopModelPicker extends ConsumerStatefulWidget {
@@ -137,15 +136,16 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
 
 typedef _Choice = ({String providerId, String modelId});
 
-String _effortLabel(String value) => switch (value) {
+String _effortLabel(String? value) => switch (value) {
+      null => '默认',
       'auto' => '自动',
-      'none' => '关闭 · none',
-      'minimal' => '极低 · minimal',
-      'low' => '低 · low',
-      'medium' => '中 · medium',
-      'high' => '高 · high',
-      'xhigh' => '很高 · xhigh',
-      'max' => '最高 · max',
+      'none' => '关闭',
+      'minimal' => '极低',
+      'low' => '低',
+      'medium' => '中',
+      'high' => '高',
+      'xhigh' => '很高',
+      'max' => '最高',
       _ => value,
     };
 
@@ -164,41 +164,25 @@ class _ModelSheet extends ConsumerStatefulWidget {
 
 class _ModelSheetState extends ConsumerState<_ModelSheet> {
   late LlmProviderConfig _provider = widget.selection.provider!;
-  final _listScroll = ScrollController();
   bool _choosingProvider = false;
-  bool _showEffort = false;
   bool _savingEffort = false;
   bool _effortError = false;
-  double? _catalogOffset;
+  int? _previewLevel;
   String _query = '';
 
-  void _showEffortChoices(bool expanded) {
-    if (expanded && _listScroll.hasClients) {
-      _catalogOffset = _listScroll.offset;
-    }
-    final offset = expanded ? 0.0 : _catalogOffset;
-    setState(() {
-      _showEffort = expanded;
-      _effortError = false;
-    });
-    if (offset == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _showEffort != expanded || !_listScroll.hasClients) {
-        return;
-      }
-      final position = _listScroll.position;
-      _listScroll.jumpTo(offset.clamp(0.0, position.maxScrollExtent));
-    });
-  }
-
-  Future<void> _setEffort(String? effort) async {
-    if (_savingEffort || !widget.isCurrent()) return;
-    final selection = ref.read(chatModelSelectionProvider).asData?.value;
-    if (selection?.model == null || selection?.provider?.id != _provider.id) {
+  Future<void> _setEffort(ChatModelSelection displayed, String? effort) async {
+    if (_savingEffort ||
+        !widget.isCurrent() ||
+        ModalRoute.isCurrentOf(context) != true ||
+        displayed.provider?.id != _provider.id) {
       return;
     }
-    if (effort == selection!.reasoningEffort) {
-      _showEffortChoices(false);
+    final selection = ref.read(chatModelSelectionProvider).valueOrNull;
+    if (selection == null ||
+        selection.provider?.id != displayed.provider?.id ||
+        selection.model?.id != displayed.model?.id ||
+        effort == selection.reasoningEffort) {
+      setState(() => _previewLevel = null);
       return;
     }
     setState(() {
@@ -207,18 +191,77 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     });
     try {
       await selection.setReasoningEffort(effort);
-      if (mounted && widget.isCurrent()) _showEffortChoices(false);
+      if (mounted && widget.isCurrent()) {
+        await ref.read(chatModelSelectionProvider.future);
+      }
     } catch (_) {
       if (mounted && widget.isCurrent()) setState(() => _effortError = true);
     } finally {
-      if (mounted) setState(() => _savingEffort = false);
+      if (mounted) {
+        setState(() {
+          _savingEffort = false;
+          _previewLevel = null;
+        });
+      }
     }
   }
 
-  @override
-  void dispose() {
-    _listScroll.dispose();
-    super.dispose();
+  Widget _reasoningSlider(ChatModelSelection selection,
+      {required bool enabled}) {
+    final styles = context.appThemeSpec;
+    final levels = <String?>{
+      null,
+      'auto',
+      ...(selection.reasoningLevels ?? ModelFeatures.standardReasoningLevels),
+    }.toList(growable: false);
+    final savedIndex = levels.indexOf(selection.reasoningEffort);
+    final index = (_previewLevel ?? savedIndex).clamp(0, levels.length - 1);
+    final label = _effortLabel(levels[index]);
+
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: styles.core.spacing.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(
+            child: Row(
+              children: [
+                Expanded(child: Text('推理强度', style: context.uiType(13))),
+                if (_savingEffort) ...[
+                  const ActionMark(
+                      glyph: ActionGlyph.process, running: true, size: 14),
+                  SizedBox(width: styles.core.spacing.xs),
+                ],
+                Text(label, style: context.uiType(13, weight: FontWeight.w600)),
+              ],
+            ),
+          ),
+          Semantics(
+            label: '推理强度',
+            child: Slider(
+              key: const ValueKey('chat-model-reasoning-slider'),
+              value: index.toDouble(),
+              max: (levels.length - 1).toDouble(),
+              divisions: levels.length - 1,
+              semanticFormatterCallback: (value) =>
+                  _effortLabel(levels[value.round()]),
+              onChanged: enabled
+                  ? (value) => setState(() => _previewLevel = value.round())
+                  : null,
+              onChangeEnd: enabled
+                  ? (value) =>
+                      unawaited(_setEffort(selection, levels[value.round()]))
+                  : null,
+            ),
+          ),
+          if (_effortError)
+            Semantics(
+              liveRegion: true,
+              child: Text('推理强度保存失败，请重试', style: context.captionStyle),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -233,11 +276,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final canSwitch = selection.providers.length > 1;
     final showModels = !_choosingProvider;
     final levels = selection.reasoningLevels;
-    final effort = selection.reasoningEffort;
-    final showEffortRow = showModels &&
+    final showEffort = showModels &&
         _provider.id == selection.provider?.id &&
-        selection.model != null;
-    final choicesVisible = showEffortRow && _showEffort;
+        selection.model != null &&
+        levels?.isEmpty != true;
     final eligible = selection.modelsByProvider[_provider.id] ?? const [];
     final searchable = showModels && eligible.length >= modelSearchThreshold;
     final models =
@@ -267,7 +309,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                     ? null
                     : () => setState(() {
                           _query = '';
-                          _showEffort = false;
+                          _previewLevel = null;
+                          _effortError = false;
                           _choosingProvider = !_choosingProvider;
                         }),
                 child: Container(
@@ -308,27 +351,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         providerControls,
-        if (showEffortRow)
-          SettingsRow(
-            title: '推理强度',
-            subtitle: levels == null ? '当前会话 · 档位支持情况未知' : '当前会话',
-            trailing: _savingEffort
-                ? const SettingsActivity(label: '正在保存')
-                : Text(
-                    levels?.isEmpty == true
-                        ? '不支持'
-                        : effort == null
-                            ? '默认 · ${_effortLabel(selection.model?.reasoningEffort ?? 'auto')}'
-                            : _effortLabel(effort),
-                    style: context.captionStyle,
-                  ),
-            disclosureIcon: choicesVisible
-                ? Icons.keyboard_arrow_up_rounded
-                : Icons.keyboard_arrow_down_rounded,
-            onTap: levels?.isEmpty == true || _savingEffort
-                ? null
-                : () => _showEffortChoices(!choicesVisible),
-          ),
+        if (showEffort)
+          _reasoningSlider(selection,
+              enabled: !_savingEffort && widget.isCurrent()),
       ],
     );
     return LayoutBuilder(builder: (context, constraints) {
@@ -348,7 +373,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                       ? ModelSearchField(
                           onChanged: (text) => setState(() {
                             _query = text;
-                            _catalogOffset = null;
                           }),
                         )
                       : Semantics(
@@ -369,7 +393,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                   : FlexFit.loose,
               child: ListView.builder(
                 key: ValueKey((_provider.id, _choosingProvider, _query)),
-                controller: _listScroll,
                 primary: false,
                 shrinkWrap: true,
                 padding: EdgeInsets.only(top: gap.xs, bottom: gap.lg),
@@ -380,42 +403,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (scrollControls) controls,
-                          if (choicesVisible) ...[
-                            Padding(
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: gap.md, vertical: gap.xs),
-                              child: Text(
-                                _effortError
-                                    ? '暂时无法更新推理强度，请重试'
-                                    : levels == null
-                                        ? '供应商尚未声明支持的档位，请选择已确认支持的值。'
-                                        : '下次发送生效',
-                                style: context.captionStyle,
-                              ),
-                            ),
-                            for (final level in <String?>{
-                              null,
-                              'auto',
-                              ...(levels ??
-                                  ModelFeatures.standardReasoningLevels),
-                            })
-                              AppChoiceTile(
-                                compact: true,
-                                title: level == null
-                                    ? '跟随模型默认'
-                                    : _effortLabel(level),
-                                detail: level == null
-                                    ? _effortLabel(
-                                        selection.model?.reasoningEffort ??
-                                            'auto')
-                                    : null,
-                                selected: selection.reasoningEffort == level,
-                                onSelect: _savingEffort
-                                    ? null
-                                    : () => unawaited(_setEffort(level)),
-                              ),
-                            SizedBox(height: gap.sm),
-                          ],
                           if (items == 0)
                             Text(
                                 _query.trim().isEmpty
