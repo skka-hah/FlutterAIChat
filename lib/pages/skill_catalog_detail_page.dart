@@ -224,11 +224,10 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
     final theme = context.appThemeSpec;
     final spacing = theme.core.spacing;
     if (_reading) {
-      return Semantics(
-          label: '正在读取 Skill 状态',
-          liveRegion: true,
-          child: const Center(
-              child: ActionMark(glyph: ActionGlyph.skill, running: true)));
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: _SkillActivity(label: '正在读取 Skill 状态', gap: spacing.xs),
+      );
     }
     if (_readFailed) {
       return Row(children: [
@@ -273,10 +272,7 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
               : null,
           child: action == null
               ? Text(failure == _DetailAction.install ? '重试安装' : '安装 Skill')
-              : Semantics(
-                  label: '正在安装',
-                  child: const ActionMark(
-                      glyph: ActionGlyph.skill, running: true, size: 18)),
+              : _SkillActivity(label: '正在安装', gap: spacing.xs),
         )
       else
         Semantics(
@@ -287,11 +283,13 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
                   padding: EdgeInsets.all(spacing.md),
                   child: Text(_enabled ? '已启用' : '已停用'))
               : SettingsRow.toggle(
-                  title: _enabled ? '已启用' : '已停用',
-                  leading: action == null
-                      ? null
-                      : const ActionMark(
-                          glyph: ActionGlyph.skill, running: true),
+                  title: action == _DetailAction.changeAvailability
+                      ? (_enabled ? '正在停用' : '正在启用')
+                      : (_enabled ? '已启用' : '已停用'),
+                  leading: ActionMark(
+                    glyph: ActionGlyph.skill,
+                    running: action == _DetailAction.changeAvailability,
+                  ),
                   trailing: AppCompactSwitch(
                       key: const ValueKey('skill-catalog-enabled'),
                       value: _enabled,
@@ -304,4 +302,24 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
         ),
     ]);
   }
+}
+
+class _SkillActivity extends StatelessWidget {
+  const _SkillActivity({required this.label, required this.gap});
+
+  final String label;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: gap,
+          children: [
+            const ActionMark(glyph: ActionGlyph.skill, running: true, size: 18),
+            Flexible(child: Text(label)),
+          ],
+        ),
+      );
 }

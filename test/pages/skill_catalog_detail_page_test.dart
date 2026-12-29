@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/skill/bundled_skill.dart';
 import 'package:ai_chat/pages/skill_catalog_detail_page.dart';
 import 'package:ai_chat/services/skills/skill_installer_service.dart';
@@ -12,6 +14,65 @@ const _enabled = ValueKey('skill-catalog-enabled');
 const _retryStatus = ValueKey('skill-catalog-retry-status');
 
 void main() {
+  testWidgets(
+      'pending Skill actions keep their visible labels with reduced motion',
+      (tester) async {
+    final reading = Completer<BundledSkillInstallState>();
+    final installing = Completer<void>();
+    final disabling = Completer<void>();
+    var installed = false;
+    var enabled = true;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: SkillCatalogDetailPage(
+          skill: bundledSkills.first,
+          loadState: (_) => installed
+              ? Future.value(BundledSkillInstallState.installed)
+              : reading.future,
+          onInstall: (_) async {
+            await installing.future;
+            installed = true;
+          },
+          loadEnabled: (_) async => enabled,
+          onSetEnabled: (_, value) async {
+            await disabling.future;
+            enabled = value;
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('正在读取 Skill 状态'), findsOneWidget);
+    expect(find.byKey(_install), findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    reading.complete(BundledSkillInstallState.available);
+    await tester.pumpAndSettle();
+    final install = find.byKey(_install);
+    final buttonBounds = tester.getRect(install);
+    await tester.tap(install);
+    await tester.pumpAndSettle();
+    expect(find.text('正在安装'), findsOneWidget);
+    expect(tester.getRect(install), buttonBounds);
+    expect(tester.widget<FilledButton>(install).onPressed, isNull);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    installing.complete();
+    await tester.pumpAndSettle();
+    final enabledLabelLeft = tester.getTopLeft(find.text('已启用')).dx;
+    await tester.tap(find.byKey(_enabled));
+    await tester.pumpAndSettle();
+    expect(find.text('正在停用'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('正在停用')).dx, enabledLabelLeft);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    disabling.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('已停用'), findsOneWidget);
+    expect(find.text('正在停用'), findsNothing);
+  });
+
   testWidgets('detail assigns one explicit action and reports enable state',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
