@@ -10,6 +10,11 @@ import 'file_tool_session_guard.dart';
 
 const int _contentPreviewMaxChars = 12000;
 
+/// Prepares a saved application revision before replacing its editable source.
+/// A returned guard enables atomic replacement and checks ownership at commit.
+typedef FileToolWriteValidation = Future<void Function()?> Function(
+    String path, String? previousContent, String content);
+
 class FileToolWriteException implements Exception {
   FileToolWriteException(this.code);
 
@@ -148,6 +153,7 @@ class FileToolWriteService {
   Future<FileToolWriteOutcome> writeFile({
     required String relativePath,
     required String content,
+    FileToolWriteValidation? validate,
   }) =>
       _withFileLock(relativePath, () async {
         final agentPath = _normalizeAgentPath(relativePath);
@@ -164,8 +170,10 @@ class FileToolWriteService {
           );
         }
 
+        final commitGuard =
+            await validate?.call(agentPath, oldContent, content);
         await file.parent.create(recursive: true);
-        await file.writeAsString(content);
+        await _replace(file, content, commitGuard: commitGuard);
         final version = _sessionGuard.snapshotForStat(await file.stat());
         _sessionGuard.markRead(filePath: agentPath, version: version);
         final postWriteData = await _postWriteHook.afterWrite(
@@ -195,6 +203,7 @@ class FileToolWriteService {
     required String oldString,
     required String newString,
     required bool replaceAll,
+    FileToolWriteValidation? validate,
   }) =>
       _withFileLock(relativePath, () async {
         final agentPath = _normalizeAgentPath(relativePath);
@@ -223,7 +232,9 @@ class FileToolWriteService {
         final nextContent = replaceAll
             ? originalContent.replaceAll(oldString, newString)
             : originalContent.replaceFirst(oldString, newString);
-        await file.writeAsString(nextContent);
+        final commitGuard =
+            await validate?.call(agentPath, originalContent, nextContent);
+        await _replace(file, nextContent, commitGuard: commitGuard);
         final nextVersion = _sessionGuard.snapshotForStat(await file.stat());
         _sessionGuard.markRead(filePath: agentPath, version: nextVersion);
         final postWriteData = await _postWriteHook.afterWrite(
@@ -247,6 +258,23 @@ class FileToolWriteService {
           postWriteData: postWriteData,
         );
       });
+
+  Future<void> _replace(File file, String content,
+      {required void Function()? commitGuard}) async {
+    if (commitGuard == null) {
+      await file.writeAsString(content);
+      return;
+    }
+    final directory = await file.parent.createTemp('.application-');
+    try {
+      final stage = File(path.join(directory.path, 'source'));
+      await stage.writeAsString(content, flush: true);
+      commitGuard();
+      await stage.rename(file.path);
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  }
 
   Future<FileToolWriteOutcome> deletePath({
     required String relativePath,

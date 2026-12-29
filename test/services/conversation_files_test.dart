@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/artifact/application_runtime.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_group.dart';
@@ -215,6 +216,33 @@ void main() {
         final rewritten = (await loadConversationFiles(history, chat)).single;
         expect(rewritten.application, isNull);
         expect(rewritten.visual, isNull);
+      });
+
+      test('conversation files retain the saved JSX source and runtime',
+          () async {
+        const path = '$base/artifacts/schedule.jsx';
+        const creation = {
+          'artifactId': 'schedule',
+          'title': '日程',
+          'type': 'html',
+          'sourcePath': path,
+          'instanceId': '0123456789abcdef0123456789abcdef',
+          'uses': ['chat'],
+        };
+        await result('create_application', creation);
+        await result('create_application', {...creation, 'runtime': 'react'});
+        expect(await loadConversationFiles(history, chat), isEmpty);
+
+        await result('create_application', {
+          ...creation,
+          'runtime': 'react-18.3.1',
+        });
+        await result('Edit', {'filePath': path});
+        final source = (await loadConversationFiles(history, chat)).single;
+        expect(source.name, '日程.jsx');
+        expect(source.visual, isNull);
+        expect(
+            source.application?.applicationRuntime, ApplicationRuntime.react18);
       });
 
       test('reopens the exact saved visual when titles and IDs are reused',

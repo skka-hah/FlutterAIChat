@@ -20,9 +20,9 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
   final Future<Set<String>> Function() _availableModules;
 
   static const _english =
-      'Read the mobile design guide, built-in UI patterns and available SDK methods. You can batch this call with independent source lookups. Wait for the guide before the first create_application call. Reuse the guide for edits while current.';
+      'Read the mobile design guide, HTML and React authoring requirements, built-in UI patterns, and available SDK methods. You can batch this call with independent source lookups. Wait for the guide before the first create_application call. Reuse the guide for edits while current.';
   static const _chinese =
-      '读取手机应用设计指南、内置样式和可用接口。可与独立的资料查证同批调用。首次调用 create_application 前须等待读取结果。修改时可复用仍然有效的指南。';
+      '读取手机应用设计指南、HTML 与 React 创作要求、内置样式和可用接口。可与独立的资料查证同批调用。首次调用 create_application 前须等待读取结果。修改时可复用仍然有效的指南。';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -68,11 +68,19 @@ class CreateApplicationGuidelineToolHandler extends ToolHandler {
       summary: '已读取应用创作指南',
       data: ArtifactIconLookup.withMatches(context, {
         'usage':
-            'Write the inner HTML of #artifact-root with inline CSS and plain JavaScript last. Work offline without external requests, libraries, nested frames or browser storage. ${ApplicationUiGuide.review} ${ArtifactGuidelineContractBuilder.authoringNote}',
+            'For HTML, write the inner HTML of #artifact-root with inline CSS and plain JavaScript last. Both runtimes work offline without external requests, nested frames or browser storage. ${ApplicationUiGuide.review} ${ArtifactGuidelineContractBuilder.authoringNote}',
+        'react': {
+          'runtime': 'react',
+          'authoring':
+              'A single JSX file, up to 48 KiB. Import React and named hooks from react and {createRoot} from react-dom/client. Render into document.getElementById("artifact-root"). Keep styles with the component. Use these two static imports only. Use no exports or dynamic imports.',
+          'revision':
+              'Read and Edit the .jsx sourcePath to retain its data. Changes are compiled before saving. Use the same artifact SDK and mobile layout contract as HTML.',
+        },
         'host_markup_contract': ApplicationUiGuide.markup,
         'layout_constraints': ApplicationUiGuide.layout,
         'rendering_rules': [
           ...ApplicationUiGuide.rendering,
+          'The sandbox blocks native form submission. Use buttons with type="button" and handle activation locally. For keyboard submission, handle Enter on the relevant input.',
           ArtifactIcons.guide,
           'Honor supplied content and requested starting values on first open. Never invent personal records. For persistence, await storage.get. Use initial state only for a missing key (null). Keep deliberately emptied data empty. On failure preserve work and offer retry. Await writes before showing success.',
           'Use device actions only on explicit taps. Handle cancellation and rejected Promises, including optional feedback. Put user and device text into the DOM via textContent. An ImageRef cannot be used as an image URL.',

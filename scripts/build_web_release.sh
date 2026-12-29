@@ -31,6 +31,18 @@ for raw in sources.split(b'\0'):
     if item.is_file():
         (stage / item).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(item, stage / item)
+
+# Omit the mobile-only compiler, runtime and licenses from the staged manifest.
+mobile_declarations = {b'    - assets/application/react/' + name for name in (
+    b'compiler.html', b'compiler.js', b'babel.min.js', b'react.production.min.js',
+    b'react-dom.production.min.js', b'LICENSE.babel.txt', b'LICENSE.react.txt',
+    b'LICENSE.react-dom.txt',
+)}
+manifest = stage / 'pubspec.yaml'
+manifest.write_bytes(b''.join(
+    line for line in manifest.read_bytes().splitlines(keepends=True)
+    if line.rstrip(b'\r\n') not in mobile_declarations
+))
 PY
 
 if [[ "$(flutter --version 2>/dev/null | head -1 || true)" == *"Flutter 3.35.7 "* ]]; then
@@ -58,11 +70,13 @@ for required in ('index.html', 'main.dart.js', example):
     if not (root / required).is_file():
         raise SystemExit(f'Missing Web release output {required}')
 for item in root.rglob('*'):
-    name = item.relative_to(root).as_posix()
+    relative = item.relative_to(root)
+    name = relative.as_posix()
     if (item.is_symlink() or item.name in {'local_defaults.json', 'test_cases.json',
                                           '.env', 'key.properties', 'dsh-android.zip'}
             or item.suffix.lower() in {'.jks', '.keystore', '.p12', '.apk', '.aab'}
             or name.startswith(('debug/', 'config/', 'assets/assets/debug/'))
+            or relative.is_relative_to('assets/assets/application')
             or name.startswith('assets/config/') and name != example):
         raise SystemExit('Unexpected Web release resource')
 code = (root / 'main.dart.js').read_bytes()

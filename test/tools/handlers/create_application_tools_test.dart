@@ -11,6 +11,8 @@ import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
+import 'package:ai_chat/services/application/application_react_compiler.dart';
+import 'package:ai_chat/services/application/application_store.dart';
 import 'package:ai_chat/services/application/capabilities.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/artifact/artifact_icons.dart';
@@ -118,7 +120,16 @@ void main() {
     groupId = await storage.insertGroup(ChatGroup(title: 'Applications'));
     publisher = ArtifactSourcePublisher(
       artifactRepository: ArtifactRepository(storage),
-      fileStorageService: ArtifactFileStorageService(rootDirectory: root),
+      fileStorageService: ArtifactFileStorageService(
+          rootDirectory: Directory('${root.path}/agent')),
+      compileReact: (source) async {
+        if (source == 'invalid JSX') {
+          throw const ApplicationReactCompileException(
+              'react_syntax_error', 'Unexpected token',
+              line: 2, column: 3);
+        }
+        return '/* compiled $source */';
+      },
     );
     SharedPreferences.setMockInitialValues({});
     settings = AppSettingsRepository(await SharedPreferences.getInstance());
@@ -159,7 +170,8 @@ void main() {
     }
   });
 
-  test('both locales present distinct tools and a fixed HTML creation schema',
+  test(
+      'both locales present distinct tools and a runtime-aware creation schema',
       () {
     final app = registry.findHandler(_app)!.definition;
     final guide = registry.findHandler(_guide)!.definition;
@@ -184,13 +196,15 @@ void main() {
             ..._args.keys,
             'description',
             'final_delivery',
-            'replaces_source_path'
+            'replaces_source_path',
+            'runtime',
           ]));
       expect(fields['uses']['type'], 'array');
       expect(fields['uses']['items']['type'], 'string');
       expect(fields['uses']['items']['enum'],
           unorderedEquals(ApplicationCapabilities.modules));
       expect(fields['final_delivery']['type'], 'boolean');
+      expect(fields['runtime']['enum'], ['html', 'react']);
       expect(fields['source']['description'], contains('#artifact-root'));
       for (final property in fields.values) {
         expect(property['description'], isNotEmpty);
@@ -217,6 +231,62 @@ void main() {
     expect(replay, contains('ship-wheel'));
     expect(replay, contains('artifact.clipboard.writeText'));
     expect(replay, isNot(contains('circle-question-mark')));
+  });
+
+  test(
+      'JSX is compiled before publication and a failed edit preserves the build',
+      () async {
+    final args = {..._args, 'runtime': 'react', 'source': '<p>Original</p>'};
+    final invalid = await execute(_app, {...args, 'source': 'invalid JSX'});
+    expect(invalid.errorMessage, 'react_syntax_error');
+    expect(invalid.data['line'], 2);
+    expect(await publisher.artifactRepository.listByGroup(groupId), isEmpty);
+    final result = await execute(_app, args);
+    expect(result.status, ToolExecutionStatus.success);
+    expect(result.data['runtime'], 'react-18.3.1');
+    final path = result.data['sourcePath'] as String;
+    final instance = result.data['instanceId'] as String;
+    expect(path, endsWith('.jsx'));
+    expect(_replay(result), isNot(contains('/* compiled')));
+    await storage.insertMessage(
+        ChatMessage(
+          text: '',
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.toolResult,
+          payloadJson: result.toJson(),
+        ),
+        groupId);
+    final store =
+        ApplicationStore.forSandbox(publisher.fileStorageService.rootDirectory);
+    const source = '<p>Original</p>';
+    expect(await store.readBuild(groupId, instance, 'react-18.3.1', source),
+        '/* compiled <p>Original</p> */');
+    await expectLater(
+        publisher.prepareApplicationWrite(groupId, path, source, 'invalid JSX'),
+        throwsA(isA<ApplicationReactCompileException>()));
+    expect(await publisher.fileStorageService.readArtifactSource(path), source);
+    expect(await store.readBuild(groupId, instance, 'react-18.3.1', source),
+        isNotNull);
+    const second = '<p>Revised</p>';
+    expect(
+        await publisher.prepareApplicationWrite(groupId, path, source, second),
+        isNotNull);
+    expect(await store.readBuild(groupId, instance, 'react-18.3.1', source),
+        isNotNull);
+    expect(await store.readBuild(groupId, instance, 'react-18.3.1', second),
+        '/* compiled <p>Revised</p> */');
+    final otherGroup = await storage.insertGroup(ChatGroup(title: 'Other'));
+    await expectLater(
+      publisher.prepareApplicationWrite(otherGroup, path, source, second),
+      throwsA(isA<ApplicationReactCompileException>()
+          .having((error) => error.code, 'code', 'react_edit_unavailable')),
+    );
+    expect(
+      await publisher.prepareApplicationWrite(
+          groupId, '/workspaces/owner/artifacts/reference.jsx', source, second),
+      isNull,
+    );
   });
 
   test(

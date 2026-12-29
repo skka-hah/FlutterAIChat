@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/chat_message.dart';
 import '../../models/tool/localized_tool_text.dart';
@@ -14,7 +15,7 @@ import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
 import 'artifact_source_publisher.dart';
 
-/// Creates an independently launchable HTML application without executing it.
+/// Creates an independently launchable application without executing it.
 class CreateApplicationToolHandler extends ToolHandler {
   CreateApplicationToolHandler({
     required ArtifactSourcePublisher publisher,
@@ -88,12 +89,22 @@ class CreateApplicationToolHandler extends ToolHandler {
               ),
             ),
             'final_delivery': finalDeliveryProperty,
+            'runtime': ToolArgumentProperty.string(
+              enumValues: ['html', 'react'],
+              description:
+                  'Optional authoring runtime. Defaults to html. Select react for single-file JSX.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional authoring runtime. Defaults to html. Select react for single-file JSX.',
+                chinese: '可选创作运行时，默认 html。单文件 JSX 选择 react。',
+              ),
+            ),
             'source': ToolArgumentProperty.string(
               description: _source,
               localizedDescription: LocalizedToolText(
                 english: _source,
                 chinese:
-                    '填写原生标题下 #artifact-root 内的 HTML。按任务设计布局，沿用指南的主题和控件。脚本放在最后。',
+                    '填写 #artifact-root 内的 HTML，或在 runtime 为 react 时填写单文件 JSX。沿用指南的主题和控件。',
               ),
             ),
           },
@@ -121,6 +132,7 @@ class CreateApplicationToolHandler extends ToolHandler {
     final description = rawArguments['description'];
     final uses = rawArguments['uses'];
     final source = rawArguments['source'];
+    final runtime = rawArguments['runtime'];
     if (id is! String || !ArtifactSourcePublisher.validId(id)) {
       return invalid('id', ArtifactSourcePublisher.idRule);
     }
@@ -136,8 +148,11 @@ class CreateApplicationToolHandler extends ToolHandler {
           'Provide an array of module names from create_application__guideline, or [].');
     }
     if (source is! String || source.trim().isEmpty) {
-      return invalid(
-          'source', 'Provide the HTML fragment inside #artifact-root.');
+      return invalid('source',
+          'Provide HTML or a single JSX file for the selected runtime.');
+    }
+    if (runtime != null && runtime != 'html' && runtime != 'react') {
+      return invalid('runtime', 'Choose html or react.');
     }
 
     final replaces = rawArguments['replaces_source_path'];
@@ -153,6 +168,7 @@ class CreateApplicationToolHandler extends ToolHandler {
       if (description is String && description.trim().isNotEmpty)
         'description': description.trim(),
       'uses': uses.cast<String>().toSet().toList(growable: false),
+      if (runtime == 'react') 'runtime': runtime,
       'source': source,
     });
   }
@@ -210,19 +226,23 @@ class CreateApplicationToolHandler extends ToolHandler {
         instanceId: instanceId,
         description: context.arguments['description'] as String? ?? '',
         uses: uses.cast<String>(),
+        runtime: context.arguments['runtime'] == 'react'
+            ? ApplicationRuntime.react18
+            : ApplicationRuntime.html,
       ),
     );
   }
 }
 
 const _source =
-    'Inner HTML of #artifact-root below the native title. Choose a layout for this task using the guide’s theme and controls. Put scripts last.';
+    'Inner HTML of #artifact-root, or a single JSX file when runtime is react. Use the guide’s theme and controls.';
 
 const _english = '''
-Create a standalone HTML application the user can open full screen and return to, even when it needs no device access. Keep explanations and interactive illustrations in the reply.
+Create a standalone application the user can open full screen and return to, even when it needs no device access. Keep explanations and interactive illustrations in the reply.
 
 <authoring_protocol>
 - Read create_application__guideline before the first version. Apply its mobile design and SDK contract to the initial screen and subsequent states. Declare only needed modules.
+- HTML is the default. Use the React runtime for a single JSX entry when the user asks for React.
 - When the user wants to bring results back to this conversation, offer an explicit action to place text in the chat draft. The user decides whether to send it.
 </authoring_protocol>
 
@@ -235,10 +255,11 @@ For changes to an existing app, Read and Edit its sourcePath to retain its data.
 ''';
 
 const _chinese = '''
-创建用户可以全屏打开、反复使用的独立 HTML 应用。应用也可以完全不需要设备能力。讲解和交互图示留在回复中。
+创建用户可以全屏打开、反复使用的独立应用。应用也可以完全不需要设备能力。讲解和交互图示留在回复中。
 
 <authoring_protocol>
 - 首次创建前先读取 create_application__guideline。首屏和后续状态都遵循其中的手机设计规范和 SDK 约定。仅声明所需模块。
+- 默认使用 HTML。用户要求 React 时，使用单入口 JSX。
 - 用户希望把结果带回本对话时，提供明确操作将文字放入对话草稿，由用户决定是否发送。
 </authoring_protocol>
 

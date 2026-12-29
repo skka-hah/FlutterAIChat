@@ -1,9 +1,13 @@
+import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_record.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_result.dart';
 import '../../repositories/artifact_repository.dart';
+import '../../services/application/application_react_compiler.dart';
+import '../../services/application/application_source_path.dart';
+import '../../services/application/application_store.dart';
 import '../../services/artifact/artifact_file_storage_service.dart';
 import '../../services/artifact/artifact_source_sanitizer.dart';
 import '../core/tool_execution_context.dart';
@@ -15,6 +19,8 @@ class ArtifactSourcePublisher {
     required this.artifactRepository,
     required this.fileStorageService,
     this.sanitizer = const ArtifactSourceSanitizer(),
+    this.compileReact = compileApplicationReact,
+    this.active = _active,
   });
 
   /// Index of the newest creation under each model-supplied ID.
@@ -25,6 +31,17 @@ class ArtifactSourcePublisher {
 
   /// Validates the fragment before workspace promotion or disk writes.
   final ArtifactSourceSanitizer sanitizer;
+
+  /// Compile JSX in the isolated host, with a fake available to contract tests.
+  final Future<String> Function(String source) compileReact;
+
+  /// Owning execution must still be current after asynchronous compilation.
+  final bool Function() active;
+
+  static bool _active() => true;
+
+  ApplicationStore get _applications =>
+      ApplicationStore.forSandbox(fileStorageService.rootDirectory);
 
   /// The ID is a filename hint, never an application data key.
   static const idRule =
@@ -49,14 +66,21 @@ class ArtifactSourcePublisher {
     required ArtifactType type,
     required String source,
     String? replacesInstanceId,
-    ({String instanceId, String description, List<String> uses})? application,
+    ({
+      String instanceId,
+      String description,
+      List<String> uses,
+      ApplicationRuntime runtime,
+    })? application,
   }) async {
     final toolName = context.toolName;
     final label = application == null ? '可视化' : '应用';
     final artifactId = context.arguments['id'] as String;
     final title = context.arguments['title'] as String;
-    final sanitized = sanitizer.sanitize(source, toolName: toolName);
-    if (!sanitized.isValid) {
+    final react = application?.runtime == ApplicationRuntime.react18;
+    final sanitized =
+        react ? null : sanitizer.sanitize(source, toolName: toolName);
+    if (sanitized != null && !sanitized.isValid) {
       return ToolResult(
         toolName: toolName,
         status: ToolExecutionStatus.failure,
@@ -70,20 +94,37 @@ class ArtifactSourcePublisher {
       );
     }
 
+    if (react) {
+      try {
+        _checkActive();
+        final script = await compileReact(source);
+        _checkActive();
+        await _applications.saveBuild(context.groupId, application!.instanceId,
+            application.runtime.wireValue, source, script,
+            active: active);
+        _checkActive();
+      } on ApplicationReactCompileException catch (error) {
+        return applicationCompilationFailure(toolName, error);
+      }
+    }
+
     final transition = context.workspace?.isDefault == true
         ? await context.hostAdapters.workspace
             ?.ensureWorkspaceForLongLivedOutput(
             context.groupId,
           )
         : null;
+    if (react) _checkActive();
     final created = await fileStorageService.saveArtifactSource(
       groupId: context.groupId,
       artifactId: artifactId,
       title: title,
       type: type,
-      source: sanitized.sanitizedSource,
-      warnings: sanitized.warnings,
+      source: sanitized?.sanitizedSource ?? source,
+      warnings: sanitized?.warnings ?? const [],
       independentPath: application != null,
+      applicationRuntime: application?.runtime,
+      commitGuard: react ? _checkActive : null,
     );
 
     await artifactRepository.upsertRecord(
@@ -110,6 +151,8 @@ class ArtifactSourcePublisher {
           'instanceId': application.instanceId,
           'description': application.description,
           'uses': application.uses,
+          if (application.runtime != ApplicationRuntime.html)
+            'runtime': application.runtime.wireValue,
           if (replacesInstanceId != null)
             'replacesInstanceId': replacesInstanceId,
         },
@@ -120,4 +163,51 @@ class ArtifactSourcePublisher {
       },
     );
   }
+
+  /// Called under the file write lock. A failed compile leaves the old file intact.
+  Future<void Function()?> prepareApplicationWrite(
+      int groupId, String path, String? previousSource, String source) async {
+    if (!isManagedReactApplicationSource(path)) return null;
+    final lifecycle = await artifactRepository.applicationLifecycle(groupId);
+    final application = lifecycle.currentAtPath(path);
+    if (previousSource == null ||
+        application?.applicationRuntime != ApplicationRuntime.react18) {
+      throw const ApplicationReactCompileException('react_edit_unavailable',
+          'Open the conversation that owns this active React application to edit it.');
+    }
+    _checkActive();
+    final script = await compileReact(source);
+    _checkActive();
+    await _applications.saveBuild(groupId, application!.instanceId!,
+        application.applicationRuntime.wireValue, source, script,
+        previousSource: previousSource, active: active);
+    _checkActive();
+    return _checkActive;
+  }
+
+  void _checkActive() {
+    if (!active()) {
+      throw const ApplicationReactCompileException(
+          'cancelled', 'The owning execution has ended.');
+    }
+  }
 }
+
+/// Pass a bounded compiler diagnostic to the model so it can correct JSX.
+ToolResult applicationCompilationFailure(
+  String toolName,
+  ApplicationReactCompileException error, {
+  String? path,
+}) =>
+    ToolResult(
+      toolName: toolName,
+      status: ToolExecutionStatus.failure,
+      summary: 'React 应用编译失败',
+      errorMessage: error.code,
+      data: {
+        'message': error.message,
+        if (error.line != null) 'line': error.line,
+        if (error.column != null) 'column': error.column,
+        if (path != null) 'filePath': path,
+      },
+    );

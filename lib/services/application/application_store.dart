@@ -14,8 +14,11 @@ class ApplicationStore {
   ApplicationStore(this._directory);
 
   factory ApplicationStore.forHost(FileToolRootService root) =>
-      ApplicationStore(Directory(
-          p.join(root.rootDirectory.parent.path, 'application-data')));
+      ApplicationStore.forSandbox(root.rootDirectory);
+
+  /// The compiler cache and app data live outside the agent's file root.
+  factory ApplicationStore.forSandbox(Directory root) =>
+      ApplicationStore(Directory(p.join(root.parent.path, 'application-data')));
 
   final Directory _directory;
   static const maxBytes = 256 * 1024;
@@ -23,6 +26,60 @@ class ApplicationStore {
 
   Directory _group(int groupId) =>
       Directory(p.join(_directory.path, groupId.toString()));
+
+  File _builds(int groupId, String instanceId) {
+    if (!ApplicationCapabilities.isValidInstanceId(instanceId)) {
+      throw ArgumentError('Invalid application instance');
+    }
+    return File(p.join(_group(groupId).path, '$instanceId.builds.json'));
+  }
+
+  /// Look up only the compilation of the exact saved JSX and runtime version.
+  Future<String?> readBuild(
+          int groupId, String instanceId, String runtime, String source) =>
+      _operations.run(() async {
+        final builds = await _readBuilds(_builds(groupId, instanceId));
+        for (final build in builds) {
+          if (build['runtime'] == runtime && build['source'] == source) {
+            return build['script'] as String;
+          }
+        }
+        return null;
+      });
+
+  /// Keep the previous source's build until the editable file has been replaced.
+  Future<void> saveBuild(int groupId, String instanceId, String runtime,
+          String source, String script,
+          {String? previousSource, required bool Function() active}) =>
+      _operations.run(() async {
+        final file = _builds(groupId, instanceId);
+        final previous = await _readBuilds(file);
+        final revisions = [
+          {'runtime': runtime, 'source': source, 'script': script},
+          if (previousSource != null && previousSource != source)
+            ...previous
+                .where((build) =>
+                    build['runtime'] == runtime &&
+                    build['source'] == previousSource)
+                .take(1),
+        ];
+        if (!active()) throw PlatformException(code: 'unavailable');
+        await file.parent.create(recursive: true);
+        final temp = File('${file.path}.tmp');
+        try {
+          await temp.writeAsString(jsonEncode(revisions), flush: true);
+          if (!active()) throw PlatformException(code: 'unavailable');
+          await temp.rename(file.path);
+        } finally {
+          if (await temp.exists()) await temp.delete();
+        }
+      });
+
+  Future<List<Map<String, dynamic>>> _readBuilds(File file) async =>
+      await file.exists()
+          ? (jsonDecode(await file.readAsString()) as List)
+              .cast<Map<String, dynamic>>()
+          : const [];
 
   /// Called with host identities only. Never accept these fields from a page.
   Future<Object?> invoke(int groupId, String instanceId, String method,

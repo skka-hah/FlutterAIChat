@@ -475,6 +475,28 @@
       }
     },
     {
+      "id": "application-react-records",
+      "group": "visualization",
+      "title": "React 清单与筛选",
+      "summary": "保存记录、筛选列表，重开后核对数据。",
+      "prompt": "能用 React 给我做个手机上能反复打开的小工具吗？我想记录备选的周末活动，手动加名字和地点，按地点筛选。下次打开时得保留我加的活动。",
+      "tags": ["application", "react", "interactive"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": ["tool:create_application__guideline:success", "tool:create_application:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "application-book-excerpt",
       "group": "visualization",
       "title": "书页摘录",

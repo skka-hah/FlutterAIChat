@@ -165,8 +165,10 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
       GrepToolHandler(),
       ReadToolHandler(),
       DeleteToolHandler(),
-      WriteToolHandler(),
-      EditToolHandler(),
+      WriteToolHandler(
+          applicationPublisher: supportsApps ? applicationPublisher : null),
+      EditToolHandler(
+          applicationPublisher: supportsApps ? applicationPublisher : null),
       CreateReminderToolHandler(
         reminderCreator: ({
           required title,

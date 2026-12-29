@@ -1,3 +1,4 @@
+import 'application_runtime.dart';
 import 'artifact_type.dart';
 
 /// Presentation of an application reference in the conversation history.
@@ -12,6 +13,9 @@ class ArtifactTurnProjection {
 
   /// Host-issued identity of a saved application. Absent for visualizations.
   final String? instanceId;
+
+  /// Versioned runtime required by the saved application source.
+  final ApplicationRuntime applicationRuntime;
 
   /// Whether this entry describes a source modification.
   final bool isApplicationUpdate;
@@ -59,6 +63,7 @@ class ArtifactTurnProjection {
     required this.title,
     required this.type,
     this.instanceId,
+    this.applicationRuntime = ApplicationRuntime.html,
     this.isApplicationUpdate = false,
     this.applicationState = ApplicationEntryState.current,
     this.replacement,
@@ -90,6 +95,7 @@ class ArtifactTurnProjection {
         title: title,
         type: type,
         instanceId: instanceId,
+        applicationRuntime: applicationRuntime,
         groupId: groupId,
         description: description,
         uses: uses,

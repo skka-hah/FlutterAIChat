@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:ai_chat/models/artifact/application_runtime.dart';
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
@@ -149,6 +150,36 @@ void main() {
       applicationLifecycle: lifecycle,
     );
     expect(old.single.applicationState, ApplicationEntryState.earlier);
+  });
+
+  test('React edits keep the saved runtime when replayed from history', () {
+    const path = '$base/first.jsx';
+    final edit = result(4, 'Edit', {'filePath': path, 'runtime': 'html'});
+    final messages = [
+      user(1),
+      result(2, 'create_application', {
+        'artifactId': 'notes',
+        'title': '笔记',
+        'type': 'html',
+        'instanceId': first,
+        'sourcePath': path,
+        'runtime': 'react-18.3.1',
+      }),
+      user(3),
+      edit,
+    ];
+
+    expect(ApplicationLifecycle.affectsApplications(edit), isTrue);
+    final lifecycle = ApplicationLifecycle.resolve(messages, 7);
+    final current = lifecycle.currentAtPath(path)!;
+    expect(current.instanceId, first);
+    expect(current.sourceMessageId, 4);
+    expect(current.isApplicationUpdate, isTrue);
+    expect(current.applicationRuntime, ApplicationRuntime.react18);
+    expect(
+        lifecycle.entries[2]?.applicationState, ApplicationEntryState.earlier);
+    expect(
+        lifecycle.entries[4]?.applicationRuntime, ApplicationRuntime.react18);
   });
 
   test(

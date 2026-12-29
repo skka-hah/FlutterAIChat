@@ -1,3 +1,4 @@
+import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_turn_projection.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/chat_message.dart';
@@ -9,7 +10,7 @@ import 'capabilities.dart';
 /// Validate the host-issued identity in a successful creation result.
 abstract final class ApplicationCreationProjection {
   /// Recover the same host-issued identity in the timeline and file list.
-  /// Never read application source or use declarations in the HTML here.
+  /// Read the runtime from the creation result before opening the source.
   static ArtifactTurnProjection? savedApplication({
     required ChatMessage message,
     required ToolResult result,
@@ -28,13 +29,15 @@ abstract final class ApplicationCreationProjection {
     final id = data['artifactId'];
     final path = data['sourcePath'];
     final title = data['title'];
+    final runtime = ApplicationRuntime.fromSaved(data['runtime']);
     if (!ApplicationCapabilities.isValidInstanceId(instance) ||
         id is! String ||
         id.trim().isEmpty ||
         title is! String ||
         title.trim().isEmpty ||
         data['type'] != 'html' ||
-        !isApplicationSourcePath(path)) {
+        runtime == null ||
+        !isApplicationSourcePath(path, runtime: runtime)) {
       return null;
     }
     final description = data['description'];
@@ -44,6 +47,7 @@ abstract final class ApplicationCreationProjection {
       turnId: turnId,
       groupId: groupId,
       instanceId: instance as String,
+      applicationRuntime: runtime,
       title: title.trim(),
       description: description is String ? description.trim() : null,
       uses: uses is List

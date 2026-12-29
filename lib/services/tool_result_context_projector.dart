@@ -56,6 +56,13 @@ class ToolResultContextProjector {
   String? _text(Object? value) =>
       value is String && value.trim().isNotEmpty ? value.trim() : null;
 
+  String? _boundedText(Object? value, int runeLimit) {
+    final text = _text(value);
+    if (text == null) return null;
+    final excerpt = String.fromCharCodes(text.runes.take(runeLimit));
+    return excerpt.length == text.length ? text : '$excerpt… [truncated]';
+  }
+
   // The planner receives only the projected string, never the raw tool data.
   // Preserve the contract as readable text without replaying UI or trace fields.
   String? _projectArtifactGuideline(ToolResult result) {
@@ -67,6 +74,18 @@ class ToolResultContextProjector {
         if (entry.value is! List) continue;
         final names = (entry.value as List).whereType<String>().join(', ');
         lines.add('${entry.key}: ${names.isEmpty ? "no match" : names}');
+      }
+    }
+    // The React guide shares the HTML host contract. Only replay its guidance.
+    if (result.data['react'] case final Map react
+        when result.toolName == 'create_application__guideline' &&
+            react['runtime'] == 'react') {
+      final authoring = _boundedText(react['authoring'], 600);
+      final revision = _boundedText(react['revision'], 400);
+      if (authoring != null || revision != null) {
+        lines.add('React JSX authoring (runtime "react")');
+        if (authoring != null) lines.add(authoring);
+        if (revision != null) lines.add(revision);
       }
     }
     for (final key in const [
@@ -562,7 +581,19 @@ class ToolResultContextProjector {
       'Read' || 'Write' || 'Edit' || 'Delete' => _text(result.data['filePath']),
       _ => null,
     };
-    final correction = result.data['message'];
+    final reactFailure = error?.startsWith('react_') == true &&
+        const {'create_application', 'Write', 'Edit'}.contains(result.toolName);
+    final correction = reactFailure
+        ? _boundedText(result.data['message'], 300)
+        : result.data['message'];
+    final location = reactFailure
+        ? [
+            if (result.data['line'] case final int line when line > 0)
+              'line $line',
+            if (result.data['column'] case final int column when column > 0)
+              'column $column',
+          ].join(', ')
+        : '';
     final recovery = switch ((result.toolName, error)) {
       ('Write' || 'Edit', 'stale_file_version' || 'unread_file') =>
         'Read the current file before retrying the change.',
@@ -576,10 +607,12 @@ class ToolResultContextProjector {
       if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
-      if ((result.toolName == 'create_visualization' ||
+      if ((reactFailure ||
+              result.toolName == 'create_visualization' ||
               result.toolName == 'create_application') &&
           correction is String)
         correction,
+      if (location.isNotEmpty) 'JSX location: $location',
     ].join('\n');
   }
 }

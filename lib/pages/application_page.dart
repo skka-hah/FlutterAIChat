@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../models/artifact/application_runtime.dart';
 import '../models/artifact/artifact_turn_projection.dart';
 import '../models/composer/composer_node.dart';
 import '../providers/chat_collection_providers.dart';
@@ -142,6 +143,19 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       final source = utf8.decode(bytes);
       if (!mounted) return;
       _source = source;
+      final store = ApplicationStore.forHost(root);
+      ({String runtime, String script})? react;
+      if (saved.applicationRuntime == ApplicationRuntime.react18) {
+        final script = await store.readBuild(owner, saved.instanceId!,
+            saved.applicationRuntime.wireValue, source);
+        if (!mounted) return;
+        if (script == null) {
+          _fail('找不到此版本的编译结果。请让助手重新编译应用源码。');
+          return;
+        }
+        react = (runtime: await loadApplicationReactRuntime(), script: script);
+        if (!mounted) return;
+      }
       final controller = WebViewController(
         onPermissionRequest: (request) => unawaited(request.deny()),
       );
@@ -150,7 +164,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
         groupId: owner,
         instanceId: saved.instanceId!,
         modules: modules,
-        store: ApplicationStore.forHost(root),
+        store: store,
         active: () =>
             mounted &&
             _controller == controller &&
@@ -204,6 +218,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
         modules: modules,
         theme: ArtifactThemeTokenMapper.fromSpec(context.appThemeSpec),
         reducedMotion: MediaQuery.disableAnimationsOf(context),
+        react: react,
       );
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await controller.setNavigationDelegate(NavigationDelegate(

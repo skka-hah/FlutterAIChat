@@ -1,11 +1,124 @@
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/context/model_context_item.dart';
+import 'package:ai_chat/models/context/planner_context_carrier.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/application/application_react_compiler.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
+import 'package:ai_chat/services/session_context_service.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
+import 'package:ai_chat/tools/handlers/create_application_guideline_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('SessionContextProjector', () {
+    SyntheticCarrier replay(ToolResult result,
+        {Map<String, dynamic> extraData = const {}}) {
+      return SessionContextService.transcriptCarriers([
+        ChatEvent(
+          turnId: 1,
+          groupId: 1,
+          sequence: 1,
+          eventType: result.status == ToolExecutionStatus.success
+              ? ChatEventType.toolResult
+              : ChatEventType.toolError,
+          role: MessageRole.system,
+          content: 'UI summary only',
+          payloadJson: {
+            ...result.toJson(),
+            'providerCallId': 'application-call',
+            'data': {...result.data, ...extraData},
+          },
+        ),
+      ]).single as SyntheticCarrier;
+    }
+
+    test('application guide replays React authoring, HTML, and SDK contracts',
+        () async {
+      final guide = CreateApplicationGuidelineToolHandler(
+          availableModules: () async => {'storage', 'chat'});
+      final result = await guide.execute(ToolExecutionContext(
+        groupId: 1,
+        toolName: guide.definition.name,
+        arguments: const {},
+        history: const [],
+        now: DateTime.utc(2026, 12, 29),
+      ));
+      final carrier = replay(result);
+
+      expect(carrier.role, SyntheticRole.toolResult);
+      expect(carrier.toolCallId, 'application-call');
+      expect(carrier.content, contains('runtime "react"'));
+      expect(carrier.content, contains('react-dom/client'));
+      expect(carrier.content,
+          contains('document.getElementById("artifact-root")'));
+      expect(carrier.content, contains('Edit the .jsx sourcePath'));
+      expect(carrier.content, contains('storage.get'));
+      expect(carrier.content, contains('For HTML, write the inner HTML'));
+      expect(carrier.content, isNot(contains('UI summary only')));
+    });
+
+    test('React guideline projection bounds known fields and omits extra data',
+        () {
+      final carrier = replay(ToolResult(
+        toolName: 'create_application__guideline',
+        status: ToolExecutionStatus.success,
+        data: {
+          'react': {
+            'runtime': 'react',
+            'authoring': '${'文' * 599}🌍outside the guide budget',
+            'source': 'private authored source',
+          },
+        },
+      ));
+
+      expect(carrier.content, contains('🌍… [truncated]'));
+      expect(carrier.content, isNot(contains('outside the guide budget')));
+      expect(carrier.content, isNot(contains('private authored source')));
+    });
+
+    test(
+        'React compile failures replay repair details for create, edit and write',
+        () {
+      const path = '/workspaces/shared/artifacts/roster.jsx';
+      for (final tool in ['create_application', 'Edit', 'Write']) {
+        final carrier = replay(
+          applicationCompilationFailure(
+            tool,
+            const ApplicationReactCompileException(
+              'react_syntax_error',
+              'Unexpected token',
+              line: 2,
+              column: 3,
+            ),
+            path: tool == 'create_application' ? null : path,
+          ),
+          extraData: const {'source': 'private authored source'},
+        );
+        expect(carrier.role, SyntheticRole.toolResult);
+        expect(carrier.toolCallId, 'application-call');
+        expect(carrier.content, startsWith('$tool failed: react_syntax_error'));
+        expect(carrier.content, contains('Unexpected token'));
+        expect(carrier.content, contains('line 2, column 3'));
+        if (tool != 'create_application') {
+          expect(carrier.content, contains('path: $path'));
+        }
+        expect(carrier.content, isNot(contains('private authored source')));
+        expect(carrier.content, isNot(contains('UI summary only')));
+      }
+
+      final unrelated = replay(const ToolResult(
+        toolName: 'Edit',
+        status: ToolExecutionStatus.failure,
+        errorMessage: 'stale_file_version',
+        data: {'message': 'private ordinary failure', 'line': 2, 'column': 3},
+      ));
+      expect(unrelated.content, contains('Read the current file'));
+      expect(unrelated.content, isNot(contains('private ordinary failure')));
+      expect(unrelated.content, isNot(contains('line 2')));
+    });
+
     test(
         'projects payload-backed tool result and user interaction result into compact context messages',
         () {

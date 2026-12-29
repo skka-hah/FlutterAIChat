@@ -167,19 +167,20 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
             AppThemeSpec.claude();
       },
     );
+    // Bind once. A queued operation cannot inherit a later run in this group.
+    final owner = runManager.mainTurnForGroup(groupId);
+    bool ownsExecution() =>
+        owner?.phase == AgentRunPhase.running &&
+        identical(runManager.mainTurnForGroup(groupId), owner);
     final publisher = hostServices.artifactFileStorageService == null
         ? null
         : ArtifactSourcePublisher(
             artifactRepository: artifactRepository,
             fileStorageService: hostServices.artifactFileStorageService!,
+            active: ownsExecution,
           );
-    // Bind once. A queued query from this attempt must not inherit a later
-    // send or resume in the same group after its provider settings load.
-    final owner = runManager.mainTurnForGroup(groupId);
     final tavilyWebSearcher = buildTavilyWebSearcher(
-      canStartRequest: () =>
-          owner?.phase == AgentRunPhase.running &&
-          identical(runManager.mainTurnForGroup(groupId), owner),
+      canStartRequest: ownsExecution,
     );
     final toolExecutor = ToolExecutor(
       chatStorage: storage,

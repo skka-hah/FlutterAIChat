@@ -1,5 +1,6 @@
 import '../models/agent/chat_turn_step.dart';
 import '../models/agent/model_tool_call.dart';
+import '../models/artifact/application_runtime.dart';
 import '../models/chat_event.dart';
 import '../models/tool/localized_tool_text.dart';
 import '../models/tool/tool_argument_property.dart';
@@ -91,8 +92,10 @@ class TurnDelivery {
     final data = result.data;
     if (result.toolName == 'create_application') {
       final uses = data['uses'];
+      final runtime = ApplicationRuntime.fromSaved(data['runtime']);
       if (!ApplicationCapabilities.isValidInstanceId(data['instanceId']) ||
-          !isApplicationSourcePath(data['sourcePath']) ||
+          runtime == null ||
+          !isApplicationSourcePath(data['sourcePath'], runtime: runtime) ||
           data['type'] != 'html' ||
           !_present(data['title']) ||
           uses is! List ||

@@ -43,10 +43,19 @@ class DevelopmentAssetTests(unittest.TestCase):
         script = self.root / 'scripts/build_web_release.sh'
         shutil.copyfile(SCRIPTS / script.name, script)
         for item in ('fonts/AIChatWelcomeSerif-OFL.txt', 'fonts/unlisted.txt',
-                     'pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
+                     'pubspec.lock', 'config/local_defaults.example.json',
                      'web/config/local_defaults.json', 'web/index.html', 'lib/main.dart',
                      'lib/main_labs.dart', 'web/private.jks'):
             (self.root / item).write_text('fixture')
+        original_manifest = (SCRIPTS.parent / 'pubspec.yaml').read_text()
+        (self.root / 'pubspec.yaml').write_text(original_manifest)
+        mobile_assets = [line.removeprefix('    - ') for line in original_manifest.splitlines()
+                         if line.startswith('    - assets/application/react/')]
+        self.assertTrue(mobile_assets)
+        for name in mobile_assets:
+            item = self.root / name
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_text('mobile runtime')
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
         flutter = self.root / 'flutter'
         flutter.write_text("""#!/bin/sh
@@ -56,14 +65,22 @@ case "$1" in
   pub) test "$*" = 'pub get --enforce-lockfile' ;;
   build)
     test "$*" = 'build web --release --no-pub -t lib/main.dart'
-    for private in web/config config/local_defaults.json web/private.jks assets/debug lib/main_labs.dart fonts/unlisted.txt; do
+    for private in web/config config/local_defaults.json web/private.jks assets/debug assets/application lib/main_labs.dart fonts/unlisted.txt; do
       test ! -e "$private"
     done
     test -f lib/main.dart
+    if grep -q '^    - assets/application/react/' pubspec.yaml; then
+      exit 1
+    fi
+    grep -q '^    - fonts/AIChatWelcomeSerif-OFL.txt$' pubspec.yaml
     mkdir -p build/web/assets/config build/web/assets/fonts
     cp fonts/AIChatWelcomeSerif-OFL.txt build/web/assets/fonts/
     if test "$WEB_MARKER" = 'changed-license'; then
       echo changed > build/web/assets/fonts/AIChatWelcomeSerif-OFL.txt
+    fi
+    if test "$WEB_MARKER" = 'mobile-runtime'; then
+      mkdir -p build/web/assets/assets/application/react
+      echo unexpected > build/web/assets/assets/application/react/react.production.min.js
     fi
     cp config/local_defaults.example.json build/web/assets/config/
     cp web/index.html build/web/
@@ -73,10 +90,12 @@ case "$1" in
 esac
 """)
         flutter.chmod(0o755)
-        for marker in ('public', 'changed-license', 'config/local_defaults.json', 'assets/debug/test_cases.json'):
+        for marker in ('public', 'changed-license', 'mobile-runtime',
+                       'config/local_defaults.json', 'assets/debug/test_cases.json'):
             env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'], WEB_MARKER=marker)
             result = subprocess.run(['bash', script], env=env, cwd=self.root, capture_output=True)
             self.assertEqual(result.returncode == 0, marker == 'public')
         self.assertEqual(len(list((self.build / 'distribution').glob('web-release-*'))), 1)
         self.assertFalse(list(self.build.glob('.web-stage.*')))
         self.assertEqual((self.root / 'web/config/local_defaults.json').read_text(), 'fixture')
+        self.assertEqual((self.root / 'pubspec.yaml').read_text(), original_manifest)

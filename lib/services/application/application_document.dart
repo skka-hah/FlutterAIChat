@@ -1,11 +1,23 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
+
 import '../artifact/artifact_control_script.dart';
 import '../artifact/artifact_host_style_builder.dart';
 import '../artifact/artifact_icons.dart';
 import '../artifact/artifact_motion_script.dart';
 import '../artifact/artifact_source_sanitizer.dart';
 import 'capabilities.dart';
+
+/// Loads the fixed, packaged React runtime only for an opened React application.
+Future<String> loadApplicationReactRuntime() async {
+  const path = 'assets/application/react';
+  final scripts = await Future.wait([
+    rootBundle.loadString('$path/react.production.min.js'),
+    rootBundle.loadString('$path/react-dom.production.min.js'),
+  ]);
+  return scripts.join('\n;\n');
+}
 
 /// Only the outer, trusted document gets the channel credential. The generated
 /// fragment executes in an opaque-origin sandbox with no navigation privileges.
@@ -16,11 +28,27 @@ String buildApplicationDocument({
   required Set<String> modules,
   required Map<String, String> theme,
   required bool reducedMotion,
+  ({String runtime, String script})? react,
 }) {
-  final checked = const ArtifactSourceSanitizer().sanitize(source);
-  if (!checked.isValid || checked.sanitizedSource.trim().isEmpty) {
+  final checked =
+      react == null ? const ArtifactSourceSanitizer().sanitize(source) : null;
+  if (checked != null &&
+      (!checked.isValid || checked.sanitizedSource.trim().isEmpty)) {
     throw const FormatException('Invalid application document');
   }
+  if (react != null &&
+      (react.script.isEmpty ||
+          _unsafeScript.hasMatch(react.script) ||
+          _unsafeScript.hasMatch(react.runtime))) {
+    throw const FormatException('Invalid React script');
+  }
+  final readyScript = react == null
+      ? "window.addEventListener('DOMContentLoaded', () => send({event:'ready'}));"
+      : _reactReadyScript;
+  final body = react == null
+      ? '<main id="artifact-root">${checked!.sanitizedSource}</main>'
+      : '<main id="artifact-root"></main><script>${react.runtime}</script>'
+          '<script>${react.script}</script>';
   modules = ApplicationCapabilities.declared(modules);
   final methods = jsonEncode(ApplicationCapabilities.methods(modules).toList());
   final style = const ArtifactHostStyleBuilder().buildStyleBlock(theme);
@@ -83,9 +111,9 @@ $artifactControlScript
   Object.defineProperty(window,'artifact',{value:sdk});
   window.addEventListener('error', () => send({event:'error'}));
   window.addEventListener('unhandledrejection', () => send({event:'error'}));
-  window.addEventListener('DOMContentLoaded', () => send({event:'ready'}));
+  $readyScript
 })();
-</script></head><body><main id="artifact-root">${checked.sanitizedSource}</main></body></html>''';
+</script></head><body>$body</body></html>''';
   final escaped = const HtmlEscape(HtmlEscapeMode.attribute).convert(inner);
   return '''
 <!doctype html><html><head><meta charset="utf-8">
@@ -118,3 +146,19 @@ $artifactControlScript
 allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
 srcdoc="$escaped"></iframe></body></html>''';
 }
+
+final _unsafeScript = RegExp(r'<(?:/script|!--)', caseSensitive: false);
+
+const _reactReadyScript = '''
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.getElementById('artifact-root');
+    const observer = new MutationObserver(ready);
+    function ready() {
+      if (!root.childElementCount && !root.textContent.trim()) return;
+      observer.disconnect();
+      send({event:'ready'});
+    }
+    observer.observe(root, {childList:true, subtree:true, characterData:true});
+    ready();
+  });
+''';

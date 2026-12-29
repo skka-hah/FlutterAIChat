@@ -206,7 +206,8 @@ Future<List<ConversationFile>> loadConversationFiles(
       final title = workspaceDisplayPath(data['title']?.toString().trim() ?? '')
           .replaceAll(RegExp(r'[\r\n]+'), ' ');
       if (title.isNotEmpty) {
-        final extension = '.${type.wireValue}';
+        final extension =
+            application?.applicationRuntime.extension ?? '.${type.wireValue}';
         name = title.toLowerCase().endsWith(extension)
             ? title
             : '$title$extension';

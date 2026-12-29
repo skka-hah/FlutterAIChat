@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:path/path.dart' as path;
 
+import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_create_result.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../workspace/workspace_binding_service.dart';
@@ -44,13 +45,14 @@ class ArtifactFileStorageService {
     required String workspaceId,
     required String artifactId,
     required ArtifactType type,
+    ApplicationRuntime? applicationRuntime,
   }) {
-    final extension = type == ArtifactType.svg ? 'svg' : 'html';
+    final extension = applicationRuntime?.extension ?? '.${type.wireValue}';
     return path.posix.join(
       '/workspaces',
       workspaceId,
       'artifacts',
-      '$artifactId.$extension',
+      '$artifactId$extension',
     );
   }
 
@@ -58,6 +60,8 @@ class ArtifactFileStorageService {
   /// Earlier cards keep reading the paths recorded in their own tool results.
   /// [independentPath] also avoids reusing a deleted application's filename.
   /// The random suffix is separate from its private storage identity.
+  /// [applicationRuntime] selects the saved application's source extension.
+  /// [commitGuard] rejects a late save before it can report a source path.
   Future<ArtifactCreateResult> saveArtifactSource({
     required int groupId,
     required String artifactId,
@@ -66,6 +70,8 @@ class ArtifactFileStorageService {
     required String source,
     List<String> warnings = const <String>[],
     bool independentPath = false,
+    ApplicationRuntime? applicationRuntime,
+    void Function()? commitGuard,
   }) async {
     await ensureReady();
     final workspaceId = _workspaceBindingService
@@ -79,34 +85,44 @@ class ArtifactFileStorageService {
           base64Url.encode(List.generate(12, (_) => random.nextInt(256)));
       // A dot cannot occur in the ID of a regular visualization.
       stem = '$artifactId.$suffix';
+      if (applicationRuntime == ApplicationRuntime.react18) stem += '.app';
     }
     for (var version = 1;; version++) {
       final relativePath = relativePathFor(
         workspaceId: workspaceId,
         artifactId: version == 1 ? stem : '$stem-$version',
         type: type,
+        applicationRuntime: applicationRuntime,
       );
       final file =
           File(path.join(rootDirectory.path, relativePath.substring(1)));
       if (version == 1) await file.parent.create(recursive: true);
       try {
+        commitGuard?.call();
         // An existence check followed by a write can race another creator.
         await file.create(exclusive: true);
       } on PathExistsException {
         continue;
       }
-      await file.writeAsBytes(bytes, flush: true);
-      return ArtifactCreateResult(
-        artifactId: artifactId,
-        title: title,
-        type: type,
-        sourcePath: relativePath,
-        bytes: bytes.length,
-        modifiedAtMillis: independentPath
+      try {
+        await file.writeAsBytes(bytes, flush: true);
+        final version = independentPath
             ? (await file.stat()).modified.millisecondsSinceEpoch
-            : null,
-        warnings: warnings,
-      );
+            : null;
+        commitGuard?.call();
+        return ArtifactCreateResult(
+          artifactId: artifactId,
+          title: title,
+          type: type,
+          sourcePath: relativePath,
+          bytes: bytes.length,
+          modifiedAtMillis: version,
+          warnings: warnings,
+        );
+      } catch (_) {
+        await file.delete();
+        rethrow;
+      }
     }
   }
 

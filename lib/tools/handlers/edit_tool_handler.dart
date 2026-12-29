@@ -4,13 +4,20 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/application/application_react_compiler.dart';
 import '../../services/file_tools/file_tool_session_guard.dart';
 import '../../services/file_tools/file_tool_write_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
+import 'artifact_source_publisher.dart';
 
 class EditToolHandler extends ToolHandler {
+  EditToolHandler({ArtifactSourcePublisher? applicationPublisher})
+      : _applicationPublisher = applicationPublisher;
+
+  final ArtifactSourcePublisher? _applicationPublisher;
+
   @override
   ToolDefinition get definition => const ToolDefinition(
         name: 'Edit',
@@ -53,10 +60,10 @@ class EditToolHandler extends ToolHandler {
             ),
             'replace_all': ToolArgumentProperty(
               type: 'boolean',
-              description: 'Whether to replace all matches instead of just one.',
+              description:
+                  'Whether to replace all matches instead of just one.',
               localizedDescription: LocalizedToolText(
-                english:
-                    'Whether to replace all matches instead of just one.',
+                english: 'Whether to replace all matches instead of just one.',
                 chinese: '是否替换所有匹配项。',
               ),
             ),
@@ -105,6 +112,7 @@ class EditToolHandler extends ToolHandler {
   Future<ToolResult> execute(ToolExecutionContext context) async {
     final fileTools = context.hostAdapters.fileTools;
     final writeService = fileTools?.writeService;
+    final applicationPublisher = _applicationPublisher;
     if (fileTools == null || writeService == null) {
       return const ToolResult(
         toolName: 'Edit',
@@ -133,6 +141,10 @@ class EditToolHandler extends ToolHandler {
         oldString: context.arguments['old_string'] as String,
         newString: context.arguments['new_string'] as String,
         replaceAll: context.arguments['replace_all'] == true,
+        validate: applicationPublisher == null
+            ? null
+            : (path, previous, next) => applicationPublisher
+                .prepareApplicationWrite(context.groupId, path, previous, next),
       );
       return ToolResult(
         toolName: 'Edit',
@@ -143,6 +155,9 @@ class EditToolHandler extends ToolHandler {
           ...outcome.toJson(),
         },
       );
+    } on ApplicationReactCompileException catch (error) {
+      return applicationCompilationFailure('Edit', error,
+          path: resolution.agentPath);
     } on FileToolGuardException catch (error) {
       return ToolResult(
         toolName: 'Edit',
@@ -150,8 +165,7 @@ class EditToolHandler extends ToolHandler {
         summary: '编辑文件失败：文件未读取或状态已过期',
         data: {
           'filePath': resolution.agentPath,
-          'message':
-              '编辑文件失败：文件未读取或状态已过期\n实际文件路径：${resolution.agentPath}',
+          'message': '编辑文件失败：文件未读取或状态已过期\n实际文件路径：${resolution.agentPath}',
         },
         errorMessage: error.code,
       );
@@ -168,5 +182,4 @@ class EditToolHandler extends ToolHandler {
       );
     }
   }
-
 }

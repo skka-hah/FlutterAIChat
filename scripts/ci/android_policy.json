@@ -62,6 +62,10 @@
   "flutterAssets": [
     "AssetManifest.bin", "AssetManifest.json", "FontManifest.json", "NativeAssetsManifest.json",
     "NOTICES.Z", "shaders/ink_sparkle.frag", "config/local_defaults.example.json",
+    "assets/application/react/compiler.html", "assets/application/react/compiler.js",
+    "assets/application/react/babel.min.js", "assets/application/react/react.production.min.js",
+    "assets/application/react/react-dom.production.min.js", "assets/application/react/LICENSE.babel.txt",
+    "assets/application/react/LICENSE.react.txt", "assets/application/react/LICENSE.react-dom.txt",
     "fonts/*.ttf", "fonts/*.otf", "fonts/AIChatWelcomeSerif-OFL.txt",
     "packages/cupertino_icons/assets/CupertinoIcons.ttf",
     "packages/flutter_math_fork/lib/katex_fonts/fonts/*.ttf",

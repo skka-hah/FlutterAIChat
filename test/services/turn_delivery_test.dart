@@ -2,6 +2,7 @@ import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:ai_chat/services/presentation/turn_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +68,31 @@ void main() {
           result(1, {'artifactId': 'viz'})
         ]),
         isFalse);
+  });
+
+  test('application delivery requires a supported runtime and matching source',
+      () {
+    bool displayable(String extension, {String? runtime}) =>
+        TurnDelivery.hasDisplayableResult(ToolResult(
+          toolName: 'create_application',
+          status: ToolExecutionStatus.success,
+          data: {
+            'artifactId': 'form',
+            'title': '表单',
+            'type': 'html',
+            'bytes': 17,
+            'instanceId': '0123456789abcdef0123456789abcdef',
+            'sourcePath': '/workspaces/example/artifacts/form.$extension',
+            'uses': <String>[],
+            if (runtime != null) 'runtime': runtime,
+          },
+        ));
+
+    expect(displayable('html'), isTrue);
+    expect(displayable('jsx', runtime: 'react-18.3.1'), isTrue);
+    expect(displayable('html', runtime: 'react-18.3.1'), isFalse);
+    expect(displayable('jsx', runtime: 'react-99.0.0'), isFalse);
+    expect(displayable('jsx'), isFalse);
   });
 
   test(

@@ -13,6 +13,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = 'config/local_defaults.example.json'
 FONT_LICENSE = 'fonts/AIChatWelcomeSerif-OFL.txt'
+REACT_ASSETS = tuple('assets/application/react/' + name for name in (
+    'compiler.html', 'compiler.js', 'babel.min.js', 'react.production.min.js',
+    'react-dom.production.min.js', 'LICENSE.babel.txt', 'LICENSE.react.txt',
+    'LICENSE.react-dom.txt',
+))
 INPUTS = ('pubspec.yaml', 'pubspec.lock', 'ios/Podfile.lock')
 PLUGINS = {
     'flutter_tts': 'FlutterTtsPlugin',
@@ -42,6 +47,7 @@ def stage_sources(source, stage):
     paths = subprocess.check_output([
         'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
         '.fvmrc', *INPUTS, EXAMPLE, 'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', FONT_LICENSE,
+        *REACT_ASSETS,
         'scripts/apple_debug_assets.sh', 'ios/Podfile', 'ios/Flutter/AppFrameworkInfo.plist',
         'ios/Flutter/Debug.xcconfig', 'ios/Flutter/Release.xcconfig',
         'ios/Runner.xcodeproj/project.pbxproj',
@@ -164,9 +170,19 @@ def verify_resources(stage, app):
     require((assets / FONT_LICENSE).is_file()
             and (assets / FONT_LICENSE).read_bytes() == (stage / FONT_LICENSE).read_bytes(),
             'Missing or changed iOS font license')
+    for name in REACT_ASSETS:
+        packaged = assets / name
+        original = stage / name
+        require(packaged.is_file() and original.is_file()
+                and packaged.read_bytes() == original.read_bytes(),
+                f'Missing or changed iOS React asset {name}')
+    require({item.relative_to(assets).as_posix()
+             for item in (assets / 'assets/application').rglob('*') if item.is_file()}
+            == set(REACT_ASSETS), 'Unexpected iOS application assets')
     manifest = json.loads((assets / 'AssetManifest.json').read_text())
-    require(manifest.get(EXAMPLE) == [EXAMPLE] and all(
-        key == EXAMPLE or key.startswith(('fonts/', 'packages/')) for key in manifest
+    expected_assets = {EXAMPLE, *REACT_ASSETS}
+    require(all(manifest.get(key) == [key] for key in expected_assets) and all(
+        key in expected_assets or key.startswith(('fonts/', 'packages/')) for key in manifest
     ), 'Unexpected Flutter assets')
     for binary in ('Runner', 'Frameworks/App.framework/App'):
         data = (app / binary).read_bytes()
