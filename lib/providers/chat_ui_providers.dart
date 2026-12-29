@@ -16,6 +16,7 @@ import 'package:ai_chat/providers/conversation_files_provider.dart';
 import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
@@ -306,13 +307,15 @@ class _TimelinePreview {
 // object is reused. Preview-only updates should never re-read that history.
 final _timelineHistoryProvider = Provider<ProjectTimeline>((ref) {
   final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
-  final lifecycle = groupId == null
-      ? null
-      : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
+  final messages = ref.watch(messagesProvider);
+  final lifecycle =
+      groupId == null || !messages.any(ApplicationLifecycle.affectsApplications)
+          ? null
+          : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
   return ref.watch(chatTimelineProjectionServiceProvider).prepareHistory(
         groupId: groupId,
         applicationLifecycle: lifecycle,
-        messages: ref.watch(messagesProvider),
+        messages: messages,
       );
 });
 
@@ -339,7 +342,8 @@ final visibleTimelineProjectionProvider =
   final window = ref.watch(readingWindowProvider);
   if (window == null) return ref.watch(chatTimelineProjectionProvider);
   final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
-  final lifecycle = groupId == null
+  final lifecycle = groupId == null ||
+          !window.messages.any(ApplicationLifecycle.affectsApplications)
       ? null
       : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
   return ref.watch(savedTimelineServiceProvider).build(

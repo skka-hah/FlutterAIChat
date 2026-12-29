@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/pages/application_page.dart';
 import 'package:ai_chat/pages/artifact_detail_page.dart';
+import 'package:ai_chat/providers/conversation_files_provider.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_block.dart';
@@ -225,6 +231,68 @@ void main() {
     expect(
         tester.widget<ApplicationPage>(find.byType(ApplicationPage)).projection,
         same(replacement));
+  });
+
+  testWidgets('timeline waits for full application history and retries errors',
+      (tester) async {
+    ChatMessage create(int id, String name, String instance,
+            {String? replaces}) =>
+        ChatMessage(
+          id: id,
+          role: MessageRole.assistant,
+          text: '',
+          timestamp: DateTime.fromMillisecondsSinceEpoch(id),
+          contentType: MessageContentType.toolResult,
+          payloadJson: {
+            'toolName': 'create_application',
+            'status': 'success',
+            'data': {
+              'artifactId': name,
+              'title': name,
+              'type': 'html',
+              'instanceId': instance,
+              'sourcePath': '/workspaces/.default/artifacts/$name.html',
+              if (replaces != null) 'replacesInstanceId': replaces,
+            },
+          },
+        );
+    const oldId = '11111111111111111111111111111111';
+    const newId = '22222222222222222222222222222222';
+    final original = create(2, '笔记', oldId);
+    final current = create(4, '新版笔记', newId, replaces: oldId);
+    final history = ApplicationLifecycle.resolve([original, current], 7);
+    final partial = ApplicationLifecycle.resolve([original], 7).entries[2]!;
+    expect(partial.applicationState, ApplicationEntryState.current);
+    final loading = Completer<ApplicationLifecycle>();
+    var attempts = 0;
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        applicationLifecycleProvider(7).overrideWith(
+            (_) async => ++attempts == 1 ? await loading.future : history),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ArtifactBlock(
+              projection: partial, verifyApplicationHistory: true),
+        ),
+      ),
+    ));
+    expect(find.text('正在检查应用状态'), findsOneWidget);
+    await tester.tap(find.text('笔记'));
+    await tester.pump();
+    expect(find.byType(ApplicationPage), findsNothing);
+    loading.completeError(StateError('history unavailable'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('无法检查应用状态 · 重试'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.byType(ApplicationPage), findsNothing);
+    await tester.tap(find.text('已被替代 · 查看新版'));
+    await tester.pumpAndSettle();
+    final page = tester.widget<ApplicationPage>(find.byType(ApplicationPage));
+    expect(page.projection.instanceId, newId);
   });
 
   testWidgets('only the final visual can open the detail page', (tester) async {

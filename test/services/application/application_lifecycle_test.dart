@@ -42,6 +42,39 @@ ChatMessage create(int id, String instance, String name, {String? replaces}) =>
     });
 
 void main() {
+  test('only saved results that can affect applications refresh the history',
+      () {
+    expect(ApplicationLifecycle.affectsApplications(create(1, first, 'first')),
+        isTrue);
+    expect(
+        ApplicationLifecycle.affectsApplications(result(2, 'Edit', {
+          'filePath': '$base/first.html',
+        })),
+        isTrue);
+    expect(
+        ApplicationLifecycle.affectsApplications(result(3, 'Delete', {
+          'filePath': base,
+        })),
+        isTrue);
+    expect(
+        ApplicationLifecycle.affectsApplications(result(4, 'web_search', {})),
+        isFalse);
+    expect(
+        ApplicationLifecycle.affectsApplications(result(5, 'Write', {
+          'filePath': '$base/notes.md',
+        })),
+        isFalse);
+    expect(
+        ApplicationLifecycle.affectsApplications(result(
+            6,
+            'Delete',
+            {
+              'filePath': base,
+            },
+            status: 'failure')),
+        isFalse);
+  });
+
   test('edits coalesce per turn and keep the original instance', () {
     final messages = [
       user(1),

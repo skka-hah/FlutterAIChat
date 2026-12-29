@@ -2,6 +2,7 @@ import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/pages/application_page.dart';
 import 'package:ai_chat/pages/artifact_detail_page.dart';
+import 'package:ai_chat/providers/conversation_files_provider.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
@@ -11,6 +12,7 @@ import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final Map<String, GlobalKey> _artifactPreviewSurfaceKeys =
     <String, GlobalKey>{};
@@ -31,6 +33,7 @@ class ArtifactBlock extends StatelessWidget {
     this.onLongPressTitle,
     this.statusAnchorKey,
     this.hideInlineStatus = false,
+    this.verifyApplicationHistory = false,
   });
 
   /// Runtime or persisted visual shown in the conversation.
@@ -47,6 +50,9 @@ class ArtifactBlock extends StatelessWidget {
   /// original label's geometry for viewport measurements.
   final bool hideInlineStatus;
 
+  /// Timeline actions require the authoritative application entry across pages.
+  final bool verifyApplicationHistory;
+
   /// Opens the surrounding message actions without intercepting the WebView.
   final VoidCallback? onLongPressTitle;
 
@@ -58,7 +64,11 @@ class ArtifactBlock extends StatelessWidget {
     }
 
     if (artifact.isApplication) {
-      return _ApplicationCard(artifact, onLongPressTitle);
+      return _ApplicationCard(
+        artifact,
+        onLongPressTitle,
+        verifyHistory: verifyApplicationHistory,
+      );
     }
 
     final spacing = context.appThemeSpec.core.spacing;
@@ -170,60 +180,94 @@ class ArtifactBlock extends StatelessWidget {
 }
 
 // This branch never mounts a preview or registers a platform-view key.
-class _ApplicationCard extends StatelessWidget {
-  const _ApplicationCard(this.application, this.onLongPress);
+class _ApplicationCard extends ConsumerWidget {
+  const _ApplicationCard(this.application, this.onLongPress,
+      {required this.verifyHistory});
 
   final ArtifactTurnProjection application;
   final VoidCallback? onLongPress;
+  final bool verifyHistory;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
-    final description = application.description;
-    final state = application.applicationState;
-    final compact = state != ApplicationEntryState.current;
-    final target = state == ApplicationEntryState.replaced
-        ? application.replacement
-        : state == ApplicationEntryState.unavailable
-            ? null
-            : application;
-    final status = switch (state) {
-      ApplicationEntryState.current =>
-        application.isApplicationUpdate ? '已更新' : null,
-      ApplicationEntryState.earlier => '较早记录 · 查看最新',
-      ApplicationEntryState.replaced => target == null ? '已被替代' : '已被替代 · 查看新版',
-      ApplicationEntryState.unavailable => '源文件已移除',
+    final owner = application.groupId;
+    final historyProvider = verifyHistory && owner != null
+        ? applicationLifecycleProvider(owner)
+        : null;
+    final history = historyProvider == null ? null : ref.watch(historyProvider);
+    final checking = history?.isLoading == true;
+    final failed = !checking && history?.hasError == true;
+    final entry = history == null
+        ? application
+        : history.asData?.value?.entries[application.sourceMessageId];
+    final state = entry?.applicationState;
+    final compact = checking || state != ApplicationEntryState.current;
+    final target = checking
+        ? null
+        : switch (state) {
+            ApplicationEntryState.replaced => entry?.replacement,
+            ApplicationEntryState.current ||
+            ApplicationEntryState.earlier =>
+              entry,
+            _ => null,
+          };
+    final status = switch ((checking, failed, state)) {
+      (true, _, _) => '正在检查应用状态',
+      (_, true, _) => '无法检查应用状态 · 重试',
+      (_, _, null) => '应用记录已不可用',
+      (_, _, ApplicationEntryState.current) =>
+        entry!.isApplicationUpdate ? '已更新' : null,
+      (_, _, ApplicationEntryState.earlier) => '较早记录 · 查看最新',
+      (_, _, ApplicationEntryState.replaced) =>
+        target == null ? '已被替代' : '已被替代 · 查看新版',
+      (_, _, ApplicationEntryState.unavailable) => '源文件已移除',
     };
+    final description = entry?.description;
     void open() {
       if (target == null) return;
+      if (historyProvider != null && ref.read(historyProvider) != history) {
+        return;
+      }
       Navigator.of(context).push<void>(
         MaterialPageRoute(builder: (_) => ApplicationPage(projection: target)),
       );
     }
 
+    final onTap = failed
+        ? () => ref.invalidate(historyProvider!)
+        : target == null
+            ? null
+            : open;
+
     return Padding(
       padding: EdgeInsets.only(bottom: gap.sm),
       child: Semantics(
-        button: target != null,
+        button: onTap != null,
         hint: target == null ? null : '打开应用',
+        liveRegion: checking || failed,
         child: Material(
           color: compact ? Colors.transparent : spec.toolWorkflowSurface,
           borderRadius: BorderRadius.circular(spec.core.radius.md),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onLongPress: onLongPress,
-            onTap: target == null ? null : open,
+            onTap: onTap,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
               child: Padding(
                 padding: EdgeInsets.all(compact ? gap.xs : gap.md),
                 child: Row(
                   children: [
-                    Icon(Icons.widgets_outlined,
-                        color: compact
-                            ? spec.secondaryText
-                            : spec.workflowRunning),
+                    if (checking)
+                      const ActionMark(
+                          glyph: ActionGlyph.history, running: true)
+                    else
+                      Icon(Icons.widgets_outlined,
+                          color: compact
+                              ? spec.secondaryText
+                              : spec.workflowRunning),
                     SizedBox(width: gap.md),
                     Expanded(
                       child: Column(

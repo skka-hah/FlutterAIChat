@@ -5,6 +5,7 @@ import '../../models/tool/tool_result.dart';
 import '../../storage/chat_storage.dart';
 import '../../storage/local_chat_history.dart';
 import 'application_creation_projection.dart';
+import 'application_source_path.dart';
 
 /// Replays successful conversation-owned application operations. File edits
 /// retain the original instance; only an explicit creation can replace it.
@@ -16,6 +17,25 @@ class ApplicationLifecycle {
 
   /// The latest reference and state for each created instance.
   final Map<String, ArtifactTurnProjection> instances;
+
+  /// Whether this saved result can add or change an application entry.
+  static bool affectsApplications(ChatMessage message) {
+    final payload = message.payloadJson;
+    if (!message.isAssistant ||
+        message.contentType != MessageContentType.toolResult ||
+        payload?['status'] != ToolExecutionStatus.success.name ||
+        payload?['errorMessage'] == 'tool_not_executed') {
+      return false;
+    }
+    final data = payload?['data'];
+    return switch (payload?['toolName']) {
+      'create_application' || 'Delete' => true,
+      'Edit' ||
+      'Write' =>
+        data is Map && isApplicationSourcePath(data['filePath']),
+      _ => false,
+    };
+  }
 
   /// Resolve a source only when it belongs to a current application.
   ArtifactTurnProjection? currentAtPath(String path) {
@@ -158,13 +178,20 @@ class ApplicationLifecycle {
 
 /// Read ownership from persisted results, including pages outside the viewport.
 Future<ApplicationLifecycle> loadApplicationLifecycle(
-    ChatStorage storage, int groupId) async {
-  if ((await storage.getGroupById(groupId))?.isLocal != true) {
+  ChatStorage storage,
+  int groupId, {
+  bool Function()? cancelled,
+}) async {
+  if ((await storage.getGroupById(groupId))?.isLocal != true ||
+      cancelled?.call() == true) {
     return ApplicationLifecycle.resolve(const [], groupId);
   }
   final messages = <ChatMessage>[];
   if (storage is LocalChatHistory) {
     await for (final row in storage.historyRows(groupId: groupId)) {
+      if (cancelled?.call() == true) {
+        return ApplicationLifecycle.resolve(const [], groupId);
+      }
       if (row['role'] == MessageRole.user.name ||
           (row['role'] == MessageRole.assistant.name &&
               row['content_type'] == MessageContentType.toolResult.wireName)) {

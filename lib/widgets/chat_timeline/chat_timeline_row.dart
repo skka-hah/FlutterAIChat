@@ -356,6 +356,7 @@ class ChatTimelineRow extends ConsumerWidget {
         final artifact = ArtifactBlock(
           key: ValueKey(projection?.instanceId ?? projection?.artifactId),
           projection: projection,
+          verifyApplicationHistory: true,
           statusAnchorKey: _artifactOwnsStatus ? item.statusAnchorKey : null,
           hideInlineStatus: _artifactOwnsStatus && item.hideInlineStatus,
           logicalId: block.logicalId,

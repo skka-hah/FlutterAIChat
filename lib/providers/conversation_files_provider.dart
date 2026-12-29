@@ -25,16 +25,18 @@ final conversationFilesProvider = FutureProvider.autoDispose
   return loadConversationFiles(storage, groupId, cancelled: () => disposed);
 });
 
-/// Resolve application references across all history pages. Refresh only when
-/// a persisted tool result changes, independently of streamed text.
+/// Resolve references across all pages. Refresh on application mutations,
+/// independently of streamed text and read-only tool results.
 final applicationLifecycleProvider = FutureProvider.autoDispose
     .family<ApplicationLifecycle?, int>((ref, groupId) async {
   final storage = ref.watch(databaseProvider);
   ref.watch(messagesForGroupProvider(groupId).select((messages) => messages
       .reversed
-      .where((message) => message.contentType == MessageContentType.toolResult)
+      .where(ApplicationLifecycle.affectsApplications)
       .firstOrNull
       ?.id));
   if (storage is! LocalChatHistory) return null;
-  return loadApplicationLifecycle(storage, groupId);
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+  return loadApplicationLifecycle(storage, groupId, cancelled: () => disposed);
 });
