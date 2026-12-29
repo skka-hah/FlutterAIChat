@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
@@ -179,21 +180,232 @@ void main() {
       );
     });
   });
+
+  group('bounded model catalog', () {
+    const anthropic = LlmProviderConfig(
+      id: 'claude',
+      name: 'Claude',
+      apiKey: 'test-key',
+      baseUrl: 'https://api.anthropic.com/v1/messages?after_id=stale&region=us',
+      apiStyle: ApiStyle.anthropicMessages,
+      models: [],
+    );
+    const openAi = LlmProviderConfig(
+      id: 'openai',
+      name: 'OpenAI compatible',
+      apiKey: 'test-key',
+      baseUrl: 'https://api.example.com/v1/responses',
+      models: [],
+    );
+
+    http.Response page(
+      List<Map<String, dynamic>> models, {
+      bool hasMore = false,
+      String? cursor,
+    }) =>
+        http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'data': models,
+            'has_more': hasMore,
+            if (cursor != null) 'last_id': cursor,
+          })),
+          200,
+        );
+
+    test('follows Anthropic cursors and retains first-seen exact ID order',
+        () async {
+      final requests = <http.BaseRequest>[];
+      final service = LlmModelDiscoveryService(
+        httpClient: _FakeHttpClient(handler: (request) async {
+          requests.add(request);
+          if (requests.length == 1) {
+            return page([
+              {
+                'id': 'claude-a',
+                'display_name': '第一项',
+                'max_input_tokens': 100000,
+              },
+            ], hasMore: true, cursor: 'claude-a');
+          }
+          return page([
+            {'id': 'claude-a', 'display_name': 'Duplicate'},
+            {'id': 'claude-b'},
+          ]);
+        }),
+      );
+      final result = await service.discoverCatalog(
+        provider: anthropic,
+        timeLimit: const Duration(seconds: 2),
+        maxPages: 2,
+      );
+
+      expect(result.isComplete, isTrue);
+      expect(result.pagesRead, 2);
+      expect(result.models.map((model) => model.id), ['claude-a', 'claude-b']);
+      expect(result.models.first.name, '第一项');
+      expect(result.models.first.discoveredMetadata!.maxInputTokens, 100000);
+      expect(result.models.clear, throwsUnsupportedError);
+      expect(requests, hasLength(2));
+      for (final request in requests) {
+        expect(request, isA<http.AbortableRequest>());
+        expect(request.followRedirects, isFalse);
+        expect(request.url.host, 'api.anthropic.com');
+        expect(request.url.path, '/v1/models');
+        expect(request.url.queryParameters['region'], 'us');
+        expect(request.headers['x-api-key'], 'test-key');
+        expect(request.headers['anthropic-version'], '2023-06-01');
+      }
+      expect(requests.first.url.queryParameters['after_id'], isNull);
+      expect(requests.last.url.queryParameters['after_id'], 'claude-a');
+    });
+
+    test('accepts the OpenAI-compatible single-page contract', () async {
+      final service = LlmModelDiscoveryService(
+        httpClient: _FakeHttpClient(handler: (request) async {
+          expect(request.url.path, '/v1/models');
+          expect(request.headers['Authorization'], 'Bearer test-key');
+          return http.Response('{"data":[{"id":"vision-model"}]}', 200);
+        }),
+      );
+      final result = await service.discoverCatalog(
+        provider: openAi,
+        timeLimit: const Duration(seconds: 2),
+        maxPages: 1,
+      );
+      expect(result.isComplete, isTrue);
+      expect(result.models.single.id, 'vision-model');
+    });
+
+    for (final (label, reason, secondPage, maxPages, expectedPages) in [
+      (
+        'page limit',
+        LlmModelCatalogStopReason.pageLimit,
+        null,
+        1,
+        1,
+      ),
+      (
+        'repeat cursor',
+        LlmModelCatalogStopReason.invalidPagination,
+        page([
+          {'id': 'claude-b'}
+        ], hasMore: true, cursor: 'claude-a'),
+        3,
+        2,
+      ),
+      (
+        'missing cursor',
+        LlmModelCatalogStopReason.invalidPagination,
+        page([
+          {'id': 'claude-b'}
+        ], hasMore: true),
+        3,
+        2,
+      ),
+      (
+        'upstream failure',
+        LlmModelCatalogStopReason.requestFailed,
+        http.Response('untrusted diagnostics', 503),
+        3,
+        1,
+      ),
+      (
+        'unsupported redirect',
+        LlmModelCatalogStopReason.requestFailed,
+        http.Response('', 302, headers: {'location': 'https://example.test/'}),
+        3,
+        1,
+      ),
+      (
+        'undecodable page',
+        LlmModelCatalogStopReason.invalidResponse,
+        http.Response('{"data": {}}', 200),
+        3,
+        1,
+      ),
+    ]) {
+      test('preserves decoded pages after $label', () async {
+        var requests = 0;
+        final service = LlmModelDiscoveryService(
+          httpClient: _FakeHttpClient(handler: (_) async {
+            if (++requests == 1) {
+              return page([
+                {'id': 'claude-a'}
+              ], hasMore: true, cursor: 'claude-a');
+            }
+            return secondPage!;
+          }),
+        );
+        final result = await service.discoverCatalog(
+          provider: anthropic,
+          timeLimit: const Duration(seconds: 2),
+          maxPages: maxPages,
+        );
+        expect(result.isComplete, isFalse);
+        expect(result.stopReason, reason);
+        expect(result.pagesRead, expectedPages);
+        expect(result.models.map((model) => model.id), [
+          'claude-a',
+          if (expectedPages == 2) 'claude-b',
+        ]);
+        expect(requests, secondPage == null ? 1 : 2);
+      });
+    }
+
+    test('deadline aborts a stalled response body and keeps completed pages',
+        () async {
+      var requests = 0;
+      final bodyCancelled = Completer<void>();
+      final body = StreamController<List<int>>(
+        onCancel: bodyCancelled.complete,
+      );
+      addTearDown(body.close);
+      Future<void>? aborted;
+      final service = LlmModelDiscoveryService(
+        httpClient: _FakeHttpClient(handler: (request) async {
+          if (++requests == 1) {
+            return page([
+              {'id': 'claude-a'}
+            ], hasMore: true, cursor: 'claude-a');
+          }
+          aborted = (request as http.AbortableRequest).abortTrigger;
+          return http.StreamedResponse(body.stream, 200);
+        }),
+      );
+
+      final result = await service.discoverCatalog(
+        provider: anthropic,
+        timeLimit: const Duration(milliseconds: 150),
+        maxPages: 3,
+      );
+
+      expect(result.stopReason, LlmModelCatalogStopReason.deadline);
+      expect(result.pagesRead, 1);
+      expect(result.models.single.id, 'claude-a');
+      await aborted!.timeout(const Duration(seconds: 1));
+      await bodyCancelled.future.timeout(const Duration(seconds: 1));
+      expect(requests, 2);
+    });
+  });
 }
 
 class _FakeHttpClient extends http.BaseClient {
   _FakeHttpClient({required this.handler});
 
-  final Future<http.Response> Function(http.BaseRequest request) handler;
+  final Future<http.BaseResponse> Function(http.BaseRequest request) handler;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final response = await handler(request);
+    if (response is http.StreamedResponse) {
+      return response;
+    }
+    final buffered = response as http.Response;
     return http.StreamedResponse(
-      Stream.value(response.bodyBytes),
-      response.statusCode,
-      headers: response.headers,
-      reasonPhrase: response.reasonPhrase,
+      Stream.value(buffered.bodyBytes),
+      buffered.statusCode,
+      headers: buffered.headers,
+      reasonPhrase: buffered.reasonPhrase,
     );
   }
 }
