@@ -174,7 +174,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
                 streamedResponse: streamedResponse,
               ).timeout(idleTimeout),
             ),
-      cacheUsage: collectedUsage,
+      readStreamUsage: () => collectedUsage,
     );
   }
 
@@ -212,7 +212,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
 
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
-    void Function(LlmCacheUsage?)? onUsageExtracted,
+    required void Function(LlmCacheUsage) onUsageExtracted,
   }) async* {
     const parser = oai.SseParser();
     var fallbackOutputIndex = 0;
@@ -231,18 +231,18 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
           'rawEventPreview': _previewJson(rawEvent),
         },
       );
-      // Extract usage from response.done event
-      if (rawEvent['type'] == 'response.done') {
-        final response = rawEvent['response'];
-        if (response is Map<String, dynamic>) {
-          final usage = LlmUsageExtractor.extract(response);
-          if (usage != null && onUsageExtracted != null) {
-            onUsageExtracted(usage);
-            Logger.trace(
-                'OpenAiResponsesRuntime',
-                'stream usage extracted: inputTokens=${usage.inputTokens}, '
-                    'cachedInputTokens=${usage.cachedInputTokens}');
-          }
+      // Read usage from the terminal frame, including the compatibility alias.
+      final type = rawEvent['type'];
+      final response = rawEvent['response'];
+      if ((type == 'response.completed' || type == 'response.done') &&
+          response is Map<String, dynamic>) {
+        final usage = LlmUsageExtractor.extract(response);
+        if (usage != null) {
+          onUsageExtracted(usage);
+          Logger.trace(
+              'OpenAiResponsesRuntime',
+              'stream usage extracted: inputTokens=${usage.inputTokens}, '
+                  'cachedInputTokens=${usage.cachedInputTokens}');
         }
       }
 
@@ -269,7 +269,6 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         final typedEvent = oai.ResponseStreamEvent.fromJson(normalizedJson);
         normalizedEvents.add(typedEvent);
       } catch (error) {
-        final type = rawEvent['type'];
         Logger.e(
           'OpenAiResponsesRuntime',
           'responses.stream.typed_event_parse_failed '
@@ -285,8 +284,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
       if (rawOutputIndex is int) {
         fallbackOutputIndex = rawOutputIndex;
       }
-      final deltaType = rawEvent['type'];
-      if (deltaType == 'response.function_call_arguments.delta') {
+      if (type == 'response.function_call_arguments.delta') {
         final normalizedIndex =
             rawOutputIndex is int ? rawOutputIndex : fallbackOutputIndex;
         final delta = rawEvent['delta'];

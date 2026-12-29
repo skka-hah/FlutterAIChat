@@ -1304,6 +1304,68 @@ void main() {
       );
     });
 
+    for (final eventType in ['response.completed', 'response.done']) {
+      test('records Responses streaming usage from $eventType', () async {
+        const usage = {
+          'input_tokens': 24,
+          'input_tokens_details': {'cached_tokens': 16},
+          'output_tokens': 5,
+          'total_tokens': 29,
+        };
+        final delta = jsonEncode({
+          'type': 'response.output_text.delta',
+          'response_id': 'resp_usage',
+          'output_index': 0,
+          'content_index': 0,
+          'delta': '已完成',
+        });
+        final completed = jsonEncode({
+          'type': eventType,
+          'response': {
+            'id': 'resp_usage',
+            'object': 'response',
+            'created_at': 123,
+            'status': 'completed',
+            'output': [],
+            'usage': usage,
+          },
+        });
+        final doneTraces = <Map<String, dynamic>?>[];
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/responses',
+          httpClient: _RecordingHttpClient(
+            handler: (request) => http.StreamedResponse(
+              Stream<List<int>>.fromIterable([
+                utf8.encode('data: $delta\n\n'),
+                utf8.encode('data: $completed\n\n'),
+                utf8.encode('data: [DONE]\n\n'),
+              ]),
+              200,
+              headers: {'content-type': 'text/event-stream; charset=utf-8'},
+            ),
+          ),
+          traceEmitter: (tag, message, {level = LogLevel.info, data}) {
+            if (message == 'llm.request.done') doneTraces.add(data);
+          },
+        );
+
+        final decision = await llm.planTurnDecision(
+          carriers: const [SyntheticCarrier.user('直接回答')],
+          activeApiStyle: ChatTurnProviderStyle.openaiResponses,
+          currentTurnRunning: false,
+          config: ChatConfig(systemPrompt: ''),
+          availableTools: const [],
+        );
+
+        expect(decision?.assistantMessage, '已完成');
+        expect(decision?.isTerminal, isTrue);
+        expect(doneTraces.single, containsPair('inputTokens', 24));
+        expect(doneTraces.single, containsPair('outputTokens', 5));
+        expect(doneTraces.single, containsPair('cachedInputTokens', 16));
+        expect(doneTraces.single, containsPair('rawUsage', usage));
+      });
+    }
+
     test(
         'chat completions streaming planner assembles terminal assistant decision',
         () async {
