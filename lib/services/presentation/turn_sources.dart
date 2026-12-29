@@ -12,6 +12,7 @@ class AnswerSource {
     required this.cited,
     required this.retrieved,
     this.iconUri,
+    this.reusedAt,
   });
 
   /// Linked page or known final origin, retaining the first cited fragment.
@@ -29,6 +30,9 @@ class AnswerSource {
   /// This turn successfully retrieved page content.
   final bool retrieved;
 
+  /// Original retrieval time for an excerpt reused from this conversation.
+  final DateTime? reusedAt;
+
   /// Site identity always comes from the destination, never the model label.
   String get host => uri.host;
 }
@@ -37,9 +41,11 @@ class AnswerSource {
 class AnswerReferences {
   const AnswerReferences({required this.sources});
 
-  /// Cited pages in reading order, followed by other pages read this turn.
+  /// Cited pages in order, other pages read this turn, then saved excerpts.
   final List<AnswerSource> sources;
 }
+
+typedef _SavedExcerpt = ({Uri uri, DateTime time, String? title});
 
 /// Collect usable evidence from the same turn as the completed answer.
 /// Search results can supply a title but never create an entry on their own.
@@ -55,6 +61,7 @@ AnswerReferences referencesForTurn({
   final redirects = <Uri, Uri>{};
   final pageIcons = <Uri, Uri>{};
   final siteIcons = <String, Uri>{};
+  final savedSources = <_SavedExcerpt>[];
   for (final message in messages) {
     final payload = message.payloadJson;
     if (!message.isAssistant ||
@@ -65,6 +72,31 @@ AnswerReferences referencesForTurn({
     }
     final data = payload?['data'];
     if (data is! Map) continue;
+    if (payload?['toolName'] == 'search_chat_history' &&
+        data['range'] == 'sources') {
+      final saved = data['sources'];
+      if (saved is! List) continue;
+      for (final source in saved.whereType<Map>().take(3)) {
+        final url = _webUri(source['url']);
+        final rawTime = source['retrievedAt'];
+        final time = rawTime is String ? DateTime.tryParse(rawTime) : null;
+        final sourceTurn = source['sourceTurnId'];
+        if (url == null ||
+            time == null ||
+            sourceTurn is! int ||
+            sourceTurn <= 0 ||
+            (turnId != null && sourceTurn >= turnId) ||
+            !_present(source['excerpt'])) {
+          continue;
+        }
+        savedSources.add((
+          uri: url,
+          time: time,
+          title: readableWebpageTitle(source['title']),
+        ));
+      }
+      continue;
+    }
     if (payload?['toolName'] == 'web_search') {
       final results = data['results'];
       if (results is! List) continue;
@@ -104,6 +136,15 @@ AnswerReferences referencesForTurn({
     if (title != null) titles[key] = title;
   }
 
+  final reuseByPage = <Uri, _SavedExcerpt>{};
+  for (final saved in savedSources) {
+    final requested = _key(saved.uri);
+    final key = redirects[requested] ?? requested;
+    final previous = reuseByPage[key];
+    if (previous == null || saved.time.isAfter(previous.time)) {
+      reuseByPage[key] = saved;
+    }
+  }
   final citations = <Uri, Uri>{};
   for (final (uri, label) in _linksForAnswer(answer, sourceMessage)) {
     final requested = _key(uri);
@@ -127,14 +168,17 @@ AnswerReferences referencesForTurn({
     }
   }
   final sources = <AnswerSource>[];
-  for (final key in {...citations.keys, ...pages.keys}) {
-    final uri = citations[key] ?? pages[key]!;
+  for (final key in {...citations.keys, ...pages.keys, ...reuseByPage.keys}) {
+    final retrieved = pages.containsKey(key);
+    final reuse = retrieved ? null : reuseByPage[key];
+    final uri = citations[key] ?? pages[key] ?? reuse!.uri;
     sources.add(AnswerSource(
       uri: uri,
       iconUri: pageIcons[key] ?? siteIcons[key.origin],
-      title: titles[key] ?? uri.host,
+      title: titles[key] ?? reuse?.title ?? uri.host,
       cited: citations.containsKey(key),
-      retrieved: pages.containsKey(key),
+      retrieved: retrieved,
+      reusedAt: reuse?.time,
     ));
   }
   return AnswerReferences(sources: List.unmodifiable(sources));
@@ -154,7 +198,8 @@ List<(Uri, String)> _linksForAnswer(String answer, ChatMessage? owner) {
       !answer.contains('<') &&
       !answer.contains('://') &&
       !answer.contains(RegExp(r'www\.', caseSensitive: false))) {
-    if (owner != null) _parsedAnswers[owner] = (answer: answer, links: const []);
+    if (owner != null)
+      _parsedAnswers[owner] = (answer: answer, links: const []);
     return const [];
   }
 

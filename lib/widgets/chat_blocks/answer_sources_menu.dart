@@ -198,7 +198,13 @@ class _SourceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
-    final status = source.retrieved ? (source.cited ? '已读并引用' : '已读取') : '仅引用';
+    final reuse = source.reusedAt?.toLocal();
+    final status = source.retrieved
+        ? (source.cited ? '已读并引用' : '已读取')
+        : reuse == null
+            ? '仅引用'
+            : '${source.cited ? '复用' : '历史摘录'} · '
+                '${reuse.year}年${reuse.month}月${reuse.day}日读取';
     return WebSourceTile(
       destination: source.uri,
       title: source.title,
@@ -206,7 +212,7 @@ class _SourceRow extends StatelessWidget {
       iconUri: source.iconUri ?? site.iconUri,
       status: Text(status,
           style: context.uiType(12,
-              color: source.retrieved && source.cited
+              color: source.cited && (source.retrieved || reuse != null)
                   ? spec.workflowSuccess
                   : spec.secondaryText)),
       onOpen: (uri) => Navigator.of(context).pop(uri),

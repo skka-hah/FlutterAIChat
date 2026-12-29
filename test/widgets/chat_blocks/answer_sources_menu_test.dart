@@ -157,6 +157,32 @@ void main() {
     expect(tester.widget<IconButton>(trigger).focusNode!.hasFocus, isTrue);
   });
 
+  testWidgets('a reused source presents the date it was originally read',
+      (tester) async {
+    await pumpAnswer(tester,
+        references: AnswerReferences(sources: [
+          AnswerSource(
+            uri: Uri.https('docs.example.org', '/reference'),
+            title: '资料',
+            cited: true,
+            retrieved: false,
+            reusedAt: DateTime(2026, 12, 28, 12),
+          ),
+          AnswerSource(
+            uri: Uri.https('docs.example.org', '/archive'),
+            title: '历史资料',
+            cited: false,
+            retrieved: false,
+            reusedAt: DateTime(2026, 12, 28, 12),
+          ),
+        ]));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('复用 · 2026年12月28日读取'), findsOneWidget);
+    expect(find.text('历史摘录 · 2026年12月28日读取'), findsOneWidget);
+    expect(find.text('仅引用'), findsNothing);
+  });
+
   testWidgets('source launch failures are visible', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/url_launcher'),

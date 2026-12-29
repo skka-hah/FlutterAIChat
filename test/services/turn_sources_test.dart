@@ -113,6 +113,48 @@ Sources:
     expect(page.cited && page.retrieved, isTrue);
   });
 
+  test('saved evidence dates follow cited pages without implying a fresh read',
+      () {
+    const reused = 'https://example.com/saved';
+    const fresh = 'https://example.com/fresh';
+    const ignored = 'https://example.com/uncited';
+    const oldTurn = 'https://example.com/other-turn';
+    Map<String, Object> source(String url, {int turn = 2}) => {
+          'url': url,
+          'title': '归档网页',
+          'excerpt': '对应的网页摘录',
+          'sourceTurnId': turn,
+          'retrievedAt': '2026-12-28T12:00:00Z',
+        };
+    ChatMessage saved(List<Map<String, Object>> sources, {int turn = 5}) =>
+        tool('search_chat_history', {'range': 'sources', 'sources': sources},
+            turn: turn);
+
+    final result = referencesForTurn(
+      answer: '[1]($reused#topic) [更新]($fresh) [其他]($oldTurn)',
+      turnId: 5,
+      messages: [
+        saved([source(reused), source(fresh), source(ignored)]),
+        saved([source(oldTurn)], turn: 4),
+        tool('fetch_webpage', {
+          'url': fresh,
+          'finalUrl': 'https://example.com/fresh-v2',
+          'processedContent': '本轮读取内容',
+        }),
+      ],
+    );
+    expect(result.sources.map((entry) => entry.uri.toString()),
+        ['$reused#topic', fresh, oldTurn, ignored]);
+    expect(result.sources.first.title, '归档网页');
+    expect(result.sources.first.reusedAt, DateTime.utc(2026, 12, 28, 12));
+    expect(result.sources.first.retrieved, isFalse);
+    expect(result.sources[1].retrieved, isTrue);
+    expect(result.sources[1].reusedAt, isNull);
+    expect(result.sources[2].reusedAt, isNull);
+    expect(result.sources[3].cited, isFalse);
+    expect(result.sources[3].reusedAt, DateTime.utc(2026, 12, 28, 12));
+  });
+
   test('prefers page then homepage icons for the same origin and turn', () {
     const a = 'https://a.example.org';
     const b = 'https://b.example.org';
