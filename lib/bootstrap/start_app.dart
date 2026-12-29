@@ -16,6 +16,7 @@ import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/models/llm/llm_factory.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
@@ -62,6 +63,7 @@ import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/delegate_readonly_tool_handler.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -175,6 +177,13 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     bool ownsExecution() =>
         owner?.phase == AgentRunPhase.running &&
         identical(runManager.mainTurnForGroup(groupId), owner);
+    final deepWikiHandler = kIsWeb || owner == null || groupId <= 0
+        ? null
+        : DeepWikiStructureToolHandler(
+            connection: container.read(deepWikiConnectionProvider),
+            ownerActive: ownsExecution,
+            ownerCancellation: owner.cancellationRequested,
+          );
     final publisher = hostServices.artifactFileStorageService == null
         ? null
         : ArtifactSourcePublisher(
@@ -241,6 +250,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
           ? null
           : CreateArtifactToolHandler.withPublisher(publisher),
       applicationPublisher: publisher,
+      deepWikiStructureHandler: deepWikiHandler,
       delegateReadonlyHandler: owner == null ||
               fileTools == null ||
               groupId <= 0
@@ -272,6 +282,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     );
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
+      isDeepWikiAvailable: deepWikiHandler?.isAvailable,
     );
     final toolCallService = ToolCallService(
       runtimeRegistry: runtimeRegistry,

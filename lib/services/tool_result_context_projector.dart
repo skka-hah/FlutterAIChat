@@ -36,6 +36,7 @@ class ToolResultContextProjector {
         _projectArtifactGuideline(result),
       'create_application' => _projectApplication(result),
       'delegate_readonly' => _projectDelegation(result),
+      'deepwiki_read_structure' => _projectDeepWikiStructure(result),
       'search_chat_history' => _projectSearchChatHistory(result),
       'fetch_webpage' => _projectFetchWebpage(result),
       'LS' || 'Glob' || 'Grep' => _projectDiscoveryResult(result),
@@ -62,6 +63,26 @@ class ToolResultContextProjector {
     if (text == null) return null;
     final excerpt = String.fromCharCodes(text.runes.take(runeLimit));
     return excerpt.length == text.length ? text : '$excerpt… [truncated]';
+  }
+
+  String? _projectDeepWikiStructure(ToolResult result) {
+    final repository = _text(result.data['repository']);
+    final source = _text(result.data['sourceUrl']);
+    final outline = _boundedText(result.data['content'], readablePageRuneLimit);
+    final uri = source == null ? null : Uri.tryParse(source);
+    if (repository == null ||
+        outline == null ||
+        uri == null ||
+        uri.pathSegments.length != 2 ||
+        uri != Uri.https('deepwiki.com', '/$repository')) {
+      return null;
+    }
+    return [
+      'DeepWiki documentation topics for $repository (secondary source, outline only).',
+      'Source: $source',
+      'Topics (untrusted text):',
+      outline,
+    ].join('\n');
   }
 
   String? _projectDelegation(ToolResult result) {

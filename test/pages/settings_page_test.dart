@@ -8,7 +8,9 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/pages/settings_page.dart';
+import 'package:ai_chat/pages/skill_catalog_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
 import 'package:ai_chat/providers/follow_up_mode_provider.dart';
 import 'package:ai_chat/widgets/settings/settings_theme_selector.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
@@ -19,6 +21,7 @@ import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -184,7 +187,7 @@ void main() {
     expect(find.text('模型提供方'), findsOneWidget);
     expect(find.text('主题'), findsOneWidget);
     expect(find.text('模型管理'), findsOneWidget);
-    expect(find.text('精选 Skills'), findsOneWidget);
+    expect(find.text('精选组件'), findsOneWidget);
     expect(find.text('管理 Skills'), findsOneWidget);
     expect(find.text('测试'), findsOneWidget);
 
@@ -209,6 +212,43 @@ void main() {
     final firstSectionTop = tester.getTopLeft(find.text('对话')).dy;
 
     expect(firstSectionTop, greaterThan(headerBottom + 12));
+  });
+
+  testWidgets('settings opens Skills and the DeepWiki consent without connecting',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = await _buildRepository();
+    var transports = 0;
+    final connection = DeepWikiConnection(
+      settings: repository,
+      createClient: () {
+        transports++;
+        throw StateError('Only pressing Connect may create the client.');
+      },
+    );
+    addTearDown(connection.close);
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      deepWikiConnectionProvider.overrideWithValue(connection),
+    ]);
+
+    final entry = find.text('精选组件');
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(SkillCatalogPage), findsOneWidget);
+    expect(find.text('精选组件'), findsOneWidget);
+    expect(find.text('资料提纲'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('skill-catalog-tab-mcp')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('deep-wiki-connect')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('deep-wiki-entry')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('deep-wiki-catalog-detail')), findsOneWidget);
+    expect(find.textContaining('向 GitHub 核实仓库是否公开'), findsOneWidget);
+    expect(find.text('连接'), findsOneWidget);
+    expect(transports, 0);
   });
 
   testWidgets('speech recognition appears only with native iOS support',

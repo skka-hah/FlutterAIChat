@@ -46,6 +46,31 @@ void main() {
       );
     });
 
+    test('DeepWiki needs live permission even when trusted', () async {
+      const definition = ToolDefinition(name: 'deepwiki_read_structure');
+      var available = false;
+      final policy = ToolPolicyService(
+        repository: repository,
+        isDeepWikiAvailable: () async => available,
+      );
+      await policy.trustTool(definition.name);
+      expect((await policy.resolveToolAccess(definition)).isVisibleToPlanner,
+          isFalse);
+      available = true;
+      final connected = await policy.resolveToolAccess(definition);
+      expect(connected.isVisibleToPlanner, isTrue);
+      expect(connected.executionDecision, ToolPolicyDecision.autoRun);
+      await policy.blockTool(definition.name);
+      expect((await policy.resolveToolAccess(definition)).executionDecision,
+          ToolPolicyDecision.blocked);
+      await policy.unblockTool(definition.name);
+      available = false;
+      expect((await policy.resolveToolAccess(definition)).isVisibleToPlanner,
+          isFalse);
+      expect((await service.resolveToolAccess(definition)).isVisibleToPlanner,
+          isFalse);
+    });
+
     test('balanced mode requires confirmation for side-effect tools', () async {
       const reminderTool = ToolDefinition(
         name: 'create_reminder',

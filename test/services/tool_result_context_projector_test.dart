@@ -46,6 +46,36 @@ void main() {
     );
   });
 
+  test('DeepWiki receipts retain the bounded outline and its canonical source',
+      () {
+    const tool = 'deepwiki_read_structure';
+    const source = 'https://deepwiki.com/flutter/flutter';
+    final data = {
+      'repository': 'flutter/flutter',
+      'sourceUrl': source,
+      'content': '- Overview\n- Repository Structure${'文' * 3000}tail',
+      'session': 'unrelated transport data',
+    };
+    final receipt = project(tool, data);
+    expect(receipt, contains('secondary source, outline only'));
+    expect(receipt, contains('Source: $source'));
+    expect(receipt, contains('- Repository Structure'));
+    expect(receipt, endsWith('… [truncated]'));
+    expect(receipt, isNot(contains('tail')));
+    expect(receipt, isNot(contains('unrelated transport data')));
+    expect(project(tool, {...data, 'sourceUrl': 'https://example.org/other'}),
+        isNot(contains('- Repository Structure')));
+    final failed = const ToolResultContextProjector().projectToContextText(
+      ToolResult(
+          toolName: tool,
+          status: ToolExecutionStatus.failure,
+          errorMessage: 'deepwiki_revoked',
+          data: data),
+    );
+    expect(failed, contains('deepwiki_revoked'));
+    expect(failed, isNot(contains(source)));
+  });
+
   test('Read distinguishes a page, a clipped final line and empty input', () {
     String page(List<String> lines, int start, int total) => project('Read', {
           'filePath': '/notes',

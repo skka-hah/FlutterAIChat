@@ -13,6 +13,7 @@ import 'handlers/create_calendar_event_tool_handler.dart';
 import 'handlers/create_artifact_tool_handler.dart';
 import 'handlers/create_artifact_guideline_tool_handler.dart';
 import 'handlers/create_reminder_tool_handler.dart';
+import 'handlers/deep_wiki_structure_tool_handler.dart';
 import 'handlers/delete_tool_handler.dart';
 import 'handlers/delegate_readonly_tool_handler.dart';
 import 'handlers/edit_tool_handler.dart';
@@ -43,6 +44,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   ArtifactSourcePublisher? applicationPublisher,
   bool? applicationPlatformSupported,
   DelegateReadonlyToolHandler? delegateReadonlyHandler,
+  DeepWikiStructureToolHandler? deepWikiStructureHandler,
 }) {
   // Omit both handlers at the registry boundary so a stale call also cannot
   // execute without a supported host, a policy source and local storage.
@@ -69,6 +71,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   return ToolRuntimeRegistry(
     handlers: [
       if (delegateReadonlyHandler != null) delegateReadonlyHandler,
+      if (deepWikiStructureHandler != null) deepWikiStructureHandler,
       if (createArtifactGuidelineHandler != null)
         createArtifactGuidelineHandler,
       if (createArtifactHandler != null) createArtifactHandler,

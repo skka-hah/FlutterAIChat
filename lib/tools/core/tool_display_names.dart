@@ -11,6 +11,8 @@ String resolveToolDisplayName(String toolName) {
       return '搜索图片';
     case 'fetch_webpage':
       return '读取网页';
+    case 'deepwiki_read_structure':
+      return '读取仓库文档目录';
     case 'LS':
       return '列出目录';
     case 'Glob':

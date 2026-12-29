@@ -14,9 +14,11 @@ import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
 import '../providers/model_recommendation_provider.dart';
 import '../providers/chat_model_selection_provider.dart';
+import '../providers/deep_wiki_connection_provider.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
 import '../widgets/settings/chat_preferences_panel.dart';
+import '../widgets/settings/deep_wiki_catalog_panel.dart';
 import '../widgets/settings/skill_install_sheet.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
@@ -254,9 +256,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Future<void> _openSkillCatalog() async {
+  Future<void> _openComponentCatalog() async {
     final installer = ref.read(skillInstallerServiceProvider);
     final repository = ref.read(appSettingsRepositoryProvider);
+    final deepWiki = ref.read(deepWikiConnectionProvider);
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => SkillCatalogPage(
         loadState: installer.bundledState,
@@ -271,6 +274,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onSetEnabled: (id, enabled) async {
           await _toggleSkill(id, enabled);
         },
+        mcpPanel: DeepWikiCatalogPanel(
+          loadConnected: deepWiki.isConnected,
+          onConnect: deepWiki.connect,
+          onDisconnect: deepWiki.disconnect,
+        ),
       ),
     ));
   }
@@ -528,10 +536,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     children: [
                       if (!kIsWeb)
                         SettingsRow(
-                          title: '精选 Skills',
+                          title: '精选组件',
                           leading: const Icon(Icons.storefront_outlined),
                           trailing: const SizedBox.shrink(),
-                          onTap: _openSkillCatalog,
+                          onTap: _openComponentCatalog,
                         ),
                       SettingsRow(
                         title: '管理 Skills',

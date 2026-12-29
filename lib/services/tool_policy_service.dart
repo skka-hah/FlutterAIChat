@@ -2,6 +2,7 @@ import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_definition.dart';
 import '../models/tool/tool_policy.dart';
 import '../repositories/app_settings_repository.dart';
+import '../tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'image_generation_config_resolver.dart';
 import '../utils/logger.dart';
 
@@ -10,9 +11,12 @@ class ToolPolicyService {
 
   ToolPolicyService({
     required AppSettingsRepository repository,
-  }) : _repository = repository;
+    Future<bool> Function()? isDeepWikiAvailable,
+  })  : _repository = repository,
+        _isDeepWikiAvailable = isDeepWikiAvailable;
 
   final AppSettingsRepository _repository;
+  final Future<bool> Function()? _isDeepWikiAvailable;
 
   Future<ToolExecutionMode> getExecutionMode() async {
     final storedName = await _repository.getToolExecutionModeName();
@@ -66,6 +70,10 @@ class ToolPolicyService {
         tool,
         ToolPolicyDecision.blocked,
       );
+    }
+    if (tool.name == DeepWikiStructureToolHandler.name &&
+        await _isDeepWikiAvailable?.call() != true) {
+      return _buildToolAccess(tool, ToolPolicyDecision.blocked);
     }
 
     // Image discovery uses the configured search provider, independently

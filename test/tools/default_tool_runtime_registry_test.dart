@@ -16,6 +16,7 @@ import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/session_runtime_marker.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
@@ -23,6 +24,7 @@ import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -173,6 +175,29 @@ void main() {
       definitions.map((item) => item.name),
       contains('generate_image'),
     );
+  });
+
+  test('DeepWiki requires host registration and is excluded from Web',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final connection = DeepWikiConnection(
+        settings: AppSettingsRepository(await SharedPreferences.getInstance(),
+            localDefaultsLoader: () async => null));
+    addTearDown(connection.close);
+    final executor = ToolExecutor(chatStorage: _FakeChatStorage());
+    final missing = buildDefaultToolRuntimeRegistry(toolExecutor: executor);
+    expect(missing.findHandler(DeepWikiStructureToolHandler.name), isNull);
+
+    final handler = DeepWikiStructureToolHandler(connection: connection);
+    final registry = buildDefaultToolRuntimeRegistry(
+        toolExecutor: executor, deepWikiStructureHandler: handler);
+    expect(
+        registry.findHandler(DeepWikiStructureToolHandler.name), same(handler));
+    expect(
+        registry.getDefinitionsForPlatform('android').map((tool) => tool.name),
+        contains(DeepWikiStructureToolHandler.name));
+    expect(registry.getDefinitionsForPlatform('web').map((tool) => tool.name),
+        isNot(contains(DeepWikiStructureToolHandler.name)));
   });
 
   test(
