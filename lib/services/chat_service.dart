@@ -15,6 +15,10 @@ class ChatConfig {
   final LLMConfig? runtimeConfigOverride;
   final LLMConfig? sideRuntimeConfigOverride;
 
+  /// An explicit auxiliary binding could not be resolved. Skip these requests
+  /// instead of routing conversation data to the primary or global model.
+  final bool sideModelUnavailable;
+
   /// Optional side-model memory scope owned by this execution.
   final MemorySession? memory;
 
@@ -36,6 +40,7 @@ class ChatConfig {
     this.promptLocale = PromptLocale.english,
     this.runtimeConfigOverride,
     this.sideRuntimeConfigOverride,
+    this.sideModelUnavailable = false,
     this.memory,
     this.onPlannerRuntimeStream,
     this.onPlannerInterrupted,

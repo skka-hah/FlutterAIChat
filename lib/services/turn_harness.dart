@@ -14,6 +14,7 @@ import '../models/chat/chat_attachment.dart';
 import '../models/chat_message.dart';
 import '../models/chat/send_message_request.dart';
 import '../models/chat_turn.dart';
+import '../models/session/turn_model_binding.dart';
 import '../models/interaction/ask_user_question_request.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/interaction/ask_user_question_response.dart';
@@ -296,6 +297,7 @@ class TurnHarness {
           trustTool: trustTool,
           currentTurnEvents: currentTurnEvents,
           sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
+          sideModelUnavailable: config.sideModelUnavailable,
           onExecutionStarted: (
               {required invocation, required toolAccess}) async {
             final toolPayload = _buildToolInvocationPayload(
@@ -1123,10 +1125,13 @@ class TurnHarness {
         : (Map<String, dynamic>.from(decision.providerState)..remove(runtimeKey));
     if (nextProviderState != null &&
         runtime is Map &&
-        runtime[updatesKey] is Map) {
+        (runtime[TurnModelBinding.key] is Map || runtime[updatesKey] is Map)) {
       nextProviderState[runtimeKey] = {
-        updatesKey: runtime[updatesKey],
-        if (runtime[WebLookupBudget.runtimeKey] is Map)
+        if (runtime[TurnModelBinding.key] is Map)
+          TurnModelBinding.key: runtime[TurnModelBinding.key],
+        if (runtime[updatesKey] is Map) updatesKey: runtime[updatesKey],
+        if (runtime[updatesKey] is Map &&
+            runtime[WebLookupBudget.runtimeKey] is Map)
           WebLookupBudget.runtimeKey: runtime[WebLookupBudget.runtimeKey],
       };
     }

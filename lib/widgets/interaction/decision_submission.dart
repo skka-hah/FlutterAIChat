@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:flutter/material.dart';
@@ -12,9 +13,13 @@ class DecisionSubmission {
   final ValueChanged<DecisionSubmission> _changed;
   String? _action;
   String? _error;
+  bool _modelUnavailable = false;
 
   /// A safe, local message until retry, without exposing backend details.
   String? get error => _error;
+
+  /// Enables an explicit end action when the original model cannot resume.
+  bool get modelUnavailable => _modelUnavailable;
 
   /// The explicit action waiting for a response, if any.
   String? get action => _action;
@@ -28,10 +33,16 @@ class DecisionSubmission {
   }) async {
     if (_action != null || !context.mounted) return;
     _error = null;
+    if (action != 'cancel') _modelUnavailable = false;
     _action = action;
     _changed(this);
     try {
       await submit();
+    } on PendingTurnModelUnavailable catch (error) {
+      if (context.mounted) {
+        _error = error.message;
+        _modelUnavailable = true;
+      }
     } catch (_) {
       if (context.mounted) _error = failure;
     } finally {

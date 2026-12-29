@@ -133,6 +133,7 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
     }
 
     final canCancel = interaction?.actions.contains('cancel') ?? false;
+    final canEndLocalTurn = message != null && _submission.modelUnavailable;
     final showText = allowCustom && (hasOther || question.options.isEmpty);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -244,6 +245,22 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
                 child: _pendingAction == 'cancel'
                     ? const _SubmittingLabel('取消中')
                     : const Text('取消问答'),
+              ),
+            if (canEndLocalTurn)
+              TextButton(
+                onPressed: _submitting
+                    ? null
+                    : () => _submission.run(
+                          context,
+                          'cancel',
+                          () => ref
+                              .read(chatControllerProvider)
+                              .cancelToolInvocation(message),
+                          failure: '无法结束本轮，请重试',
+                        ),
+                child: _pendingAction == 'cancel'
+                    ? const _SubmittingLabel('结束中')
+                    : const Text('结束本轮'),
               ),
             FilledButton(
               onPressed: _submitting || !isCurrentQuestionAnswered

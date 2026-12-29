@@ -193,6 +193,15 @@ LLMConfig _config(String model) =>
 
 class _Resolver implements SessionLlmConfigResolver {
   @override
+  Future<LLMConfig?> resolveSideIfAvailable(
+      SessionRuntimeConfig runtimeConfig) async {
+    if (runtimeConfig.modelIdForSlot(SessionRuntimeSlot.side) == 'deleted') {
+      return null;
+    }
+    return resolve(runtimeConfig, slot: SessionRuntimeSlot.side);
+  }
+
+  @override
   Future<LLMConfig> resolve(SessionRuntimeConfig runtimeConfig,
       {SessionRuntimeSlot slot = SessionRuntimeSlot.primary}) async {
     final model = runtimeConfig.modelIdForSlot(slot);

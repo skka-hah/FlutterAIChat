@@ -2904,6 +2904,7 @@ class _QueuedToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {

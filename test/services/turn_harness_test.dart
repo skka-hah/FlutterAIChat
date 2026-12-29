@@ -5428,6 +5428,7 @@ class _FakeToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
@@ -5468,6 +5469,7 @@ class _SequencedToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
@@ -5510,6 +5512,7 @@ class _ThrowingToolCallService extends ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {

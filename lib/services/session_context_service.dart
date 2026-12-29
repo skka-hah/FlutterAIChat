@@ -494,7 +494,9 @@ class SessionContextService {
           currentTurnTranscript: currentTurnTranscript,
           config: config,
         );
-    if (!state.budgetEvaluation.shouldCompact || state.deferActiveCompaction) {
+    if (!state.budgetEvaluation.shouldCompact ||
+        state.deferActiveCompaction ||
+        config.sideModelUnavailable) {
       return null;
     }
 

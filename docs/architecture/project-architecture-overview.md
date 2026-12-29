@@ -41,7 +41,7 @@ Android 两个产品有独立应用 ID、私有存储和系统授权。公共 Ac
 | --- | --- |
 | 产品 | 可装配的后端、平台宿主、服务与交付渠道。Standard 的依赖闭包不得包含 Labs |
 | 会话 | 后端绑定、[模型运行配置](../../lib/services/session_runtime_config_service.dart)、历史、摘要、队列和草稿 |
-| 本地轮次与执行尝试 | `turnId` 标记持久化轮次，`runId` 区分执行尝试。迟到的回调不得修改新的执行或其他会话 |
+| 本地轮次与执行尝试 | `turnId` 标记持久化轮次和原模型绑定，`runId` 区分执行尝试。启动仅恢复有事件和步骤支持的本地交互。迟到的回调不得修改新的执行或其他会话 |
 | 工作区与全局资产 | [文件沙盒](file-sandbox-architecture.md)管理工作区、记忆和技能。共享目录不授予其他会话的历史访问权 |
 | HTML 成果 | `create_visualization` 在消息中展示。`create_application` 保存后由用户打开，数据按实例隔离。宿主校验声明、前台归属和用户确认，脚本不能调用 DSH |
 | 排障与回归 | [日志](logging.md)记录运行过程。[CI 回归清单](../ci/README.md)将历史故障关联到实际执行的断言 |

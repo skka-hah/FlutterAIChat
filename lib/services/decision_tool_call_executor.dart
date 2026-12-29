@@ -720,6 +720,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           invocation: invocation,
           currentTurnEvents: currentTurnEvents,
           sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
+          sideModelUnavailable: config.sideModelUnavailable,
           localAgentExecution: localAgentExecution,
           onExecutionStarted: (
               {required invocation, required toolAccess}) async {

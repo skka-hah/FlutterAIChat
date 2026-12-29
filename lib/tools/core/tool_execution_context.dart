@@ -49,6 +49,9 @@ class ToolExecutionContext {
   /// Optional side-task runtime override forwarded from session runtime.
   final LLMConfig? sideRuntimeConfigOverride;
 
+  /// A side model was configured but cannot be used for this execution.
+  final bool sideModelUnavailable;
+
   /// Present when a bound local planner supplied the current tool call.
   final LocalAgentToolExecution? localAgentExecution;
 
@@ -63,6 +66,7 @@ class ToolExecutionContext {
     this.cwd = '/',
     this.workspace,
     this.sideRuntimeConfigOverride,
+    this.sideModelUnavailable = false,
     this.localAgentExecution,
   })  : arguments = Map<String, dynamic>.unmodifiable(arguments),
         history = List<ChatMessage>.unmodifiable(history),

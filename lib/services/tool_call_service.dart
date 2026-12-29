@@ -81,6 +81,7 @@ class ToolCallService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) {
@@ -91,6 +92,7 @@ class ToolCallService {
       turnId: turnId,
       currentTurnEvents: currentTurnEvents,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable: sideModelUnavailable,
       localAgentExecution: localAgentExecution,
       onExecutionStarted: onExecutionStarted,
     );

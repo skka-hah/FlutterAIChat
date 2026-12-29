@@ -18,6 +18,7 @@ import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
+import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
@@ -581,6 +582,7 @@ void main() {
         providerId: 'session-provider',
         modelId: 'session-model',
         providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        sideModelId: 'removed-side-model',
       );
 
       await container.read(chatSendCoordinatorProvider).sendMessage(
@@ -599,6 +601,135 @@ void main() {
           'https://session.example/v1/chat/completions');
       expect(runtimeOverride?.model, 'session-model');
       expect(runtimeOverride?.apiStyle, ApiStyle.chatCompletions);
+      expect(harness.recordedConfigs.single.sideModelUnavailable, isTrue);
+      expect(harness.recordedConfigs.single.sideRuntimeConfigOverride, isNull);
+    });
+
+    test('a failed image turn does not claim that the model accepts images',
+        () async {
+      final storage = _createTestDatabaseHelper();
+      final harness = _FakeTurnHarness(
+        databaseHelper: storage,
+        events: const [],
+        runTurnFailureCode: 'planner_request_failed',
+      );
+      final settings = await _createSettingsRepository(
+        defaultProviderId: _boundProvider.id,
+        defaultModelId: 'original',
+        providers: [_boundProvider],
+      );
+      final container = await _createContainer(
+          databaseHelper: storage, harness: harness, settingsRepository: settings);
+      addTearDown(container.dispose);
+      final id = await storage.insertGroup(ChatGroup(title: 'group'));
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: id, title: 'group');
+      container.read(currentSessionRuntimeConfigProvider.notifier).state =
+          _boundRuntime(id);
+      await container.read(chatSendCoordinatorProvider).sendMessageRequest(
+            SendMessageRequest(
+              text: '分析这张图',
+              allowUnsupportedImageInputAttempt: true,
+              attachments: [
+                ChatAttachment.image(
+                  localId: 'photo',
+                  fileName: 'photo.png',
+                  mimeType: 'image/png',
+                  status: ChatAttachmentStatus.ready,
+                ),
+              ],
+            ),
+            scheduleAutoSummary: () {},
+            cancelActiveStream: () {},
+          );
+      expect((await storage.getTurnsByGroup(id)).single.status,
+          ChatTurnStatus.failed);
+      expect(await settings.getRuntimeImageInputSupport(
+          providerId: _boundProvider.id, modelId: 'original'), isNull);
+    });
+
+    test('a pending confirmation checks and uses the original model binding',
+        () async {
+      final storage = _createTestDatabaseHelper();
+      final harness = _FakeTurnHarness(
+        databaseHelper: storage,
+        events: const [],
+        resumeAfterConfirmationFinalStatus: ChatTurnStatus.completed,
+      );
+      final settings = await _createSettingsRepository(
+        defaultProviderId: _boundProvider.id,
+        defaultModelId: 'original',
+        providers: [_boundProvider],
+      );
+      final container = await _createContainer(
+          databaseHelper: storage, harness: harness, settingsRepository: settings);
+      addTearDown(container.dispose);
+      final id = await storage.insertGroup(ChatGroup(title: 'group'));
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: id, title: 'group');
+      final selection =
+          container.read(currentSessionRuntimeConfigProvider.notifier);
+      selection.state = _boundRuntime(id);
+      final coordinator = container.read(chatSendCoordinatorProvider);
+      await coordinator.sendMessage(
+        '提醒我开会',
+        scheduleAutoSummary: () {},
+        cancelActiveStream: () {},
+      );
+      final turn = harness.recordedTurns.single;
+      final ledger = ChatTurnRepository(storage);
+      await ledger.markAwaitingToolConfirmation(turn.id!);
+      final message = ChatMessage(
+        text: '请确认执行工具：创建提醒',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.actionConfirmation,
+        payloadJson: {
+          'toolName': 'create_reminder',
+          'arguments': {'title': '开会'},
+          'status': 'awaitingConfirmation',
+          'summary': '请确认执行工具：创建提醒',
+          'requiresConfirmation': true,
+          'agentTurnId': turn.id,
+        },
+      );
+      message.id = await storage.insertMessage(message, id);
+      selection.state = _boundRuntime(id).copyWith(
+        modelId: 'replacement',
+        reasoningEffort: 'low',
+      );
+      await settings.saveProvider(
+        LlmProviderConfig(
+          id: _boundProvider.id,
+          name: _boundProvider.name,
+          apiKey: _boundProvider.apiKey,
+          baseUrl: 'https://changed.example/v1/responses',
+          apiStyle: _boundProvider.apiStyle,
+          models: _boundProvider.models,
+        ),
+      );
+      await expectLater(
+        coordinator.confirmToolInvocation(message, trustTool: true),
+        throwsA(isA<PendingTurnModelUnavailable>()),
+      );
+      expect(harness.resumeAfterConfirmationInvocations, isEmpty);
+      expect((await ledger.getTurn(turn.id!))?.status,
+          ChatTurnStatus.awaitingToolConfirmation);
+      expect(container.read(chatSendStateProvider).phase,
+          ChatSendPhase.awaitingConfirmation);
+
+      await settings.saveProvider(_boundProvider);
+      await coordinator.confirmToolInvocation(message);
+
+      expect(harness.resumeAfterConfirmationInvocations, hasLength(1));
+      expect(harness.resumeConfigs.single.runtimeConfigOverride?.model,
+          'original');
+      expect(
+        harness.resumeConfigs.single.runtimeConfigOverride?.sessionReasoningEffort,
+        'high',
+      );
+      expect(selection.state?.modelId, 'replacement');
+      expect(turn.providerStateJson.toString(), isNot(contains('key-secret')));
     });
 
     test('persists current session provider style onto created turn', () async {
@@ -2283,6 +2414,26 @@ Future<AppSettingsRepository> _createSettingsRepository({
   );
 }
 
+const _boundProvider = LlmProviderConfig(
+  id: 'bound',
+  name: 'Bound',
+  apiKey: 'key-secret',
+  baseUrl: 'https://bound.example/v1/responses',
+  apiStyle: ApiStyle.responses,
+  models: [
+    LlmProviderModel(id: 'original', name: 'Original'),
+    LlmProviderModel(id: 'replacement', name: 'Replacement'),
+  ],
+);
+
+SessionRuntimeConfig _boundRuntime(int id) => SessionRuntimeConfig(
+      groupId: id,
+      providerId: _boundProvider.id,
+      modelId: 'original',
+      providerStyle: ChatTurnProviderStyle.openaiResponses,
+      reasoningEffort: 'high',
+    );
+
 Future<void> _waitForSendPhase(
   ProviderContainer container,
   ChatSendPhase phase,
@@ -2308,6 +2459,7 @@ class _FakeTurnHarness extends TurnHarness {
   final List<ChatEvent> events;
   final List<ChatTurn> recordedTurns = [];
   final List<ChatConfig> recordedConfigs = [];
+  final List<ChatConfig> resumeConfigs = [];
   final Completer<void>? afterEventsGate;
   final String? runTurnFailureCode;
   final List<ChatEvent> resumeAfterConfirmationEvents;
@@ -2383,6 +2535,7 @@ class _FakeTurnHarness extends TurnHarness {
     bool trustTool = false,
   }) async* {
     resumeAfterConfirmationInvocations.add(invocation);
+    resumeConfigs.add(config);
     for (final event in resumeAfterConfirmationEvents) {
       yield ChatEvent(
         turnId: turnId,

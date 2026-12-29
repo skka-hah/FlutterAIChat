@@ -104,12 +104,10 @@ void main() {
         sideProviderId: 'images',
         sideModelId: imageId,
         reasoningEffort: 'high');
-    final side = await resolver.resolve(old, slot: SessionRuntimeSlot.side);
-    expect(side.model, chatId);
-    expect(side.sessionReasoningEffort, isNull);
-    expect(side.additionalConfig['llm.runtime_slot'], 'side');
-    expect(
-        side.additionalConfig['llm.selected_model_supports_image_input'], true);
+    expect(await resolver.resolveSideIfAvailable(old), isNull);
+    expect(await resolver.resolveSideIfAvailable(
+        old.copyWith(sideModelId: 'removed-model')), isNull);
+    expect((await resolver.resolve(old)).model, chatId);
     await expectLater(
         resolver.resolve(old.copyWith(providerId: 'images', modelId: imageId)),
         throwsStateError);

@@ -103,6 +103,9 @@ Your entire response must be plain text and follow this structure exactly:
     required List<ChatMessage> historicalMessages,
     ChatConfig? config,
   }) async {
+    if (config?.sideModelUnavailable == true) {
+      throw StateError('辅助模型不可用，请重新选择会话模型后再试');
+    }
     final generator = _resolveGenerator(config);
     final summaryPromptMessages = [
         ChatMessage(

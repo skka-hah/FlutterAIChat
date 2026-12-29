@@ -44,6 +44,7 @@ class ToolOrchestratorService {
     String? turnId,
     List<ChatEvent> currentTurnEvents = const <ChatEvent>[],
     LLMConfig? sideRuntimeConfigOverride,
+    bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
@@ -185,6 +186,7 @@ class ToolOrchestratorService {
       cwd: resolvedWorkspace?.fileRoot ?? '/',
       workspace: resolvedWorkspace,
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable: sideModelUnavailable,
       localAgentExecution: localAgentExecution,
     );
     Logger.i(

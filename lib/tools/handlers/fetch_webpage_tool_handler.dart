@@ -114,7 +114,9 @@ class FetchWebpageToolHandler extends ToolHandler {
     return _webpageFetcher(
       groupId: context.groupId,
       url: context.arguments['url'] as String,
-      prompt: context.arguments['prompt'] as String? ?? '',
+      prompt: context.sideModelUnavailable
+          ? ''
+          : context.arguments['prompt'] as String? ?? '',
       sideRuntimeConfigOverride: context.sideRuntimeConfigOverride,
     );
   }

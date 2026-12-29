@@ -16,16 +16,9 @@ class SessionLlmConfigResolver {
     SessionRuntimeSlot slot = SessionRuntimeSlot.primary,
   }) async {
     final providers = await _settingsRepository.getProviders();
-    var (provider, model) = _modelForSlot(providers, runtimeConfig, slot);
+    final (provider, model) = _modelForSlot(providers, runtimeConfig, slot);
     if (!_settingsRepository.canUseModelForChat(provider, model)) {
-      if (slot == SessionRuntimeSlot.primary) {
-        throw StateError('当前模型不适用于对话，请切换模型');
-      }
-      (provider, model) =
-          _modelForSlot(providers, runtimeConfig, SessionRuntimeSlot.primary);
-      if (!_settingsRepository.canUseModelForChat(provider, model)) {
-        throw StateError('当前模型不适用于对话，请切换模型');
-      }
+      throw StateError('当前模型不适用于对话，请切换模型');
     }
     final apiStyle = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
@@ -54,6 +47,17 @@ class SessionLlmConfigResolver {
         ),
       },
     );
+  }
+
+  /// An explicitly bound side model can disappear independently of the
+  /// primary model. Callers must skip auxiliary requests on a null result.
+  Future<LLMConfig?> resolveSideIfAvailable(
+      SessionRuntimeConfig runtimeConfig) async {
+    try {
+      return await resolve(runtimeConfig, slot: SessionRuntimeSlot.side);
+    } on StateError {
+      return null;
+    }
   }
 
   (LlmProviderConfig, LlmProviderModel) _modelForSlot(
