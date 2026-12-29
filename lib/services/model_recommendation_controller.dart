@@ -128,12 +128,12 @@ class ModelRecommendationController extends ChangeNotifier {
         _createClient = createClient;
 
   static final _interactiveBudget = ModelRecommendationBudget(
-    timeLimit: const Duration(seconds: 45),
+    timeLimit: const Duration(seconds: 85),
     requestTimeout: const Duration(seconds: 20),
     maxCatalogPages: 4,
-    maxSearches: 1,
-    maxPagesRead: 2,
-    maxRecommendations: 3,
+    maxSearches: 3,
+    maxPagesRead: 5,
+    maxRecommendations: modelRecommendationLineupLimit,
   );
 
   final AppSettingsRepository _repository;

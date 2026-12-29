@@ -246,16 +246,19 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
     for (final choice in (json['recommendations'] as List).whereType<Map>()) {
       final id = choice['modelId'];
       if (id is! String || !byId.containsKey(id)) continue;
-      final role = switch (choice['role']) {
-        'primary' => '主模型候选',
-        'side' => '辅助模型候选',
-        'imageGeneration' => '生图候选',
-        _ => '推荐',
-      };
+      final family = choice['family'];
       final reason = choice['reason'];
-      final note = reason is String ? '$role · $reason' : role;
-      summaries.update(id, (previous) => '$previous\n$note',
-          ifAbsent: () => note);
+      final roles = (choice['roles'] as List).map((role) => switch (role) {
+            'primary' => '主模型候选',
+            'side' => '辅助模型候选',
+            'imageGeneration' => '生图候选',
+            _ => '推荐',
+          });
+      summaries[id] = [
+        if (family is String && family.isNotEmpty) family,
+        roles.isEmpty ? '用途待核实' : roles.join(' / '),
+        if (reason is String && reason.isNotEmpty) reason,
+      ].join(' · ');
     }
     for (final id in summaries.keys.toList()) {
       final features = facts[id];
@@ -288,7 +291,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
           Text(
             summaries.isEmpty
                 ? '暂无推荐 · ${byId.length} 个目录模型'
-                : '${summaries.length} 个推荐优先显示 · ${byId.length} 个目录模型',
+                : '${summaries.length} 个推荐模型 · ${byId.length} 个目录模型',
             style: context.uiType(14, weight: FontWeight.w500),
           ),
         if (status != null) Text(status, style: context.captionStyle),

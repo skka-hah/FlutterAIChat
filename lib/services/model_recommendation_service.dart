@@ -8,6 +8,9 @@ import '../tools/handlers/submit_model_recommendation_tool_handler.dart';
 import 'llm_model_discovery_service.dart';
 import 'model_profile_resolver.dart';
 
+/// Maximum distinct model IDs requested by the standard recommendation flow.
+const modelRecommendationLineupLimit = 12;
+
 /// Caller-selected limits for one headless attempt.
 class ModelRecommendationBudget {
   ModelRecommendationBudget({
@@ -100,24 +103,25 @@ class ModelRecommendationTask {
     final entries = {for (final model in _models) model['modelId']: model};
     final recommendations = <Map<String, Object?>>[];
     final observations = <Map<String, Object?>>[];
-    if (!_validateRecommendations(
-          arguments['recommendations'],
-          entries,
-          evidenceIds,
-          maxRecommendations,
-          recommendations,
-        ) ||
-        !_validateObservations(
+    if (!_validateObservations(
           arguments['observations'],
           entries,
           evidenceIds,
           observations,
+        ) ||
+        !_validateRecommendations(
+          arguments['recommendations'],
+          entries,
+          evidenceIds,
+          maxRecommendations,
+          observations,
+          recommendations,
         )) {
       return const ToolResult(
         toolName: tool,
         status: ToolExecutionStatus.failure,
         errorMessage: 'invalid_model_recommendation',
-        summary: '推荐报告引用了无效的模型、能力字段或证据。请核对目录和已读取的证据。',
+        summary: '请核对模型 ID、角色、能力字段和证据，每个模型 ID 只能提交一次。',
       );
     }
     return ToolResult(
@@ -221,38 +225,51 @@ class ModelRecommendationTask {
     Map<Object?, Map<String, Object?>> entries,
     Set<String> evidence,
     int limit,
+    List<Map<String, Object?>> observations,
     List<Map<String, Object?>> output,
   ) {
-    if (proposed is! List) return false;
-    var valid = true;
-    final seen = <(String, String)>{};
+    if (proposed is! List || proposed.length > limit) return false;
+    final seen = <String>{};
+    final observedWithoutImageGeneration = {
+      for (final item in observations)
+        if (item
+            case {
+              'modelId': final String modelId,
+              'field': 'image.generation',
+              'value': false,
+            })
+          modelId,
+    };
     for (final item in proposed) {
-      if (output.length == limit) return false;
       if (item
           case {
             'modelId': final String modelId,
-            'role': final String role,
+            'family': final String family,
+            'roles': final List roles,
             'reason': final String reason,
             'evidenceIds': final List sources,
           }
           when entries.containsKey(modelId) &&
-              (role != 'imageGeneration' ||
-                  _declaredBoolean(entries[modelId]!, 'image.generation') !=
-                      false) &&
+              SubmitModelRecommendationToolHandler.hasValidRoles(roles) &&
+              (!roles.contains('imageGeneration') ||
+                  (!observedWithoutImageGeneration.contains(modelId) &&
+                      _declaredBoolean(entries[modelId]!, 'image.generation') !=
+                          false)) &&
               sources.every(evidence.contains) &&
-              seen.add((modelId, role))) {
+              seen.add(modelId)) {
         output.add({
           'modelId': modelId,
-          'role': role,
+          'family': family.trim(),
+          'roles': List<String>.of(roles.cast<String>()),
           'reason': _excerpt(reason, 250),
           'evidenceIds': sources.cast<String>().toSet().toList(),
           'verificationRequired': true,
         });
       } else {
-        valid = false;
+        return false;
       }
     }
-    return valid;
+    return true;
   }
 
   static bool _validateObservations(

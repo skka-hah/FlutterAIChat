@@ -97,7 +97,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     catalog.complete(http.Response(
-      '{"data":[{"id":"analyst"},{"id":"vision-model"}]}',
+      '{"data":[{"id":"analyst"},{"id":"vision-model"},{"id":"luna-model"}]}',
       200,
     ));
     for (var i = 0;
@@ -114,7 +114,8 @@ void main() {
 
     await showPage();
     await openRecommendations();
-    expect(find.textContaining('主模型候选'), findsOneWidget);
+    expect(find.textContaining('主模型候选 / 辅助模型候选'), findsOneWidget);
+    expect(find.textContaining('Luna · 用途待核实'), findsOneWidget);
     await tester.tap(find.text('vision-model'));
     await tester.pumpAndSettle();
     expect((await repository.getProviders()).single.models, hasLength(1));
@@ -467,8 +468,16 @@ http.Response _recommendationDecision(int round) {
                     'recommendations': [
                       {
                         'modelId': 'vision-model',
-                        'role': 'primary',
+                        'family': 'Vision',
+                        'roles': ['primary', 'side'],
                         'reason': '适合本次用途',
+                        'evidenceIds': [],
+                      },
+                      {
+                        'modelId': 'luna-model',
+                        'family': 'Luna',
+                        'roles': [],
+                        'reason': '当前系列候选',
                         'evidenceIds': [],
                       },
                     ],

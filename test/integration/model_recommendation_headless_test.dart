@@ -222,6 +222,121 @@ void main() {
         'existing-model');
   });
 
+  test(
+      'real harness accepts a diverse flat lineup after rejecting a repeated ID',
+      () async {
+    const lineup = [
+      (id: 'gpt-6.3-astra', family: 'Astra', roles: ['primary', 'side']),
+      (id: 'gpt-6.2-sol', family: 'Sol', roles: ['primary']),
+      (id: 'gpt-6.1-terra', family: 'Terra', roles: ['side']),
+      (id: 'gpt-6-luna', family: 'Luna', roles: ['side']),
+      (id: 'gpt-6.3', family: 'GPT', roles: ['primary']),
+      (id: 'gpt-6.2', family: 'GPT', roles: ['primary']),
+      (id: 'gpt-6.1', family: 'GPT', roles: ['side']),
+    ];
+    final modelIds = lineup.map((choice) => choice.id).toList();
+    final catalogIds = [
+      ...modelIds.reversed,
+      'gpt-6.3-2026-09-01',
+      'gpt-6.2-preview',
+      'text-embedding-example',
+    ];
+    final recommendations = [
+      for (final choice in lineup)
+        _choice(
+          modelId: choice.id,
+          family: choice.family,
+          roles: choice.roles,
+          reason: 'A distinct candidate in the provider catalog.',
+        ),
+    ];
+    final before = _settingsSnapshot(preferences);
+    var round = 0;
+    final client = _AttemptClient((request) async {
+      if (request.url.host == 'models.example.org') {
+        return http.Response(
+            jsonEncode({
+              'data': [
+                for (final id in catalogIds) {'id': id},
+              ],
+            }),
+            200);
+      }
+      expect(request.url.host, 'analyst.example.org');
+      final payload = _analystPayload(request);
+      expect(_offeredTools(payload), [_submitTool]);
+      switch (++round) {
+        case 1:
+          for (final id in catalogIds) {
+            expect(request.body, contains(id));
+          }
+          return _toolStream(round, [
+            (
+              id: 'repeated-model',
+              name: _submitTool,
+              arguments: {
+                'recommendations': [
+                  {
+                    ...recommendations.first,
+                    'roles': ['primary']
+                  },
+                  {
+                    ...recommendations.first,
+                    'roles': ['side']
+                  },
+                ],
+                'observations': [],
+              },
+            ),
+          ]);
+        case 2:
+          expect(_toolReceipt(payload, 'repeated-model'),
+              contains('invalid_model_recommendation'));
+          return _toolStream(round, [
+            (
+              id: 'flat-lineup',
+              name: _submitTool,
+              arguments: {
+                'recommendations': recommendations,
+                'observations': [],
+              },
+            ),
+          ]);
+        case 3:
+          expect(_toolReceipt(payload, 'flat-lineup'),
+              isNot(contains('invalid_model_recommendation')));
+          return _finalStream(round, 'I recorded the candidate lineup.');
+        default:
+          fail('Unexpected planner round after the final text');
+      }
+    });
+
+    final result = await runModelRecommendation(
+      repository: repository,
+      provider: _provider,
+      analyst: _analyst,
+      purpose: 'Give me a selection across active model families and versions.',
+      budget: _budget(maxRecommendations: 10),
+      allowWebResearch: false,
+      createClient: () => client,
+    );
+
+    expect(round, 3);
+    expect(result.report.status, ModelRecommendationStatus.complete);
+    expect(result.report.catalog.models.map((model) => model.id), catalogIds);
+    final rows =
+        (result.report.toJson()['recommendations'] as List).cast<Map>();
+    expect(rows, [
+      for (final choice in recommendations)
+        {...choice, 'verificationRequired': true},
+    ]);
+    final actualIds = rows.map((row) => row['modelId']);
+    expect(actualIds, modelIds);
+    expect(actualIds.toSet(), hasLength(7));
+    expect(_settingsSnapshot(preferences), before);
+    expect(client.closed, isTrue);
+  });
+
   test('a separate attempt cannot use evidence from an earlier report',
       () async {
     final before = _settingsSnapshot(preferences);
@@ -517,6 +632,7 @@ void main() {
 
 ModelRecommendationBudget _budget({
   int maxPagesRead = 1,
+  int maxRecommendations = 3,
   Duration timeLimit = const Duration(seconds: 5),
   Duration requestTimeout = const Duration(seconds: 1),
 }) =>
@@ -526,7 +642,7 @@ ModelRecommendationBudget _budget({
       maxCatalogPages: 2,
       maxSearches: 1,
       maxPagesRead: maxPagesRead,
-      maxRecommendations: 3,
+      maxRecommendations: maxRecommendations,
     );
 
 http.Response _catalogResponse() => http.Response(
@@ -597,10 +713,18 @@ String _evidenceId(String receipt) {
   return match!.group(1)!;
 }
 
-Map<String, Object?> _choice({List<String> evidenceIds = const []}) => {
-      'modelId': 'vision-model',
-      'role': 'primary',
-      'reason': 'The catalog documents image input.',
+Map<String, Object?> _choice({
+  String modelId = 'vision-model',
+  String family = 'Vision',
+  List<String> roles = const ['primary'],
+  String reason = 'The catalog documents image input.',
+  List<String> evidenceIds = const [],
+}) =>
+    {
+      'modelId': modelId,
+      'family': family,
+      'roles': roles,
+      'reason': reason,
       'evidenceIds': evidenceIds,
     };
 

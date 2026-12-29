@@ -1,14 +1,26 @@
+import 'dart:convert';
+
+import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
+import 'package:ai_chat/models/llm/llm_provider_config.dart';
+import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_override.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/llm_model_discovery_service.dart';
+import 'package:ai_chat/services/model_recommendation_service.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/submit_model_recommendation_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 const _name = SubmitModelRecommendationToolHandler.toolName;
 const _recommendation = {
   'modelId': 'catalog-model',
-  'role': 'primary',
+  'family': 'Example family',
+  'roles': ['primary', 'side'],
   'reason': 'The catalog declares tool calling.',
   'evidenceIds': <String>[],
 };
@@ -48,7 +60,7 @@ void main() {
     expect(definition.isConcurrencySafe, isFalse);
     expect(
       definition.resolveDescriptionForModel(PromptLocale.chinese),
-      contains('已读页面'),
+      allOf(contains('已读页面'), contains('系列和档位'), contains('只占一行')),
     );
     final schema = definition.toPlannerJsonSchema();
     expect(schema['required'], ['recommendations', 'observations']);
@@ -57,8 +69,13 @@ void main() {
     expect(fields.keys, unorderedEquals(['recommendations', 'observations']));
     final recommendation = fields['recommendations']['items'];
     expect(recommendation['additionalProperties'], isFalse);
-    expect(recommendation['properties']['role']['enum'],
-        ['primary', 'side', 'imageGeneration']);
+    expect(recommendation['required'],
+        ['modelId', 'family', 'roles', 'reason', 'evidenceIds']);
+    expect(recommendation['properties']['family']['type'], 'string');
+    final roles = recommendation['properties']['roles'];
+    expect(roles['type'], 'array');
+    expect(roles.containsKey('minItems'), isFalse);
+    expect(roles['items']['enum'], ['primary', 'side', 'imageGeneration']);
     final observation = fields['observations']['items'];
     expect(observation['additionalProperties'], isFalse);
     expect(observation['properties']['value']['type'], 'boolean');
@@ -114,10 +131,27 @@ void main() {
       {},
       {..._submission, 'final_delivery': true},
       {..._submission, 'recommendations': 'not an array'},
+      for (final invalidRoles in [
+        'primary',
+        ['primary', 'primary'],
+        ['arbitrary_role'],
+      ])
+        {
+          ..._submission,
+          'recommendations': [
+            {..._recommendation, 'roles': invalidRoles},
+          ],
+        },
       {
         ..._submission,
         'recommendations': [
-          {..._recommendation, 'role': 'arbitrary_role'},
+          {..._recommendation, 'family': 'a' * 65}
+        ],
+      },
+      {
+        ..._submission,
+        'recommendations': [
+          {..._recommendation}..remove('family'),
         ],
       },
       {
@@ -178,4 +212,141 @@ void main() {
     ));
     expect(result, same(rejection));
   });
+
+  group('frozen catalog validation', () {
+    late ModelRecommendationTask task;
+
+    setUp(() async {
+      const provider = LlmProviderConfig(
+        id: 'example',
+        name: 'Example',
+        baseUrl: 'https://models.example.org/v1/chat/completions',
+        apiKey: 'test-only-token',
+        apiStyle: ApiStyle.chatCompletions,
+        models: [
+          LlmProviderModel(
+            id: 'luna-small',
+            name: 'Luna Small',
+            capabilityOverride: ModelCapabilityOverride(
+              features:
+                  ModelFeatures(image: ImageModelFeatures(generation: false)),
+            ),
+          ),
+        ],
+      );
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({
+              'data': [
+                for (final modelId in [
+                  'astra-new',
+                  'astra-current',
+                  'sol-reasoning',
+                  'terra-standard',
+                  'luna-small',
+                ])
+                  {'id': modelId},
+              ],
+            }),
+            200,
+          ));
+      addTearDown(client.close);
+      final catalog =
+          await LlmModelDiscoveryService(httpClient: client).discoverCatalog(
+        provider: provider,
+        timeLimit: const Duration(seconds: 2),
+        maxPages: 1,
+      );
+      task = ModelRecommendationTask(
+        provider: provider,
+        catalog: catalog,
+        maxRecommendations: 4,
+      );
+    });
+
+    test('preserves distinct variants, including those with unverified roles',
+        () async {
+      final lineup = [
+        _row('astra-new', family: 'Astra', roles: ['primary', 'side']),
+        _row('astra-current', family: 'Astra'),
+        _row('sol-reasoning', family: 'Sol'),
+        _row('luna-small', family: 'Luna', roles: []),
+      ];
+      final arguments = await handler.normalizeArguments(
+        rawArguments: {'recommendations': lineup, 'observations': []},
+        userMessage: '',
+        history: const [],
+        now: now,
+      );
+      expect(arguments.isValid, isTrue);
+      final result =
+          task.validate(arguments.normalizedArguments, evidenceIds: const {});
+
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.data['recommendations'], [
+        for (final row in lineup) {...row, 'verificationRequired': true},
+      ]);
+    });
+
+    test('rejects duplicate IDs, unknown IDs and lineups above the cap', () {
+      for (final lineup in [
+        [
+          _row('astra-new'),
+          _row('astra-new', roles: ['side'])
+        ],
+        [_row('Astra-new')],
+        [
+          _row('astra-new'),
+          _row('astra-current'),
+          _row('sol-reasoning'),
+          _row('terra-standard'),
+          _row('luna-small'),
+        ],
+      ]) {
+        final result = task.validate({
+          'recommendations': lineup,
+          'observations': [],
+        }, evidenceIds: const {});
+        expect(result.status, ToolExecutionStatus.failure);
+        expect(result.errorMessage, 'invalid_model_recommendation');
+      }
+    });
+
+    test('rejects image generation when catalog or read evidence says false',
+        () {
+      final observation = {..._observation, 'modelId': 'sol-reasoning'};
+      final catalogReject = task.validate({
+        'recommendations': [
+          _row('luna-small', roles: ['imageGeneration'])
+        ],
+        'observations': [],
+      }, evidenceIds: const {});
+      expect(catalogReject.status, ToolExecutionStatus.failure);
+
+      final webReject = task.validate({
+        'recommendations': [
+          _row('sol-reasoning', roles: ['primary', 'imageGeneration']),
+        ],
+        'observations': [observation],
+      }, evidenceIds: const {
+        'page-1'
+      });
+      expect(webReject.status, ToolExecutionStatus.failure);
+
+      final chatOnly = task.validate({
+        'recommendations': [_row('sol-reasoning')],
+        'observations': [observation],
+      }, evidenceIds: const {
+        'page-1'
+      });
+      expect(chatOnly.status, ToolExecutionStatus.success);
+      expect((chatOnly.data['observations'] as List).single['value'], isFalse);
+    });
+  });
 }
+
+Map<String, Object?> _row(
+  String id, {
+  String family = 'Example family',
+  List<String> roles = const ['primary'],
+}) =>
+    {..._recommendation, 'modelId': id, 'family': family, 'roles': roles};

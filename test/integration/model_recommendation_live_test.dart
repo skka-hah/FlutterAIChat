@@ -19,11 +19,18 @@ import '../test_utils/local_test_provider_selector.dart';
 
 const _catalogPageLimit = 4;
 const _requestTimeout = Duration(seconds: 20);
-const _maxRecommendations = 3;
-const _purpose = 'Choose a model for reviewing screenshots in chat and, where '
-    'available, one for generating images. Verify candidate capabilities against '
-    'the provider documentation where available, and leave unsupported or '
-    'uncertain capabilities unknown.';
+const _purpose = 'Build a broad, current app lineup from the supplied catalog. '
+    'Cover the mainstream families available and include actively maintained '
+    'versions or tiers when they serve meaningfully different needs. Consider '
+    'everyday chat, fast or low-cost use, advanced reasoning, multimodal input, '
+    'and image generation or editing where supported. Return one flat row per '
+    'exact catalog model ID, with its family and useful app roles. Skip '
+    'redundant aliases, dated snapshots of an equivalent choice, and retired '
+    'or unrelated endpoints. Prioritize official documentation for important '
+    'capability differences and leave uncertain secondary details unknown.';
+final _modelIdLabel = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.:+/@-]{0,127}$');
+final _familyLabel = RegExp(r'^[A-Za-z0-9][A-Za-z0-9 .+_/-]{0,63}$');
+final _roleLabel = RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$');
 
 void main() {
   final enabled = Platform.environment['RUN_LIVE_MODEL_RECOMMENDATION'] == '1';
@@ -95,6 +102,13 @@ Future<void> _compareBudgets() async {
   final snapshotClock = Stopwatch()..start();
   final frozen = await _capture(provider);
   snapshotClock.stop();
+  final catalogIds = frozen.snapshot.models.map((model) => model.id).toList();
+  final exactCatalogIds = catalogIds.toSet();
+  final privateValues = {
+    provider.apiKey.trim().toLowerCase(),
+    analystProvider.apiKey.trim().toLowerCase(),
+    searchKey.trim().toLowerCase(),
+  };
   final metrics = <Map<String, Object?>>[];
   final previousDebugPrint = debugPrint;
   for (final (name, seconds, maxSearches, maxPagesRead) in [
@@ -117,7 +131,7 @@ Future<void> _compareBudgets() async {
           maxCatalogPages: _catalogPageLimit,
           maxSearches: maxSearches,
           maxPagesRead: maxPagesRead,
-          maxRecommendations: _maxRecommendations,
+          maxRecommendations: modelRecommendationLineupLimit,
         ),
         allowWebResearch: true,
         createClient: () => client,
@@ -132,7 +146,7 @@ Future<void> _compareBudgets() async {
     final sameCatalog = report.catalog.isComplete &&
         listEquals(
           report.catalog.models.map((model) => model.id).toList(),
-          frozen.snapshot.models.map((model) => model.id).toList(),
+          catalogIds,
         );
     expect(sameCatalog, isTrue,
         reason: 'Both budgets must use the same catalog.');
@@ -155,7 +169,9 @@ Future<void> _compareBudgets() async {
     }).length;
     final observationCount = (json['observations']! as List).length;
     final evidenceCount = (json['evidence']! as Map).length;
-    final recommendationCount = (json['recommendations']! as List).length;
+    final recommendations = json['recommendations']! as List;
+    final lineup =
+        _lineupMetrics(recommendations, exactCatalogIds, privateValues);
     final item = <String, Object?>{
       'profile': name,
       'timeLimitSeconds': seconds,
@@ -168,7 +184,9 @@ Future<void> _compareBudgets() async {
       'knownImageGenerationCount': knownImageGeneration,
       'observations': observationCount,
       'readEvidencePages': evidenceCount,
-      'recommendations': recommendationCount,
+      'maxRecommendations': modelRecommendationLineupLimit,
+      'recommendations': recommendations.length,
+      ...lineup,
       'analystRequests': client.analystRequests,
       'analystHttpStatuses': client.analystHttpStatuses,
       'searches': report.searches,
@@ -186,6 +204,8 @@ Future<void> _compareBudgets() async {
           'elapsedMs': snapshotClock.elapsedMilliseconds,
           'pages': frozen.snapshot.pagesRead,
           'models': frozen.snapshot.models.length,
+          'analystModelId':
+              _safeLabel(analystModel.id, _modelIdLabel, privateValues),
           if (analystProvider.id == provider.id)
             'analystListed': frozen.snapshot.models
                 .any((model) => model.id == analystModel.id),
@@ -206,6 +226,74 @@ Future<void> _compareBudgets() async {
     reason:
         'At least one budget must exercise live search and readable evidence.',
   );
+}
+
+Map<String, Object?> _lineupMetrics(
+  List<Object?> recommendations,
+  Set<String> exactCatalogIds,
+  Set<String> privateValues,
+) {
+  expect(recommendations.length,
+      lessThanOrEqualTo(modelRecommendationLineupLimit));
+  final modelIds = <String>{};
+  final familyCounts = <String, ({String name, int count})>{};
+  final lineup = <Map<String, Object?>>[];
+  for (final entry in recommendations) {
+    if (entry
+        case {
+          'modelId': final String modelId,
+          'family': final String family,
+          'roles': final List roles,
+        } when roles.every((role) => role is String)) {
+      expect(exactCatalogIds.contains(modelId), isTrue,
+          reason:
+              'Each recommended ID must exactly match a frozen catalog ID.');
+      expect(modelIds.add(modelId), isTrue,
+          reason: 'A flat lineup may include each model ID only once.');
+      final familyName = family.trim();
+      if (familyName.isNotEmpty) {
+        familyCounts.update(
+          familyName.toLowerCase(),
+          (group) => (name: group.name, count: group.count + 1),
+          ifAbsent: () => (name: familyName, count: 1),
+        );
+      }
+      lineup.add({
+        'modelId': _safeLabel(modelId, _modelIdLabel, privateValues),
+        'family': familyName.isEmpty
+            ? null
+            : _safeLabel(familyName, _familyLabel, privateValues),
+        'roles': [
+          for (final role in roles.cast<String>())
+            _safeLabel(role, _roleLabel, privateValues),
+        ],
+      });
+    } else {
+      fail(
+          'Each recommendation must provide an ID, a family and a roles array.');
+    }
+  }
+  return {
+    'distinctRecommendedModels': modelIds.length,
+    'recommendedFamilyCount': familyCounts.length,
+    'recommendedFamilies': [
+      for (final (:name, :count) in familyCounts.values)
+        {
+          'family': _safeLabel(name, _familyLabel, privateValues),
+          'models': count,
+        },
+    ],
+    'lineup': lineup,
+  };
+}
+
+String _safeLabel(String value, RegExp allowed, Set<String> privateValues) {
+  if (allowed.firstMatch(value)?.group(0) != value ||
+      value.contains('://') ||
+      privateValues.any(value.toLowerCase().contains)) {
+    return '[redacted]';
+  }
+  return value;
 }
 
 LlmLocalDefaults _readDefaults() {
@@ -321,10 +409,13 @@ http.StreamedResponse _catalogResponse(
 class _UsageTotals {
   static final _input = RegExp(r'(?:^| )inputTokens=(\d+)(?: |$)');
   static final _output = RegExp(r'(?:^| )outputTokens=(\d+)(?: |$)');
+  static final _cachedInput = RegExp(r'(?:^| )cachedInputTokens=(\d+)(?: |$)');
   var _inputTokens = 0;
   var _outputTokens = 0;
+  var _cachedInputTokens = 0;
   var _requestsWithInput = 0;
   var _requestsWithOutput = 0;
+  var _requestsWithCachedInput = 0;
 
   void accept(String? line) {
     if (line == null ||
@@ -341,12 +432,19 @@ class _UsageTotals {
       _outputTokens += output;
       _requestsWithOutput++;
     }
+    if (value(_cachedInput) case final cached?) {
+      _cachedInputTokens += cached;
+      _requestsWithCachedInput++;
+    }
   }
 
   Map<String, Object?> toJson() => {
         'reportedInputTokens': _requestsWithInput == 0 ? null : _inputTokens,
         'reportedOutputTokens': _requestsWithOutput == 0 ? null : _outputTokens,
+        'reportedCachedInputTokens':
+            _requestsWithCachedInput == 0 ? null : _cachedInputTokens,
         'requestsWithInputUsage': _requestsWithInput,
         'requestsWithOutputUsage': _requestsWithOutput,
+        'requestsWithCachedInputUsage': _requestsWithCachedInput,
       };
 }

@@ -82,11 +82,14 @@ bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PR
 ```bash
 RUN_LIVE_MODEL_RECOMMENDATION=1 \
 MODEL_RECOMMENDATION_LIVE_CATALOG_PROVIDER="$CATALOG_PROVIDER_ID" \
-HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS="$ANALYST_PROVIDER_ID" \
+HEADLESS_LIVE_PROVIDER_RESPONSES="$ANALYST_PROVIDER_ID" \
+MODEL_RECOMMENDATION_LIVE_ANALYST_MODEL=gpt-6-luna \
 flutter test --no-pub test/integration/model_recommendation_live_test.dart
 ```
 
-从目录接口实际获取并在内存中冻结一份目录，两档使用同一分析模型、用途和目录，经正常 `TurnHarness` 发起真实模型调用与联网请求。记录目录获取和推荐耗时、请求数、关键字段覆盖及上游明确返回的 token 数据。缺失用量保留为空。两档参数用于对照，产品默认值依据多次实测确定。
+从目录接口实际获取并在内存中冻结一份目录。两档使用同一分析模型、用途和目录，经正常 `TurnHarness` 调用模型和联网工具。分析模型按当前目录选出至多 12 个可用模型，优先覆盖主流系列、用途有实质差异的活跃代际和档位，并核对影响选择的多模态、生图等关键能力。每个模型 ID 只出现一次，系列与用途标签写在对应条目上。次要能力缺乏证据时允许保持未知。
+
+测试逐项核对推荐 ID 与冻结目录中的精确 ID，检查重复项和数量上限。日志报告本次实际选出的系列、各系列的模型数、经筛选的模型 ID 及用途标签。实时目录可能变化，系列覆盖按每次返回的数据记录。日志还包含目录及推荐耗时、请求数、关键字段覆盖，以及上游明确返回的输入、输出和缓存输入 token。缺失用量保留为空。两档参数用于对照，产品默认值依据多次实测确定。
 
 ## 手机小应用与交互图解验收
 
