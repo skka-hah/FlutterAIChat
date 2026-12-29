@@ -81,12 +81,17 @@ class LlmModelDiscoveryService {
     required LlmProviderConfig provider,
     required Duration timeLimit,
     required int maxPages,
+    Duration? requestTimeout,
   }) async {
     if (timeLimit <= Duration.zero) {
       throw ArgumentError.value(timeLimit, 'timeLimit', 'Must be positive');
     }
     if (maxPages < 1) {
       throw ArgumentError.value(maxPages, 'maxPages', 'Must be positive');
+    }
+    if (requestTimeout != null && requestTimeout <= Duration.zero) {
+      throw ArgumentError.value(
+          requestTimeout, 'requestTimeout', 'Must be positive');
     }
     _validateProvider(provider);
     final endpoint = _buildModelsUri(provider);
@@ -124,7 +129,10 @@ class LlmModelDiscoveryService {
           paginated ? endpoint.replace(queryParameters: query) : endpoint;
       final Object? page;
       try {
-        final body = await _readCatalogPage(pageUri, headers, remaining);
+        final pageLimit = requestTimeout != null && requestTimeout < remaining
+            ? requestTimeout
+            : remaining;
+        final body = await _readCatalogPage(pageUri, headers, pageLimit);
         if (body == null) {
           return finish(LlmModelCatalogStopReason.requestFailed);
         }

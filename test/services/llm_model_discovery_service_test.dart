@@ -352,40 +352,49 @@ void main() {
       });
     }
 
-    test('deadline aborts a stalled response body and keeps completed pages',
-        () async {
-      var requests = 0;
-      final bodyCancelled = Completer<void>();
-      final body = StreamController<List<int>>(
-        onCancel: bodyCancelled.complete,
-      );
-      addTearDown(body.close);
-      Future<void>? aborted;
-      final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(handler: (request) async {
-          if (++requests == 1) {
-            return page([
-              {'id': 'claude-a'}
-            ], hasMore: true, cursor: 'claude-a');
-          }
-          aborted = (request as http.AbortableRequest).abortTrigger;
-          return http.StreamedResponse(body.stream, 200);
-        }),
-      );
+    for (final limitPerPage in [false, true]) {
+      test(
+          '${limitPerPage ? 'page' : 'catalog'} deadline aborts a stalled body',
+          () async {
+        var requests = 0;
+        final bodyCancelled = Completer<void>();
+        final body = StreamController<List<int>>(
+          onCancel: bodyCancelled.complete,
+        );
+        addTearDown(body.close);
+        Future<void>? aborted;
+        final service = LlmModelDiscoveryService(
+          httpClient: _FakeHttpClient(handler: (request) async {
+            if (++requests == 1) {
+              return page([
+                {'id': 'claude-a'}
+              ], hasMore: true, cursor: 'claude-a');
+            }
+            aborted = (request as http.AbortableRequest).abortTrigger;
+            return http.StreamedResponse(body.stream, 200);
+          }),
+        );
 
-      final result = await service.discoverCatalog(
-        provider: anthropic,
-        timeLimit: const Duration(milliseconds: 150),
-        maxPages: 3,
-      );
+        final result = await service
+            .discoverCatalog(
+              provider: anthropic,
+              timeLimit: limitPerPage
+                  ? const Duration(seconds: 10)
+                  : const Duration(milliseconds: 150),
+              requestTimeout:
+                  limitPerPage ? const Duration(milliseconds: 150) : null,
+              maxPages: 3,
+            )
+            .timeout(const Duration(seconds: 2));
 
-      expect(result.stopReason, LlmModelCatalogStopReason.deadline);
-      expect(result.pagesRead, 1);
-      expect(result.models.single.id, 'claude-a');
-      await aborted!.timeout(const Duration(seconds: 1));
-      await bodyCancelled.future.timeout(const Duration(seconds: 1));
-      expect(requests, 2);
-    });
+        expect(result.stopReason, LlmModelCatalogStopReason.deadline);
+        expect(result.pagesRead, 1);
+        expect(result.models.single.id, 'claude-a');
+        await aborted!.timeout(const Duration(seconds: 1));
+        await bodyCancelled.future.timeout(const Duration(seconds: 1));
+        expect(requests, 2);
+      });
+    }
   });
 }
 
