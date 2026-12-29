@@ -60,6 +60,7 @@ void main() {
       AppChatIcon.menu: ('line.3.horizontal', 16.0),
       AppChatIcon.newChat: ('square.and.pencil', 16.0),
       AppChatIcon.model: ('chevron.down', 10.0),
+      AppChatIcon.conversationFiles: ('folder', 16.0),
       AppChatIcon.latest: ('arrow.down', 16.0),
     });
   });
