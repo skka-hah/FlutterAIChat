@@ -32,6 +32,16 @@ void main() {
         onSetEnabled: (_, value) async => enabled = value);
     expect(find.text('资料提纲'), findsOneWidget);
     expect(find.byType(SkillCatalogEmblem), findsOneWidget);
+    final emblem = tester.getRect(find.byType(SkillCatalogEmblem));
+    final category = tester.getRect(find.text(bundledSkills.first.category));
+    final purpose = tester.getRect(find.text(bundledSkills.first.description));
+    expect(emblem.right, lessThan(purpose.left));
+    expect(emblem.top, lessThan(category.bottom));
+    expect(emblem.bottom, greaterThan(purpose.top));
+    expect(
+        tester.getRect(find.byKey(_install)).top -
+            tester.getRect(find.text('/document-outline')).bottom,
+        lessThan(64));
     expect(find.text('版本 1.0.0'), findsOneWidget);
     expect(find.byTooltip('复制调用命令'), findsNothing);
     expect(installs, 0);

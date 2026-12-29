@@ -112,112 +112,115 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
     final usage = switch (_installation) {
       BundledSkillInstallState.installed when _enabled => '在聊天输入命令，接着写下任务。',
       BundledSkillInstallState.installed => '启用后可在聊天使用。',
-      _ => '安装后可在聊天使用。',
+      _ => '安装后，在聊天输入命令并接着写下任务。',
     };
     return ImmersiveSettingsScaffold(
       title: skill.title,
       headerStyle: SettingsHeaderStyle.nested,
-      body: Column(children: [
-        Expanded(
-          child: ListView(
-            key: ValueKey('skill-catalog-detail-${skill.id}'),
-            physics: const ClampingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: spacing.lg),
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color.alphaBlend(
-                      accent.withValues(alpha: .1), theme.paper),
-                  borderRadius: BorderRadius.circular(theme.core.radius.lg),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.all(spacing.lg),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SkillCatalogEmblem(skill: skill, size: 64),
-                        SizedBox(height: spacing.lg),
-                        Text(skill.category,
-                            style: context.uiType(13,
-                                color: theme.secondaryText,
-                                weight: FontWeight.w600)),
-                        SizedBox(height: spacing.xs),
-                        Text(skill.description,
-                            style: context
-                                .uiType(22, weight: FontWeight.w600)
-                                .copyWith(height: 1.36)),
-                      ]),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          key: ValueKey('skill-catalog-detail-${skill.id}'),
+          physics: const ClampingScrollPhysics(),
+          padding: EdgeInsets.only(bottom: spacing.lg),
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color:
+                    Color.alphaBlend(accent.withValues(alpha: .1), theme.paper),
+                borderRadius: BorderRadius.circular(theme.core.radius.lg),
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(spacing.lg),
+                child: Row(
+                  children: [
+                    SkillCatalogEmblem(skill: skill, size: 48, prominent: true),
+                    SizedBox(width: spacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(skill.description,
+                              style: context
+                                  .uiType(19, weight: FontWeight.w600)
+                                  .copyWith(height: 1.36)),
+                          SizedBox(height: spacing.xs),
+                          Wrap(
+                            spacing: spacing.sm,
+                            runSpacing: spacing.xxs,
+                            children: [
+                              Text(skill.category, style: context.captionStyle),
+                              Text('应用内置 · 免费', style: context.captionStyle),
+                              Text('版本 ${skill.version}',
+                                  style: context.captionStyle),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              SizedBox(height: spacing.lg),
-              if (!conflict)
-                AppSurface(
-                  padding: EdgeInsets.all(spacing.md),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Semantics(
-                          container: true,
-                          header: true,
-                          child: Text('调用命令', style: context.sectionTitle),
-                        ),
-                        SizedBox(height: spacing.xs),
-                        Text(usage,
-                            style:
-                                context.uiType(13, color: theme.secondaryText)),
-                        SizedBox(height: spacing.md),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: theme.structuredSurface,
-                            borderRadius:
-                                BorderRadius.circular(theme.core.radius.md),
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(
-                                spacing.md, spacing.xs, spacing.xs, spacing.xs),
-                            child: Row(children: [
-                              Expanded(
-                                  child: SelectableText(_command,
-                                      style: AppTypography.codeStyle(
-                                          color: theme.primaryText,
-                                          fontSize: 14,
-                                          height: 1.45))),
-                              if (_enabled)
-                                AppToolbarButton(
-                                    tooltip: '复制调用命令',
-                                    icon: Icons.content_copy_rounded,
-                                    onPressed: _copyCommand),
-                            ]),
-                          ),
-                        ),
-                      ]),
-                )
-              else
-                AppSurface(
-                  padding: EdgeInsets.all(spacing.md),
-                  child: Text('已安装其他来源的同名 Skill。可在管理 Skills 中查看。',
-                      style: context.uiType(14)),
-                ),
-              SizedBox(height: spacing.md),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: spacing.xs),
-                child: Wrap(
-                    spacing: spacing.md,
-                    runSpacing: spacing.xs,
+            ),
+            SizedBox(height: spacing.lg),
+            if (!conflict)
+              AppSurface(
+                padding: EdgeInsets.all(spacing.md),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text('应用内置 · 免费', style: context.captionStyle),
-                      Text('版本 ${skill.version}', style: context.captionStyle),
+                      Semantics(
+                        container: true,
+                        header: true,
+                        child: Text('调用命令', style: context.sectionTitle),
+                      ),
+                      SizedBox(height: spacing.xs),
+                      Text(usage,
+                          style:
+                              context.uiType(13, color: theme.secondaryText)),
+                      SizedBox(height: spacing.md),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: theme.structuredSurface,
+                          borderRadius:
+                              BorderRadius.circular(theme.core.radius.md),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                              spacing.md, spacing.xs, spacing.xs, spacing.xs),
+                          child: Row(children: [
+                            Expanded(
+                                child: SelectableText(_command,
+                                    style: AppTypography.codeStyle(
+                                        color: theme.primaryText,
+                                        fontSize: 14,
+                                        height: 1.45))),
+                            if (_enabled)
+                              AppToolbarButton(
+                                  tooltip: '复制调用命令',
+                                  icon: Icons.content_copy_rounded,
+                                  onPressed: _copyCommand),
+                          ]),
+                        ),
+                      ),
+                      SizedBox(height: spacing.md),
+                      _usageAction(context),
                     ]),
+              )
+            else
+              AppSurface(
+                padding: EdgeInsets.all(spacing.md),
+                child: Text('已安装其他来源的同名 Skill。可在管理 Skills 中查看。',
+                    style: context.uiType(14)),
               ),
-            ],
-          ),
+            if (conflict && (_readFailed || _reading)) _usageAction(context),
+          ],
         ),
-        SafeArea(top: false, child: _footer(context)),
-      ]),
+      ),
     );
   }
 
-  Widget _footer(BuildContext context) {
+  Widget _usageAction(BuildContext context) {
     final theme = context.appThemeSpec;
     final spacing = theme.core.spacing;
     if (_reading) {
@@ -276,8 +279,7 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
                       glyph: ActionGlyph.skill, running: true, size: 18)),
         )
       else
-        AppSurface(
-            child: Semantics(
+        Semantics(
           key: const ValueKey('skill-catalog-installed-state'),
           liveRegion: true,
           child: changeEnabled == null
@@ -299,7 +301,7 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
                               () => changeEnabled(_id, enabled))
                           : null),
                 ),
-        )),
+        ),
     ]);
   }
 }

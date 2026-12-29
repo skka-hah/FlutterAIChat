@@ -5,11 +5,18 @@ import '../../theme/app_theme_context.dart';
 
 /// Shared visual identifier for a catalog entry and its detail page.
 class SkillCatalogEmblem extends StatelessWidget {
-  const SkillCatalogEmblem(
-      {super.key, required this.skill, required this.size});
+  const SkillCatalogEmblem({
+    super.key,
+    required this.skill,
+    required this.size,
+    this.prominent = false,
+  });
 
   final BundledSkill skill;
   final double size;
+
+  /// Uses the accent as the icon background in the detail header.
+  final bool prominent;
 
   static Color accent(BuildContext context, BundledSkill skill) {
     final theme = context.appThemeSpec;
@@ -30,7 +37,6 @@ class SkillCatalogEmblem extends StatelessWidget {
       'writing-review' => Icons.edit_note_rounded,
       _ => Icons.extension_outlined,
     };
-    final prominent = size >= 60;
     return ExcludeSemantics(
       child: Container(
         width: size,
@@ -42,7 +48,7 @@ class SkillCatalogEmblem extends StatelessWidget {
           borderRadius: BorderRadius.circular(theme.core.radius.lg),
         ),
         child: Icon(icon,
-            size: prominent ? 30 : 21, color: prominent ? theme.paper : color),
+            size: prominent ? 24 : 21, color: prominent ? theme.paper : color),
       ),
     );
   }

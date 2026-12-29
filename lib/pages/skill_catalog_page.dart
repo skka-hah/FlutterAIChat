@@ -105,15 +105,17 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
   Widget build(BuildContext context) {
     final mcp = widget.mcpPanel;
     final skills = _skills(context);
+    final spacing = context.appThemeSpec.core.spacing;
     const headerStyle = SettingsHeaderStyle.nested;
     return ImmersiveSettingsScaffold(
       title: mcp == null ? '精选 Skills' : '精选组件',
       headerStyle: headerStyle,
       bodyPadding: EdgeInsets.only(
         top: ImmersiveSettingsScaffold.contentStartPadding(
-          context,
-          headerStyle: headerStyle,
-        ),
+              context,
+              headerStyle: headerStyle,
+            ) +
+            spacing.md,
       ),
       body: SafeArea(
         top: false,
@@ -155,10 +157,10 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
                 child: TextButton(
                   key: ValueKey(key),
                   style: TextButton.styleFrom(
-                    backgroundColor:
-                        _showMcp == mcp ? spec.structuredSurface : null,
-                    foregroundColor:
-                        _showMcp == mcp ? spec.primaryText : spec.secondaryText,
+                    backgroundColor: _showMcp == mcp ? spec.actionInk : null,
+                    foregroundColor: _showMcp == mcp
+                        ? spec.semantic.text.inverse
+                        : spec.secondaryText,
                   ),
                   onPressed: () {
                     if (_showMcp == mcp) return;

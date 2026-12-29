@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
+import '../shared/app_surface.dart';
 import 'immersive_settings_scaffold.dart';
 
 const _purpose = '查询公开 GitHub 仓库的文档目录。';
+const _detailPurpose = '查询公开仓库的文档目录';
 
 /// The curated MCP directory. Opening DeepWiki does not enable its connection.
 class DeepWikiCatalogPanel extends StatefulWidget {
@@ -155,32 +157,39 @@ class _DeepWikiDetailPage extends StatelessWidget {
               ),
               child: Padding(
                 padding: EdgeInsets.all(spacing.lg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
                     const _DeepWikiEmblem(prominent: true),
-                    SizedBox(height: spacing.md),
-                    Text(_purpose,
-                        style: context.uiType(17, weight: FontWeight.w600)),
-                    SizedBox(height: spacing.sm),
-                    Semantics(
-                      liveRegion: true,
-                      child: Row(
+                    SizedBox(width: spacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (connection.busy) ...[
-                            const ActionMark(
-                                glyph: ActionGlyph.process,
-                                size: 18,
-                                running: true),
-                            SizedBox(width: spacing.xs),
-                          ],
-                          Flexible(
-                            child: Text(
-                              connection.status,
-                              key:
-                                  const ValueKey('deep-wiki-connection-status'),
-                              style: context.uiType(13,
-                                  color: connection.statusColor(context)),
+                          Text(_detailPurpose,
+                              style:
+                                  context.uiType(17, weight: FontWeight.w600)),
+                          SizedBox(height: spacing.xxs),
+                          Semantics(
+                            liveRegion: true,
+                            child: Row(
+                              children: [
+                                if (connection.busy) ...[
+                                  const ActionMark(
+                                      glyph: ActionGlyph.process,
+                                      size: 18,
+                                      running: true),
+                                  SizedBox(width: spacing.xs),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    connection.status,
+                                    key: const ValueKey(
+                                        'deep-wiki-connection-status'),
+                                    style: context.uiType(13,
+                                        color: connection.statusColor(context)),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -191,58 +200,86 @@ class _DeepWikiDetailPage extends StatelessWidget {
               ),
             ),
             SizedBox(height: spacing.lg),
-            Text(
-                '连接时会向 DeepWiki 验证服务。查询时会向 GitHub 核实仓库是否公开，再将公开仓库名称发送给 DeepWiki。',
-                style: context.uiType(14, color: spec.secondaryText)),
-            if (connection.notice case final notice?) ...[
-              SizedBox(height: spacing.sm),
-              Semantics(
-                liveRegion: true,
-                child: Text(notice,
-                    style:
-                        context.uiType(13, color: spec.semantic.state.error)),
+            AppSurface(
+              padding: EdgeInsets.all(spacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    container: true,
+                    header: true,
+                    child: Text('查询使用的数据', style: context.sectionTitle),
+                  ),
+                  SizedBox(height: spacing.xs),
+                  Text('连接时验证服务，查询时发送仓库名。',
+                      style: context.uiType(13, color: spec.secondaryText)),
+                  SizedBox(height: spacing.md),
+                  for (final (recipient, purpose) in const [
+                    ('GitHub', '核实仓库是否公开'),
+                    ('DeepWiki', '接收已核实的公开仓库名称'),
+                  ])
+                    Padding(
+                      padding: EdgeInsets.only(bottom: spacing.xs),
+                      child: Wrap(
+                        spacing: spacing.sm,
+                        runSpacing: spacing.xxs,
+                        children: [
+                          Text(recipient,
+                              style:
+                                  context.uiType(14, weight: FontWeight.w600)),
+                          Text(purpose,
+                              style: context.uiType(14,
+                                  color: spec.secondaryText)),
+                        ],
+                      ),
+                    ),
+                  if (connection.notice case final notice?) ...[
+                    SizedBox(height: spacing.sm),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(notice,
+                          style: context.uiType(13,
+                              color: spec.semantic.state.error)),
+                    ),
+                  ],
+                  if (connection.connected != null || !connection.busy) ...[
+                    SizedBox(height: spacing.sm),
+                    _connectionAction(),
+                  ],
+                ],
               ),
-            ],
-            if (connection.connected != null || !connection.busy) ...[
-              SizedBox(height: spacing.md),
-              Align(
-                alignment: Alignment.centerRight,
-                child: switch ((
-                  connection.connected,
-                  connection.failedConnection,
-                  connection.pendingConnection
-                )) {
-                  (true, _, _) ||
-                  (false, false, _) ||
-                  (false, _, false) =>
-                    OutlinedButton(
-                      key: const ValueKey('deep-wiki-disconnect'),
-                      onPressed: connection.busy
-                          ? null
-                          : () => connection.change(false),
-                      child: Text(
-                          connection.failedConnection == false ? '重试断开' : '断开'),
-                    ),
-                  (false, _, _) => FilledButton(
-                      key: const ValueKey('deep-wiki-connect'),
-                      onPressed: connection.busy
-                          ? null
-                          : () => connection.change(true),
-                      child: Text(
-                          connection.failedConnection == true ? '重试连接' : '连接'),
-                    ),
-                  (null, _, _) => TextButton(
-                      key: const ValueKey('deep-wiki-retry-status'),
-                      onPressed: connection.load,
-                      child: const Text('重试读取状态'),
-                    ),
-                },
-              ),
-            ],
+            ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _connectionAction() {
+    final onConnect = connection.busy ? null : () => connection.change(true);
+    final onDisconnect =
+        connection.busy ? null : () => connection.change(false);
+    return switch ((
+      connection.connected,
+      connection.failedConnection,
+      connection.pendingConnection
+    )) {
+      (true, _, _) || (false, false, _) || (false, _, false) => OutlinedButton(
+          key: const ValueKey('deep-wiki-disconnect'),
+          onPressed: onDisconnect,
+          child: Text(connection.failedConnection == false ? '重试断开' : '断开'),
+        ),
+      (false, _, _) => FilledButton(
+          key: const ValueKey('deep-wiki-connect'),
+          onPressed: onConnect,
+          child: Text(connection.failedConnection == true ? '重试连接' : '连接'),
+        ),
+      (null, _, _) => TextButton(
+          key: const ValueKey('deep-wiki-retry-status'),
+          onPressed: connection.load,
+          child: const Text('重试读取状态'),
+        ),
+    };
   }
 }
 
@@ -256,7 +293,7 @@ class _DeepWikiEmblem extends StatelessWidget {
     final spec = context.appThemeSpec;
     final color = spec.semantic.state.info;
     return SizedBox.square(
-      dimension: prominent ? 60 : 44,
+      dimension: prominent ? 48 : 44,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: prominent
@@ -265,7 +302,7 @@ class _DeepWikiEmblem extends StatelessWidget {
           borderRadius: BorderRadius.circular(spec.core.radius.lg),
         ),
         child: Icon(Icons.menu_book_outlined,
-            size: prominent ? 29 : 21, color: prominent ? spec.paper : color),
+            size: prominent ? 24 : 21, color: prominent ? spec.paper : color),
       ),
     );
   }

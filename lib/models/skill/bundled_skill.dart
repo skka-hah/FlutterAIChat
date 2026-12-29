@@ -33,7 +33,7 @@ const bundledSkills = [
   BundledSkill(
     id: 'document-outline',
     title: '资料提纲',
-    description: '整理资料的主题、证据和待补事项',
+    description: '梳理主题、证据和待补事项',
     category: '资料整理',
     version: '1.0.0',
     contents: '''
@@ -51,7 +51,7 @@ description: Turn supplied material into an outline with traceable evidence and 
   BundledSkill(
     id: 'source-checklist',
     title: '来源核对',
-    description: '核对结论及其出处，标明证据缺口',
+    description: '核对出处，标明证据缺口',
     category: '查证',
     version: '1.0.0',
     contents: '''
@@ -69,7 +69,7 @@ description: Match material claims against the supplied or retrieved sources and
   BundledSkill(
     id: 'writing-review',
     title: '短文校对',
-    description: '校对错字、语病和标点，保留原意',
+    description: '校对文字与标点，保留原意',
     category: '写作',
     version: '1.0.0',
     contents: '''

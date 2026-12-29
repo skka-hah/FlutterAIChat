@@ -214,7 +214,8 @@ void main() {
     expect(firstSectionTop, greaterThan(headerBottom + 12));
   });
 
-  testWidgets('settings opens Skills and the DeepWiki consent without connecting',
+  testWidgets(
+      'settings opens Skills and the DeepWiki consent without connecting',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -245,8 +246,9 @@ void main() {
     expect(find.byKey(const ValueKey('deep-wiki-connect')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('deep-wiki-entry')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('deep-wiki-catalog-detail')), findsOneWidget);
-    expect(find.textContaining('向 GitHub 核实仓库是否公开'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('deep-wiki-catalog-detail')), findsOneWidget);
+    expect(find.text('核实仓库是否公开'), findsOneWidget);
     expect(find.text('连接'), findsOneWidget);
     expect(transports, 0);
   });
