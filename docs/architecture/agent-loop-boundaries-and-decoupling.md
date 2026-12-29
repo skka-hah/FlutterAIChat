@@ -55,6 +55,7 @@
 
 ## 验证要求
 
+- [模型入口边界测试](../../test/scripts/model_execution_boundary_test.dart)在离线回归中检查生产代码的规划入口引用，覆盖业务直接调用和方法引用两种绕过路径。
 - [运行管理测试](../../test/services/agent_run_manager_test.dart) 验证跨会话调度、挂起、恢复和取消。
 - [循环测试](../../test/services/turn_harness_test.dart) 与[工具批次测试](../../test/services/decision_tool_call_executor_test.dart) 验证逐调用结算、授权边界、追加输入和结束条件。
 - [接续轮测试](../../test/services/turn_harness_auto_compaction_restart_test.dart) 验证压缩后的轮次切换。

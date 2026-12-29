@@ -124,6 +124,7 @@ bash scripts/build_web_release.sh
 - Build a fresh `TurnHarness` and planner/tool execution graph for each execution attempt. Keep follow-up inputs, file-read history, and automatic summary timers scoped to their conversation. Coordinate writes at the shared storage or file resource.
 - `TurnHarness` calls `AgentPlannerService.planNextDecision()` and coordinates tool execution, transcript replay, cancellation checks, and completion. A feature may supply task instructions, tool definitions, budgets, and result validation.
 - Do not bypass the harness with direct `BaseLLM.planTurnDecision()` calls from a feature or with a feature-managed sequence of planning, execution, and resubmission. This includes fixed-stage flows and tasks that return only JSON.
+- The [model execution boundary test](test/scripts/model_execution_boundary_test.dart) checks production references to both planner methods as part of the offline suite. Verify a new Agent feature through its normal `TurnHarness` entry point.
 - `ToolDefinition.descriptionForModel` is the only planner-facing tool description source; new tools must provide `descriptionForModel` and structured `argumentSchema`.
 - Do not reintroduce hard-coded planner routing, keyword-trigger tool rules, prompt-only safety patches, or legacy JSON planner compatibility.
 - Prefer execution-time safeguards such as confirmation, policy checks, verifier rules, and availability filtering over decision-time heuristics.
