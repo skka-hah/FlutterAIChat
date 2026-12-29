@@ -3388,53 +3388,6 @@ void main() {
       });
     }
 
-    testWidgets('copy feedback clears the bottom composer area', (tester) async {
-      const original = 'Copy  **this**\n  第二行';
-      const overlayHeight = 96.0;
-      final messenger = tester.binding.defaultBinaryMessenger;
-      final writes = <String>[];
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') {
-          writes.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(
-          SystemChannels.platform, null));
-      await _pumpMessageList(tester, messages: [
-        _buildMessage(
-          text: original,
-          role: MessageRole.user,
-          contentType: MessageContentType.plainText,
-        ),
-      ]);
-      final timeline = find.byType(ChatMessageList);
-      final scope =
-          ProviderScope.containerOf(tester.element(timeline), listen: false);
-      scope.read(chatBottomOverlayHeightProvider.notifier).state =
-          overlayHeight;
-      await tester.pumpAndSettle();
-      await tester.longPress(find.text(original));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('复制'));
-      await tester.pumpAndSettle();
-
-      expect(writes, [original]);
-      final feedback = find.descendant(
-        of: find.byWidgetPredicate(
-          (widget) =>
-              widget is Semantics && widget.properties.liveRegion == true,
-        ),
-        matching: find.textContaining(RegExp(r'\S'), findRichText: true),
-      );
-      expect(feedback, findsOneWidget);
-      final visibleArea = tester.getRect(timeline);
-      final notice = tester.getRect(feedback);
-      expect(notice.top, greaterThanOrEqualTo(visibleArea.top));
-      expect(
-          notice.bottom, lessThanOrEqualTo(visibleArea.bottom - overlayHeight));
-    });
-
     testWidgets('user anchor does not expose structured output action', (
       tester,
     ) async {

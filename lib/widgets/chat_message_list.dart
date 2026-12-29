@@ -1012,7 +1012,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         mounted &&
         identical(ref.read(selectedMessagesNotifierProvider), owner) &&
         ref.read(currentGroupProvider)?.id == group?.id;
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
     final action = await showAppMenu<_MessageAction>(
       context: context,
       semanticLabel: '消息操作',
@@ -1088,12 +1087,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          content: const Text('已复制到剪贴板'),
-          behavior: SnackBarBehavior.floating,
-          margin:
-              EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.xl * 6.2),
-          duration: const Duration(milliseconds: 1400),
+        const SnackBar(
+          content: Text('已复制到剪贴板'),
+          duration: Duration(milliseconds: 1400),
         ),
       );
   }

@@ -23,10 +23,102 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('copy feedback clears the bottom composer area', (tester) async {
+    const original = 'Copy  **this**\n  第二行';
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final writes = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        writes.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final scope = _createChatPageTestContainer();
+    addTearDown(scope.dispose);
+    _seedShortChatHistory(scope, question: original);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text(original));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+
+    expect(writes, [original]);
+    final feedback = find.text('已复制到剪贴板');
+    expect(feedback, findsOneWidget);
+    final timeline = tester.getRect(find.byType(ChatMessageList));
+    final notice = tester.getRect(feedback);
+    final overlayHeight = scope.read(chatBottomOverlayHeightProvider);
+    expect(overlayHeight, greaterThan(0));
+    expect(notice.top, greaterThanOrEqualTo(timeline.top));
+    expect(notice.bottom, lessThan(timeline.bottom - overlayHeight));
+  });
+
+  testWidgets('floating feedback clears the composer as the keyboard opens',
+      (tester) async {
+    final scope = _createChatPageTestContainer();
+    addTearDown(scope.dispose);
+    _seedShortChatHistory(scope);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    final send = find.byKey(const ValueKey('chat-input-send-button'));
+    await tester.enterText(field, '请看这份文档');
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(tester.element(field)).showSnackBar(
+      const SnackBar(content: Text('无法读取附件，请检查格式、大小或访问权限')),
+    );
+    await tester.pumpAndSettle();
+
+    final surface = find.descendant(
+      of: find.byType(SnackBar),
+      matching: find.byType(Material),
+    );
+    void expectClearance() {
+      expect(
+          tester.getRect(surface).bottom, lessThan(tester.getRect(field).top));
+      expect(send.hitTestable(), findsOneWidget);
+      expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .focusNode
+              .hasFocus,
+          isTrue);
+    }
+
+    expectClearance();
+    tester.view.padding = const FakeViewPadding();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+    expectClearance();
+  });
+
   testWidgets(
       'history availability stays quiet and paging has one live indicator',
       (tester) async {
@@ -1725,12 +1817,13 @@ ProviderContainer _createChatPageTestContainer({
   );
 }
 
-void _seedShortChatHistory(ProviderContainer container) {
+void _seedShortChatHistory(ProviderContainer container,
+    {String question = 'hello'}) {
   final baseTime = DateTime(2026, 6, 1, 12);
   container.read(selectedMessagesNotifierProvider).setMessages([
     ChatMessage(
       id: 1,
-      text: 'hello',
+      text: question,
       role: MessageRole.user,
       status: MessageStatus.completed,
       timestamp: baseTime,

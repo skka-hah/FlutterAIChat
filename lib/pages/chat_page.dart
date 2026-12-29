@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +11,8 @@ import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_reading_position_providers.dart';
+import '../providers/pending_decision_providers.dart'
+    show pendingDecisionHeightProvider;
 import '../providers/task_notifications.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
@@ -147,7 +151,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     });
 
     final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final page = AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness:
@@ -482,6 +486,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         ]),
       ),
     );
+    return _ChatNoticeClearance(
+        showingDecisions: showingDecisions, child: page);
   }
 
   Future<void> _showDebugTestCases(BuildContext context) async {
@@ -568,6 +574,46 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         groupId: groupId,
         initialProjection: projection,
       ),
+    );
+  }
+}
+
+/// The dock lives in the body, so the Scaffold only accounts for the keyboard.
+class _ChatNoticeClearance extends ConsumerWidget {
+  const _ChatNoticeClearance({
+    required this.showingDecisions,
+    required this.child,
+  });
+
+  final bool showingDecisions;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final gap = context.appThemeSpec.core.spacing;
+    final inset = MediaQuery.paddingOf(context).bottom;
+    final viewportHeight = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
+    final overlayHeight = showingDecisions
+        ? ref.watch(pendingDecisionHeightProvider)
+        : ref.watch(chatBottomOverlayHeightProvider) +
+            _floatingBottomControlsReservedTop +
+            _MeasuredBottomOverlayHostState._timelineOverlapAllowance;
+    final margin = (theme.snackBarTheme.insetPadding ??
+            EdgeInsets.fromLTRB(gap.lg, gap.xxs, gap.lg, gap.lg))
+        .resolve(Directionality.of(context));
+    // Keep room for a wrapped notice in a short viewport.
+    final noticeRoom = MediaQuery.textScalerOf(context).scale(76);
+    final clearance = (margin.bottom + math.max(0, overlayHeight - inset))
+        .clamp(0.0, math.max(0, viewportHeight - inset - noticeRoom))
+        .toDouble();
+    return Theme(
+      data: theme.copyWith(
+        snackBarTheme: theme.snackBarTheme
+            .copyWith(insetPadding: margin.copyWith(bottom: clearance)),
+      ),
+      child: child,
     );
   }
 }

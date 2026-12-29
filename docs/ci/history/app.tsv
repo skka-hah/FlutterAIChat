@@ -3,7 +3,7 @@
 85594fa,cece63a	Apple 图标资源清单引用了缺失文件	test/ci/app_contracts_test.dart	Apple icon catalogs resolve every declared image with exact case	遍历资源清单，检查每个已声明文件的大小写及非空内容
 49709d8,b6884c7	抽屉设置项跳到错误页面	test/ci/app_contracts_test.dart	drawer settings exits the drawer and opens the settings route	点击设置到达目标路由，返回后抽屉应已关闭
 488aaac,73201fd	首次保存对话后上下文用量仍被缓存为空	test/ci/app_contracts_test.dart	context usage refreshes a null snapshot after the first saved turn	同一会话首次查询为空，新增消息后取得更新值
-488aaac,73201fd	复制成功提示被底部输入区遮挡	test/widgets/chat_message_list_test.dart	ChatMessageList block rendering copy feedback clears the bottom composer area	长按复制，核对多行原文与空格原样写入一次，反馈位于预留底部区域上方
+488aaac,73201fd	复制成功提示被底部输入区遮挡	test/pages/chat_page_test.dart	copy feedback clears the bottom composer area	在聊天页长按复制，核对多行原文与空格原样写入一次，反馈位于实测底部区域上方
 3e71b8a	缓存统计列表把旧请求放在最前面	test/services/debug/llm_cache_stats_service_test.dart	parses recent llm.request.done entries and computes hit rates	用不同输入量断言两条记录的先后顺序
 3e71b8a	流式请求的缓存用量没有传递到统计日志	-	-	各层有提取及非流式测试，仍缺少跨协议从事件流到日志的断言
 1377261,6743c89	调试器仅展示用户提示词且丢失基础指令	test/services/debug/debug_turn_inspector_projection_service_test.dart	builds overview timeline and context sections from persisted and runtime facts	同时核验基础规则和用户指令
