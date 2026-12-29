@@ -213,8 +213,8 @@ void main() {
         expect(budget.capability.contextWindowTotal, 1050000);
         expect(budget.maxContextTokens, 1050000);
         expect(budget.capability.maxOutputTokens, 128000);
-        expect(budget.capability.maxInputTokens, isNull);
-        expect(budget.effectiveInputBudget, 1026000);
+        expect(budget.capability.maxInputTokens, 922000);
+        expect(budget.effectiveInputBudget, 922000);
       }
     }
   });
