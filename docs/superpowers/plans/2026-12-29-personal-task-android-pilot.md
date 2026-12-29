@@ -29,4 +29,4 @@ Huawei ABR-AL00 上，WorkManager 确认安排后将 app 退到后台。在约�
 
 [聊天创建验收](../../../integration_test/chat_creation_approval_test.dart)覆盖个人任务和本地 Skill 两条入口，核对普通授权设置与单次确认、点开预览、拒绝以及保存后的回执。
 
-同一台华为设备通过聊天创建端到端用例。模型和本用例的原生排程回执使用替身，聊天待办、数据库和 Skill 发布使用生产实现。模型依据自然请求选择这两个工具的效果仍待实测。
+同一台华为设备通过聊天创建端到端用例。模型和本用例的原生排程回执使用替身，聊天待办、数据库和 Skill 发布使用生产实现。正式 Standard 的实际模型请求包含 `create_skill` 和 `create_personal_task`。该次 Skill 自然请求遇到提供方超时，已停止重试，模型自然选用仍待实测。
