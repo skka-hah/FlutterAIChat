@@ -18,6 +18,7 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 # Keep this reader's allowlists aligned with DiagnosticEvent.capture.
 MODULES = frozenset("""
+    AgentRunManager ArtifactRenderSessionRecorder
     AppRun BootstrapStartup DatabaseHelper WebChatStorage ChatRecovery ChatInput
     ChatController ChatTrace ChatService ChatSendCoordinator ChatSessionCoordinator
     ChatSummaryController ChatEventRepository ChatGroupTitleController
@@ -33,6 +34,7 @@ MODULES = frozenset("""
 """.split())
 
 EVENTS = frozenset("""
+    run.queued run.started run.cancelled run.suspended run.completed run.failed
     app_run.start bootstrap.start bootstrap.first_frame bootstrap.composer_editable
     bootstrap.ready bootstrap.failed turn.start turn.done turn.failed
     turn.terminal_response_ready turn.verifier_retry planner.start planner.done

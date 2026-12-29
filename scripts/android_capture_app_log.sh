@@ -89,7 +89,7 @@ clear_log() {
   local log_dir
   log_dir="${log_path%/*}"
   run_in_app_args "$device_id" mkdir -p "$log_dir"
-  run_in_app_args "$device_id" rm -f "$log_path"
+  run_in_app_args "$device_id" rm -f "$log_path" "$log_path.1"
   run_in_app_args "$device_id" touch "$log_path"
   echo "Cleared $LOG_RELATIVE_PATH for package $APP_PACKAGE on device $device_id"
 }

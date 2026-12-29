@@ -39,6 +39,8 @@ ANDROID_PRODUCT=labs bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 
 For a new Android repro clear the app-private `files/logs/app.log` first, reproduce, then read that run. Use `logcat` only as supplemental evidence. Select the same product and device for all three commands. For Labs set `ANDROID_PRODUCT=labs`. See [logging](docs/architecture/logging.md) for capture and cleanup rules.
 
+Personal cloud diagnostics require a privately provisioned ingest-only credential and explicit in-app consent. Keep credentials out of builds, local defaults and logs. Extend the closed event schema and the query allowlist together. Never forward local log lines, free text, paths, credentials or device IDs. Use synthetic events when verifying cloud ingestion.
+
 ```bash
 bash scripts/android_capture_app_log.sh clear "$ANDROID_SERIAL"
 bash scripts/android_capture_app_log.sh show "$ANDROID_SERIAL"

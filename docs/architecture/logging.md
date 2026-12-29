@@ -32,6 +32,37 @@
 
 `sessionId` 区分应用启动周期。排查具体执行时结合 `groupId`、`turnId`、`stepId` 和可用的调用标识。日志字段可能截断或省略。不得记录密钥、令牌或完整授权头。日志可能含请求片段、用户文本和设备路径，分享前必须脱敏。字段截断和局部过滤不能替代脱敏。
 
+## 移动端个人诊断
+
+[日志投影](../../lib/utils/diagnostics/diagnostic_event.dart)在本地格式化之前处理每次 Logger 调用。Android 与 iOS 仅在私有配置存在且用户明确开启后收集新事件。保留所有级别、分类，不回传历史文件。Web 仅输出控制台。原生本地文件单份上限 8 MiB，另留一份 `app.log.1`。Android 清理脚本同时清除两份，查看和导出默认只读当前文件。
+
+- 远端只允许固定模块、事件、枚举、数字 ID、数值指标和有限错误类型。自由文本统一归为 `unstructured`。禁止上传用户输入、回复、模型或工具原始载荷、文件、路径、URL、凭据、设备标识及原始异常。自定义工具名称和模型名称也不透传。
+- `_time` 使用 UTC，`sessionId` 表示启动周期，`conversationId` 对应本地 `groupId`。并行执行从异步作用域读取所属会话和轮次。子任务沿用父会话与轮次，以自己的 `runId` 区分。模型请求用 `requestId` 关联。无会话的记录不猜测当前页面。按 `run.queued`、`run.started` 和执行终态排查调度，任务结束不等于业务成功。
+- [发送队列](../../lib/utils/diagnostics/diagnostic_upload.dart)与聊天存储独立。每 30 秒、积满 50 条、收到错误或进入后台时尝试发送。传输使用固定 HTTPS 数据集端点，拒绝重定向。请求异常保留并退避，自动重试间隔从 5 秒增加至最多 15 分钟。逐条拒收或超大请求拆分定位。仅确认整批接收后删除，无法接收的孤立事件单独计入丢弃。
+- 队列最多 10000 条，瞬时内存缓冲最多 1000 条，超限丢弃最旧项。设置显示待传数量和本次运行的丢弃数。传输可能重复，按 `eventId` 去重。仅已提交到队列的事件可在重启后补传，进程退出期间不会唤醒发送。清除系统缓存也可能移除 iOS 凭据和待传记录。
+- 关闭立即停止新记录、取消在途请求并使迟到回调失效。先持久化撤销再清空待传记录。存储错误必须向用户提示重试。关闭无法撤回服务端已接收的事件。
+
+### 配置与查询
+
+使用 [Axiom](https://axiom.co/docs/reference/tokens) 的 `flutter-ai-chat` 数据集，区域为美国东部，保留 30 天。免费额度以[官方限制](https://axiom.co/docs/reference/limits)为准。移动端只使用该数据集的 `ingest.create` 凭据，Mac 查询使用独立的 `query.read` 凭据。两者均不得配置组织权限。Mac 的 `$HOME/.config/flutteraichat/axiom/` 目录权限为 700，分别将令牌创建响应保存到权限 600 的 `ingest.json`、`query.json`。管理凭据不得进入应用、源码、构建资源或共享日志。
+
+在已安装的个人版本上使用[私有配置脚本](../../scripts/provision_diagnostics.py)。Android 通过 `run-as` 的标准输入写入应用私有 `no_backup`，iOS 写入不随备份迁移的 `Library/Caches`。重启后在「设置 → 对话 → 诊断日志」明确启用，可手动补传。替换凭据前先在旧配置上关闭上传。
+
+```bash
+python3 scripts/provision_diagnostics.py android
+python3 scripts/provision_diagnostics.py ios --serial "$IOS_DEVICE_ID"
+```
+
+[查询脚本](../../scripts/query_diagnostics.py)默认读最近一小时，按时间升序取最多 100 条，排除合成数据并去重。先找错误的启动与会话，再收窄到轮次或请求。时间必须带时区。高频时缩小时间范围或使用 `--limit`，单次最多取 10000 条，去重在本地进行。
+
+```bash
+python3 scripts/query_diagnostics.py --level error
+python3 scripts/query_diagnostics.py --start 2026-12-29T15:40:00+08:00 --end 2026-12-29T16:00:00+08:00 --conversation 4003 --include-synthetic
+python3 scripts/query_diagnostics.py --session "$SESSION_ID" --conversation "$GROUP_ID" --turn "$TURN_ID"
+```
+
+验证覆盖[投影与断网重试](../../test/utils/diagnostic_upload_test.dart)、[查询权限与过滤](../../scripts/ci/test_query_diagnostics.py)。调整远端字段时必须同步核对 Dart 投影与 Python 查询白名单，使用合成数据核验真实服务的接收数、重复记录和查询范围。
+
 ## 检索入口
 
 - **启动**　从 `app_run.start` 区分启动周期。[BootstrapStartupProbe](../../lib/bootstrap/bootstrap_startup_probe.dart) 会缓存早期事件。核对 `bootstrap.start`、`bootstrap.first_frame`、`bootstrap.composer_editable`、`bootstrap.ready` 或 `bootstrap.failed` 时使用 `elapsedMsSinceStart`，避免将落盘时间误作发生时间。

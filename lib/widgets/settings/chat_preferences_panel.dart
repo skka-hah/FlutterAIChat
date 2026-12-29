@@ -9,11 +9,13 @@ import '../../providers/speech_recognition_providers.dart';
 import '../../providers/turn_presentation_providers.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import '../../utils/logger.dart';
 import '../animations/action_mark.dart';
 import '../chat_timeline/turn_presentation_sheet.dart';
 import '../shared/app_chat_icons.dart';
 import '../shared/app_menu.dart';
 import 'settings_row.dart';
+import 'diagnostic_settings_row.dart';
 import 'settings_summary_group.dart';
 import 'speech_recognition_sheet.dart';
 
@@ -40,6 +42,8 @@ class ChatPreferencesPanel extends ConsumerWidget {
         ),
         if (ref.watch(appleSpeechSupportedPlatformProvider))
           const SpeechRecognitionSettingsRow(),
+        if (Logger.diagnostics case final upload?)
+          DiagnosticSettingsRow(upload: upload),
       ],
     );
   }

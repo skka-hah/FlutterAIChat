@@ -22,6 +22,7 @@ import 'tool_policy_service.dart';
 import 'turn_delivery.dart';
 import 'web_lookup_budget.dart';
 import '../utils/logger.dart';
+import '../utils/diagnostics/diagnostic_event.dart';
 import 'prompt/prompt_stage.dart';
 
 enum PlannerRequestTraceStage {
@@ -215,10 +216,12 @@ class AgentPlannerService {
 
       // Only abandon the model wait. Tool execution and authorization must
       // still settle under their own lifecycle in the turn harness.
+      Future<ModelTurnDecision?> tracedRequest() =>
+          DiagnosticScope.request(plannerRequestId, request);
       final decision = cancellation == null
-          ? await request()
+          ? await tracedRequest()
           : await Future.any<ModelTurnDecision?>([
-              request(),
+              tracedRequest(),
               cancellation.then<ModelTurnDecision?>((_) => null),
             ]);
       if (decision != null && !isCancelled()) {

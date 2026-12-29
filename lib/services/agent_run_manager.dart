@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:math';
 
+import '../utils/diagnostics/diagnostic_event.dart';
+import '../utils/logger.dart';
+
 /// In-process phase of a single execution attempt.
 enum AgentRunPhase {
   queued,
@@ -49,6 +52,8 @@ class AgentRun {
   final int runId;
   final int groupId;
   final bool _detached;
+  final AgentRun? _diagnosticParent;
+  final _elapsed = Stopwatch()..start();
   AgentRunExecutor? _executor;
   AgentRun? _previousSuspension;
   final _completion = Completer<AgentRunOutcome>();
@@ -60,8 +65,26 @@ class AgentRun {
   AgentRunPhase _phase = AgentRunPhase.queued;
 
   AgentRun._(this.runId, this.groupId, this._turnId, this._executor,
-      {bool detached = false})
-      : _detached = detached;
+      {bool detached = false, AgentRun? diagnosticParent})
+      : _diagnosticParent = diagnosticParent,
+        _detached = detached;
+
+  T _inScope<T>(T Function() body) {
+    final owner = _diagnosticParent ?? this;
+    return DiagnosticScope.attempt(
+        owner.groupId, runId, () => owner.turnId, body);
+  }
+
+  void _trace(String event, {bool failed = false}) {
+    _inScope(() => Logger.trace('AgentRunManager', event,
+            level: failed ? LogLevel.error : LogLevel.info,
+            data: {
+              'groupId': _diagnosticParent?.groupId ?? groupId,
+              'turnId': _diagnosticParent?.turnId ?? turnId,
+              'runId': runId,
+              'elapsedMs': _elapsed.elapsedMilliseconds,
+            }));
+  }
 
   /// Persisted turn identity, assigned after a fresh request creates its turn.
   int? get turnId => _turnId;
@@ -197,7 +220,9 @@ class AgentRunManager {
     Future<void> runNextChildren() async {
       while (
           !expired && !parent.isCancellationRequested && pending.isNotEmpty) {
-        final child = startDetached(execute: pending.removeFirst());
+        final child = _enqueue(
+            --_nextDetachedGroupId, null, pending.removeFirst(),
+            detached: true, diagnosticParent: parent);
         parent._children.add(child);
         try {
           await child.done;
@@ -273,6 +298,7 @@ class AgentRunManager {
       run._previousSuspension = null;
       run._executor = null;
       _finish(run, AgentRunOutcome.cancelled);
+      run._trace('run.cancelled');
       // A queued resume has not consumed the persisted checkpoint yet.
       if (previous != null) {
         _mainTurns[run.groupId] = previous;
@@ -295,12 +321,13 @@ class AgentRunManager {
   }
 
   AgentRun _enqueue(int groupId, int? turnId, AgentRunExecutor execute,
-      {bool detached = false}) {
-    final run =
-        AgentRun._(++_nextRunId, groupId, turnId, execute, detached: detached);
+      {bool detached = false, AgentRun? diagnosticParent}) {
+    final run = AgentRun._(++_nextRunId, groupId, turnId, execute,
+        detached: detached, diagnosticParent: diagnosticParent);
     _runs[run.runId] = run;
     if (!detached) _mainTurns[groupId] = run;
     _ready.addLast(run);
+    run._trace('run.queued');
     scheduleMicrotask(_drain);
     return run;
   }
@@ -325,7 +352,8 @@ class AgentRunManager {
 
   Future<void> _execute(AgentRun run, AgentRunExecutor execute) async {
     try {
-      final result = await execute(run);
+      run._trace('run.started');
+      final result = await run._inScope(() => execute(run));
       final outcome =
           run.isCancellationRequested ? AgentRunOutcome.cancelled : result;
       if (outcome == AgentRunOutcome.suspended &&
@@ -333,9 +361,11 @@ class AgentRunManager {
         throw StateError('Run ${run.runId} suspended without a persisted turn');
       }
       _finish(run, outcome);
+      run._trace('run.${outcome.name}');
       run._completion.complete(outcome);
     } catch (error, stackTrace) {
       _finish(run, AgentRunOutcome.completed);
+      run._trace('run.failed', failed: true);
       run._completion.completeError(error, stackTrace);
     } finally {
       _releaseSlot(run);
