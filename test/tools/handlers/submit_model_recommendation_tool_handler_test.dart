@@ -243,6 +243,7 @@ void main() {
                   'sol-reasoning',
                   'terra-standard',
                   'luna-small',
+                  'google/gemini-nano-banana-3',
                 ])
                   {'id': modelId},
               ],
@@ -340,6 +341,22 @@ void main() {
       });
       expect(chatOnly.status, ToolExecutionStatus.success);
       expect((chatOnly.data['observations'] as List).single['value'], isFalse);
+    });
+
+    test('dedicated image models can join the lineup with image roles', () {
+      const modelId = 'google/gemini-nano-banana-3';
+      final invalidChat = task.validate({
+        'recommendations': [_row(modelId)],
+        'observations': [],
+      }, evidenceIds: const {});
+      expect(invalidChat.status, ToolExecutionStatus.failure);
+      final image = task.validate({
+        'recommendations': [
+          _row(modelId, roles: ['imageGeneration'])
+        ],
+        'observations': [],
+      }, evidenceIds: const {});
+      expect(image.status, ToolExecutionStatus.success);
     });
   });
 }

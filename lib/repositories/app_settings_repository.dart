@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat/turn_presentation.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_override.dart';
+import '../models/llm/model_capability_source_kind.dart';
 import '../models/llm/resolved_model_capability.dart';
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
@@ -159,6 +160,27 @@ class AppSettingsRepository {
       }
     }
     return null;
+  }
+
+  /// Shared eligibility for local chat and text side models, including known
+  /// capabilities of this provider endpoint.
+  bool canUseModelForChat(LlmProviderConfig provider, LlmProviderModel model) {
+    final url = provider.baseUrl.trim();
+    final style = provider.apiStyle ??
+        (Uri.tryParse(url) == null
+            ? ApiStyle.chatCompletions
+            : const ApiProtocolResolver().resolveStyle(url));
+    final cached = getModelCapabilityCacheSync(
+      providerId: provider.id,
+      providerStyle: style,
+      baseUrlFingerprint: url,
+      modelId: model.id,
+    );
+    return ModelProfileResolver.canUseForChat(model,
+        providerMetadata:
+            cached?.source == ModelCapabilitySourceKind.providerMetadata
+                ? cached
+                : null);
   }
 
   Future<void> saveProvider(LlmProviderConfig provider) =>
@@ -412,17 +434,7 @@ class AppSettingsRepository {
             }
             return LlmSelectionState.fromJson(decoded);
           })();
-    final resolvedProvider = _resolveProvider(
-      providers,
-      selection.selectedProviderId,
-    );
-    if (resolvedProvider == null) {
-      return null;
-    }
-    final resolvedModel = _resolveModel(
-      resolvedProvider,
-      selection.selectedModelId,
-    );
+    final (_, resolvedModel) = _resolveChatSelection(providers, selection);
     return resolvedModel?.capabilityOverride;
   }
 
@@ -441,17 +453,7 @@ class AppSettingsRepository {
             }
             return LlmSelectionState.fromJson(decoded);
           })();
-    final resolvedProvider = _resolveProvider(
-      providers,
-      selection.selectedProviderId,
-    );
-    if (resolvedProvider == null) {
-      return null;
-    }
-    final resolvedModel = _resolveModel(
-      resolvedProvider,
-      selection.selectedModelId,
-    );
+    final (_, resolvedModel) = _resolveChatSelection(providers, selection);
     final modelId = resolvedModel?.id.trim();
     if (modelId == null || modelId.isEmpty) {
       return null;
@@ -506,6 +508,14 @@ class AppSettingsRepository {
     required String providerId,
     required String modelId,
   }) async {
+    final provider = await getProviderById(providerId);
+    final model =
+        provider?.models.where((item) => item.id == modelId).firstOrNull;
+    if (provider != null &&
+        model != null &&
+        !canUseModelForChat(provider, model)) {
+      throw StateError('请为对话选择支持文本回复的模型');
+    }
     final current = await getSelectionState();
     await saveSelectionState(
       current.copyWith(
@@ -896,24 +906,26 @@ class AppSettingsRepository {
     LlmSelectionState selection, {
     List<LlmProviderConfig>? providers,
   }) async {
-    final availableProviders = providers ?? await getProviders();
-    if (availableProviders.isEmpty) {
-      return const LlmSelectionState();
-    }
-    final selectedProvider = _resolveProvider(
-          availableProviders,
-          selection.selectedProviderId,
-        ) ??
-        availableProviders.first;
-    final selectedModel = _resolveModel(
-      selectedProvider,
-      selection.selectedModelId,
-    );
-
+    final (selectedProvider, selectedModel) =
+        _resolveChatSelection(providers ?? await getProviders(), selection);
     return LlmSelectionState(
-      selectedProviderId: selectedProvider.id,
+      selectedProviderId: selectedProvider?.id,
       selectedModelId: selectedModel?.id,
     );
+  }
+
+  (LlmProviderConfig?, LlmProviderModel?) _resolveChatSelection(
+      List<LlmProviderConfig> providers, LlmSelectionState selection) {
+    final provider = _resolveProvider(providers, selection.selectedProviderId);
+    if (provider == null) return (null, null);
+    final model = _resolveModel(provider, selection.selectedModelId);
+    if (model != null) return (provider, model);
+    for (final alternative in providers) {
+      if (alternative.id == provider.id) continue;
+      final replacement = _resolveModel(alternative, null);
+      if (replacement != null) return (alternative, replacement);
+    }
+    return (provider, null);
   }
 
   LlmProviderConfig? _resolveProvider(
@@ -939,16 +951,18 @@ class AppSettingsRepository {
     String? modelId, {
     String? fallbackModelId,
   }) {
+    final models =
+        provider.models.where((model) => canUseModelForChat(provider, model));
     for (final candidate in [modelId, fallbackModelId]) {
       if (candidate == null) {
         continue;
       }
-      for (final model in provider.models) {
+      for (final model in models) {
         if (model.id == candidate) {
           return model;
         }
       }
     }
-    return provider.models.isEmpty ? null : provider.models.first;
+    return models.firstOrNull;
   }
 }

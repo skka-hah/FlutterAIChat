@@ -223,7 +223,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   Future<void> _selectSideModel() async {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final models = _buildProvider().models;
+    final models = _chatModels(_buildProvider()).toList(growable: false);
     final selected = await showAppBottomSheet<String>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
@@ -300,18 +300,9 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     return null;
   }
 
-  String? _resolveValidSideModelDisplayName(List<LlmProviderModel> models) {
-    final sideModelId = _resolveValidSideModelId(models);
-    if (sideModelId == null) {
-      return null;
-    }
-    for (final model in models) {
-      if (model.id == sideModelId) {
-        return model.displayName;
-      }
-    }
-    return null;
-  }
+  Iterable<LlmProviderModel> _chatModels(LlmProviderConfig provider) => provider
+      .models
+      .where((model) => widget.repository.canUseModelForChat(provider, model));
 
   void _showModels(List<LlmProviderModel> models) {
     _modelQuery = '';
@@ -379,11 +370,6 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     return visibleFieldsValid;
   }
 
-  LlmProviderModel? _firstModel() {
-    final provider = _buildProvider();
-    return provider.models.isEmpty ? null : provider.models.first;
-  }
-
   Future<void> _save() async {
     if (_busy) return;
     if (!_validate()) {
@@ -423,10 +409,11 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       }
       await widget.repository.saveProvider(provider);
       saved = true;
-      if (shouldAutoDiscover && provider.models.isNotEmpty) {
+      final chatModel = _chatModels(provider).firstOrNull;
+      if (shouldAutoDiscover && chatModel != null) {
         await widget.testService.speedTestModel(
           provider: provider,
-          model: provider.models.first,
+          model: chatModel,
         );
       }
       if (!mounted) {
@@ -504,6 +491,10 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   Future<void> _applyModel(_EditableModelRow row,
       {required bool forImageGeneration}) async {
     if (_busy || !_validate()) return;
+    if (!forImageGeneration &&
+        !widget.repository.canUseModelForChat(_buildProvider(), row.model)) {
+      return;
+    }
     final modelId = row.idController.text.trim();
     final previous = row.supportsImageGeneration;
     setState(() {
@@ -548,10 +539,11 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     if (!_validate()) {
       return;
     }
-    final model = _firstModel();
+    final provider = _buildProvider();
+    final model = _chatModels(provider).firstOrNull;
     if (model == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先探测模型或手动新增模型')),
+        const SnackBar(content: Text('请先添加可用于对话的模型')),
       );
       return;
     }
@@ -562,7 +554,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
     try {
       final result = await widget.testService.speedTestModel(
-        provider: _buildProvider(),
+        provider: provider,
         model: model,
       );
       if (!mounted) {
@@ -743,7 +735,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
     }
   }
 
-  Iterable<Widget> _catalogEntries() sync* {
+  Iterable<Widget> _catalogEntries(LlmProviderConfig provider) sync* {
     var found = false;
     for (final entry in _models.asMap().entries) {
       final index = entry.key;
@@ -771,7 +763,9 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
           key: _editorKey,
           index: index,
           row: row,
-          onUseModelNow: () => _applyModel(row, forImageGeneration: false),
+          onUseModelNow: widget.repository.canUseModelForChat(provider, model)
+              ? () => _applyModel(row, forImageGeneration: false)
+              : null,
           onDelete: () => _removeModelRow(index),
           onSetAsGlobalImageGenerationModel: () =>
               _applyModel(row, forImageGeneration: true),
@@ -796,6 +790,10 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   Widget build(BuildContext context) {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final hasModels = _models.isNotEmpty;
+    final provider = _buildProvider();
+    final sideModel = _chatModels(provider)
+        .where((model) => model.id == provider.sideModelId)
+        .firstOrNull;
 
     return ImmersiveSettingsScaffold(
       title: _isEdit ? '编辑 Provider' : '新增 Provider',
@@ -888,7 +886,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               SizedBox(height: spacing.lg),
               SettingsGroupSection(
                 title: '模型目录',
-                summary: hasModels ? '测速使用列表中的第一个模型。' : '可自动探测模型，也可以手动添加。',
+                summary: hasModels ? '测速使用第一个可用于对话的模型。' : '可自动探测模型，也可以手动添加。',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -915,7 +913,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                             key: _catalogSearchKey,
                             onChanged: (value) =>
                                 setState(() => _modelQuery = value)),
-                      ..._catalogEntries(),
+                      ..._catalogEntries(provider),
                     ],
                   ],
                 ),
@@ -929,9 +927,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                     key: const ValueKey('provider-form-side-model-select'),
                     label: '辅助模型（Side Model）',
                     placeholder: '与主模型一致',
-                    valueText: _resolveValidSideModelDisplayName(
-                      _buildProvider().models,
-                    ),
+                    valueText: sideModel?.displayName,
                     enabled: !_busy,
                     onTap: _selectSideModel,
                   ),
@@ -1406,7 +1402,7 @@ class _ModelEditorSection extends StatelessWidget {
 
   final int index;
   final _EditableModelRow row;
-  final VoidCallback onUseModelNow;
+  final VoidCallback? onUseModelNow;
   final VoidCallback onDelete;
   final VoidCallback onSetAsGlobalImageGenerationModel;
   final ValueChanged<bool> onImageGenerationChanged;
@@ -1429,12 +1425,13 @@ class _ModelEditorSection extends StatelessWidget {
           spacing: spacing.xs,
           children: [
             Text('模型 ${index + 1}', style: context.sectionTitle),
-            TextButton(
-              onPressed: busy ? null : onUseModelNow,
-              child: action == _FormAction.useModel
-                  ? const SettingsActivity(label: '正在切换')
-                  : const Text('用于当前会话'),
-            ),
+            if (onUseModelNow != null)
+              TextButton(
+                onPressed: busy ? null : onUseModelNow,
+                child: action == _FormAction.useModel
+                    ? const SettingsActivity(label: '正在切换')
+                    : const Text('用于当前会话'),
+              ),
           ],
         ),
         SizedBox(height: spacing.sm),

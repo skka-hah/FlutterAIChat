@@ -14,6 +14,7 @@ import 'chat_dependency_providers.dart';
 class ChatModelSelection {
   const ChatModelSelection._({
     required this.providers,
+    required this.modelsByProvider,
     required this.provider,
     required this.model,
     required this.label,
@@ -23,8 +24,11 @@ class ChatModelSelection {
     required this.setReasoningEffort,
   });
 
-  /// Local providers in the user's configured order.
+  /// Local providers with chat choices in the user's configured order.
   final List<LlmProviderConfig> providers;
+
+  /// Eligible models per provider. Configuration and image selectors use the full catalog.
+  final Map<String, List<LlmProviderModel>> modelsByProvider;
 
   /// Provider to display when the picker opens.
   final LlmProviderConfig? provider;
@@ -64,17 +68,28 @@ final chatModelSelectionProvider =
   }
   var active = true;
   ref.onDispose(() => active = false);
-  final providers = await repository.getProviders();
+  final storedProviders = await repository.getProviders();
+  final modelsByProvider = {
+    for (final provider in storedProviders)
+      provider.id: provider.models
+          .where((model) => repository.canUseModelForChat(provider, model))
+          .toList(growable: false),
+  };
+  final providers = storedProviders
+      .where((provider) => modelsByProvider[provider.id]!.isNotEmpty)
+      .toList(growable: false);
   final saved = runtime == null ? await repository.getSelectionState() : null;
   final providerId = runtime?.providerId ?? saved?.selectedProviderId;
   final modelId = runtime?.modelId ?? saved?.selectedModelId;
   final provider = providers.where((p) => p.id == providerId).firstOrNull ??
       providers.firstOrNull;
-  final exact = provider?.models.where((m) => m.id == modelId).firstOrNull;
+  final available =
+      modelsByProvider[provider?.id] ?? const <LlmProviderModel>[];
+  final exact = available.where((m) => m.id == modelId).firstOrNull;
   // A removed runtime must not silently appear to be the first listed model.
   final missing =
       runtime != null && (provider?.id != runtime.providerId || exact == null);
-  final model = missing ? null : exact ?? provider?.models.firstOrNull;
+  final model = missing ? null : exact ?? available.firstOrNull;
   final style = provider == null
       ? null
       : provider.apiStyle ??
@@ -101,6 +116,7 @@ final chatModelSelectionProvider =
         ).features.availableReasoningLevels;
   return ChatModelSelection._(
     providers: providers,
+    modelsByProvider: modelsByProvider,
     provider: provider,
     model: model,
     label: missing ? '${runtime.modelId} · 不可用' : model?.displayName ?? '未配置模型',

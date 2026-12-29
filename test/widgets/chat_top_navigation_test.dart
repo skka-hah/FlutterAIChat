@@ -131,6 +131,45 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets(
+      'conversation picker excludes dedicated generators while keeping image chat',
+      (tester) async {
+    const defaults = LlmLocalDefaults(
+      defaultProviderId: 'example',
+      defaultModelId: 'google/gemini-nano-banana-3',
+      providers: [
+        LlmProviderConfig(
+          id: 'example',
+          name: 'Example',
+          apiKey: 'test',
+          baseUrl: 'https://example.com/v1/chat/completions',
+          models: [
+            LlmProviderModel(
+                id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3'),
+            LlmProviderModel(
+                id: 'vision-chat',
+                name: 'Vision Chat',
+                supportsImageInput: true),
+          ],
+        ),
+      ],
+    );
+    final scope = await _pump(tester,
+        defaults: defaults,
+        runtime: SessionRuntimeConfig(
+          groupId: SessionRuntimeConfigService.draftGroupId,
+          providerId: 'example',
+          modelId: 'google/gemini-nano-banana-3',
+          providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        ));
+    expect(find.text('google/gemini-nano-banana-3 · 不可用'), findsOneWidget);
+    await _tap(tester, _picker);
+    expect(find.widgetWithText(AppChoiceTile, 'Nano Banana 3'), findsNothing);
+    await _tap(tester, find.widgetWithText(AppChoiceTile, 'Vision Chat'));
+    expect(find.text('Vision Chat'), findsOneWidget);
+    expect(scope.read(chatModelImageUnsupportedProvider), isFalse);
+  });
+
   testWidgets('reasoning effort can be changed directly for the current draft',
       (tester) async {
     const defaults = LlmLocalDefaults(

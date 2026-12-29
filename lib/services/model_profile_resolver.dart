@@ -8,6 +8,35 @@ import '../models/llm/resolved_model_capability.dart';
 
 /// Merges facts field by field. User settings always take precedence.
 abstract final class ModelProfileResolver {
+  /// Dedicated image generators cannot answer chat or text side requests.
+  /// An explicit text output declaration also allows multimodal generators.
+  static bool canUseForChat(LlmProviderModel model,
+      {ResolvedModelCapability? providerMetadata}) {
+    final features = resolve(
+      providerId: providerMetadata?.providerId ?? '',
+      baseUrl: providerMetadata?.baseUrlFingerprint ?? '',
+      style: providerMetadata?.providerStyle ?? ApiStyle.chatCompletions,
+      modelId: model.id,
+      model: model,
+      provider: providerMetadata,
+    ).features;
+    return allowsChatOutput(model.id, features,
+        imageGenerationConfigured: model.supportsImageGeneration);
+  }
+
+  /// Uses documented model purpose and resolved output facts for chat eligibility.
+  static bool allowsChatOutput(String modelId, ModelFeatures features,
+      {required bool imageGenerationConfigured}) {
+    if (BuiltinModelCatalog.lookup(modelId)?.dedicatedImageGeneration == true) {
+      return false;
+    }
+    final output = features.outputModalities;
+    if (output?.contains('text') == true) return true;
+    return output?.contains('image') != true &&
+        features.image?.generation != true &&
+        !imageGenerationConfigured;
+  }
+
   /// Returns null when image input has not been established.
   static bool? supportsImageInput(LlmProviderModel model) {
     final modalities = resolve(

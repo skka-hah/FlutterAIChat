@@ -85,13 +85,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     if (currentProvider != null) {
       for (final model in currentProvider.models) {
-        if (model.id == selection.selectedModelId) {
+        if (model.id == selection.selectedModelId &&
+            repository.canUseModelForChat(currentProvider, model)) {
           currentModel = model;
           break;
         }
       }
-      currentModel ??=
-          currentProvider.models.isEmpty ? null : currentProvider.models.first;
     }
 
     if (!mounted) {

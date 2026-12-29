@@ -24,6 +24,7 @@ class ModelManagementPage extends StatefulWidget {
   final AppSettingsRepository repository;
   final LlmModelTestService? testService;
   final LlmModelDiscoveryService? discoveryService;
+
   /// App-owned recommendations that remain available after leaving settings.
   final ModelRecommendationController? recommendations;
 
@@ -146,11 +147,12 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
       return null;
     }
     for (final model in provider.models) {
-      if (model.id == _selection.selectedModelId) {
+      if (model.id == _selection.selectedModelId &&
+          widget.repository.canUseModelForChat(provider, model)) {
         return model;
       }
     }
-    return provider.models.isEmpty ? null : provider.models.first;
+    return null;
   }
 
   Future<void> _testCurrentModel() async {

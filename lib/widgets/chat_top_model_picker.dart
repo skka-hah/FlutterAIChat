@@ -238,14 +238,14 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         _provider.id == selection.provider?.id &&
         selection.model != null;
     final choicesVisible = showEffortRow && _showEffort;
-    final searchable =
-        showModels && _provider.models.length >= modelSearchThreshold;
+    final eligible = selection.modelsByProvider[_provider.id] ?? const [];
+    final searchable = showModels && eligible.length >= modelSearchThreshold;
     final models =
-        _provider.models.where((model) => matchesModel(model, _query)).toList();
+        eligible.where((model) => matchesModel(model, _query)).toList();
     final items = showModels ? models.length : selection.providers.length;
     final names = <String>{};
     final ambiguous = <String>{
-      for (final model in _provider.models)
+      for (final model in eligible)
         if (!names.add(model.displayName)) model.displayName,
     };
     final providerControls = Wrap(
@@ -364,7 +364,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             if (!scrollControls) controls,
             Flexible(
               // Keep long catalogs stable while narrowing down the results.
-              fit: searchable && _provider.models.length >= 12
+              fit: searchable && eligible.length >= 12
                   ? FlexFit.tight
                   : FlexFit.loose,
               child: ListView.builder(
@@ -419,7 +419,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                           if (items == 0)
                             Text(
                                 _query.trim().isEmpty
-                                    ? '这个提供方尚未配置模型。'
+                                    ? '这个提供方暂无可用于对话的模型。'
                                     : '没有匹配的模型',
                                 style: context.captionStyle),
                         ]);

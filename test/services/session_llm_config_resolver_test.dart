@@ -2,19 +2,129 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_override.dart';
 import 'package:ai_chat/models/llm/model_capability_source_kind.dart';
+import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/image_generation_config_resolver.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/session_llm_config_resolver.dart';
+import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('dedicated image defaults and side slots resolve only to chat models',
+      () async {
+    const imageId = 'google/gemini-nano-banana-3';
+    const chatId = 'multimodal-chat';
+    const imageProvider = LlmProviderConfig(
+      id: 'images',
+      name: 'Images',
+      apiKey: 'image-fixture-key',
+      baseUrl: 'https://image.example/v1/chat/completions',
+      models: [
+        LlmProviderModel(
+          id: imageId,
+          name: 'Nano Banana 3',
+          supportsImageGeneration: true,
+          discoveredMetadata: ModelCapabilityOverride(
+            features: ModelFeatures(outputModalities: ['text', 'image']),
+          ),
+        ),
+      ],
+    );
+    const chatProvider = LlmProviderConfig(
+      id: 'chat',
+      name: 'Chat',
+      apiKey: 'chat-fixture-key',
+      baseUrl: 'https://chat.example/v1/chat/completions',
+      models: [
+        LlmProviderModel(
+            id: 'custom-renderer',
+            name: 'Custom renderer',
+            supportsImageGeneration: true),
+        LlmProviderModel(
+          id: chatId,
+          name: 'General multimodal chat',
+          supportsImageGeneration: true,
+          discoveredMetadata: ModelCapabilityOverride(
+            features: ModelFeatures(
+              inputModalities: ['text', 'image'],
+              outputModalities: ['text', 'image'],
+            ),
+          ),
+        ),
+      ],
+      sideModelId: 'custom-renderer',
+    );
+    SharedPreferences.setMockInitialValues({});
+    final settings = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => const LlmLocalDefaults(
+        defaultProviderId: 'images',
+        defaultModelId: imageId,
+        providers: [imageProvider, chatProvider],
+      ),
+    );
+
+    final selection = await settings.getSelectionState();
+    expect(selection.selectedProviderId, 'chat');
+    expect(selection.selectedModelId, chatId);
+    expect((await settings.getLlmConfig()).model, chatId);
+    await expectLater(
+        settings.selectProviderAndModel(
+          providerId: 'images',
+          modelId: imageId,
+        ),
+        throwsStateError);
+
+    final service = SessionRuntimeConfigService(
+      settingsRepository: settings,
+      runtimeConfigRepository: null,
+    );
+    final draft = await service.createDraftRuntime();
+    expect(draft.modelId, chatId);
+    expect(draft.sideModelId, isNull);
+    await expectLater(
+        service.updateRuntime(
+          groupId: SessionRuntimeConfigService.draftGroupId,
+          providerId: 'images',
+          modelId: imageId,
+        ),
+        throwsStateError);
+    final resolver = SessionLlmConfigResolver(settings);
+    final old = draft.copyWith(
+        sideProviderId: 'images',
+        sideModelId: imageId,
+        reasoningEffort: 'high');
+    final side = await resolver.resolve(old, slot: SessionRuntimeSlot.side);
+    expect(side.model, chatId);
+    expect(side.sessionReasoningEffort, isNull);
+    expect(side.additionalConfig['llm.runtime_slot'], 'side');
+    expect(
+        side.additionalConfig['llm.selected_model_supports_image_input'], true);
+    await expectLater(
+        resolver.resolve(old.copyWith(providerId: 'images', modelId: imageId)),
+        throwsStateError);
+
+    final inventory = await settings.getProviders();
+    expect(inventory.first.models.single.id, imageId);
+    expect(inventory.last.sideModelId, 'custom-renderer');
+    await settings.saveImageGenerationSelection(
+        providerId: 'images', modelId: imageId);
+    final image = const ImageGenerationConfigResolver().resolve(
+      providers: inventory,
+      additionalConfig: await settings.getAdditionalConfig(),
+    );
+    expect(image?.model, imageId);
+  });
 
   test('builds LLMConfig from a session runtime config and provider catalog',
       () async {

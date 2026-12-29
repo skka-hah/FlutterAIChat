@@ -191,22 +191,30 @@ class ModelRecommendationTask {
     final style = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
     final saved = {for (final model in provider.models) model.id: model};
-    return [
-      for (final model in catalog.models)
-        {
-          'modelId': model.id,
-          if (model.displayName != model.id) 'name': model.displayName,
-          'availability': 'listed',
-          ..._profileFacts(ModelProfileResolver.resolve(
-            providerId: provider.id,
-            baseUrl: provider.baseUrl,
-            style: style,
-            modelId: model.id,
-            model: model,
-            override: saved[model.id]?.capabilityOverride,
-          ).toJson()),
-        },
-    ];
+    return catalog.models.map((model) {
+      final current = saved[model.id];
+      final profile = ModelProfileResolver.resolve(
+        providerId: provider.id,
+        baseUrl: provider.baseUrl,
+        style: style,
+        modelId: model.id,
+        model: model,
+        override: current?.capabilityOverride,
+      );
+      return <String, Object?>{
+        'modelId': model.id,
+        if (model.displayName != model.id) 'name': model.displayName,
+        'availability': 'listed',
+        if (!ModelProfileResolver.allowsChatOutput(
+          model.id,
+          profile.features,
+          imageGenerationConfigured:
+              current?.supportsImageGeneration ?? model.supportsImageGeneration,
+        ))
+          'chatEligible': false,
+        ..._profileFacts(profile.toJson()),
+      };
+    }).toList(growable: false);
   }
 
   static Map<String, Object?> _profileFacts(Map<String, dynamic> profile) => {
@@ -251,6 +259,8 @@ class ModelRecommendationTask {
           }
           when entries.containsKey(modelId) &&
               SubmitModelRecommendationToolHandler.hasValidRoles(roles) &&
+              (entries[modelId]!['chatEligible'] != false ||
+                  roles.every((role) => role == 'imageGeneration')) &&
               (!roles.contains('imageGeneration') ||
                   (!observedWithoutImageGeneration.contains(modelId) &&
                       _declaredBoolean(entries[modelId]!, 'image.generation') !=

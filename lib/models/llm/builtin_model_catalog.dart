@@ -9,12 +9,16 @@ class BuiltinModelSpec {
     required this.checkedOn,
     this.limits = const ModelCapabilityOverride(),
     this.features = const ModelFeatures(),
+    this.dedicatedImageGeneration = false,
   });
 
   final String sourceUrl;
   final String checkedOn;
   final ModelCapabilityOverride limits;
   final ModelFeatures features;
+
+  /// Documents an image generation model whose text may accompany images.
+  final bool dedicatedImageGeneration;
 }
 
 /// Exact IDs only. Moving aliases are checked against provider metadata when available.
@@ -25,6 +29,7 @@ abstract final class BuiltinModelCatalog {
   static const _openAiImage = BuiltinModelSpec(
     sourceUrl: 'https://developers.openai.com/api/docs/guides/image-generation',
     checkedOn: checkedOn,
+    dedicatedImageGeneration: true,
     features: ModelFeatures(
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
@@ -52,6 +57,15 @@ abstract final class BuiltinModelCatalog {
       formats: ['png', 'jpeg', 'webp'],
       backgrounds: ['auto', 'opaque', 'transparent'],
     ),
+  );
+
+  // Google's quickstart documents these as image generation models. OpenRouter
+  // lists the same models in its public directory under the google/ prefix.
+  static const _geminiImage = BuiltinModelSpec(
+    sourceUrl:
+        'https://github.com/google-gemini/cookbook/blob/c094b75972b53c56e3dbe4b21b34ba612e1aa293/quickstarts/Get_Started_Nano_Banana.ipynb',
+    checkedOn: '2026-12-29',
+    dedicatedImageGeneration: true,
   );
 
   static const Map<String, BuiltinModelSpec> models = {
@@ -237,13 +251,39 @@ abstract final class BuiltinModelCatalog {
       sourceUrl:
           'https://developers.openai.com/api/docs/models/gpt-image-2.6-flare',
       checkedOn: checkedOn,
+      dedicatedImageGeneration: true,
       features: _modernImageFeatures,
     ),
     'gpt-image-2.6-sunburst': BuiltinModelSpec(
       sourceUrl:
           'https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst',
       checkedOn: checkedOn,
+      dedicatedImageGeneration: true,
       features: _modernImageFeatures,
+    ),
+    'gemini-nano-banana-3': _geminiImage,
+    'google/gemini-nano-banana-3': _geminiImage,
+    'google/gemini-nano-banana-3:batch': _geminiImage,
+    'gemini-nano-banana-2.1': _geminiImage,
+    'google/gemini-nano-banana-2.1': _geminiImage,
+    'google/gemini-nano-banana-2.1:batch': _geminiImage,
+    'gemini-3.1-flash-lite-image': _geminiImage,
+    'google/gemini-3.1-flash-lite-image': _geminiImage,
+    'google/gemini-3.1-flash-lite-image:batch': _geminiImage,
+    'google/gemini-3.1-flash-image': BuiltinModelSpec(
+      sourceUrl: 'https://openrouter.ai/google/gemini-3.1-flash-image',
+      checkedOn: '2026-12-29',
+      dedicatedImageGeneration: true,
+    ),
+    'google/gemini-3-pro-image': BuiltinModelSpec(
+      sourceUrl: 'https://openrouter.ai/google/gemini-3-pro-image',
+      checkedOn: '2026-12-29',
+      dedicatedImageGeneration: true,
+    ),
+    'google/gemini-2.5-flash-image': BuiltinModelSpec(
+      sourceUrl: 'https://openrouter.ai/google/gemini-2.5-flash-image',
+      checkedOn: '2026-12-29',
+      dedicatedImageGeneration: true,
     ),
   };
 

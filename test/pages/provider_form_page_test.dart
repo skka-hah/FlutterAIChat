@@ -1025,6 +1025,10 @@ void main() {
           models: [
             LlmProviderModel(id: 'fallback-id', name: ''),
             LlmProviderModel(id: 'separate-id', name: '辅助模型'),
+            LlmProviderModel(
+              id: 'google/gemini-nano-banana-3',
+              name: '专用生图模型',
+            ),
           ],
           sideModelId: 'fallback-id',
         ),
@@ -1044,6 +1048,8 @@ void main() {
         findsOneWidget);
     expect(find.descendant(of: choices, matching: find.text('separate-id')),
         findsOneWidget);
+    expect(find.descendant(of: choices, matching: find.text('专用生图模型')),
+        findsNothing);
     expect(find.text('默认缺省'), findsNothing);
     expect(tester.getSemantics(choices.at(1)),
         containsSemantics(isSelected: true));
@@ -1059,6 +1065,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: field, matching: find.text('与主模型一致')),
         findsOneWidget);
+    final image = find.text('专用生图模型');
+    await tester.ensureVisible(image);
+    await tester.tap(image);
+    await tester.pumpAndSettle();
+    expect(find.text('用于当前会话'), findsNothing);
+    expect(find.text('设为全局生图模型'), findsOneWidget);
   });
 
   testWidgets('manual api style selection rewrites base url before save',

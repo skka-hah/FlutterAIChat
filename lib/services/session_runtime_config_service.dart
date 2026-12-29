@@ -97,6 +97,9 @@ class SessionRuntimeConfigService {
       (item) => item.id == modelId,
       orElse: () => throw StateError('model_not_found:$modelId'),
     );
+    if (!settingsRepository.canUseModelForChat(provider, model)) {
+      throw StateError('请为对话选择支持文本回复的模型');
+    }
     final apiStyle = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
     if (reasoningEffort != null && reasoningEffort != 'auto') {
@@ -171,7 +174,8 @@ class SessionRuntimeConfigService {
         continue;
       }
       for (final model in provider.models) {
-        if (model.id == runtime.modelId) {
+        if (model.id == runtime.modelId &&
+            _settingsRepository!.canUseModelForChat(provider, model)) {
           return (provider, model);
         }
       }
@@ -189,15 +193,13 @@ class SessionRuntimeConfigService {
       if (provider.id != selectedProviderId) {
         continue;
       }
-      if (provider.models.isEmpty) {
-        return null;
-      }
       for (final model in provider.models) {
-        if (model.id == selectedModelId) {
+        if (model.id == selectedModelId &&
+            _settingsRepository!.canUseModelForChat(provider, model)) {
           return (provider, model);
         }
       }
-      return (provider, provider.models.first);
+      return _resolveFirstAvailableRuntime([provider]);
     }
     return null;
   }
@@ -205,16 +207,22 @@ class SessionRuntimeConfigService {
   (LlmProviderConfig, LlmProviderModel)? _resolveFirstAvailableRuntime(
     List<LlmProviderConfig> providers,
   ) {
-    final provider = providers.first;
-    if (provider.models.isEmpty) return null;
-    return (provider, provider.models.first);
+    for (final provider in providers) {
+      for (final model in provider.models) {
+        if (_settingsRepository!.canUseModelForChat(provider, model)) {
+          return (provider, model);
+        }
+      }
+    }
+    return null;
   }
 
   LlmProviderModel? _resolveExplicitSideModel(LlmProviderConfig provider) {
     final configuredSideModelId = provider.sideModelId;
     if (configuredSideModelId != null) {
       for (final model in provider.models) {
-        if (model.id == configuredSideModelId) {
+        if (model.id == configuredSideModelId &&
+            _settingsRepository!.canUseModelForChat(provider, model)) {
           return model;
         }
       }

@@ -433,7 +433,7 @@ class ModelRecommendationController extends ChangeNotifier {
         provider.apiKey.trim().isNotEmpty;
   }
 
-  static bool _canAnalyze(LlmProviderConfig provider, LlmProviderModel model) {
+  bool _canAnalyze(LlmProviderConfig provider, LlmProviderModel model) {
     final features = ModelProfileResolver.resolve(
       providerId: provider.id,
       baseUrl: provider.baseUrl,
@@ -442,6 +442,7 @@ class ModelRecommendationController extends ChangeNotifier {
       model: model,
     ).features;
     return model.id.isNotEmpty &&
+        _repository.canUseModelForChat(provider, model) &&
         features.tools != false &&
         features.inputModalities?.contains('text') != false &&
         features.outputModalities?.contains('text') != false;

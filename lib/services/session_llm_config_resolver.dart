@@ -16,17 +16,16 @@ class SessionLlmConfigResolver {
     SessionRuntimeSlot slot = SessionRuntimeSlot.primary,
   }) async {
     final providers = await _settingsRepository.getProviders();
-    final providerId = runtimeConfig.providerIdForSlot(slot);
-    final provider = providers.firstWhere(
-      (item) => item.id == providerId,
-      orElse: () => throw StateError(
-        'provider_not_found:$providerId',
-      ),
-    );
-    final modelId = runtimeConfig.modelIdForSlot(slot);
-    final model = _resolveModel(provider, modelId);
-    if (model == null) {
-      throw StateError('model_not_found:$modelId');
+    var (provider, model) = _modelForSlot(providers, runtimeConfig, slot);
+    if (!_settingsRepository.canUseModelForChat(provider, model)) {
+      if (slot == SessionRuntimeSlot.primary) {
+        throw StateError('当前模型不适用于对话，请切换模型');
+      }
+      (provider, model) =
+          _modelForSlot(providers, runtimeConfig, SessionRuntimeSlot.primary);
+      if (!_settingsRepository.canUseModelForChat(provider, model)) {
+        throw StateError('当前模型不适用于对话，请切换模型');
+      }
     }
     final apiStyle = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
@@ -57,15 +56,21 @@ class SessionLlmConfigResolver {
     );
   }
 
-  LlmProviderModel? _resolveModel(
-    LlmProviderConfig provider,
-    String modelId,
+  (LlmProviderConfig, LlmProviderModel) _modelForSlot(
+    List<LlmProviderConfig> providers,
+    SessionRuntimeConfig runtimeConfig,
+    SessionRuntimeSlot slot,
   ) {
-    for (final model in provider.models) {
-      if (model.id == modelId) {
-        return model;
-      }
-    }
-    return null;
+    final providerId = runtimeConfig.providerIdForSlot(slot);
+    final provider = providers.firstWhere(
+      (item) => item.id == providerId,
+      orElse: () => throw StateError('provider_not_found:$providerId'),
+    );
+    final modelId = runtimeConfig.modelIdForSlot(slot);
+    final model = provider.models.firstWhere(
+      (item) => item.id == modelId,
+      orElse: () => throw StateError('model_not_found:$modelId'),
+    );
+    return (provider, model);
   }
 }
