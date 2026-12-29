@@ -29,8 +29,7 @@ void main() {
       find.byKey(const Key('artifact-preview-sweep-shell')),
       findsOneWidget,
     );
-    expect(find.byType(Slider), findsOneWidget);
-    expect(find.text('文本刀光时长 2500ms'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, '等待用户'), findsOneWidget);
   });
 
   testWidgets('component motion debug page can switch status text length',
@@ -74,8 +73,7 @@ void main() {
     expect(find.byType(ArtifactPreviewSurface), findsOneWidget);
   });
 
-  testWidgets(
-      'component motion debug page exposes a draggable status speed slider',
+  testWidgets('component motion debug page previews a quiet user wait',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -86,17 +84,10 @@ void main() {
 
     await tester.pump();
 
-    final sliderFinder = find.byType(Slider);
-    expect(sliderFinder, findsOneWidget);
-
-    final slider = tester.widget<Slider>(sliderFinder);
-    expect(slider.value, 2500);
-    expect(slider.min, 1800);
-    expect(slider.max, 3200);
-
-    await tester.drag(sliderFinder, const Offset(120, 0));
+    await tester.tap(find.widgetWithText(ChoiceChip, '等待用户'));
     await tester.pump();
-
-    expect(find.textContaining('文本刀光时长'), findsOneWidget);
+    expect(find.text('等待确认'), findsNWidgets(2));
+    expect(find.text('正在规划下一步'), findsNothing);
+    expect(find.byIcon(Icons.pause_circle_outline_rounded), findsNWidgets(2));
   });
 }

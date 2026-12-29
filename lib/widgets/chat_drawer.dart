@@ -55,7 +55,7 @@ enum _TaskFilter {
   bool includes(_DrawerActivity activity) => switch (this) {
         recent => true,
         pending => activity.pendingLabel != null,
-        running => activity.running != null,
+        running => activity.operation != null,
         newResult => activity.resultId != null,
       };
 }
@@ -621,7 +621,7 @@ class _DrawerGroupTile extends ConsumerWidget {
 /// A running operation and questions can coexist. Only the live tail of this
 /// conversation can supply local question counts, never the reader's old page.
 typedef _DrawerActivity = ({
-  (ActionGlyph, String)? running,
+  ({ActionGlyph glyph, String label, bool running})? operation,
   int count,
   String? pendingLabel,
   MessageStatus? terminal,
@@ -632,11 +632,27 @@ final _drawerActivityProvider =
     Provider.autoDispose.family<_DrawerActivity, int>((ref, groupId) {
   final phase =
       ref.watch(chatSendStateForGroupProvider(groupId).select((s) => s.phase));
-  final running = switch (phase) {
-    ChatSendPhase.queued => (ActionGlyph.history, '排队中'),
-    ChatSendPhase.preparing => (ActionGlyph.thinking, '准备中'),
-    ChatSendPhase.executingTool => (ActionGlyph.process, '执行中'),
-    ChatSendPhase.streamingResponse => (ActionGlyph.thinking, '生成中'),
+  final operation = switch (phase) {
+    ChatSendPhase.queued => (
+        glyph: ActionGlyph.history,
+        label: '排队中',
+        running: false
+      ),
+    ChatSendPhase.preparing => (
+        glyph: ActionGlyph.thinking,
+        label: '准备中',
+        running: true
+      ),
+    ChatSendPhase.executingTool => (
+        glyph: ActionGlyph.process,
+        label: '执行中',
+        running: true
+      ),
+    ChatSendPhase.streamingResponse => (
+        glyph: ActionGlyph.thinking,
+        label: '生成中',
+        running: true
+      ),
     ChatSendPhase.awaitingConfirmation || ChatSendPhase.idle => null,
   };
   final messages = messagesForGroupProvider(groupId);
@@ -668,14 +684,14 @@ final _drawerActivityProvider =
           : restored
               ? '待处理'
               : '待确认';
-  final terminal = running == null &&
+  final terminal = operation == null &&
           !hasPending &&
           latest?.isAssistant == true &&
           latest?.contentType == MessageContentType.plainText
       ? latest?.status
       : null;
   return (
-    running: running,
+    operation: operation,
     count: count,
     pendingLabel: pendingLabel,
     terminal: terminal,
@@ -691,13 +707,17 @@ class _Activity extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
-    final (:running, :count, :pendingLabel, :terminal, :resultId) =
+    final (:operation, :count, :pendingLabel, :terminal, :resultId) =
         ref.watch(_drawerActivityProvider(groupId));
     return Row(mainAxisSize: MainAxisSize.min, spacing: gap.xs, children: [
-      if (running != null)
+      if (operation != null)
         Tooltip(
-          message: running.$2,
-          child: ActionMark(glyph: running.$1, running: true, size: 19),
+          message: operation.label,
+          child: ActionMark(
+            glyph: operation.glyph,
+            running: operation.running,
+            size: 19,
+          ),
         ),
       if (pendingLabel != null)
         Tooltip(

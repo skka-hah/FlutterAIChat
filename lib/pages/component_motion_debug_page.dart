@@ -23,7 +23,8 @@ class ComponentMotionDebugPage extends StatefulWidget {
 enum _StatusScene {
   planning('正在规划下一步', '正在分析工具返回结果并组织最终回复'),
   executingTool('正在执行网页搜索', '正在等待工具执行完成并同步最新结构化结果'),
-  streamingResponse('正在生成回复', '正在综合已确认信息并生成最终自然语言回复');
+  streamingResponse('正在生成回复', '正在综合已确认信息并生成最终自然语言回复'),
+  awaitingConfirmation('等待确认', '请确认后继续执行');
 
   const _StatusScene(this.shortText, this.longText);
 
@@ -54,7 +55,6 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
   bool _statusRunning = true;
   bool _useLongStatusText = false;
   _StatusScene _statusScene = _StatusScene.planning;
-  double _statusSweepDurationMs = 2500;
 
   _WorkflowState _workflowState = _WorkflowState.running;
   bool _workflowExpanded = false;
@@ -137,6 +137,8 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
         _StatusScene.executingTool => ActiveTurnStatusPhase.executingTool,
         _StatusScene.streamingResponse =>
           ActiveTurnStatusPhase.streamingResponse,
+        _StatusScene.awaitingConfirmation =>
+          ActiveTurnStatusPhase.awaitingConfirmation,
       },
       text: _useLongStatusText ? _statusScene.longText : _statusScene.shortText,
       turnId: 'debug-turn-status',
@@ -166,6 +168,7 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
             _StatusScene.planning => '规划',
             _StatusScene.executingTool => '工具执行',
             _StatusScene.streamingResponse => '生成回复',
+            _StatusScene.awaitingConfirmation => '等待用户',
           },
           onChanged: (value) {
             setState(() {
@@ -183,32 +186,6 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
             });
           },
         ),
-        SizedBox(
-          width: 260,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '文本刀光时长 ${_statusSweepDurationMs.toStringAsFixed(0)}ms',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.secondaryText,
-                    ),
-              ),
-              Slider(
-                value: _statusSweepDurationMs,
-                min: 1800,
-                max: 3200,
-                divisions: 28,
-                label: '${_statusSweepDurationMs.toStringAsFixed(0)}ms',
-                onChanged: (value) {
-                  setState(() {
-                    _statusSweepDurationMs = value;
-                  });
-                },
-              ),
-            ],
-          ),
-        ),
       ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,9 +193,6 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
           UnifiedTurnStatusBar(
             status: status,
             isRunning: _statusRunning,
-            textSweepDuration: Duration(
-              milliseconds: _statusSweepDurationMs.round(),
-            ),
           ),
           SizedBox(height: spacing.sm),
           Align(
@@ -227,9 +201,6 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
               status: status,
               variant: UnifiedTurnStatusBarVariant.floating,
               isRunning: _statusRunning,
-              textSweepDuration: Duration(
-                milliseconds: _statusSweepDurationMs.round(),
-              ),
             ),
           ),
         ],

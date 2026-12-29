@@ -1,6 +1,9 @@
 /// Coarse single-line phase shown in the primary running status surface.
 enum ActiveTurnStatusPhase {
   idle,
+
+  /// The turn is waiting for an execution slot.
+  queued,
   planning,
 
   /// The latest live content block is provider-supplied reasoning.

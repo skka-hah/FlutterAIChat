@@ -264,7 +264,8 @@ void main() {
       expect(status('Notes', '待确认 · 1'), findsOneWidget);
       expect(tester.widget<ActionMark>(activity('Calendar')).glyph,
           ActionGlyph.thinking);
-      expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);
+      expect(tester.widget<ActionMark>(activity('Calendar')).running, isTrue);
+      expect(tester.widget<ActionMark>(activity('行程')).running, isFalse);
       expect(activity('Notes'), findsNothing);
       first.update(phase: ChatSendPhase.idle, statusText: '过期进度');
       second.setPhase(ChatSendPhase.executingTool);
@@ -276,6 +277,7 @@ void main() {
       expect(activity('Calendar'), findsNothing);
       expect(
           tester.widget<ActionMark>(activity('行程')).glyph, ActionGlyph.process);
+      expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);
       second.setPhase(ChatSendPhase.preparing);
       await tester.pump();
       expect(tester.widget<ActionMark>(activity('行程')).running, isTrue);

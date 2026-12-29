@@ -317,6 +317,33 @@ void main() {
       expect(status?.text, '正在规划下一步');
     });
 
+    test('waiting phases win over prior tool results', () {
+      final projection = ChatTimelineProjection(
+        toolPresentationEvents: [
+          ToolPresentationEvent(
+            toolName: 'fetch_webpage',
+            phase: ToolPresentationEventPhase.result,
+            turnId: 'turn-3',
+            sourceContentType: MessageContentType.toolResult,
+            sourceMessageId: 63,
+            timestamp: DateTime(2026, 5, 31, 12),
+          ),
+        ],
+      );
+      ActiveTurnStatusPresentation? resolve(ChatSendPhase phase) =>
+          resolver.resolve(
+              projection: projection,
+              sendState: ChatSendState(phase: phase, isGenerating: false));
+      expect(resolve(ChatSendPhase.preparing)?.phase,
+          ActiveTurnStatusPhase.planning);
+      expect(
+          resolve(ChatSendPhase.queued)?.phase, ActiveTurnStatusPhase.queued);
+      expect(resolve(ChatSendPhase.queued)?.text, '等待执行额度');
+      expect(resolve(ChatSendPhase.awaitingConfirmation)?.phase,
+          ActiveTurnStatusPhase.awaitingConfirmation);
+      expect(resolve(ChatSendPhase.awaitingConfirmation)?.text, '等待工具确认');
+    });
+
     test('idle phase suppresses stale completed tool status', () {
       final status = resolver.resolve(
         projection: ChatTimelineProjection(

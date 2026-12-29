@@ -8,6 +8,7 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/latest_message_running_status_tail.dart';
+import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:ai_chat/widgets/chat_timeline/stable_markdown_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_inline_step_row.dart';
@@ -154,25 +155,12 @@ void main() {
 
       expect(find.text('正在规划下一步'), findsOneWidget);
       expect(find.byType(ActionMark), findsOneWidget);
-      expect(find.byType(RunningSweepText), findsOneWidget);
-      final sweepText = tester.widget<RunningSweepText>(
-        find.byType(RunningSweepText),
-      );
-      expect(sweepText.style.fontWeight, FontWeight.w500);
-      expect(sweepText.style.height, greaterThanOrEqualTo(1.24));
-      expect(
-        sweepText.visibleSweepDuration,
-        const Duration(milliseconds: 2500),
-      );
+      expect(find.byType(RunningSweepText), findsNothing);
+      final label = tester.widget<Text>(find.text('正在规划下一步'));
+      expect(label.style!.fontWeight, FontWeight.w500);
+      expect(label.style!.height, greaterThanOrEqualTo(1.24));
       expect(tester.widget<ActionMark>(find.byType(ActionMark)).glyph,
           ActionGlyph.thinking);
-      expect(
-        find.descendant(
-          of: find.byType(RunningSweepText),
-          matching: find.byType(Text),
-        ),
-        findsOneWidget,
-      );
     });
 
     testWidgets('floating unified turn status bar keeps floating decoration',
@@ -197,16 +185,7 @@ void main() {
 
       expect(find.text('正在规划下一步'), findsOneWidget);
       expect(find.byType(ActionMark), findsOneWidget);
-      expect(find.byType(RunningSweepText), findsOneWidget);
-      final sweepText = tester.widget<RunningSweepText>(
-        find.byType(RunningSweepText),
-      );
-      expect(sweepText.style.fontWeight, FontWeight.w500);
-      expect(sweepText.style.height, greaterThanOrEqualTo(1.24));
-      expect(
-        sweepText.visibleSweepDuration,
-        const Duration(milliseconds: 2500),
-      );
+      expect(find.byType(RunningSweepText), findsNothing);
       expect(
           tester
               .widget<Container>(
@@ -248,6 +227,7 @@ void main() {
                   turnId: 'one',
                   sourceKind: ActiveTurnStatusSourceKind.runtimePreview,
                   allowFloating: true,
+                  startedAt: DateTime(2026),
                 ),
               ),
             ),
@@ -267,6 +247,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 40));
       expect(find.text('thinking'), findsOneWidget);
       expect(find.text('executingTool'), findsOneWidget);
+      expect(mark, findsOneWidget);
+      expect(tester.element(mark), same(element));
+      expect(find.byType(OperationElapsed), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('thinking'), findsNothing);
       expect(tester.widget<ActionMark>(mark).glyph, ActionGlyph.process);
@@ -276,9 +259,18 @@ void main() {
       expect(tester.widget<ActionMark>(mark).glyph, ActionGlyph.writing);
       await tester
           .pumpWidget(statusBar(ActiveTurnStatusPhase.awaitingConfirmation));
-      await tester.pumpAndSettle();
       expect(mark, findsNothing);
+      expect(find.byType(OperationElapsed), findsNothing);
+      expect(find.text('streamingResponse'), findsNothing);
       expect(find.byIcon(Icons.pause_circle_outline_rounded), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.queued));
+      expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
+      expect(mark, findsNothing);
+      expect(find.byType(OperationElapsed), findsNothing);
+      await tester.pumpAndSettle();
+      expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
     testWidgets(

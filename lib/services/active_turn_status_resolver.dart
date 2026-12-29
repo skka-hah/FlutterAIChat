@@ -35,17 +35,16 @@ class ActiveTurnStatusResolver {
       );
     }
 
-    if (sendState.phase == ChatSendPhase.idle) {
-      if (statusTextOverride == null) {
-        return null;
-      }
-      return ActiveTurnStatusPresentation(
-        phase: ActiveTurnStatusPhase.idle,
-        text: statusTextOverride,
-        turnId: 'idle_override',
-        sourceKind: ActiveTurnStatusSourceKind.sendPhaseFallback,
-        allowFloating: true,
-      );
+    // A waiting turn can still contain prior tool results or preview data.
+    switch (sendState.phase) {
+      case ChatSendPhase.idle:
+      case ChatSendPhase.queued:
+      case ChatSendPhase.awaitingConfirmation:
+        return _fallbackStatus(sendState.phase, statusTextOverride);
+      case ChatSendPhase.preparing:
+      case ChatSendPhase.executingTool:
+      case ChatSendPhase.streamingResponse:
+        break;
     }
 
     final events = projection.interruptedTurns.isEmpty
@@ -139,12 +138,25 @@ class ActiveTurnStatusResolver {
       );
     }
 
-    switch (sendState.phase) {
+    return _fallbackStatus(sendState.phase, statusTextOverride);
+  }
+
+  ActiveTurnStatusPresentation? _fallbackStatus(
+      ChatSendPhase phase, String? statusTextOverride) {
+    switch (phase) {
       case ChatSendPhase.idle:
-        return null;
+        return statusTextOverride == null
+            ? null
+            : ActiveTurnStatusPresentation(
+                phase: ActiveTurnStatusPhase.idle,
+                text: statusTextOverride,
+                turnId: 'idle_override',
+                sourceKind: ActiveTurnStatusSourceKind.sendPhaseFallback,
+                allowFloating: true,
+              );
       case ChatSendPhase.queued:
         return const ActiveTurnStatusPresentation(
-          phase: ActiveTurnStatusPhase.planning,
+          phase: ActiveTurnStatusPhase.queued,
           text: '等待执行额度',
           turnId: 'pending',
           sourceKind: ActiveTurnStatusSourceKind.sendPhaseFallback,
