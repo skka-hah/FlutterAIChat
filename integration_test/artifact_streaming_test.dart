@@ -180,12 +180,12 @@ void main() {
     expect(tester.widget<WebViewWidget>(views).platform.params.controller,
         same(preview));
     expect(await preview.runJavaScriptReturningResult(inert), true);
-    expect(find.text('展开'), findsNothing);
+    expect(find.byTooltip('展开可视化'), findsNothing);
 
     projection.value = snapshot(_complete, runtime: false);
     final active = await waitFor('window.starts === 1', 'script activation');
     expect(active, same(preview));
-    expect(find.text('展开'), findsOneWidget);
+    expect(find.byTooltip('展开可视化'), findsOneWidget);
     await active.runJavaScript("document.getElementById('advance').click()");
     projection.value = snapshot(_complete, runtime: false);
     await tester.pump();
