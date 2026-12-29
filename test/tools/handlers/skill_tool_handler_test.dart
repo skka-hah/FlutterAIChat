@@ -74,6 +74,57 @@ Prefer Android edge-to-edge guidance for this task.
       expect(resolution.errorCode, 'invalid_skill');
     });
 
+    test('blank optional fields permit loading, searching and browsing',
+        () async {
+      for (final (skill, query, expected) in [
+        ('edge-to-edge', '', {'skill': 'edge-to-edge'}),
+        ('', 'edge-to-edge', {'catalog_query': 'edge-to-edge', 'offset': 0}),
+        ('', '', {'catalog_query': '', 'offset': 0}),
+      ]) {
+        final resolution = await handler.normalizeArguments(
+          rawArguments: {
+            'skill': skill,
+            'catalog_query': query,
+            'offset': 0,
+            'args': ''
+          },
+          userMessage: 'Use the skill',
+          history: const [],
+          now: DateTime(2026, 5, 9),
+        );
+        expect(resolution.isValid, isTrue);
+        expect(resolution.normalizedArguments, expected);
+        final result = await handler.execute(ToolExecutionContext(
+          groupId: 1,
+          toolName: 'skill',
+          arguments: resolution.normalizedArguments,
+          history: const [],
+          now: DateTime(2026, 5, 9),
+        ));
+        expect(result.status, ToolExecutionStatus.success);
+        if (skill.isNotEmpty) {
+          expect(result.data['skillId'], 'edge-to-edge');
+          expect(result.data['instructionBody'], contains('# Workflow'));
+        } else {
+          expect(result.data['catalogEntries'], hasLength(1));
+          expect(result.data, isNot(contains('instructionBody')));
+        }
+      }
+    });
+
+    test('two nonempty requests and malformed query types are rejected',
+        () async {
+      for (final query in ['inventory', 0]) {
+        final resolution = await handler.normalizeArguments(
+          rawArguments: {'skill': 'edge-to-edge', 'catalog_query': query},
+          userMessage: 'Use the skill',
+          history: const [],
+          now: DateTime(2026, 5, 9),
+        );
+        expect(resolution.errorCode, 'invalid_skill');
+      }
+    });
+
     test('search discovers a skill outside the reminder and pages metadata',
         () async {
       for (var i = 0; i < 21; i++) {

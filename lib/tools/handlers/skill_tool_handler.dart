@@ -105,14 +105,19 @@ class SkillToolHandler extends ToolHandler {
   }) async {
     final skill = rawArguments['skill'];
     final query = rawArguments['catalog_query'];
-    if (query is String && skill == null) {
+    // A planner can fill the unused field with a blank string. A blank query
+    // still explicitly browses the catalog when no Skill ID was supplied.
+    if (query is String &&
+        (skill == null || (skill is String && skill.trim().isEmpty))) {
       final offset = rawArguments['offset'];
       return ToolArgumentResolution.valid({
         'catalog_query': query.trim(),
         'offset': offset is int && offset >= 0 ? offset : 0,
       });
     }
-    if (skill is! String || skill.trim().isEmpty || query != null) {
+    if (skill is! String ||
+        skill.trim().isEmpty ||
+        (query != null && (query is! String || query.trim().isNotEmpty))) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_skill',
         errorSummary: 'Skill failed: provide either skill or catalog_query.',
