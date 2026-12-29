@@ -1,38 +1,12 @@
-import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
+import '../models/tool/tool_result.dart';
+import '../tools/handlers/submit_model_recommendation_tool_handler.dart';
 import 'llm_model_discovery_service.dart';
 import 'model_profile_resolver.dart';
-
-/// Structured, read-only model calls used by the headless recommendation.
-abstract interface class ModelRecommendationPlanner {
-  /// Proposes bounded searches for missing facts that may change selection.
-  Future<List<String>> planSearch({
-    required List<Map<String, Object?>> catalog,
-    required String purpose,
-    required int maxQueries,
-  });
-
-  /// Returns proposed recommendations and observations for host validation.
-  Future<Map<String, Object?>> recommend({
-    required List<Map<String, Object?>> catalog,
-    required String purpose,
-    required List<Map<String, Object?>> evidence,
-    required int maxRecommendations,
-  });
-}
-
-/// Read-only search and page access for a single attempt.
-abstract interface class ModelRecommendationWeb {
-  /// Searches only while the operation's remaining time permits it.
-  Future<List<Uri>> search(String query, {Duration? timeLimit});
-
-  /// Reads a search hit within the operation's remaining time.
-  Future<({Uri url, String title, String content})?> read(Uri url,
-      {Duration? timeLimit});
-}
 
 /// Caller-selected limits for one headless attempt.
 class ModelRecommendationBudget {
@@ -92,168 +66,90 @@ class ModelRecommendationReport {
   Map<String, Object?> toJson() => Map.unmodifiable(_payload);
 }
 
-/// Reads a catalog and enriches selected facts without changing settings.
-class ModelRecommendationService {
-  ModelRecommendationService({
-    required LlmModelDiscoveryService discovery,
-    required ModelRecommendationPlanner planner,
-    ModelRecommendationWeb? web,
-  })  : _discovery = discovery,
-        _planner = planner,
-        _web = web;
-
-  final LlmModelDiscoveryService _discovery;
-  final ModelRecommendationPlanner _planner;
-  final ModelRecommendationWeb? _web;
-
-  /// Runs without a visible settings page or a chat session.
-  Future<ModelRecommendationReport> run({
+/// Holds a frozen catalog and validates structured results for one Agent turn.
+class ModelRecommendationTask {
+  ModelRecommendationTask({
     required LlmProviderConfig provider,
-    required String purpose,
-    required ModelRecommendationBudget budget,
-  }) async {
-    if (purpose.trim().isEmpty) throw ArgumentError('Missing model purpose');
-    final watch = Stopwatch()..start();
-    final timeLeftForResearch = budget.timeLimit - budget.requestTimeout;
-    final catalog = await _discovery.discoverCatalog(
-      provider: provider,
-      timeLimit: timeLeftForResearch > Duration.zero
-          ? timeLeftForResearch
-          : budget.timeLimit,
-      maxPages: budget.maxCatalogPages,
-      requestTimeout: budget.requestTimeout,
+    required this.catalog,
+    required this.maxRecommendations,
+  })  : _providerId = provider.id,
+        _models = _catalogFacts(provider, catalog);
+
+  final String _providerId;
+  final List<Map<String, Object?>> _models;
+
+  /// Directory captured before the analyst execution.
+  final LlmModelCatalogSnapshot catalog;
+
+  /// Maximum accepted recommendations in a single report.
+  final int maxRecommendations;
+
+  /// Supplies catalog facts and the task purpose without configuration secrets.
+  String inputFor(String purpose) => jsonEncode({
+        'purpose': purpose,
+        'catalog': _models,
+        'maxRecommendations': maxRecommendations,
+      });
+
+  /// Checks normalized tool arguments against the frozen catalog and read results.
+  ToolResult validate(
+    Map<String, dynamic> arguments, {
+    required Set<String> evidenceIds,
+  }) {
+    const tool = SubmitModelRecommendationToolHandler.toolName;
+    final entries = {for (final model in _models) model['modelId']: model};
+    final recommendations = <Map<String, Object?>>[];
+    final observations = <Map<String, Object?>>[];
+    if (!_validateRecommendations(
+          arguments['recommendations'],
+          entries,
+          evidenceIds,
+          maxRecommendations,
+          recommendations,
+        ) ||
+        !_validateObservations(
+          arguments['observations'],
+          entries,
+          evidenceIds,
+          observations,
+        )) {
+      return const ToolResult(
+        toolName: tool,
+        status: ToolExecutionStatus.failure,
+        errorMessage: 'invalid_model_recommendation',
+        summary: '推荐报告引用了无效的模型、能力字段或证据。请核对目录和已读取的证据。',
+      );
+    }
+    return ToolResult(
+      toolName: tool,
+      status: ToolExecutionStatus.success,
+      summary: '推荐报告已通过校验。',
+      data: {'recommendations': recommendations, 'observations': observations},
     );
-    final catalogElapsedMs = watch.elapsedMilliseconds;
+  }
+
+  /// Builds the output from the verified tool result committed by the Harness.
+  ModelRecommendationReport report({
+    required ToolResult? submission,
+    required bool turnCompleted,
+    required bool budgetReached,
+    required Map<String, Map<String, Object?>> evidence,
+    required int searches,
+    required int pagesRead,
+    required int catalogElapsedMs,
+    required int elapsedMs,
+  }) {
     final random = Random.secure();
     final revision = List.generate(16, (_) => random.nextInt(256))
         .map((part) => part.toRadixString(16).padLeft(2, '0'))
         .join();
-    final models = _catalogFacts(provider, catalog);
-    final entries = {for (final model in models) model['modelId']: model};
-    final evidence = <String, Map<String, Object?>>{};
-    final suggestions = <Map<String, Object?>>[];
-    final observations = <Map<String, Object?>>[];
-    var searches = 0;
-    var pagesRead = 0;
-    var budgetReached = false;
-    var incomplete = false;
-
-    Future<T> request<T>(
-        Duration deadline, Future<T> Function(Duration limit) execute) {
-      final remaining = deadline - watch.elapsed;
-      if (remaining <= Duration.zero) throw TimeoutException('Model discovery');
-      final limit =
-          remaining < budget.requestTimeout ? remaining : budget.requestTimeout;
-      return execute(limit).timeout(limit);
-    }
-
-    final web = _web;
-    if (models.isNotEmpty &&
-        web != null &&
-        budget.maxSearches > 0 &&
-        budget.maxPagesRead > 0) {
-      final urls = <Uri>{};
-      try {
-        final proposed = await request(
-          timeLeftForResearch,
-          (_) => _planner.planSearch(
-            catalog: models,
-            purpose: purpose,
-            maxQueries: budget.maxSearches,
-          ),
-        );
-        final queries = {
-          for (final query in proposed)
-            if (query.trim().isNotEmpty && query.length <= 300) query.trim(),
-        };
-        budgetReached = queries.length > budget.maxSearches;
-        for (final query in queries.take(budget.maxSearches)) {
-          try {
-            final hits = await request(timeLeftForResearch, (limit) {
-              searches++;
-              return web.search(query, timeLimit: limit);
-            });
-            urls.addAll(hits.where(_isWebUrl));
-          } on TimeoutException {
-            budgetReached = true;
-            break;
-          } on Exception {
-            incomplete = true;
-          }
-        }
-      } on TimeoutException {
-        budgetReached = true;
-      } on Exception {
-        incomplete = true;
-      }
-      final loadedUrls = <Uri>{};
-      budgetReached |= urls.length > budget.maxPagesRead;
-      for (final url in urls.take(budget.maxPagesRead)) {
-        try {
-          final page = await request(timeLeftForResearch, (limit) {
-            pagesRead++;
-            return web.read(url, timeLimit: limit);
-          });
-          if (page == null ||
-              page.content.trim().isEmpty ||
-              !_isWebUrl(page.url)) {
-            incomplete = true;
-            continue;
-          }
-          if (!loadedUrls.add(page.url)) continue;
-          final id = 'web-${evidence.length + 1}';
-          evidence[id] = {
-            'id': id,
-            'url': page.url.toString(),
-            'title': _excerpt(page.title, 200),
-            'content': _excerpt(page.content, 3000),
-            'checkedAt': DateTime.now().toUtc().toIso8601String(),
-          };
-        } on TimeoutException {
-          budgetReached = true;
-          break;
-        } on Exception {
-          incomplete = true;
-        }
-      }
-    }
-    if (models.isNotEmpty) {
-      try {
-        final proposal = await request(
-          budget.timeLimit,
-          (_) => _planner.recommend(
-            catalog: models,
-            purpose: purpose,
-            evidence: List.unmodifiable(evidence.values),
-            maxRecommendations: budget.maxRecommendations,
-          ),
-        );
-        incomplete |= !_validateRecommendations(
-          proposal['recommendations'],
-          entries,
-          evidence.keys.toSet(),
-          budget.maxRecommendations,
-          suggestions,
-        );
-        incomplete |= !_validateObservations(
-          proposal['observations'],
-          entries,
-          evidence.keys.toSet(),
-          observations,
-        );
-      } on TimeoutException {
-        budgetReached = true;
-      } on Exception {
-        incomplete = true;
-      }
-    }
-    final status = models.isEmpty
+    final status = _models.isEmpty
         ? ModelRecommendationStatus.noCatalog
         : budgetReached
             ? ModelRecommendationStatus.budgetReached
-            : incomplete
-                ? ModelRecommendationStatus.incomplete
-                : ModelRecommendationStatus.complete;
+            : submission != null && turnCompleted
+                ? ModelRecommendationStatus.complete
+                : ModelRecommendationStatus.incomplete;
     return ModelRecommendationReport._(
       catalog: catalog,
       catalogRevision: revision,
@@ -261,15 +157,15 @@ class ModelRecommendationService {
       searches: searches,
       pagesRead: pagesRead,
       payload: {
-        'providerId': provider.id,
+        'providerId': _providerId,
         'catalogRevision': revision,
         'catalogStatus': catalog.stopReason.name,
         'enrichmentStatus': status.name,
         'catalogElapsedMs': catalogElapsedMs,
-        'elapsedMs': watch.elapsedMilliseconds,
+        'elapsedMs': elapsedMs,
         'searches': searches,
         'pagesRead': pagesRead,
-        'models': models,
+        'models': _models,
         'evidence': {
           for (final entry in evidence.entries)
             entry.key: {
@@ -277,10 +173,11 @@ class ModelRecommendationService {
               'url': entry.value['url'],
               'title': entry.value['title'],
               'checkedAt': entry.value['checkedAt'],
+              'excerpt': entry.value['content'],
             },
         },
-        'recommendations': suggestions,
-        'observations': observations,
+        'recommendations': submission?.data['recommendations'] ?? const [],
+        'observations': submission?.data['observations'] ?? const [],
       },
     );
   }
@@ -339,11 +236,9 @@ class ModelRecommendationService {
             'evidenceIds': final List sources,
           }
           when entries.containsKey(modelId) &&
-              const {'primary', 'side', 'imageGeneration'}.contains(role) &&
               (role != 'imageGeneration' ||
                   _declaredBoolean(entries[modelId]!, 'image.generation') !=
                       false) &&
-              reason.trim().isNotEmpty &&
               sources.every(evidence.contains) &&
               seen.add((modelId, role))) {
         output.add({
@@ -380,15 +275,6 @@ class ModelRecommendationService {
           }
           when entries.containsKey(modelId) &&
               evidence.contains(source) &&
-              const {
-                'image.generation',
-                'image.editing',
-                'inputModalities.image',
-                'tools',
-                'parallelTools',
-                'structuredOutput',
-                'streaming',
-              }.contains(field) &&
               seen.add((modelId, field, value, source))) {
         final declared = _declaredBoolean(entries[modelId]!, field);
         (valuesByField[(modelId, field)] ??= {}).add(value);
@@ -413,28 +299,17 @@ class ModelRecommendationService {
     return valid;
   }
 
-  static bool _isWebUrl(Uri uri) =>
-      (uri.scheme == 'https' || uri.scheme == 'http') &&
-      uri.host.isNotEmpty &&
-      uri.userInfo.isEmpty &&
-      !uri.hasFragment;
-
   static bool? _declaredBoolean(Map<String, Object?> entry, String field) {
     final features = entry['features'];
     if (features is! Map) return null;
-    final value = switch (field) {
-      'image.generation' => features['image'] is Map
-          ? (features['image'] as Map)['generation']
-          : null,
-      'image.editing' =>
-        features['image'] is Map ? (features['image'] as Map)['editing'] : null,
-      'inputModalities.image' => features['inputModalities'] is List &&
-              (features['inputModalities'] as List).contains('image')
-          ? true
-          : null,
-      _ => features[field],
+    final path = field.split('.');
+    return switch (features[path.first]) {
+      final bool value when path.length == 1 => value,
+      final Map values when path.length == 2 => values[path.last] as bool?,
+      final List values when path.length == 2 && values.contains(path.last) =>
+        true,
+      _ => null,
     };
-    return value is bool ? value : null;
   }
 
   static String _excerpt(String value, int length) {

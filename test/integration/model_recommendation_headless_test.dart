@@ -9,6 +9,7 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/model_recommendation_runner.dart';
 import 'package:ai_chat/services/model_recommendation_service.dart';
+import 'package:ai_chat/tools/handlers/submit_model_recommendation_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -23,34 +24,41 @@ const _provider = LlmProviderConfig(
   models: [LlmProviderModel(id: 'existing-model', name: 'My alias')],
   sideModelId: 'existing-model',
 );
-
-http.Response _catalogResponse() => http.Response(
-      jsonEncode({
-        'data': [
-          {
-            'id': 'vision-model',
-            'input_modalities': ['text', 'image'],
-            'output_modalities': ['text'],
-          },
-          for (var index = 1; index < 90; index++) {'id': 'other-model-$index'},
-        ],
-      }),
-      200,
-    );
+const _analyst = LLMConfig(
+  apiKey: 'analyst-only-key',
+  apiUrl: 'https://analyst.example.org/v1/chat/completions',
+  apiStyle: ApiStyle.chatCompletions,
+  model: 'test-analyst',
+);
+const _submitTool = SubmitModelRecommendationToolHandler.toolName;
+const _visionUrl = 'https://docs.example.org/vision';
+const _compatibilityUrl = 'https://docs.example.org/compatibility';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('headless catalog, native recommendation, web evidence and draft',
-      () async {
+  late AppSettingsRepository repository;
+  late SharedPreferences preferences;
+
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    final repository = AppSettingsRepository(
-        await SharedPreferences.getInstance(),
-        localDefaultsLoader: () async => null);
+    preferences = await SharedPreferences.getInstance();
+    repository = AppSettingsRepository(
+      preferences,
+      localDefaultsLoader: () async => null,
+    );
     await repository.saveProvider(_provider);
     await repository.saveAdditionalConfigValue(
         key: 'web_search.tavily_api_key', value: 'search-only-key');
+  });
+
+  test('real harness pairs search, page evidence and report before final text',
+      () async {
+    final before = _settingsSnapshot(preferences);
     final requests = <String>[];
+    var round = 0;
+    late String visionEvidence;
+    late String compatibilityEvidence;
     final client = _AttemptClient((request) async {
       requests.add('${request.method} ${request.url.host}');
       switch (request.url.host) {
@@ -61,72 +69,88 @@ void main() {
         case 'api.tavily.com':
           final payload = jsonDecode(request.body) as Map;
           expect(payload['query'], 'vision-model official image input');
-          return http.Response(
-            jsonEncode({
-              'results': [
-                {
-                  'title': 'Vision model limits',
-                  'url': 'https://docs.example.org/vision',
-                  'content': 'Vision model details',
-                },
-                {
-                  'title': 'Vision model compatibility',
-                  'url': 'https://docs.example.org/compatibility',
-                  'content': 'Vision model compatibility',
-                },
-              ],
-            }),
-            200,
-          );
+          expect(payload['api_key'], 'search-only-key');
+          return _searchResponse([_visionUrl, _compatibilityUrl]);
         case 'docs.example.org':
-          return http.Response(
-            request.url.path == '/vision'
-                ? '<html><title>Vision model</title><main><p>Vision model accepts pictures as input and returns text.</p></main></html>'
-                : '<html><title>Compatibility</title><main><p>This endpoint only accepts text input for the vision model.</p></main></html>',
-            200,
-            headers: {'content-type': 'text/html; charset=utf-8'},
-          );
+          expect(request.headers['Authorization'], isNull);
+          return request.url.path == '/vision'
+              ? _html(
+                  'Vision model accepts pictures as input and returns text or audio.')
+              : _html(
+                  'This endpoint only accepts text input for the vision model.');
         case 'analyst.example.org':
-          expect(request.url.path, '/v1/chat/completions');
-          final payload = jsonDecode(request.body) as Map;
-          expect(payload['model'], 'test-analyst');
-          expect(request.body, isNot(contains('catalog-only-key')));
-          expect(request.body, isNot(contains('search-only-key')));
-          final tools = payload['tools'] as List;
-          final function = (tools.single as Map)['function'] as Map;
-          final name = function['name'] as String;
+          final payload = _analystPayload(request);
           expect(request.body, contains('other-model-89'));
-          if (name == 'submit_model_search_queries') {
-            return _toolStream(name, {
-              'queries': ['vision-model official image input'],
-            });
+          final tools = _offeredTools(payload);
+          switch (++round) {
+            case 1:
+              expect(
+                  tools,
+                  unorderedEquals(
+                      ['web_search', 'fetch_webpage', _submitTool]));
+              return _toolStream(round, [
+                (
+                  id: 'search-call',
+                  name: 'web_search',
+                  arguments: {
+                    'query': 'vision-model official image input',
+                  }
+                ),
+              ]);
+            case 2:
+              expect(
+                  _toolReceipt(payload, 'search-call'), contains(_visionUrl));
+              expect(_toolReceipt(payload, 'search-call'),
+                  isNot(contains('Evidence ID:')));
+              return _toolStream(round, [
+                (
+                  id: 'vision-call',
+                  name: 'fetch_webpage',
+                  arguments: {'url': _visionUrl}
+                ),
+                (
+                  id: 'compatibility-call',
+                  name: 'fetch_webpage',
+                  arguments: {'url': _compatibilityUrl},
+                ),
+              ]);
+            case 3:
+              final visionReceipt = _toolReceipt(payload, 'vision-call');
+              expect(visionReceipt, contains('Vision model accepts pictures'));
+              expect(visionReceipt, contains(_visionUrl));
+              visionEvidence = _evidenceId(visionReceipt);
+              final compatibilityReceipt =
+                  _toolReceipt(payload, 'compatibility-call');
+              expect(compatibilityReceipt,
+                  contains('This endpoint only accepts text input'));
+              compatibilityEvidence = _evidenceId(compatibilityReceipt);
+              expect(visionEvidence, isNot(compatibilityEvidence));
+              return _toolStream(round, [
+                (
+                  id: 'report-call',
+                  name: _submitTool,
+                  arguments: {
+                    'recommendations': [
+                      _choice(evidenceIds: [visionEvidence]),
+                    ],
+                    'observations': [
+                      _observation(visionEvidence, true),
+                      _observation(compatibilityEvidence, false),
+                      _observation(visionEvidence, true,
+                          field: 'outputModalities.audio'),
+                    ],
+                  }
+                ),
+              ]);
+            case 4:
+              final receipt = _toolReceipt(payload, 'report-call');
+              expect(receipt, contains(_submitTool));
+              expect(receipt, isNot(contains('failed')));
+              return _finalStream(
+                  round, 'I recorded the recommendation and its sources.');
+            default:
+              fail('Unexpected planner round after the final text');
           }
-          expect(name, 'submit_model_recommendation');
-          expect(request.body, contains('Vision model accepts pictures'));
-          return _toolStream(name, {
-            'recommendations': [
-              {
-                'modelId': 'vision-model',
-                'role': 'primary',
-                'reason': 'Supports picture input for review.',
-                'evidenceIds': ['web-1'],
-              },
-            ],
-            'observations': [
-              {
-                'modelId': 'vision-model',
-                'field': 'inputModalities.image',
-                'value': true,
-                'evidenceId': 'web-1',
-              },
-              {
-                'modelId': 'vision-model',
-                'field': 'inputModalities.image',
-                'value': false,
-                'evidenceId': 'web-2',
-              },
-            ],
-          });
         default:
           fail('Unexpected request in headless workflow');
       }
@@ -135,51 +159,53 @@ void main() {
     final result = await runModelRecommendation(
       repository: repository,
       provider: _provider,
-      analyst: const LLMConfig(
-        apiKey: 'analyst-only-key',
-        apiUrl: 'https://analyst.example.org/v1/chat/completions',
-        apiStyle: ApiStyle.chatCompletions,
-        model: 'test-analyst',
-      ),
+      analyst: _analyst,
       purpose: 'Pick a chat model to review screenshots.',
-      budget: ModelRecommendationBudget(
-        timeLimit: const Duration(seconds: 5),
-        requestTimeout: const Duration(seconds: 1),
-        maxCatalogPages: 2,
-        maxSearches: 1,
-        maxPagesRead: 2,
-        maxRecommendations: 3,
-      ),
+      budget: _budget(maxPagesRead: 2),
       allowWebResearch: true,
       createClient: () => client,
     );
-    expect(requests, [
+
+    expect(requests.take(3), [
       'GET models.example.org',
       'POST analyst.example.org',
       'POST api.tavily.com',
+    ]);
+    expect(requests.sublist(3), [
+      'POST analyst.example.org',
       'GET docs.example.org',
       'GET docs.example.org',
       'POST analyst.example.org',
+      'POST analyst.example.org',
     ]);
+    expect(round, 4);
     expect(client.closed, isTrue);
     expect(result.report.status, ModelRecommendationStatus.complete);
+    expect(result.report.searches, 1);
+    expect(result.report.pagesRead, 2);
     expect(result.report.catalog.models, hasLength(90));
+
     final report = result.report.toJson();
+    final sources = report['evidence'] as Map;
+    expect(sources[visionEvidence]['url'], _visionUrl);
+    expect(sources[visionEvidence]['excerpt'], contains('accepts pictures'));
+    expect(sources[compatibilityEvidence]['url'], _compatibilityUrl);
     final observations = (report['observations'] as List).cast<Map>();
     expect(observations.map((item) => item['source']),
-        ['modelInterpretation', 'modelInterpretation']);
-    expect(
-        observations.map((item) => item['conflictingSources']), [true, true]);
-    expect(observations.last['conflictsWithCatalog'], isTrue);
+        everyElement('modelInterpretation'));
+    expect(observations.map((item) => item['conflictingSources']),
+        [true, true, null]);
+    expect(observations[1]['conflictsWithCatalog'], isTrue);
+    expect(observations.last['field'], 'outputModalities.audio');
+    expect(observations.last['value'], isTrue);
     final vision = (report['models'] as List).first as Map;
     expect(vision['features']['inputModalities'], contains('image'));
     expect((report['recommendations'] as List).single['verificationRequired'],
         isTrue);
     expect(jsonEncode(report), isNot(contains('only-key')));
-    expect(jsonEncode(report), isNot(contains('accepts pictures')));
+    expect(_settingsSnapshot(preferences), before);
 
     final saved = (await repository.getProviders()).single;
-    expect(saved.models.map((model) => model.id), ['existing-model']);
     final edited = result.draft.merge(
       current: saved,
       catalogRevision: result.report.catalogRevision,
@@ -196,68 +222,449 @@ void main() {
         'existing-model');
   });
 
-  test(
-      'the research deadline preserves the catalog and rejects invalid evidence',
+  test('a separate attempt cannot use evidence from an earlier report',
       () async {
-    final web = _StalledRead();
-    final report = await ModelRecommendationService(
-      discovery: LlmModelDiscoveryService(
-        httpClient: MockClient((_) async => _catalogResponse()),
-      ),
-      planner: _UnsafeDraft(),
-      web: web,
-    ).run(
+    final before = _settingsSnapshot(preferences);
+    var firstRound = 0;
+    late String otherEvidence;
+    final firstClient = _AttemptClient((request) async {
+      switch (request.url.host) {
+        case 'models.example.org':
+          return _catalogResponse();
+        case 'api.tavily.com':
+          return _searchResponse([_visionUrl]);
+        case 'docs.example.org':
+          return _html('Read only within the first recommendation.');
+        case 'analyst.example.org':
+          final payload = _analystPayload(request);
+          switch (++firstRound) {
+            case 1:
+              return _toolStream(firstRound, [
+                (
+                  id: 'search-first',
+                  name: 'web_search',
+                  arguments: {
+                    'query': 'Vision model official docs.',
+                  }
+                ),
+              ]);
+            case 2:
+              return _toolStream(firstRound, [
+                (
+                  id: 'read-first',
+                  name: 'fetch_webpage',
+                  arguments: {'url': _visionUrl}
+                ),
+              ]);
+            case 3:
+              otherEvidence = _evidenceId(_toolReceipt(payload, 'read-first'));
+              return _toolStream(firstRound, [
+                (
+                  id: 'submit-first',
+                  name: _submitTool,
+                  arguments: {
+                    'recommendations': [
+                      _choice(evidenceIds: [otherEvidence])
+                    ],
+                    'observations': [],
+                  }
+                ),
+              ]);
+            case 4:
+              expect(_toolReceipt(payload, 'submit-first'),
+                  isNot(contains('failed')));
+              return _finalStream(firstRound, 'First recommendation finished.');
+            default:
+              fail('Unexpected first attempt round');
+          }
+        default:
+          fail('Unexpected network request');
+      }
+    });
+    final first = await runModelRecommendation(
+      repository: repository,
       provider: _provider,
-      purpose: 'Find a model capable of viewing a picture.',
-      budget: ModelRecommendationBudget(
-        timeLimit: const Duration(seconds: 2),
-        requestTimeout: const Duration(milliseconds: 50),
-        maxCatalogPages: 1,
-        maxSearches: 1,
-        maxPagesRead: 1,
-        maxRecommendations: 3,
-      ),
+      analyst: _analyst,
+      purpose: 'First recommendation',
+      budget: _budget(),
+      allowWebResearch: true,
+      createClient: () => firstClient,
     );
-    expect(web.searches, 1);
-    expect(web.reads, 1);
-    expect(report.status, ModelRecommendationStatus.budgetReached);
-    expect(report.catalog.models, hasLength(90));
-    final json = report.toJson();
-    expect(json['evidence'], isEmpty);
-    expect(json['observations'], isEmpty);
-    expect((json['recommendations'] as List).single['modelId'], 'vision-model');
-    web.latePage.complete((
-      url: Uri.parse('https://docs.example.org/late'),
-      title: 'Late document',
-      content: 'Late evidence',
-    ));
-    expect(report.toJson()['evidence'], isEmpty);
+    expect(first.report.status, ModelRecommendationStatus.complete);
+    expect((first.report.toJson()['evidence'] as Map).keys, [otherEvidence]);
+
+    var nextRound = 0;
+    final secondClient = _AttemptClient((request) async {
+      switch (request.url.host) {
+        case 'models.example.org':
+          return _catalogResponse();
+        case 'analyst.example.org':
+          final payload = _analystPayload(request);
+          expect(_offeredTools(payload), [_submitTool]);
+          expect(request.body, isNot(contains('First recommendation')));
+          expect(request.body, isNot(contains('Read only within the first')));
+          switch (++nextRound) {
+            case 1:
+              return _toolStream(nextRound, [
+                (
+                  id: 'invalid-report',
+                  name: _submitTool,
+                  arguments: {
+                    'recommendations': [
+                      _choice(evidenceIds: [otherEvidence])
+                    ],
+                    'observations': [],
+                  }
+                ),
+              ]);
+            case 2:
+              expect(_toolReceipt(payload, 'invalid-report'),
+                  contains('invalid_model_recommendation'));
+              return _finalStream(
+                  nextRound, 'The supplied evidence could not be verified.');
+            default:
+              fail('Unexpected second attempt round');
+          }
+        default:
+          fail('A no-research run should never call a web service');
+      }
+    });
+    final second = await runModelRecommendation(
+      repository: repository,
+      provider: _provider,
+      analyst: _analyst,
+      purpose: 'Second recommendation',
+      budget: _budget(),
+      allowWebResearch: false,
+      createClient: () => secondClient,
+    );
+    final secondReport = second.report.toJson();
+    expect(second.report.status, ModelRecommendationStatus.incomplete);
+    expect(secondReport['evidence'], isEmpty);
+    expect(secondReport['recommendations'], isEmpty);
+    expect(second.report.catalogRevision, isNot(first.report.catalogRevision));
+    expect(_settingsSnapshot(preferences), before);
+  });
+
+  test('expired page read is replayed as failure and cannot add late evidence',
+      () async {
+    final latePage = Completer<http.Response>();
+    var round = 0;
+    final client = _AttemptClient((request) async {
+      switch (request.url.host) {
+        case 'models.example.org':
+          return _catalogResponse();
+        case 'api.tavily.com':
+          return _searchResponse([_visionUrl]);
+        case 'docs.example.org':
+          return latePage.future;
+        case 'analyst.example.org':
+          final payload = _analystPayload(request);
+          switch (++round) {
+            case 1:
+              return _toolStream(round, [
+                (
+                  id: 'search-timeout',
+                  name: 'web_search',
+                  arguments: {
+                    'query': 'Vision model official interface.',
+                  }
+                ),
+              ]);
+            case 2:
+              return _toolStream(round, [
+                (
+                  id: 'page-timeout',
+                  name: 'fetch_webpage',
+                  arguments: {'url': _visionUrl}
+                ),
+              ]);
+            case 3:
+              final receipt = _toolReceipt(payload, 'page-timeout');
+              expect(receipt, contains('download_timeout'));
+              expect(receipt, isNot(contains('Evidence ID:')));
+              return _toolStream(round, [
+                (
+                  id: 'report-timeout',
+                  name: _submitTool,
+                  arguments: {
+                    'recommendations': [_choice()],
+                    'observations': [],
+                  }
+                ),
+              ]);
+            case 4:
+              expect(_toolReceipt(payload, 'report-timeout'),
+                  isNot(contains('failed')));
+              return _finalStream(round, 'I used the known catalog data.');
+            default:
+              fail('Unexpected planner round after the final text');
+          }
+        default:
+          fail('Unexpected network request');
+      }
+    });
+
+    final result = await runModelRecommendation(
+      repository: repository,
+      provider: _provider,
+      analyst: _analyst,
+      purpose: 'Choose a model for image input.',
+      budget: _budget(requestTimeout: const Duration(milliseconds: 300)),
+      allowWebResearch: true,
+      createClient: () => client,
+    );
+    final report = result.report.toJson();
+    expect(result.report.status, ModelRecommendationStatus.budgetReached);
+    expect(result.report.catalog.models, hasLength(90));
+    expect(result.report.pagesRead, 1);
+    expect(report['evidence'], isEmpty);
+    expect(
+        (report['recommendations'] as List).single['modelId'], 'vision-model');
+    await client.aborts
+        .singleWhere((entry) => entry.$1.toString() == _visionUrl)
+        .$2
+        .timeout(const Duration(seconds: 1));
+    latePage.complete(_html('Late evidence ignored.'));
+    await Future<void>.delayed(Duration.zero);
+    expect(result.report.toJson()['evidence'], isEmpty);
+    expect(client.closed, isTrue);
+  });
+
+  test('the task deadline cancels the active planner and preserves the catalog',
+      () async {
+    final lateAnswer = Completer<http.Response>();
+    var requests = 0;
+    final client = _AttemptClient((request) async {
+      if (request.url.host == 'models.example.org') return _catalogResponse();
+      expect(request.url.host, 'analyst.example.org');
+      _analystPayload(request);
+      requests++;
+      return lateAnswer.future;
+    });
+    final result = await runModelRecommendation(
+      repository: repository,
+      provider: _provider,
+      analyst: _analyst,
+      purpose: 'Retain what the catalog knows.',
+      budget: _budget(
+        timeLimit: const Duration(milliseconds: 800),
+        requestTimeout: const Duration(seconds: 2),
+      ),
+      allowWebResearch: false,
+      createClient: () => client,
+    );
+
+    expect(requests, 1);
+    expect(client.closed, isTrue);
+    expect(result.report.status, ModelRecommendationStatus.budgetReached);
+    expect(result.report.catalog.models, hasLength(90));
+    expect(
+        result.report.catalog.stopReason, LlmModelCatalogStopReason.complete);
+    await client.aborts
+        .singleWhere((entry) => entry.$1.host == 'analyst.example.org')
+        .$2
+        .timeout(const Duration(seconds: 1));
+
+    lateAnswer.complete(_toolStream(1, [
+      (
+        id: 'late',
+        name: _submitTool,
+        arguments: {
+          'recommendations': [_choice()],
+          'observations': [],
+        }
+      ),
+    ]));
+    await Future<void>.delayed(Duration.zero);
+    expect(result.report.toJson()['recommendations'], isEmpty);
+  });
+
+  test('the task deadline bounds settings reads before planner dispatch',
+      () async {
+    final blockedTools = Completer<Set<String>>();
+    addTearDown(() => blockedTools.complete({}));
+    final hangingRepository =
+        _PendingPolicyRepository(preferences, blockedTools.future);
+    final requests = <Uri>[];
+    final client = _AttemptClient((request) async {
+      requests.add(request.url);
+      expect(request.url.host, 'models.example.org');
+      return _catalogResponse();
+    });
+
+    final result = await runModelRecommendation(
+      repository: hangingRepository,
+      provider: _provider,
+      analyst: _analyst,
+      purpose: 'Choose a model under the time budget.',
+      budget: _budget(
+        timeLimit: const Duration(milliseconds: 500),
+        requestTimeout: const Duration(milliseconds: 200),
+      ),
+      allowWebResearch: false,
+      createClient: () => client,
+    ).timeout(const Duration(seconds: 3));
+
+    expect(hangingRepository.reads, 1);
+    expect(requests.map((uri) => uri.host), ['models.example.org']);
+    expect(result.report.status, ModelRecommendationStatus.budgetReached);
+    expect(result.report.catalog.models, hasLength(90));
+    expect(result.report.toJson()['recommendations'], isEmpty);
+    expect(client.closed, isTrue);
   });
 }
 
-http.Response _toolStream(String name, Map<String, Object?> arguments) {
-  const id = 'chatcmpl-headless';
+ModelRecommendationBudget _budget({
+  int maxPagesRead = 1,
+  Duration timeLimit = const Duration(seconds: 5),
+  Duration requestTimeout = const Duration(seconds: 1),
+}) =>
+    ModelRecommendationBudget(
+      timeLimit: timeLimit,
+      requestTimeout: requestTimeout,
+      maxCatalogPages: 2,
+      maxSearches: 1,
+      maxPagesRead: maxPagesRead,
+      maxRecommendations: 3,
+    );
+
+http.Response _catalogResponse() => http.Response(
+      jsonEncode({
+        'data': [
+          {
+            'id': 'vision-model',
+            'input_modalities': ['text', 'image'],
+            'output_modalities': ['text'],
+          },
+          for (var index = 1; index < 90; index++) {'id': 'other-model-$index'},
+        ],
+      }),
+      200,
+    );
+
+http.Response _searchResponse(List<String> urls) => http.Response(
+      jsonEncode({
+        'results': [
+          for (final url in urls)
+            {
+              'title': 'Model documentation',
+              'url': url,
+              'content': 'Model details'
+            },
+        ],
+      }),
+      200,
+    );
+
+http.Response _html(String text) => http.Response(
+      '<html><title>Model documentation</title><main><p>$text</p></main></html>',
+      200,
+      headers: {'content-type': 'text/html; charset=utf-8'},
+    );
+
+Map<String, dynamic> _analystPayload(http.Request request) {
+  expect(request.url.path, '/v1/chat/completions');
+  expect(request.headers['Authorization'], 'Bearer analyst-only-key');
+  expect(request.body, isNot(contains('only-key')));
+  final payload = jsonDecode(request.body) as Map<String, dynamic>;
+  expect(payload['model'], _analyst.model);
+  return payload;
+}
+
+Iterable<String> _offeredTools(Map<String, dynamic> payload) =>
+    (payload['tools'] as List)
+        .map((tool) => tool['function']['name'] as String);
+
+String _toolReceipt(Map<String, dynamic> payload, String callId) {
+  final messages = (payload['messages'] as List).cast<Map>();
+  final callIndex = messages.indexWhere((message) =>
+      message['role'] == 'assistant' &&
+      message['tool_calls'] is List &&
+      (message['tool_calls'] as List).any((call) => call['id'] == callId));
+  final receiptIndex = messages.indexWhere((message) =>
+      message['role'] == 'tool' && message['tool_call_id'] == callId);
+  expect(callIndex, greaterThanOrEqualTo(0),
+      reason: 'Missing raw call $callId');
+  expect(receiptIndex, greaterThan(callIndex),
+      reason: 'Missing outcome for $callId');
+  return messages[receiptIndex]['content'] as String;
+}
+
+String _evidenceId(String receipt) {
+  final match = RegExp(r'Evidence ID: (web-\d+)').firstMatch(receipt);
+  expect(match, isNotNull);
+  return match!.group(1)!;
+}
+
+Map<String, Object?> _choice({List<String> evidenceIds = const []}) => {
+      'modelId': 'vision-model',
+      'role': 'primary',
+      'reason': 'The catalog documents image input.',
+      'evidenceIds': evidenceIds,
+    };
+
+Map<String, Object?> _observation(
+  String source,
+  bool value, {
+  String field = 'inputModalities.image',
+}) =>
+    {
+      'modelId': 'vision-model',
+      'field': field,
+      'value': value,
+      'evidenceId': source,
+    };
+
+Map<String, Object?> _settingsSnapshot(SharedPreferences preferences) => {
+      for (final key in preferences.getKeys()) key: preferences.get(key),
+    };
+
+typedef _NativeCall = ({
+  String id,
+  String name,
+  Map<String, Object?> arguments
+});
+
+http.Response _toolStream(int round, List<_NativeCall> calls) =>
+    _decisionStream(
+      round,
+      {
+        'role': 'assistant',
+        'tool_calls': [
+          for (final (index, call) in calls.indexed)
+            {
+              'index': index,
+              'id': call.id,
+              'type': 'function',
+              'function': {
+                'name': call.name,
+                'arguments': jsonEncode(call.arguments)
+              },
+            },
+        ],
+      },
+      finishReason: 'tool_calls',
+    );
+
+http.Response _finalStream(int round, String content) => _decisionStream(
+      round,
+      {'role': 'assistant', 'content': content},
+      finishReason: 'stop',
+    );
+
+http.Response _decisionStream(
+  int round,
+  Map<String, Object?> delta, {
+  required String finishReason,
+}) {
   final chunk = jsonEncode({
-    'id': id,
+    'id': 'chatcmpl-headless-$round',
     'object': 'chat.completion.chunk',
     'created': 1,
-    'model': 'test-analyst',
+    'model': _analyst.model,
     'choices': [
-      {
-        'index': 0,
-        'delta': {
-          'role': 'assistant',
-          'tool_calls': [
-            {
-              'index': 0,
-              'id': 'call-result',
-              'type': 'function',
-              'function': {'name': name, 'arguments': jsonEncode(arguments)},
-            },
-          ],
-        },
-        'finish_reason': 'tool_calls',
-      },
+      {'index': 0, 'delta': delta, 'finish_reason': finishReason},
     ],
   });
   return http.Response(
@@ -270,7 +677,16 @@ http.Response _toolStream(String name, Map<String, Object?> arguments) {
 class _AttemptClient extends MockClient {
   _AttemptClient(super.fn);
 
+  final aborts = <(Uri, Future<void>)>[];
   bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (request case http.AbortableRequest(:final abortTrigger?)) {
+      aborts.add((request.url, abortTrigger));
+    }
+    return super.send(request);
+  }
 
   @override
   void close() {
@@ -279,69 +695,16 @@ class _AttemptClient extends MockClient {
   }
 }
 
-class _StalledRead implements ModelRecommendationWeb {
-  final latePage = Completer<({Uri url, String title, String content})?>();
-  int searches = 0;
+class _PendingPolicyRepository extends AppSettingsRepository {
+  _PendingPolicyRepository(super.preferences, this.blockedTools)
+      : super(localDefaultsLoader: () async => null);
+
+  final Future<Set<String>> blockedTools;
   int reads = 0;
 
   @override
-  Future<List<Uri>> search(String query, {Duration? timeLimit}) async {
-    searches++;
-    return [Uri.parse('https://docs.example.org/late')];
-  }
-
-  @override
-  Future<({Uri url, String title, String content})?> read(Uri url,
-      {Duration? timeLimit}) {
+  Future<Set<String>> getBlockedToolNames() {
     reads++;
-    return latePage.future;
+    return blockedTools;
   }
-}
-
-class _UnsafeDraft implements ModelRecommendationPlanner {
-  @override
-  Future<List<String>> planSearch({
-    required List<Map<String, Object?>> catalog,
-    required String purpose,
-    required int maxQueries,
-  }) async =>
-      ['vision model endpoints', 'extra query'];
-
-  @override
-  Future<Map<String, Object?>> recommend({
-    required List<Map<String, Object?>> catalog,
-    required String purpose,
-    required List<Map<String, Object?>> evidence,
-    required int maxRecommendations,
-  }) async =>
-      {
-        'recommendations': [
-          {
-            'modelId': 'fabricated-model',
-            'role': 'primary',
-            'reason': 'Invented model',
-            'evidenceIds': [],
-          },
-          {
-            'modelId': 'other-model-1',
-            'role': 'side',
-            'reason': 'Fabricated research',
-            'evidenceIds': ['unread-page'],
-          },
-          {
-            'modelId': 'vision-model',
-            'role': 'primary',
-            'reason': 'The catalog declares image input',
-            'evidenceIds': [],
-          },
-        ],
-        'observations': [
-          {
-            'modelId': 'vision-model',
-            'field': 'image.generation',
-            'value': true,
-            'evidenceId': 'unread-page',
-          },
-        ],
-      };
 }

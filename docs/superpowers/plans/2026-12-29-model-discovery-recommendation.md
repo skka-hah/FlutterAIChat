@@ -26,16 +26,12 @@
 - [x] 实作新增接口，复用请求地址、认证和模型资料转换。时限覆盖响应体读取，后续页由本地构造，跳转停止。
 - [x] 跑 `flutter test --no-pub test/services/llm_model_discovery_service_test.dart test/pages/provider_form_page_test.dart` 并提交通过的单元。
 
-## 任务二　受控无界面推荐
+## 任务二　结构化报告与证据
 
-**文件**　[发现与推荐](../../../lib/services/model_recommendation_service.dart)、[原生工具参数](../../../lib/services/llm_model_recommendation_planner.dart)、[只读联网](../../../lib/services/model_recommendation_web.dart)、[无界面装配](../../../lib/services/model_recommendation_runner.dart)与[整链回归](../../../test/integration/model_recommendation_headless_test.dart)。
+输入为冻结目录和用途。任务用[能力解析器](../../../lib/services/model_profile_resolver.dart)合并已有资料，保留完整目录。分析模型按用途优先补查影响选型的事实，重点候选分别核对输入、输出、生图和图片编辑。缺乏证据的字段留空。
 
-输入为冻结目录和用途。宿主先用 [能力解析器](../../../lib/services/model_profile_resolver.dart) 合并已有资料。用 [协议规划入口](../../../lib/models/llm/base_llm.dart) 的原生结构化工具参数承载搜证计划和推荐结果。宿主先校验原生工具调用，再执行获准的只读搜索和正文读取。搜证与提交结果分别走受限阶段。每阶段只暴露对应结构化接口。报告按字段关联已实际读取的证据，推荐只能引用目录 ID 或留空。上游能力与 App 适配状态分别展示。
-
-- [x] 用 90 条固定模型 ID 验证重点能力冲突、长尾缺失、伪造的 ID 或来源和预算用尽。结果记录本次耗时与请求次数。
-- [x] 实作报告和有界搜证，复用当前工具访问策略。预算到达后保留已取得的结果，迟到的应答不改变报告。未被推荐的模型仍保留在目录里。
-- [x] 用模拟 HTTP 运行原生工具参数、联网授权和无界面整链回归。
-- [ ] 用显式选定的分析模型和搜索配置记录真实首轮请求。固定输入，对照两档预算的耗时、请求次数、关键覆盖与实际费用。两阶段原型固定最多发出两次分析模型请求，可用作接入 Agent 循环的对照。当前连接是否支持候选模型仍需另行实测。
+- [x] [报告校验器](../../../lib/services/model_recommendation_service.dart)核对模型 ID、已读网页引用和推荐数量。JSON 保留目录原有能力、网页摘录、冲突标记、耗时与检索次数。网页观察标记为模型解读，候选仍须核验当前连接与 App 的实际支持。
+- [x] [提交工具](../../../lib/tools/handlers/submit_model_recommendation_tool_handler.dart)声明结构化参数。推荐可以为空，避免证据不足时强行选型。
 
 ## 任务三　应用配置草稿
 
@@ -49,12 +45,14 @@
 
 ## 任务四　接入现有 Agent 循环
 
-两阶段原型直接调用原生协议入口，由推荐服务安排搜证、读页和结果提交。设置页接入前，用现有 [TurnHarness](../../../lib/services/turn_harness.dart) 驱动搜证和推荐。目录抓取、证据与模型 ID 校验、配置草稿合并仍由宿主处理。
+[无界面入口](../../../lib/services/model_recommendation_runner.dart)先读取目录，再把目录和用途交给现有 [TurnHarness](../../../lib/services/turn_harness.dart) 执行一个轮次。目录抓取、证据与模型 ID 校验、配置草稿合并由宿主负责。
 
-- [ ] 在任务私有存储中用现有轮次、步骤及事件仓库装配真实 Harness。提供方和目录版本绑定任务，任务记录与普通聊天记录隔离。首轮在独立运行域验证，共享应用执行槽位前先明确任务归属，避免内部 ID 与聊天 ID 冲突。复用 [AgentPlannerService](../../../lib/services/agent_planner_service.dart) 和 [工具批次执行器](../../../lib/services/decision_tool_call_executor.dart)，给任务注册搜索、读取和提交推荐三项工具。工具注册表同时约束模型可见范围与执行。联网继续核对原有策略和请求级超时，遇到需要确认的请求保留待核实状态。
-- [ ] 通过已经验证的结构化工具结果交付报告。第一轮沿用 Harness 的常规文字结束规则。任务结束核对归属和报告，未完成时保留已核实的目录和证据。保留任务硬截止与搜索、读取次数上限。网页批次预算和每次网络请求预算分别核算。
-- [ ] 用同一份 90 项目录对比两阶段原型与真实 Harness，覆盖一次联网后完成、证据不足时继续检索、预算耗尽、过期回调和权限变更。测量耗时与额外规划次数，核对无普通聊天消息、无配置自动写入。验证通过后，设置页使用复用 Harness 的入口。
+- [x] 复用 [AgentRunManager](../../../lib/services/agent_run_manager.dart)、[AgentPlannerService](../../../lib/services/agent_planner_service.dart)、[工具批次执行器](../../../lib/services/decision_tool_call_executor.dart)与轮次、步骤及事件仓库。任务使用私有内存存储和独立运行域。工具注册表提供[只读搜索和读页](../../../lib/services/model_recommendation_web.dart)及结构化提交。原有工具访问策略在发送网络请求前继续生效。
+- [x] 从一轮中已经记录的成功提交生成报告，Harness 沿用常规文字结束规则。达到总时限时取消当前执行并保留已有目录、证据和已提交的报告。网页轮次和实际网络请求分别计数。
+- [x] [整链模拟](../../../test/integration/model_recommendation_headless_test.dart)通过五项。90 条目录覆盖搜索与读页回放、能力冲突、跨任务证据拒绝、请求超时和设置读取超时，并核对配置保存需要显式触发。
+- [x] Flutter 3.35.7 离线回归通过 2484 项，按配置跳过一项真实 Skill 安装测试。依赖锁检查、静态分析与 Standard 导入边界检查通过。
+- [ ] 使用显式选定的分析模型和搜索配置跑真实请求。固定目录，对照两档预算的耗时、规划轮次、请求次数、关键字段覆盖和实际费用。
 
 ## 后续接入与验证
 
-设置页只在已保存的供应商配置上启动任务，首屏展示推荐和待核实能力，完整目录可搜索。复用现有勾选与保存交互。实际保存前重新读取当前配置与当前活动目录版本，由宿主校验后提交。关闭设置页继续执行属于应用级任务的后续装配。设为默认需核实当前连接及本 App 对应功能可用。系统后台、锁屏、回收与恢复分别在 Android 和 iOS 验证。根据两档预算的实测对照确定默认值。
+设置页只在已保存的供应商配置上启动任务，首屏展示推荐和待核实能力，完整目录可搜索。复用现有勾选与保存交互。实际保存前重新读取当前配置与当前活动目录版本，由宿主校验后提交。应用级任务需要独立归属，再接入共享执行槽位与关闭设置页后的状态查询。设为默认需核实当前连接及本 App 对应功能可用。系统后台、锁屏、回收与恢复分别在 Android 和 iOS 验证。根据两档预算的实测对照确定默认值。

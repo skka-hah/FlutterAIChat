@@ -33,12 +33,35 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   static const String _turnsKey = 'web.chat_turns';
   static const String _turnStepsKey = 'web.chat_turn_steps';
 
-  final SharedPreferences _preferences;
   static final _writesByPreferences = Expando<SerialOperations>();
-  SerialOperations get _writes =>
-      _writesByPreferences[_preferences] ??= SerialOperations();
+  final String? Function(String key) _readString;
+  final Future<bool> Function(String key, String value) _writeString;
+  final SerialOperations Function() _createWrites;
+  // Initialize the queue when the first operation runs in its caller's zone.
+  late final SerialOperations _writes = _createWrites();
 
-  WebChatStorage(this._preferences);
+  WebChatStorage(SharedPreferences preferences)
+      : this._(
+          preferences.getString,
+          preferences.setString,
+          () => _writesByPreferences[preferences] ??= SerialOperations(),
+        );
+
+  WebChatStorage._(this._readString, this._writeString, this._createWrites);
+
+  /// Uses the same records and serialized writes in an isolated process-local
+  /// store. The task's turns never reach the user's conversation catalog.
+  factory WebChatStorage.inMemory() {
+    final data = <String, String>{};
+    return WebChatStorage._(
+      (key) => data[key],
+      (key, value) async {
+        data[key] = value;
+        return true;
+      },
+      SerialOperations.new,
+    );
+  }
 
   @override
   Future<int> insertGroup(ChatGroup group) => _writes.run(() async {
@@ -925,7 +948,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<List<Map<String, dynamic>>> _readList(String key) async {
-    final raw = _preferences.getString(key);
+    final raw = _readString(key);
     if (raw == null || raw.isEmpty) {
       return [];
     }
@@ -947,11 +970,11 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<void> _writeGroups(List<Map<String, dynamic>> groups) async {
-    await _preferences.setString(_groupsKey, jsonEncode(groups));
+    await _writeString(_groupsKey, jsonEncode(groups));
   }
 
   Future<void> _writeMessages(List<Map<String, dynamic>> messages) async {
-    await _preferences.setString(_messagesKey, jsonEncode(messages));
+    await _writeString(_messagesKey, jsonEncode(messages));
   }
 
   Future<List<Map<String, dynamic>>> _readMessageAttachments() async {
@@ -961,14 +984,14 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<void> _writeMessageAttachments(
     List<Map<String, dynamic>> attachments,
   ) async {
-    await _preferences.setString(
+    await _writeString(
       _messageAttachmentsKey,
       jsonEncode(attachments),
     );
   }
 
   Future<List<Map<String, dynamic>>> _readSessionContextSnapshots() async {
-    final raw = _preferences.getString(_sessionContextSnapshotsKey);
+    final raw = _readString(_sessionContextSnapshotsKey);
     if (raw == null || raw.isEmpty) {
       return [];
     }
@@ -984,7 +1007,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<List<Map<String, dynamic>>> _readSessionRuntimeConfigs() async {
-    final raw = _preferences.getString(_sessionRuntimeConfigsKey);
+    final raw = _readString(_sessionRuntimeConfigsKey);
     if (raw == null || raw.isEmpty) {
       return <Map<String, dynamic>>[];
     }
@@ -999,7 +1022,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<List<Map<String, dynamic>>> _readSessionRuntimeMarkers() async {
-    final raw = _preferences.getString(_sessionRuntimeMarkersKey);
+    final raw = _readString(_sessionRuntimeMarkersKey);
     if (raw == null || raw.isEmpty) {
       return [];
     }
@@ -1015,7 +1038,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<List<Map<String, dynamic>>> _readArtifactRegistry() async {
-    final raw = _preferences.getString(_artifactRegistryKey);
+    final raw = _readString(_artifactRegistryKey);
     if (raw == null || raw.isEmpty) {
       return [];
     }
@@ -1033,7 +1056,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<void> _writeSessionContextSnapshots(
     List<Map<String, dynamic>> snapshots,
   ) async {
-    await _preferences.setString(
+    await _writeString(
       _sessionContextSnapshotsKey,
       jsonEncode(snapshots),
     );
@@ -1042,7 +1065,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<void> _writeSessionRuntimeConfigs(
     List<Map<String, dynamic>> configs,
   ) async {
-    await _preferences.setString(
+    await _writeString(
       _sessionRuntimeConfigsKey,
       jsonEncode(configs),
     );
@@ -1051,7 +1074,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<void> _writeSessionRuntimeMarkers(
     List<Map<String, dynamic>> markers,
   ) async {
-    await _preferences.setString(
+    await _writeString(
       _sessionRuntimeMarkersKey,
       jsonEncode(markers),
     );
@@ -1060,22 +1083,22 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<void> _writeArtifactRegistry(
     List<Map<String, dynamic>> artifacts,
   ) async {
-    await _preferences.setString(
+    await _writeString(
       _artifactRegistryKey,
       jsonEncode(artifacts),
     );
   }
 
   Future<void> _writeTurns(List<Map<String, dynamic>> turns) async {
-    await _preferences.setString(_turnsKey, jsonEncode(turns));
+    await _writeString(_turnsKey, jsonEncode(turns));
   }
 
   Future<void> _writeTurnSteps(List<Map<String, dynamic>> turnSteps) async {
-    await _preferences.setString(_turnStepsKey, jsonEncode(turnSteps));
+    await _writeString(_turnStepsKey, jsonEncode(turnSteps));
   }
 
   Future<void> _writeEvents(List<Map<String, dynamic>> events) async {
-    await _preferences.setString(_eventsKey, jsonEncode(events));
+    await _writeString(_eventsKey, jsonEncode(events));
   }
 
   int _nextId(Iterable<int?> ids) {

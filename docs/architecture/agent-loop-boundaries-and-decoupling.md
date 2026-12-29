@@ -17,6 +17,8 @@
 
 `TurnHarness` 是本地循环的唯一入口。提示、摘要与历史窗口可以改变模型看到的内容，不能定义停止或恢复规则。数据库读写通过[轮次](../../lib/repositories/chat_turn_repository.dart)、[步骤](../../lib/repositories/chat_turn_step_repository.dart)和[事件](../../lib/repositories/chat_event_repository.dart)仓库完成。判断待决状态不能只扫描 `ChatMessage.payloadJson`。
 
+[无界面模型推荐](../../lib/services/model_recommendation_runner.dart)也从 `TurnHarness.runTurn` 进入。任务装配独立的存储、运行管理器、工具集合与截止时间，复用规划、工具批次和 transcript。报告从任务轮次中已记录的成功工具结果取得。配置保存属于显式用户操作。
+
 ## 发送、挂起与恢复
 
 1. 已落库的会话在启动异步执行前通过 `AgentRunManager.start` 同步保留主任务。其他会话可以并发，同一会话的新输入进入追加输入流程。等待调度的执行与等待用户处理的交互分别管理。

@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/model_recommendation_web.dart';
+import 'package:ai_chat/services/tool_result_context_projector.dart';
+import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,7 +16,7 @@ void main() {
   const source = 'https://docs.example.com/models';
   const canonicalSource = 'https://docs.example.com/catalog/models';
   const timeout = Duration(seconds: 2);
-  const shortTimeLimit = Duration(milliseconds: 100);
+  const shortTimeout = Duration(milliseconds: 100);
   late SharedPreferences preferences;
   late AppSettingsRepository repository;
 
@@ -72,16 +76,14 @@ void main() {
       requestTimeout: timeout,
     );
 
-    await expectLater(
-      tools.read(Uri.parse(source)),
-      throwsException,
-    );
-    final candidates = await tools.search('official model capabilities');
-    expect(candidates, [Uri.parse(source)]);
-    final evidence = await tools.read(candidates.single);
-    expect(evidence?.url, Uri.parse(canonicalSource));
-    expect(evidence?.title, 'Model catalog');
-    expect(evidence?.content, contains('text and image inputs'));
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    expect((await _read(registry, source)).status, ToolExecutionStatus.failure);
+    final search = await _search(registry, 'official model capabilities');
+    expect(_urls(search), [source]);
+    final page = await _read(registry, source);
+    expect(page.data['finalUrl'], canonicalSource);
+    expect(page.data['title'], 'Model catalog');
+    expect(page.data['processedContent'], contains('text and image inputs'));
     expect(client.requests.map((request) => request.followRedirects),
         everyElement(isFalse));
     expect(client.requests, hasLength(3));
@@ -96,15 +98,17 @@ void main() {
       client: client,
       requestTimeout: timeout,
     );
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
 
     await repository.addBlockedToolName('web_search');
-    await expectLater(tools.search('public models'), throwsException);
+    expect((await _search(registry, 'public models')).errorMessage,
+        'toolNotAllowed');
     expect(client.requests, isEmpty);
 
     await repository.removeBlockedToolName('web_search');
-    final url = (await tools.search('public models')).single;
+    final url = _urls(await _search(registry, 'public models')).single;
     await repository.addBlockedToolName('fetch_webpage');
-    await expectLater(tools.read(url), throwsException);
+    expect((await _read(registry, url)).errorMessage, 'toolNotAllowed');
     expect(client.requests.map((request) => request.method), ['POST']);
   });
 
@@ -118,13 +122,14 @@ void main() {
       client: client,
       requestTimeout: timeout,
     );
-    final url = (await tools.search('public models')).single;
-    await expectLater(tools.read(url), throwsException);
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    final url = _urls(await _search(registry, 'public models')).single;
+    expect((await _read(registry, url)).status, ToolExecutionStatus.failure);
     expect(client.requests.map((request) => request.url.toString()),
         [searchEndpoint, source]);
   });
 
-  test('excludes upstream failure details from exceptions', () async {
+  test('excludes upstream failure details from tool results', () async {
     final client = _RecordingClient(
       (request) => _response(request, 401, body: 'upstream-secret'),
     );
@@ -133,16 +138,13 @@ void main() {
       client: client,
       requestTimeout: timeout,
     );
-    await expectLater(
-      tools.search('public models'),
-      throwsA(predicate<Object>((error) {
-        final message = error.toString();
-        return error is Exception &&
-            message.contains('requestFailed') &&
-            !message.contains('upstream-secret') &&
-            !message.contains('search-secret');
-      })),
-    );
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    final result = await _search(registry, 'public models');
+    expect(result.status, ToolExecutionStatus.failure);
+    expect(result.errorMessage, 'requestFailed');
+    final payload = jsonEncode(result.toJson());
+    expect(payload, isNot(contains('upstream-secret')));
+    expect(payload, isNot(contains('search-secret')));
   });
 
   test('losing attempt ownership stops further requests', () async {
@@ -156,11 +158,75 @@ void main() {
       requestTimeout: timeout,
       shouldContinue: () => active,
     );
-    final url = (await tools.search('public models')).single;
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    final url = _urls(await _search(registry, 'public models')).single;
     active = false;
-    await expectLater(tools.read(url), throwsException);
-    await expectLater(tools.search('another query'), throwsException);
+    expect((await _read(registry, url)).errorMessage, 'attemptEnded');
+    expect((await _search(registry, 'another query')).errorMessage,
+        'attemptEnded');
     expect(client.requests, hasLength(1));
+  });
+
+  test('registered tools enforce actual budgets and replay issued evidence',
+      () async {
+    final client = _RecordingClient((request) {
+      if (request.method == 'POST') return _searchResults(request, [source]);
+      return _response(
+        request,
+        200,
+        body: '<html><head><title>Evidence title</title></head><body>'
+            '<main><p>Direct page evidence.</p></main></body></html>',
+      );
+    });
+    final tools = ModelRecommendationWebTools(
+      repository: repository,
+      client: client,
+      requestTimeout: timeout,
+      maxSearches: 1,
+      maxPagesRead: 1,
+    );
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    expect(registry.getAllDefinitions().map((item) => item.name),
+        ['web_search', 'fetch_webpage']);
+
+    final searchResult = await _execute(registry, 'web_search', {
+      'queries': ['first source', 'second source'],
+    });
+    expect(searchResult.status, ToolExecutionStatus.success);
+    expect(searchResult.data['results'], hasLength(1));
+    expect(tools.searches, 1);
+    expect(tools.pagesRead, 0);
+    expect(tools.budgetReached, isTrue);
+    expect(tools.evidenceById, isEmpty);
+
+    final guessed = await _execute(registry, 'fetch_webpage', {
+      'url': 'https://docs.example.com/guessed',
+    });
+    expect(guessed.status, ToolExecutionStatus.failure);
+    expect(tools.pagesRead, 0);
+
+    final pageResult = await _execute(registry, 'fetch_webpage', {
+      'url': source,
+      'prompt': 'Find capability details',
+    });
+    final evidenceId = pageResult.data['evidenceId'];
+    expect(evidenceId, 'web-1');
+    final evidence = tools.evidenceById[evidenceId]!;
+    expect(evidence['url'], source);
+    expect(evidence['title'], 'Evidence title');
+    expect(evidence['content'], contains('Direct page evidence.'));
+    expect(DateTime.parse(evidence['checkedAt']! as String).isUtc, isTrue);
+    final replay =
+        const ToolResultContextProjector().projectToContextText(pageResult);
+    expect(replay, contains('Evidence ID: web-1'));
+    expect(replay, contains(evidence['content']));
+    expect(tools.pagesRead, 1);
+
+    final skipped = await _execute(registry, 'fetch_webpage', {'url': source});
+    expect(skipped.status, ToolExecutionStatus.failure);
+    expect(skipped.errorMessage, 'webLookupBudgetReached');
+    expect(tools.evidenceById, hasLength(1));
+    expect(client.requests.map((request) => request.method), ['POST', 'GET']);
   });
 
   test('expired search cannot send after delayed settings become available',
@@ -173,19 +239,18 @@ void main() {
     final tools = ModelRecommendationWebTools(
       repository: delayed,
       client: client,
-      requestTimeout: timeout,
+      requestTimeout: shortTimeout,
     );
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
 
-    await expectLater(
-      tools.search('expired query', timeLimit: shortTimeLimit),
-      throwsA(isA<TimeoutException>()),
-    );
+    final result = await _search(registry, 'expired query');
+    expect(result.errorMessage, 'search_timeout');
     expect(delayed.configRequests, 1);
     held.complete(await repository.getAdditionalConfig());
     await Future<void>.delayed(Duration.zero);
     expect(client.requests, isEmpty);
 
-    expect(await tools.search('fresh query'), [Uri.parse(source)]);
+    expect(_urls(await _search(registry, 'fresh query')), [source]);
     expect(client.requests, hasLength(1));
   });
 
@@ -199,22 +264,22 @@ void main() {
     final tools = ModelRecommendationWebTools(
       repository: delayed,
       client: client,
-      requestTimeout: timeout,
+      requestTimeout: shortTimeout,
     );
-    final url = (await tools.search('public models')).single;
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    final url = _urls(await _search(registry, 'public models')).single;
     final held = Completer<Set<String>>();
     delayed.blockedTools = held.future;
 
-    await expectLater(
-      tools.read(url, timeLimit: shortTimeLimit),
-      throwsA(isA<TimeoutException>()),
-    );
+    final result = await _read(registry, url);
+    expect(result.errorMessage, 'download_timeout');
     expect(delayed.blockedToolRequests, 1);
     held.complete({});
     await Future<void>.delayed(Duration.zero);
     expect(client.requests.map((request) => request.method), ['POST']);
 
-    expect((await tools.read(url))?.content, contains('Public model'));
+    expect((await _read(registry, url)).data['processedContent'],
+        contains('Public model'));
     expect(client.requests.map((request) => request.method), ['POST', 'GET']);
   });
 
@@ -235,11 +300,44 @@ void main() {
       client: client,
       requestTimeout: const Duration(milliseconds: 150),
     );
-    final url = (await tools.search('public models')).single;
-    await expectLater(tools.read(url), throwsA(isA<TimeoutException>()));
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    final url = _urls(await _search(registry, 'public models')).single;
+    expect((await _read(registry, url)).errorMessage, 'download_timeout');
     await abort!.timeout(timeout);
     expect(client.closed, isFalse);
   });
+}
+
+Future<ToolResult> _search(ToolRuntimeRegistry registry, String query) =>
+    _execute(registry, 'web_search', {'query': query});
+
+Future<ToolResult> _read(ToolRuntimeRegistry registry, String url) =>
+    _execute(registry, 'fetch_webpage', {'url': url});
+
+Iterable<String> _urls(ToolResult result) => (result.data['results'] as List)
+    .map((row) => (row as Map)['url'] as String);
+
+Future<ToolResult> _execute(
+  ToolRuntimeRegistry registry,
+  String name,
+  Map<String, dynamic> arguments,
+) async {
+  final handler = registry.findHandler(name)!;
+  final now = DateTime.utc(2026, 12, 29);
+  final resolution = await handler.normalizeArguments(
+    rawArguments: arguments,
+    userMessage: 'Recommend suitable models',
+    history: const [],
+    now: now,
+  );
+  expect(resolution.isValid, isTrue);
+  return handler.execute(ToolExecutionContext(
+    groupId: 7,
+    toolName: name,
+    arguments: resolution.normalizedArguments,
+    history: const [],
+    now: now,
+  ));
 }
 
 class _DelayedSettingsRepository extends AppSettingsRepository {
