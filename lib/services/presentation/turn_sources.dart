@@ -198,8 +198,9 @@ List<(Uri, String)> _linksForAnswer(String answer, ChatMessage? owner) {
       !answer.contains('<') &&
       !answer.contains('://') &&
       !answer.contains(RegExp(r'www\.', caseSensitive: false))) {
-    if (owner != null)
+    if (owner != null) {
       _parsedAnswers[owner] = (answer: answer, links: const []);
+    }
     return const [];
   }
 
