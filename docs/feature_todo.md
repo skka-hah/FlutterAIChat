@@ -10,7 +10,7 @@
 | 移动端接续 | 后台任务提醒依赖进程仍在运行。在真机复核锁屏、系统回收和点按通知后的任务状态与会话恢复。 |
 | 语音 | 在[同机合成语音对照和模拟断线交接](investigations/2026-12-27-offline-speech.md)基础上，补测 iOS 飞行模式冷启动、真人口音、中英混读、长停顿和多轮听写。用真机复核耳机和蓝牙切换、来电中断、弱网重连后的末句、草稿选区与朗读。 |
 | 长期记忆 | 已支持手动管理和可选的自动整理。用真实辅助模型继续验证跨主题召回、偏好纠正和忽略记忆。 |
-| 模型协议 | 主规划优先使用显式 `apiStyle`，辅助文本和模型探测按 URL 推断。对照[协议选择规则](architecture/provider-adapter-runtime-and-live-matrix.md)验证通用地址与显式协议组合。移除旧适配器前，先覆盖仍可选择的偏好路径和现有协议断言。 |
+| 模型协议 | 主规划、辅助文本和探测共用显式 `apiStyle` 的本机契约已验证。按[协议选择规则](architecture/provider-adapter-runtime-and-live-matrix.md)补齐 Anthropic 真实验证，保留 Chat Completions 默认推理强度与函数工具组合的反例。见[第二轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第二轮实施与验收)。 |
 | 长对话 | 对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估大库正文扫描、单轮超长内容及分页慢帧。Web 仍需解码整份本地记录。 |
 | 可视化与小应用 | Android Standard 真机通过 5 项作品流式展示和 1 项小应用运行时用例。仍需复查加载闪烁、WebView 底部留白和 iOS 表现。见[真机验收入口](ci/README.md#手机小应用与交互图解验收)。 |
 | 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |

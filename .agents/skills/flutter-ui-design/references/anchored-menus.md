@@ -6,9 +6,9 @@
 
 | 用户意图 | shadcn/ui 参考 | 项目用法 |
 | --- | --- | --- |
-| 点「更多」对一个对象执行操作 | [Dropdown Menu](https://ui.shadcn.com/docs/components/dropdown-menu) | `AppMenuButton` 搭配 `AppMenuItem`。以动词命名，图标帮助扫读，动作行不显示勾选。见[模型管理](../../../../lib/pages/model_management_page.dart)。 |
-| 查看或切换唯一当前值 | [Dropdown Menu Radio Group](https://ui.shadcn.com/docs/components/dropdown-menu) 与 [Select](https://ui.shadcn.com/docs/components/select) | 触发器显示当前值和下拉符号，传 `selectedValue`。项目采用 Select 的尾部勾选，前方可放辨识图标。见[抽屉筛选](../../../../lib/widgets/chat_drawer.dart)和[对话偏好](../../../../lib/widgets/settings/chat_preferences_panel.dart)。 |
-| 在消息或图片上长按 | [Context Menu](https://ui.shadcn.com/docs/components/context-menu) | `showAppMenu` 传 `globalPosition`，以手指或指针位置为锚点。已有整行点击区域的设置项可直接传行的上下文，避免嵌套点击。 |
+| 点「更多」对一个对象执行操作 | [Dropdown Menu](https://ui.shadcn.com/docs/components/base/dropdown-menu) | `AppMenuButton` 搭配 `AppMenuItem`。以动词命名，图标帮助扫读，动作行不显示勾选。见[模型管理](../../../../lib/pages/model_management_page.dart)。 |
+| 查看或切换唯一当前值 | [Dropdown Menu Radio Group](https://ui.shadcn.com/docs/components/base/dropdown-menu) 与 [Select](https://ui.shadcn.com/docs/components/base/select) | 触发器显示当前值和下拉符号，传 `selectedValue`。沿用 shadcn/ui 的 Base UI 版两者共有的尾部勾选，前方可放辨识图标。见[抽屉筛选](../../../../lib/widgets/chat_drawer.dart)和[对话偏好](../../../../lib/widgets/settings/chat_preferences_panel.dart)。 |
+| 在消息或图片上长按 | [Context Menu](https://ui.shadcn.com/docs/components/base/context-menu) | `showAppMenu` 传 `globalPosition`，以手指或指针位置为锚点。已有整行点击区域的设置项可直接传行的上下文，避免嵌套点击。 |
 | 输入时浏览补全建议 | [Combobox](https://ui.shadcn.com/docs/components/combobox) | [输入框](../../../../lib/widgets/chat_input.dart)复用 `AppMenuPanel` 和 `AppMenuRow`，保留编辑焦点、光标和键盘，选择建议只更新草稿。 |
 | 阅读详情、编辑字段、搜索长目录或多步确认 | [Popover](https://ui.shadcn.com/docs/components/popover) 或 [Sheet](https://ui.shadcn.com/docs/components/sheet) | 根据内容和屏幕使用专用面板、`showAppBottomSheet`、确认框或页面。系统文本选择工具栏保留平台交互。 |
 
