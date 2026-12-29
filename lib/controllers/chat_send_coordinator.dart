@@ -1906,26 +1906,25 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     ChatMessage source,
     ChatTurnStatus expected,
   ) async {
-    final active = _runs.mainTurnForGroup(groupId);
-    if (active != null &&
-        (active.phase != AgentRunPhase.suspended || active.turnId != turnId)) {
-      return false;
+    bool canResume() {
+      final active = _runs.mainTurnForGroup(groupId);
+      return active == null ||
+          (active.phase == AgentRunPhase.suspended && active.turnId == turnId);
     }
-    final db = _ref.read(databaseProvider);
-    final stored = await db.getTurn(turnId);
-    if (stored?.groupId != groupId || stored?.status != expected) return false;
-    final contentType = expected == ChatTurnStatus.awaitingToolConfirmation
-        ? MessageContentType.actionConfirmation
-        : MessageContentType.askUserQuestionPrompt;
-    final latestPending = (await db.getMessagesByGroup(groupId))
-        .where((item) =>
-            item.contentType == contentType &&
-            item.payloadJson?['agentTurnId'] == turnId)
-        .lastOrNull;
-    if (latestPending == null || latestPending.id != source.id) return false;
-    return latestPending.payloadJson?['providerCallId'] ==
-            source.payloadJson?['providerCallId'] &&
-        latestPending.payloadJson?['stepId'] == source.payloadJson?['stepId'];
+
+    if (!canResume()) return false;
+    final repository = _ref.read(chatTurnRepositoryProvider);
+    final pending = await repository.isPendingInteraction(
+      groupId: groupId,
+      turnId: turnId,
+      expected: expected,
+      source: source,
+    );
+    final current = _ref.read(currentGroupProvider);
+    return pending &&
+        current?.id == groupId &&
+        current?.isLocal == true &&
+        canResume();
   }
 
   AgentEventProcessor _buildQuestionResumeProcessor({

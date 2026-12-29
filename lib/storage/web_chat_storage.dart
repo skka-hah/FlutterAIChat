@@ -606,6 +606,67 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<ChatEvent>> latestInteractionEvents(
+      int groupId, int turnId) async {
+    // Preferences holds a single array. Decode nested payloads only for the
+    // current request and its possible outcomes, even in a long turn.
+    final rows = (await _readEvents())
+        .where((row) => row['group_id'] == groupId && row['turn_id'] == turnId);
+    int? latest;
+    for (final row in rows) {
+      if (row['event_type'] == 'assistantToolConfirmation' ||
+          row['event_type'] == 'assistantQuestionPrompt') {
+        final sequence = row['sequence'] as int;
+        if (latest == null || latest < sequence) latest = sequence;
+      }
+    }
+    if (latest == null) return const [];
+    const outcomes = {
+      'toolExecutionStarted',
+      'toolResult',
+      'toolError',
+      'userInteractionResult',
+      'finalAnswer',
+    };
+    final start = latest;
+    return rows
+        .where((row) {
+          final sequence = row['sequence'] as int;
+          return sequence == start ||
+              (sequence > start && outcomes.contains(row['event_type']));
+        })
+        .map(ChatEvent.fromMap)
+        .toList()
+      ..sort((a, b) => a.sequence.compareTo(b.sequence));
+  }
+
+  @override
+  Future<List<ChatMessage>> interactionMessagesSince(
+      int groupId, DateTime requestedAt) async {
+    final start = requestedAt.millisecondsSinceEpoch;
+    final rows = (await _readMessages())
+        .where((row) =>
+            row['group_id'] == groupId &&
+            (row['timestamp'] as int) >= start &&
+            (row['role'] == 'user' ||
+                row['status'] == 'failed' ||
+                row['status'] == 'interrupted' ||
+                LocalChatHistory.interactionCardTypes
+                    .contains(row['content_type']) ||
+                (row['payload_json'] as String?)?.contains('"isFinalAnswer"') ==
+                    true))
+        .toList()
+      ..sort(_compareTimelineRows);
+    return [
+      for (final row in rows)
+        ChatMessage.fromMap({
+          for (final column in LocalChatHistory.searchColumns)
+            column: row[column],
+        }),
+    ];
+  }
+
+  @override
   Future<List<ChatEvent>> getEventsByTurn(int turnId) async {
     final events = await _readEvents();
     final filtered = events

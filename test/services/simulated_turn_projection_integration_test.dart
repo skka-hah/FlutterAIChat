@@ -34,6 +34,7 @@ import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
@@ -2552,6 +2553,7 @@ TurnHarness _createHarness({
     followUpDispatchQueue: followUps,
     sessionContextService: sessionContextService,
     turnRepository: ChatTurnRepository(databaseHelper),
+    turnStepRepository: ChatTurnStepRepository(databaseHelper),
     eventRepository: eventRepository,
     transcriptBuilderService: TranscriptBuilderService(
       eventRepository: eventRepository,

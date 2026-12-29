@@ -47,6 +47,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../support/pending_interaction_fixture.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -693,7 +695,7 @@ void main() {
           'agentTurnId': turn.id,
         },
       );
-      message.id = await storage.insertMessage(message, id);
+      message.id = await insertPendingCard(storage, message, id);
       selection.state = _boundRuntime(id).copyWith(
         modelId: 'replacement',
         reasoningEffort: 'low',
@@ -2174,7 +2176,7 @@ void main() {
         },
       );
       final messageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = messageId;
       container
           .read(selectedMessagesNotifierProvider)
@@ -2284,7 +2286,7 @@ void main() {
         payloadJson: promptPayload,
       );
       final promptMessageId =
-          await databaseHelper.insertMessage(promptMessage, groupId);
+          await insertPendingCard(databaseHelper, promptMessage, groupId);
       promptMessage.id = promptMessageId;
       container
           .read(selectedMessagesNotifierProvider)

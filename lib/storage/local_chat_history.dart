@@ -40,6 +40,22 @@ mixin LocalChatHistory implements ChatStorage {
   /// Opening and suspended turns in local conversations, ordered for recovery.
   Future<List<ChatTurn>> unfinishedLocalTurns();
 
+  /// The latest question or approval and events that may have closed it,
+  /// ordered by turn sequence. Excludes earlier tool and model output.
+  Future<List<ChatEvent>> latestInteractionEvents(int groupId, int turnId);
+
+  /// Cards and possible timeline boundaries from the request onward, in
+  /// display order. Never expand attachments, references or reasoning.
+  Future<List<ChatMessage>> interactionMessagesSince(
+      int groupId, DateTime requestedAt);
+
+  /// Stored types that can introduce or supersede an interaction card.
+  static const interactionCardTypes = {
+    'actionConfirmation',
+    'askUserQuestionPrompt',
+    'askUserQuestionResult',
+  };
+
   /// Atomically remove these two persisted rows and any owned transcript.
   /// Returns false for a stale, foreign or unsupported pair.
   Future<bool> deletePlainQuestionAndAnswer({

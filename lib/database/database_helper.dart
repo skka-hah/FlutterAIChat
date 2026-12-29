@@ -916,6 +916,44 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<ChatEvent>> latestInteractionEvents(
+      int groupId, int turnId) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT * FROM chat_events
+      WHERE group_id = ? AND turn_id = ?
+        AND sequence >= (
+          SELECT MAX(sequence) FROM chat_events
+          WHERE group_id = ? AND turn_id = ?
+            AND event_type IN ('assistantToolConfirmation', 'assistantQuestionPrompt')
+        )
+        AND event_type IN ('assistantToolConfirmation', 'assistantQuestionPrompt',
+          'toolExecutionStarted', 'toolResult', 'toolError', 'userInteractionResult',
+          'finalAnswer')
+      ORDER BY sequence
+    ''', [groupId, turnId, groupId, turnId]);
+    return rows.map(ChatEvent.fromMap).toList(growable: false);
+  }
+
+  @override
+  Future<List<ChatMessage>> interactionMessagesSince(
+      int groupId, DateTime requestedAt) async {
+    final db = await database;
+    const types = LocalChatHistory.interactionCardTypes;
+    final rows = await db.query(
+      'messages',
+      columns: LocalChatHistory.searchColumns,
+      where: '''group_id = ? AND timestamp >= ? AND (
+        role = 'user' OR status IN ('failed', 'interrupted')
+        OR content_type IN (${types.map((_) => '?').join(',')})
+        OR instr(payload_json, '"isFinalAnswer"') > 0)''',
+      whereArgs: [groupId, requestedAt.millisecondsSinceEpoch, ...types],
+      orderBy: 'timestamp, id',
+    );
+    return rows.map(ChatMessage.fromMap).toList(growable: false);
+  }
+
+  @override
   Future<List<ChatEvent>> getEventsByTurn(int turnId) async {
     try {
       final db = await database;

@@ -38,6 +38,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../support/pending_interaction_fixture.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -684,7 +686,7 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
           .read(selectedMessagesNotifierProvider)
@@ -795,7 +797,7 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
           .read(selectedMessagesNotifierProvider)
@@ -933,7 +935,7 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
           .read(selectedMessagesNotifierProvider)
@@ -1041,7 +1043,7 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
           .read(selectedMessagesNotifierProvider)
@@ -1137,7 +1139,7 @@ void main() {
         },
       );
       final confirmationMessageId =
-          await databaseHelper.insertMessage(confirmationMessage, groupId);
+          await insertPendingCard(databaseHelper, confirmationMessage, groupId);
       confirmationMessage.id = confirmationMessageId;
       container
           .read(selectedMessagesNotifierProvider)
@@ -1216,16 +1218,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       final turnId = orchestrator.recordedTurns.single.id!;
-      final stepId = await databaseHelper.insertTurnStep(
-        ChatTurnStep(
-          turnId: turnId,
-          stepIndex: 1,
-          providerCallId: 'cancel_1',
-          toolName: 'create_reminder',
-          toolArgsJson: const {'title': '交周报'},
-          status: ChatTurnStepStatus.planned,
-        ),
-      );
+      final stepId = (await databaseHelper.getTurnSteps(turnId)).single.id!;
       expect(stepId, 1);
       final confirmationMessage = container.read(messagesProvider).firstWhere(
             (message) =>
@@ -1471,24 +1464,15 @@ void main() {
         ],
         'agentTurnId': 42,
       };
-      final promptId = await databaseHelper.insertMessage(
-        ChatMessage(
-          text: '请先回答几个问题',
-          role: MessageRole.assistant,
-          status: MessageStatus.completed,
-          contentType: MessageContentType.askUserQuestionPrompt,
-          payloadJson: promptPayload,
-        ),
-        groupId,
-      );
       final promptMessage = ChatMessage(
-        id: promptId,
         text: '请先回答几个问题',
         role: MessageRole.assistant,
         status: MessageStatus.completed,
         contentType: MessageContentType.askUserQuestionPrompt,
         payloadJson: promptPayload,
       );
+      promptMessage.id =
+          await insertPendingCard(databaseHelper, promptMessage, groupId);
       container
           .read(selectedMessagesNotifierProvider)
           .addMessage(promptMessage);
@@ -1508,7 +1492,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       final messages = container.read(messagesProvider);
-      final replaced = messages.firstWhere((m) => m.id == promptId);
+      final replaced = messages.firstWhere((m) => m.id == promptMessage.id);
       expect(replaced.contentType, MessageContentType.askUserQuestionResult);
       expect(replaced.text, '已选择：移动端（iOS/Android）');
       expect(replaced.payloadJson?['status'], 'submitted');
@@ -1581,22 +1565,14 @@ void main() {
         'agentTurnId': 42,
       };
       final promptMessage = ChatMessage(
-        id: await databaseHelper.insertMessage(
-          ChatMessage(
-            text: '请先回答几个问题',
-            role: MessageRole.assistant,
-            status: MessageStatus.completed,
-            contentType: MessageContentType.askUserQuestionPrompt,
-            payloadJson: promptPayload,
-          ),
-          groupId,
-        ),
         text: '请先回答几个问题',
         role: MessageRole.assistant,
         status: MessageStatus.completed,
         contentType: MessageContentType.askUserQuestionPrompt,
         payloadJson: promptPayload,
       );
+      promptMessage.id =
+          await insertPendingCard(databaseHelper, promptMessage, groupId);
       container
           .read(selectedMessagesNotifierProvider)
           .addMessage(promptMessage);
@@ -2153,6 +2129,17 @@ class _FakeTurnHarness extends TurnHarness {
       if (event.eventType == ChatEventType.assistantToolConfirmation) {
         await ChatTurnRepository(databaseHelper)
             .markAwaitingToolConfirmation(turn.id!);
+        yield await recordPendingRequest(
+          databaseHelper,
+          ChatMessage(
+            text: event.content!,
+            role: MessageRole.assistant,
+            contentType: MessageContentType.actionConfirmation,
+            payloadJson: {...?event.payloadJson, 'agentTurnId': turn.id},
+          ),
+          turn.groupId,
+        );
+        continue;
       }
       yield ChatEvent(
         turnId: turn.id ?? event.turnId,
