@@ -55,6 +55,15 @@ abstract final class BuiltinModelCatalog {
   );
 
   static const Map<String, BuiltinModelSpec> models = {
+    'gpt-6-luna': BuiltinModelSpec(
+      sourceUrl:
+          'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html',
+      checkedOn: '2026-12-29',
+      limits: ModelCapabilityOverride(
+        contextWindowTotal: 1050000,
+        maxOutputTokens: 128000,
+      ),
+    ),
     'gpt-5.4': BuiltinModelSpec(
       sourceUrl: 'https://developers.openai.com/api/docs/models/gpt-5.4',
       checkedOn: checkedOn,

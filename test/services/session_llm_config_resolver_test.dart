@@ -2,10 +2,14 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/llm/model_capability_source_kind.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/session_llm_config_resolver.dart';
+import 'package:ai_chat/services/session_token_budget_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -157,5 +161,61 @@ void main() {
     expect(config.apiUrl, 'https://primary.example/v1');
     expect(config.model, 'primary-model');
     expect(config.apiStyle, ApiStyle.responses);
+  });
+
+  test('Luna resolves the same total context in the primary and side slots',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => const LlmLocalDefaults(
+        defaultProviderId: 'openai',
+        defaultModelId: 'gpt-6-luna',
+        providers: [
+          LlmProviderConfig(
+            id: 'openai',
+            name: 'OpenAI',
+            apiKey: 'test-key',
+            baseUrl: 'https://gateway.example/v1',
+            apiStyle: ApiStyle.responses,
+            models: [LlmProviderModel(id: 'gpt-6-luna', name: 'GPT-6 Luna')],
+          ),
+        ],
+      ),
+    );
+    final configResolver = SessionLlmConfigResolver(repository);
+    final budgetService = SessionTokenBudgetService(
+      modelCapabilityResolver: ModelCapabilityResolver(
+        settingsRepository: repository,
+        budgetRegistry: ModelBudgetRegistry(),
+      ),
+    );
+    final session = SessionRuntimeConfig(
+      groupId: 42,
+      providerId: 'openai',
+      modelId: 'gpt-6-luna',
+      providerStyle: ChatTurnProviderStyle.openaiResponses,
+      sideProviderId: 'openai',
+      sideModelId: 'gpt-6-luna',
+      sideProviderStyle: ChatTurnProviderStyle.openaiResponses,
+      reasoningEffort: 'high',
+    );
+
+    for (final slot in SessionRuntimeSlot.values) {
+      final config = await configResolver.resolve(session, slot: slot);
+      expect(config.additionalConfig['llm.runtime_slot'], slot.name);
+      final cached = budgetService.resolveCachedBudgetForRuntime(config);
+      final runtime = await budgetService.resolveBudgetForRuntime(config);
+
+      for (final budget in [cached, runtime]) {
+        expect(
+            budget.capability.source, ModelCapabilitySourceKind.builtinCatalog);
+        expect(budget.capability.contextWindowTotal, 1050000);
+        expect(budget.maxContextTokens, 1050000);
+        expect(budget.capability.maxOutputTokens, 128000);
+        expect(budget.capability.maxInputTokens, isNull);
+        expect(budget.effectiveInputBudget, 1026000);
+      }
+    }
   });
 }
