@@ -28,7 +28,6 @@ import 'package:ai_chat/services/file_tools/file_tool_read_formatter.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
-import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
@@ -102,6 +101,7 @@ class ChatSendLiveTestHarness {
   static Future<ChatSendLiveTestHarness> bootstrap({
     required ChatTurnProviderStyle providerStyle,
     bool enableArtifacts = false,
+    bool enablePreviewProjection = false,
     Map<String, String> skillFixtures = const {},
   }) async {
     if (!isHeadlessLiveEnabled(providerStyle)) {
@@ -279,16 +279,36 @@ class ChatSendLiveTestHarness {
             ),
     );
     // Mirror app wiring. Every attempt observes the sending group’s queue.
-    TurnHarness createHarness(FollowUpDispatchQueue queue) => TurnHarness(
-          followUpDispatchQueue: queue,
+    TurnHarness createHarness(Ref ref, int groupId) => TurnHarness(
+          followUpDispatchQueue:
+              ref.read(followUpDispatchQueueProvider(groupId)),
           explicitSkillParser: skillRuntime == null
               ? null
-              : ExplicitSkillInvocationParser(skillRuntimeService: skillRuntime),
+              : ExplicitSkillInvocationParser(
+                  skillRuntimeService: skillRuntime),
           plannerService: AgentPlannerService(
             llm: llm,
             toolPolicyService: toolPolicyService,
             availableTools:
                 runtimeRegistry.getDefinitionsForPlatform('android'),
+            onPlannerRuntimeStream: enablePreviewProjection
+                ? (event) {
+                    final groupId =
+                        event.runtimeMetadata?['streamGroupId'] as int?;
+                    final runId = event.runtimeMetadata?['streamRunId'] as int?;
+                    if (groupId == null || runId == null) return;
+                    unawaited(ref
+                        .read(turnProjectionDispatcherProvider(groupId))
+                        .dispatchPreviewEvent(event, runId: runId));
+                  }
+                : null,
+            onPlannerRequestTrace: enablePreviewProjection
+                ? (event) {
+                    final coordinator = ref.read(chatSendCoordinatorProvider)
+                        as DefaultChatSendCoordinator;
+                    coordinator.recordPlannerRequestTrace(event);
+                  }
+                : null,
           ),
           turnRepository: turnRepository,
           turnStepRepository: turnStepRepository,
@@ -313,9 +333,7 @@ class ChatSendLiveTestHarness {
         traceRecorderProvider.overrideWithValue(traceRecorder),
         chatServiceFactoryProvider.overrideWithValue(chatService),
         turnHarnessFactoryProvider.overrideWith(
-          (ref) => (groupId) => createHarness(
-                ref.read(followUpDispatchQueueProvider(groupId)),
-              ),
+          (ref) => (groupId) => createHarness(ref, groupId),
         ),
         scrollControllerProvider.overrideWith((ref) => ScrollController()),
         textControllerProvider.overrideWith((ref) => TextEditingController()),
@@ -448,45 +466,14 @@ class ChatSendLiveTestHarness {
     ScenarioCase scenario, {
     int maxContinuations = 4,
     bool autoConfirmTools = true,
-    Duration sampleInterval = const Duration(milliseconds: 120),
-    Duration idleCompletionGrace = const Duration(milliseconds: 400),
-    Duration timeout = const Duration(minutes: 2),
   }) async {
-    final samples = <ChatSendLiveProjectionSample>[];
-    var stopRequested = false;
-    final samplingDone = Completer<void>();
-
-    Future<void> sampleLoop() async {
-      final startedAt = DateTime.now();
-      DateTime? completedAt;
-      while (!stopRequested) {
-        samples.add(snapshotProjectionSample());
-        final latestTurn = (await snapshotState()).latestTurn;
-        final status = latestTurn?.status;
-        final isTerminal = status == null ||
-            status == ChatTurnStatus.completed ||
-            status == ChatTurnStatus.failed ||
-            status == ChatTurnStatus.cancelled ||
-            status == ChatTurnStatus.maxIterationsReached;
-        if (isTerminal) {
-          completedAt ??= DateTime.now();
-          if (DateTime.now().difference(completedAt) >= idleCompletionGrace) {
-            break;
-          }
-        } else {
-          completedAt = null;
-        }
-        if (DateTime.now().difference(startedAt) >= timeout) {
-          break;
-        }
-        await Future<void>.delayed(sampleInterval);
-      }
-      if (!samplingDone.isCompleted) {
-        samplingDone.complete();
-      }
-    }
-
-    final loopFuture = sampleLoop();
+    final samples = [snapshotProjectionSample()];
+    // Observe actual UI projection updates across startup and continuation.
+    // A short-lived preview can begin and end between timer polls.
+    final projection = container.listen(
+      chatTimelineProjectionProvider,
+      (_, __) => samples.add(snapshotProjectionSample()),
+    );
     try {
       await runScenarioWithAutoContinuation(
         scenario,
@@ -494,10 +481,9 @@ class ChatSendLiveTestHarness {
         autoConfirmTools: autoConfirmTools,
       );
     } finally {
-      stopRequested = true;
-      await samplingDone.future;
-      await loopFuture;
+      projection.close();
     }
+    samples.add(snapshotProjectionSample());
 
     return ChatSendLiveDiagnosticRunResult(
       state: await snapshotState(),

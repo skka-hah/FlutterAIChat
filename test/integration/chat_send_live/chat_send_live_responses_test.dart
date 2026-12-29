@@ -223,8 +223,12 @@ void main() {
   test(
     'responses create artifact scenario keeps truth takeover free of overlapping preview entities',
     () async {
-      final harness =
-          await ChatSendLiveTestHarness.bootstrap(providerStyle: style);
+      final harness = await ChatSendLiveTestHarness.bootstrap(
+        providerStyle: style,
+        enableArtifacts: true,
+        enablePreviewProjection: true,
+      );
+      addTearDown(harness.dispose);
       final diagnostic = await harness.runScenarioWithTakeoverDiagnostics(
         buildCreateArtifactTakeoverScenario(),
       );
@@ -241,7 +245,6 @@ void main() {
         ],
       );
       expectTruthTakeoverSupersedesPreview(diagnostic);
-      await harness.dispose();
     },
     tags: const ['live-headless-agent'],
     skip: !enabled,
