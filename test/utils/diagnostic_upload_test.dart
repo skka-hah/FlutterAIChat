@@ -333,24 +333,32 @@ void main() {
     });
   });
 
-  testWidgets(
-      'opens privacy details without enabling and requires an explicit choice',
+  testWidgets('diagnostics are opt-in and hide delivery details even on retry',
       (tester) async {
     final upload = _TestConsent();
     await tester.pumpWidget(MaterialApp(
         theme: AppTheme.light(),
         home: Scaffold(body: DiagnosticSettingsRow(upload: upload))));
+    expect(upload.enabled, isFalse);
+    expect(find.textContaining('不含聊天内容'), findsOneWidget);
+    await tester.tap(find.text('诊断日志'));
+    await tester.pumpAndSettle();
+    expect(upload.enabled, isTrue);
+    upload.simulate(UploadIssue.temporarilyUnavailable);
+    await tester.pumpAndSettle();
+    for (final detail in ['Axiom', '美国东部', '待上传', '上传', '立即上传', '重试']) {
+      expect(find.textContaining(detail), findsNothing);
+    }
     await tester.tap(find.text('诊断日志'));
     await tester.pumpAndSettle();
     expect(upload.enabled, isFalse);
-    expect(find.textContaining('Axiom'), findsOneWidget);
-    await tester.tap(find.text('持续上传脱敏日志'));
+    upload.simulate(UploadIssue.optOutFailed);
     await tester.pumpAndSettle();
-    expect(upload.enabled, isTrue);
-    expect(find.textContaining('待上传 0 条'), findsOneWidget);
-    await tester.tap(find.text('持续上传脱敏日志'));
+    expect(find.textContaining('关闭设置未保存'), findsOneWidget);
+    await tester.tap(find.text('重试关闭并清空'));
     await tester.pumpAndSettle();
     expect(upload.enabled, isFalse);
+    expect(upload.issue, isNull);
   });
 }
 
@@ -362,12 +370,18 @@ class _TestConsent extends ChangeNotifier implements DiagnosticUpload {
   @override
   int get discarded => 0;
   @override
-  UploadIssue? get issue => null;
+  UploadIssue? issue;
+  void simulate(UploadIssue problem) {
+    issue = problem;
+    notifyListeners();
+  }
+
   @override
   DateTime? get lastSuccess => null;
   @override
   Future<void> setEnabled(bool value) async {
     enabled = value;
+    issue = null;
     notifyListeners();
   }
 

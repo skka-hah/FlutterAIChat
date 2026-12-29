@@ -46,7 +46,7 @@
 
 使用 [Axiom](https://axiom.co/docs/reference/tokens) 的 `flutter-ai-chat` 数据集，区域为美国东部，保留 30 天。免费额度以[官方限制](https://axiom.co/docs/reference/limits)为准。移动端只使用该数据集的 `ingest.create` 凭据，Mac 查询使用独立的 `query.read` 凭据。两者均不得配置组织权限。Mac 的 `$HOME/.config/flutteraichat/axiom/` 目录权限为 700，分别将令牌创建响应保存到权限 600 的 `ingest.json`、`query.json`。管理凭据不得进入应用、源码、构建资源或共享日志。
 
-在已安装的个人版本上使用[私有配置脚本](../../scripts/provision_diagnostics.py)。Android 通过 `run-as` 的标准输入写入应用私有 `no_backup`，iOS 写入不随备份迁移的 `Library/Caches`。重启后在「设置 → 对话 → 诊断日志」明确启用，可手动补传。替换凭据前先在旧配置上关闭上传。
+在已安装的个人版本上使用[私有配置脚本](../../scripts/provision_diagnostics.py)。Android 通过 `run-as` 的标准输入写入应用私有 `no_backup`，iOS 写入不随备份迁移的 `Library/Caches`。重启后在「设置 → 对话 → 诊断日志」明确启用。客户端自动补传，设置只呈现选择、用途和需要操作的隐私设置保存失败提示。替换凭据前先在旧配置上关闭上传。
 
 ```bash
 python3 scripts/provision_diagnostics.py android
