@@ -128,6 +128,7 @@ class ModelDiscoverySheet extends StatefulWidget {
     required this.existingIds,
     this.initialSelection = const {},
     this.notes = const {},
+    this.sections = const {},
     this.summary,
     this.onConfirm,
     this.confirmLabel = '添加',
@@ -144,6 +145,9 @@ class ModelDiscoverySheet extends StatefulWidget {
 
   /// Visible captions keyed by exact model ID.
   final Map<String, String> notes;
+
+  /// Optional headings keyed by model ID. Members of a section go together.
+  final Map<String, String> sections;
 
   /// Optional information placed above the search field.
   final Widget? summary;
@@ -197,6 +201,15 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
     final visible = widget.models
         .where((m) => matchesModel(m, _query))
         .toList(growable: false);
+    final headings = <int, String>{};
+    String? previousSection;
+    for (final (index, model) in visible.indexed) {
+      final section = widget.sections[model.id];
+      if (section != null && section != previousSection) {
+        headings[index] = section;
+      }
+      previousSection = section;
+    }
     final available = visible
         .map((m) => m.id)
         .where((id) => !widget.existingIds.contains(id))
@@ -242,7 +255,7 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
       final model = visible[i];
       final added = widget.existingIds.contains(model.id);
       final selected = _selected.contains(model.id);
-      return ModelCatalogRow(
+      final row = ModelCatalogRow(
         key: ValueKey('discovered-${model.id}'),
         model: model,
         added: added,
@@ -257,6 +270,23 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
                     _selected.add(model.id);
                   }
                 }),
+      );
+      final heading = headings[i];
+      if (heading == null) return row;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding:
+                EdgeInsetsDirectional.fromSTEB(gap.md, gap.md, gap.md, gap.xs),
+            child: Semantics(
+              header: true,
+              child: Text(heading,
+                  style: context.uiType(13, weight: FontWeight.w600)),
+            ),
+          ),
+          row,
+        ],
       );
     }
 

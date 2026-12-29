@@ -357,6 +357,13 @@ void main() {
         1,
       ),
       (
+        'catalog authentication failure',
+        LlmModelCatalogStopReason.accessDenied,
+        http.Response('untrusted authentication diagnostics', 401),
+        3,
+        1,
+      ),
+      (
         'unsupported redirect',
         LlmModelCatalogStopReason.requestFailed,
         http.Response('', 302, headers: {'location': 'https://example.test/'}),

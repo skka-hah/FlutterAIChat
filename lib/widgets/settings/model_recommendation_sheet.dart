@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/llm/llm_provider_model.dart';
+import '../../services/llm_model_discovery_service.dart';
 import '../../services/model_recommendation_controller.dart';
 import '../../services/model_recommendation_service.dart';
 import '../../services/prompt/prompt_locale.dart';
@@ -23,12 +24,16 @@ class ModelRecommendationSheet extends StatefulWidget {
     required this.providerId,
     required this.existingIds,
     required this.onApplied,
+    this.onEditConnection,
   });
 
   final ModelRecommendationController controller;
   final String providerId;
   final Set<String> existingIds;
   final Future<void> Function() onApplied;
+
+  /// Opens the saved target connection for editing, without dispatching a task.
+  final Future<void> Function()? onEditConnection;
 
   @override
   State<ModelRecommendationSheet> createState() =>
@@ -48,6 +53,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
   String _analystQuery = '';
   bool _showReview = false;
   bool _saving = false;
+  bool _editingConnection = false;
   String? _reviewRevision;
   List<LlmProviderModel> _reviewSelection = const [];
   String? _applyError;
@@ -91,6 +97,22 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
       _allowWeb = false;
     }
     return inputs;
+  }
+
+  Future<void> _editConnection() async {
+    final edit = widget.onEditConnection;
+    if (edit == null ||
+        _editingConnection ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    _editingConnection = true;
+    try {
+      await edit();
+    } finally {
+      _editingConnection = false;
+      if (mounted) _restart();
+    }
   }
 
   Future<void> _dismissRecovery(ModelRecommendationRecoveryDraft draft) async {
@@ -167,6 +189,19 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
             return _form([
               const Text('无法读取已保存的 Provider。'),
               OutlinedButton(onPressed: _restart, child: const Text('重试')),
+            ]);
+          }
+          if (inputs.connectionIssue case final issue?) {
+            return _form([
+              Text(switch (issue) {
+                ModelRecommendationConnectionIssue.missingApiKey =>
+                  '请先为 ${inputs.providerName} 填写 API Key，才能读取模型目录。',
+                ModelRecommendationConnectionIssue.invalidAddress =>
+                  '请先核对 ${inputs.providerName} 的服务地址。',
+              }),
+              if (widget.onEditConnection != null)
+                FilledButton(
+                    onPressed: _editConnection, child: const Text('编辑连接')),
             ]);
           }
           final selected =
@@ -285,17 +320,27 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
   Widget _result(ModelRecommendationReport report, bool isApplying) {
     final byId = {for (final model in report.catalog.models) model.id: model};
     final summaries = <String, String>{};
+    final imageIds = <String>{};
     final json = report.toJson();
     final facts = {
       for (final item in (json['models'] as List).whereType<Map>())
-        item['modelId']: item['features'],
+        item['modelId']: item,
     };
     for (final choice in (json['recommendations'] as List).whereType<Map>()) {
       final id = choice['modelId'];
       if (id is! String || !byId.containsKey(id)) continue;
       final family = choice['family'];
       final reason = choice['reason'];
-      final roles = (choice['roles'] as List).map((role) => switch (role) {
+      final declared = facts[id];
+      final image = (declared?['features'] as Map?)?['image'];
+      final rawRoles = choice['roles'] as List;
+      if (rawRoles.contains('imageGeneration') ||
+          (declared?['chatEligible'] == false &&
+              image is Map &&
+              image['generation'] == true)) {
+        imageIds.add(id);
+      }
+      final roles = rawRoles.map((role) => switch (role) {
             'primary' => '主模型候选',
             'side' => '辅助模型候选',
             'imageGeneration' => '生图候选',
@@ -308,7 +353,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
       ].join(' · ');
     }
     for (final id in summaries.keys.toList()) {
-      final features = facts[id];
+      final features = facts[id]?['features'];
       if (features is! Map) continue;
       final input = features['inputModalities'];
       final output = features['outputModalities'];
@@ -325,11 +370,15 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
         summaries[id] = '${summaries[id]}\n已知能力 · ${capabilities.join('、')}';
       }
     }
+    final accessDenied =
+        report.catalog.stopReason == LlmModelCatalogStopReason.accessDenied;
     final status = switch (report.status) {
       ModelRecommendationStatus.complete => null,
       ModelRecommendationStatus.budgetReached => '已达预算，以下为当前结果。',
-      ModelRecommendationStatus.incomplete => '分析未完整结束，已保留可用结果。',
-      ModelRecommendationStatus.noCatalog => '未读取到模型目录，请检查连接后重试。',
+      ModelRecommendationStatus.incomplete =>
+        summaries.isEmpty ? '分析模型未提交推荐，可更换分析模型重试。' : '分析未完整结束，已保留可用结果。',
+      ModelRecommendationStatus.noCatalog =>
+        accessDenied ? '供应商拒绝了目录访问，请核对 API Key 和账号权限。' : '未读取到模型目录，请检查连接后重试。',
     };
     final summary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -346,23 +395,33 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
           Text('目录只读取了部分模型。', style: context.captionStyle),
         if (summaries.isNotEmpty)
           Text('候选能力与当前连接可用性仍需核验。', style: context.captionStyle),
-        TextButton(
-            onPressed: isApplying ? null : _restart, child: const Text('重新分析')),
+        if (byId.isEmpty && accessDenied && widget.onEditConnection != null)
+          TextButton(onPressed: _editConnection, child: const Text('编辑连接'))
+        else
+          TextButton(
+              onPressed: isApplying ? null : _restart,
+              child: const Text('重新分析')),
       ],
     );
     if (byId.isEmpty) return _form([summary]);
+    final chatIds = summaries.keys.where((id) => !imageIds.contains(id));
+    final otherIds = byId.keys.where((id) => !summaries.containsKey(id));
     return ModelDiscoverySheet(
       key: ValueKey(report.catalogRevision),
       models: [
-        for (final id in summaries.keys) byId[id]!,
-        for (final model in byId.values)
-          if (!summaries.containsKey(model.id)) model,
+        for (final id in [...chatIds, ...imageIds, ...otherIds]) byId[id]!,
       ],
       existingIds: widget.existingIds,
       initialSelection: _reviewRevision == report.catalogRevision
           ? {for (final model in _reviewSelection) model.id}
           : const {},
       notes: summaries,
+      sections: {
+        for (final id in chatIds) id: '对话推荐',
+        for (final id in imageIds) id: '生图推荐',
+        if (summaries.isNotEmpty)
+          for (final id in otherIds) id: '目录中的其他模型',
+      },
       summary: summary,
       confirmLabel: '预览更新',
       onConfirm: (selected) async {

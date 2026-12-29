@@ -104,7 +104,8 @@ void main() {
     expect(
         before.analysts.map((item) => item.modelId), ['existing', 'analyst']);
     expect(before.searchConfigured, isFalse);
-    expect(await controller.prepare(unavailable.id), isNull);
+    expect((await controller.prepare(unavailable.id))?.connectionIssue,
+        ModelRecommendationConnectionIssue.invalidAddress);
 
     await repository.saveAdditionalConfigValue(
       key: 'web_search.tavily_api_key',

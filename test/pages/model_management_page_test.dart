@@ -23,6 +23,48 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('missing catalog key leads to editing the target connection',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+        await SharedPreferences.getInstance(),
+        localDefaultsLoader: () async => null);
+    await repository.saveProvider(const LlmProviderConfig(
+      id: 'deepseek',
+      name: 'DeepSeek',
+      apiKey: '',
+      baseUrl: 'https://api.deepseek.com',
+      models: [],
+    ));
+    await repository.saveProvider(const LlmProviderConfig(
+      id: 'openai',
+      name: 'OpenAI',
+      apiKey: 'test-key',
+      baseUrl: 'https://example.test/v1',
+      models: [LlmProviderModel(id: 'gpt-5.4', name: '')],
+    ));
+    final controller = ModelRecommendationController(
+        repository: repository,
+        runManager: AgentRunManager(),
+        createClient: () => throw StateError('Unexpected request'));
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: ModelManagementPage(
+            repository: repository, recommendations: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('DeepSeek 的更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI 推荐模型'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请先为 DeepSeek 填写 API Key'), findsOneWidget);
+    expect(find.text('开始推荐'), findsNothing);
+    await tester.tap(find.text('编辑连接'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑 Provider'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'DeepSeek'), findsOneWidget);
+  });
+
   testWidgets('recommendation panel can cancel a queued attempt and edit it',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -167,7 +209,7 @@ void main() {
     await tester.pumpAndSettle();
     catalog.complete(http.Response(
       '{"data":[{"id":"analyst"},{"id":"vision-model","context_window":8192},'
-      '{"id":"luna-model"}]}',
+      '{"id":"luna-model"},{"id":"gpt-image-2.6-sunburst"}]}',
       200,
     ));
     for (var i = 0;
@@ -186,6 +228,9 @@ void main() {
     await openRecommendations();
     expect(find.textContaining('主模型候选 / 辅助模型候选'), findsOneWidget);
     expect(find.textContaining('Luna · 用途待核实'), findsOneWidget);
+    expect(find.text('对话推荐'), findsOneWidget);
+    expect(find.text('生图推荐'), findsOneWidget);
+    expect(find.text('gpt-image-2.6-sunburst'), findsOneWidget);
     await tester.tap(find.text('vision-model'));
     await tester.pumpAndSettle();
     expect((await repository.getProviders()).single.models, hasLength(2));
@@ -570,6 +615,13 @@ http.Response _recommendationDecision(int round) {
                         'family': 'Luna',
                         'roles': [],
                         'reason': '当前系列候选',
+                        'evidenceIds': [],
+                      },
+                      {
+                        'modelId': 'gpt-image-2.6-sunburst',
+                        'family': 'GPT Image',
+                        'roles': ['imageGeneration'],
+                        'reason': '当前生图模型',
                         'evidenceIds': [],
                       },
                     ],

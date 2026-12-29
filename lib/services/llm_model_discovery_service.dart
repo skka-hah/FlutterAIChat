@@ -15,6 +15,7 @@ enum LlmModelCatalogStopReason {
   complete,
   pageLimit,
   deadline,
+  accessDenied,
   requestFailed,
   invalidResponse,
   invalidPagination,
@@ -132,9 +133,12 @@ class LlmModelDiscoveryService {
         final pageLimit = requestTimeout != null && requestTimeout < remaining
             ? requestTimeout
             : remaining;
-        final body = await _readCatalogPage(pageUri, headers, pageLimit);
+        final (statusCode, body) =
+            await _readCatalogPage(pageUri, headers, pageLimit);
         if (body == null) {
-          return finish(LlmModelCatalogStopReason.requestFailed);
+          return finish(statusCode == 401 || statusCode == 403
+              ? LlmModelCatalogStopReason.accessDenied
+              : LlmModelCatalogStopReason.requestFailed);
         }
         page = jsonDecode(body);
         if (page is! Map<String, dynamic> || page['data'] is! List) {
@@ -171,7 +175,7 @@ class LlmModelDiscoveryService {
     return finish(LlmModelCatalogStopReason.pageLimit);
   }
 
-  Future<String?> _readCatalogPage(
+  Future<(int, String?)> _readCatalogPage(
     Uri uri,
     Map<String, String> headers,
     Duration remaining,
@@ -186,11 +190,11 @@ class LlmModelDiscoveryService {
       ..headers.addAll(headers);
     StreamIterator<List<int>>? body;
 
-    Future<String?> read() async {
+    Future<(int, String?)> read() async {
       final response = await _httpClient.send(request);
       if (abort.isCompleted || response.statusCode != 200) {
         response.stream.listen(null, onError: (_) {}).cancel().ignore();
-        return null;
+        return (response.statusCode, null);
       }
       final iterator = StreamIterator(response.stream);
       body = iterator;
@@ -198,7 +202,7 @@ class LlmModelDiscoveryService {
       while (await iterator.moveNext()) {
         bytes.add(iterator.current);
       }
-      return utf8.decode(bytes.takeBytes());
+      return (response.statusCode, utf8.decode(bytes.takeBytes()));
     }
 
     try {

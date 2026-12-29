@@ -128,6 +128,10 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
         providerId: provider.id,
         existingIds: {for (final model in provider.models) model.id},
         onApplied: _load,
+        onEditConnection: () async {
+          final current = await widget.repository.getProviderById(provider.id);
+          if (mounted && current != null) await _openProviderForm(current);
+        },
       ),
     );
   }

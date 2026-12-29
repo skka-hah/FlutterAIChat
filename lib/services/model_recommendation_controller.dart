@@ -65,6 +65,7 @@ class ModelRecommendationRecoveryDraft {
 class ModelRecommendationInputs {
   const ModelRecommendationInputs._({
     required this.providerName,
+    required this.connectionIssue,
     required this.analysts,
     required this.selectedAnalyst,
     required this.searchConfigured,
@@ -73,6 +74,9 @@ class ModelRecommendationInputs {
 
   /// Visible label of the provider whose catalog will be read.
   final String providerName;
+
+  /// Local configuration problem that prevents reading the target catalog.
+  final ModelRecommendationConnectionIssue? connectionIssue;
 
   /// Models with a configured connection and compatible known capabilities.
   final List<ModelRecommendationAnalyst> analysts;
@@ -86,6 +90,9 @@ class ModelRecommendationInputs {
   /// Inputs to review after an interrupted attempt from an earlier process.
   final ModelRecommendationRecoveryDraft? recoveredDraft;
 }
+
+/// Which part of the target's saved connection needs attention.
+enum ModelRecommendationConnectionIssue { missingApiKey, invalidAddress }
 
 /// A provider's current in-process recommendation lifecycle.
 enum ModelRecommendationPhase {
@@ -167,7 +174,7 @@ class ModelRecommendationController extends ChangeNotifier {
       }
       final providers = await _repository.getProviders();
       final provider = _provider(providers, providerId);
-      if (provider == null || !_hasConnection(provider)) return null;
+      if (provider == null) return null;
       final selection = await _repository.getSelectionState();
       final analysts = [
         for (final candidate in providers.where(_hasConnection))
@@ -187,6 +194,7 @@ class ModelRecommendationController extends ChangeNotifier {
           : null;
       return ModelRecommendationInputs._(
         providerName: provider.name,
+        connectionIssue: _connectionIssue(provider),
         analysts: List.unmodifiable(analysts),
         selectedAnalyst: analysts
             .where((analyst) =>
@@ -467,12 +475,21 @@ class ModelRecommendationController extends ChangeNotifier {
       provider.apiStyle ??
       const ApiProtocolResolver().resolveStyle(provider.baseUrl);
 
-  static bool _hasConnection(LlmProviderConfig provider) {
+  static bool _hasConnection(LlmProviderConfig provider) =>
+      _connectionIssue(provider) == null;
+
+  static ModelRecommendationConnectionIssue? _connectionIssue(
+      LlmProviderConfig provider) {
+    if (provider.apiKey.trim().isEmpty) {
+      return ModelRecommendationConnectionIssue.missingApiKey;
+    }
     final url = Uri.tryParse(provider.baseUrl);
-    return url != null &&
-        (url.scheme == 'https' || url.scheme == 'http') &&
-        url.host.isNotEmpty &&
-        provider.apiKey.trim().isNotEmpty;
+    if (url == null ||
+        (url.scheme != 'https' && url.scheme != 'http') ||
+        url.host.isEmpty) {
+      return ModelRecommendationConnectionIssue.invalidAddress;
+    }
+    return null;
   }
 
   bool _canAnalyze(LlmProviderConfig provider, LlmProviderModel model) {
