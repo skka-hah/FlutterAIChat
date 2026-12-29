@@ -87,9 +87,26 @@ class PersonalTaskRepository {
         where: 'status = ? AND expires_at <= ?',
         whereArgs: [PersonalTaskStatus.planned.name, timestamp],
       );
-      final rows = await tx.query(_table, orderBy: 'run_at ASC, id ASC');
-      return rows.map(_readTask).toList(growable: false);
+      return _readStatuses(tx, timestamp);
     });
+  }
+
+  /// Read current states without writing to the scheduler register.
+  Future<List<PersonalTask>> readStatuses({DateTime? now}) async =>
+      _readStatuses(await _database.database,
+          (now ?? DateTime.now()).millisecondsSinceEpoch);
+
+  Future<List<PersonalTask>> _readStatuses(
+      DatabaseExecutor database, int now) async {
+    final rows = await database.query(_table, orderBy: 'run_at ASC, id ASC');
+    return rows
+        .map((row) => _readTask(
+              row['status'] == PersonalTaskStatus.planned.name &&
+                      (row['expires_at'] as int) <= now
+                  ? {...row, 'status': PersonalTaskStatus.expired.name}
+                  : row,
+            ))
+        .toList(growable: false);
   }
 
   /// Reads one task without advancing its state.

@@ -312,6 +312,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => PersonalTasksPage(
         load: service.load,
+        readStatuses: service.readStatuses,
         loadModelLabel: () async {
           modelChoice = await service.modelChoice();
           return modelChoice?.label;

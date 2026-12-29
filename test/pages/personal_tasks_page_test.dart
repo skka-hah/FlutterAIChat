@@ -5,6 +5,7 @@ import 'package:ai_chat/models/personal_task.dart';
 import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/pages/personal_tasks_page.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -163,11 +164,84 @@ void main() {
     await _tapAndSettle(tester, find.byKey(_openResult));
     expect(openedGroups, [173]);
   });
+
+  testWidgets('visible active task follows saved status and opens its result',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final now = DateTime.now();
+    var task = _task(19, '回顾资料', PersonalTaskStatus.planned, now);
+    var reads = 0;
+    var loads = 0;
+    final openedGroups = <int>[];
+    await _open(
+      tester,
+      load: () async {
+        loads++;
+        return [task];
+      },
+      readStatuses: () async {
+        reads++;
+        return [task];
+      },
+      openResult: (id) async => openedGroups.add(id),
+    );
+    await _tapAndSettle(tester, find.byKey(const ValueKey('personal-task-19')));
+    expect(find.text('已安排'), findsOneWidget);
+    expect(find.byKey(_openResult), findsNothing);
+    final navigator = Navigator.of(tester.element(find.byKey(_cancel)));
+
+    task = _task(19, '回顾资料', PersonalTaskStatus.running, now);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(reads, 1);
+    expect(loads, 1);
+    expect(find.text('执行中'), findsOneWidget);
+    final activity = find.byType(ActionMark);
+    expect(tester.widget<ActionMark>(activity).running, isTrue);
+    expect(find.byKey(_cancel), findsNothing);
+    expect(find.byKey(_openResult), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 6));
+    expect(reads, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(loads, 2);
+
+    unawaited(navigator.push<void>(
+        MaterialPageRoute(builder: (_) => const Scaffold(body: Text('其他页面')))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    task = _task(19, '回顾资料', PersonalTaskStatus.completed, now,
+        resultGroupId: 173);
+    await tester.pump(const Duration(seconds: 6));
+    expect(reads, 1);
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(loads, 2);
+    expect(find.text('已完成'), findsOneWidget);
+    expect(activity, findsNothing);
+    final result = find.byKey(_openResult);
+    expect(tester.getTopLeft(result).dy,
+        lessThan(tester.getTopLeft(find.text('任务内容')).dy));
+    await _tapAndSettle(tester, result);
+    expect(openedGroups, [173]);
+    await tester.pump(const Duration(seconds: 6));
+    expect(reads, 2);
+  });
 }
 
 Future<void> _open(
   WidgetTester tester, {
   Future<List<PersonalTask>> Function()? load,
+  Future<List<PersonalTask>> Function()? readStatuses,
   PersonalTaskSchedule? schedule,
   Future<void> Function(PersonalTask)? cancel,
   Future<void> Function(int)? openResult,
@@ -179,6 +253,7 @@ Future<void> _open(
     theme: AppTheme.light(),
     home: PersonalTasksPage(
       load: load ?? () async => [],
+      readStatuses: readStatuses ?? load ?? () async => [],
       schedule: schedule ??
           ({required title, required prompt, required runAt}) async =>
               fail('Unexpected schedule'),

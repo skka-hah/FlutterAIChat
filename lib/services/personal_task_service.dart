@@ -99,6 +99,9 @@ class PersonalTaskService {
     return _repository.list();
   }
 
+  /// Reads durable task states without submitting or retrying schedules.
+  Future<List<PersonalTask>> readStatuses() => _repository.readStatuses();
+
   /// Saves a single plan using the exact model shown on its confirmation form.
   Future<PersonalTask> schedule({
     required String title,

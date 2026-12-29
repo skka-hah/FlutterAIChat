@@ -25,6 +25,7 @@ class PersonalTasksPage extends StatefulWidget {
   const PersonalTasksPage({
     super.key,
     required this.load,
+    required this.readStatuses,
     required this.schedule,
     required this.cancel,
     required this.openResult,
@@ -33,6 +34,9 @@ class PersonalTasksPage extends StatefulWidget {
 
   /// Loads the foreground task register and its observed execution states.
   final Future<List<PersonalTask>> Function() load;
+
+  /// Reads task states while the page is visible without retrying schedules.
+  final Future<List<PersonalTask>> Function() readStatuses;
 
   /// Stores an explicitly confirmed one-time plan.
   final PersonalTaskSchedule schedule;
@@ -92,6 +96,32 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
     }
   }
 
+  Future<void> _refreshVisible() async {
+    if (_loading) return;
+    final version = _loadVersion;
+    try {
+      final tasks = await widget.readStatuses();
+      if (!mounted ||
+          version != _loadVersion ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      if (!_loadFailed &&
+          tasks.length == _tasks.length &&
+          tasks.indexed.every(
+            (entry) => _taskState(entry.$2) == _taskState(_tasks[entry.$1]),
+          )) {
+        return;
+      }
+      setState(() {
+        _tasks = tasks;
+        _loadFailed = false;
+      });
+    } catch (_) {
+      // Keep the last visible state. The explicit refresh can report failures.
+    }
+  }
+
   Future<void> _openSchedule() async {
     if (ModalRoute.of(context)?.isCurrent != true) return;
     final task =
@@ -116,6 +146,7 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
       builder: (_) => _PersonalTaskDetailPage(
         task: task,
         load: widget.load,
+        readStatuses: widget.readStatuses,
         cancel: widget.cancel,
         openResult: widget.openResult,
       ),
@@ -145,7 +176,7 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
     plannedLater.sort((a, b) => a.runAt.compareTo(b.runAt));
     earlier.sort((a, b) => b.runAt.compareTo(a.runAt));
 
-    return ImmersiveSettingsScaffold(
+    final page = ImmersiveSettingsScaffold(
       title: '今日任务',
       headerStyle: SettingsHeaderStyle.nested,
       trailing: _tasks.isNotEmpty || _loadFailed
@@ -223,6 +254,11 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
           ],
         ),
       ),
+    );
+    return _ForegroundTaskRefresh(
+      active: _tasks.any(_isPending),
+      refresh: _refreshVisible,
+      child: page,
     );
   }
 }
@@ -509,11 +545,13 @@ class _PersonalTaskDetailPage extends StatefulWidget {
   const _PersonalTaskDetailPage(
       {required this.task,
       required this.load,
+      required this.readStatuses,
       required this.cancel,
       required this.openResult});
 
   final PersonalTask task;
   final Future<List<PersonalTask>> Function() load;
+  final Future<List<PersonalTask>> Function() readStatuses;
   final Future<void> Function(PersonalTask) cancel;
   final Future<void> Function(int groupId) openResult;
 
@@ -524,9 +562,12 @@ class _PersonalTaskDetailPage extends StatefulWidget {
 
 class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
   late PersonalTask _task = widget.task;
-  bool _busy = false;
+  String? _working;
   String? _error;
+  int _operationVersion = 0;
   late final AppLifecycleListener _lifecycle;
+
+  bool get _busy => _working != null;
 
   @override
   void initState() {
@@ -542,16 +583,37 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
     super.dispose();
   }
 
-  Future<PersonalTask> _reloadTask() async =>
-      (await widget.load()).firstWhere((task) => task.id == _task.id);
+  Future<PersonalTask> _reloadTask({bool readOnly = false}) async =>
+      (await (readOnly ? widget.readStatuses() : widget.load()))
+          .firstWhere((task) => task.id == _task.id);
 
-  Future<void> _refresh() => _operate(_reloadTask, '无法读取最新状态，请重试。');
+  Future<void> _refresh() => _operate('正在刷新任务', _reloadTask, '无法读取最新状态，请重试。');
 
-  Future<void> _operate(
-      Future<PersonalTask> Function() run, String message) async {
+  Future<void> _refreshVisible() async {
     if (_busy) return;
+    final version = _operationVersion;
+    try {
+      final task = await _reloadTask(readOnly: true);
+      if (mounted &&
+          version == _operationVersion &&
+          ModalRoute.isCurrentOf(context) == true &&
+          _taskState(task) != _taskState(_task)) {
+        setState(() {
+          _task = task;
+          _error = null;
+        });
+      }
+    } catch (_) {
+      // Keep the last visible state. The explicit refresh can report failures.
+    }
+  }
+
+  Future<void> _operate(String activity, Future<PersonalTask> Function() run,
+      String message) async {
+    if (_busy) return;
+    _operationVersion++;
     setState(() {
-      _busy = true;
+      _working = activity;
       _error = null;
     });
     try {
@@ -560,13 +622,13 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
     } catch (_) {
       if (mounted) setState(() => _error = message);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _working = null);
     }
   }
 
   Future<void> _cancel() async {
     final selected = _task;
-    await _operate(() async {
+    await _operate('正在取消计划', () async {
       try {
         await widget.cancel(selected);
       } catch (_) {
@@ -584,7 +646,7 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
     final spacing = spec.core.spacing;
     final result = _task.resultGroupId;
     final canCancel = _task.status == PersonalTaskStatus.planned;
-    return ImmersiveSettingsScaffold(
+    final page = ImmersiveSettingsScaffold(
       title: _task.title,
       headerStyle: SettingsHeaderStyle.nested,
       trailing: AppToolbarButton(
@@ -607,7 +669,9 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Semantics(
-                      liveRegion: true, child: _TaskStatusLabel(task: _task)),
+                    liveRegion: true,
+                    child: _TaskStatusLabel(task: _task, busy: _busy),
+                  ),
                   SizedBox(height: spacing.sm),
                   Text('计划执行 ${_formatDateTime(context, _task.runAt)}',
                       style: context.uiType(15)),
@@ -621,6 +685,50 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                     SizedBox(height: spacing.xs),
                     Text('任务未能完成。', style: context.captionStyle),
                   ],
+                  if (_error case final message?) ...[
+                    SizedBox(height: spacing.sm),
+                    _TaskNotice(message: message),
+                  ],
+                  if (_working case final activity?) ...[
+                    SizedBox(height: spacing.sm),
+                    Semantics(
+                      liveRegion: true,
+                      child: Row(
+                        spacing: spacing.xs,
+                        children: [
+                          const ActionMark(
+                              glyph: ActionGlyph.process, running: true),
+                          Flexible(child: Text(activity)),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (canCancel || result != null) ...[
+                    SizedBox(height: spacing.sm),
+                    if (canCancel)
+                      OutlinedButton(
+                        key: const ValueKey('personal-task-cancel'),
+                        onPressed: _busy ? null : _cancel,
+                        child: const Text('取消计划'),
+                      )
+                    else
+                      FilledButton(
+                        key: const ValueKey('personal-task-open-result'),
+                        onPressed: _busy
+                            ? null
+                            : () => _operate(
+                                  '正在打开会话',
+                                  () async {
+                                    await widget.openResult(result!);
+                                    return _task;
+                                  },
+                                  '未能打开执行会话，请重试。',
+                                ),
+                        child: Text(_task.status == PersonalTaskStatus.completed
+                            ? '打开结果'
+                            : '查看执行会话'),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -630,51 +738,109 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
               header: true, child: Text('任务内容', style: context.sectionTitle)),
           SizedBox(height: spacing.xs),
           SelectableText(_task.prompt, style: context.uiType(15)),
-          if (_error case final message?) ...[
-            SizedBox(height: spacing.md),
-            _TaskNotice(message: message),
-          ],
-          if (_busy) ...[
-            SizedBox(height: spacing.sm),
-            const Align(
-              alignment: Alignment.centerRight,
-              child: ActionMark(glyph: ActionGlyph.process, running: true),
-            ),
-          ],
-          if (canCancel || result != null) ...[
-            SizedBox(height: spacing.lg),
-            Align(
-              alignment: Alignment.centerRight,
-              child: canCancel
-                  ? OutlinedButton(
-                      key: const ValueKey('personal-task-cancel'),
-                      onPressed: _busy ? null : _cancel,
-                      child: const Text('取消计划'),
-                    )
-                  : FilledButton(
-                      key: const ValueKey('personal-task-open-result'),
-                      onPressed: _busy
-                          ? null
-                          : () => _operate(() async {
-                                await widget.openResult(result!);
-                                return _task;
-                              }, '未能打开执行会话，请重试。'),
-                      child: Text(_task.status == PersonalTaskStatus.completed
-                          ? '打开结果'
-                          : '查看执行会话'),
-                    ),
-            ),
-          ],
         ],
       ),
+    );
+    return _ForegroundTaskRefresh(
+      active: _isPending(_task),
+      refresh: _refreshVisible,
+      child: page,
     );
   }
 }
 
+bool _isPending(PersonalTask task) =>
+    task.status == PersonalTaskStatus.planned ||
+    task.status == PersonalTaskStatus.running;
+
+Object _taskState(PersonalTask task) => (
+      task.id,
+      task.revision,
+      task.status,
+      task.enqueuedAt,
+      task.resultGroupId,
+      task.failureCode,
+    );
+
+/// A background worker can write these states through a separate Flutter engine.
+/// Refresh durable state only while active tasks are visible in the foreground.
+class _ForegroundTaskRefresh extends StatefulWidget {
+  const _ForegroundTaskRefresh({
+    required this.active,
+    required this.refresh,
+    required this.child,
+  });
+
+  final bool active;
+  final Future<void> Function() refresh;
+  final Widget child;
+
+  @override
+  State<_ForegroundTaskRefresh> createState() => _ForegroundTaskRefreshState();
+}
+
+class _ForegroundTaskRefreshState extends State<_ForegroundTaskRefresh> {
+  static const _interval = Duration(seconds: 2);
+  late final AppLifecycleListener _lifecycle;
+  Timer? _timer;
+  bool _routeIsCurrent = false;
+  bool _reading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: (_) => _syncTimer());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeIsCurrent = ModalRoute.isCurrentOf(context) == true;
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(_ForegroundTaskRefresh oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTimer();
+  }
+
+  void _syncTimer() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!widget.active ||
+        !_routeIsCurrent ||
+        (state != null && state != AppLifecycleState.resumed)) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(_interval, (_) async {
+      if (_reading) return;
+      _reading = true;
+      try {
+        await widget.refresh();
+      } finally {
+        _reading = false;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _TaskStatusLabel extends StatelessWidget {
-  const _TaskStatusLabel({required this.task});
+  const _TaskStatusLabel({required this.task, this.busy = false});
 
   final PersonalTask task;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -690,7 +856,21 @@ class _TaskStatusLabel extends StatelessWidget {
       PersonalTaskStatus.cancelled => ('已取消', spec.secondaryText),
       PersonalTaskStatus.expired => ('已过期', spec.workflowWarning),
     };
-    return Text(label, style: context.uiType(13, color: color));
+    final text = Text(label, style: context.uiType(13, color: color));
+    if (task.status != PersonalTaskStatus.running || busy) return text;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: spec.core.spacing.xs,
+      children: [
+        ActionMark(
+          glyph: ActionGlyph.calendar,
+          running: true,
+          color: color,
+          size: 16,
+        ),
+        Flexible(child: text),
+      ],
+    );
   }
 }
 

@@ -170,6 +170,29 @@ void main() {
         everyElement(PersonalTaskStatus.expired));
   });
 
+  test('foreground reads see current results and expose expiry without writing',
+      () async {
+    final task = await plan();
+    final worker =
+        PersonalTaskRepository(DatabaseHelper(databaseName: filename));
+    final waiting = await plan();
+    expect(await worker.claim(task.id, task.revision, _runAt), isNotNull);
+    expect(
+      (await repository.readStatuses(now: _expiresAt))
+          .map((task) => task.status),
+      [PersonalTaskStatus.running, PersonalTaskStatus.expired],
+    );
+    expect((await worker.get(waiting.id))?.status, PersonalTaskStatus.planned);
+    expect(
+      await worker.complete(task.id, task.revision,
+          turn: _turn(), events: _events()),
+      isTrue,
+    );
+    final statuses = await repository.readStatuses(now: _expiresAt);
+    expect(statuses.first.status, PersonalTaskStatus.completed);
+    expect(statuses.first.resultGroupId, isNotNull);
+  });
+
   test('cancelled tasks and interrupted executions cannot publish or rerun',
       () async {
     final cancelled = await plan();
