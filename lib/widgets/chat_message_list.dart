@@ -1027,11 +1027,13 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
               value: _MessageAction.edit,
               icon: Icons.edit_outlined,
               label: '重新编辑'),
-        if (source != null)
-          const AppMenuItem(
+        if (message.isUser)
+          AppMenuItem(
               value: _MessageAction.branch,
               icon: Icons.fork_right_rounded,
-              label: '从这里新建分支'),
+              label: '从这里新建分支',
+              enabled: source != null,
+              description: source == null ? branches.unavailableReason : null),
         if (group == null || group.isLocal)
           AppMenuItem(
               value: _MessageAction.delete,

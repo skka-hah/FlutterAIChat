@@ -17,8 +17,10 @@ import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_input.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
+import 'package:ai_chat/widgets/chat_timeline/chat_branch_sheet.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -63,18 +65,13 @@ void main() {
   late ChatBranchController branch;
   late _DelayedSettings settings;
 
-  setUp(() async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    store = _History(prefs);
-    final id = await store.insertGroup(ChatGroup(
-        title: '周末出游', workspaceId: 'private', systemPrompt: '仅限原会话'));
-    original = (await store.getGroupById(id))!;
+  Future<void> saveExchange(String response) async {
+    final id = original.id!;
     turn = await store.insertTurn(ChatTurn(
       groupId: id,
       status: ChatTurnStatus.completed,
       userInput: ask,
-      finalResponseText: reply,
+      finalResponseText: response,
       providerStateJson: const {'state': 'private'},
     ));
     final first = await store.insertMessage(
@@ -84,10 +81,10 @@ void main() {
           status: MessageStatus.completed,
         ),
         id);
-    await store.insertMessage(
+    final last = await store.insertMessage(
         ChatMessage(
           role: MessageRole.assistant,
-          text: reply,
+          text: response,
           status: MessageStatus.completed,
           reasoningContent: '不展示的推理',
           payloadJson: {'agentTurnId': turn, 'isFinalAnswer': true},
@@ -99,10 +96,21 @@ void main() {
         groupId: id,
         content: ask,
         extraPayloadJson: {'messageId': first});
-    await events.appendFinalAnswer(turnId: turn, groupId: id, content: reply);
+    await events.appendFinalAnswer(
+        turnId: turn, groupId: id, content: response);
     final messages = await store.getMessagesByGroup(id);
-    question = messages.first;
-    answer = messages.last;
+    question = messages.firstWhere((message) => message.id == first);
+    answer = messages.firstWhere((message) => message.id == last);
+  }
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    store = _History(prefs);
+    final id = await store.insertGroup(ChatGroup(
+        title: '周末出游', workspaceId: 'private', systemPrompt: '仅限原会话'));
+    original = (await store.getGroupById(id))!;
+    await saveExchange(reply);
     settings = _DelayedSettings();
     scope = ProviderContainer(overrides: [
       sessionRuntimeConfigServiceProvider.overrideWithValue(settings),
@@ -117,7 +125,9 @@ void main() {
     addTearDown(scope.dispose);
     scope.read(currentGroupProvider.notifier).state = original;
     scope.read(groupsProvider.notifier).setGroups([original]);
-    scope.read(selectedMessagesNotifierProvider).setMessages(messages);
+    scope
+        .read(selectedMessagesNotifierProvider)
+        .setMessages([question, answer]);
     branch = scope.read(chatBranchControllerProvider);
   });
 
@@ -144,8 +154,16 @@ void main() {
     await tester.tap(find.text('从这里新建分支'));
     await tester.pumpAndSettle();
     expect(find.text('来自「周末出游」'), findsOneWidget);
-    expect(find.textContaining('附件、其他消息和授权不会带入'), findsOneWidget);
-    expect(find.text(quote), findsOneWidget);
+    expect(find.textContaining('可编辑后发送'), findsOneWidget);
+    expect(find.text('引用的提问'), findsOneWidget);
+    expect(find.text('引用的回答'), findsOneWidget);
+    final markdown = tester.widget<MarkdownBody>(find.descendant(
+        of: find.byKey(const ValueKey('branch-preview')),
+        matching: find.byType(MarkdownBody)));
+    expect(markdown.data, reply);
+    expect(markdown.onTapLink, isNull);
+    expect(markdown.imageBuilder, isNotNull);
+    expect(find.text(quote), findsNothing);
   }
 
   testWidgets(
@@ -161,7 +179,8 @@ void main() {
     await tester.tap(find.text('提问'));
     await tester.pumpAndSettle();
     const answerOnly = '> 回答\n> 周六去西湖。\n> 周日去西溪湿地。';
-    expect(find.text(answerOnly), findsOneWidget);
+    expect(find.text('引用的提问'), findsNothing);
+    expect(find.text('引用的回答'), findsOneWidget);
     await tester.tap(find.text('回答'));
     await tester.pumpAndSettle();
     expect(find.text('请至少选择一项'), findsOneWidget);
@@ -256,6 +275,63 @@ void main() {
     expect(question.attachments, hasLength(1));
   });
 
+  testWidgets('long formatted previews scroll below the persistent selectors',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final content =
+        List.generate(45, (index) => '第 ${index + 1} 段详细行程。').join('\n\n');
+    await tester.runAsync(() => saveExchange(content));
+    scope
+        .read(selectedMessagesNotifierProvider)
+        .setMessages([question, answer]);
+    final source = branch.capture(question)!;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showChatBranchSheet(context, branch, source),
+            child: const Text('打开分支预览'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开分支预览'));
+    await tester.pumpAndSettle();
+    final select = find.text('提问');
+    final create = find.widgetWithText(FilledButton, '新建分支草稿');
+    final position = tester.getTopLeft(select);
+    final footer = tester.getTopLeft(create);
+    final preview = find.byKey(const ValueKey('branch-preview-scroll'));
+    await tester.drag(preview, const Offset(0, -330));
+    await tester.pumpAndSettle();
+    final scrollable =
+        find.descendant(of: preview, matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(scrollable).position.pixels,
+        greaterThan(0));
+    expect(tester.getTopLeft(select), position);
+    expect(tester.getTopLeft(create), footer);
+    expect(tester.widget<FilledButton>(create).onPressed, isNotNull);
+  });
+
+  testWidgets('a tool turn explains branch unavailability on opening the sheet',
+      (tester) async {
+    await tester.runAsync(() => store.insertTurnStep(ChatTurnStep(
+          turnId: turn,
+          stepIndex: 1,
+          toolName: 'Read',
+          toolArgsJson: const {},
+          status: ChatTurnStepStatus.completed,
+        )));
+    await preview(tester);
+    expect(find.textContaining('包含工具步骤'), findsOneWidget);
+    final create = find.widgetWithText(FilledButton, '新建分支草稿');
+    expect(tester.widget<FilledButton>(create).onPressed, isNull);
+    expect(scope.read(currentGroupProvider), same(original));
+  });
+
   test('external, interrupted, stale, unowned or busy rows are ineligible', () {
     final selected = scope.read(currentGroupProvider.notifier);
     for (final foreign in [
@@ -284,13 +360,25 @@ void main() {
     expect(store.reads, 0);
   });
 
+  testWidgets('unavailable branch stays visible and explains its requirement',
+      (tester) async {
+    answer.payloadJson = null;
+    await menu(tester);
+    expect(find.text('从这里新建分支'), findsOneWidget);
+    expect(find.text('需要一组可核实的已完成问答'), findsOneWidget);
+    await tester.tap(find.text('从这里新建分支'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    expect(scope.read(currentGroupProvider), same(original));
+  });
+
   test('a persisted tool step or an incomplete turn cannot be carried over',
       () async {
     final source = branch.capture(question)!;
     final saved = (await store.getTurn(turn))!;
     await store.updateTurn(
         saved.copyWith(status: ChatTurnStatus.awaitingUserInteraction));
-    expect(await branch.prepare(source, quote), isNull);
+    expect((await branch.prepare(source, quote)).draft, isNull);
     await store.updateTurn(saved);
     await store.insertTurnStep(ChatTurnStep(
         turnId: turn,
@@ -298,14 +386,16 @@ void main() {
         toolName: 'Read',
         toolArgsJson: const {},
         status: ChatTurnStepStatus.completed));
-    expect(await branch.prepare(source, quote), isNull);
+    final unsupported = await branch.prepare(source, quote);
+    expect(unsupported.draft, isNull);
+    expect(unsupported.issue, ChatBranchIssue.unsupported);
     expect(scope.read(currentGroupProvider), same(original));
   });
 
   test('row edits and leaving then returning invalidate an open preview',
       () async {
     final source = branch.capture(question)!;
-    final checked = (await branch.prepare(source, quote))!;
+    final checked = (await branch.prepare(source, quote)).draft!;
     answer.text = '答案已变化';
     expect(await checked.open(), isNotNull);
     answer.text = reply;
@@ -316,14 +406,15 @@ void main() {
         ChatGroup(id: 99, title: '其他会话');
     scope.read(currentGroupProvider.notifier).state = original;
     gate.complete();
-    expect(await pending, isNull);
+    expect((await pending).draft, isNull);
     expect(scope.read(currentGroupProvider), same(original));
   });
 
   for (final switched in [false, true]) {
     test('new input wins while the target initializes (switch $switched)',
         () async {
-      final checked = (await branch.prepare(branch.capture(question)!, quote))!;
+      final checked =
+          (await branch.prepare(branch.capture(question)!, quote)).draft!;
       final gate = settings.gate = Completer<SessionRuntimeConfig?>();
       final opening = checked.open();
       await Future<void>.delayed(Duration.zero);
@@ -349,7 +440,8 @@ void main() {
     final other = scope.read(activeComposerDraftProvider);
     other.document.insertCommand('/test');
     scope.read(currentGroupProvider.notifier).state = original;
-    final checked = (await branch.prepare(branch.capture(question)!, quote))!;
+    final checked =
+        (await branch.prepare(branch.capture(question)!, quote)).draft!;
     expect(await checked.open(), contains('保留原稿'));
     expect(scope.read(currentGroupProvider), same(original));
     expect(other.document.nodes, hasLength(1));
@@ -372,7 +464,8 @@ void main() {
     recovery.draftFollowUps(opening).recover(
         null, const SendMessageRequest(text: '待找回的首发'),
         isPrimary: true);
-    final checked = (await branch.prepare(branch.capture(question)!, quote))!;
+    final checked =
+        (await branch.prepare(branch.capture(question)!, quote)).draft!;
     expect(await checked.open(), contains('保留原稿'));
     expect(recovery.latestOpeningDraft, opening);
     expect(scope.read(currentGroupProvider), same(original));

@@ -42,6 +42,25 @@ class ChatBranchDraft {
   Future<String?> open() => _owner._open(_source, _text);
 }
 
+/// Reasons a source cannot seed a branch and whether verification can retry.
+enum ChatBranchIssue {
+  changed('原问答已变化，请重新选择'),
+  unsupported('这组问答包含工具步骤，请选择一组普通问答。'),
+  unsupportedHistory('这组问答的记录不完整或经过接续，请另选一组普通问答。'),
+  readFailed('无法核实这组问答，请重试。');
+
+  const ChatBranchIssue(this.message);
+
+  /// Explanation shown with the branch preview.
+  final String message;
+}
+
+/// A checked draft or the reason the current selection cannot be used.
+typedef ChatBranchPreparation = ({
+  ChatBranchDraft? draft,
+  ChatBranchIssue? issue
+});
+
 /// Verify ownership before navigation. A branch is an unsent, local input,
 /// never a copied turn, execution, approval, attachment or history snapshot.
 class ChatBranchController {
@@ -52,6 +71,23 @@ class ChatBranchController {
   final Ref _ref;
   int _generation = 0;
 
+  String? _conversationRestriction(ChatGroup? group) {
+    if (group == null ||
+        group.id == null ||
+        !group.isLocal ||
+        _ref.read(chatSessionBackendRegistryProvider).availability(group) !=
+            ChatBackendAvailability.ready) {
+      return '适用于已保存的本地对话';
+    }
+    if (_ref.read(chatSendStateProvider).isGenerating) return '请等当前任务结束';
+    return null;
+  }
+
+  /// Explains the disabled action without reading hidden history.
+  String get unavailableReason =>
+      _conversationRestriction(_ref.read(currentGroupProvider)) ??
+      '需要一组可核实的已完成问答';
+
   /// Only a candidate for preview. Persisted ownership is checked on submit.
   ChatBranchSource? capture(ChatMessage question) {
     final group = _ref.read(currentGroupProvider);
@@ -59,12 +95,7 @@ class ChatBranchController {
         question.status != MessageStatus.completed ||
         question.text.trim().isEmpty ||
         !LocalChatHistory.startsTurn(question) ||
-        group == null ||
-        group.id == null ||
-        !group.isLocal ||
-        _ref.read(chatSendStateProvider).isGenerating ||
-        _ref.read(chatSessionBackendRegistryProvider).availability(group) !=
-            ChatBackendAvailability.ready) {
+        _conversationRestriction(group) != null) {
       return null;
     }
     final pair =
@@ -75,7 +106,7 @@ class ChatBranchController {
     }
     return (
       generation: _generation,
-      groupId: group.id!,
+      groupId: group!.id!,
       title: group.title,
       pair: pair,
       questionId: question.id!,
@@ -86,37 +117,58 @@ class ChatBranchController {
     );
   }
 
-  /// Validate the selected turn only, without loading the whole conversation.
-  Future<ChatBranchDraft?> prepare(ChatBranchSource source, String text) async {
-    if (text.trim().isEmpty || capture(source.pair.question) != source) {
-      return null;
+  /// Checks immediate eligibility for the opened preview, without loading the
+  /// whole conversation or writing any state.
+  Future<ChatBranchIssue?> checkSource(ChatBranchSource source) async {
+    if (capture(source.pair.question) != source) {
+      return ChatBranchIssue.changed;
     }
     try {
       final store = _ref.read(databaseProvider);
       final group = await store.getGroupById(source.groupId);
       if (group == null || group.id != source.groupId || !group.isLocal) {
-        return null;
+        return ChatBranchIssue.changed;
       }
       final turn = await store.getTurn(source.turnId);
       if (turn == null ||
           turn.groupId != source.groupId ||
-          turn.userInput != source.question ||
-          (await store.getTurnSteps(source.turnId)).isNotEmpty ||
-          !ownsPlainQuestionAndAnswer(
-            turn: turn,
-            events: await store.getEventsByTurn(source.turnId),
-            groupId: source.groupId,
-            questionId: source.questionId,
-            answer: source.pair.answer,
-          )) {
-        return null;
+          turn.userInput != source.question) {
+        return ChatBranchIssue.changed;
       }
-      if (capture(source.pair.question) != source) return null;
-      return ChatBranchDraft._(this, source, text);
+      final steps = await store.getTurnSteps(source.turnId);
+      if (capture(source.pair.question) != source) {
+        return ChatBranchIssue.changed;
+      }
+      if (steps.isNotEmpty || turn.toolCallCount != 0) {
+        return ChatBranchIssue.unsupported;
+      }
+      if (!ownsPlainQuestionAndAnswer(
+        turn: turn,
+        events: await store.getEventsByTurn(source.turnId),
+        groupId: source.groupId,
+        questionId: source.questionId,
+        answer: source.pair.answer,
+      )) {
+        return ChatBranchIssue.unsupportedHistory;
+      }
+      return capture(source.pair.question) == source
+          ? null
+          : ChatBranchIssue.changed;
     } catch (_) {
       Logger.w('ChatBranch', 'Could not verify the source turn');
-      return null;
+      return ChatBranchIssue.readFailed;
     }
+  }
+
+  /// Rechecks eligibility when the user explicitly applies their selection.
+  Future<ChatBranchPreparation> prepare(
+      ChatBranchSource source, String text) async {
+    if (text.trim().isEmpty) {
+      return (draft: null, issue: ChatBranchIssue.changed);
+    }
+    final issue = await checkSource(source);
+    if (issue != null) return (draft: null, issue: issue);
+    return (draft: ChatBranchDraft._(this, source, text), issue: null);
   }
 
   Future<String?> _open(ChatBranchSource source, String text) async {
