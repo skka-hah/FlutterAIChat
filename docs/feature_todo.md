@@ -22,6 +22,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 
 | 方向 | 待评估项 |
 | --- | --- |
+| 按压反馈 | 现有许多按钮缺少按压反馈。逐页检查按钮、图标按钮和可点击行，优先复用共享控件补齐按下、松开和取消时的可见反馈，并验证禁用、键盘焦点及减少动态效果时的表现。 |
 | React 小应用 | [首轮实施](superpowers/plans/2026-12-29-react-application-pilot.md)已在 Android 真机通过本地编译、源码编辑和重开。真实模型与 HTML 的交付成本对照仍待完成。 |
 | Three.js 小应用 | [首轮实施](superpowers/plans/2026-12-29-three-application-pilot.md)已在 Android 真机通过首帧、相机操作、停帧、重开和静态兜底。真实模型首轮交付与静态图的用户任务对照仍待完成。 |
 | Subagent | [首轮实施](superpowers/plans/2026-12-29-read-only-subagents-pilot.md)已在 Android 真机通过并行设置、单槽父子执行、越界拒绝和原轮回执。[固定输入回放](investigations/2026-12-29-agent-cost-replay.md)已完成。真实模型的自然首轮、追问和计费用量对照仍待完成。 |
