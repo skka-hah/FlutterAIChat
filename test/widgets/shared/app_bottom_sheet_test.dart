@@ -111,11 +111,12 @@ void main() {
       );
       final before = tester.getTopLeft(handleFinder);
 
-      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
       await tester.pumpAndSettle();
 
       final after = tester.getTopLeft(handleFinder);
       expect(after.dy, closeTo(before.dy, 1));
+      expect(find.text('item 0').hitTestable(), findsNothing);
     });
 
     testWidgets(
@@ -184,6 +185,36 @@ void main() {
       expect(find.byTooltip('关闭'), findsOneWidget);
     });
 
+    testWidgets('a covered sheet cannot dismiss the dialog above it',
+        (tester) async {
+      await tester.pumpWidget(_Harness(
+        mode: AppBottomSheetMode.adaptive,
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const AlertDialog(title: Text('确认操作')),
+            ),
+            child: const Text('继续'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final close = tester.widget<IconButton>(find.byType(IconButton));
+      await tester.tap(find.text('继续'));
+      await tester.pumpAndSettle();
+      close.onPressed!();
+      await tester.pumpAndSettle();
+      expect(find.text('确认操作'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('关闭').hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    });
+
     testWidgets('keyboard and large text preserve both header and content',
         (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -229,6 +260,65 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('app-bottom-sheet')), findsNothing);
+    });
+
+    testWidgets(
+        'a long explanation scrolls without displacing the close action or body',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_Harness(
+        mode: AppBottomSheetMode.adaptive,
+        title: '查看附件',
+        subtitle: '文档内容较长，只展示实际发送给模型的部分。' * 40,
+        body: const SizedBox(height: 140, child: Text('附件正文')),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final close = find.byTooltip('关闭');
+      final body = find.text('附件正文');
+      final closeBefore = tester.getRect(close);
+      final bodyBefore = tester.getRect(body);
+      expect(body.hitTestable(), findsOneWidget);
+      await tester.drag(
+          find.byType(SingleChildScrollView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      expect(find.text('查看附件').hitTestable(), findsNothing);
+      expect(tester.getRect(body), bodyBefore);
+      expect(tester.getRect(close), closeBefore);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    });
+
+    testWidgets(
+        'a short sheet uses its actual height for dragging and avoids side insets',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(620, 390);
+      tester.view.viewPadding = const FakeViewPadding(left: 42, right: 24);
+      tester.view.padding = const FakeViewPadding(left: 42, right: 24);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const _Harness(
+        mode: AppBottomSheetMode.adaptive,
+        body: SizedBox(height: 92),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final sheet =
+          tester.getRect(find.byKey(const ValueKey('app-bottom-sheet')));
+      expect(sheet.left, greaterThanOrEqualTo(42));
+      expect(sheet.right, lessThanOrEqualTo(620 - 24));
+      expect(tester.getSize(find.byType(BottomSheet)).height, sheet.height);
+      await tester.timedDrag(
+        find.byKey(const ValueKey('app-bottom-sheet-drag-handle')),
+        Offset(0, sheet.height * .8),
+        const Duration(milliseconds: 600),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
     });
 
     for (final mode in AppBottomSheetMode.values) {

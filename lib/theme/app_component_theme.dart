@@ -13,6 +13,7 @@ class AppComponentTheme {
     final accent = c.interaction.focus;
     final disabled = spec.primaryText.withValues(alpha: .38);
     final quiet = spec.structuredSurface;
+    final scrim = base.colorScheme.scrim.withValues(alpha: .21);
     final outline = BorderSide(color: c.interaction.border);
     final control =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(r.md));
@@ -135,6 +136,9 @@ class AppComponentTheme {
           minLeadingWidth: gap.xl),
       dialogTheme: DialogThemeData(
           backgroundColor: spec.paper,
+          barrierColor: scrim,
+          constraints: const BoxConstraints(minWidth: 280, maxWidth: 440),
+          insetPadding: EdgeInsets.all(gap.xl),
           shape: panel,
           elevation: 0,
           titleTextStyle: text(18, weight: FontWeight.w600),
@@ -156,15 +160,30 @@ class AppComponentTheme {
               shape: WidgetStatePropertyAll(floating))),
       bottomSheetTheme: BottomSheetThemeData(
           backgroundColor: spec.paper,
+          modalBarrierColor: scrim,
+          modalElevation: 0,
+          clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(r.lg)))),
+              borderRadius:
+                  BorderRadius.vertical(top: Radius.circular(r.lg + gap.xxs)))),
       snackBarTheme: SnackBarThemeData(
-          backgroundColor: ink,
+          backgroundColor: spec.primaryText,
           contentTextStyle: text(14, color: c.text.inverse),
           actionTextColor: c.text.inverse,
+          closeIconColor: c.text.inverse,
+          insetPadding: EdgeInsets.fromLTRB(gap.lg, gap.xxs, gap.lg, gap.lg),
           shape: control,
           behavior: SnackBarBehavior.floating,
           elevation: 0),
+      tooltipTheme: TooltipThemeData(
+          decoration: BoxDecoration(
+              color: spec.primaryText,
+              borderRadius: BorderRadius.circular(r.sm)),
+          constraints: const BoxConstraints(maxWidth: 320),
+          padding: EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
+          textStyle: text(13, color: c.text.inverse),
+          waitDuration: spec.core.motion.emphasized,
+          preferBelow: false),
       switchTheme: SwitchThemeData(
           trackColor: selected,
           thumbColor: whenEnabled(spec.paper, quiet),

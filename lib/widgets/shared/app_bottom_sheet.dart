@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:flutter/material.dart';
 
-import '../../theme/app_radius.dart';
-import '../../theme/app_spacing.dart';
-import '../../theme/app_theme_spec.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_theme_context.dart';
 import 'app_press_feedback.dart';
 
 /// Shared height presets for modal bottom sheets in the app.
@@ -25,15 +23,14 @@ Future<T?> showAppBottomSheet<T>({
   bool useSafeArea = true,
   bool useRootNavigator = false,
 }) {
-  final motion = AppThemeSpec.of(context).core.motion;
+  final motion = context.appThemeSpec.core.motion;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     useRootNavigator: useRootNavigator,
     isDismissible: true,
     enableDrag: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: .21),
+    useSafeArea: useSafeArea,
     sheetAnimationStyle: AnimationStyle(
       duration: context.motionDuration(motion.standard),
       reverseDuration: context.motionDuration(motion.quick),
@@ -55,11 +52,16 @@ class AppSheetCloseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spec = AppThemeSpec.of(context);
+    final spec = context.appThemeSpec;
     return AppPressFeedback(
       child: IconButton(
         tooltip: '关闭',
-        onPressed: () => Navigator.of(context).maybePop(),
+        onPressed: () {
+          if (!context.mounted || ModalRoute.isCurrentOf(context) != true) {
+            return;
+          }
+          Navigator.of(context).maybePop();
+        },
         style: IconButton.styleFrom(
           fixedSize: const Size.square(44),
           padding: EdgeInsets.zero,
@@ -100,9 +102,8 @@ class AppBottomSheetScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final radius = Theme.of(context).extension<AppRadius>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final colors = context.appThemeSpec;
+    final spacing = colors.core.spacing;
     final screenHeight = MediaQuery.sizeOf(context).height;
     final viewInsets = MediaQuery.viewInsetsOf(context);
     final viewPadding = MediaQuery.viewPaddingOf(context);
@@ -122,20 +123,13 @@ class AppBottomSheetScaffold extends StatelessWidget {
             padding: bodyPadding!,
             child: body,
           );
-    final shell = Container(
+    // Size the modal route to its visible surface. The native barrier handles
+    // outside taps, and a drag is measured against the actual sheet height.
+    return ConstrainedBox(
       key: const ValueKey('app-bottom-sheet'),
-      decoration: BoxDecoration(
-        color: colors.paper,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(radius.lg + spacing.sm),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.core.elevation.shadowColor,
-            blurRadius: 24,
-            offset: const Offset(0, -4),
-          ),
-        ],
+      constraints: BoxConstraints(
+        minHeight: mode == AppBottomSheetMode.fixed80 ? sheetHeight : 0,
+        maxHeight: sheetHeight,
       ),
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
@@ -150,21 +144,26 @@ class AppBottomSheetScaffold extends StatelessWidget {
                 height: spacing.xxs,
                 decoration: BoxDecoration(
                   color: colors.semantic.interaction.border,
-                  borderRadius: BorderRadius.circular(radius.pill),
+                  borderRadius: BorderRadius.circular(colors.core.radius.pill),
                 ),
               ),
             ),
             if (hasHeader)
               Padding(
-                padding: EdgeInsets.fromLTRB(
-                    spacing.xl, spacing.xs, spacing.md, spacing.xs),
+                padding: EdgeInsetsDirectional.fromSTEB(
+                    spacing.xl, spacing.xxs, spacing.md, spacing.xs),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: _SheetHeading(
-                          heading: heading,
-                          detail: detail,
-                          available: available),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _SheetHeading(
+                            heading: heading,
+                            detail: detail,
+                            available: available),
+                      ),
                     ),
                     SizedBox(width: spacing.sm),
                     const AppSheetCloseButton(),
@@ -183,30 +182,6 @@ class AppBottomSheetScaffold extends StatelessWidget {
         ),
       ),
     );
-
-    final constrainedShell = ConstrainedBox(
-      constraints: BoxConstraints(
-        minHeight: mode == AppBottomSheetMode.fixed80 ? sheetHeight : 0,
-        maxHeight: sheetHeight,
-      ),
-      child: shell,
-    );
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => Navigator.of(context).maybePop(),
-            child: const SizedBox.expand(),
-          ),
-        ),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: constrainedShell,
-        ),
-      ],
-    );
   }
 }
 
@@ -223,7 +198,7 @@ class _SheetHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spec = AppThemeSpec.of(context);
+    final spec = context.appThemeSpec;
     final text = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -240,7 +215,7 @@ class _SheetHeading extends StatelessWidget {
           ),
         if (detail.isNotEmpty) ...[
           if (heading.isNotEmpty) SizedBox(height: spec.core.spacing.xxs),
-          Text(detail, style: context.uiType(13, color: spec.secondaryText)),
+          Text(detail, style: context.uiType(14, color: spec.secondaryText)),
         ],
       ],
     );
@@ -249,7 +224,6 @@ class _SheetHeading extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final maxHeight = available * .40;
     if (detail.isEmpty && scaler.scale(17) * 1.4 * 2 <= maxHeight) return text;
-    if (available >= 320 && scaler.scale(17) <= 24) return text;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: SingleChildScrollView(primary: false, child: text),

@@ -11,6 +11,7 @@
 - 涉及聊天。按[聊天交互](chat-interaction-standard.md)末尾清单走受影响的完整流程，关注历史、草稿、滚动、异步任务的归属，以及切换会话后的旧回调。界面状态与实际执行一致。
 - 设备选择。优先使用用户实际机型，或选一台有代表性的主流手机，以默认字号走完高频操作。常用基线可选 390 × 844 逻辑像素。检查首屏信息量、单手可达、安全区、滚动和键盘开合。布局确有差异时补一台常见尺寸。保留已有自动回归，极窄屏与超大字号等组合只在相关改动、已知缺陷或用户反馈时专项复核，无需逐一出图。
 - 共用控件与主题。根据改动抽查内置配色和减少动态效果，主题目录逻辑验证额外测试主题。涉及桌面布局时检查限宽、侧栏、键盘与悬停。保持读屏语义、文字缩放和触区要求。
+- 弹层与提示。确认框打开后按回车应取消，切换焦点后才能用回车确认。检查退出期间重复点按和返回后的焦点。面板分别试短内容、长说明、横屏安全区和键盘，确认操作仍可达，点遮罩或拖动不会提交。短提示出现和消失时保持输入焦点，长按图标查看提示不会触发点击。
 - 交互变化。检查正常、按下或拖动、完成或撤销、快速重复操作。对照[动效与加载](motion-design-system.md)检查真实帧、结束后停动与读屏。键盘、焦点、权限、原生材质和媒体行为按平台复核。
 - 先运行与变更相关的格式化、分析和行为测试。尽可能提供真实 Flutter 渲染或操作证据。说明设备、样例数据、模拟状态和未验证路径。不要用静态图证明交互正确。
 - 正式界面从产品入口复核首屏、关键操作和返回。用于注入样例和验证运行时的临时界面可以简化，正式入口的视觉验收使用实际产品构建。
@@ -21,7 +22,7 @@
 
 ## 可复用的测试入口
 
-- 图标与外壳见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)。
+- 图标、面板、确认框与提示见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)、[app_overlay_feedback_test.dart](../../../../test/widgets/shared/app_overlay_feedback_test.dart)。
 - 输入、键盘逐帧位置、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
 - 动效与设置见 [action_mark_test.dart](../../../../test/widgets/action_mark_test.dart)、[settings_page_test.dart](../../../../test/pages/settings_page_test.dart)。
 - 模型目录与选择见 [provider_form_page_test.dart](../../../../test/pages/provider_form_page_test.dart)、[model_search_field_test.dart](../../../../test/widgets/shared/model_search_field_test.dart)、[chat_top_navigation_test.dart](../../../../test/widgets/chat_top_navigation_test.dart)。
