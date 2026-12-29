@@ -51,6 +51,11 @@ class Logger {
   static int _startup = 0;
   static int _sequence = 0;
   static DiagnosticUpload? _upload;
+  static final _mutedScope = Object();
+
+  /// Omits nested logs while executing a task with private background content.
+  static T inMutedScope<T>(T Function() execute) =>
+      runZoned(execute, zoneValues: {_mutedScope: true});
 
   /// Null unless a mobile write-only credential was privately provisioned.
   static DiagnosticUpload? get diagnostics => _upload;
@@ -169,6 +174,7 @@ class Logger {
     Object? error,
     Map<String, dynamic>? data,
   }) {
+    if (Zone.current[_mutedScope] == true) return;
     final now = DateTime.now();
     final upload = _upload;
     if (upload != null && upload.enabled) {

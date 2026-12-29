@@ -12,6 +12,7 @@
       "integration_test/artifact_streaming_test.dart",
       "integration_test/deep_wiki_mcp_runtime_test.dart",
       "integration_test/history_artifact_viewport_test.dart",
+      "integration_test/personal_task_android_runtime_test.dart",
       "integration_test/skill_catalog_runtime_test.dart",
       "integration_test/subagent_runtime_test.dart"
     ]

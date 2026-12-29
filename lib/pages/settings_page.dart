@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bootstrap/product_composition.dart';
 import '../constants/route_constant.dart';
+import '../database/database_helper.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
@@ -17,6 +18,7 @@ import '../providers/chat_model_selection_provider.dart';
 import '../providers/deep_wiki_connection_provider.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
+import '../repositories/personal_task_repository.dart';
 import '../widgets/settings/chat_preferences_panel.dart';
 import '../widgets/settings/deep_wiki_catalog_panel.dart';
 import '../widgets/settings/skill_install_sheet.dart';
@@ -25,6 +27,7 @@ import '../widgets/settings/memory_settings_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
 import '../widgets/settings/settings_theme_selector.dart';
 import '../services/llm_model_test_service.dart';
+import '../services/personal_task_service.dart';
 import '../services/skills/skill_installer_service.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
@@ -38,7 +41,11 @@ import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import 'model_management_page.dart';
+import 'personal_tasks_page.dart';
 import 'skill_catalog_page.dart';
+
+final _personalTaskSupportProvider =
+    FutureProvider<bool>((ref) => PersonalTaskService.supported());
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -281,6 +288,49 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
       ),
     ));
+  }
+
+  Future<void> _openPersonalTasks() async {
+    final service = PersonalTaskService(
+      repository: PersonalTaskRepository(DatabaseHelper()),
+      settings: ref.read(appSettingsRepositoryProvider),
+    );
+    PersonalTaskModelChoice? modelChoice;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => PersonalTasksPage(
+        load: service.load,
+        loadModelLabel: () async {
+          modelChoice = await service.modelChoice();
+          return modelChoice?.label;
+        },
+        schedule: ({required title, required prompt, required runAt}) {
+          final confirmed = modelChoice;
+          if (confirmed == null) throw StateError('请先配置任务使用的模型');
+          return service.schedule(
+            title: title,
+            prompt: prompt,
+            runAt: runAt,
+            model: confirmed.binding,
+          );
+        },
+        cancel: service.cancel,
+        openResult: _openPersonalTaskResult,
+      ),
+    ));
+  }
+
+  Future<void> _openPersonalTaskResult(int groupId) async {
+    final group = await ref.read(databaseProvider).getGroupById(groupId);
+    if (!mounted || group == null || !group.isLocal) {
+      throw StateError('结果会话已不可用');
+    }
+    final controller = ref.read(chatControllerProvider);
+    await controller.loadGroups();
+    if (!mounted) return;
+    await controller.selectGroup(group);
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) =>
+        route.isFirst || route.settings.name == RouteConstant.chatPage);
   }
 
   Future<List<SkillCatalogEntry>> _toggleSkill(String id, bool enabled) async {
@@ -534,6 +584,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   SettingsSummaryGroup(
                     title: '扩展能力',
                     children: [
+                      if (ref.watch(_personalTaskSupportProvider).valueOrNull ==
+                          true)
+                        SettingsRow(
+                          title: '个人任务',
+                          leading: const Icon(Icons.event_note_outlined),
+                          trailing: const SizedBox.shrink(),
+                          onTap: _openPersonalTasks,
+                        ),
                       if (!kIsWeb)
                         SettingsRow(
                           title: '精选组件',

@@ -37,6 +37,26 @@
       "com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService": {"permission": "android.permission.BIND_JOB_SERVICE"}
     }
   },
+  "standardScheduling": {
+    "dependency": "androidx.work:work-runtime:2.10.1",
+    "permissions": ["WAKE_LOCK", "RECEIVE_BOOT_COMPLETED"],
+    "components": {
+      "receiver": {
+        "androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver": {},
+        "androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy": {},
+        "androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy": {},
+        "androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy": {},
+        "androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy": {},
+        "androidx.work.impl.background.systemalarm.RescheduleReceiver": {},
+        "androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver": {}
+      },
+      "service": {
+        "androidx.room.MultiInstanceInvalidationService": {},
+        "androidx.work.impl.background.systemalarm.SystemAlarmService": {},
+        "androidx.work.impl.background.systemjob.SystemJobService": {"exported": true, "permission": "android.permission.BIND_JOB_SERVICE"}
+      }
+    }
+  },
   "plugins": [
     "flutter_plugin_android_lifecycle", "flutter_tts", "image_picker_android",
     "jni", "jni_flutter", "permission_handler_android", "photo_manager",

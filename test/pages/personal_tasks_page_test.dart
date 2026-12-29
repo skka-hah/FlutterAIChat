@@ -1,0 +1,253 @@
+import 'dart:async';
+
+import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
+import 'package:ai_chat/models/personal_task.dart';
+import 'package:ai_chat/models/session/turn_model_binding.dart';
+import 'package:ai_chat/pages/personal_tasks_page.dart';
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _add = ValueKey('personal-tasks-add');
+const _title = ValueKey('personal-task-title');
+const _prompt = ValueKey('personal-task-prompt');
+const _date = ValueKey('personal-task-date');
+const _time = ValueKey('personal-task-time');
+const _submit = ValueKey('personal-task-submit');
+const _cancel = ValueKey('personal-task-cancel');
+const _openResult = ValueKey('personal-task-open-result');
+
+void main() {
+  testWidgets('needs a confirmed date, time and model before scheduling',
+      (tester) async {
+    final lookup = Completer<String?>();
+    final tasks = <PersonalTask>[];
+    var attempts = 0;
+    DateTime? expectedRunAt;
+
+    await _open(
+      tester,
+      load: () async => tasks.toList(),
+      loadModelLabel: () => lookup.future,
+      schedule: ({required title, required prompt, required runAt}) async {
+        attempts++;
+        expect(title, '整理资料');
+        expect(prompt, '  写三条笔记\n保留原始段落  ');
+        expect(runAt, expectedRunAt);
+        final task = _task(
+          1,
+          title,
+          PersonalTaskStatus.planned,
+          runAt,
+          prompt: prompt,
+        );
+        tasks.add(task);
+        return task;
+      },
+    );
+    await tester.tap(find.byKey(_add));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(_submitButton(tester).onPressed, isNull);
+    expect(find.text('正在读取'), findsOneWidget);
+
+    lookup.complete('测试供应商 · 测试模型');
+    await tester.pumpAndSettle();
+    expect(find.text('测试供应商 · 测试模型'), findsOneWidget);
+    await tester.enterText(find.byKey(_title), ' 整理资料 ');
+    await tester.enterText(find.byKey(_prompt), '  写三条笔记\n保留原始段落  ');
+    await tester.tap(find.byKey(_submit));
+    await tester.pumpAndSettle();
+    expect(find.text('请选择执行日期和时间。'), findsOneWidget);
+    expect(attempts, 0);
+
+    final date = await _chooseDate(tester);
+    await tester.tap(find.byKey(_submit));
+    await tester.pumpAndSettle();
+    expect(attempts, 0);
+    final time = await _chooseTime(tester);
+    expectedRunAt =
+        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+
+    await tester.tap(find.byKey(_submit));
+    await tester.pumpAndSettle();
+    expect(attempts, 1);
+    expect(find.text('今日任务'), findsOneWidget);
+    expect(find.text('之后'), findsOneWidget);
+    expect(find.text('整理资料'), findsOneWidget);
+  });
+
+  testWidgets('a failed schedule preserves fields and each submit runs once',
+      (tester) async {
+    final saving = Completer<PersonalTask>();
+    var attempts = 0;
+    await _open(tester,
+        schedule: ({required title, required prompt, required runAt}) {
+      attempts++;
+      expect(title, '计划名称');
+      expect(prompt, '计划正文');
+      return saving.future;
+    });
+    await _tapAndSettle(tester, find.byKey(_add));
+    await tester.enterText(find.byKey(_title), '计划名称');
+    await tester.enterText(find.byKey(_prompt), '计划正文');
+    await _chooseDate(tester);
+    await _chooseTime(tester);
+
+    await tester.tap(find.byKey(_submit));
+    await tester.tap(find.byKey(_submit));
+    await tester.pump();
+    expect(_submitButton(tester).onPressed, isNull);
+    expect(find.text('正在安排'), findsOneWidget);
+    expect(attempts, 1);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pump();
+    expect(find.byKey(_submit), findsOneWidget);
+
+    saving.completeError(StateError('temporary failure'));
+    await tester.pumpAndSettle();
+    expect(find.text('未能安排任务，请重试。'), findsOneWidget);
+    expect(find.text('计划名称'), findsOneWidget);
+    expect(find.text('计划正文'), findsOneWidget);
+    expect(find.text('选择日期'), findsNothing);
+    expect(find.text('选择时间'), findsNothing);
+    expect(_submitButton(tester).onPressed, isNotNull);
+  });
+
+  testWidgets('cancels the visible plan version and reflects durable status',
+      (tester) async {
+    final now = DateTime.now();
+    var task = _task(4, '稍后整理', PersonalTaskStatus.planned, now, revision: 7);
+    var requests = 0;
+    await _open(
+      tester,
+      load: () async => [task],
+      cancel: (selected) async {
+        requests++;
+        expect(selected.id, 4);
+        expect(selected.revision, 7);
+        task = _task(4, '稍后整理', PersonalTaskStatus.cancelled, now, revision: 7);
+      },
+    );
+    await _tapAndSettle(tester, find.byKey(const ValueKey('personal-task-4')));
+    expect(find.byKey(_openResult), findsNothing);
+    await _tapAndSettle(tester, find.byKey(_cancel));
+    expect(requests, 1);
+    expect(find.text('已取消'), findsOneWidget);
+    expect(find.byKey(_cancel), findsNothing);
+    await _tapAndSettle(tester, find.byTooltip('返回'));
+    expect(find.text('今日任务'), findsOneWidget);
+    expect(find.text('已取消'), findsOneWidget);
+  });
+
+  testWidgets('expired tasks show the window and results open the saved group',
+      (tester) async {
+    final now = DateTime.now();
+    final expired = _task(8, '错过的计划', PersonalTaskStatus.expired,
+        now.subtract(const Duration(days: 1)));
+    final completed = _task(11, '完成的计划', PersonalTaskStatus.completed, now,
+        resultGroupId: 173);
+    final openedGroups = <int>[];
+    await _open(tester,
+        load: () async => [expired, completed],
+        openResult: (id) async => openedGroups.add(id));
+    expect(find.text('过往'), findsOneWidget);
+    expect(find.text('已过期'), findsOneWidget);
+    await _tapAndSettle(tester, find.byKey(const ValueKey('personal-task-8')));
+    expect(find.text('已过期'), findsOneWidget);
+    expect(find.textContaining('执行窗口截止'), findsOneWidget);
+    expect(find.byKey(_cancel), findsNothing);
+    expect(find.byKey(_openResult), findsNothing);
+    await _tapAndSettle(tester, find.byTooltip('返回'));
+    await _tapAndSettle(tester, find.byKey(const ValueKey('personal-task-11')));
+    await _tapAndSettle(tester, find.byKey(_openResult));
+    expect(openedGroups, [173]);
+  });
+}
+
+Future<void> _open(
+  WidgetTester tester, {
+  Future<List<PersonalTask>> Function()? load,
+  PersonalTaskSchedule? schedule,
+  Future<void> Function(PersonalTask)? cancel,
+  Future<void> Function(int)? openResult,
+  Future<String?> Function()? loadModelLabel,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(390, 844));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(MaterialApp(
+    theme: AppTheme.light(),
+    home: PersonalTasksPage(
+      load: load ?? () async => [],
+      schedule: schedule ??
+          ({required title, required prompt, required runAt}) async =>
+              fail('Unexpected schedule'),
+      cancel: cancel ?? (_) async => fail('Unexpected cancel'),
+      openResult: openResult ?? (_) async => fail('Unexpected result open'),
+      loadModelLabel: loadModelLabel ?? () async => '测试模型',
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+FilledButton _submitButton(WidgetTester tester) =>
+    tester.widget<FilledButton>(find.byKey(_submit));
+
+Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<DateTime> _chooseDate(WidgetTester tester) async {
+  final now = DateTime.now();
+  final tomorrow = DateTime(now.year, now.month, now.day + 1);
+  await _tapAndSettle(tester, find.byKey(_date));
+  final dialog = find.byType(DatePickerDialog);
+  final localizations = MaterialLocalizations.of(tester.element(dialog));
+  await _tapAndSettle(
+      tester, find.byTooltip(localizations.inputDateModeButtonLabel));
+  await tester.enterText(
+    find.descendant(of: dialog, matching: find.byType(TextField)),
+    localizations.formatCompactDate(tomorrow),
+  );
+  await _tapAndSettle(tester, find.text('确定日期'));
+  expect(dialog, findsNothing);
+  return tomorrow;
+}
+
+Future<TimeOfDay> _chooseTime(WidgetTester tester) async {
+  await _tapAndSettle(tester, find.byKey(_time));
+  final dialog = find.byType(TimePickerDialog);
+  final selected = tester.widget<TimePickerDialog>(dialog).initialTime;
+  await _tapAndSettle(tester, find.text('确定时间'));
+  expect(dialog, findsNothing);
+  return selected;
+}
+
+PersonalTask _task(
+  int id,
+  String title,
+  PersonalTaskStatus status,
+  DateTime runAt, {
+  int revision = 1,
+  int? resultGroupId,
+  String prompt = '整理输入文字。',
+}) =>
+    PersonalTask(
+      id: id,
+      revision: revision,
+      title: title,
+      prompt: prompt,
+      model: const TurnModelBinding(
+        providerId: 'test-provider',
+        modelId: 'test-model',
+        style: ApiStyle.chatCompletions,
+        endpoint: 'test-endpoint',
+      ),
+      runAt: runAt,
+      expiresAt: runAt.add(const Duration(minutes: 30)),
+      enqueuedAt: runAt.subtract(const Duration(minutes: 1)),
+      status: status,
+      resultGroupId: resultGroupId,
+    );

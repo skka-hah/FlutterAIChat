@@ -20,12 +20,12 @@ def manifest(product):
         ('application', {'label': product.rules['label'], 'debuggable': '4294967295' if product.debug else '0'}),
         ('uses-permission', {'name': product.package + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'}),
     ]
-    for permission in POLICY['permissions']:
+    for permission in product.manifest_permissions:
         attrs = {'name': 'android.permission.' + permission}
         if permission == 'READ_EXTERNAL_STORAGE':
             attrs['maxSdkVersion'] = '32'
         values.append(('uses-permission', attrs))
-    for tag, components in POLICY['components'].items():
+    for tag, components in product.manifest_components.items():
         for component, rules in components.items():
             attrs = {'name': component, 'exported': '4294967295' if rules.get('exported') else '0'}
             if 'authority' in rules:
@@ -33,6 +33,10 @@ def manifest(product):
             if 'permission' in rules:
                 attrs['permission'] = rules['permission']
             values.append((tag, attrs))
+    if not product.labs:
+        values.append(('meta-data', {
+            'name': 'androidx.work.WorkManagerInitializer', 'value': 'androidx.startup',
+        }))
     return values
 
 
@@ -67,6 +71,10 @@ def artifact(product, *, bundle=False):
     if product.labs:
         types.append('Ljava/lang/ProcessBuilder;')
         strings.extend(['ai_chat/dsh_android_host', 'libdsh_node.so', 'dsh-android.zip', 'DSH_HOME'])
+    else:
+        types.append('Lcom/skka/ai_chat/PersonalTaskWorker;')
+        strings.extend(['com.skka.ai_chat/personal_tasks', 'com.skka.ai_chat/personal_task_worker',
+                        'personalTaskWorkerMain'])
     files = {FLUTTER + 'AssetManifest.bin': b'example', FLUTTER + 'config/local_defaults.example.json': b'cases',
              FLUTTER + 'fonts/AIChatWelcomeSerif-OFL.txt': b'cases', 'classes.dex': dex(types, strings)}
     files.update({FLUTTER + asset: b'cases' for asset in POLICY['flutterAssets']
@@ -112,12 +120,35 @@ class AndroidPolicyTests(unittest.TestCase):
                 check_flutter_inputs(Product(channel), inputs)
 
     def test_release_blocks_debug_plugins_and_unknown_transitive_dependencies(self):
-        dependencies = ['io.flutter:flutter_embedding_release:1.0']
+        dependencies = ['io.flutter:flutter_embedding_release:1.0', POLICY['standardScheduling']['dependency']]
         dependencies.extend('project :' + plugin for plugin in POLICY['plugins'])
         check_dependencies(dependencies, Product('standardRelease'))
         for dependency in ('project :integration_test', 'example.host:engine:1', 'io.flutter:nodejs:2'):
             with self.subTest(dependency=dependency), self.assertRaises(ValueError):
                 check_dependencies(dependencies + [dependency], Product('standardRelease'))
+
+    def test_only_standard_has_the_exact_workmanager_runtime_and_components(self):
+        standard = Product('standardRelease')
+        labs = Product('labsRelease')
+        dependency = POLICY['standardScheduling']['dependency']
+        dependencies = ['io.flutter:flutter_embedding_release:1.0',
+                        *('project :' + plugin for plugin in POLICY['plugins'])]
+        check_dependencies(dependencies + [dependency], standard)
+        check_dependencies(dependencies, labs)
+        for product, resolved in [(standard, dependencies), (labs, dependencies + [dependency])]:
+            with self.subTest(product=product), self.assertRaisesRegex(ValueError, 'WorkManager dependency'):
+                check_dependencies(resolved, product)
+
+        initializer = ('meta-data', {
+            'name': 'androidx.work.WorkManagerInitializer', 'value': 'androidx.startup',
+        })
+        with self.assertRaisesRegex(ValueError, 'WorkManager initialization'):
+            check_manifest([entry for entry in manifest(standard) if entry != initializer],
+                           standard, ('2.0.3', '17'))
+        with self.assertRaisesRegex(ValueError, 'WorkManager initialization'):
+            check_manifest([*manifest(labs), initializer], labs, ('2.0.3', '17'))
+        with self.assertRaisesRegex(ValueError, 'Unexpected Personal Agent scheduler'):
+            self.inspect({**artifact(labs), 'classes2.dex': artifact(standard)['classes.dex']}, labs)
 
     def test_typed_manifest_parser_and_every_product_identity(self):
         self.assertEqual(xmltree('''  E: manifest (line=2)

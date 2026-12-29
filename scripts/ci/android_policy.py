@@ -54,6 +54,16 @@ class Product:
         return TARGETS[self.product]['package'] + self.rules.get('suffix', '')
 
     @property
+    def manifest_permissions(self):
+        extra = [] if self.labs else POLICY['standardScheduling']['permissions']
+        return [*POLICY['permissions'], *extra]
+
+    @property
+    def manifest_components(self):
+        extra = {} if self.labs else POLICY['standardScheduling']['components']
+        return {tag: {**specs, **extra.get(tag, {})} for tag, specs in POLICY['components'].items()}
+
+    @property
     def path(self):
         outputs = Path('build/app/outputs')
         if self.rules.get('bundle'):
@@ -103,7 +113,9 @@ def check_manifest(elements, product, expected_version, *, config_split=False):
         raise ValueError('Unexpected Android package, version or shared user')
     permissions = set()
     components = set()
+    component_specs = product.manifest_components
     apps = []
+    work_initializer = False
     dynamic = product.package + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
     for tag, attrs in elements[1:]:
         if tag == 'application':
@@ -118,12 +130,16 @@ def check_manifest(elements, product, expected_version, *, config_split=False):
             permissions.add(permission)
         if tag == 'permission' and (attrs['name'] != dynamic or attrs.get('protectionLevel') != '2'):
             raise ValueError('Unexpected custom permission')
+        if tag == 'meta-data' and attrs.get('name') == 'androidx.work.WorkManagerInitializer':
+            if work_initializer or attrs.get('value') != 'androidx.startup':
+                raise ValueError('Unexpected WorkManager initialization')
+            work_initializer = True
         if tag in {'activity-alias', 'instrumentation', 'permission-tree', 'permission-group'}:
             raise ValueError(f'Unexpected Android component {tag}')
-        if tag not in POLICY['components']:
+        if tag not in component_specs:
             continue
         component = attrs['name']
-        spec = POLICY['components'][tag].get(component)
+        spec = component_specs[tag].get(component)
         if spec is None or (tag, component) in components:
             raise ValueError(f'Unexpected or duplicate {tag} {component}')
         components.add((tag, component))
@@ -135,17 +151,20 @@ def check_manifest(elements, product, expected_version, *, config_split=False):
     if len(apps) != 1 or apps[0].get('debuggable', '0') != ('4294967295' if product.debug else '0'):
         raise ValueError('Unexpected application or debug flag')
     if config_split:
-        if not root.get('split') or components or permissions or apps[0].get('hasCode') != '0':
+        if (not root.get('split') or components or permissions or work_initializer
+                or apps[0].get('hasCode') != '0'):
             raise ValueError('Unexpected executable configuration split')
         return
     if 'split' in root:
         raise ValueError('Unexpected split identifier on base APK')
     if apps[0].get('label') != product.rules['label']:
         raise ValueError('Wrong product label')
-    expected = {'android.permission.' + permission for permission in POLICY['permissions']} | {dynamic}
+    if work_initializer == product.labs:
+        raise ValueError('Unexpected WorkManager initialization for product')
+    expected = {'android.permission.' + permission for permission in product.manifest_permissions} | {dynamic}
     if permissions != expected:
         raise ValueError(f'Permission difference: {sorted(permissions ^ expected)}')
-    expected = {(tag, key) for tag, values in POLICY['components'].items() for key in values}
+    expected = {(tag, key) for tag, values in component_specs.items() for key in values}
     if components != expected:
         raise ValueError(f'Component difference: {sorted(components ^ expected)}')
     return sorted(permissions)
@@ -234,6 +253,13 @@ def check_dex(dexes, product):
             raise ValueError('Incomplete Labs host')
     elif launcher or markers & strings or any(b'AndroidDshHost' in ref for ref in refs):
         raise ValueError('Unexpected host implementation in Standard DEX')
+    worker = b'Lcom/skka/ai_chat/PersonalTaskWorker;' in refs
+    scheduler = {b'com.skka.ai_chat/personal_tasks', b'com.skka.ai_chat/personal_task_worker',
+                 b'personalTaskWorkerMain'}
+    if product.labs and (worker or scheduler & strings):
+        raise ValueError('Unexpected Personal Agent scheduler in Labs DEX')
+    if not product.labs and (not worker or not scheduler <= strings):
+        raise ValueError('Incomplete Personal Agent scheduler in Standard DEX')
     plugins = {s.split(b',', 1)[0][len(b'Error registering plugin '):].decode()
                for s in strings if s.startswith(b'Error registering plugin ')}
     expected = set(POLICY['plugins'])

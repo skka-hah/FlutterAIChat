@@ -94,6 +94,10 @@ def check_dependencies(dependencies, product):
         expected.update(POLICY['debugPlugins'])
     if plugins != expected:
         raise ValueError(f'Gradle plugin difference: {sorted(plugins ^ expected)}')
+    work = {name for name in dependencies if name.startswith('androidx.work:')}
+    expected_work = set() if product.labs else {POLICY['standardScheduling']['dependency']}
+    if work != expected_work:
+        raise ValueError(f'WorkManager dependency difference: {sorted(work ^ expected_work)}')
     groups = set(POLICY['runtimeGroups'])
     if product.debug:
         groups.update(POLICY['debugRuntimeGroups'])

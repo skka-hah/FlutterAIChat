@@ -78,6 +78,7 @@ flutter {
 
 dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    add("standardImplementation", "androidx.work:work-runtime:2.10.1")
     // Bundle both models so recognition also works offline on first use.
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")

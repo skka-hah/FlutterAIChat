@@ -17,6 +17,7 @@ import 'package:ai_chat/models/llm/llm_factory.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
+import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
@@ -151,6 +152,12 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     recovery: ChatRecoveryRepository(preferences),
   );
   final runManager = container.read(agentRunManagerProvider);
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await registerPersonalTaskWorkerHost(
+      settings: settingsRepository,
+      runs: runManager,
+    );
+  }
   for (final turn in checkpoints) {
     runManager.restoreSuspendedTurn(groupId: turn.groupId, turnId: turn.id!);
     if (turn.status == ChatTurnStatus.awaitingToolConfirmation) {

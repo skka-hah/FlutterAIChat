@@ -49,7 +49,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
       return await openDatabase(
         path,
-        version: 20,
+        version: 21,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) async {
@@ -101,6 +101,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           await _createSessionRuntimeConfigTable(db);
           await _createSessionRuntimeMarkerTable(db);
           await _createMessageAttachmentsTable(db);
+          await _createPersonalTasksTable(db);
           Logger.i(_tag, '数据库表创建成功');
         },
         onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -150,6 +151,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await _createSessionRuntimeConfigTable(db);
             await _createSessionRuntimeMarkerTable(db);
             await _createMessageAttachmentsTable(db);
+            await _createPersonalTasksTable(db);
             return;
           }
           if (oldVersion < 19) {
@@ -171,6 +173,9 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
                 'ALTER TABLE session_runtime_configs ADD COLUMN reasoning_effort TEXT',
               );
             }
+          }
+          if (oldVersion < 21) {
+            await _createPersonalTasksTable(db);
           }
         },
       );
@@ -253,6 +258,25 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     await db.execute('''
       CREATE INDEX idx_chat_events_group_id_created_at
       ON chat_events(group_id, created_at DESC)
+    ''');
+  }
+
+  Future<void> _createPersonalTasksTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE personal_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        revision INTEGER NOT NULL DEFAULT 1,
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        model_json TEXT NOT NULL,
+        run_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL CHECK (expires_at > run_at),
+        status TEXT NOT NULL,
+        enqueued_at INTEGER,
+        result_group_id INTEGER UNIQUE,
+        failure_code TEXT,
+        FOREIGN KEY (result_group_id) REFERENCES chat_groups (id) ON DELETE SET NULL
+      )
     ''');
   }
 
@@ -614,10 +638,11 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     });
   }
 
+  /// Inserts a turn using the caller's transaction when it owns the write.
   @override
-  Future<int> insertTurn(ChatTurn turn) async {
+  Future<int> insertTurn(ChatTurn turn, {Transaction? transaction}) async {
     try {
-      final db = await database;
+      final db = transaction ?? await database;
       return await db.insert(
         'chat_turns',
         _encodeTurnMap(turn.toMap()),

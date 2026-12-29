@@ -7,7 +7,7 @@ import 'prompt_locale.dart';
 /// search terms become instructions, and the original results remain intact.
 String? webLookupReminder(List<ChatEvent> events, PromptLocale locale,
     {WebLookupBudget? budget}) {
-  if (budget?.remaining == 0) {
+  if (budget != null && budget.used > 0 && budget.remaining == 0) {
     final text = locale == PromptLocale.chinese
         ? '本次网页查证已结束。依据已有资料回答并引用支持结论的来源。明确说明哪些事实尚未核实，未找到证据不能据此断言不存在。仅继续用户要求的其他必要工作。'
         : 'Web retrieval for this request is complete. Answer using available evidence and cite supporting sources. State what could not be verified. Lack of evidence does not establish absence. Continue only other necessary work the user requested.';
