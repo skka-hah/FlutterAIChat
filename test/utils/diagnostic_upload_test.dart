@@ -113,6 +113,52 @@ void main() {
     }
   });
 
+  test('local cache traces retain their owner and stay out of upload', () {
+    expect(DiagnosticScope.localRequestFields, isEmpty);
+    final fields = DiagnosticScope.attempt(10, 11, () => 12, () {
+      return DiagnosticScope.request('planner_10_12_1', () {
+        final owner = DiagnosticScope.localRequestFields;
+        expect(owner, {
+          'requestId': 'planner_10_12_1',
+          'groupId': 10,
+          'runId': 11,
+          'turnId': 12,
+        });
+        return DiagnosticEvent.capture(
+          timestamp: DateTime.utc(2026, 12, 30),
+          startup: 1,
+          sequence: 2,
+          labs: false,
+          kind: 'trace',
+          level: 'info',
+          tag: 'ConfigurableHttpLLM',
+          message: 'llm.request.done',
+          data: {
+            ...owner,
+            'prefixScope': 'sameTurn',
+            'prefixChange': 'context',
+            'sharedContextItems': 7,
+            'previousContextItems': 8,
+            'totalInputTokens': 3000,
+            'cacheHitInputTokens': 0,
+            'cacheUncachedInputTokens': 3000,
+            'model': 'private-model',
+            'rawUsage': {'private-key': 'private-data'},
+            'digest': 'private-digest',
+          },
+        ).fields;
+      });
+    });
+    expect(fields, containsPair('requestId', 'planner_10_12_1'));
+    expect(fields, containsPair('conversationId', 10));
+    expect(fields, containsPair('runId', 11));
+    expect(fields, containsPair('turnId', 12));
+    expect(fields, isNot(contains('prefixChange')));
+    expect(fields, isNot(contains('sharedContextItems')));
+    expect(fields, isNot(contains('cacheHitInputTokens')));
+    expect(jsonEncode(fields), isNot(contains('private')));
+  });
+
   test('agent failure and retry telemetry keeps only safe diagnostics', () {
     Map<String, Object> capture(String message, Map<String, dynamic> data) =>
         DiagnosticEvent.capture(

@@ -270,7 +270,7 @@ void main() {
           sourceLogPath: '/tmp/app.log',
           summary: LlmCacheStatsSummary(
             totalRequests: 3,
-            requestsWithUsage: 2,
+            requestsWithCacheUsage: 2,
             hitRequests: 1,
             totalInputTokens: 120,
             hitInputTokens: 60,

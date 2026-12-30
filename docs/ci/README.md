@@ -73,6 +73,20 @@ bash scripts/run_live_llm_contract_tests.sh --api-style responses "$RESPONSES_PR
 
 直接执行单个用例时，按协议设置 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS`、`HEADLESS_LIVE_PROVIDER_ANTHROPIC` 或 `HEADLESS_LIVE_PROVIDER_RESPONSES`，并传入具体测试文件。仅传标签不会授权请求。带场景开关的测试还需相应开关。查看[真实协议覆盖范围](../architecture/provider-adapter-runtime-and-live-matrix.md)，确认实际执行了首轮决策和工具往返。
 
+### Agent 提示缓存探测
+
+[缓存探测](../../test/integration/chat_send_live/chat_send_live_cache_probe_test.dart)使用合成对话和临时工作区。先运行模拟契约，再用明确指定的服务商运行真实请求。以下命令使用 DeepSeek 的 Chat Completions 接口。
+
+```bash
+flutter test --no-pub test/models/llm/configurable_http_llm_test.dart
+HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai \
+  flutter test --no-pub --tags live-headless-agent \
+  --plain-name 'planner cache probe' \
+  test/integration/chat_send_live/chat_send_live_cache_probe_test.dart
+```
+
+探测通过正常聊天入口执行文件读取和同会话追问。逐次输出供应商报告的 token 数，以及与前次请求相同的连续请求区段数和序列化 JSON 字节数。后者用于定位应用侧的前缀变化，供应商使用自己的分词和缓存规则。首次调用、工具回放和追问分别标记。零命中是有效的供应商计数，缺少计数会让探测失败。去掉名称筛选可同时运行独立的辅助摘要缓存对照。
+
 本地 [Skill 实测](../../test/integration/chat_send_live/chat_send_live_skills_test.dart) 使用独立的测试目录。可指定 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai`，验证自然请求选择 Skill、长指令用 `Read` 续读、无关请求直接回答，以及多行显式调用能说明缺少脚本执行能力。
 
 ### 模型推荐预算对照

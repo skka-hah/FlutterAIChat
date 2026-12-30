@@ -76,6 +76,8 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
     final payload = <String, dynamic>{
       ...spec.payload,
       'stream': true,
+      if (_requestsStreamUsage(runtimeConfig.apiUrl))
+        'stream_options': const {'include_usage': true},
     };
     final client = _httpClient ?? _streamClientFactory?.call() ?? http.Client();
     final owned = _httpClient == null;
@@ -140,6 +142,20 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       // Only the SSE path hands the connection to the stream subscription.
       if (!transferred && owned) client.close();
     }
+  }
+
+  // Other compatible endpoints can send usage without this option, and may
+  // reject the option itself. Only opt in on endpoints that document it.
+  bool _requestsStreamUsage(String apiUrl) {
+    final endpoint = Uri.tryParse(apiUrl);
+    return endpoint?.scheme == 'https' &&
+        const {
+          'api.openai.com',
+          'api.minimax.io',
+          'api-us.minimax.io',
+          'api.minimax.cn',
+          'api.minimaxi.com',
+        }.contains(endpoint?.host);
   }
 
   Stream<StreamingMessageEvent> _createAdaptedEventStream({

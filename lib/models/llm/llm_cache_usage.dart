@@ -1,7 +1,10 @@
 /// Normalized cache usage extracted from a provider response.
 class LlmCacheUsage {
-  /// Provider-reported input tokens.
+  /// Provider-reported input tokens, which may exclude cache reads and writes.
   final int? inputTokens;
+
+  /// Input tokens across cached, cache creation and other uncached input.
+  final int? totalInputTokens;
 
   /// Provider-reported output tokens.
   final int? outputTokens;
@@ -23,11 +26,28 @@ class LlmCacheUsage {
 
   const LlmCacheUsage({
     this.inputTokens,
+    int? totalInputTokens,
     this.outputTokens,
     this.cachedInputTokens,
     this.cacheReadInputTokens,
     this.cacheWriteInputTokens,
     this.cacheMissInputTokens,
     this.rawUsage = const {},
-  });
+  }) : totalInputTokens = totalInputTokens ?? inputTokens;
+
+  /// Tokens served from cache. Provider aliases can describe the same tokens.
+  int? get cacheHitInputTokens {
+    final cached = cachedInputTokens;
+    final read = cacheReadInputTokens;
+    if (cached == null || read == null) return read ?? cached;
+    return cached > read ? cached : read;
+  }
+
+  /// Tokens not served from cache, including tokens written in this request.
+  int? get cacheUncachedInputTokens {
+    final total = totalInputTokens;
+    final hit = cacheHitInputTokens;
+    if (total == null || hit == null || hit < 0 || hit > total) return null;
+    return total - hit;
+  }
 }

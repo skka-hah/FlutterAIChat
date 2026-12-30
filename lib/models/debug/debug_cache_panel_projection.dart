@@ -8,6 +8,9 @@ class DebugCachePanelProjection {
   final String? sourceLogPath;
   final LlmCacheStatsSummary summary;
   final List<LlmCacheStatsBucket> bucketsByApiStyle;
+
+  /// Separates agent planning traffic from summarization and other side tasks.
+  final List<LlmCacheStatsBucket> bucketsByPurpose;
   final List<LlmCacheRequestRecord> recentRequests;
   final String? warningMessage;
 
@@ -16,6 +19,7 @@ class DebugCachePanelProjection {
     required this.sourceLogPath,
     required this.summary,
     required this.bucketsByApiStyle,
+    this.bucketsByPurpose = const [],
     required this.recentRequests,
     this.warningMessage,
   });

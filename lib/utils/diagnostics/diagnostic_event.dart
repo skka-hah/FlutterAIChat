@@ -22,6 +22,19 @@ class DiagnosticScope {
   /// Associate transport events with the planner's existing request identity.
   static T request<T>(String id, T Function() body) =>
       runZoned(body, zoneValues: {_requestKey: id});
+
+  /// Correlate local transport logs with their owning planner request.
+  static Map<String, Object> get localRequestFields {
+    final scope = Zone.current[_attemptKey] as DiagnosticScope?;
+    final turn = scope?._turn();
+    return {
+      if (Zone.current[_requestKey] case final String request)
+        'requestId': request,
+      if (scope != null && scope._group > 0) 'groupId': scope._group,
+      if (scope != null) 'runId': scope._run,
+      if (turn != null && turn > 0) 'turnId': turn,
+    };
+  }
 }
 
 /// Closed schema for remote diagnostics. Never serialize the local log line.

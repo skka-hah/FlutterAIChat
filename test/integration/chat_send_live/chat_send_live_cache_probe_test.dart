@@ -1,13 +1,32 @@
+import 'dart:convert';
+
+import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 import '../../test_utils/local_test_provider_selector.dart';
+import 'chat_send_live_assertions.dart';
 import 'chat_send_live_test_harness.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+
+  for (final (style, apiStyle) in const [
+    (ChatTurnProviderStyle.openaiChatCompletions, 'chatCompletions'),
+    (ChatTurnProviderStyle.anthropicMessages, 'anthropicMessages'),
+    (ChatTurnProviderStyle.openaiResponses, 'responses'),
+  ]) {
+    test(
+      'planner cache probe for $apiStyle across tool replay and a follow-up',
+      () => _probePlannerCache(style: style, apiStyle: apiStyle),
+      tags: const ['live-headless-agent'],
+      skip: !isHeadlessLiveEnabled(style),
+    );
+  }
 
   test(
     'responses exact repeat shows cache-hit evidence in recent logs',
@@ -98,6 +117,169 @@ void main() {
     tags: const ['live-headless-agent'],
     skip: !isHeadlessLiveEnabled(ChatTurnProviderStyle.anthropicMessages),
   );
+}
+
+Future<void> _probePlannerCache({
+  required ChatTurnProviderStyle style,
+  required String apiStyle,
+}) async {
+  final client = _PlannerProbeClient();
+  addTearDown(client.close);
+  final harness = await ChatSendLiveTestHarness.bootstrap(
+    providerStyle: style,
+    httpClient: client,
+  );
+  addTearDown(harness.dispose);
+
+  const receiptPath = 'docs/receipt.md';
+  const receiptId = 'BATCH-Q9K2-N';
+  const warehouse = 'NORTH-67';
+  await harness.prepareWorkspaceFixture(
+    scenarioId: 'planner_cache',
+    files: {receiptPath: 'Receipt: $receiptId\nWarehouse: $warehouse\n'},
+  );
+  final probeHeader =
+      'Synthetic cache probe ${DateTime.now().microsecondsSinceEpoch}';
+  // Dense synthetic data gives the provider enough tokens to cache while
+  // keeping the fixture below the app's conservative context estimate.
+  final context = List.generate(
+    120,
+    (index) => '0/71/$index/${index * 23 + 333}/23/156/915',
+  ).join('\n');
+  await harness.sendUserMessage(
+    '$probeHeader\n\n'
+    'Background calibration notes below are synthetic.\n\n$context\n'
+    'Read $receiptPath from the current workspace and tell me the receipt '
+    'identifier exactly. I only need the identifier in the answer.',
+  );
+  final firstTurn = await harness.snapshotState();
+  expectNoPlannerRequestFailure(firstTurn);
+  expectTurnState(firstTurn, expectedStatus: ChatTurnStatus.completed);
+  expect(
+    firstTurn.events.any(
+      (event) =>
+          event.eventType == ChatEventType.toolResult &&
+          event.payloadJson?['toolName'] == 'Read',
+    ),
+    isTrue,
+  );
+  expect(_finalAnswer(firstTurn), contains(receiptId));
+
+  List<Map<String, dynamic>> plannerUsage() => harness
+      .llmRequestDoneEvents(label: 'native_planner', apiStyle: apiStyle)
+      .map((entry) => entry['data'] as Map<String, dynamic>)
+      .toList(growable: false);
+
+  final firstTurnRequestCount = plannerUsage().length;
+  expect(firstTurnRequestCount, greaterThanOrEqualTo(2));
+  expect(client.requests, hasLength(firstTurnRequestCount));
+
+  await harness.sendUserMessage(
+    'What was the warehouse in the receipt you just read? Give its exact '
+    'value using the existing read result.',
+  );
+  final followUp = await harness.snapshotState();
+  expectNoPlannerRequestFailure(followUp);
+  expectTurnState(followUp, expectedStatus: ChatTurnStatus.completed);
+  expect(_finalAnswer(followUp), contains(warehouse));
+
+  final usage = plannerUsage();
+  expect(
+    harness.llmRequestDoneEvents(label: 'side_summary'),
+    isEmpty,
+    reason: 'The cache probe requires uncompressed prompt replay.',
+  );
+  expect(usage, hasLength(client.requests.length));
+  expect(usage.length, greaterThan(firstTurnRequestCount));
+  for (var i = 0; i < usage.length; i += 1) {
+    final previous = i == 0 ? const <String>[] : client.requests[i - 1];
+    final prefix = _sharedPrefix(previous, client.requests[i]);
+    final phase = switch (i) {
+      0 => 'initial',
+      _ when i < firstTurnRequestCount => 'tool_replay',
+      _ => 'follow_up',
+    };
+    final stats = usage[i];
+    debugPrintSynchronously(
+      'Planner cache probe apiStyle=$apiStyle phase=$phase '
+      'request=${i + 1} sharedSections=${prefix.length} '
+      'sharedJsonBytes=${utf8.encode(prefix.join()).length} '
+      'inputTokens=${stats['inputTokens']} '
+      'totalInputTokens=${stats['totalInputTokens']} '
+      'outputTokens=${stats['outputTokens']} '
+      'cachedInputTokens=${stats['cachedInputTokens']} '
+      'cacheReadInputTokens=${stats['cacheReadInputTokens']} '
+      'cacheWriteInputTokens=${stats['cacheWriteInputTokens']} '
+      'cacheMissInputTokens=${stats['cacheMissInputTokens']}',
+    );
+  }
+  for (final (previous, current, phase) in [
+    (0, 1, 'first tool call'),
+    (firstTurnRequestCount - 1, firstTurnRequestCount, 'follow-up'),
+  ]) {
+    expect(
+      _sharedPrefix(client.requests[previous], client.requests[current])
+          .any((section) => section.contains(probeHeader)),
+      isTrue,
+      reason: 'The original request must remain in the common prefix '
+          'for the $phase.',
+    );
+  }
+  for (final stats in usage) {
+    expect(stats['totalInputTokens'], isNonNegative);
+    expect(
+      stats['cacheReadInputTokens'] ?? stats['cachedInputTokens'],
+      isNonNegative,
+      reason: '$apiStyle must report the cache count for each planner request. '
+          'A reported zero is valid.',
+    );
+  }
+}
+
+String? _finalAnswer(ChatSendLiveStateSnapshot state) => state.events
+    .lastWhere((event) => event.eventType == ChatEventType.finalAnswer)
+    .content;
+
+List<String> _sharedPrefix(List<String> left, List<String> right) {
+  final prefix = <String>[];
+  for (var i = 0; i < left.length && i < right.length; i += 1) {
+    if (left[i] != right[i]) break;
+    prefix.add(left[i]);
+  }
+  return prefix;
+}
+
+/// Compares serialized prompt sections in this synthetic fixture. This exposes
+/// application changes without claiming to measure provider-side tokenization.
+class _PlannerProbeClient extends http.BaseClient {
+  final _delegate = http.Client();
+  final requests = <List<String>>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _delegate.send(request);
+    if (response.statusCode >= 400) {
+      debugPrintSynchronously(
+        'Planner cache probe transport HTTP ${response.statusCode}',
+      );
+      return response;
+    }
+    if (request is http.Request) {
+      final payload = jsonDecode(request.body) as Map<String, dynamic>;
+      if (payload['stream'] == true) {
+        final items = (payload['input'] ?? payload['messages']) as List;
+        requests.add([
+          for (final key in ['tools', 'tool_choice', 'system', 'instructions'])
+            if (payload.containsKey(key)) jsonEncode(payload[key]),
+          ...items.map(jsonEncode),
+        ]);
+      }
+    }
+    return response;
+  }
+
+  @override
+  void close() => _delegate.close();
 }
 
 String _buildLongStablePrompt({required String tail}) {

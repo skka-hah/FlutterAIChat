@@ -30,6 +30,8 @@ import 'provider_capabilities.dart';
 class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
   const SdkAnthropicMessagesAdapter();
 
+  static const _ephemeralCacheControl = {'type': 'ephemeral'};
+
   @override
   ApiStyle get style => ApiStyle.anthropicMessages;
 
@@ -420,6 +422,7 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
     required LLMConfig runtimeConfig,
     LlmRequestOptions requestOptions = const LlmRequestOptions(),
   }) {
+    final endpoint = Uri.tryParse(runtimeConfig.apiUrl);
     final payload = buildPlannerPayloadFromCarriers(
       carriers: carriers,
       config: config,
@@ -427,12 +430,15 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       availableTools: availableTools,
       parallelToolCalls: parallelToolCalls,
       requestOptions: requestOptions,
+      cacheTranscript:
+          endpoint?.scheme == 'https' && endpoint?.host == 'api.anthropic.com',
     );
     return AnthropicMessagesRequestSpec(
       request: anthropic.MessageCreateRequest.fromJson(payload),
     );
   }
 
+  /// [cacheTranscript] adds a moving breakpoint for native Claude Messages.
   @override
   Map<String, dynamic> buildPlannerPayloadFromCarriers({
     required List<PlannerContextCarrier> carriers,
@@ -441,10 +447,12 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
     required List<PlannerToolOption> availableTools,
     required bool parallelToolCalls,
     LlmRequestOptions requestOptions = const LlmRequestOptions(),
+    bool cacheTranscript = false,
   }) {
-    String? systemText;
+    final systemSegments = <String>[];
     final messages = <Map<String, dynamic>>[];
     List<Map<String, dynamic>>? pendingToolResults;
+    int? transcriptEnd;
 
     void flushPendingToolResults() {
       final blocks = pendingToolResults;
@@ -463,10 +471,11 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       switch (carrier) {
         case SyntheticCarrier(role: SyntheticRole.system, :final content):
           flushPendingToolResults();
-          systemText = systemText == null ? content : '$systemText\n\n$content';
+          if (content.trim().isNotEmpty) systemSegments.add(content);
 
         case SyntheticCarrier(role: SyntheticRole.user, :final content):
           flushPendingToolResults();
+          if (carrier.isRuntimeReminder) transcriptEnd ??= messages.length;
           messages.add({
             'role': 'user',
             'content': _buildUserContentParts(
@@ -495,6 +504,12 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
     }
 
     flushPendingToolResults();
+    final cache = requestOptions.cache;
+    final markPrefix = cache.strategy == LlmCacheStrategy.providerHints &&
+        cache.markStableSystemPrefix;
+    if (cacheTranscript && markPrefix) {
+      _markTranscriptBreakpoint(messages, transcriptEnd ?? messages.length);
+    }
 
     final tools = availableTools
         .map((t) => <String, dynamic>{
@@ -506,7 +521,8 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
 
     return <String, dynamic>{
       'model': modelName,
-      if (systemText != null) 'system': systemText,
+      if (systemSegments.isNotEmpty)
+        'system': _plannerSystem(systemSegments, markPrefix: markPrefix),
       'messages': messages,
       if (requestOptions.maxOutputTokens != null)
         'max_tokens': requestOptions.maxOutputTokens,
@@ -526,6 +542,38 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
           requestOptions.reasoningEffort != 'none')
         'output_config': {'effort': requestOptions.reasoningEffort},
     };
+  }
+
+  Object _plannerSystem(
+    List<String> segments, {
+    required bool markPrefix,
+  }) {
+    if (!markPrefix) return segments.join('\n\n');
+    return [
+      {
+        'type': 'text',
+        'text': segments.first,
+        'cache_control': _ephemeralCacheControl,
+      },
+      if (segments.length > 1)
+        {'type': 'text', 'text': '\n\n${segments.skip(1).join('\n\n')}'},
+    ];
+  }
+
+  void _markTranscriptBreakpoint(
+    List<Map<String, dynamic>> messages,
+    int end,
+  ) {
+    // User text, images and complete tool-result batches are owned by this
+    // request. Leave raw assistant messages, including signed thinking, intact.
+    for (var index = end - 1; index >= 0; index--) {
+      final message = messages[index];
+      if (message['role'] != 'user') continue;
+      final blocks = message['content'] as List<Map<String, dynamic>>;
+      if (blocks.isEmpty) continue;
+      blocks.last['cache_control'] = _ephemeralCacheControl;
+      return;
+    }
   }
 
   List<Map<String, dynamic>> _buildUserContentParts({

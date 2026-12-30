@@ -1445,6 +1445,166 @@ void main() {
       );
     });
 
+    for (final endpoint in [
+      'api.openai.com',
+      'api.minimax.io',
+      'api.minimaxi.com',
+      'planner.example'
+    ]) {
+      test('Chat Completions planner requests streaming usage at $endpoint',
+          () async {
+        final doneTraces = <Map<String, dynamic>?>[];
+        final client = _RecordingHttpClient(
+          handler: (_) => http.StreamedResponse(
+            Stream.value(utf8.encode(
+              'data: {"id":"cache","choices":[{"delta":{"content":"done"}}]}\n\n'
+              'data: {"id":"cache","choices":[],"usage":{"prompt_tokens":28,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":16}}}\n\n'
+              'data: [DONE]\n\n',
+            )),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          ),
+        );
+        final llm = await _buildLlm(
+          baseUrl: 'https://$endpoint/v1/chat/completions',
+          httpClient: client,
+          traceEmitter: (tag, message, {level = LogLevel.info, data}) {
+            if (message == 'llm.request.done') doneTraces.add(data);
+          },
+        );
+        final decision = await llm.planTurnDecision(
+          carriers: const [SyntheticCarrier.user('Continue')],
+          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          currentTurnRunning: true,
+          config: ChatConfig(systemPrompt: ''),
+          availableTools: const [],
+        );
+
+        expect(decision?.assistantMessage, 'done');
+        expect(client.lastRequestBody?['stream'], true);
+        expect(client.lastRequestBody?['stream_options'],
+            endpoint == 'planner.example' ? null : {'include_usage': true});
+        expect(doneTraces.single, containsPair('totalInputTokens', 28));
+        expect(doneTraces.single, containsPair('cacheHitInputTokens', 16));
+        expect(doneTraces.single, containsPair('cacheUncachedInputTokens', 12));
+      });
+    }
+
+    for (final endpoint in ['api.anthropic.com', 'planner.example']) {
+      test(
+          'Anthropic planner caches its prefix and records SSE usage at $endpoint',
+          () async {
+        final frames = [
+          {
+            'type': 'message_start',
+            'message': {
+              'id': 'msg_cache_usage',
+              'type': 'message',
+              'role': 'assistant',
+              'model': 'claude-sonnet-4-6',
+              'content': [],
+              'usage': {
+                'input_tokens': 20,
+                'cache_read_input_tokens': 1900,
+                'cache_creation_input_tokens': 80,
+                'output_tokens': 0,
+              },
+            },
+          },
+          {
+            'type': 'content_block_start',
+            'index': 0,
+            'content_block': {'type': 'text', 'text': ''},
+          },
+          {
+            'type': 'content_block_delta',
+            'index': 0,
+            'delta': {'type': 'text_delta', 'text': 'done'},
+          },
+          {'type': 'content_block_stop', 'index': 0},
+          {
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'end_turn'},
+            'usage': {'output_tokens': 2, 'cache_creation_input_tokens': 100},
+          },
+          {'type': 'message_stop'},
+        ];
+        final client = _RecordingHttpClient(
+          handler: (_) => http.StreamedResponse(
+            Stream.fromIterable(frames.map((frame) => utf8.encode(
+                  'event: ${frame['type']}\ndata: ${jsonEncode(frame)}\n\n',
+                ))),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          ),
+        );
+        final doneTraces = <Map<String, dynamic>?>[];
+        final llm = await _buildLlm(
+          baseUrl: 'https://$endpoint/v1/messages',
+          modelId: 'claude-sonnet-4-6',
+          httpClient: client,
+          traceEmitter: (tag, message, {level = LogLevel.info, data}) {
+            if (message == 'llm.request.done') doneTraces.add(data);
+          },
+        );
+
+        final decision = await llm.planTurnDecision(
+          carriers: const [
+            SyntheticCarrier.system('Stable prefix'),
+            SyntheticCarrier.system('Turn-specific reminder'),
+            SyntheticCarrier.user('Continue'),
+            SyntheticCarrier.runtimeReminder('Time changes every request'),
+          ],
+          activeApiStyle: ChatTurnProviderStyle.anthropicMessages,
+          currentTurnRunning: true,
+          config: ChatConfig(systemPrompt: ''),
+          availableTools: const [],
+        );
+
+        final payload = client.lastRequestBody!;
+        final system = payload['system'] as List;
+        expect(system, [
+          {
+            'type': 'text',
+            'text': 'Stable prefix',
+            'cache_control': {'type': 'ephemeral'},
+          },
+          {'type': 'text', 'text': '\n\nTurn-specific reminder'},
+        ]);
+        final messages = payload['messages'] as List;
+        expect(messages, [
+          {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'text',
+                'text': 'Continue',
+                if (endpoint == 'api.anthropic.com')
+                  'cache_control': {'type': 'ephemeral'},
+              },
+            ],
+          },
+          {
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': 'Time changes every request'},
+            ],
+          },
+        ]);
+        expect(payload, isNot(contains('cache_control')));
+        expect(decision?.assistantMessage, 'done');
+        expect(decision!.providerState, isNot(contains('_usage')));
+        expect(doneTraces.single, containsPair('inputTokens', 20));
+        expect(doneTraces.single, containsPair('outputTokens', 2));
+        expect(doneTraces.single, containsPair('cacheReadInputTokens', 1900));
+        expect(doneTraces.single, containsPair('cacheWriteInputTokens', 100));
+        expect(doneTraces.single, containsPair('totalInputTokens', 2020));
+        expect(doneTraces.single, containsPair('cacheHitInputTokens', 1900));
+        expect(
+            doneTraces.single, containsPair('cacheUncachedInputTokens', 120));
+      });
+    }
+
     for (final eventType in ['response.completed', 'response.done']) {
       test('records Responses streaming usage from $eventType', () async {
         const usage = {
@@ -1503,6 +1663,9 @@ void main() {
         expect(doneTraces.single, containsPair('inputTokens', 24));
         expect(doneTraces.single, containsPair('outputTokens', 5));
         expect(doneTraces.single, containsPair('cachedInputTokens', 16));
+        expect(doneTraces.single, containsPair('totalInputTokens', 24));
+        expect(doneTraces.single, containsPair('cacheHitInputTokens', 16));
+        expect(doneTraces.single, containsPair('cacheUncachedInputTokens', 8));
         expect(doneTraces.single, containsPair('rawUsage', usage));
       });
     }

@@ -5,10 +5,11 @@ import 'package:ai_chat/models/debug/llm_cache_request_record.dart';
 import 'package:ai_chat/models/debug/llm_cache_stats_bucket.dart';
 import 'package:ai_chat/models/debug/llm_cache_stats_summary.dart';
 import 'package:ai_chat/utils/logger.dart';
+import 'package:flutter/foundation.dart';
 
 typedef LogFilePathProvider = String? Function();
 
-/// Builds cache hit rate statistics by parsing `llm.request.done` trace logs.
+/// Builds cache hit rate statistics by parsing local model request trace logs.
 class LlmCacheStatsService {
   LlmCacheStatsService({
     LogFilePathProvider? logFilePathProvider,
@@ -16,6 +17,12 @@ class LlmCacheStatsService {
 
   final LogFilePathProvider _logFilePathProvider;
 
+  static final _requestDone = RegExp(
+    r'^(\S+) \w+ \[trace\] \[ConfigurableHttpLLM\] llm\.request\.done(?: |$)',
+  );
+  static final _field = RegExp(r'(?:^| )([A-Za-z0-9_.-]+)=');
+
+  /// Reads completed requests across conversations from the current native log.
   Future<DebugCachePanelProjection> readRecentStats({
     int sampleSize = 100,
   }) async {
@@ -28,42 +35,54 @@ class LlmCacheStatsService {
         warningMessage: '当前平台无本地日志文件',
       );
     }
+    // Native logs can be several MiB. Decode and parse off the UI isolate.
+    return compute(_readLogFile, (logFilePath, sampleSize));
+  }
 
-    final file = File(logFilePath);
-    if (!await file.exists()) {
+  static Future<DebugCachePanelProjection> _readLogFile(
+    (String, int) sample,
+  ) async {
+    final (logFilePath, sampleSize) = sample;
+    try {
+      final lines = await File(logFilePath).readAsLines();
+      return _projectLines(
+        lines,
+        sampleSize: sampleSize,
+        sourceLogPath: logFilePath,
+      );
+    } on FileSystemException {
       return _buildProjection(
         const <LlmCacheRequestRecord>[],
         sampleSize: sampleSize,
         sourceLogPath: logFilePath,
-        warningMessage: '缓存统计日志文件不存在',
+        warningMessage: '无法读取缓存统计日志',
       );
     }
-
-    final lines = await file.readAsLines();
-    return readFromLines(
-      lines,
-      sampleSize: sampleSize,
-      sourceLogPath: logFilePath,
-    );
   }
 
+  /// Parses a bounded sample, most recent request first.
   Future<DebugCachePanelProjection> readFromLines(
     List<String> lines, {
     int sampleSize = 100,
     String? sourceLogPath,
-  }) async {
+  }) async =>
+      _projectLines(
+        lines,
+        sampleSize: sampleSize,
+        sourceLogPath: sourceLogPath,
+      );
+
+  static DebugCachePanelProjection _projectLines(
+    List<String> lines, {
+    required int sampleSize,
+    required String? sourceLogPath,
+  }) {
     final records = <LlmCacheRequestRecord>[];
     for (final line in lines.reversed) {
+      if (records.length >= sampleSize) break;
       final record = _parseLine(line);
-      if (record == null) {
-        continue;
-      }
-      records.add(record);
-      if (records.length >= sampleSize) {
-        break;
-      }
+      if (record != null) records.add(record);
     }
-
     return _buildProjection(
       records,
       sampleSize: sampleSize,
@@ -71,103 +90,89 @@ class LlmCacheStatsService {
     );
   }
 
-  DebugCachePanelProjection _buildProjection(
+  static DebugCachePanelProjection _buildProjection(
     List<LlmCacheRequestRecord> recentRequests, {
     required int sampleSize,
     required String? sourceLogPath,
     String? warningMessage,
   }) {
     final summary = _buildSummary(recentRequests);
-    final bucketsByApiStyle = _buildBucketsByApiStyle(recentRequests);
     var effectiveWarning = warningMessage;
     if (effectiveWarning == null && recentRequests.isEmpty) {
-      effectiveWarning = 'No cache request samples found.';
-    } else if (effectiveWarning == null && summary.requestsWithUsage == 0) {
-      effectiveWarning = '当前样本中无可用 usage，无法计算完整命中率';
+      effectiveWarning = '暂无模型请求记录。完成一次本地对话后刷新查看。';
+    } else if (effectiveWarning == null &&
+        summary.requestsWithCacheUsage == 0) {
+      effectiveWarning = '服务商未返回缓存读取用量。';
     }
 
     return DebugCachePanelProjection(
       sampleSize: sampleSize,
       sourceLogPath: sourceLogPath,
       summary: summary,
-      bucketsByApiStyle: bucketsByApiStyle,
+      bucketsByApiStyle:
+          _buildBuckets(recentRequests, (record) => record.apiStyle),
+      bucketsByPurpose:
+          _buildBuckets(recentRequests, (record) => record.purpose),
       recentRequests: recentRequests,
       warningMessage: effectiveWarning,
     );
   }
 
-  LlmCacheStatsSummary _buildSummary(List<LlmCacheRequestRecord> records) {
-    var totalRequests = 0;
-    var requestsWithUsage = 0;
+  static LlmCacheStatsSummary _buildSummary(
+      List<LlmCacheRequestRecord> records) {
+    var requestsWithCacheUsage = 0;
     var hitRequests = 0;
     var totalInputTokens = 0;
     var hitInputTokens = 0;
     for (final record in records) {
-      totalRequests += 1;
-      final inputTokens = record.inputTokens;
-      final readTokens =
-          (record.cachedInputTokens ?? 0) + (record.cacheReadInputTokens ?? 0);
-      final hasUsage = inputTokens != null;
-      if (hasUsage) {
-        requestsWithUsage += 1;
+      final readTokens = record.hitInputTokens;
+      if (readTokens == null) continue;
+      requestsWithCacheUsage += 1;
+      if (readTokens > 0) hitRequests += 1;
+      final inputTokens = record.totalInputTokens;
+      if (inputTokens != null && inputTokens >= readTokens) {
         totalInputTokens += inputTokens;
-      }
-      if (readTokens > 0) {
-        hitRequests += 1;
         hitInputTokens += readTokens;
       }
     }
     return LlmCacheStatsSummary(
-      totalRequests: totalRequests,
-      requestsWithUsage: requestsWithUsage,
+      totalRequests: records.length,
+      requestsWithCacheUsage: requestsWithCacheUsage,
       hitRequests: hitRequests,
       totalInputTokens: totalInputTokens,
       hitInputTokens: hitInputTokens,
     );
   }
 
-  List<LlmCacheStatsBucket> _buildBucketsByApiStyle(
+  static List<LlmCacheStatsBucket> _buildBuckets(
     List<LlmCacheRequestRecord> records,
+    String? Function(LlmCacheRequestRecord record) bucketKey,
   ) {
     final grouped = <String, List<LlmCacheRequestRecord>>{};
     for (final record in records) {
-      final key = (record.apiStyle ?? 'unknown').trim();
-      grouped.putIfAbsent(key.isEmpty ? 'unknown' : key, () => []).add(record);
+      grouped.putIfAbsent(bucketKey(record) ?? 'unknown', () => []).add(record);
     }
     final buckets = grouped.entries
-        .map(
-          (entry) => LlmCacheStatsBucket(
-            key: entry.key,
-            summary: _buildSummary(entry.value),
-          ),
-        )
+        .map((entry) => LlmCacheStatsBucket(
+              key: entry.key,
+              summary: _buildSummary(entry.value),
+            ))
         .toList(growable: false);
-    buckets.sort((left, right) => right.summary.totalRequests - left.summary.totalRequests);
+    buckets.sort((left, right) =>
+        right.summary.totalRequests.compareTo(left.summary.totalRequests));
     return buckets;
   }
 
-  LlmCacheRequestRecord? _parseLine(String line) {
-    if (!line.contains('[trace]') ||
-        !line.contains('[ConfigurableHttpLLM]') ||
-        !line.contains('llm.request.done')) {
-      return null;
-    }
-    final firstSpace = line.indexOf(' ');
-    if (firstSpace <= 0) {
-      return null;
-    }
-    final timestampText = line.substring(0, firstSpace).trim();
-    final timestamp = DateTime.tryParse(timestampText);
-    if (timestamp == null) {
-      return null;
-    }
+  static LlmCacheRequestRecord? _parseLine(String line) {
+    final requestDone = _requestDone.firstMatch(line);
+    if (requestDone == null) return null;
+    final timestamp = DateTime.tryParse(requestDone.group(1)!);
+    if (timestamp == null) return null;
 
-    final markerIndex = line.indexOf('llm.request.done');
-    if (markerIndex == -1) {
-      return null;
-    }
-    final payload = line.substring(markerIndex + 'llm.request.done'.length).trim();
-    final values = _parseKeyValues(payload);
+    final opaqueUsage = line.indexOf(' rawUsage=', requestDone.end);
+    final values = _parseKeyValues(
+      line.substring(requestDone.end, opaqueUsage < 0 ? null : opaqueUsage),
+    );
     return LlmCacheRequestRecord(
       timestamp: timestamp,
       apiStyle: values['apiStyle'],
@@ -176,33 +181,40 @@ class LlmCacheStatsService {
       cacheStrategy: values['cacheStrategy'],
       estimatedInputTokens: _tryParseInt(values['estimatedInputTokens']),
       inputTokens: _tryParseInt(values['inputTokens']),
+      outputTokens: _tryParseInt(values['outputTokens']),
       cachedInputTokens: _tryParseInt(values['cachedInputTokens']),
       cacheReadInputTokens: _tryParseInt(values['cacheReadInputTokens']),
       cacheWriteInputTokens: _tryParseInt(values['cacheWriteInputTokens']),
       cacheMissInputTokens: _tryParseInt(values['cacheMissInputTokens']),
+      reportedTotalInputTokens: _tryParseInt(values['totalInputTokens']),
+      reportedHitInputTokens: _tryParseInt(values['cacheHitInputTokens']),
+      reportedUncachedInputTokens:
+          _tryParseInt(values['cacheUncachedInputTokens']),
       totalMs: _tryParseInt(values['totalMs']),
       firstChunkMs: _tryParseInt(values['firstChunkMs']),
+      requestId: values['requestId'],
+      turnId: _tryParseInt(values['turnId']),
+      prefixChange: values['prefixChange'],
+      prefixScope: values['prefixScope'],
+      sharedContextItems: _tryParseInt(values['sharedContextItems']),
+      previousContextItems: _tryParseInt(values['previousContextItems']),
     );
   }
 
-  Map<String, String> _parseKeyValues(String payload) {
-    final result = <String, String>{};
-    final matches = RegExp(r'([A-Za-z0-9_.-]+)=([^\s]+)').allMatches(payload);
-    for (final match in matches) {
-      final key = match.group(1);
-      final value = match.group(2);
-      if (key == null || value == null) {
-        continue;
-      }
-      result[key] = value;
+  static Map<String, String> _parseKeyValues(String payload) {
+    final fields = <String, String>{};
+    final matches = _field.allMatches(payload).toList();
+    for (var index = 0; index < matches.length; index++) {
+      final match = matches[index];
+      final next = index + 1 < matches.length ? matches[index + 1].start : null;
+      final value = payload.substring(match.end, next).trim();
+      if (value.isNotEmpty) fields[match.group(1)!] = value;
     }
-    return result;
+    return fields;
   }
 
-  int? _tryParseInt(String? value) {
-    if (value == null) {
-      return null;
-    }
-    return int.tryParse(value.trim());
+  static int? _tryParseInt(String? value) {
+    final parsed = int.tryParse(value ?? '');
+    return parsed != null && parsed >= 0 ? parsed : null;
   }
 }

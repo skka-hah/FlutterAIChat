@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/constants/route_constant.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
+import 'package:ai_chat/models/debug/debug_cache_panel_projection.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
+import 'package:ai_chat/pages/model_cache_page.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/pages/skill_catalog_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
@@ -21,11 +23,13 @@ import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:ai_chat/providers/speech_recognition_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
 import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/debug/model_cache_panel.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
@@ -196,6 +200,84 @@ void main() {
     expect(groupTitle.style?.fontFamily, AppTypography.uiFontFamily);
     expect(groupTitle.style?.fontWeight, FontWeight.w500);
     expect(groupTitle.style?.fontSize, 13);
+  });
+
+  testWidgets('model cache is available when the host has a local log',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final repository = await _buildRepository();
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      modelCacheStatsServiceProvider.overrideWithValue(null),
+    ]);
+    expect(find.text('模型缓存'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final service = _PendingCacheStatsService();
+    await _pumpSettingsPage(tester, repository: repository, overrides: [
+      modelCacheStatsServiceProvider.overrideWithValue(service),
+    ]);
+    final entry = find.text('模型缓存');
+    expect(service.reads, isEmpty);
+    await tester.ensureVisible(entry);
+    await _settle(tester);
+    final row = find.byKey(const ValueKey('settings-row-shell-模型缓存'));
+    final rowBackground =
+        find.descendant(of: row, matching: find.byType(DecoratedBox)).first;
+    double rowOpacity() =>
+        (tester.widget<DecoratedBox>(rowBackground).decoration as BoxDecoration)
+            .color!
+            .a;
+    final restingOpacity = rowOpacity();
+    final press = await tester.startGesture(tester.getCenter(entry));
+    await _settle(tester);
+    expect(rowOpacity(), greaterThan(restingOpacity));
+    await press.up();
+    await _settle(tester);
+    expect(find.byType(ModelCachePage), findsOneWidget);
+    expect(find.text('正在读取缓存统计'), findsOneWidget);
+
+    service.reads.single.completeError(StateError('read failed'));
+    await _settle(tester);
+    expect(find.text('读取本机缓存统计失败'), findsOneWidget);
+    expect(find.textContaining('read failed'), findsNothing);
+    await tester.tap(find.text('重试'));
+    await _settle(tester);
+    expect(service.reads, hasLength(2));
+
+    const longModel = 'test-provider/agent-model-with-a-long-configured-name';
+    final stats = await service.readFromLines([
+      '2026-12-30T11:00:00.000+00:00 INFO [trace] [ConfigurableHttpLLM] '
+          'llm.request.done purpose=planner apiStyle=chatCompletions '
+          'inputTokens=2048 cachedInputTokens=1024',
+      '2026-12-30T11:00:01.000+00:00 INFO [trace] [ConfigurableHttpLLM] '
+          'llm.request.done purpose=planner apiStyle=chatCompletions '
+          'model=$longModel inputTokens=3072 rawUsage={synthetic_opaque_data:0}',
+    ]);
+    service.reads.last.complete(stats);
+    await _settle(tester);
+    final panel = tester.widget<ModelCachePanel>(find.byType(ModelCachePanel));
+    expect(panel.projection?.summary.hitInputTokens, 1024);
+    final unknown = find.text('Agent 规划 · 未报告');
+    await tester.scrollUntilVisible(unknown, 180);
+    expect(unknown.hitTestable(), findsOneWidget);
+    expect(find.textContaining(longModel).hitTestable(), findsOneWidget);
+    expect(find.textContaining('synthetic_opaque_data'), findsNothing);
+
+    await tester.tap(find.byTooltip('刷新缓存统计'));
+    await _settle(tester);
+    expect(service.reads, hasLength(3));
+    expect(find.text('正在刷新缓存统计'), findsOneWidget);
+    expect(find.byType(ModelCachePanel), findsOneWidget);
+    service.reads.last.complete(await service.readFromLines([]));
+    await _settle(tester);
+    expect(find.text('暂无模型请求记录。完成一次本地对话后刷新查看。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('返回'));
+    await _settle(tester);
+    expect(entry.hitTestable(), findsOneWidget);
   });
 
   testWidgets('settings page leaves initial breathing room below header',
@@ -1025,6 +1107,17 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump();
   for (var i = 0; i < 8; i++) {
     await tester.pump(const Duration(milliseconds: 120));
+  }
+}
+
+class _PendingCacheStatsService extends LlmCacheStatsService {
+  final reads = <Completer<DebugCachePanelProjection>>[];
+
+  @override
+  Future<DebugCachePanelProjection> readRecentStats({int sampleSize = 100}) {
+    final read = Completer<DebugCachePanelProjection>();
+    reads.add(read);
+    return read.future;
   }
 }
 

@@ -44,6 +44,7 @@ import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
 import 'artifact_library_page.dart';
 import 'image_model_management_page.dart';
+import 'model_cache_page.dart';
 import 'model_management_page.dart';
 import 'personal_tasks_page.dart';
 import 'skill_catalog_page.dart';
@@ -501,6 +502,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         onTap: _openImageModels,
                         trailing: const SizedBox.shrink(),
                       ),
+                      if (ref.watch(modelCacheStatsServiceProvider) != null)
+                        SettingsRow(
+                          title: '模型缓存',
+                          leading: const Icon(Icons.data_usage_rounded),
+                          trailing: const SizedBox.shrink(),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const ModelCachePage(),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                   SizedBox(height: spacing.xl),

@@ -11,11 +11,19 @@ class LlmUsageExtractor {
       return null;
     }
     final normalized = usage.cast<String, dynamic>();
+    final inputTokens = _readInt(normalized, const ['input_tokens']);
+    final promptTokens = _readInt(normalized, const ['prompt_tokens']);
+    // Anthropic's input_tokens excludes the prefix tokens read or written.
+    final anthropicRead =
+        _readInt(normalized, const ['cache_read_input_tokens']);
+    final anthropicWrite =
+        _readInt(normalized, const ['cache_creation_input_tokens']);
     return LlmCacheUsage(
-      inputTokens: _readInt(
-        normalized,
-        const ['input_tokens', 'prompt_tokens'],
-      ),
+      inputTokens: inputTokens ?? promptTokens,
+      totalInputTokens: promptTokens ??
+          (inputTokens == null
+              ? null
+              : inputTokens + (anthropicRead ?? 0) + (anthropicWrite ?? 0)),
       outputTokens: _readInt(
         normalized,
         const ['output_tokens', 'completion_tokens'],
@@ -28,20 +36,10 @@ class LlmUsageExtractor {
           'cached_tokens',
         ],
       ),
-      cacheReadInputTokens: _readInt(
-        normalized,
-        const [
-          'cache_read_input_tokens',
-          'prompt_cache_hit_tokens',
-        ],
-      ),
-      cacheWriteInputTokens: _readInt(
-        normalized,
-        const [
-          'cache_creation_input_tokens',
-          'prompt_cache_write_tokens',
-        ],
-      ),
+      cacheReadInputTokens: anthropicRead ??
+          _readInt(normalized, const ['prompt_cache_hit_tokens']),
+      cacheWriteInputTokens: anthropicWrite ??
+          _readInt(normalized, const ['prompt_cache_write_tokens']),
       cacheMissInputTokens: _readInt(
         normalized,
         const [

@@ -18,7 +18,6 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
-import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/services/file_tools/file_tool_budget_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_discovery_service.dart';
@@ -34,12 +33,7 @@ import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
-import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
-import 'package:ai_chat/services/session_context_projector.dart';
-import 'package:ai_chat/services/session_context_service.dart';
-import 'package:ai_chat/services/session_summary_service.dart';
-import 'package:ai_chat/services/session_token_budget_service.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
@@ -58,6 +52,7 @@ import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -98,11 +93,13 @@ class ChatSendLiveTestHarness {
         _llmTraceEntries = llmTraceEntries;
 
   /// Check opt-in before reading configuration or creating local test state.
+  /// A supplied [httpClient] can observe requests from the real runtimes.
   static Future<ChatSendLiveTestHarness> bootstrap({
     required ChatTurnProviderStyle providerStyle,
     bool enableArtifacts = false,
     bool enablePreviewProjection = false,
     Map<String, String> skillFixtures = const {},
+    http.Client? httpClient,
   }) async {
     if (!isHeadlessLiveEnabled(providerStyle)) {
       throw StateError(
@@ -146,6 +143,7 @@ class ChatSendLiveTestHarness {
     final llmTraceEntries = <Map<String, dynamic>>[];
     final llm = ConfigurableHttpLLM(
       settingsRepository: settingsRepository,
+      httpClient: httpClient,
       traceEmitter: (tag, message, {level = LogLevel.info, data}) {
         llmTraceEntries.add({
           'tag': tag,
@@ -266,23 +264,6 @@ class ChatSendLiveTestHarness {
     final turnRepository = ChatTurnRepository(databaseHelper);
     final turnStepRepository = ChatTurnStepRepository(databaseHelper);
     final eventRepository = ChatEventRepository(databaseHelper);
-    final sessionContextService = SessionContextService(
-      chatTurnRepository: turnRepository,
-      chatEventRepository: eventRepository,
-      snapshotRepository: SessionContextSnapshotRepository(databaseHelper),
-      chatStorage: databaseHelper,
-      contextProjector: SessionContextProjector(),
-      tokenBudgetService: SessionTokenBudgetService(
-        modelBudgetRegistry: ModelBudgetRegistry(),
-      ),
-      summaryService: SessionSummaryService(chatService: chatService),
-      chatService: chatService,
-      runtimeUserContextService: skillRuntime == null
-          ? null
-          : RuntimeUserContextService(
-              skillCatalogProvider: skillRuntime.listSkillCatalogEntries,
-            ),
-    );
     // Mirror app wiring. Every attempt observes the sending group’s queue.
     TurnHarness createHarness(Ref ref, int groupId) => TurnHarness(
           followUpDispatchQueue:
@@ -324,7 +305,7 @@ class ChatSendLiveTestHarness {
           turnVerifier: TurnVerifier(),
           toolCallService: toolCallService,
           chatStorage: databaseHelper,
-          sessionContextService: sessionContextService,
+          sessionContextService: ref.read(sessionContextServiceProvider),
         );
 
     final container = ProviderContainer(
@@ -333,6 +314,11 @@ class ChatSendLiveTestHarness {
         databaseProvider.overrideWith((ref) => databaseHelper),
         if (skillRuntime != null)
           skillRuntimeServiceProvider.overrideWithValue(skillRuntime),
+        runtimeUserContextServiceProvider.overrideWithValue(
+          RuntimeUserContextService(
+            skillCatalogProvider: skillRuntime?.listSkillCatalogEntries,
+          ),
+        ),
         if (artifactFiles != null)
           artifactFileStorageServiceProvider.overrideWithValue(artifactFiles),
         traceRecorderProvider.overrideWithValue(traceRecorder),

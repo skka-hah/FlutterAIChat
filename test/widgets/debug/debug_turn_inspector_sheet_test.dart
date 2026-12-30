@@ -12,7 +12,9 @@ import 'package:ai_chat/models/debug/llm_cache_request_record.dart';
 import 'package:ai_chat/models/debug/llm_cache_stats_bucket.dart';
 import 'package:ai_chat/models/debug/llm_cache_stats_summary.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
 import 'package:ai_chat/widgets/debug/debug_turn_inspector_sheet.dart';
+import 'package:ai_chat/widgets/debug/model_cache_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,13 +49,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.widget<TabBar>(find.byType(TabBar)).isScrollable, isTrue);
-    for (var i = 0; i < 12 && find.text('In 100').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 12 && find.text('输入 100').evaluate().isEmpty; i++) {
       await tester.drag(find.byType(ListView).last, const Offset(0, -400));
       await tester.pumpAndSettle();
     }
-    expect(find.text('In 100'), findsOneWidget);
-    expect(find.text('Hit 60'), findsOneWidget);
-    expect(find.text('Ms 900'), findsOneWidget);
+    expect(find.text('输入 100'), findsOneWidget);
+    expect(find.text('读取 60'), findsOneWidget);
+    expect(find.textContaining('900 ms'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -469,14 +471,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Cache'), findsOneWidget);
-    expect(find.text('Token Hit Rate'), findsOneWidget);
-    expect(find.text('Request Hit Rate'), findsOneWidget);
-    expect(find.text('By API Style'), findsOneWidget);
-    expect(find.text('Recent Requests'), findsOneWidget);
-    expect(find.text('Strategy'), findsOneWidget);
-    expect(find.text('Cached'), findsOneWidget);
-    expect(find.text('Read'), findsOneWidget);
-    expect(find.text('responses'), findsWidgets);
+    expect(find.text('缓存读取占比'), findsOneWidget);
+    expect(find.text('请求命中率'), findsOneWidget);
+    expect(find.text('按接口协议'), findsOneWidget);
+    expect(find.text('按请求用途'), findsOneWidget);
+    expect(find.text('请求明细'), findsOneWidget);
+    expect(find.text('读取 60'), findsOneWidget);
+    expect(find.text('未读取 40'), findsOneWidget);
+    expect(find.text('Agent 规划'), findsOneWidget);
+    expect(find.text('Responses'), findsWidgets);
+    expect(find.textContaining('同轮 · 上下文仅追加 · 相同上下文项 4/4'), findsOneWidget);
     expect(find.textContaining('gpt-5.4'), findsWidgets);
   });
 
@@ -504,7 +508,7 @@ void main() {
                     sourceLogPath: '/tmp/app.log',
                     summary: LlmCacheStatsSummary(
                       totalRequests: 0,
-                      requestsWithUsage: 0,
+                      requestsWithCacheUsage: 0,
                       hitRequests: 0,
                       totalInputTokens: 0,
                       hitInputTokens: 0,
@@ -523,10 +527,40 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('当前平台无本地日志文件'), findsOneWidget);
-    expect(find.text('No cache request samples found.'), findsNWidgets(2));
+    expect(find.text('0.0%'), findsNothing);
   });
 
-  testWidgets('cache tab uses compact request table on narrow screens', (
+  testWidgets('cache panel distinguishes zero reads from unreported reads',
+      (tester) async {
+    const trace =
+        '2026-12-30T12:00:00.000+08:00 INFO [trace] [ConfigurableHttpLLM] llm.request.done';
+    final projection = await LlmCacheStatsService().readFromLines([
+      '$trace apiStyle=chatCompletions purpose=planner estimatedInputTokens=0',
+      '$trace apiStyle=anthropicMessages purpose=planner inputTokens=100 cacheReadInputTokens=0 cacheWriteInputTokens=20 prefixChange=comparisonLimit',
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: ModelCachePanel(projection: projection)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Agent 规划 · 零命中'), findsOneWidget);
+    expect(find.text('读取 0'), findsOneWidget);
+    expect(find.text('写入 20'), findsOneWidget);
+    expect(find.text('未读取 120（含写入）'), findsOneWidget);
+    expect(find.textContaining('超出前缀比较范围'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(find.text('Agent 规划 · 未报告'), findsOneWidget);
+    expect(find.text('读取 —'), findsOneWidget);
+    expect(find.text('输入 —'), findsOneWidget);
+    expect(find.text('输入约 0'), findsNothing);
+  });
+
+  testWidgets('cache tab keeps model cache details readable on a narrow screen',
+      (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -560,11 +594,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('In'), findsOneWidget);
-    expect(find.text('Hit'), findsOneWidget);
-    expect(find.text('Ms'), findsOneWidget);
-    expect(find.textContaining('responses'), findsWidgets);
-    expect(find.textContaining('observeOnly'), findsWidgets);
+    expect(find.text('输入 100'), findsOneWidget);
+    expect(find.text('读取 60'), findsOneWidget);
+    expect(find.textContaining('Responses'), findsWidgets);
+    expect(find.textContaining('900 ms'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -714,7 +748,7 @@ DebugTurnInspectorProjection _buildProjection({
           sourceLogPath: '/tmp/app.log',
           summary: const LlmCacheStatsSummary(
             totalRequests: 3,
-            requestsWithUsage: 3,
+            requestsWithCacheUsage: 3,
             hitRequests: 2,
             totalInputTokens: 200,
             hitInputTokens: 120,
@@ -724,7 +758,7 @@ DebugTurnInspectorProjection _buildProjection({
               key: 'responses',
               summary: LlmCacheStatsSummary(
                 totalRequests: 2,
-                requestsWithUsage: 2,
+                requestsWithCacheUsage: 2,
                 hitRequests: 1,
                 totalInputTokens: 140,
                 hitInputTokens: 60,
@@ -734,10 +768,22 @@ DebugTurnInspectorProjection _buildProjection({
               key: 'chatCompletions',
               summary: LlmCacheStatsSummary(
                 totalRequests: 1,
-                requestsWithUsage: 1,
+                requestsWithCacheUsage: 1,
                 hitRequests: 1,
                 totalInputTokens: 60,
                 hitInputTokens: 60,
+              ),
+            ),
+          ],
+          bucketsByPurpose: const [
+            LlmCacheStatsBucket(
+              key: 'planner',
+              summary: LlmCacheStatsSummary(
+                totalRequests: 3,
+                requestsWithCacheUsage: 3,
+                hitRequests: 2,
+                totalInputTokens: 200,
+                hitInputTokens: 120,
               ),
             ),
           ],
@@ -753,6 +799,12 @@ DebugTurnInspectorProjection _buildProjection({
               cachedInputTokens: 60,
               totalMs: 900,
               firstChunkMs: 300,
+              requestId: 'request_1',
+              turnId: 1,
+              prefixChange: 'appendOnly',
+              prefixScope: 'sameTurn',
+              sharedContextItems: 4,
+              previousContextItems: 4,
             ),
           ],
         ),

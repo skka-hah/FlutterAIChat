@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 
 import '../../repositories/app_settings_repository.dart';
 import '../../services/model_budget_registry.dart';
+import '../../utils/diagnostics/diagnostic_event.dart';
 import '../../utils/logger.dart';
 import '../agent/model_turn_decision.dart';
 import '../agent/planner_tool_option.dart';
@@ -37,6 +38,7 @@ import 'llm_request_purpose.dart';
 import 'llm_request_options.dart';
 import 'llm_usage_extractor.dart';
 import 'model_features.dart';
+import 'planner_cache_prefix_tracker.dart';
 import 'planner_invariant_validator.dart';
 import 'streaming_decision_accumulator.dart';
 import 'streaming_message_event.dart';
@@ -87,6 +89,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
   final ProtocolRuntimeRegistry _runtimeRegistry;
   final PromptBuilderService _promptBuilder;
   final ModelBudgetRegistry _modelBudgetRegistry;
+  final _cachePrefixTracker = PlannerCachePrefixTracker();
   late final ModelCapabilityResolver _modelCapabilityResolver;
   final void Function(
     String tag,
@@ -378,15 +381,6 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         ),
         purpose: LlmRequestPurpose.planner,
       );
-      final traceContext = _requestTraceContext(
-        label: 'native_planner',
-        apiStyle: apiStyle,
-        modelName: modelName,
-        purpose: LlmRequestPurpose.planner,
-        requestOptions: requestOptions,
-        messageCount: carriers.length,
-        messages: const [],
-      );
       final requestSpec = adapter.buildPlannerRequestSpecFromCarriers(
         carriers: carriers,
         config: config,
@@ -398,6 +392,28 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         requestOptions: requestOptions,
       );
       final payload = _requestSpecToJsonMap(requestSpec);
+      final traceContext = _requestTraceContext(
+        label: 'native_planner',
+        apiStyle: apiStyle,
+        modelName: modelName,
+        purpose: LlmRequestPurpose.planner,
+        requestOptions: requestOptions,
+        messageCount: carriers.length,
+        messages: const [],
+        cachePrefixSample: run == null
+            ? null
+            : _cachePrefixTracker.capture(
+                groupId: run.groupId,
+                turnId: run.turnId,
+                apiStyle: apiStyle,
+                model: modelName,
+                endpoint: runtimeConfig.apiUrl,
+                providerId: runtimeConfig
+                    .additionalConfig['llm.selected_provider_id']?.toString(),
+                payload: payload,
+              ),
+        traceOwner: DiagnosticScope.localRequestFields,
+      );
       if (adapter.capabilities.supportsPlannerStreaming) {
         final streamedResult = await _planTurnDecisionStreaming(
           runtimeConfig: runtimeConfig,
@@ -615,7 +631,6 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
 
     final accumulator = StreamingDecisionAccumulator();
     DateTime? firstChunkAt;
-    LlmCacheUsage? streamUsage;
     await _consumePlannerStreamWithTimeouts(
       events: execution.events,
       cancellation: cancellation,
@@ -629,30 +644,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
               firstChunkAt!.difference(traceContext.startedAt).inMilliseconds,
         );
       },
-      onEvent: (event) {
-        onRuntimeStream?.call(event);
-        final metadata = event.providerMetadata;
-        if (metadata != null && metadata.containsKey('_usage')) {
-          final usageMap = metadata['_usage'] as Map<String, dynamic>?;
-          if (usageMap != null) {
-            streamUsage = LlmCacheUsage(
-              inputTokens: usageMap['input_tokens'] as int? ??
-                  usageMap['inputTokens'] as int?,
-              outputTokens: usageMap['output_tokens'] as int? ??
-                  usageMap['outputTokens'] as int?,
-              cachedInputTokens: usageMap['cached_input_tokens'] as int? ??
-                  usageMap['cachedInputTokens'] as int?,
-              cacheReadInputTokens:
-                  usageMap['cache_read_input_tokens'] as int? ??
-                      usageMap['cacheReadInputTokens'] as int?,
-              cacheWriteInputTokens:
-                  usageMap['cache_creation_input_tokens'] as int? ??
-                      usageMap['cacheWriteInputTokens'] as int?,
-              rawUsage: usageMap,
-            );
-          }
-        }
-      },
+      onEvent: onRuntimeStream,
     );
 
     if (isCancelled()) throw const _PlannerRequestCancelled();
@@ -671,7 +663,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       payloadBytes: _payloadBytes(streamingPayload),
       firstChunkMs:
           firstChunkAt?.difference(traceContext.startedAt).inMilliseconds,
-      cacheUsage: streamUsage ?? execution.cacheUsage,
+      cacheUsage: execution.cacheUsage,
     );
     final debugSnapshot = accumulator.debugSnapshot();
     Logger.i(
@@ -977,6 +969,8 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     required LlmRequestOptions requestOptions,
     required int messageCount,
     required List<ChatMessage> messages,
+    PlannerCachePrefixSample? cachePrefixSample,
+    Map<String, Object> traceOwner = const {},
   }) {
     return _RequestTraceContext(
       label: label,
@@ -990,6 +984,8 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       cacheRetention: requestOptions.cache.retention,
       markStableSystemPrefix: requestOptions.cache.markStableSystemPrefix,
       startedAt: DateTime.now(),
+      cachePrefixSample: cachePrefixSample,
+      traceOwner: traceOwner,
     );
   }
 
@@ -1042,6 +1038,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       _tag,
       'llm.request.start',
       data: {
+        ...context.traceOwner,
         'label': context.label,
         'apiStyle': context.apiStyle.name,
         'model': context.modelName,
@@ -1067,6 +1064,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       _tag,
       'llm.first_chunk',
       data: {
+        ...context.traceOwner,
         'label': context.label,
         'apiStyle': context.apiStyle.name,
         'model': context.modelName,
@@ -1088,6 +1086,9 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       _tag,
       'llm.request.done',
       data: {
+        ...context.traceOwner,
+        if (context.cachePrefixSample case final sample?)
+          ..._cachePrefixTracker.complete(sample),
         'label': context.label,
         'apiStyle': context.apiStyle.name,
         'model': context.modelName,
@@ -1108,6 +1109,11 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           'cacheWriteInputTokens': cacheUsage.cacheWriteInputTokens,
         if (cacheUsage != null)
           'cacheMissInputTokens': cacheUsage.cacheMissInputTokens,
+        if (cacheUsage != null) 'totalInputTokens': cacheUsage.totalInputTokens,
+        if (cacheUsage != null)
+          'cacheHitInputTokens': cacheUsage.cacheHitInputTokens,
+        if (cacheUsage != null)
+          'cacheUncachedInputTokens': cacheUsage.cacheUncachedInputTokens,
         if (cacheUsage != null) 'usageKeys': cacheUsage.rawUsage.keys.toList(),
         if (cacheUsage != null && cacheUsage.rawUsage.isNotEmpty)
           'rawUsage': cacheUsage.rawUsage,
@@ -1452,6 +1458,8 @@ class _RequestTraceContext {
   final String? cacheRetention;
   final bool markStableSystemPrefix;
   final DateTime startedAt;
+  final PlannerCachePrefixSample? cachePrefixSample;
+  final Map<String, Object> traceOwner;
 
   const _RequestTraceContext({
     required this.label,
@@ -1465,5 +1473,7 @@ class _RequestTraceContext {
     required this.cacheRetention,
     required this.markStableSystemPrefix,
     required this.startedAt,
+    required this.cachePrefixSample,
+    required this.traceOwner,
   });
 }

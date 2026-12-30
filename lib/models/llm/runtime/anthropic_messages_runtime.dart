@@ -112,14 +112,27 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
       );
     }
 
-    final eventStream =
-        (_streamRequestExecutor ?? _createSdkStream)(
-          request: spec.request,
-          streamedResponse: streamedResponse,
-        ).timeout(idleTimeout);
+    final usage = <String, dynamic>{};
+    final eventStream = (_streamRequestExecutor ?? _createSdkStream)(
+      request: spec.request,
+      streamedResponse: streamedResponse,
+    ).timeout(idleTimeout).map((event) {
+      switch (event) {
+        case anthropic.MessageStartEvent(:final message):
+          usage.addAll(message.usage.toJson());
+        case anthropic.MessageDeltaEvent(usage: final deltaUsage):
+          // Delta counters are cumulative. Omitted fields keep their last value.
+          usage.addAll(deltaUsage.toJson());
+        default:
+          break;
+      }
+      return event;
+    });
 
     return ProtocolStreamExecutionResult(
       events: _streamEventAdapter.adaptPreview(eventStream),
+      readStreamUsage: () =>
+          usage.isEmpty ? null : LlmUsageExtractor.extract({'usage': usage}),
     );
   }
 
