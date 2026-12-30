@@ -60,6 +60,49 @@ void main() {
     expect(detail, findsNothing);
   });
 
+  testWidgets('toggling reduced motion finishes the transition without replay',
+      (tester) async {
+    final field = FocusNode();
+    addTearDown(field.dispose);
+    Future<void> show({required bool open, bool reduce = false}) =>
+        tester.pumpWidget(MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(disableAnimations: reduce),
+              child: AppCollapsible(
+                expanded: open,
+                onChanged: (_) {},
+                header: const Text('详情'),
+                child:
+                    SizedBox(height: 120, child: TextField(focusNode: field)),
+              ),
+            ),
+          ),
+        ));
+    double height() => tester.getSize(find.byType(AppCollapsible)).height;
+    await show(open: false);
+    final closed = height();
+    await show(open: true);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(height(), inExclusiveRange(closed, closed + 120));
+    await tester.enterText(find.byType(TextField), '保留草稿');
+    for (final reduce in [true, false]) {
+      await show(open: true, reduce: reduce);
+      expect(height(), closed + 120);
+      expect(field.hasFocus, isTrue);
+      expect(find.text('保留草稿'), findsOneWidget);
+    }
+    await show(open: false);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(height(), inExclusiveRange(closed, closed + 120));
+    for (final reduce in [true, false]) {
+      await show(open: false, reduce: reduce);
+      expect(height(), closed);
+      expect(find.byType(TextField), findsNothing);
+    }
+  });
+
   testWidgets('reduced motion mounts and removes details on the first frame',
       (tester) async {
     var open = false;
