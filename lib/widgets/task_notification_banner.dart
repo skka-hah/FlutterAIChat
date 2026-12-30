@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../providers/chat_collection_providers.dart';
 import '../providers/task_notification_navigation_provider.dart';
 import '../providers/task_notifications.dart';
 import '../theme/app_control_style.dart';
@@ -35,7 +36,7 @@ class _TaskNotificationBannerState
   final _touches = <int>{};
   late final AppLifecycleListener _lifecycle;
   ModalRoute<dynamic>? _route;
-  Object? _load;
+  InAppTaskNotice? _loading;
   TaskNoticeSummary? _shown;
   Timer? _timer;
   bool _cancelledTouch = false;
@@ -53,8 +54,14 @@ class _TaskNotificationBannerState
     super.initState();
     widget.controlsOpacity.addListener(_hideIfCovered);
     _lifecycle = AppLifecycleListener(onStateChange: (_) => _hideIfCovered());
+    ref.listenManual(currentGroupProvider.select((group) => group?.id), (
+      _,
+      groupId,
+    ) {
+      if (groupId != null) _hideForGroup(groupId);
+    });
     ref.listenManual(liveInAppTaskNoticeProvider, (_, notice) {
-      if (notice == null || !_exposed || _opening) return;
+      if (notice == null || !_exposed || _opening || _isCurrent(notice)) return;
       if (_waiting.length == _maxWaiting) _waiting.removeFirst();
       _waiting.addLast(notice);
       unawaited(_showNext());
@@ -89,27 +96,44 @@ class _TaskNotificationBannerState
     if (_exposed) return;
     _waiting.clear();
     _touches.clear();
-    _load = null;
+    _loading = null;
     _timer?.cancel();
     if (_shown != null) setState(() => _shown = null);
   }
 
-  bool _stillUnread(InAppTaskNotice notice) => ref
-      .read(inAppTaskNoticesProvider)
-      .any((entry) => entry.key == notice.key && !entry.isRead);
+  bool _isCurrent(InAppTaskNotice notice) =>
+      ref.read(currentGroupProvider)?.id == notice.groupId;
+
+  // Reading the start of a long answer can leave its end unread. Hide only
+  // the banner, keeping the inbox and the jump-to-latest indicator intact.
+  void _hideForGroup(int groupId) {
+    _waiting.removeWhere((notice) => notice.groupId == groupId);
+    if (_loading?.groupId == groupId) {
+      _loading = null;
+      unawaited(_showNext());
+    }
+    final shown = _shown;
+    if (shown != null && shown.notice.groupId == groupId) _dismiss(shown);
+  }
+
+  bool _canShow(InAppTaskNotice notice) =>
+      !_isCurrent(notice) &&
+      ref
+          .read(inAppTaskNoticesProvider)
+          .any((entry) => entry.key == notice.key && !entry.isRead);
 
   Future<void> _showNext() async {
-    if (_shown != null || _load != null || _opening || !_exposed) return;
+    if (_shown != null || _loading != null || _opening || !_exposed) return;
     final navigation = ref.read(taskNotificationNavigationProvider);
     while (_waiting.isNotEmpty) {
       final notice = _waiting.removeFirst();
-      if (!_stillUnread(notice)) continue;
-      final load = _load = Object();
+      if (!_canShow(notice)) continue;
+      _loading = notice;
       final summary = await navigation.loadSummary(notice);
-      if (!mounted || !identical(_load, load)) return;
-      _load = null;
+      if (!mounted || !identical(_loading, notice)) return;
+      _loading = null;
       if (!_exposed) return;
-      if (!_stillUnread(notice)) continue;
+      if (!_canShow(notice)) continue;
       setState(() => _shown = summary);
       _scheduleDismiss(summary);
       return;
