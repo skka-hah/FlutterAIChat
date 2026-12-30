@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
@@ -9,6 +11,7 @@ import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -92,6 +95,25 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   bool _automaticOpen = false;
   final _offered = <Object>{};
   final _submissions = <Object, DecisionSubmission>{};
+  Offset? _releasedAt;
+  ({Object request, Offset position})? _lastSubmission;
+  Timer? _tapExpiry;
+
+  void _recordRelease(PointerUpEvent event) {
+    // The button handles this pointer immediately after the hit-test path.
+    // A subsequent keyboard or accessibility action has no pointer location.
+    _releasedAt = event.position;
+    scheduleMicrotask(() => _releasedAt = null);
+  }
+
+  void _guardApproval(Object request, PointerDownEvent event) {
+    final last = _lastSubmission;
+    if (last != null &&
+        last.request != request &&
+        (event.position - last.position).distance <= kDoubleTapSlop) {
+      WidgetsBinding.instance.cancelPointer(event.pointer);
+    }
+  }
 
   @override
   void initState() {
@@ -114,6 +136,14 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     return _submissions[request] ??
         DecisionSubmission((submission) {
           if (!mounted) return;
+          final position = _releasedAt;
+          if (submission.action != null && position != null) {
+            // Keep the double-tap window across an empty frame or a replaced
+            // panel, independent of animation duration and reduced motion.
+            _lastSubmission = (request: request, position: position);
+            _tapExpiry?.cancel();
+            _tapExpiry = Timer(kDoubleTapTimeout, () => _lastSubmission = null);
+          }
           setState(() {
             if (submission.action == null && submission.error == null) {
               _submissions.remove(request);
@@ -126,6 +156,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
 
   @override
   void dispose() {
+    _tapExpiry?.cancel();
     widget.controlsOpacity?.removeListener(_controlsChanged);
     _lifecycle.dispose();
     _focusNode.dispose();
@@ -281,7 +312,11 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
           item.confirmation?.invocation.stepId
         );
     final request = identity(batch);
-    final body = _body(batch, _submissionFor(request));
+    final body = Listener(
+      onPointerUp: _recordRelease,
+      child: _body(batch, _submissionFor(request),
+          (event) => _guardApproval(request, event)),
+    );
     Widget buildPanel(BuildContext context, Widget Function(Widget) handle,
         VoidCallback collapse, bool moving) {
       final content = Column(
@@ -477,7 +512,8 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     );
   }
 
-  Widget _body(PendingDecisionBatch batch, DecisionSubmission submission) {
+  Widget _body(PendingDecisionBatch batch, DecisionSubmission submission,
+      ValueChanged<PointerDownEvent> onApprovalPointerDown) {
     final question = batch.question;
     if (question != null) {
       return AskUserQuestionCard(message: question, submission: submission);
@@ -490,6 +526,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
       }
       return ChatBackendInteractionBottomBar(
         submission: submission,
+        onApprovalPointerDown: onApprovalPointerDown,
         interaction: backend,
         onAction: (action, payload) =>
             ref.read(chatControllerProvider).resolveBackendPendingInteraction(
@@ -503,6 +540,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final controller = ref.read(chatControllerProvider);
     return ToolConfirmationBottomBar(
       submission: submission,
+      onApprovalPointerDown: onApprovalPointerDown,
       message: confirmation.message,
       invocation: confirmation.invocation,
       onContinue: () => controller.confirmToolInvocation(confirmation.message),

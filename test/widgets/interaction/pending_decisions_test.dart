@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -9,6 +12,7 @@ import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,6 +61,17 @@ class _Recorder extends Fake implements ChatController {
   final answers = <Map<String, Object?>>[];
 
   @override
+  Future<void> confirmToolInvocation(ChatMessage message,
+      {bool trustTool = false}) async {
+    actions.add(trustTool ? 'trust' : 'allow-once');
+  }
+
+  @override
+  Future<void> cancelToolInvocation(ChatMessage message) async {
+    actions.add('reject');
+  }
+
+  @override
   Future<void> resolveBackendPendingInteraction(
     ChatBackendPendingInteraction interaction, {
     required String action,
@@ -78,6 +93,12 @@ void main() {
     recorder = _Recorder();
     container = ProviderContainer(overrides: [
       chatControllerProvider.overrideWithValue(recorder),
+      chatInteractionCoordinatorProvider.overrideWith((ref) =>
+          DefaultChatInteractionCoordinator(ref,
+              submitQuestionToBackend: (_, response) async {
+            recorder.actions.add('answer');
+            recorder.answers.add(response.toJson());
+          })),
     ]);
     container.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 1, backendId: 'dsh', title: '路线');
@@ -133,6 +154,151 @@ void main() {
   double panelOffset(WidgetTester tester) =>
       tester.getTopLeft(panel).dy -
       tester.getTopLeft(find.byType(AppDragToCollapse)).dy;
+
+  Future<Offset> answerThenConfirm(WidgetTester tester,
+      {bool reduce = false, bool gap = false}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 780);
+    addTearDown(tester.view.reset);
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 2, title: '本地');
+    final timeline = container.read(selectedMessagesNotifierProvider);
+    timeline.setMessages([
+      ChatMessage(
+        id: 101,
+        text: '请确认安排',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.askUserQuestionPrompt,
+        payloadJson: const {
+          'type': 'prompt',
+          'agentTurnId': 42,
+          'status': 'awaitingResponse',
+          'questions': [
+            {
+              'id': 'when',
+              'question': '什么时候出发？',
+              'options': [
+                {'label': '上午'},
+                {'label': '下午'},
+              ]
+            }
+          ]
+        },
+      ),
+    ]);
+    await mount(tester, reduce: reduce, scale: 1);
+    await tester.tap(find.text('上午'));
+    await tester.pumpAndSettle();
+    final position = tester.getCenter(find.text('提交并继续'));
+    await tester.tapAt(position);
+    await tester.pump();
+    expect(recorder.actions, ['answer']);
+    if (gap) {
+      timeline.setMessages([]);
+      await tester.pump();
+      expect(panel, findsNothing);
+    }
+    timeline.setMessages([
+      ChatMessage(
+        id: 102,
+        text: '删除清单',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.actionConfirmation,
+        payloadJson: const ToolInvocation(
+          toolName: 'Delete',
+          arguments: {'file_path': 'docs/plan.md'},
+          status: ToolInvocationStatus.awaitingConfirmation,
+          requiresConfirmation: true,
+          summary: '删除清单',
+        ).toJson(),
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    return position;
+  }
+
+  for (final reduce in [false, true]) {
+    for (final gap in [false, true]) {
+      testWidgets(
+          'answer double tap cannot approve deletion '
+          '(reduced: $reduce, gap: $gap)', (tester) async {
+        final position =
+            await answerThenConfirm(tester, reduce: reduce, gap: gap);
+        await tester.pump(Duration(milliseconds: reduce || gap ? 45 : 225));
+        final confirm = find.ancestor(
+            of: find.text('确认删除'), matching: find.byType(FilledButton));
+        expect(tester.getRect(confirm).contains(position), isTrue);
+        await tester.tapAt(position);
+        await tester.pump();
+        expect(recorder.actions, ['answer']);
+        await tester.pump(kDoubleTapTimeout);
+        await tester.tap(confirm);
+        expect(recorder.actions, ['answer', 'allow-once']);
+      });
+    }
+  }
+
+  testWidgets('a nearby refusal still works after an answer', (tester) async {
+    await answerThenConfirm(tester, reduce: true);
+    await tester.pump(const Duration(milliseconds: 45));
+    await tester.tap(find.text('拒绝'));
+    expect(recorder.actions, ['answer', 'reject']);
+  });
+
+  testWidgets('an explicit keyboard approval bypasses the pointer guard',
+      (tester) async {
+    await answerThenConfirm(tester, reduce: true);
+    Focus.of(tester.element(find.text('确认删除'))).requestFocus();
+    await tester.pump(const Duration(milliseconds: 45));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(recorder.actions, ['answer', 'allow-once']);
+  });
+
+  testWidgets('an explicit semantics approval bypasses the pointer guard',
+      (tester) async {
+    await answerThenConfirm(tester, reduce: true);
+    await tester.pump(const Duration(milliseconds: 45));
+    tester.semantics.tap(find.semantics.byLabel('确认删除'));
+    await tester.pump();
+    expect(recorder.actions, ['answer', 'allow-once']);
+  });
+
+  testWidgets('repeat taps cannot authorize a replacement remote approval',
+      (tester) async {
+    final pending = container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier);
+    pending.state = const [_approval];
+    await mount(tester, reduce: true);
+    final allow = find.text('仅本次允许');
+    await tester.tap(allow);
+    expect(recorder.actions, ['allow-once']);
+    pending.state = [
+      ChatBackendPendingInteraction(
+        reference: const ChatBackendInteractionReference(
+          backendId: 'dsh',
+          executionId: 'run',
+          interactionId: 'write-again',
+          kind: 'approval',
+          appSessionId: 1,
+          payload: {'toolName': 'Write'},
+        ),
+        title: '另存路线',
+        prompt: '允许另存一份吗？',
+        actions: _approval.actions,
+      ),
+    ];
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    await tester.tap(allow);
+    expect(recorder.actions, ['allow-once']);
+    await tester.pump(kDoubleTapTimeout);
+    await tester.tap(allow);
+    expect(recorder.actions, ['allow-once', 'allow-once']);
+  });
 
   testWidgets('the first visible decision can be tapped during its short entry',
       (tester) async {

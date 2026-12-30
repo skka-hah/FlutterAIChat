@@ -21,6 +21,7 @@ class ToolConfirmationBottomBar extends StatefulWidget {
   const ToolConfirmationBottomBar({
     super.key,
     this.submission,
+    this.onApprovalPointerDown,
     required ChatMessage message,
     required ToolInvocation invocation,
     this.onContinue,
@@ -35,6 +36,7 @@ class ToolConfirmationBottomBar extends StatefulWidget {
   const ToolConfirmationBottomBar.backend({
     super.key,
     this.submission,
+    this.onApprovalPointerDown,
     required String toolName,
     required String summary,
     required this.onContinue,
@@ -47,6 +49,9 @@ class ToolConfirmationBottomBar extends StatefulWidget {
 
   /// Retain progress when the enclosing panel changes page or closes.
   final DecisionSubmission? submission;
+
+  /// Applied only to permission-granting buttons, never to refusal or browsing.
+  final ValueChanged<PointerDownEvent>? onApprovalPointerDown;
 
   final ChatMessage? _message;
   final ToolInvocation? _invocation;
@@ -171,15 +176,18 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
               onPressed: _action(widget.onCancel),
               child: const Text('拒绝'),
             ),
-            FilledButton(
-              onPressed: canApprove ? _action(widget.onContinue) : null,
-              child: Text(switch (invocation?.toolName.trim()) {
-                'create_skill' => '确认创建',
-                'Delete' => '确认删除',
-                _personalityToolName =>
-                  personality?.isEmpty == true ? '确认清空' : '确认保存',
-                _ => '仅本次允许',
-              }),
+            Listener(
+              onPointerDown: widget.onApprovalPointerDown,
+              child: FilledButton(
+                onPressed: canApprove ? _action(widget.onContinue) : null,
+                child: Text(switch (invocation?.toolName.trim()) {
+                  'create_skill' => '确认创建',
+                  'Delete' => '确认删除',
+                  _personalityToolName =>
+                    personality?.isEmpty == true ? '确认清空' : '确认保存',
+                  _ => '仅本次允许',
+                }),
+              ),
             ),
           ],
         ),
@@ -193,11 +201,14 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
           SizedBox(height: gap.xxs),
           Semantics(
             hint: '以后在其他对话中也会自动执行此工具，可在设置撤销',
-            child: TextButton(
-              onPressed: _action(widget.onContinueAndTrust),
-              child: Text('始终允许「$title」',
-                  textAlign: TextAlign.center,
-                  style: context.uiType(13, color: spec.secondaryText)),
+            child: Listener(
+              onPointerDown: widget.onApprovalPointerDown,
+              child: TextButton(
+                onPressed: _action(widget.onContinueAndTrust),
+                child: Text('始终允许「$title」',
+                    textAlign: TextAlign.center,
+                    style: context.uiType(13, color: spec.secondaryText)),
+              ),
             ),
           ),
         ],
