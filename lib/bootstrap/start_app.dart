@@ -24,7 +24,6 @@ import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/repositories/personal_task_repository.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
-import 'package:ai_chat/repositories/assistant_task_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
@@ -42,7 +41,6 @@ import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/assistant_profile_store.dart';
-import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
@@ -172,29 +170,24 @@ Future<AppRuntime> _initializeRuntime(
     recovery: ChatRecoveryRepository(preferences),
   );
   final runManager = container.read(agentRunManagerProvider);
-  final assistant = enablePersonalAssistant &&
-          !kIsWeb &&
-          defaultTargetPlatform == TargetPlatform.android &&
-          storage is DatabaseHelper
-      ? AssistantTaskService(
-          repository: AssistantTaskRepository(storage),
-          turns: turnRepository,
-          runs: runManager,
-          dispatch: ({
-            required groupId,
-            required requestId,
-            required prompt,
-          }) async {
-            final coordinator = container.read(chatSendCoordinatorProvider);
-            if (coordinator is! DefaultChatSendCoordinator) {
-              throw StateError('Local assistant dispatch is unavailable');
-            }
-            await coordinator.sendAssistantTask(
-                groupId: groupId, requestId: requestId, prompt: prompt);
-          },
-        )
-      : null;
-  await assistant?.restore();
+  final assistant = await buildRuntimeAssistantTaskService(
+    enabled: enablePersonalAssistant,
+    storage: storage,
+    turns: turnRepository,
+    runs: runManager,
+    dispatch: ({
+      required groupId,
+      required requestId,
+      required prompt,
+    }) async {
+      final coordinator = container.read(chatSendCoordinatorProvider);
+      if (coordinator is! DefaultChatSendCoordinator) {
+        throw StateError('Local assistant dispatch is unavailable');
+      }
+      await coordinator.sendAssistantTask(
+          groupId: groupId, requestId: requestId, prompt: prompt);
+    },
+  );
   final assistantProfile = assistant == null ? null : AssistantProfileStore();
   PersonalTaskService? personalTaskService;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {

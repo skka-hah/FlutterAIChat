@@ -20,6 +20,7 @@ Keep [historical regression checks](docs/ci/README.md) linked to their actual as
 
 - Standard starts at `lib/main.dart` and uses Android application ID `com.skka.ai_chat`. Keep its transitive import graph free of Labs, including conditional exports and parts. Run `dart run tool/check_product_imports.dart` after changing entry points or shared providers.
 - Only `lib/main_labs.dart` installs Labs overrides. DSH settings, credentials and adapters belong under `lib/labs/`, Android host code under `android/app/src/labs/`. Do not add a runtime switch that enables Labs in Standard.
+- Enable shared features on every supported host that meets their storage, runtime, and authorization requirements. Gate platform-specific operations by the capabilities they require and document concrete host limitations.
 - Both Android products support opt-in recent photos in the composer. Check permission state on open and request image access only on explicit action. Keep system picking available after denial. Device-control services and permissions stay out of Standard.
 - Resolve the current session owner before dispatching, paginating, restoring or confirming. Preserve unsupported external records and refuse invalid bindings. Never fall back to local Agent execution. Connection changes invalidate old callbacks and approvals.
 - Share model eligibility across local chat, default and text side-model selection. Keep dedicated image models in image settings and the full provider catalog, and preserve text conversation models with image input.
@@ -138,7 +139,7 @@ bash scripts/build_web_release.sh
 - `AskUserQuestion` is an interaction-style tool: persist structured results in `ChatTurnStep.resultJson` and replay them through transcript/context, but do not route it through generic tool execution.
 
 - Keep accepted follow-ups distinct from pending, cancelled and recovered drafts. Recover interrupted work into an editable draft and never replay an external action on startup.
-- Keep the Android Standard personal assistant's source steps and local execution turns separately bound. Scope continuations to its saved tasks and tool policy. Opening the assistant, a receipt or a task must never submit input. Never replay an abandoned handoff on startup.
+- Keep the Standard personal assistant's source steps and local execution turns separately bound. Scope continuations to its saved tasks and tool policy. Opening the assistant, a receipt or a task must never submit input. Never replay an abandoned handoff on startup.
 - Treat the personal assistant's personality file as additive preferences for its home conversation. Keep it out of delegated execution and generic agent file access. Model edits require per-call confirmation bound to the reviewed file revision.
 - Record in-app task notices from durable local records. Keep a covered chat unread and route a tapped notice to its exact owning conversation and saved result or interaction. Merely viewing a notice never grants approval.
 - Pair each provider call with its own outcome. An unexecuted call closes the transcript without claiming execution. Only a verified, explicitly requested output-only delivery may finish without an extra text round.

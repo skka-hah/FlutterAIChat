@@ -8,9 +8,13 @@ import '../database/database_helper.dart';
 import '../models/skill/github_skill_source.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../repositories/app_settings_repository.dart';
+import '../repositories/assistant_task_repository.dart';
+import '../repositories/chat_turn_repository.dart';
+import '../services/agent_run_manager.dart';
 import '../services/attachments/chat_attachment_storage_service.dart';
 import '../services/attachments/managed_attachment_copies.dart';
 import '../services/artifact/artifact_file_storage_service.dart';
+import '../services/assistant_task_service.dart';
 import '../services/default_file_tool_adapters.dart';
 import '../services/file_tools/file_tool_host_adapters.dart';
 import '../services/skills/github_skill_fetcher.dart';
@@ -22,6 +26,25 @@ import '../services/skills/skill_storage_service.dart';
 import '../storage/chat_storage.dart';
 
 typedef AppSupportDirectoryProvider = Future<Directory> Function();
+
+/// Composes the opt-in assistant on hosts with transactional chat storage.
+Future<AssistantTaskService?> buildRuntimeAssistantTaskService({
+  required bool enabled,
+  required ChatStorage storage,
+  required ChatTurnRepository turns,
+  required AgentRunManager runs,
+  required AssistantTaskDispatch dispatch,
+}) async {
+  if (!enabled || storage is! DatabaseHelper) return null;
+  final service = AssistantTaskService(
+    repository: AssistantTaskRepository(storage),
+    turns: turns,
+    runs: runs,
+    dispatch: dispatch,
+  );
+  await service.restore();
+  return service;
+}
 
 /// Host-backed runtime services that depend on filesystem availability.
 class RuntimeHostServices {
