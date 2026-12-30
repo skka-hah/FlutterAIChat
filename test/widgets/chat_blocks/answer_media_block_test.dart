@@ -336,4 +336,98 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final reduceMotion in [false, true]) {
+    testWidgets(
+        'HTML reveals its first live content with reduced motion $reduceMotion',
+        (tester) async {
+      final platform = FakeWebViewPlatform();
+      WebViewPlatform.instance = platform;
+      final time = DateTime.utc(2026);
+      const id = 'artifact:answer-media-live-html';
+      const story = '先看方向。\n\n然后出发。';
+      const body = '<section><p>沿运河向北</p><p>从左岸上桥</p></section>';
+      ArtifactTurnProjection visual({required bool live}) =>
+          ArtifactTurnProjection(
+            artifactId: 'visual-1',
+            turnId: 'answer-media-live-html-test',
+            providerCallId: 'canal-directions',
+            title: '方向示意',
+            type: ArtifactType.html,
+            sourcePath: live ? 'runtime://directions' : 'inline://visual-1',
+            source: body,
+            isRuntimePreview: live,
+            createdAt: time,
+            updatedAt: time,
+          );
+
+      void commitDom() =>
+          platform.controllers.last.javaScriptChannels['ArtifactRenderState']!
+              .onMessageReceived(
+            const JavaScriptMessage(message: '{"event":"dom_commit"}'),
+          );
+      Widget liveAnswer() => _answer(
+            story,
+            streaming: true,
+            reduceMotion: reduceMotion,
+            earlier:
+                ArtifactBlock(projection: visual(live: true), logicalId: id),
+          );
+
+      await tester.pumpWidget(liveAnswer());
+      final waiting = find.byKey(const Key('artifact-interactive-placeholder'));
+      final reveal =
+          find.byKey(const Key('artifact-preview-first-content-reveal'));
+      final surface = find.byType(ArtifactPreviewSurface);
+      final following = find.text('然后出发。');
+      expect(waiting, findsOneWidget);
+      final initial = tester.state(surface);
+      final before = tester.getRect(surface);
+      final followingBefore = tester.getTopLeft(following);
+
+      commitDom();
+      await tester.pump();
+      expect(waiting, findsNothing);
+      if (reduceMotion) {
+        expect(reveal, findsNothing);
+      } else {
+        final cover =
+            find.descendant(of: reveal, matching: find.byType(ColoredBox));
+        expect(tester.widget<ColoredBox>(cover).color.a, 1);
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.widget<ColoredBox>(cover).color.a,
+            allOf(greaterThan(0), lessThan(1)));
+        expect(tester.getRect(surface), before);
+        expect(tester.getTopLeft(following), followingBefore);
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(reveal, findsNothing);
+      }
+      expect(tester.getRect(surface), before);
+      expect(tester.getTopLeft(following), followingBefore);
+      expect(tester.state(surface), same(initial));
+      expect(platform.controllers, hasLength(1));
+
+      await tester.pumpWidget(_answer('先看方向。\n\n$_visualFence\n\n然后出发。',
+          reduceMotion: reduceMotion,
+          media: {
+            2: ResolvedAnswerVisualization(
+                projection: visual(live: false), logicalId: id),
+          }));
+      await tester.pump();
+      expect(tester.state(surface), same(initial));
+      expect(reveal, findsNothing);
+      expect(find.text('箭头指向出口'), findsOneWidget);
+      expect(tester.getTopLeft(following).dy,
+          greaterThan(tester.getBottomLeft(surface).dy));
+
+      // The route's storage outlives a recycled live preview.
+      await tester.pumpWidget(_answer('在读其他段落。'));
+      expect(surface, findsNothing);
+      await tester.pumpWidget(liveAnswer());
+      commitDom();
+      await tester.pump();
+      expect(waiting, findsNothing);
+      expect(reveal, findsNothing);
+    });
+  }
 }
