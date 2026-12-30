@@ -15,6 +15,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
+import 'package:ai_chat/widgets/task_notification_center.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -73,6 +74,7 @@ Future<ProviderContainer> _pump(
   bool dark = false,
   bool debug = false,
   bool failOnce = false,
+  bool showNotifications = false,
   double width = 390,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -117,6 +119,10 @@ Future<ProviderContainer> _pump(
                       scrollController: ref.watch(scrollControllerProvider),
                       onMenuPressed: () {},
                       onNewChatPressed: () {},
+                      onConversationFilesPressed: showNotifications ? () {} : null,
+                      notificationEntry: showNotifications
+                          ? TaskNotificationButton(unreadCount: 3, onPressed: () {})
+                          : null,
                       onDebugCasesPressed: debug ? () {} : null,
                     ),
                     TextField(
@@ -143,6 +149,20 @@ Future<void> _tapEffortEnd(WidgetTester tester, {required bool high}) async {
 }
 
 void main() {
+  testWidgets('notification and file actions leave room for the centered model',
+      (tester) async {
+    await _pump(tester, width: 320, showNotifications: true);
+    final notice = tester.getRect(find.byType(TaskNotificationButton));
+    final picker = tester.getRect(_picker);
+    final files = tester.getRect(
+        find.byKey(const ValueKey('header-conversation-files')));
+    expect(notice.width, greaterThanOrEqualTo(44));
+    expect(notice.right, lessThanOrEqualTo(picker.left));
+    expect(picker.right, lessThanOrEqualTo(files.left));
+    expect(picker.center.dx, closeTo(160, 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'conversation picker excludes dedicated generators while keeping image chat',
       (tester) async {

@@ -65,6 +65,7 @@
 
 - [聊天投影](../../lib/providers/chat_ui_providers.dart) 用 `chatTimelineProjectionProvider` 提供实际最新状态。`visibleTimelineProjectionProvider` 可以只展示历史窗口，历史翻页不得恢复过期的授权。
 - [pendingDecisionBatchesProvider](../../lib/providers/pending_decision_providers.dart) 合并本地最新问题、确认请求和当前会话的后端待决项。收起面板、查看历史或切换页面均不构成授权。
+- [应用内通知](../../lib/providers/task_notifications.dart) 从持久化轮次和个人任务结果取得会话、轮次与消息标识。当前阅读面由会话归属、导航覆盖状态及阅读位置共同判定。结果和待回应事项只能在用户主动打开通知时导航，待回应必须按原请求校验。应用内收件箱独立于系统通知权限。
 - [流式预览](streaming-message-preview-and-projection-pipeline.md)、[工具展示](tool-presentation-event-boundary.md)和[日志](logging.md)可以观察执行过程。禁止根据界面消息、展示文案或 trace 是否存在来决定重试、执行或恢复。
 
 ## 验证要求

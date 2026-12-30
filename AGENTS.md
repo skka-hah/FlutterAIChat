@@ -138,6 +138,7 @@ bash scripts/build_web_release.sh
 - `AskUserQuestion` is an interaction-style tool: persist structured results in `ChatTurnStep.resultJson` and replay them through transcript/context, but do not route it through generic tool execution.
 
 - Keep accepted follow-ups distinct from pending, cancelled and recovered drafts. Recover interrupted work into an editable draft and never replay an external action on startup.
+- Record in-app task notices from durable local records. Keep a covered chat unread and route a tapped notice to its exact owning conversation and saved result or interaction. Merely viewing a notice never grants approval.
 - Pair each provider call with its own outcome. An unexecuted call closes the transcript without claiming execution. Only a verified, explicitly requested output-only delivery may finish without an extra text round.
 
 ### Session Context and Prompt Assembly

@@ -152,6 +152,14 @@ class PersonalTaskService {
   /// Reads durable task states without submitting or retrying schedules.
   Future<List<PersonalTask>> readStatuses() => _repository.readStatuses();
 
+  /// Reads already-delivered chat results for the app's notification inbox.
+  Future<PersonalTaskResultBatch> recentChatResults({
+    required int? afterTurnId,
+    required DateTime initialCutoff,
+  }) =>
+      _repository.recentChatResults(
+          afterTurnId: afterTurnId, initialCutoff: initialCutoff);
+
   /// Saves a single plan. The worker resolves its model at execution time.
   Future<PersonalTask> schedule({
     required String title,

@@ -10,13 +10,21 @@ import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/personal_task.dart';
 import 'package:ai_chat/models/session/turn_model_binding.dart';
+import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/personal_task_chat_delivery_provider.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/personal_task_repository.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/services/session_runtime_marker_service.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../fixtures/personal_task_worker_fixture.dart';
@@ -161,6 +169,60 @@ void main() {
     final events = await database.getEventsByTurn(turn.id!);
     expect(
         ChatEvent.firstInputMessageId(events, origin.groupId), messages[1].id);
+
+    final preferences = await SharedPreferences.getInstance();
+    ProviderContainer createInbox() {
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        databaseProvider.overrideWithValue(database),
+        personalTaskChatServiceProvider
+            .overrideWithValue(PersonalTaskService(repository: repository)),
+      ]);
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    final expired = await repository.recentChatResults(
+      afterTurnId: null,
+      initialCutoff: DateTime.now().add(const Duration(days: 2)),
+    );
+    expect(expired.results, isEmpty);
+    expect(expired.throughTurnId, turn.id);
+
+    final afterColdTask = createInbox();
+    final delivery = afterColdTask.read(personalTaskChatDeliveryProvider);
+    await delivery.restoreRecentResults();
+    expect(
+        afterColdTask.read(messagesForGroupProvider(origin.groupId)), isEmpty);
+    final notice = afterColdTask.read(inAppTaskNoticesProvider).single;
+    expect(notice.groupId, origin.groupId);
+    expect(notice.turnId, turn.id);
+    expect(notice.messageId, messages.last.id);
+    expect(notice.kind, InAppTaskNoticeKind.personalTaskCompleted);
+    expect(notice.isRead, isFalse);
+    expect(
+        afterColdTask.read(unreadConversationResultIdProvider(origin.groupId)),
+        messages.last.id);
+    await delivery.publish(groupId: origin.groupId, turnId: turn.id!);
+    expect(afterColdTask.read(inAppTaskNoticesProvider), [notice]);
+    afterColdTask
+        .read(inAppTaskNoticesProvider.notifier)
+        .markResultRead(origin.groupId, messages.last.id!);
+    await Future<void>.delayed(Duration.zero);
+    await preferences.reload();
+
+    final restarted = createInbox();
+    expect(
+        restarted
+            .read(inAppTaskNoticesProvider.notifier)
+            .personalTaskRecoveryTurnId,
+        turn.id);
+    await restarted
+        .read(personalTaskChatDeliveryProvider)
+        .restoreRecentResults();
+    final restored = restarted.read(inAppTaskNoticesProvider).single;
+    expect(restored.key, notice.key);
+    expect(restored.isRead, isTrue);
   });
 
   test('an already occupied origin defers without claiming the task', () async {

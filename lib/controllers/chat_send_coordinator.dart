@@ -18,6 +18,7 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/skill/invoked_skill_context.dart';
 import 'package:ai_chat/models/trace/chat_trace_event.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
@@ -43,6 +44,7 @@ import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/turn_harness.dart';
+import 'package:ai_chat/services/turn_delivery.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -343,6 +345,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           .read(taskNotificationsProvider.notifier)
           .report(run.groupId, stored.status));
     }
+    if (stored != null && stored.groupId == run.groupId) {
+      _publishInAppOutcome(stored, cancelled: run.isCancellationRequested);
+    }
     return switch (stored?.status) {
       ChatTurnStatus.awaitingToolConfirmation ||
       ChatTurnStatus.awaitingUserInteraction =>
@@ -350,6 +355,64 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       ChatTurnStatus.cancelled => AgentRunOutcome.cancelled,
       _ => AgentRunOutcome.completed,
     };
+  }
+
+  void _publishInAppOutcome(ChatTurn turn, {required bool cancelled}) {
+    final turnId = turn.id;
+    if (turnId == null) return;
+    final notices = _ref.read(inAppTaskNoticesProvider.notifier);
+    final notice = cancelled ? null : _noticeForOutcome(turn, turnId);
+    notices.retainCurrentInteraction(
+      turn.groupId,
+      notice?.kind.requiresInput == true ? notice!.key : null,
+      throughTurnId: turnId,
+    );
+    if (notice != null) notices.record(notice);
+  }
+
+  InAppTaskNotice? _noticeForOutcome(ChatTurn turn, int turnId) {
+    final kind = switch (turn.status) {
+      ChatTurnStatus.completed => InAppTaskNoticeKind.chatCompleted,
+      ChatTurnStatus.failed => InAppTaskNoticeKind.chatFailed,
+      ChatTurnStatus.awaitingToolConfirmation =>
+        InAppTaskNoticeKind.awaitingConfirmation,
+      ChatTurnStatus.awaitingUserInteraction =>
+        InAppTaskNoticeKind.awaitingAnswer,
+      _ => null,
+    };
+    if (kind == null) return null;
+    final messages = _ref.read(messagesForGroupProvider(turn.groupId));
+    final target = messages.reversed.where((message) {
+      final payload = message.payloadJson;
+      if (message.id == null ||
+          !message.isAssistant ||
+          payload?['agentTurnId'] != turnId) {
+        return false;
+      }
+      if (kind == InAppTaskNoticeKind.chatFailed) {
+        return message.status == MessageStatus.failed;
+      }
+      if (message.status != MessageStatus.completed) return false;
+      return switch (kind) {
+        InAppTaskNoticeKind.chatCompleted =>
+          payload?['isFinalAnswer'] == true ||
+              (message.contentType == MessageContentType.toolResult &&
+                  TurnDelivery.hasDisplayableResult(ToolResult.fromJson(payload!))),
+        InAppTaskNoticeKind.awaitingConfirmation =>
+          message.contentType == MessageContentType.actionConfirmation,
+        InAppTaskNoticeKind.awaitingAnswer =>
+          message.contentType == MessageContentType.askUserQuestionPrompt,
+        _ => false,
+      };
+    }).firstOrNull;
+    if (kind.requiresInput && target == null) return null;
+    return InAppTaskNotice(
+      groupId: turn.groupId,
+      turnId: turnId,
+      kind: kind,
+      createdAt: target?.timestamp ?? turn.completedAt ?? turn.updatedAt,
+      messageId: target?.id,
+    );
   }
 
   Future<void> _executeSend(
@@ -842,6 +905,14 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       text: _formatSendFailureText(error),
       status: MessageStatus.failed,
     );
+    if (turnId != null && !run.isCancellationRequested) {
+      final settled = await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
+      if (settled != null &&
+          settled.groupId == groupId &&
+          settled.status == ChatTurnStatus.failed) {
+        _publishInAppOutcome(settled, cancelled: run.isCancellationRequested);
+      }
+    }
   }
 
   Future<void> _runAgentEventStream({
@@ -1662,6 +1733,9 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         agentTurnId,
         stopReason: 'cancelled_by_user',
       );
+      _ref
+          .read(inAppTaskNoticesProvider.notifier)
+          .retainCurrentInteraction(groupId, null, throughTurnId: agentTurnId);
       _messages(groupId).replaceMessage(cancelledMessage);
       if (question) {
         _ref.read(questionCardDraftsProvider.notifier).clearDraft(message.id!);

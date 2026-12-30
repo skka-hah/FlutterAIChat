@@ -6,6 +6,7 @@ import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/personal_task_chat_delivery_provider.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
 import 'package:ai_chat/storage/local_chat_history.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -104,10 +105,18 @@ void main() {
     expect(container.read(unreadConversationResultIdProvider(otherId)), isNull);
     expect(refreshed, [turnId]);
     expect(container.read(personalTaskPublishedTurnProvider(43)), isNull);
+    final notice = container.read(inAppTaskNoticesProvider).single;
+    expect(notice.groupId, groupId);
+    expect(notice.turnId, turnId);
+    expect(notice.messageId, answerId);
+    expect(notice.kind, InAppTaskNoticeKind.personalTaskCompleted);
     position.acknowledgeResult(groupId, answerId);
     await delivery.publish(groupId: groupId, turnId: turnId);
     expect(container.read(unread), isNull);
     expect(refreshed, [turnId]);
     expect(container.read(messagesProvider), hasLength(3));
+    final settled = container.read(inAppTaskNoticesProvider).single;
+    expect(settled.key, notice.key);
+    expect(settled.isRead, isTrue);
   });
 }

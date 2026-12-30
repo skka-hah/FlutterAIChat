@@ -42,6 +42,7 @@ import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
+import '../widgets/task_notification_entry.dart';
 import 'artifact_library_page.dart';
 import 'image_model_management_page.dart';
 import 'model_management_page.dart';
@@ -297,6 +298,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         schedule: service.schedule,
         cancel: service.cancel,
         openResult: _openPersonalTaskResult,
+        notificationEntry: const TaskNotificationEntry(),
       ),
     ));
   }
@@ -437,6 +439,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return ImmersiveSettingsScaffold(
       title: '设置',
       headerStyle: SettingsHeaderStyle.root,
+      trailing: isBootstrapReady ? const TaskNotificationEntry() : null,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
           ? const Center(child: SettingsActivity(label: '正在载入设置'))
@@ -534,8 +537,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const MemorySettingsRow(),
                       if (supportsTaskNotifications)
                         SettingsRow.toggle(
-                          title: '后台任务提醒',
-                          subtitle: '离开应用后，任务完成或需要你回应时提醒。',
+                          title: '系统任务提醒',
+                          subtitle: '退到后台后，通过系统通知提醒任务完成或待回应。',
                           leading: const Icon(Icons.notifications_none_rounded),
                           trailing: AppCompactSwitch(
                             value: ref.watch(taskNotificationsProvider),

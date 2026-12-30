@@ -13,14 +13,19 @@ import '../models/session/session_runtime_config.dart';
 import '../models/session/turn_model_binding.dart';
 import '../services/session_runtime_marker_service.dart';
 
+/// Latest durable task results and the last turn examined by the query.
+typedef PersonalTaskResultBatch = ({
+  List<({int groupId, int turnId})> results,
+  int throughTurnId,
+});
+
 /// Persists task plans and their one-time execution outcomes.
 class PersonalTaskRepository {
   PersonalTaskRepository(this._database);
 
   static const _table = 'personal_tasks';
   static const _matchingState = 'id = ? AND revision = ? AND status = ?';
-  static const _selectTask = '''
-    SELECT task.*, owner.id AS origin_group_id FROM personal_tasks task
+  static const _joinChatOrigin = '''
     LEFT JOIN chat_turns origin ON origin.id = CAST(task.request_key AS INTEGER)
     LEFT JOIN chat_turn_steps source ON source.id = CAST(
       substr(task.request_key, instr(task.request_key, ':') + 1) AS INTEGER)
@@ -29,6 +34,10 @@ class PersonalTaskRepository {
     LEFT JOIN chat_groups owner ON owner.id = origin.group_id
       AND source.id IS NOT NULL AND owner.backend_id = '$localAgentBackendId'
       AND owner.backend_session_id IS NULL
+  ''';
+  static const _selectTask = '''
+    SELECT task.*, owner.id AS origin_group_id FROM personal_tasks task
+    $_joinChatOrigin
   ''';
   static const _failureCodes = {
     'work_interrupted',
@@ -115,6 +124,42 @@ class PersonalTaskRepository {
       '$_selectTask ORDER BY task.run_at ASC, task.id ASC',
     );
     return rows.map((row) => _readTask(row, now: now)).toList(growable: false);
+  }
+
+  /// Reads up to 50 completed chat tasks missed by the running app.
+  Future<PersonalTaskResultBatch> recentChatResults({
+    required int? afterTurnId,
+    required DateTime initialCutoff,
+  }) async {
+    final database = await _database.database;
+    return database.transaction((tx) async {
+      final throughTurnId = Sqflite.firstIntValue(
+              await tx.rawQuery('SELECT MAX(id) FROM chat_turns')) ??
+          0;
+      final rows = await tx.rawQuery('''
+        SELECT result.id AS turn_id, owner.id AS group_id
+        FROM personal_tasks task
+        $_joinChatOrigin
+        JOIN chat_turns result ON result.id = task.result_turn_id
+          AND result.group_id = owner.id
+        WHERE task.status = ? AND result.status = ? AND result.id > ?
+          ${afterTurnId == null ? 'AND result.completed_at >= ?' : ''}
+        ORDER BY result.id DESC
+        LIMIT 50
+      ''', [
+        PersonalTaskStatus.completed.name,
+        ChatTurnStatus.completed.name,
+        afterTurnId ?? 0,
+        if (afterTurnId == null) initialCutoff.millisecondsSinceEpoch,
+      ]);
+      return (
+        results: [
+          for (final row in rows)
+            (groupId: row['group_id'] as int, turnId: row['turn_id'] as int),
+        ],
+        throughTurnId: throughTurnId,
+      );
+    });
   }
 
   /// Reads one task without advancing its state.

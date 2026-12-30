@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,7 @@ import '../providers/chat_reading_position_providers.dart';
 import '../providers/conversation_files_provider.dart';
 import '../providers/pending_decision_providers.dart'
     show pendingDecisionHeightProvider;
+import '../providers/personal_task_chat_delivery_provider.dart';
 import '../providers/task_notifications.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
@@ -31,6 +33,8 @@ import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
+import '../widgets/shared/app_toolbar_button.dart';
+import '../widgets/task_notification_entry.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
@@ -53,18 +57,52 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _didScheduleBootstrapReadyLoad = false;
   bool _initialHistorySettled = false;
   bool _sidebarOpen = true;
+  VoidCallback? _releaseReaderSurface;
+  late final AppLifecycleListener _noticeLifecycle;
 
   final _controlsOpacity = ValueNotifier<double>(1);
   late final _controls =
       Animation<double>.fromValueListenable(_controlsOpacity);
 
   @override
+  void initState() {
+    super.initState();
+    _noticeLifecycle = AppLifecycleListener(onResume: () {
+      if (ref.read(isBootstrapReadyProvider)) {
+        unawaited(_restoreTaskNotices());
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    _releaseReaderSurface?.call();
+    _releaseReaderSurface = ref.read(chatReaderSurfaceProvider).attach(
+          () => mounted &&
+              (route?.isCurrent ?? true) &&
+              _controlsOpacity.value >= .999 &&
+              _scaffoldKey.currentState?.isDrawerOpen != true &&
+              !ref.read(isInitializingProvider),
+        );
+  }
+
+  @override
   void dispose() {
+    _noticeLifecycle.dispose();
+    _releaseReaderSurface?.call();
     _controlsOpacity.dispose();
     super.dispose();
   }
 
   void _openHistory() => _scaffoldKey.currentState?.openDrawer();
+
+  Future<void> _restoreTaskNotices() async {
+    await ref.read(inAppTaskNoticesProvider.notifier).reconcile();
+    if (!mounted) return;
+    await ref.read(personalTaskChatDeliveryProvider).restoreRecentResults();
+  }
 
   Future<void> _openNotification(int groupId) async {
     if (!mounted) return;
@@ -149,6 +187,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         await ref
             .read(taskNotificationsProvider.notifier)
             .listenForTaps(_openNotification);
+        if (mounted) await _restoreTaskNotices();
       });
     }
 
@@ -433,6 +472,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           },
                           onNewChatPressed:
                               ref.read(chatControllerProvider).createNewGroup,
+                          notificationEntry: isBootstrapReady
+                              ? const TaskNotificationEntry()
+                              : const SizedBox(width: AppToolbarButton.extent),
                           onConversationFilesPressed: groupWithFiles == null
                               ? null
                               : () => showConversationFiles(
