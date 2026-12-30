@@ -52,6 +52,37 @@ List<TurnSection> _sections(List<AssistantTurnBlock> blocks) =>
     _policy.organize(blocks: blocks, active: true, sourceFor: (_) => null);
 
 void main() {
+  test('actual Skill reads stay visible with ordinary tool work grouped', () {
+    AssistantTurnBlock skill(int index, Map<String, dynamic> data) =>
+        _block(index, tool: 'skill').copyWith(
+          toolResult: ToolResult(
+            toolName: 'skill',
+            status: ToolExecutionStatus.success,
+            data: data,
+          ),
+        );
+    final catalog = skill(1, {
+      'catalogEntries': ['review']
+    });
+    final actualRead = skill(2, {
+      'skillId': 'review',
+      'name': 'Review',
+      'qualifiedPath': '/skills/installed/review',
+      'reloadPerformed': true,
+    });
+    final reuse = skill(3, {
+      'skillId': 'review',
+      'name': 'Review',
+      'qualifiedPath': '/skills/installed/review',
+      'reloadPerformed': false,
+    });
+    final sections = _sections([catalog, actualRead, reuse]);
+    expect(sections, hasLength(3));
+    expect(sections[0].process?.blocks.single, same(catalog));
+    expect(sections[1].block, same(actualRead));
+    expect(sections[2].process?.blocks.single, same(reuse));
+  });
+
   testWidgets('long context boundaries wrap at the centre of a narrow column',
       (tester) async {
     const caption = '已压缩历史上下文，保留最近的对话';

@@ -67,6 +67,7 @@ import 'package:ai_chat/widgets/tool_renderers/create_personal_task_tool_rendere
 import 'package:ai_chat/widgets/tool_renderers/edit_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_workflow_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
+import 'package:ai_chat/widgets/tool_renderers/skill_read_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_workflow_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/write_tool_renderer.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -312,6 +313,7 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
       WebSearchToolUiRenderer(),
       FetchWebpageToolUiRenderer(),
       GenerateImageToolUiRenderer(),
+      SkillReadToolUiRenderer(),
       CreatePersonalTaskToolUiRenderer(),
     ],
   );

@@ -42,6 +42,18 @@ class SkillRuntimeService {
           .where((skill) => skill.userInvocable)
           .toList();
 
+  /// Reads the installed package named on a receipt without activating it.
+  Future<SkillDescriptor?> inspectInstalledSkill({
+    required String id,
+    required String qualifiedPath,
+  }) async {
+    final entries = await listInstalledSkills();
+    final entry = entries
+        .where((item) => item.id == id && item.qualifiedPath == qualifiedPath)
+        .singleOrNull;
+    return entry == null ? null : _indexService.loadSkill(entry);
+  }
+
   /// Resolves a stable ID first, then accepts an unambiguous display name.
   Future<SkillDescriptor?> loadSkillById(
     String lookup, {

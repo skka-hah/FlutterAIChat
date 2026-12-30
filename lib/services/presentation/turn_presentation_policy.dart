@@ -2,6 +2,7 @@ import '../../models/chat/assistant_turn_block.dart';
 import '../../models/chat/tool_workflow_step.dart';
 import '../../models/chat/turn_presentation.dart';
 import '../../models/chat_message.dart';
+import '../../models/skill/skill_read_receipt.dart';
 import '../../models/tool/tool_result.dart';
 import '../tool_ui_renderer_registry.dart';
 
@@ -117,6 +118,7 @@ class TurnPresentationPolicy {
         return result != null &&
             result.status == ToolExecutionStatus.success &&
             !result.isOutcomeTool &&
+            SkillReadReceipt.fromResult(result) == null &&
             registry.findResultRenderer(result.toolName)
                 is! ToolDeliveryRenderer;
       case AssistantTurnBlockType.structuredOutput:

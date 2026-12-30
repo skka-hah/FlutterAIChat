@@ -98,6 +98,18 @@ Prefer Android edge-to-edge guidance for this task.
       expect(installed, hasLength(1));
       expect(installed.single.id, 'edge-to-edge');
       expect(installed.single.isEnabled, isFalse);
+
+      const id = 'edge-to-edge';
+      final inspected = await service.inspectInstalledSkill(
+          id: id, qualifiedPath: installed.single.qualifiedPath);
+      expect(inspected?.bodyText, contains('# Workflow'));
+      expect(inspected?.isEnabled, isFalse);
+      expect(await service.loadSkillById(id), isNull);
+      expect(
+        await service.inspectInstalledSkill(
+            id: id, qualifiedPath: '/skills/installed/another-package'),
+        isNull,
+      );
     });
 
     test('loads skill by declared name as well as normalized id', () async {

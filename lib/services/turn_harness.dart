@@ -22,6 +22,7 @@ import '../models/interaction/ask_user_question_request.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/interaction/ask_user_question_response.dart';
 import '../models/skill/invoked_skill_context.dart';
+import '../models/skill/skill_read_receipt.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_invocation.dart';
 import '../models/tool/tool_result.dart';
@@ -122,6 +123,7 @@ class TurnHarness {
       final invoked = <String>{};
       for (final seed in seededUserMessages) {
         final skill = seed.invokedSkill;
+        SkillReadReceipt? receipt;
         if (skill != null &&
             skill.skillId.isNotEmpty &&
             invoked.add(skill.skillId)) {
@@ -131,6 +133,7 @@ class TurnHarness {
             skill: skill,
             sourceMessageId: seed.messageId,
           );
+          receipt = SkillReadReceipt.fromInvocation(skill);
         }
         yield await _eventRepository.appendUserMessage(
           turnId: turnId,
@@ -140,6 +143,8 @@ class TurnHarness {
           attachments: seed.attachments,
           extraPayloadJson: {
             if (seed.messageId != null) 'messageId': seed.messageId,
+            if (receipt != null)
+              SkillReadReceipt.inputEventKey: receipt.toJson(),
           },
         );
       }
@@ -1052,6 +1057,7 @@ class TurnHarness {
         for (final request in _flattenPendingRequests(pendingEntry.request)) {
           final activation = await _explicitSkillParser?.parse(request.text);
           final skill = activation?.invokedSkill;
+          SkillReadReceipt? receipt;
           if (skill != null &&
               !const SkillInvocationGuard().wasSkillInvoked(
                 events: [...existingEvents, ...appendedEvents],
@@ -1063,17 +1069,23 @@ class TurnHarness {
               groupId: turn.groupId,
               skill: skill,
             ));
+            receipt = SkillReadReceipt.fromInvocation(skill);
           }
           final cleaned = activation?.cleanedUserText;
           appendedEvents.add(await _eventRepository.appendUserMessage(
             turnId: turnId,
             groupId: turn.groupId,
-            content: cleaned == null || cleaned.isEmpty ? request.text : cleaned,
+            content:
+                cleaned == null || cleaned.isEmpty ? request.text : cleaned,
             kind: kind,
             attachments: request.attachments,
             // Seeded and queued inputs already have timeline rows. Only these
             // entries first reach the timeline when a planner consumes them.
-            extraPayloadJson: {'dispatchMode': SendMessageDispatchMode.steer.name},
+            extraPayloadJson: {
+              'dispatchMode': SendMessageDispatchMode.steer.name,
+              if (receipt != null)
+                SkillReadReceipt.inputEventKey: receipt.toJson(),
+            },
           ));
         }
         queue.acknowledge([pendingEntry]);

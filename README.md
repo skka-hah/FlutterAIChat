@@ -23,7 +23,7 @@
 - **在手机上创建可反复打开的小应用。** 例如摘录本、分账工具、间歇计时器或可旋转查看的 3D 部件。可以要求用 React 制作，从聊天卡片或「对话文件」打开。应用需要拍照、选图或分享时会由手机界面请你确认。带回对话的文字先进入草稿。
 - **跨对话找作品。** 在 Android 和 iOS 的侧栏底部，点设置左侧的四格图标，按名称或对话标题搜索作品和小应用。你可以收藏常用项目，跳回生成它的那条消息，或在小应用的「更多」菜单里单独清空它保存的本机数据。
 - **用语音聊，也能回查之前的内容。** 支持语音转写、编辑后发送和朗读。在支持的 iPhone 上可以选择仅在本机转写。聊天记录保存在本机，可搜索正文并跳回对应消息。长期记忆默认关闭，可以分别开启自动召回和自动整理。
-- **使用 Skill 和 MCP。** 支持本地 Skill 的客户端预装 `/skill-creator`，可以在聊天中把一套做法整理成 Skill 并确认保存。预装 Skill 可停用。还可以在设置浏览精选 Skill 或从公开 GitHub 仓库安装，在本地会话用 `/名称` 调用。客户端连接 DeepWiki 后，本地会话可以查公开 GitHub 仓库的文档目录。 [Skill 安装与调用边界](docs/architecture/file-sandbox-architecture.md) · [DeepWiki 连接与验收](docs/superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)
+- **使用 Skill 和 MCP。** 支持本地 Skill 的客户端预装 `/skill-creator`，可以在聊天中把一套做法整理成 Skill 并确认保存。预装 Skill 可停用。还可以在设置浏览精选 Skill 或从公开 GitHub 仓库安装，在本地会话用 `/名称` 调用。聊天中的读取回执显示 Skill 名称，点开可读指令。客户端连接 DeepWiki 后，本地会话可以查公开 GitHub 仓库的文档目录。 [Skill 安装与调用边界](docs/architecture/file-sandbox-architecture.md) · [DeepWiki 连接与验收](docs/superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)
 - **安排一次性文本任务。** Android Standard 在聊天中直接安排明确提出的后台任务。同一对话可安排多项。点聊天里的任务卡可查看完整正文，修改尚未执行任务的名称、内容和本机时间。任务沿用原会话执行时选用的模型，并将任务内容与结果追加到原对话。 [个人任务 Android 首轮](docs/superpowers/plans/2026-12-29-personal-task-android-pilot.md)
 
 ## Standard 与 Labs

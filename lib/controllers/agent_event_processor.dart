@@ -10,7 +10,9 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/adapter_utils.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/skill/skill_read_receipt.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
@@ -125,11 +127,7 @@ class AgentEventProcessor {
     final dbHelper = _ref.read(databaseProvider);
     switch (event.eventType) {
       case ChatEventType.userMessage:
-        if (event.groupId == _groupId &&
-            event.payloadJson?['dispatchMode'] ==
-                SendMessageDispatchMode.steer.name) {
-          await _insertSteeredInput(dbHelper, event);
-        }
+        await _projectUserInput(dbHelper, event);
         return;
       case ChatEventType.assistantTextFinal:
       case ChatEventType.error:
@@ -346,7 +344,7 @@ class AgentEventProcessor {
 
   /// A steer can still be a start input if it reached the first planner call.
   /// The dispatch mode distinguishes it from an already persisted user row.
-  Future<void> _insertSteeredInput(ChatStorage storage, ChatEvent event) async {
+  Future<int> _insertSteeredInput(ChatStorage storage, ChatEvent event) async {
     final raw = event.payloadJson?['attachments'];
     final attachments = [
       if (raw is List)
@@ -372,6 +370,39 @@ class AgentEventProcessor {
       await storage.insertMessageAttachments(id, attachments);
     }
     _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
+    return id;
+  }
+
+  Future<void> _projectUserInput(ChatStorage storage, ChatEvent event) async {
+    if (event.groupId != _groupId) return;
+    final payload = event.payloadJson;
+    final sourceMessageId =
+        payload?['dispatchMode'] == SendMessageDispatchMode.steer.name
+            ? await _insertSteeredInput(storage, event)
+            : payload?['messageId'];
+    final receipt =
+        SkillReadReceipt.fromJson(payload?[SkillReadReceipt.inputEventKey]);
+    if (receipt == null || sourceMessageId is! int || sourceMessageId <= 0) {
+      return;
+    }
+    final result = ToolResult(
+      toolName: 'skill',
+      status: ToolExecutionStatus.success,
+      summary: '已读取 Skill · ${receipt.name}',
+      data: {...receipt.toJson(), 'reloadPerformed': true},
+    );
+    // The slash reminder stays in the transcript. This row is only a receipt
+    // for the input that activated it and has no execution identity.
+    await _insertStructuredAssistant(
+      dbHelper: storage,
+      text: result.summary,
+      contentType: MessageContentType.toolResult,
+      payloadJson: {
+        ...result.toJson(),
+        'agentTurnId': event.turnId,
+        SkillReadReceipt.sourceMessageIdKey: sourceMessageId,
+      },
+    );
   }
 
   Future<void> _insertSystemMarker({

@@ -9,6 +9,7 @@ import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/adapter_utils.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/skill/skill_read_receipt.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
@@ -265,18 +266,31 @@ class ChatTimelineProjectionService {
           if (result.toolName.trim().isEmpty) {
             break;
           }
+          final receiptAnchor =
+              message.payloadJson?[SkillReadReceipt.sourceMessageIdKey];
+          final explicitSkill = receiptAnchor is int &&
+              receiptAnchor > 0 &&
+              SkillReadReceipt.fromResult(result) != null;
+          final resultTurnId = explicitSkill
+              ? _buildTurnId(
+                  groupId: groupId,
+                  messageId: receiptAnchor,
+                  fallbackIndex: fallbackUserIndex,
+                )
+              : currentTurnId;
           events.add(
             ToolPresentationEvent(
               toolName: result.toolName,
               phase: ToolPresentationEventPhase.result,
-              turnId: currentTurnId,
+              turnId: resultTurnId,
               stepId: _resolveStepId(
-                turnId: currentTurnId,
+                turnId: resultTurnId,
                 payload: message.payloadJson,
               ),
               providerCallId: _readProviderCallId(message.payloadJson),
               sourceContentType: message.contentType,
               sourceMessageId: message.id,
+              standaloneId: explicitSkill ? 'skill-read:$resultTurnId' : null,
               timestamp: message.timestamp,
               data: {
                 ...?message.payloadJson,

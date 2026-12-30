@@ -71,6 +71,10 @@ class ToolPresentationBlockProjector {
             sequence: nextSequence,
           ),
       };
+      if (event.standaloneId != null) {
+        blocks.add(block);
+        continue;
+      }
       final hasIdentity = (event.providerCallId?.trim().isNotEmpty ?? false) ||
           (event.stepId?.trim().isNotEmpty ?? false);
       final key = (event.turnId, event.toolName, block.logicalId!);
@@ -165,11 +169,12 @@ class ToolPresentationBlockProjector {
       sequence: sequence,
       createdAt: event.timestamp,
       updatedAt: event.timestamp,
-      logicalId: _toolLogicalId(
-        providerCallId: event.providerCallId,
-        turnId: event.turnId,
-        stepId: event.stepId,
-      ),
+      logicalId: event.standaloneId ??
+          _toolLogicalId(
+            providerCallId: event.providerCallId,
+            turnId: event.turnId,
+            stepId: event.stepId,
+          ),
       status: result.status.name,
       title: result.toolName,
       text: result.summary,

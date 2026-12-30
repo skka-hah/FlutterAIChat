@@ -3,9 +3,11 @@ import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/skill/skill_read_receipt.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
+import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,6 +66,89 @@ void main() {
     expect(storage.insertedAttachments.single.messageId, messages.last.id);
     expect(messages.last.attachments.single.localId, 'photo');
     expect(messages.last.referenceJson?['attachments'], [photo.toJson()]);
+  });
+
+  test('slash Skill receipts stay with their seeded or steered user input',
+      () async {
+    final storage = _RecordingChatStorage();
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+    ]);
+    addTearDown(container.dispose);
+    final messages = messagesForGroupProvider(7);
+    container.read(messages.notifier).setMessages([
+      ChatMessage(text: 'Check the work', role: MessageRole.user)..id = 101,
+      ChatMessage(text: 'Preserve the layout', role: MessageRole.user)
+        ..id = 102,
+    ]);
+    final processor = AgentEventProcessor(
+      ref: container.read(refProvider),
+      groupId: 7,
+      traceTurnId: 'skill-read',
+      agentTurnId: 12,
+    );
+    const review = {
+      'skillId': 'review',
+      'name': 'Review',
+      'qualifiedPath': '/skills/installed/review',
+    };
+    const compare = {
+      'skillId': 'compare',
+      'name': 'Compare',
+      'qualifiedPath': '/skills/builtin/compare',
+    };
+    final inputs = [
+      {
+        'userMessageKind': 'start',
+        'messageId': 101,
+        SkillReadReceipt.inputEventKey: review,
+      },
+      {'userMessageKind': 'start', 'messageId': 102},
+      {
+        'userMessageKind': 'followUp',
+        'dispatchMode': 'steer',
+        SkillReadReceipt.inputEventKey: compare,
+      },
+    ];
+    for (final (index, payload) in inputs.indexed) {
+      await processor.handle(ChatEvent(
+        turnId: 12,
+        groupId: 7,
+        sequence: index + 1,
+        eventType: ChatEventType.userMessage,
+        role: MessageRole.user,
+        content: 'Input $index',
+        payloadJson: payload,
+      ));
+    }
+
+    final receiptRows = storage.insertedMessages.where(
+      (message) => message.contentType == MessageContentType.toolResult,
+    );
+    expect(receiptRows, hasLength(2));
+    final steerId = storage.insertedMessages.singleWhere((m) => m.isUser).id;
+    expect(
+      receiptRows
+          .map((m) => m.payloadJson?[SkillReadReceipt.sourceMessageIdKey]),
+      [101, steerId],
+    );
+    expect(receiptRows.first.payloadJson?['data'], {
+      ...review,
+      'reloadPerformed': true,
+    });
+    expect(receiptRows.every((m) => m.payloadJson?['providerCallId'] == null &&
+        m.payloadJson?['stepId'] == null), isTrue);
+    final projection = ChatTimelineProjectionService().build(
+      messages: container.read(messages),
+      groupId: 7,
+    );
+    final receipts = {
+      for (final block in projection.assistantBlocks)
+        if (block.toolResult case final result?)
+          SkillReadReceipt.fromResult(result)?.name: block.turnId,
+    };
+    expect(receipts, {'Review': '7_101', 'Compare': '7_$steerId'});
+    await processor.dispose();
   });
 
   test('output-only completion ends streaming without an empty reply',

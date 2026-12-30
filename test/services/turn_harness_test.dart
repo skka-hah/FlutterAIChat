@@ -296,6 +296,17 @@ void main() {
           containsPair('skillId', 'review'));
       expect(inputs[3].payloadJson?[InvokedSkillContext.explicitEventKey],
           containsPair('skillId', 'compare'));
+      expect(inputs[1].payloadJson?['skillReadReceipt'], {
+        'skillId': 'review',
+        'name': 'review',
+        'qualifiedPath': '/skills/installed/review',
+      });
+      expect(inputs[2].payloadJson?['skillReadReceipt'], isNull);
+      expect(inputs[4].payloadJson?['skillReadReceipt'], {
+        'skillId': 'compare',
+        'name': 'compare',
+        'qualifiedPath': '/skills/installed/compare',
+      });
       expect(planner.capturedPlannerMessages.single?.map((message) => message.text),
           containsAllInOrder(inputs.map((event) => event.content)));
     });
