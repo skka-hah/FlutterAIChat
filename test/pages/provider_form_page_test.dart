@@ -34,7 +34,8 @@ void main() {
   group('model settings drafts on a phone', () {
     Future<AppSettingsRepository> open(
         WidgetTester tester, LlmProviderModel model,
-        {_FakeDiscoveryService? discovery}) async {
+        {_FakeDiscoveryService? discovery,
+        List<LlmProviderModel> additionalModels = const []}) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
       addTearDown(tester.view.reset);
@@ -47,7 +48,7 @@ void main() {
             name: 'Provider',
             apiKey: 'test',
             baseUrl: 'https://example.test/v1',
-            models: [model],
+            models: [model, ...additionalModels],
           ),
           repository: repository,
           discoveryService: discovery ?? _FakeDiscoveryService(),
@@ -79,8 +80,26 @@ void main() {
       imagePreferences: ImageGenerationPreferences(format: 'webp'),
     );
 
+    void expectRefreshInHeader(WidgetTester tester) {
+      final header = find.byKey(const ValueKey('settings-floating-header'));
+      final label = find.text('正在刷新资料');
+      expect(label, findsOneWidget);
+      expect(find.descendant(of: header, matching: label), findsOneWidget);
+      expect(find.bySemanticsLabel('正在刷新资料'), findsOneWidget);
+      expect(find.text('正在探测模型'), findsNothing);
+      expect(find.byType(ActionMark), findsOneWidget);
+      expect(find.descendant(of: header, matching: find.byType(ActionMark)),
+          findsOneWidget);
+      final bounds = tester.getRect(header);
+      final text = tester.getRect(label);
+      final mark = tester.getRect(find.byType(ActionMark));
+      expect(bounds.contains(text.topLeft), isTrue);
+      expect(bounds.contains(text.bottomRight), isTrue);
+      expect(mark.overlaps(tester.getRect(find.byTooltip('返回'))), isFalse);
+    }
+
     testWidgets(
-        'capability refresh shows work on its own button and restores it on failure',
+        'capability refresh disables its button and restores it on failure',
         (tester) async {
       final pending = Completer<List<LlmProviderModel>>();
       final discovery = _FakeDiscoveryService(pending: pending);
@@ -91,17 +110,95 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(refresh);
       await tester.pump();
-      expect(find.text('正在刷新资料'), findsOneWidget);
-      expect(find.text('正在探测模型'), findsNothing);
-      expect(find.byType(ActionMark), findsOneWidget);
-      await tester.tap(find.text('正在刷新资料'));
+      expectRefreshInHeader(tester);
+      final button = find.widgetWithText(TextButton, '刷新供应商资料');
+      expect(tester.widget<TextButton>(button).onPressed, isNull);
+      await tester.tap(refresh);
       await tester.pump();
       expect(discovery.callCount, 1);
       pending.complete([]);
       await tester.pumpAndSettle();
       expect(find.text('刷新失败，请检查模型列表和连接配置'), findsOneWidget);
       expect(refresh.hitTestable(), findsOneWidget);
+      expect(tester.widget<TextButton>(button).onPressed, isNotNull);
       expect(find.byType(ActionMark), findsNothing);
+      expect(find.text('编辑 Provider'), findsOneWidget);
+    });
+
+    testWidgets('capability refresh survives collapse and catalog filtering',
+        (tester) async {
+      final pending = Completer<List<LlmProviderModel>>();
+      final discovery = _FakeDiscoveryService(pending: pending);
+      await open(tester, configuredModel,
+          discovery: discovery,
+          additionalModels: List.generate(modelSearchThreshold - 1,
+              (i) => LlmProviderModel(id: 'other-$i', name: 'Other $i')));
+      await tap(tester, find.text('Custom'));
+      final section = find.text('模型能力与参数');
+      await tap(tester, section);
+      final refresh = find.text('刷新供应商资料');
+      await Scrollable.ensureVisible(tester.element(refresh), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(refresh);
+      await tester.pump();
+      expectRefreshInHeader(tester);
+
+      await Scrollable.ensureVisible(tester.element(section), alignment: .5);
+      await tester.pump();
+      await tester.tap(section);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(refresh, findsNothing);
+      expectRefreshInHeader(tester);
+      await tester.tap(section);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(refresh, findsOneWidget);
+      expectRefreshInHeader(tester);
+
+      final search = find.descendant(
+          of: find.byType(ModelSearchField), matching: find.byType(TextField));
+      await Scrollable.ensureVisible(tester.element(search), alignment: .5);
+      await tester.pump();
+      await tester.enterText(search, 'other');
+      await tester.pump();
+      expect(section, findsNothing);
+      expectRefreshInHeader(tester);
+      await tester.enterText(search, '');
+      await tester.pump();
+      expect(section, findsOneWidget);
+      expectRefreshInHeader(tester);
+      expect(discovery.callCount, 1);
+      pending.complete([configuredModel]);
+      await tester.pumpAndSettle();
+      expect(find.text('模型资料已刷新，请保存配置'), findsOneWidget);
+      expect(find.byType(ActionMark), findsNothing);
+      expect(find.text('编辑 Provider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'capability refresh stays readable on a narrow reduced-motion screen',
+        (tester) async {
+      final pending = Completer<List<LlmProviderModel>>();
+      await open(tester, configuredModel,
+          discovery: _FakeDiscoveryService(pending: pending));
+      tester.view.physicalSize = const Size(320, 740);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('模型能力与参数'));
+      await tap(tester, find.text('刷新供应商资料'));
+      expectRefreshInHeader(tester);
+      pending.complete([configuredModel]);
+      await tester.pumpAndSettle();
+      expect(find.byType(ActionMark), findsNothing);
+      expect(find.text('编辑 Provider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     for (final restore in [true, false]) {

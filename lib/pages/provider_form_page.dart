@@ -18,6 +18,7 @@ import '../theme/app_theme_context.dart';
 import '../widgets/settings/model_catalog.dart';
 import '../widgets/shared/model_search_field.dart';
 import '../widgets/shared/app_async_button.dart';
+import '../widgets/shared/app_status_indicator.dart';
 import '../widgets/settings/settings_row.dart';
 import '../widgets/shared/app_compact_switch.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
@@ -83,6 +84,11 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   LlmProviderConfig? _imageBaseline;
   String? _savedImageModelId;
   bool get _busy => _action != null;
+
+  // The editor can disappear while the user filters or collapses the catalog.
+  Widget? get _refreshStatus => _action == _FormAction.refresh
+      ? const AppStatusIndicator(phase: AppStatusPhase.running, label: '正在刷新资料')
+      : null;
 
   bool get _isEdit => widget.initialProvider != null || _imageBaseline != null;
 
@@ -916,6 +922,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       title: widget.imageModelOnly
           ? '新增生图供应商'
           : (_isEdit ? '编辑 Provider' : '新增 Provider'),
+      headerStatus: _refreshStatus,
       headerStyle: SettingsHeaderStyle.editor,
       bodyPadding: EdgeInsets.zero,
       body: Form(
@@ -1076,7 +1083,6 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
     required this.busy,
     required this.onChanged,
     required this.onRefresh,
-    required this.refreshing,
     this.imageOnly = false,
   });
 
@@ -1084,7 +1090,6 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
   final bool busy;
   final VoidCallback onChanged;
   final VoidCallback onRefresh;
-  final bool refreshing;
   final bool imageOnly;
 
   Future<void> _choose(
@@ -1511,12 +1516,9 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
                 child: Text('内置资料核对日期 ${spec.checkedOn}',
                     style: context.captionStyle),
               ),
-            AppAsyncButton(
-              variant: AppAsyncButtonVariant.text,
-              label: '刷新供应商资料',
-              busyLabel: '正在刷新资料',
-              busy: refreshing,
+            TextButton(
               onPressed: busy ? null : onRefresh,
+              child: const Text('刷新供应商资料'),
             ),
             sectionHeading('上下文上限覆盖'),
             for (final field in row.limitFields.entries)
@@ -1612,7 +1614,6 @@ class _ModelEditorSection extends StatelessWidget {
           busy: busy,
           onChanged: onSettingsChanged,
           onRefresh: onRefreshCapabilities,
-          refreshing: action == _FormAction.refresh,
           imageOnly: imageOnly,
         ),
         SettingsRow.toggle(
