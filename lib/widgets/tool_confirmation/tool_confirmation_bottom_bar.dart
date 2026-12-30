@@ -13,6 +13,8 @@ import '../animations/tool_action_glyph.dart';
 import '../interaction/decision_submission.dart';
 import '../shared/app_bottom_sheet.dart';
 
+const _personalityToolName = 'update_assistant_personality';
+
 /// Authorization choices for the current page of the decision panel.
 /// Presentation paths never replace the original invocation target.
 class ToolConfirmationBottomBar extends StatefulWidget {
@@ -81,8 +83,12 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
     final title = resolveToolDisplayName(name);
     final isSkill = invocation?.toolName.trim() == 'create_skill';
     final isDelete = invocation?.toolName.trim() == 'Delete';
+    final isPersonality = invocation?.toolName.trim() == _personalityToolName;
     final review = isSkill ? _readSkillReview(invocation!.arguments) : null;
-    final canApprove = !isSkill || review != null;
+    final personality =
+        isPersonality ? _readPersonalityReview(invocation!.arguments) : null;
+    final canApprove =
+        (!isSkill || review != null) && (!isPersonality || personality != null);
     final invocationSummary = invocation?.summary.trim();
     final summary = widget._summary ??
         displayToolPathReferences(
@@ -122,6 +128,9 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         if (review != null) ...[
           SizedBox(height: gap.md),
           _CreationReviewPanel(review: review, enabled: !_submitting),
+        ] else if (personality != null) ...[
+          SizedBox(height: gap.md),
+          _PersonalityReviewPanel(text: personality),
         ] else if (!canApprove) ...[
           SizedBox(height: gap.md),
           const DecisionError('提案内容不完整。拒绝后可请助手重新生成。'),
@@ -130,6 +139,7 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
           Text(summary, style: context.uiType(15, color: spec.secondaryText)),
         ],
         if (!isSkill &&
+            !isPersonality &&
             path.isNotEmpty &&
             (isDelete || !summary.contains(path))) ...[
           SizedBox(height: gap.md),
@@ -148,7 +158,8 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
           Text('将永久删除此路径。若目标是目录，其中的内容也会删除。',
               style: context.uiType(14, color: spec.secondaryText)),
         ],
-        SizedBox(height: review == null ? gap.xl : gap.sm),
+        SizedBox(
+            height: review == null && personality == null ? gap.xl : gap.sm),
         if (_submission.error case final error?) DecisionError(error),
         OverflowBar(
           alignment: MainAxisAlignment.end,
@@ -162,9 +173,11 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
             ),
             FilledButton(
               onPressed: canApprove ? _action(widget.onContinue) : null,
-              child: Text(switch ((isSkill, isDelete)) {
-                (true, _) => '确认创建',
-                (_, true) => '确认删除',
+              child: Text(switch (invocation?.toolName.trim()) {
+                'create_skill' => '确认创建',
+                'Delete' => '确认删除',
+                _personalityToolName =>
+                  personality?.isEmpty == true ? '确认清空' : '确认保存',
                 _ => '仅本次允许',
               }),
             ),
@@ -172,6 +185,7 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         ),
         if (!isSkill &&
             !isDelete &&
+            !isPersonality &&
             invocation != null &&
             widget.onContinueAndTrust != null) ...[
           SizedBox(height: gap.md),
@@ -210,6 +224,41 @@ _SkillReview? _readSkillReview(Map<String, dynamic> arguments) {
 
 String? _nonEmptyString(Object? value) =>
     value is String && value.trim().isNotEmpty ? value : null;
+
+String? _readPersonalityReview(Map<String, dynamic> arguments) {
+  final text = arguments['text'];
+  final revision = _nonEmptyString(arguments['expectedRevision']);
+  return text is String && revision != null ? text : null;
+}
+
+class _PersonalityReviewPanel extends StatelessWidget {
+  const _PersonalityReviewPanel({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    if (text.isEmpty) {
+      return Text('保存后将清空助手人格。',
+          style: context.uiType(15, color: spec.secondaryText));
+    }
+    return Container(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .26),
+      decoration: BoxDecoration(
+        color: spec.structuredSurface,
+        borderRadius: BorderRadius.circular(spec.core.radius.md),
+      ),
+      child: SingleChildScrollView(
+        key: const ValueKey('assistant-personality-review'),
+        primary: false,
+        padding: EdgeInsets.all(spec.core.spacing.md),
+        child: SelectableText(text, style: context.uiType(15)),
+      ),
+    );
+  }
+}
 
 class _CreationReviewPanel extends StatelessWidget {
   const _CreationReviewPanel({required this.review, required this.enabled});

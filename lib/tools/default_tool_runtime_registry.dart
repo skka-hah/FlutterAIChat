@@ -7,6 +7,7 @@ import 'core/request_limiter.dart';
 import 'core/tool_runtime_registry.dart';
 import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
+import 'handlers/assistant_task_tool_handlers.dart';
 import 'handlers/create_application_guideline_tool_handler.dart';
 import 'handlers/create_application_tool_handler.dart';
 import 'handlers/create_calendar_event_tool_handler.dart';
@@ -29,6 +30,7 @@ import 'handlers/read_tool_handler.dart';
 import 'handlers/search_chat_history_tool_handler.dart';
 import 'handlers/share_result_tool_handler.dart';
 import 'handlers/skill_tool_handler.dart';
+import 'handlers/update_assistant_personality_tool_handler.dart';
 import 'handlers/web_search_tool_handler.dart';
 import 'handlers/write_tool_handler.dart';
 
@@ -48,6 +50,10 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   DelegateReadonlyToolHandler? delegateReadonlyHandler,
   DeepWikiStructureToolHandler? deepWikiStructureHandler,
   CreatePersonalTaskToolHandler? createPersonalTaskHandler,
+  DelegateAssistantTaskToolHandler? delegateAssistantTaskHandler,
+  ContinueAssistantTaskToolHandler? continueAssistantTaskHandler,
+  ListAssistantTasksToolHandler? listAssistantTasksHandler,
+  UpdateAssistantPersonalityToolHandler? updateAssistantPersonalityHandler,
   CreateSkillToolHandler? createSkillHandler,
 }) {
   // Omit both handlers at the registry boundary so a stale call also cannot
@@ -77,6 +83,11 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
       if (delegateReadonlyHandler != null) delegateReadonlyHandler,
       if (deepWikiStructureHandler != null) deepWikiStructureHandler,
       if (createPersonalTaskHandler != null) createPersonalTaskHandler,
+      if (delegateAssistantTaskHandler != null) delegateAssistantTaskHandler,
+      if (continueAssistantTaskHandler != null) continueAssistantTaskHandler,
+      if (listAssistantTasksHandler != null) listAssistantTasksHandler,
+      if (updateAssistantPersonalityHandler != null)
+        updateAssistantPersonalityHandler,
       if (createSkillHandler != null) createSkillHandler,
       if (createArtifactGuidelineHandler != null)
         createArtifactGuidelineHandler,

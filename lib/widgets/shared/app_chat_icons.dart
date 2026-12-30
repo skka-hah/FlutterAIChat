@@ -8,6 +8,8 @@ enum AppChatIcon {
       sfSymbol: 'line.3.horizontal', sfSize: 16),
   newChat(CupertinoIcons.square_pencil, '新建对话',
       sfSymbol: 'square.and.pencil', sfSize: 16),
+  assistantSettings(CupertinoIcons.slider_horizontal_3, '助手设置',
+      sfSymbol: 'slider.horizontal.3', sfSize: 16),
   model(CupertinoIcons.chevron_down, '选择模型',
       size: 12, sfSymbol: 'chevron.down', sfSize: 10),
   settings(CupertinoIcons.gear_alt, '设置'),

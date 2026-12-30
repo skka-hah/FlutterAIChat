@@ -49,7 +49,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
       return await openDatabase(
         path,
-        version: 23,
+        version: 24,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) async {
@@ -102,6 +102,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           await _createSessionRuntimeMarkerTable(db);
           await _createMessageAttachmentsTable(db);
           await _createPersonalTasksTable(db);
+          await _createAssistantTaskTables(db);
           Logger.i(_tag, '数据库表创建成功');
         },
         onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -152,6 +153,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await _createSessionRuntimeMarkerTable(db);
             await _createMessageAttachmentsTable(db);
             await _createPersonalTasksTable(db);
+            await _createAssistantTaskTables(db);
             return;
           }
           if (oldVersion < 19) {
@@ -184,6 +186,9 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           if (oldVersion >= 21 && oldVersion < 23) {
             await db.execute('ALTER TABLE personal_tasks ADD COLUMN '
                 'result_turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL');
+          }
+          if (oldVersion < 24) {
+            await _createAssistantTaskTables(db);
           }
         },
       );
@@ -293,6 +298,43 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
   Future<void> _createPersonalTaskRequestIndex(Database db) => db.execute(
       'CREATE UNIQUE INDEX idx_personal_tasks_request ON personal_tasks(request_key)');
+
+  Future<void> _createAssistantTaskTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE assistant_home (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        group_id INTEGER NOT NULL UNIQUE
+          REFERENCES chat_groups(id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE assistant_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assistant_group_id INTEGER NOT NULL
+          REFERENCES assistant_home(group_id) ON DELETE CASCADE,
+        group_id INTEGER UNIQUE REFERENCES chat_groups(id) ON DELETE SET NULL,
+        title TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE assistant_task_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL REFERENCES assistant_tasks(id) ON DELETE CASCADE,
+        source_turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
+        source_step_id INTEGER UNIQUE
+          REFERENCES chat_turn_steps(id) ON DELETE SET NULL,
+        turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
+        prompt TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'interrupted'))
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_assistant_tasks_home ON assistant_tasks(assistant_group_id)
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_assistant_requests_task ON assistant_task_requests(task_id, id)
+    ''');
+  }
 
   Future<void> _createSessionContextSnapshotTable(Database db) async {
     await db.execute('''

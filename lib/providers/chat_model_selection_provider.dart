@@ -20,6 +20,7 @@ class ChatModelSelection {
     required this.model,
     required this.label,
     required this.select,
+    required this.selectForSession,
     required this.reasoningEffort,
     required this.reasoningLevels,
     required this.setReasoningEffort,
@@ -42,6 +43,10 @@ class ChatModelSelection {
 
   /// Assign a specific model to the conversation that opened the picker.
   final Future<void> Function(String providerId, String modelId) select;
+
+  /// Updates the owning session without changing the app's last-used model.
+  final Future<void> Function(String providerId, String modelId)
+      selectForSession;
 
   /// Null means the conversation inherits the model's default.
   final String? reasoningEffort;
@@ -134,6 +139,26 @@ final chatModelSelectionProvider =
               ? cached
               : null,
         ).features.availableReasoningLevels;
+  Future<void> assignModel(
+    String providerId,
+    String modelId, {
+    required bool remember,
+  }) async {
+    if (!active) return;
+    final updated =
+        await ref.read(sessionRuntimeConfigServiceProvider).updateRuntime(
+              groupId: owner.$1 ?? SessionRuntimeConfigService.draftGroupId,
+              providerId: providerId,
+              modelId: modelId,
+            );
+    if (!active) return;
+    ref.read(currentSessionRuntimeConfigProvider.notifier).state = updated;
+    if (remember) {
+      await repository.selectProviderAndModel(
+          providerId: providerId, modelId: modelId);
+    }
+  }
+
   return ChatModelSelection._(
     providers: providers,
     modelsByProvider: modelsByProvider,
@@ -155,19 +180,10 @@ final chatModelSelectionProvider =
       if (!active) return;
       ref.read(currentSessionRuntimeConfigProvider.notifier).state = updated;
     },
-    select: (providerId, modelId) async {
-      if (!active) return;
-      final updated =
-          await ref.read(sessionRuntimeConfigServiceProvider).updateRuntime(
-                groupId: owner.$1 ?? SessionRuntimeConfigService.draftGroupId,
-                providerId: providerId,
-                modelId: modelId,
-              );
-      if (!active) return;
-      ref.read(currentSessionRuntimeConfigProvider.notifier).state = updated;
-      await repository.selectProviderAndModel(
-          providerId: providerId, modelId: modelId);
-    },
+    select: (providerId, modelId) =>
+        assignModel(providerId, modelId, remember: true),
+    selectForSession: (providerId, modelId) =>
+        assignModel(providerId, modelId, remember: false),
   );
 });
 

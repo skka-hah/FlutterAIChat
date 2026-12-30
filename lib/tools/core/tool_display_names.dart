@@ -23,6 +23,14 @@ String resolveToolDisplayName(String toolName) {
       return '读取文件';
     case 'delegate_readonly':
       return '委派只读子任务';
+    case 'delegate_assistant_task':
+      return '交办任务';
+    case 'continue_assistant_task':
+      return '接续任务';
+    case 'list_assistant_tasks':
+      return '查看交办任务';
+    case 'update_assistant_personality':
+      return '更新助手人格';
     case 'Write':
       return '写入文件';
     case 'Edit':

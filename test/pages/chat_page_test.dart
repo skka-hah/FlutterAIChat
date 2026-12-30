@@ -1,4 +1,5 @@
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/assistant_task.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -9,8 +10,11 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/pages/chat_page.dart';
+import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
+import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -28,6 +32,109 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('assistant settings retain a conflicted draft and open a task',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 780);
+    addTearDown(tester.view.reset);
+    const mobileInput = MethodChannel('ai_chat/mobile_input');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(mobileInput, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(mobileInput, null));
+    final store = _AssistantProfileFixture();
+    final taskGroup = ChatGroup(id: 3, title: '出差计划');
+    const task = AssistantTask(
+      id: 12,
+      assistantGroupId: 2,
+      groupId: 3,
+      title: '出差计划',
+      requestState: AssistantTaskRequestState.queued,
+      latestRequestId: 1,
+      latestPrompt: '按日期列出行程',
+    );
+    final scope = _createChatPageTestContainer(additionalOverrides: [
+      assistantHomeGroupIdProvider.overrideWithValue(2),
+      assistantProfileStoreProvider.overrideWithValue(store),
+      assistantTasksProvider.overrideWith((ref) async => const [
+            AssistantTaskView(
+                task: task, status: AssistantTaskViewStatus.queued),
+          ]),
+      assistantTaskNavigatorProvider.overrideWith(
+        (ref) => _AssistantNavigatorFixture(ref, task, taskGroup),
+      ),
+    ]);
+    addTearDown(scope.dispose);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 2, title: '个人助手');
+    scope.read(isInitializingProvider.notifier).state = false;
+    _seedShortChatHistory(scope);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final avatar = find.byKey(const ValueKey('header-assistant-avatar'));
+    final model = find.byKey(const ValueKey('chat-top-model-chip'));
+    final settings =
+        find.byKey(const ValueKey('header-assistant-settings-button'));
+    expect(model, findsNothing);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsNothing);
+    expect(tester.getCenter(avatar).dx, 160);
+    expect(tester.getSize(settings).shortestSide, greaterThanOrEqualTo(44));
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+
+    final editor = find.byKey(const ValueKey('assistant-personality-editor'));
+    final save = find.byKey(const ValueKey('assistant-personality-save'));
+    expect(
+        find.byKey(const ValueKey('assistant-settings-model')), findsOneWidget);
+    expect(tester.widget<TextField>(editor).controller?.text, '先回答重点。');
+    await tester.enterText(editor, '这是我输入的草稿。');
+    await tester.pump();
+    store.profile = const AssistantProfile(text: '外部更改', revision: 'external');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('设定已在别处更新，当前草稿已保留。'), findsOneWidget);
+    expect(tester.widget<TextField>(editor).controller?.text, '这是我输入的草稿。');
+    expect(store.profile.text, '外部更改');
+    final reload = find.text('载入最新');
+    await tester.ensureVisible(reload);
+    await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller?.text, '外部更改');
+    await tester.enterText(editor, '先问清问题，再给建议。');
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(store.profile.text, '先问清问题，再给建议。');
+
+    scope.read(modelPickerRequestProvider(2).notifier).state++;
+    await tester.pumpAndSettle();
+    final tasks = find.byKey(const ValueKey('assistant-settings-tasks'));
+    await tester.ensureVisible(tasks);
+    await tester.tap(tasks);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('出差计划'));
+    await tester.pumpAndSettle();
+    expect(scope.read(currentGroupProvider)?.id, taskGroup.id);
+    expect(avatar, findsNothing);
+    expect(settings, findsNothing);
+    expect(model, findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('header-new-chat-button')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('copy feedback clears the bottom composer area', (tester) async {
     const original = 'Copy  **this**\n  第二行';
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -1786,6 +1893,7 @@ ProviderContainer _createChatPageTestContainer({
   ActiveTurnStatusPresentation? activeStatus,
   bool showFloatingStatus = false,
   bool? showScrollToBottomButton,
+  List<Override> additionalOverrides = const [],
 }) {
   return ProviderContainer(
     overrides: [
@@ -1799,6 +1907,7 @@ ProviderContainer _createChatPageTestContainer({
         (ref) => _StubPreferencesController(),
       ),
       hasMoreMessagesProvider.overrideWith((ref) => false),
+      ...additionalOverrides,
       if (scrollController != null)
         scrollControllerProvider.overrideWith((ref) => scrollController),
       if (activeStatus != null)
@@ -1815,6 +1924,44 @@ ProviderContainer _createChatPageTestContainer({
         ),
     ],
   );
+}
+
+class _AssistantProfileFixture extends AssistantProfileStore {
+  AssistantProfile profile =
+      const AssistantProfile(text: '先回答重点。', revision: 'base');
+
+  @override
+  Future<AssistantProfile> read() async => profile;
+
+  @override
+  Future<AssistantProfile> save(
+    String text, {
+    required String expectedRevision,
+    bool Function()? canWrite,
+  }) async {
+    if (canWrite?.call() != true) {
+      throw const AssistantProfileOwnerUnavailable();
+    }
+    if (profile.revision != expectedRevision) {
+      throw const AssistantProfileConflict();
+    }
+    return profile = AssistantProfile(text: text, revision: 'saved');
+  }
+}
+
+class _AssistantNavigatorFixture extends AssistantTaskNavigator {
+  _AssistantNavigatorFixture(this.ref, this.task, this.group) : super(ref);
+
+  final Ref ref;
+  final AssistantTask task;
+  final ChatGroup group;
+
+  @override
+  Future<bool> openTask(int taskId) async {
+    if (taskId != task.id) return false;
+    ref.read(currentGroupProvider.notifier).state = group;
+    return true;
+  }
 }
 
 void _seedShortChatHistory(ProviderContainer container,

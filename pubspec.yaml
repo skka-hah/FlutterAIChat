@@ -106,6 +106,8 @@ flutter:
   assets:
     - config/local_defaults.example.json
     - fonts/AIChatWelcomeSerif-OFL.txt
+    - assets/images/assistant/avatar.webp
+    - assets/images/assistant/greeting.webp
     - assets/application/react/compiler.html
     - assets/application/react/compiler.js
     - assets/application/react/babel.min.js

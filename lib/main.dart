@@ -7,7 +7,7 @@ export 'bootstrap/start_app.dart'
         debugResolveInitialRouteFromUriForTest;
 
 /// Standard uses the shared App Agent with no optional backends.
-void main() => startApp();
+void main() => startApp(enablePersonalAssistant: true);
 
 /// Android's cold WorkManager engine starts here without opening a page.
 @pragma('vm:entry-point')

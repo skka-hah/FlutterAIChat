@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../theme/app_theme_context.dart';
+import 'assistant_avatar.dart';
 import 'chat_top_bar_button.dart';
 import 'chat_top_chrome_motion.dart';
 import 'chat_top_model_picker.dart';
@@ -15,6 +16,7 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
     required this.scrollController,
     required this.onMenuPressed,
     required this.onNewChatPressed,
+    this.onAssistantSettingsPressed,
     this.onConversationFilesPressed,
     this.onDebugCasesPressed,
     this.onDebugInspectorPressed,
@@ -24,6 +26,9 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final VoidCallback onMenuPressed;
   final VoidCallback onNewChatPressed;
+
+  /// Replaces the new-chat action in the personal assistant conversation.
+  final VoidCallback? onAssistantSettingsPressed;
 
   /// Opens files belonging to the selected, persisted local conversation.
   final VoidCallback? onConversationFilesPressed;
@@ -88,6 +93,10 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         ref.watch(chatNavigationGlassProvider).valueOrNull == true;
     final gap = context.appThemeSpec.core.spacing;
     final files = widget.onConversationFilesPressed;
+    final assistantSettings = widget.onAssistantSettingsPressed;
+    final trailingAction = assistantSettings == null
+        ? AppChatIcon.newChat
+        : AppChatIcon.assistantSettings;
     final filesWidth = files == null ? 0.0 : ChatTopBarButton.extent + gap.xxs;
     const transitionDistance = 40.0;
     Widget? settledHeader;
@@ -101,7 +110,12 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
               _hasDebugActions && constraints.maxWidth - 2 * filesWidth >= 660;
           return AnimatedBuilder(
             animation: widget.scrollController,
-            child: Center(child: ChatTopModelPicker(nativeGlass: nativeGlass)),
+            child: Center(
+              child: assistantSettings == null
+                  ? ChatTopModelPicker(nativeGlass: nativeGlass)
+                  : const AssistantAvatarButton(
+                      key: ValueKey('header-assistant-avatar'), size: 46),
+            ),
             builder: (context, picker) {
               final controller = widget.scrollController;
               final offset = controller.hasClients ? controller.offset : 0.0;
@@ -154,14 +168,22 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                     ),
                     SizedBox(width: gap.xxs),
                   ],
-                  ChatTopBarButton(
-                    shellKey: const ValueKey('header-new-chat-button-shell'),
-                    buttonKey: const ValueKey('header-new-chat-button'),
-                    action: AppChatIcon.newChat,
-                    nativeGlass: nativeGlass,
-                    tooltip: AppChatIcon.newChat.label,
-                    onPressed: widget.onNewChatPressed,
-                    motion: motion,
+                  TextFieldTapRegion(
+                    enabled: assistantSettings != null,
+                    child: ChatTopBarButton(
+                      shellKey: assistantSettings == null
+                          ? const ValueKey('header-new-chat-button-shell')
+                          : const ValueKey(
+                              'header-assistant-settings-button-shell'),
+                      buttonKey: assistantSettings == null
+                          ? const ValueKey('header-new-chat-button')
+                          : const ValueKey('header-assistant-settings-button'),
+                      action: trailingAction,
+                      nativeGlass: nativeGlass,
+                      tooltip: trailingAction.label,
+                      onPressed: assistantSettings ?? widget.onNewChatPressed,
+                      motion: motion,
+                    ),
                   ),
                 ],
               );

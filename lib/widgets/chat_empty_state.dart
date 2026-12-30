@@ -5,6 +5,7 @@ import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 
 import 'animations/welcome_art.dart';
+import 'assistant_avatar.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_surface.dart';
 
@@ -15,6 +16,7 @@ const _starters = [
   (label: '比较', prompt: '帮我比较以下选项的优缺点。\n'),
   (label: '计划', prompt: '帮我制定一个分步计划，我的目标是'),
 ];
+const _assistantStarter = (label: '交办任务', prompt: '帮我安排一项任务：');
 
 /// Calm empty state shown before the conversation begins.
 class ChatEmptyState extends StatefulWidget {
@@ -23,6 +25,9 @@ class ChatEmptyState extends StatefulWidget {
 
   /// Inserts a starter into an empty draft. Null hides the whole welcome group.
   final ValueChanged<String>? onSuggestionSelected;
+
+  /// Whether this conversation belongs to the personal assistant.
+  final bool isAssistantHome;
 
   /// Whether a local model must be configured before chatting.
   final bool showModelSetupCallout;
@@ -34,6 +39,7 @@ class ChatEmptyState extends StatefulWidget {
     super.key,
     this.insets = EdgeInsets.zero,
     this.onSuggestionSelected,
+    this.isAssistantHome = false,
     this.showModelSetupCallout = false,
     this.onConfigureModel,
   });
@@ -43,6 +49,8 @@ class ChatEmptyState extends StatefulWidget {
 }
 
 class _ChatEmptyStateState extends State<ChatEmptyState> {
+  static const _assistantAvatarSize = 152.0;
+
   // Capture local time once. Typing, rebuilding or passing noon should not
   // replace a scene while the user is thinking about the first message.
   final _scene = WelcomeScene.at(DateTime.now());
@@ -81,13 +89,18 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
     final onSelect = widget.onSuggestionSelected;
+    final starters =
+        widget.isAssistantHome ? const [_assistantStarter] : _starters;
     final titleStyle = AppTypography.welcomeStyle(
       context,
       color: colors.primaryText,
     );
     // Give the greeting and shortcuts priority when the keyboard takes space.
+    final artHeight = widget.isAssistantHome
+        ? _assistantAvatarSize
+        : WelcomeArt.extent.height;
     final room = available.maxHeight >=
-        WelcomeArt.extent.height +
+        artHeight +
             spacing.xs +
             2 * spacing.md +
             spacing.xl +
@@ -157,7 +170,7 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
                 Semantics(
                   header: true,
                   child: Text(
-                    '今天想聊点什么？',
+                    widget.isAssistantHome ? '有什么事可以交给我？' : '今天想聊点什么？',
                     textAlign: TextAlign.center,
                     style: titleStyle,
                   ),
@@ -168,7 +181,7 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
                   spacing: spacing.xs,
                   runSpacing: spacing.xxs,
                   children: [
-                    for (final starter in _starters)
+                    for (final starter in starters)
                       _SuggestionChip(
                         label: starter.label,
                         onTap: () => onSelect!(starter.prompt),
@@ -184,16 +197,31 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
   }
 
   Widget _illustration(BuildContext context, AppThemeSpec colors) {
-    final duration = context.motionDuration(colors.core.motion.sweep);
+    final assistant = widget.isAssistantHome;
+    final duration = context.motionDuration(
+      assistant ? const Duration(milliseconds: 560) : colors.core.motion.sweep,
+    );
+    const avatar = AssistantAvatarButton(size: _assistantAvatarSize);
     if (_skipEntrance || duration == Duration.zero) {
-      return WelcomeArt(scene: _scene, progress: 1);
+      return assistant ? avatar : WelcomeArt(scene: _scene, progress: 1);
     }
     return TweenAnimationBuilder<double>(
       duration: duration,
       tween: Tween(begin: 0, end: 1),
       onEnd: () => _skipEntrance = true,
-      builder: (_, progress, child) =>
-          WelcomeArt(scene: _scene, progress: progress),
+      child: assistant ? avatar : null,
+      builder: (_, progress, child) {
+        if (child == null) return WelcomeArt(scene: _scene, progress: progress);
+        final eased = colors.core.motion.easeOut.transform(progress);
+        return Opacity(
+          key: const ValueKey('assistant-avatar-entrance'),
+          opacity: eased,
+          child: Transform.translate(
+            offset: Offset(0, 8 * (1 - eased)),
+            child: Transform.scale(scale: .94 + .06 * eased, child: child),
+          ),
+        );
+      },
     );
   }
 }

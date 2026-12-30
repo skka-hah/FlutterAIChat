@@ -42,9 +42,13 @@ class ChatMessageList extends ConsumerStatefulWidget {
   const ChatMessageList({
     super.key,
     this.onLongPressRunningTail,
+    this.isAssistantHome = false,
   });
 
   final VoidCallback? onLongPressRunningTail;
+
+  /// Uses the assistant's starter when its conversation has no messages.
+  final bool isAssistantHome;
 
   @override
   ConsumerState<ChatMessageList> createState() => _ChatMessageListState();
@@ -476,6 +480,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         builder: (context, _) => ChatEmptyState(
           key: ObjectKey(textController),
           insets: welcomeInsets,
+          isAssistantHome: widget.isAssistantHome,
           onSuggestionSelected: draft.hasDraft
               ? null
               : (prompt) {

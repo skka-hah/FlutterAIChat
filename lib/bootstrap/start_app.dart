@@ -15,6 +15,7 @@ import 'package:ai_chat/pages/chat_page.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/llm/llm_factory.dart';
+import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
@@ -23,6 +24,7 @@ import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/repositories/personal_task_repository.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/assistant_task_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
@@ -39,6 +41,8 @@ import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
+import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
@@ -65,14 +69,21 @@ import 'package:ai_chat/services/skills/github_skill_fetcher.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
+import 'package:ai_chat/tools/core/tool_handler.dart';
+import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
+import 'package:ai_chat/tools/handlers/assistant_task_tool_handlers.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_skill_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/delegate_readonly_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/update_assistant_personality_tool_handler.dart';
+import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
+import 'package:ai_chat/models/session/session_runtime_config.dart';
+import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -80,7 +91,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Mounts the chosen product before initialization or the first frame.
-void startApp({List<Override> overrides = const []}) {
+void startApp({
+  List<Override> overrides = const [],
+  bool enablePersonalAssistant = false,
+}) {
   WidgetsFlutterBinding.ensureInitialized();
   final startupProbe = BootstrapStartupProbe()..mark('bootstrap.start');
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -95,14 +109,16 @@ void startApp({List<Override> overrides = const []}) {
   runApp(
     AppBootstrapScope<AppRuntime>(
       overrides: overrides,
-      initializeRuntime: _initializeRuntime,
+      initializeRuntime: (container) =>
+          _initializeRuntime(container, enablePersonalAssistant),
       startupProbe: startupProbe,
       child: const _RootApp(),
     ),
   );
 }
 
-Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
+Future<AppRuntime> _initializeRuntime(
+    ProviderContainer container, bool enablePersonalAssistant) async {
   await Logger.initialize();
   final preferences = await SharedPreferences.getInstance();
   final settingsRepository = AppSettingsRepository(preferences);
@@ -154,6 +170,30 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     recovery: ChatRecoveryRepository(preferences),
   );
   final runManager = container.read(agentRunManagerProvider);
+  final assistant = enablePersonalAssistant &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          storage is DatabaseHelper
+      ? AssistantTaskService(
+          repository: AssistantTaskRepository(storage),
+          turns: turnRepository,
+          runs: runManager,
+          dispatch: ({
+            required groupId,
+            required requestId,
+            required prompt,
+          }) async {
+            final coordinator = container.read(chatSendCoordinatorProvider);
+            if (coordinator is! DefaultChatSendCoordinator) {
+              throw StateError('Local assistant dispatch is unavailable');
+            }
+            await coordinator.sendAssistantTask(
+                groupId: groupId, requestId: requestId, prompt: prompt);
+          },
+        )
+      : null;
+  await assistant?.restore();
+  final assistantProfile = assistant == null ? null : AssistantProfileStore();
   PersonalTaskService? personalTaskService;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await registerPersonalTaskWorkerHost(
@@ -163,15 +203,17 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
         if (!container.read(isBootstrapReadyProvider)) return;
         try {
           if (resultTurnId != null) {
-            await container.read(personalTaskChatDeliveryProvider).publish(
-                groupId: groupId, turnId: resultTurnId);
+            await container
+                .read(personalTaskChatDeliveryProvider)
+                .publish(groupId: groupId, turnId: resultTurnId);
           }
         } catch (_) {
           Logger.w('PersonalTask', 'Could not project a saved task result');
         } finally {
           final coordinator = container.read(chatSendCoordinatorProvider);
           if (coordinator is DefaultChatSendCoordinator) {
-            unawaited(coordinator.resumeQueuedAfterScheduledTask(groupId)
+            unawaited(coordinator
+                .resumeQueuedAfterScheduledTask(groupId)
                 .catchError((Object _) {
               Logger.w('PersonalTask', 'Could not resume queued chat input');
             }));
@@ -219,6 +261,41 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
         identical(runManager.mainTurnForGroup(groupId), owner);
     bool ownsTaskExecution() =>
         ownsExecution() && owner?.isCancellationRequested == false;
+    final assistantHome = assistant != null && assistant.homeGroupId == groupId;
+    Future<AssistantTaskReceipt> submitAssistantTask({
+      required String requestId,
+      required String prompt,
+      required LLMConfig model,
+      required bool Function() ownsExecution,
+      String? title,
+      int? taskId,
+    }) async {
+      final binding = TurnModelBinding.capture(model, primary: true);
+      if (assistant == null || (taskId == null && binding == null)) {
+        throw StateError('Assistant task model is unavailable');
+      }
+      final receipt = await assistant.delegate(
+        assistantGroupId: groupId,
+        sourceTurnId: owner!.turnId!,
+        callId: requestId,
+        prompt: prompt,
+        title: title,
+        taskId: taskId,
+        ownsExecution: ownsExecution,
+        newTaskRuntime: binding == null
+            ? null
+            : SessionRuntimeConfig(
+                groupId: groupId,
+                providerId: binding.providerId,
+                modelId: binding.modelId,
+                providerStyle: binding.style.toChatTurnProviderStyle(),
+                reasoningEffort: binding.reasoningEffort,
+              ),
+      );
+      return AssistantTaskReceipt(
+          taskId: receipt.taskId, title: receipt.title, queued: receipt.queued);
+    }
+
     final tasks = personalTaskService;
     final consumedSkillApprovals = <String>{};
     final deepWikiHandler = kIsWeb || owner == null || groupId <= 0
@@ -285,7 +362,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     );
     final fileTools =
         container.read(fileToolHostAdaptersForGroupProvider(groupId));
-    final runtimeRegistry = buildDefaultToolRuntimeRegistry(
+    final chatRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
       skillRuntimeService: hostServices.skillRuntimeService,
       appSettingsRepository: settingsRepository,
@@ -295,6 +372,37 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
           : CreateArtifactToolHandler.withPublisher(publisher),
       applicationPublisher: publisher,
       deepWikiStructureHandler: deepWikiHandler,
+      delegateAssistantTaskHandler: !assistantHome
+          ? null
+          : DelegateAssistantTaskToolHandler(
+              ownsExecution: ownsTaskExecution,
+              delegate: submitAssistantTask,
+            ),
+      continueAssistantTaskHandler: !assistantHome
+          ? null
+          : ContinueAssistantTaskToolHandler(
+              ownsExecution: ownsTaskExecution,
+              delegate: submitAssistantTask,
+            ),
+      listAssistantTasksHandler: !assistantHome
+          ? null
+          : ListAssistantTasksToolHandler(
+              ownsExecution: ownsTaskExecution,
+              list: ({required limit}) async => [
+                for (final item in await assistant.list(limit: limit))
+                  AssistantTaskSummary(
+                      taskId: item.task.id,
+                      title: item.task.title,
+                      status: item.status.name),
+              ],
+            ),
+      updateAssistantPersonalityHandler:
+          !assistantHome || assistantProfile == null
+              ? null
+              : UpdateAssistantPersonalityToolHandler(
+                  store: assistantProfile,
+                  ownsExecution: ownsTaskExecution,
+                ),
       createPersonalTaskHandler: tasks == null || owner == null || groupId <= 0
           ? null
           : CreatePersonalTaskToolHandler(
@@ -354,6 +462,15 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
               },
             ),
     );
+    final runtimeRegistry = assistant?.isWorkerGroup(groupId) == true
+        ? ToolRuntimeRegistry(
+            handlers: const [
+              'web_search',
+              'fetch_webpage',
+              'ask_user_question',
+            ].map(chatRegistry.findHandler).whereType<ToolHandler>().toList(),
+          )
+        : chatRegistry;
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
       isDeepWikiAvailable: deepWikiHandler?.isAvailable,
@@ -452,6 +569,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     chatService: ChatService(llm: createModelServices().llm),
     createTurnHarness: createTurnHarness,
     personalTaskService: personalTaskService,
+    assistantTaskService: assistant,
+    assistantProfileStore: assistantProfile,
   );
 }
 

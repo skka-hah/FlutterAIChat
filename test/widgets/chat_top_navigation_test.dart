@@ -10,8 +10,11 @@ import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
+import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/assistant_settings_sheet.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
@@ -74,6 +77,7 @@ Future<ProviderContainer> _pump(
   bool debug = false,
   bool failOnce = false,
   bool showFiles = false,
+  int? assistantHomeId,
   double width = 390,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -89,6 +93,8 @@ Future<ProviderContainer> _pump(
   final scope = ProviderContainer(overrides: [
     sharedPreferencesProvider.overrideWithValue(preferences),
     appSettingsRepositoryProvider.overrideWithValue(repository),
+    if (assistantHomeId != null)
+      databaseProvider.overrideWithValue(WebChatStorage(preferences)),
     contextWindowSnapshotProvider
         .overrideWith((_) async => const ContextWindowSnapshot(
               modelName: 'sonnet',
@@ -111,21 +117,30 @@ Future<ProviderContainer> _pump(
     container: scope,
     child: MaterialApp(
       theme: dark ? AppTheme.dark() : AppTheme.light(),
-      home: Scaffold(
-          body: Consumer(
-              builder: (context, ref, _) => Column(children: [
-                    ChatTopNavigation(
-                      scrollController: ref.watch(scrollControllerProvider),
-                      onMenuPressed: () {},
-                      onNewChatPressed: () {},
-                      onConversationFilesPressed: showFiles ? () {} : null,
-                      onDebugCasesPressed: debug ? () {} : null,
-                    ),
-                    TextField(
-                      controller: ref.watch(textControllerProvider),
-                      focusNode: ref.watch(focusNodeProvider),
-                    ),
-                  ]))),
+      home: Scaffold(body: Consumer(builder: (context, ref, _) {
+        final isAssistant = assistantHomeId != null &&
+            ref.watch(currentGroupProvider)?.id == assistantHomeId;
+        return Column(children: [
+          ChatTopNavigation(
+            scrollController: ref.watch(scrollControllerProvider),
+            onMenuPressed: () {},
+            onNewChatPressed: () {},
+            onAssistantSettingsPressed: isAssistant
+                ? () => showAssistantSettingsSheet(
+                      context,
+                      store: _AssistantProfileFixture(),
+                      canWrite: () => true,
+                    )
+                : null,
+            onConversationFilesPressed: showFiles ? () {} : null,
+            onDebugCasesPressed: debug ? () {} : null,
+          ),
+          TextField(
+            controller: ref.watch(textControllerProvider),
+            focusNode: ref.watch(focusNodeProvider),
+          ),
+        ]);
+      })),
     ),
   ));
   await tester.pumpAndSettle();
@@ -145,6 +160,50 @@ Future<void> _tapEffortEnd(WidgetTester tester, {required bool high}) async {
 }
 
 void main() {
+  testWidgets('assistant model changes only its persisted session runtime',
+      (tester) async {
+    final scope = await _pump(tester,
+        group: ChatGroup(id: 7, title: '个人助手'),
+        assistantHomeId: 7,
+        runtime: SessionRuntimeConfig(
+          groupId: 7,
+          providerId: 'claude',
+          modelId: 'sonnet',
+          providerStyle: ChatTurnProviderStyle.anthropicMessages,
+        ));
+    final repository = scope.read(appSettingsRepositoryProvider);
+    final previous = await repository.getSelectionState();
+    final avatar = find.byKey(const ValueKey('header-assistant-avatar'));
+    final settings =
+        find.byKey(const ValueKey('header-assistant-settings-button'));
+    expect(avatar, findsOneWidget);
+    expect(_picker, findsNothing);
+    await _tap(tester, settings);
+    await _tap(tester, find.byKey(const ValueKey('assistant-settings-model')));
+    await _tap(tester, find.text('pro'));
+
+    final after = await repository.getSelectionState();
+    expect(after.selectedProviderId, previous.selectedProviderId);
+    expect(after.selectedModelId, previous.selectedModelId);
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.modelId, 'pro');
+    expect(
+        (await scope.read(databaseProvider).getSessionRuntimeConfigByGroup(7))
+            ?.modelId,
+        'pro');
+    expect(await scope.read(databaseProvider).getSessionRuntimeConfigByGroup(8),
+        isNull);
+
+    await _tap(tester, find.text('取消'));
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 8, title: '普通聊天');
+    scope.read(currentSessionRuntimeConfigProvider.notifier).state = null;
+    await tester.pumpAndSettle();
+    expect(avatar, findsNothing);
+    expect(settings, findsNothing);
+    expect(_picker, findsOneWidget);
+    expect(find.text('sonnet'), findsOneWidget);
+  });
+
   testWidgets(
       'the file action leaves room for the centered model at 320 pixels',
       (tester) async {
@@ -641,4 +700,10 @@ void main() {
     await _tap(tester, _picker);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _AssistantProfileFixture extends AssistantProfileStore {
+  @override
+  Future<AssistantProfile> read() async =>
+      const AssistantProfile(text: '先回答重点。', revision: 'base');
 }

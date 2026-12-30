@@ -2,6 +2,8 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_picker_service.dart';
 import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
+import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
@@ -39,6 +41,8 @@ class AppRuntime {
     required this.chatService,
     required this.createTurnHarness,
     this.personalTaskService,
+    this.assistantTaskService,
+    this.assistantProfileStore,
   });
 
   final SharedPreferences sharedPreferences;
@@ -62,6 +66,12 @@ class AppRuntime {
 
   /// Local task scheduling and card editing on supported Android hosts.
   final PersonalTaskService? personalTaskService;
+
+  /// Unified assistant and its local execution conversations.
+  final AssistantTaskService? assistantTaskService;
+
+  /// File-backed personality settings for the dedicated assistant.
+  final AssistantProfileStore? assistantProfileStore;
 
   /// Builds the execution graph after a run acquires an execution slot.
   final TurnHarness Function(int groupId) createTurnHarness;

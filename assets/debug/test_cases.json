@@ -1074,6 +1074,60 @@
       }
     },
     {
+      "id": "assistant-delegate-public-research",
+      "group": "skills",
+      "title": "个人助手交办公开资料调研",
+      "summary": "从侧栏打开个人助手发出请求，查任务回执和独立执行对话。执行期间发普通问题，完成后从通知定位到调研答复。",
+      "prompt": "帮我查 Dart 官方文档里的 records 和 patterns，弄清两者有什么区别，给我一份带来源的短对比。查完告诉我，我先跟你聊别的。",
+      "tags": ["assistant", "delegation", "assistant-home"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:delegate_assistant_task:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "assistant-direct-answer-control",
+      "group": "skills",
+      "title": "个人助手直接回答简短问题",
+      "summary": "在工作任务执行期间从个人助手发出，确认答复直接返回，任务目录没有新增项目。",
+      "prompt": "顺便问一句，72 除以 9 是多少？",
+      "tags": ["assistant", "control", "assistant-home"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["finalAnswer"],
+        "mustNotContainEvents": ["toolResult", "toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "assistant-continue-previous-research",
+      "group": "skills",
+      "title": "在个人助手接续之前的调研",
+      "summary": "在已接受 Dart 调研的原助手会话发出，确认任务数不变，原执行对话收到补充并保留上轮资料。",
+      "prompt": "刚才的 Dart 对比再补一个小例子，说明怎么用 pattern 读取 record 的两个字段。",
+      "tags": ["assistant", "follow-up", "assistant-home"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:continue_assistant_task:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "chat-create-text-task",
       "group": "skills",
       "title": "从对话安排一次文本任务",

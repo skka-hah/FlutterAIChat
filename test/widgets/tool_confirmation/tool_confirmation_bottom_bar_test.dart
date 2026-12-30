@@ -186,6 +186,53 @@ void main() {
       confirmation.complete();
       await tester.pumpAndSettle();
     });
+
+    testWidgets('personality approval shows full text in a scrollable review',
+        (tester) async {
+      final text = '  # 工作偏好\n${'优先给出依据。\n' * 65}  ';
+      var approved = 0;
+      await _openProposal(
+        tester,
+        tool: 'update_assistant_personality',
+        arguments: {'text': text, 'expectedRevision': 'base-revision'},
+        confirm: () => approved++,
+      );
+
+      expect(find.text('更新助手人格'), findsOneWidget);
+      expect(find.widgetWithText(SelectableText, text), findsOneWidget);
+      final review = find.byKey(const ValueKey('assistant-personality-review'));
+      final scrollables =
+          find.descendant(of: review, matching: find.byType(Scrollable));
+      expect(
+          tester
+              .state<ScrollableState>(scrollables.first)
+              .position
+              .maxScrollExtent,
+          greaterThan(0));
+      expect(find.text('base-revision'), findsNothing);
+      expect(find.textContaining('始终允许'), findsNothing);
+      expect(approved, 0);
+
+      await tester.tap(find.text('确认保存'));
+      expect(approved, 1);
+    });
+
+    testWidgets('clearing a personality has its own confirmation label',
+        (tester) async {
+      var denied = false;
+      await _openProposal(
+        tester,
+        tool: 'update_assistant_personality',
+        arguments: const {'text': '', 'expectedRevision': 'base-revision'},
+        deny: () => denied = true,
+      );
+
+      expect(find.text('保存后将清空助手人格。'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '确认清空'), findsOneWidget);
+      expect(find.textContaining('始终允许'), findsNothing);
+      await tester.tap(find.text('拒绝'));
+      expect(denied, isTrue);
+    });
   });
 }
 

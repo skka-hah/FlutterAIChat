@@ -5,6 +5,7 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,6 +14,7 @@ import '../models/chat_message.dart';
 import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
 import '../pages/artifact_library_page.dart';
+import '../providers/assistant_task_providers.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_list_placement_provider.dart';
@@ -64,10 +66,32 @@ enum _TaskFilter {
 class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   final _search = TextEditingController();
   bool _showArchive = false;
+  bool _openingAssistant = false;
   _TaskFilter _filter = _TaskFilter.recent;
 
   void _close() {
     if (!widget.persistent) Scaffold.maybeOf(context)?.closeDrawer();
+  }
+
+  Future<void> _openAssistant() async {
+    if (_openingAssistant) return;
+    _openingAssistant = true;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final navigator = ref.read(assistantTaskNavigatorProvider);
+      _close();
+      if (await navigator.openHome()) return;
+    } catch (_) {
+      // A failed selection leaves the current conversation available.
+    } finally {
+      _openingAssistant = false;
+    }
+    if (messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('暂时无法打开个人助手'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
   }
 
   Future<void> _openResult(ChatGroup group, int messageId) async {
@@ -96,7 +120,14 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
 
   @override
   Widget build(BuildContext context) {
-    final groups = ref.watch(groupsProvider);
+    final allGroups = ref.watch(groupsProvider);
+    final assistantAvailable = ref.watch(
+        assistantTaskServiceProvider.select((service) => service != null));
+    final assistantHomeId =
+        assistantAvailable ? ref.watch(assistantHomeGroupIdProvider) : null;
+    final groups = assistantHomeId == null
+        ? allGroups
+        : allGroups.where((group) => group.id != assistantHomeId).toList();
     final currentGroup = ref.watch(currentGroupProvider);
     final isLocalBackend = currentGroup?.isLocal == true;
     final currentRuntime = ref.watch(currentSessionRuntimeConfigProvider);
@@ -156,6 +187,16 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
               ),
             ),
           ),
+          if (assistantAvailable)
+            Padding(
+              padding:
+                  EdgeInsets.fromLTRB(spacing.md, 0, spacing.md, spacing.sm),
+              child: _AssistantDrawerEntry(
+                selected: assistantHomeId != null &&
+                    currentGroup?.id == assistantHomeId,
+                onOpen: _openAssistant,
+              ),
+            ),
           Expanded(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
@@ -491,6 +532,55 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
       return 'GPT';
     }
     return null;
+  }
+}
+
+class _AssistantDrawerEntry extends StatelessWidget {
+  const _AssistantDrawerEntry({
+    required this.selected,
+    required this.onOpen,
+  });
+
+  final bool selected;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final border = BorderRadius.circular(spec.core.radius.lg);
+    return Material(
+      color: selected ? spec.userBubbleSurface : Colors.transparent,
+      borderRadius: border,
+      animationDuration: context.motionDuration(spec.core.motion.quick),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: InkWell(
+          key: const ValueKey('drawer-assistant-home'),
+          borderRadius: border,
+          onTap: onOpen,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: Padding(
+              padding:
+                  EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
+              child: Row(spacing: gap.sm, children: [
+                Icon(CupertinoIcons.person_crop_circle,
+                    color: selected
+                        ? spec.semantic.interaction.focus
+                        : spec.secondaryText,
+                    size: 18),
+                Expanded(
+                  child: Text('个人助手',
+                      style: context.uiType(15, weight: FontWeight.w600)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

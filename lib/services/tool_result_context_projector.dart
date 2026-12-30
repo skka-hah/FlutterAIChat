@@ -40,6 +40,13 @@ class ToolResultContextProjector {
         _projectArtifactGuideline(result),
       'create_application' => _projectApplication(result),
       'create_personal_task' => _projectPersonalTask(result),
+      'delegate_assistant_task' ||
+      'continue_assistant_task' =>
+        _projectAssistantTaskReceipt(result),
+      'list_assistant_tasks' => _projectAssistantTaskList(result),
+      'update_assistant_personality' => result.data['profileUpdated'] == true
+          ? 'The assistant personality profile was saved.'
+          : null,
       'create_skill' => _projectCreatedSkill(result),
       'delegate_readonly' => _projectDelegation(result),
       'deepwiki_read_structure' => _projectDeepWikiStructure(result),
@@ -197,6 +204,41 @@ class ToolResultContextProjector {
     if (receipt == null) return null;
     return '$receipt\nEarliest start (UTC): ${runAt.toIso8601String()}\n'
         'Start window ends (UTC): ${expiresAt.toIso8601String()}';
+  }
+
+  String? _projectAssistantTaskReceipt(ToolResult result) {
+    final taskId = result.data['taskId'];
+    final title = _boundedText(result.data['title'], 120);
+    final queued = result.data['queued'];
+    if (taskId is! int || taskId <= 0 || title == null || queued is! bool) {
+      return null;
+    }
+    final acceptance = queued
+        ? 'Assignment accepted into the task queue.'
+        : 'Assignment accepted.';
+    return '$acceptance Execution status is not confirmed by this receipt.\n'
+        'taskId: $taskId\nTask title: ${jsonEncode(title)}';
+  }
+
+  String? _projectAssistantTaskList(ToolResult result) {
+    final tasks = result.data['tasks'];
+    if (tasks is! List) return null;
+    final entries = <String>[];
+    for (final task in tasks.take(20).whereType<Map>()) {
+      final taskId = task['taskId'];
+      final title = _boundedText(task['title'], 120);
+      final status = _boundedText(task['status'], 64);
+      if (taskId is! int || taskId <= 0 || title == null || status == null) {
+        continue;
+      }
+      entries.add(
+        'taskId: $taskId, title: ${jsonEncode(title)}, status: ${jsonEncode(status)}',
+      );
+    }
+    return entries.isEmpty
+        ? 'No recent assistant tasks were returned.'
+        : 'Recent assistant tasks in this home (bounded list):\n'
+            '${entries.join('\n')}';
   }
 
   String? _projectCreatedSkill(ToolResult result) {
@@ -738,6 +780,9 @@ class ToolResultContextProjector {
         'Read the current file before retrying the change.',
       ('Edit', 'old_string_not_found' || 'ambiguous_old_string') =>
         'Read the current text and select a unique old_string.',
+      ('update_assistant_personality', 'assistant_personality_conflict') =>
+        'The profile changed after this proposal. Review the current profile '
+            'in a fresh turn before making a new proposal.',
       _ => null,
     };
     return [

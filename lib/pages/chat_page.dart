@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bootstrap/app_bootstrap_state.dart';
+import '../providers/assistant_task_providers.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
@@ -18,6 +19,7 @@ import '../providers/pending_decision_providers.dart'
 import '../providers/personal_task_chat_delivery_provider.dart';
 import '../providers/task_notifications.dart';
 import '../widgets/animations/action_mark.dart';
+import '../widgets/assistant_settings_sheet.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
@@ -56,6 +58,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _didScheduleBootstrapReadyLoad = false;
   bool _initialHistorySettled = false;
   bool _sidebarOpen = true;
+  bool _openingAssistantSettings = false;
   VoidCallback? _releaseReaderSurface;
   late final AppLifecycleListener _noticeLifecycle;
 
@@ -98,6 +101,61 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   void _openHistory() => _scaffoldKey.currentState?.openDrawer();
 
+  Future<void> _openAssistantSettings(int groupId) async {
+    final store = ref.read(assistantProfileStoreProvider);
+    final origin = ModalRoute.of(context);
+    bool ownsSession() =>
+        mounted &&
+        ref.read(currentGroupProvider)?.id == groupId &&
+        ref.read(assistantHomeGroupIdProvider) == groupId;
+    if (store == null ||
+        _openingAssistantSettings ||
+        origin?.isCurrent == false ||
+        !ownsSession()) {
+      return;
+    }
+    _openingAssistantSettings = true;
+    final messenger = ScaffoldMessenger.of(context);
+    final editor = ref.read(textControllerProvider);
+    final draft = editor.value;
+    final focus = ref.read(focusNodeProvider);
+    final platform = Theme.of(context).platform;
+    final mobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final restoreFocus =
+        focus.hasFocus && (!mobile || View.of(context).viewInsets.bottom > 0);
+    if (focus.hasFocus) focus.unfocus();
+    bool sameSurface() => ownsSession() && (origin?.isCurrent ?? true);
+    try {
+      final taskId = await showAssistantSettingsSheet(
+        context,
+        store: store,
+        canWrite: ownsSession,
+      );
+      if (taskId == null || !sameSurface()) return;
+      if (await ref.read(assistantTaskNavigatorProvider).openTask(taskId)) {
+        return;
+      }
+    } catch (_) {
+      // Leave the assistant open if the task target is unavailable.
+    } finally {
+      _openingAssistantSettings = false;
+      if (restoreFocus &&
+          sameSurface() &&
+          identical(ref.read(textControllerProvider), editor) &&
+          editor.text == draft.text) {
+        if (draft.selection.isValid) editor.selection = draft.selection;
+        focus.requestFocus();
+      }
+    }
+    if (sameSurface() && messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('暂时无法打开助手任务'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
   Future<void> _restoreTaskNotices() async {
     await ref.read(inAppTaskNoticesProvider.notifier).reconcile();
     if (!mounted) return;
@@ -135,6 +193,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
     final selectedGroup = ref.watch(currentGroupProvider);
     final selectedGroupId = selectedGroup?.id;
+    final isAssistantHome = selectedGroupId != null &&
+        selectedGroup?.isLocal == true &&
+        selectedGroupId == ref.watch(assistantHomeGroupIdProvider);
+    if (isAssistantHome) {
+      ref.listen(modelPickerRequestProvider(selectedGroupId), (_, __) {
+        unawaited(_openAssistantSettings(selectedGroupId));
+      });
+    }
     final groupWithFiles = !isInitializing &&
             selectedGroupId != null &&
             selectedGroup?.isLocal == true &&
@@ -251,7 +317,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                   _initialHistorySettled)
                                 ChatHistorySwipe(
                                   onOpen: wide ? null : _openHistory,
-                                  child: const ChatMessageList(),
+                                  child: ChatMessageList(
+                                    isAssistantHome: isAssistantHome,
+                                  ),
                                 )
                               else
                                 const ChatMessageListSkeleton(),
@@ -472,6 +540,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           },
                           onNewChatPressed:
                               ref.read(chatControllerProvider).createNewGroup,
+                          onAssistantSettingsPressed: isAssistantHome
+                              ? () => _openAssistantSettings(selectedGroupId)
+                              : null,
                           onConversationFilesPressed: groupWithFiles == null
                               ? null
                               : () => showConversationFiles(

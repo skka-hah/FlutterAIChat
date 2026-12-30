@@ -58,6 +58,9 @@ void main() {
   test('a version 20 store keeps its conversations and can schedule tasks',
       () async {
     final groupId = await storage.insertGroup(ChatGroup(title: 'Existing'));
+    await db.execute('DROP TABLE assistant_task_requests');
+    await db.execute('DROP TABLE assistant_tasks');
+    await db.execute('DROP TABLE assistant_home');
     await db.execute('DROP TABLE personal_tasks');
     await db.setVersion(20);
     await db.close();
@@ -66,7 +69,7 @@ void main() {
     db = await storage.database;
     repository = PersonalTaskRepository(storage);
 
-    expect(await db.getVersion(), 23);
+    expect(await db.getVersion(), 24);
     expect((await storage.getGroupById(groupId))?.title, 'Existing');
     expect(await repository.list(now: _runAt), isEmpty);
     final task = await plan();
@@ -90,6 +93,9 @@ void main() {
   test('adds creation identities without modifying a version 21 plan',
       () async {
     final original = await plan();
+    await db.execute('DROP TABLE assistant_task_requests');
+    await db.execute('DROP TABLE assistant_tasks');
+    await db.execute('DROP TABLE assistant_home');
     await db.execute('DROP INDEX idx_personal_tasks_request');
     await db.execute('ALTER TABLE personal_tasks DROP COLUMN request_key');
     await db.execute('ALTER TABLE personal_tasks DROP COLUMN result_turn_id');
@@ -110,7 +116,7 @@ void main() {
       requestId: '2:3',
     );
     expect(saved.id, isNot(original.id));
-    expect(await db.getVersion(), 23);
+    expect(await db.getVersion(), 24);
   });
 
   test('one chat step persists only one exact task plan', () async {

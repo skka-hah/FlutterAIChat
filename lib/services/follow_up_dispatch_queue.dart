@@ -53,7 +53,8 @@ class PendingFollowUpRequest {
       stage == FollowUpStage.waiting || stage == FollowUpStage.queued;
 
   /// Only pending next-turn input can be redirected to this turn.
-  bool get canPromote => stage == FollowUpStage.queued;
+  bool get canPromote =>
+      stage == FollowUpStage.queued && request.assistantRequestId == null;
 }
 
 /// In-memory pending input and receipts. Only the owning execution writes

@@ -138,6 +138,8 @@ bash scripts/build_web_release.sh
 - `AskUserQuestion` is an interaction-style tool: persist structured results in `ChatTurnStep.resultJson` and replay them through transcript/context, but do not route it through generic tool execution.
 
 - Keep accepted follow-ups distinct from pending, cancelled and recovered drafts. Recover interrupted work into an editable draft and never replay an external action on startup.
+- Keep the Android Standard personal assistant's source steps and local execution turns separately bound. Scope continuations to its saved tasks and tool policy. Opening the assistant, a receipt or a task must never submit input. Never replay an abandoned handoff on startup.
+- Treat the personal assistant's personality file as additive preferences for its home conversation. Keep it out of delegated execution and generic agent file access. Model edits require per-call confirmation bound to the reviewed file revision.
 - Record in-app task notices from durable local records. Keep a covered chat unread and route a tapped notice to its exact owning conversation and saved result or interaction. Merely viewing a notice never grants approval.
 - Pair each provider call with its own outcome. An unexecuted call closes the transcript without claiming execution. Only a verified, explicitly requested output-only delivery may finish without an extra text round.
 
