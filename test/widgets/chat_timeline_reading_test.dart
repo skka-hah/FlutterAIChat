@@ -44,7 +44,13 @@ $code
 
 ${'More details about the schedule.\n\n' * 40}''';
 
-  for (final mode in ['live', 'reopened', 'reduced motion']) {
+  for (final mode in [
+    'live',
+    'reopened',
+    'reduced motion',
+    'motion changed while streaming',
+    'motion changed after completion',
+  ]) {
     testWidgets('reading $mode preserves code wrapping and the visible table',
         (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -62,7 +68,7 @@ ${'More details about the schedule.\n\n' * 40}''';
           scope.read(selectedRuntimeStreamingPreviewNotifierProvider);
       final send = scope.read(selectedChatSendNotifierProvider);
       messages.setMessages([question]);
-      void start() {
+      void stream(String text) {
         send.update(phase: ChatSendPhase.streamingResponse, isGenerating: true);
         preview.state = RuntimeStreamingPreviewState(messages: [
           RuntimeStreamingPreviewMessage(
@@ -75,26 +81,34 @@ ${'More details about the schedule.\n\n' * 40}''';
                 blockType: StreamingContentBlockType.text,
                 createdAt: time,
                 updatedAt: time,
-                text: body,
+                text: text,
               ),
             ],
           ),
         ]);
       }
 
-      if (mode == 'reopened') start();
+      if (mode == 'reopened') stream(body);
+      final dispatcher = tester.platformDispatcher;
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      const reduced = FakeAccessibilityFeatures(disableAnimations: true);
+      if (mode == 'reduced motion') {
+        dispatcher.accessibilityFeaturesTestValue = reduced;
+      }
       await tester.pumpWidget(UncontrolledProviderScope(
         container: scope,
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: MediaQuery(
-            data: MediaQueryData.fromView(tester.view)
-                .copyWith(disableAnimations: mode == 'reduced motion'),
-            child: const Scaffold(body: ChatMessageList()),
-          ),
+          home: const Scaffold(body: ChatMessageList()),
         ),
       ));
-      if (mode != 'reopened') start();
+      if (mode != 'reopened') {
+        // Seal the code before the table arrives, so reparenting the whole
+        // Markdown renderer would also lose the table's independent scroll.
+        stream(body.substring(0, body.indexOf('| Destination')));
+        await tester.pump();
+        stream(body);
+      }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       final answer = find.byType(FinalResponseBlock);
@@ -121,6 +135,18 @@ ${'More details about the schedule.\n\n' * 40}''';
         expect(find.byTooltip('开启自动换行'), findsOneWidget);
       }
 
+      Future<void> toggleMotion() async {
+        dispatcher.accessibilityFeaturesTestValue = reduced;
+        await tester.pump();
+        expectSamePosition();
+        dispatcher.clearAccessibilityFeaturesTestValue();
+        await tester.pump();
+        expectSamePosition();
+        await tester.pump(const Duration(milliseconds: 40));
+        expectSamePosition();
+      }
+
+      if (mode == 'motion changed while streaming') await toggleMotion();
       messages.addMessage(ChatMessage(
         id: 31,
         role: MessageRole.assistant,
@@ -138,6 +164,7 @@ ${'More details about the schedule.\n\n' * 40}''';
       await tester.pump();
       expect(tester.widget<FinalResponseBlock>(answer).isStreaming, isFalse);
       expectSamePosition();
+      if (mode == 'motion changed after completion') await toggleMotion();
 
       // Appending a row moves the tail anchor away from the previous answer.
       messages.addMessage(ChatMessage(

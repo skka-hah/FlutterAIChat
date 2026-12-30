@@ -1638,17 +1638,34 @@ void main() {
       );
       expect(animation.offsetY, 6);
       expect(animation.beginScale, 1);
+      final growth = find.byType(MessageGrowthAnimation);
+      final message = tester.element(find.text('新消息'));
+      double opacity() => tester
+          .widget<Opacity>(
+              find.descendant(of: growth, matching: find.byType(Opacity)).first)
+          .opacity;
+      void expectSettled() {
+        expect(tester.element(find.text('新消息')), same(message));
+        expect(opacity(), 1);
+        final transform = tester.widget<Transform>(
+            find.descendant(of: growth, matching: find.byType(Transform)).first);
+        expect(transform.transform.isIdentity(), isTrue);
+        expect(tester.hasRunningAnimations, isFalse);
+      }
+
       await tester.pump(const Duration(milliseconds: 40));
+      expect(opacity(), inExclusiveRange(0, 1));
       final dispatcher = tester.platformDispatcher;
       addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
       dispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures(disableAnimations: true);
       await tester.pump();
-      expect(find.byType(MessageGrowthAnimation), findsNothing);
+      expectSettled();
       dispatcher.clearAccessibilityFeaturesTestValue();
       await tester.pump();
-      expect(find.byType(MessageGrowthAnimation), findsNothing);
-      expect(find.text('新消息'), findsOneWidget);
+      expectSettled();
+      await tester.pump(const Duration(milliseconds: 40));
+      expectSettled();
     });
 
     testWidgets('scrolling to a missed live append never replays its entrance',

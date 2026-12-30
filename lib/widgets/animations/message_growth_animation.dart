@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Message growth animation - messages "grow" into view rather than suddenly appear.
-///
-/// Combines fade, slide, and scale for a natural appearance that matches
-/// the rhythm of conversation. Based on Claude's message appearance pattern.
-class MessageGrowthAnimation extends StatelessWidget {
+/// One entrance that keeps its child mounted when reduced motion takes over.
+class MessageGrowthAnimation extends StatefulWidget {
   final Widget child;
   final Duration? duration;
   final Curve? curve;
@@ -21,25 +18,52 @@ class MessageGrowthAnimation extends StatelessWidget {
   });
 
   @override
+  State<MessageGrowthAnimation> createState() => _MessageGrowthAnimationState();
+}
+
+class _MessageGrowthAnimationState extends State<MessageGrowthAnimation>
+    with SingleTickerProviderStateMixin {
+  late final _progress = AnimationController(
+    vsync: this,
+    duration: widget.duration ?? const Duration(milliseconds: 300),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _progress.value = 1;
+    } else if (_progress.isDismissed) {
+      _progress.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      duration: duration ?? const Duration(milliseconds: 300),
-      tween: Tween(begin: 0.0, end: 1.0),
-      curve: curve ?? Curves.easeOutCubic,
-      builder: (context, value, child) {
+    return AnimatedBuilder(
+      animation: _progress,
+      builder: (context, child) {
+        final value =
+            (widget.curve ?? Curves.easeOutCubic).transform(_progress.value);
         return Opacity(
           opacity: value,
           child: Transform.translate(
-            offset: Offset(0, offsetY * (1 - value)),
+            offset: Offset(0, widget.offsetY * (1 - value)),
             child: Transform.scale(
-              scale: beginScale + ((1 - beginScale) * value),
+              scale: widget.beginScale + ((1 - widget.beginScale) * value),
               alignment: Alignment.topCenter,
               child: child,
             ),
           ),
         );
       },
-      child: child,
+      child: widget.child,
     );
   }
 }

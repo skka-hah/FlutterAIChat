@@ -591,13 +591,10 @@ class _RowEntrance extends StatefulWidget {
 }
 
 class _RowEntranceState extends State<_RowEntrance> {
-  late bool _animate = widget.animateOnMount;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) _animate = false;
-  }
+  // Keep this mount decision fixed. A running entrance settles in place if
+  // reduced motion turns on; removing its wrapper would remount the answer.
+  late final _animate =
+      widget.animateOnMount && !MediaQuery.disableAnimationsOf(context);
 
   @override
   Widget build(BuildContext context) {
