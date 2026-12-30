@@ -199,6 +199,10 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
             initialValue: draft.otherTextByQuestionId[question.id],
             minLines: 1,
             maxLines: 4,
+            // When the keyboard rises, reveal the action row with the caret.
+            scrollPadding: EdgeInsets.all(spacing.xl).copyWith(
+              bottom: spacing.xl + spacing.sm + kMinInteractiveDimension,
+            ),
             enabled: !_submitting,
             style: context.uiType(15),
             onChanged: (value) {

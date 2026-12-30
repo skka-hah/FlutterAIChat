@@ -89,6 +89,7 @@ class PendingDecisionPanel extends ConsumerStatefulWidget {
 class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   final _focusNode = FocusNode();
   final _panel = GlobalKey();
+  final _viewport = GlobalKey();
   late final AppLifecycleListener _lifecycle;
   int? _groupId;
   Object? _selection;
@@ -131,8 +132,6 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   }
 
   DecisionSubmission _submissionFor(Object request) {
-    _submissions
-        .removeWhere((key, value) => key != request && value.action == null);
     return _submissions[request] ??
         DecisionSubmission((submission) {
           if (!mounted) return;
@@ -253,6 +252,18 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     }
     final visible = ref.watch(pendingDecisionExpandedProvider);
     final batches = ref.watch(pendingDecisionBatchesProvider);
+    // Reconnecting may reuse the same display key. The controller accepts
+    // only the live reference, so never carry a busy state to a replacement.
+    Object identity(PendingDecisionBatch item) => (
+          groupId,
+          item.key,
+          item.backend?.reference,
+          item.confirmation?.invocation.stepId
+        );
+    // The panel may close or browse another question while a request fails.
+    // Retain its recovery actions until the owning request actually leaves.
+    _submissions.removeWhere((key, value) =>
+        value.action == null && !batches.any((item) => identity(item) == key));
     _offered.retainAll(batches.map((batch) => batch.key));
     if (!visible || batches.isEmpty) {
       _automaticOpen = false;
@@ -303,14 +314,6 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final duration = context.motionDuration(motion.quick);
     final corners = BorderRadius.circular(spec.core.radius.lg + gap.md);
     final primaryFocus = FocusManager.instance.primaryFocus;
-    // Reconnecting may reuse the same display key. The controller accepts
-    // only the live reference, so never carry a busy state to a replacement.
-    Object identity(PendingDecisionBatch item) => (
-          groupId,
-          item.key,
-          item.backend?.reference,
-          item.confirmation?.invocation.stepId
-        );
     final request = identity(batch);
     final body = Listener(
       onPointerUp: _recordRelease,
@@ -319,6 +322,33 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     );
     Widget buildPanel(BuildContext context, Widget Function(Widget) handle,
         VoidCallback collapse, bool moving) {
+      final editing = moving &&
+          _focusNode.hasFocus &&
+          FocusManager.instance.primaryFocus?.context
+                  ?.findAncestorWidgetOfExactType<EditableText>() !=
+              null;
+      // Bypass AnimatedSize in reduced motion. Reparent the same viewport
+      // when the setting changes so the cursor and scroll position survive.
+      final viewport = KeyedSubtree(
+        key: _viewport,
+        child: SingleChildScrollView(
+          primary: false,
+          key: ValueKey((request, withinBatch)),
+          padding: EdgeInsets.only(
+            left: gap.lg,
+            right: gap.lg,
+            top: gap.xs,
+            bottom: total > 1 ? 0 : gap.xs,
+          ),
+          child: _DecisionTransition(
+            opening: opening,
+            direction: _direction,
+            moving: moving,
+            editing: editing,
+            child: body,
+          ),
+        ),
+      );
       final content = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -330,39 +360,14 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
             collapse: collapse,
           )),
           Flexible(
-            child: SingleChildScrollView(
-              primary: false,
-              key: ValueKey((request, withinBatch)),
-              padding: EdgeInsets.only(
-                left: gap.lg,
-                right: gap.lg,
-                top: gap.xs,
-                bottom: total > 1 ? 0 : gap.xs,
-              ),
-              child: TweenAnimationBuilder<double>(
-                duration: duration,
-                curve: motion.easeOut,
-                // The panel owns initial entry. Fade and guard only when
-                // replacing a decision that could still be tapped.
-                tween: Tween(begin: opening ? 1 : 0, end: 1),
-                builder: (context, value, child) => Transform.translate(
-                  offset: Offset(_direction * gap.md * (1 - value), 0),
-                  // A second tap on the previous item must never confirm a
-                  // permission that is still fading into view.
-                  child: AbsorbPointer(
-                    absorbing: moving || value < 1,
-                    child: ExcludeFocus(
-                      excluding: moving || value < 1,
-                      child: ExcludeSemantics(
-                        excluding: moving || value < 1,
-                        child: Opacity(opacity: value, child: child),
-                      ),
-                    ),
+            child: duration == Duration.zero
+                ? viewport
+                : AnimatedSize(
+                    duration: duration,
+                    curve: motion.easeOut,
+                    alignment: Alignment.topCenter,
+                    child: viewport,
                   ),
-                ),
-                child: body,
-              ),
-            ),
           ),
           if (total > 1) ...[
             SizedBox(height: gap.xs),
@@ -374,6 +379,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
                   color: spec.structuredSurface,
                 ),
                 child: AnimatedAlign(
+                  key: ValueKey(duration == Duration.zero),
                   alignment: Alignment(page * 2 / (total - 1) - 1, 0),
                   duration: duration,
                   curve: motion.easeOut,
@@ -481,7 +487,11 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 550,
-              maxHeight: maxHeight > 450 ? maxHeight * .78 : maxHeight,
+              // Follow the keyboard continuously. A single inset pixel at
+              // the compact threshold must never expose 99 extra pixels.
+              maxHeight: maxHeight <= 450
+                  ? maxHeight
+                  : (maxHeight * .78).clamp(450, maxHeight),
             ),
             child: NotificationListener<SizeChangedLayoutNotification>(
               onNotification: (notification) {
@@ -549,6 +559,77 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
         confirmation.message,
         trustTool: true,
       ),
+    );
+  }
+}
+
+// A new scroll view owns each decision. Its first mount either accompanies
+// panel entry or replaces a previous item that could still be tapped.
+class _DecisionTransition extends StatefulWidget {
+  const _DecisionTransition({
+    required this.opening,
+    required this.direction,
+    required this.moving,
+    required this.editing,
+    required this.child,
+  });
+
+  final bool opening;
+  final int direction;
+  final bool moving;
+  final bool editing;
+  final Widget child;
+
+  @override
+  State<_DecisionTransition> createState() => _DecisionTransitionState();
+}
+
+class _DecisionTransitionState extends State<_DecisionTransition>
+    with SingleTickerProviderStateMixin {
+  late final _progress =
+      AnimationController(vsync: this, value: widget.opening ? 1 : 0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _progress.value = 1;
+    } else if (_progress.isDismissed) {
+      _progress.duration = context.appThemeSpec.core.motion.quick;
+      _progress.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final core = context.appThemeSpec.core;
+    return AnimatedBuilder(
+      animation: _progress,
+      builder: (context, child) {
+        final value = core.motion.easeOut.transform(_progress.value);
+        final blocked = widget.moving || !_progress.isCompleted;
+        return Transform.translate(
+          offset: Offset(widget.direction * core.spacing.md * (1 - value), 0),
+          child: AbsorbPointer(
+            absorbing: blocked,
+            child: ExcludeFocus(
+              // A short drag must not dismiss the active keyboard.
+              excluding: blocked && !widget.editing,
+              child: ExcludeSemantics(
+                excluding: blocked,
+                child: Opacity(opacity: value, child: child),
+              ),
+            ),
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }
