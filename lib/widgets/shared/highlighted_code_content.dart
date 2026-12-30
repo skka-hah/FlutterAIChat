@@ -30,7 +30,8 @@ class HighlightedCodeContent extends StatelessWidget {
       padding: EdgeInsets.zero,
       textStyle: AppTypography.codeStyle(
         color: AppThemeSpec.of(context).markdown.codeForeground,
-        fontSize: fontSize,
+        // HighlightView builds RichText without inheriting the system scaler.
+        fontSize: MediaQuery.textScalerOf(context).scale(fontSize),
         height: lineHeight,
       ),
     );
