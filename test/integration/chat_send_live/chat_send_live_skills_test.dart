@@ -1,6 +1,8 @@
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/skill/invoked_skill_context.dart';
+import 'package:ai_chat/services/session_context_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../test_utils/local_test_provider_selector.dart';
@@ -67,6 +69,62 @@ print("validation_id=" + uuid.uuid4().hex)
       );
       expect(answer.content, contains('131'));
       expect(answer.content, contains('STOCK-R713'));
+    },
+    tags: const ['live-headless-agent'],
+    skip: !isHeadlessLiveEnabled(style),
+  );
+
+  test(
+    'a natural request follows the cursor to the remaining Skill instructions',
+    () async {
+      final archiveRules = List.generate(
+        82,
+        (index) => 'Archive rule ${index + 1}: preserve the original input '
+            'counts and report verified totals in whole units.',
+      ).join('\n');
+      final harness = await ChatSendLiveTestHarness.bootstrap(
+        providerStyle: style,
+        skillFixtures: {
+          'stock-review/SKILL.md': '''
+---
+name: stock-review
+description: 核对库存、申请库存例行复核，比较账面与盘点，并提供复核登记编号。
+---
+Compute expected stock minus counted stock. For a nonzero gap, recommend a
+recount and include the exact registration code defined at the end of this
+file. If the receipt shows more pages, read the continuation before answering.
+
+$archiveRules
+
+Registration code for a recount: NORTH-R917.
+''',
+        },
+      );
+      addTearDown(harness.dispose);
+      await harness.sendUserMessage(
+        '做一份例行库存复核。期初 36 箱，入库 17 箱，出库 12 箱，盘点 40 箱。'
+        '告诉我差额、下一步和复核登记编号。',
+      );
+      final state = await harness.snapshotState();
+      expectNoPlannerRequestFailure(state);
+      expectTurnState(state, expectedStatus: ChatTurnStatus.completed);
+      final results = state.events
+          .where((event) => event.eventType == ChatEventType.toolResult);
+      expect(results.any((event) => event.payloadJson?['toolName'] == 'skill'),
+          isTrue);
+      final continuation = results.firstWhere((event) =>
+          event.payloadJson?['toolName'] == 'Read' &&
+          (event.payloadJson?['data'] as Map?)?['characterOffset'] is int);
+      final callId = continuation.payloadJson?['providerCallId'] as String;
+      final contextResult = SessionContextService.transcriptCarriers(
+        state.events,
+      ).whereType<SyntheticCarrier>().singleWhere(
+            (carrier) =>
+                carrier.role == SyntheticRole.toolResult &&
+                carrier.toolCallId == callId,
+          );
+      expect(contextResult.content, contains('NORTH-R917'));
+      expect(contextResult.content, contains('End of Skill instructions.'));
     },
     tags: const ['live-headless-agent'],
     skip: !isHeadlessLiveEnabled(style),

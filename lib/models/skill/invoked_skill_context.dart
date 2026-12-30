@@ -1,4 +1,5 @@
 import 'skill_descriptor.dart';
+import 'skill_read_cursor.dart';
 
 /// Structured payload describing one skill that was explicitly invoked.
 class InvokedSkillContext {
@@ -29,6 +30,9 @@ class InvokedSkillContext {
   /// Original instruction body length before planner-visible truncation.
   final int? originalInstructionLength;
 
+  /// Exact next Read call when this activation exposed only part of the body.
+  final SkillReadCursor? readContinuation;
+
   const InvokedSkillContext({
     required this.skillId,
     required this.name,
@@ -38,6 +42,7 @@ class InvokedSkillContext {
     this.compatibility,
     this.instructionBodyTruncated = false,
     this.originalInstructionLength,
+    this.readContinuation,
   });
 
   /// Creates the same invocation payload for model and user entry points.
@@ -49,6 +54,14 @@ class InvokedSkillContext {
         baseDirectory: descriptor.skillRootPath,
         instructionBody: descriptor.bodyText,
         compatibility: descriptor.compatibility,
+        readContinuation: switch (descriptor.contentHash) {
+          final String hash => SkillReadCursor(
+              filePath: descriptor.entryFilePath,
+              characterOffset: descriptor.bodyOffset,
+              contentHash: hash,
+            ),
+          null => null,
+        },
       );
 
   /// Decodes an invocation stored in a turn seed or a successful tool result.
@@ -80,6 +93,8 @@ class InvokedSkillContext {
       originalInstructionLength: int.tryParse(
         payload['originalInstructionLength']?.toString() ?? '',
       ),
+      readContinuation:
+          SkillReadCursor.tryFromJson(payload[SkillReadCursor.payloadKey]),
     );
   }
 
@@ -96,6 +111,8 @@ class InvokedSkillContext {
         'instructionBodyTruncated': instructionBodyTruncated,
       if (originalInstructionLength != null)
         'originalInstructionLength': originalInstructionLength,
+      if (instructionBodyTruncated && readContinuation != null)
+        SkillReadCursor.payloadKey: readContinuation!.toJson(),
     };
   }
 }

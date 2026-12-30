@@ -22,6 +22,7 @@ import '../models/interaction/ask_user_question_request.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/interaction/ask_user_question_response.dart';
 import '../models/skill/invoked_skill_context.dart';
+import '../models/skill/skill_catalog_entry.dart';
 import '../models/skill/skill_read_receipt.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_invocation.dart';
@@ -170,6 +171,7 @@ class TurnHarness {
     required int groupId,
     required InvokedSkillContext skill,
     int? sourceMessageId,
+    SkillInvocationSource source = SkillInvocationSource.user,
   }) =>
       _eventRepository.appendUserMessage(
         turnId: turnId,
@@ -178,7 +180,7 @@ class TurnHarness {
         content: const InvokedSkillReminderBuilder().build(skill),
         extraPayloadJson: {
           InvokedSkillContext.explicitEventKey:
-              skill.toJson(includeInstructions: false),
+              SkillInvocationGuard.reminderPayload(skill, source),
           if (sourceMessageId != null) 'sourceMessageId': sourceMessageId,
         },
       );
@@ -528,6 +530,31 @@ class TurnHarness {
     final turnId = turn.id!;
     var failures = consecutiveFailures;
 
+    final runtime =
+        turn.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
+    final activeSkills =
+        runtime is Map ? runtime[SkillInvocationGuard.continuationKey] : null;
+    if (activeSkills is List) {
+      final existingEvents = await _eventRepository.listEventsByTurn(turnId);
+      const guard = SkillInvocationGuard();
+      for (final record in activeSkills.whereType<Map<String, dynamic>>()) {
+        final skill = InvokedSkillContext.tryFromJson(record);
+        if (config.run?.isCancellationRequested == true) return;
+        if (skill == null ||
+            guard.wasSkillInvoked(
+                events: existingEvents,
+                skillId: skill.skillId,
+                skillName: skill.name)) {
+          continue;
+        }
+        yield await _appendExplicitSkill(
+          turnId: turnId,
+          groupId: turn.groupId,
+          skill: skill,
+          source: SkillInvocationGuard.activationSource(record),
+        );
+      }
+    }
     final maxActiveDuration = _limits.maxActiveDuration;
     final activeClock = activeTime ??
         (maxActiveDuration == null ? null : (Stopwatch()..start()));
@@ -593,6 +620,7 @@ class TurnHarness {
           compactionResult: compaction,
           budget: budget,
           toolFailures: toolFailures,
+          transcript: transcript,
           config: config,
         );
         if (compactionRestart.boundaryEvent != null) {
@@ -1103,7 +1131,14 @@ class TurnHarness {
       final appendedEvents = <ChatEvent>[];
       for (final pendingEntry in pending) {
         for (final request in _flattenPendingRequests(pendingEntry.request)) {
-          final activation = await _explicitSkillParser?.parse(request.text);
+          final active = const SkillInvocationGuard()
+              .activeSkills([...existingEvents, ...appendedEvents]);
+          final activation = await _explicitSkillParser?.parse(
+            request.text,
+            activeSkills: active.values
+                .map(InvokedSkillContext.tryFromJson)
+                .whereType<InvokedSkillContext>(),
+          );
           final skill = activation?.invokedSkill;
           SkillReadReceipt? receipt;
           if (skill != null &&
@@ -1168,6 +1203,7 @@ class TurnHarness {
     required ActiveTurnCompactionApplyResult compactionResult,
     required WebLookupBudget budget,
     required ToolFailureGuard toolFailures,
+    required List<ChatEvent> transcript,
     required ChatConfig config,
   }) async {
     final continuationTurnId = await _turnRepository.createCompactionContinuation(
@@ -1182,7 +1218,7 @@ class TurnHarness {
         providerStyle: turn.providerStyle,
         modelName: turn.modelName,
         providerStateJson: _buildContinuationProviderState(
-            turn, compactionResult, budget, toolFailures),
+            turn, compactionResult, budget, toolFailures, transcript),
       ),
     );
     config.run?.bindContinuation(
@@ -1205,6 +1241,7 @@ class TurnHarness {
     ActiveTurnCompactionApplyResult result,
     WebLookupBudget budget,
     ToolFailureGuard toolFailures,
+    List<ChatEvent> transcript,
   ) {
     final runtimeContext =
         turn.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
@@ -1221,6 +1258,13 @@ class TurnHarness {
       context.remove(ToolFailureGuard.runtimeKey);
     } else {
       context[ToolFailureGuard.runtimeKey] = failures;
+    }
+    final activeSkills = const SkillInvocationGuard().activeSkills(transcript);
+    if (activeSkills.isEmpty) {
+      context.remove(SkillInvocationGuard.continuationKey);
+    } else {
+      context[SkillInvocationGuard.continuationKey] =
+          activeSkills.values.toList(growable: false);
     }
     // Keep the parent link even when the summary budget admits no updates.
     // A restart can interrupt the continuation before it emits any events.

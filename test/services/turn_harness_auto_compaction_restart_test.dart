@@ -13,6 +13,9 @@ import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/session/context_compaction_config.dart';
 import 'package:ai_chat/models/session/model_budget_profile.dart';
+import 'package:ai_chat/models/skill/bundled_skill.dart';
+import 'package:ai_chat/models/tool/tool_definition.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
@@ -26,10 +29,12 @@ import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
+import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -38,7 +43,14 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  test('keeps accepted changes across consecutive auto-compactions', () async {
+  Future<void> exerciseCompaction({bool withSkills = false}) async {
+    const explicitInstructions = 'EXPLICIT-SKILL-CONTINUITY-SENTINEL';
+    SharedPreferences.setMockInitialValues({});
+    final policy = ToolPolicyService(
+        repository: AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => null,
+    ));
     const change = '仅保留已正式发布的变化';
     final storage = DatabaseHelper(
       databaseName: 'turn_harness_auto_compaction_restart_test.db',
@@ -56,13 +68,21 @@ void main() {
         groupId: groupId,
         status: ChatTurnStatus.running,
         userInput: '先联网查 Claude 最新动态，再继续分析',
-        providerStateJson: const {
+        providerStateJson: {
           'runtime_context': {
             'seeded_user_messages': [
               {
                 'kind': 'start',
                 'text': '先联网查 Claude 最新动态，再继续分析',
                 'messageId': 42,
+                if (withSkills)
+                  'skillActivation': {
+                    'skillId': skillCreatorId,
+                    'name': skillCreatorId,
+                    'qualifiedPath': '/skills/builtin/skill-creator',
+                    'baseDirectory': '/skills/builtin/skill-creator',
+                    'instructionBody': explicitInstructions,
+                  },
               },
               {'kind': 'start', 'text': change, 'messageId': 43},
             ],
@@ -72,7 +92,7 @@ void main() {
     );
     final turn = (await turnRepository.getTurn(turnId))!;
 
-    final plannerService = _SequencedPlannerService([
+    final plannerService = _SequencedPlannerService(policy, [
       for (var i = 1; i <= 2; i++)
         ModelTurnDecision(
           toolCalls: [
@@ -109,12 +129,22 @@ void main() {
       chatStorage: storage,
       contextProjector: SessionContextProjector(),
       tokenBudgetService: _testTokenBudgetService(
-        maxContextTokens: 2000,
+        maxContextTokens: withSkills ? 2500 : 2000,
         reservedOutputTokens: 200,
         safetyMarginTokens: 100,
       ),
       summaryService: SessionSummaryService(
-        summaryGenerator: (_) async {
+        summaryGenerator: (messages) async {
+          if (withSkills) {
+            expect(
+              messages.map((message) => message.text).join('\n'),
+              allOf(
+                contains('Used Skill: $skillCreatorId.'),
+                isNot(contains(explicitInstructions)),
+                isNot(contains(_FakeDecisionToolCallExecutor.instructions)),
+              ),
+            );
+          }
           summaryCalls++;
           return '<summary>Current Work: continue researching Claude updates</summary>';
         },
@@ -135,6 +165,8 @@ void main() {
       ),
       decisionToolCallExecutor: _FakeDecisionToolCallExecutor(
         eventRepository: eventRepository,
+        turnRepository: turnRepository,
+        withSkills: withSkills,
       ),
       sessionContextService: sessionContextService,
       limits: const AgentLoopLimits(maxIterations: 4),
@@ -156,6 +188,8 @@ void main() {
     final turns = await turnRepository.getTurnsByGroup(groupId);
     expect(turns, hasLength(3));
     expect(summaryCalls, 2);
+    expect(turns.map((turn) => turn.toolCallCount), [1, 2, 2]);
+    expect(plannerService.seenIterations, [0, 1, 2]);
     expect(turns.first.id, turnId);
     expect(turns.first.stopReason, 'auto_compacted_continue');
     expect(turns.first.status, ChatTurnStatus.completed);
@@ -163,8 +197,20 @@ void main() {
     expect(turns.last.status, ChatTurnStatus.completed);
     final continued = await eventRepository.listEventsByTurn(turns.last.id!);
     expect(ChatEvent.firstInputMessageId(continued, groupId), 42);
-    expect(continued.where((e) => e.eventType == ChatEventType.userMessage),
-        isEmpty);
+    expect(
+      continued
+          .where((event) => event.eventType == ChatEventType.userMessage)
+          .map((event) => event.userMessageKind),
+      withSkills
+          ? List.filled(2, ChatEventUserMessageKind.systemReminder)
+          : isEmpty,
+    );
+    if (withSkills) {
+      expect(plannerService.skillCreatorDecisions,
+          List.filled(3, 'requireConfirmation'));
+      expect(plannerService.personalTaskDecisions,
+          ['blocked', 'autoRun', 'autoRun']);
+    }
     expect(turns.last.finalResponseText, '已基于压缩后的上下文继续完成分析。');
 
     expect(plannerService.seenTurnIds, hasLength(3));
@@ -172,11 +218,21 @@ void main() {
     expect(plannerService.seenTurnIds.last, isNot(turnId));
     for (final input in plannerService.capturedCarrierTexts) {
       expect(change.allMatches(input.join('\n')), hasLength(1));
+      if (withSkills) {
+        expect(explicitInstructions.allMatches(input.join('\n')), hasLength(1));
+      }
     }
 
     final continuationPlannerInput =
         plannerService.capturedCarrierTexts.last.join('\n');
     expect(continuationPlannerInput, contains('Current Work'));
+    if (withSkills) {
+      expect(
+        _FakeDecisionToolCallExecutor.instructions
+            .allMatches(continuationPlannerInput),
+        hasLength(1),
+      );
+    }
     expect(continuationPlannerInput,
         contains('https://example.com/claude-latest/1'));
     expect(continuationPlannerInput, isNot(contains('call_web_1')));
@@ -194,8 +250,10 @@ void main() {
     final summaryIndex =
         items.indexWhere((text) => text.contains('Current Work'));
     expect(summaryIndex, isNonNegative);
-    expect(items.where((text) => text == reminder), hasLength(1));
-    expect(items.indexOf(reminder), greaterThan(summaryIndex));
+    if (!withSkills) {
+      expect(items.where((text) => text == reminder), hasLength(1));
+      expect(items.indexOf(reminder), greaterThan(summaryIndex));
+    }
     expect(
       (await snapshotRepository.getLatestByGroup(groupId))!.summaryText,
       isNot(contains(reminder)),
@@ -217,6 +275,20 @@ void main() {
       config: ChatConfig(systemPrompt: ''),
     );
     expect(next.continuationReminder, isNull);
+    if (withSkills) {
+      final nextContext = next.plannerMessages.map((m) => m.text).join('\n');
+      expect(nextContext, isNot(contains(explicitInstructions)));
+      expect(
+        nextContext,
+        isNot(contains(_FakeDecisionToolCallExecutor.instructions)),
+      );
+    }
+    final independentAccess =
+        await policy.resolveToolAccess(const ToolDefinition(
+      name: 'create_skill',
+      requiredPreinstalledSkillId: skillCreatorId,
+    ));
+    expect(independentAccess.isVisibleToPlanner, isFalse);
     final independent = await sessionContextService.planActiveTurnCompaction(
       groupId: groupId,
       currentTurnId: nextTurnId,
@@ -234,7 +306,12 @@ void main() {
     );
     expect(independent!.continuationSummaryText, isNot(contains(change)));
     await storage.deleteGroup(groupId);
-  });
+  }
+
+  test('keeps accepted changes across consecutive auto-compactions',
+      () => exerciseCompaction());
+  test('compaction retains both Skill activation sources without approvals',
+      () => exerciseCompaction(withSkills: true));
 }
 
 SessionTokenBudgetService _testTokenBudgetService({
@@ -263,9 +340,13 @@ SessionTokenBudgetService _testTokenBudgetService({
 class _SequencedPlannerService extends AgentPlannerService {
   final Queue<ModelTurnDecision> _decisions;
   final List<int> seenTurnIds = [];
+  final seenIterations = <int>[];
   final List<List<String>> capturedCarrierTexts = [];
+  final ToolPolicyService toolPolicy;
+  final skillCreatorDecisions = <String>[];
+  final personalTaskDecisions = <String>[];
 
-  _SequencedPlannerService(List<ModelTurnDecision> decisions)
+  _SequencedPlannerService(this.toolPolicy, List<ModelTurnDecision> decisions)
       : _decisions = Queue<ModelTurnDecision>.from(decisions),
         super(llm: _FakeBaseLlm());
 
@@ -282,6 +363,30 @@ class _SequencedPlannerService extends AgentPlannerService {
     required bool currentTurnRunning,
   }) async {
     seenTurnIds.add(turn.id!);
+    seenIterations.add(turn.iterationCount);
+    for (final (tool, decisions) in [
+      (
+        const ToolDefinition(
+          name: 'create_skill',
+          requiredPreinstalledSkillId: skillCreatorId,
+          requiresExplicitApproval: true,
+        ),
+        skillCreatorDecisions
+      ),
+      (
+        const ToolDefinition(
+          name: 'create_personal_task',
+          requiredPreinstalledSkillId: personalTaskSkillId,
+        ),
+        personalTaskDecisions
+      ),
+    ]) {
+      final access = await toolPolicy.resolveToolAccess(
+        tool,
+        currentTurnEvents: transcript,
+      );
+      decisions.add(access.executionDecision.name);
+    }
     capturedCarrierTexts.add(
       carriers.map((carrier) {
         if (carrier is SyntheticCarrier) {
@@ -298,10 +403,16 @@ class _SequencedPlannerService extends AgentPlannerService {
 }
 
 class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
+  static const instructions = 'MODEL-SKILL-CONTINUITY-SENTINEL';
+
   final ChatEventRepository eventRepository;
+  final ChatTurnRepository turnRepository;
+  final bool withSkills;
 
   _FakeDecisionToolCallExecutor({
     required this.eventRepository,
+    required this.turnRepository,
+    required this.withSkills,
   });
 
   @override
@@ -314,6 +425,27 @@ class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
     bool Function()? hasTimeRemaining,
   }) async* {
     final toolCall = decision.toolCalls.single;
+    await turnRepository.incrementToolCallCount(turn.id!);
+    if (withSkills && toolCall.providerCallId == 'call_web_1') {
+      yield DecisionToolExecutionUpdate.event(
+        await eventRepository.appendToolResult(
+          turnId: turn.id!,
+          groupId: turn.groupId,
+          content: 'Skill loaded: $personalTaskSkillId',
+          payloadJson: const {
+            'toolName': 'skill',
+            'status': 'success',
+            'data': {
+              'skillId': personalTaskSkillId,
+              'name': personalTaskSkillId,
+              'qualifiedPath': '/skills/builtin/create-personal-task',
+              'baseDirectory': '/skills/builtin/create-personal-task',
+              'instructionBody': instructions,
+            },
+          },
+        ),
+      );
+    }
     final event = await eventRepository.appendToolResult(
       turnId: turn.id!,
       groupId: turn.groupId,

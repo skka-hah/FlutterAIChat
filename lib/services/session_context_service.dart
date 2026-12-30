@@ -35,6 +35,7 @@ import 'session_context_projector.dart';
 import 'session_llm_config_resolver.dart';
 import 'session_summary_service.dart';
 import 'session_token_budget_service.dart';
+import 'skills/skill_invocation_guard.dart';
 import 'tool_result_context_projector.dart';
 
 class SessionContextTurnSegment {
@@ -508,6 +509,13 @@ class SessionContextService {
     final compactedEvents = currentTurnTranscript
         .where((event) => (event.id ?? event.sequence) <= boundaryEventId)
         .toList(growable: false);
+    if (compactedEvents.isNotEmpty &&
+        compactedEvents.every((event) =>
+            SkillInvocationGuard.isActivationReminder(event))) {
+      // Compaction cannot shrink the retained preamble. Continue planning
+      // instead of starting another segment with exactly the same context.
+      return null;
+    }
     final sourceMessages = _buildActiveTurnCompactionMessages(
       recentSegments: state.recentSegments,
       compactedEvents: compactedEvents,
@@ -1028,8 +1036,12 @@ class SessionContextService {
         ));
         continue;
       }
-      final messages = _contextProjector.projectEventsToContext(events);
-      final carriers = _eventsToCarriers(events);
+      final messages = _projectHistoryMessages(events);
+      final carriers = transcriptCarriers(
+        events,
+        toolResultContextProjector: _toolResultContextProjector,
+        pastTaskSkillReceipts: true,
+      );
       if (messages.isEmpty && carriers.isEmpty) {
         continue;
       }
@@ -1067,12 +1079,15 @@ class SessionContextService {
     List<ChatEvent> events, {
     ToolResultContextProjector toolResultContextProjector =
         const ToolResultContextProjector(),
+    bool pastTaskSkillReceipts = false,
   }) {
     final carriers = <PlannerContextCarrier>[];
     for (final event in events) {
+      final skillReceipt =
+          pastTaskSkillReceipts ? SkillInvocationGuard.summaryLabel(event) : null;
       switch (event.eventType) {
         case ChatEventType.userMessage:
-          final text = (event.content ?? '').trim();
+          final text = skillReceipt ?? (event.content ?? '').trim();
           final attachments = _attachmentsFromEvent(event);
           if (text.isNotEmpty || attachments.isNotEmpty) {
             carriers.add(
@@ -1112,7 +1127,7 @@ class SessionContextService {
         case ChatEventType.userInteractionResult:
           final providerCallId =
               event.payloadJson?['providerCallId']?.toString().trim();
-          final content =
+          final content = skillReceipt ??
               _toolResultCarrierContent(event, toolResultContextProjector);
           if (providerCallId == null ||
               providerCallId.isEmpty ||
@@ -1196,9 +1211,19 @@ class SessionContextService {
   }) {
     return <ChatMessage>[
       ...recentSegments.expand((segment) => segment._summaryMessages),
-      ..._contextProjector.projectEventsToContext(compactedEvents),
+      ..._projectHistoryMessages(compactedEvents),
     ];
   }
+
+  List<ChatMessage> _projectHistoryMessages(List<ChatEvent> events) =>
+      _contextProjector.encodeContextItems([
+        for (final event in events)
+          if (SkillInvocationGuard.summaryLabel(event) case final label?)
+            ModelContextItem.systemMessage(label, timestamp: event.createdAt)
+          else if (_contextProjector.projectEventToContextItem(event)
+              case final item?)
+            item,
+      ]);
 
   static List<ChatAttachment> _attachmentsFromEvent(ChatEvent event) {
     final raw = event.payloadJson?['attachments'];

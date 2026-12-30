@@ -252,7 +252,12 @@ class ChatSendLiveTestHarness {
       traceRecorder: traceRecorder,
       toolExecutor: toolExecutor,
       toolPolicyService: toolPolicyService,
-      hostAdapters: ToolHostAdapters(fileTools: fileToolAdapters),
+      hostAdapters: ToolHostAdapters(
+        fileTools: skillRuntime == null
+            ? fileToolAdapters
+            : fileToolAdapters
+                .withSkillReadPolicy(skillRuntime.modelReadableDirectories),
+      ),
     );
     final chatService = ChatService(
       llm: llm,

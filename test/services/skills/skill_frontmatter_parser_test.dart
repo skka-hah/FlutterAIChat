@@ -71,5 +71,23 @@ Use Android edge-to-edge guidance.
         contains('adaptive edge-to-edge support and troubleshoot'),
       );
     });
+
+    test('keeps human-readable names and limits parse errors to a location',
+        () {
+      const parser = SkillFrontmatterParser();
+      final compatible = parser.parse(
+        '---\nname: Review Checklist\ndescription: Readable name.\n---\nCheck changes.',
+      );
+      expect(compatible.name, 'Review Checklist');
+      expect(
+        () => parser.parse(
+          '---\nname: Review Checklist\ndescription: fixture-value: invalid\n---\n',
+        ),
+        throwsA(isA<SkillFrontmatterFormatException>().having(
+            (error) => error.message,
+            'diagnostic',
+            allOf(contains('line'), isNot(contains('fixture-value'))))),
+      );
+    });
   });
 }

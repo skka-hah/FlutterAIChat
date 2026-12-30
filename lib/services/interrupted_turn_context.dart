@@ -5,6 +5,7 @@ import '../models/chat_turn.dart';
 import '../models/tool/tool_result.dart';
 import 'prompt/prompt_locale.dart';
 import 'session_context_projector.dart';
+import 'skills/skill_invocation_guard.dart';
 
 /// Builds read-only history for a stopped request. Native assistant snapshots
 /// can contain unfinished calls, so they must never enter the next tool chain.
@@ -132,7 +133,10 @@ class InterruptedTurnContext {
     return {
       'type': event.eventType.name,
       if (item?.toolName != null) 'tool': _excerpt(item!.toolName!, 64),
-      'text': _excerpt(item?.text ?? '', limit),
+      'text': _excerpt(
+        SkillInvocationGuard.summaryLabel(event) ?? item?.text ?? '',
+        limit,
+      ),
     };
   }
 

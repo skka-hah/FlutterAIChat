@@ -22,6 +22,9 @@ class SkillFrontmatterResult {
   /// Markdown body content after the frontmatter block.
   final String body;
 
+  /// Offset of the body in the original decoded file, in UTF-16 code units.
+  final int bodyOffset;
+
   const SkillFrontmatterResult({
     required this.name,
     required this.description,
@@ -29,6 +32,7 @@ class SkillFrontmatterResult {
     required this.modelInvocable,
     required this.userInvocable,
     required this.body,
+    required this.bodyOffset,
   });
 }
 
@@ -67,14 +71,19 @@ class SkillFrontmatterParser {
       throw const SkillFrontmatterFormatException('Frontmatter too large.');
     }
     final frontmatterText = remainder.substring(0, closing.start).trim();
-    final body = remainder.substring(closing.end).trimLeft();
+    final bodySource = remainder.substring(closing.end);
+    final body = bodySource.trimLeft();
 
     final dynamic decoded;
     try {
       decoded = loadYaml(frontmatterText);
-    } catch (error) {
+    } on YamlException catch (error) {
+      final location = error.span?.start;
+      final position = location == null
+          ? ''
+          : ' at line ${location.line + 1}, column ${location.column + 1}';
       throw SkillFrontmatterFormatException(
-        'Invalid YAML frontmatter: $error',
+        'Invalid YAML frontmatter$position.',
       );
     }
     if (decoded is! YamlMap) {
@@ -103,6 +112,7 @@ class SkillFrontmatterParser {
       modelInvocable: !_readFlag(decoded, 'disable-model-invocation', false),
       userInvocable: _readFlag(decoded, 'user-invocable', true),
       body: body,
+      bodyOffset: source.length - body.length,
     );
   }
 

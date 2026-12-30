@@ -440,9 +440,15 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       skillRuntimeService: _ref.read(skillRuntimeServiceProvider),
     );
     final preparedInputs = <_PreparedOutboundUserMessage>[];
+    final activeSkills = <String, InvokedSkillContext>{};
     for (final outboundRequest in outboundRequests) {
-      final explicitSkill =
-          await explicitSkillParser.parse(outboundRequest.text);
+      final explicitSkill = await explicitSkillParser.parse(
+        outboundRequest.text,
+        activeSkills: activeSkills.values,
+      );
+      if (explicitSkill.invokedSkill case final skill?) {
+        activeSkills.putIfAbsent(skill.skillId, () => skill);
+      }
       final sanitizedText = explicitSkill.cleanedUserText.trim().isEmpty
           ? outboundRequest.text
           : explicitSkill.cleanedUserText;

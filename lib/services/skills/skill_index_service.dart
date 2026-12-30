@@ -7,6 +7,7 @@ import '../../models/skill/bundled_skill.dart';
 import '../../models/skill/installed_skill_record.dart';
 import '../../models/skill/skill_catalog_entry.dart';
 import '../../models/skill/skill_descriptor.dart';
+import '../../models/skill/skill_read_cursor.dart';
 import 'skill_frontmatter_parser.dart';
 import 'skill_storage_service.dart';
 
@@ -96,7 +97,8 @@ class SkillIndexService {
     );
     try {
       final file = File(p.join(installed.path, 'SKILL.md'));
-      final parsed = _frontmatterParser.parse(await file.readAsString());
+      final content = await file.readAsString();
+      final parsed = _frontmatterParser.parse(content);
       if (parsed.name != entry.name) {
         return null;
       }
@@ -108,6 +110,8 @@ class SkillIndexService {
         modelInvocable: parsed.modelInvocable,
         userInvocable: parsed.userInvocable,
         bodyText: parsed.body,
+        bodyOffset: parsed.bodyOffset,
+        contentHash: SkillReadCursor.hash(content),
         skillRootPath: entry.qualifiedPath,
         entryFilePath: '${entry.qualifiedPath}/SKILL.md',
         sourceType: await _sourceType(installed, entry.id),

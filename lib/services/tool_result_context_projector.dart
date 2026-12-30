@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
+import '../models/skill/skill_read_cursor.dart';
 import 'chat_history_sources.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
 import 'turn_delivery.dart';
@@ -494,6 +495,18 @@ class ToolResultContextProjector {
   }
 
   String? _projectFileResult(ToolResult result) {
+    if (result.data['characterOffset'] case final int offset
+        when result.toolName == 'Read') {
+      final cursor =
+          SkillReadCursor.tryFromJson(result.data[SkillReadCursor.payloadKey]);
+      return [
+        'Skill instructions from ${result.data['filePath']} at character offset $offset:',
+        result.data['content'] as String,
+        if (cursor != null)
+          'Continue with Read using these arguments: ${jsonEncode(cursor.toJson())}',
+        if (cursor == null) 'End of Skill instructions.',
+      ].join('\n');
+    }
     final path = _text(result.data['filePath']) ??
         _text(result.data['path']) ??
         _text(result.data['sourcePath']);

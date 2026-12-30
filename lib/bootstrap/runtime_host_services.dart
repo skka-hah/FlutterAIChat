@@ -128,7 +128,8 @@ Future<RuntimeHostServices> buildRuntimeHostServices({
   return RuntimeHostServices(
     artifactFileStorageService: artifactFileStorageService,
     chatAttachmentStorageService: chatAttachmentStorageService,
-    fileToolAdapters: fileToolAdapters,
+    fileToolAdapters: fileToolAdapters
+        ?.withSkillReadPolicy(skillRuntimeService.modelReadableDirectories),
     skillStorageService: skillStorageService,
     skillIndexService: skillIndexService,
     skillRuntimeService: skillRuntimeService,

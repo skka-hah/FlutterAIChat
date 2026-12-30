@@ -157,6 +157,7 @@ class GrepToolHandler extends ToolHandler {
         multiline: context.arguments['multiline'] == true,
         caseInsensitive: context.arguments['case_insensitive'] == true,
         lineNumbers: context.arguments['line_numbers'] == true,
+        canReadPath: fileTools.readAccess(context.currentTurnEvents),
       );
       return ToolResult(
         toolName: 'Grep',

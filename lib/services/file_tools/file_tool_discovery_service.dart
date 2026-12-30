@@ -101,6 +101,7 @@ class FileToolDiscoveryService {
     bool multiline = false,
     bool caseInsensitive = false,
     bool lineNumbers = false,
+    Future<bool> Function(String)? canReadPath,
   }) async {
     final resolution = _requireDirectory(pathValue, cwd);
     final directory = Directory(resolution.absolutePath!);
@@ -126,11 +127,12 @@ class FileToolDiscoveryService {
       if (pathMatcher != null && !pathMatcher.hasMatch(relativeFromBase)) {
         continue;
       }
-      if (await _isLikelyBinary(entity)) {
+      final relativePath = _joinAgentPath(baseRelativePath, relativeFromBase);
+      if ((canReadPath != null && !await canReadPath(relativePath)) ||
+          await _isLikelyBinary(entity)) {
         continue;
       }
 
-      final relativePath = _joinAgentPath(baseRelativePath, relativeFromBase);
       final text = await entity.readAsString();
 
       if (outputMode == 'count') {

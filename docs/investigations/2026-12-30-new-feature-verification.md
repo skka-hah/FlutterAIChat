@@ -141,3 +141,9 @@
 - 小米平板的精选目录 Android 集成用例通过。离线安装精选 Skill 后，模型与斜杠均可调用，停用后两条路径均不可调用，重开详情仍显示停用。设置面板的 Flutter 回归使用挂起的保存请求，在开始、下一帧和完成后核对受操作行的文字、开关坐标与相邻开关可用性。[精选目录真机入口](../../integration_test/skill_catalog_runtime_test.dart) · [管理面板回归](../../test/pages/skill_management_test.dart)
 - 预装 Skill 的旧停用记录不影响可用性。文件工具的内容保护、已停用的用户 Skill、同轮重复调用复用正文以及新一轮按需读取均通过专项验证。管理页移除了「重复调用时重载」。
 - 最终离线回归 2802 项通过、1 项跳过。静态分析无错误和警告，有 131 条既有提示。Standard 导入图覆盖 592 个 Dart 文件。
+
+## Agent 运行与 Skill 接续复验
+
+- 独立快照的离线回归 2828 项通过、1 项跳过。SQLite 与 Web 故障注入覆盖终答补投影和压缩续作。工具专项验证停止后不派发剩余调用，并为未执行项保留原调用身份。[恢复回归](../../test/repositories/chat_turn_recovery_test.dart) · [工具批次回归](../../test/services/decision_tool_call_executor_test.dart)
+- DeepSeek Flash 在三轮基础 Skill 回归中共通过 9 次。长包样本中，模型主动加载并按结构化游标续读。检查发出的上下文确认包含文件末尾的 `NORTH-R917`，有一次最终回答写为 `NOR-R917`。模型输出的字符准确性与应用完整交付指令分别记录。[真实请求入口](../../test/integration/chat_send_live/chat_send_live_skills_test.dart)
+- 个人诊断使用三条合成记录验证接收、查询与去重。三条均被接收，去重后两条，默认查询排除全部合成记录。[诊断规则](../architecture/logging.md)

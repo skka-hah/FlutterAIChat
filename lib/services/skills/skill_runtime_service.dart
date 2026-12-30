@@ -1,7 +1,9 @@
+import '../../models/chat_event.dart';
 import '../../models/skill/skill_catalog_entry.dart';
 import '../../models/skill/skill_descriptor.dart';
 import '../../repositories/app_settings_repository.dart';
 import 'skill_index_service.dart';
+import 'skill_invocation_guard.dart';
 import 'skill_storage_service.dart';
 
 /// Exposes the local skill catalog and loads a selected skill on demand.
@@ -41,6 +43,24 @@ class SkillRuntimeService {
       (await listAvailableSkills())
           .where((skill) => skill.userInvocable)
           .toList();
+
+  /// Resolves Skill packages the model may read, including user-only Skills
+  /// explicitly activated for this task. User detail views use a separate API.
+  Future<Set<String>> modelReadableDirectories(List<ChatEvent> events) async {
+    final explicitPaths = {
+      for (final event in events)
+        if (SkillInvocationGuard.explicitActivationFor(event)?['qualifiedPath']
+            case final String path)
+          path,
+    };
+    return {
+      for (final skill in await listAvailableSkills())
+        if (skill.modelInvocable ||
+            (skill.userInvocable &&
+                explicitPaths.contains(skill.qualifiedPath)))
+          skill.qualifiedPath.toLowerCase(),
+    };
+  }
 
   /// Reads the installed package named on a receipt without activating it.
   Future<SkillDescriptor?> inspectInstalledSkill({
