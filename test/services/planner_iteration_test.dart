@@ -141,7 +141,7 @@ void main() {
       .map((c) => c.content)
       .toList();
 
-  test('retains the first clock prefix across a tool batch and next turn',
+  test('retains clock prefixes across sequential tool batches and next turn',
       () async {
     var now = DateTime.utc(2027, 1, 1, 23, 59, 59);
     service = withWindow(
@@ -167,6 +167,7 @@ void main() {
       ],
     };
     late List<String> initialPrefix;
+    late List<String> toolPrefix;
     final firstRun = runManager.start(
         groupId: groupId,
         execute: (run) async {
@@ -193,7 +194,9 @@ void main() {
             },
           );
           now = DateTime.utc(2027, 1, 2, 0, 0, 1);
-          final continuation = (await prepare(firstTurnId, run: run)).carriers;
+          final next = await prepare(firstTurnId, run: run);
+          toolPrefix = texts(next);
+          final continuation = next.carriers;
           expect(
               continuation.take(initialPrefix.length).map(
                     (carrier) => (carrier as SyntheticCarrier).content,
@@ -204,6 +207,50 @@ void main() {
           expect((suffix[1] as SyntheticCarrier).toolCallId, 'receipt_call');
           expect((suffix.last as SyntheticCarrier).content,
               contains('2027-01-02T00:00:01+00:00'));
+
+          final tools = {'stock_call': 'Grep', 'path_call': 'Glob'};
+          await events.appendAssistantTurnSnapshot(
+            groupId: groupId,
+            turnId: firstTurnId,
+            apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            rawAssistantMessageJson: {
+              'role': 'assistant',
+              'tool_calls': [
+                for (final entry in tools.entries)
+                  {
+                    'id': entry.key,
+                    'type': 'function',
+                    'function': {'name': entry.value, 'arguments': '{}'},
+                  },
+              ],
+            },
+          );
+          for (final entry in tools.entries) {
+            await events.appendToolResult(
+              groupId: groupId,
+              turnId: firstTurnId,
+              content: '${entry.value} receipt',
+              payloadJson: {
+                'providerCallId': entry.key,
+                'toolName': entry.value
+              },
+            );
+          }
+          now = DateTime.utc(2027, 1, 2, 0, 0, 2);
+          final afterBatch = (await prepare(firstTurnId, run: run)).carriers;
+          final replayedPrefix = afterBatch.take(continuation.length);
+          expect(
+              replayedPrefix
+                  .whereType<SyntheticCarrier>()
+                  .map((c) => c.content),
+              toolPrefix);
+          final batchSuffix = afterBatch.skip(continuation.length).toList();
+          expect(batchSuffix, hasLength(4));
+          expect(batchSuffix.first, isA<RawAssistantCarrier>());
+          expect((batchSuffix[1] as SyntheticCarrier).toolCallId, 'stock_call');
+          expect((batchSuffix[2] as SyntheticCarrier).toolCallId, 'path_call');
+          expect((batchSuffix.last as SyntheticCarrier).content,
+              contains('2027-01-02T00:00:02+00:00'));
           await turns.markCompleted(firstTurnId,
               finalResponseText: 'Receipt read');
           return AgentRunOutcome.completed;
@@ -212,14 +259,14 @@ void main() {
 
     final followUpId =
         await add('Which warehouse?', status: ChatTurnStatus.running);
-    now = DateTime.utc(2027, 1, 2, 0, 0, 2);
+    now = DateTime.utc(2027, 1, 2, 0, 0, 3);
     final followUpRun = runManager.start(
         groupId: groupId,
         execute: (run) async {
           run.bindTurn(followUpId);
           final followUp = await prepare(followUpId, run: run);
-          expect(texts(followUp).take(initialPrefix.length), initialPrefix);
-          expect(texts(followUp).last, contains('2027-01-02T00:00:02+00:00'));
+          expect(texts(followUp).take(toolPrefix.length), toolPrefix);
+          expect(texts(followUp).last, contains('2027-01-02T00:00:03+00:00'));
           return AgentRunOutcome.completed;
         });
     await followUpRun!.done;

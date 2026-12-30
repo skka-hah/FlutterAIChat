@@ -80,8 +80,8 @@ typedef PlannerIteration = ({
   String? historyReminder,
 });
 
-/// Request-only clock sample placed after its original input event.
-typedef PlannerClockSample = ({int inputSequence, String text});
+/// Request-only clock sample placed after the input or tool batch it followed.
+typedef PlannerClockSample = ({int afterSequence, String text});
 
 class SessionContextBuildResult {
   final String modelName;
@@ -93,8 +93,8 @@ class SessionContextBuildResult {
   /// Live clock and recalled memory, rendered at the end of the request.
   final ChatMessage? liveRuntimeReminder;
 
-  /// Initial clock sample kept at its original position during planning.
-  final PlannerClockSample? plannerClockSample;
+  /// Pure clock samples kept at their original positions during planning.
+  final List<PlannerClockSample> plannerClockSamples;
   final int runtimeUserContextTokens;
   final SessionContextSnapshot? activeSnapshot;
 
@@ -122,7 +122,7 @@ class SessionContextBuildResult {
     required this.systemPromptTokens,
     required this.runtimeUserContextMessages,
     this.liveRuntimeReminder,
-    this.plannerClockSample,
+    this.plannerClockSamples = const [],
     required this.runtimeUserContextTokens,
     required this.activeSnapshot,
     this.continuationReminder,
@@ -261,7 +261,8 @@ class SessionContextService {
   final SessionRuntimeConfigRepository? _runtimeConfigRepository;
   final SessionLlmConfigResolver? _runtimeConfigResolver;
   static const _plannerClockLimit = 128;
-  final _plannerClocks = <(int, int), PlannerClockSample>{};
+  static const _plannerClocksPerTurn = 8;
+  final _plannerClocks = <(int, int), List<PlannerClockSample>>{};
 
   Future<ManualSessionCompactionResult> compactCompletedHistoryForGroup({
     required int groupId,
@@ -421,10 +422,10 @@ class SessionContextService {
         );
       }
     }
-    if (state.plannerClockSample case final sample?) {
+    if (state.plannerClockSamples.isNotEmpty) {
       final key = (groupId, currentTurnId);
       _plannerClocks.remove(key);
-      _plannerClocks[key] = sample;
+      _plannerClocks[key] = state.plannerClockSamples;
       if (_plannerClocks.length > _plannerClockLimit) {
         _plannerClocks.remove(_plannerClocks.keys.first);
       }
@@ -478,7 +479,7 @@ class SessionContextService {
     carriers.addAll(transcriptCarriers(
       filteredCurrentTurnTranscript,
       toolResultContextProjector: _toolResultContextProjector,
-      clockSample: state.plannerClockSample,
+      clockSamples: state.plannerClockSamples,
     ));
     if (state.toolReminder case final guidance?) {
       carriers.add(SyntheticCarrier.runtimeReminder(guidance.text));
@@ -861,9 +862,9 @@ class SessionContextService {
         ? _userContextMessageBuilder.buildClockReminder(
             snapshot: runtimeSnapshot, locale: config.promptLocale)
         : null;
-    final clockSample = currentClock == null
-        ? null
-        : _clockSampleForPrompt(groupId, currentTurnId,
+    final clockSamples = currentClock == null
+        ? const <PlannerClockSample>[]
+        : _clockSamplesForPrompt(groupId, currentTurnId,
             filteredCurrentTurnTranscript, currentClock);
     Future<ChatMessage?> buildLiveReminder() async =>
         _userContextMessageBuilder.buildLiveReminder(
@@ -872,7 +873,8 @@ class SessionContextService {
               : await config.memory
                   ?.runtimeContext(filteredCurrentTurnTranscript),
           snapshot: runtimeSnapshot,
-          includeClock: clockSample == null || clockSample.text != currentClock,
+          includeClock: currentClock == null ||
+              clockSamples.lastOrNull?.text != currentClock,
         );
     var liveRuntimeReminder = await buildLiveReminder();
     final currentItems = <ModelContextItem>[
@@ -932,7 +934,10 @@ class SessionContextService {
           ...userContextMessages,
           if (liveRuntimeReminder case final reminder?) reminder,
         ]) +
-        _tokenBudgetService.estimateTextTokens(clockSample?.text ?? '');
+        clockSamples.fold<int>(
+            0,
+            (total, sample) =>
+                total + _tokenBudgetService.estimateTextTokens(sample.text));
     var runtimeUserContextTokens = estimateRuntimeUserContextTokens();
     int fixedPrefixTokens() => systemPromptTokens + runtimeUserContextTokens;
     final currentTurnTokens =
@@ -1039,7 +1044,7 @@ class SessionContextService {
       systemPromptTokens: systemPromptTokens,
       runtimeUserContextMessages: userContextMessages,
       liveRuntimeReminder: liveRuntimeReminder,
-      plannerClockSample: clockSample,
+      plannerClockSamples: clockSamples,
       runtimeUserContextTokens: runtimeUserContextTokens,
       activeSnapshot: activeSummary,
       continuationReminder: reminder,
@@ -1053,36 +1058,49 @@ class SessionContextService {
     );
   }
 
-  PlannerClockSample? _clockSampleForPrompt(
+  List<PlannerClockSample> _clockSamplesForPrompt(
     int groupId,
     int turnId,
     List<ChatEvent> transcript,
     String currentClock,
   ) {
-    final firstDecision = transcript.indexWhere(
-      (event) => event.eventType == ChatEventType.assistantTurnSnapshot,
-    );
-    if (firstDecision >= 0) {
-      final previous = _plannerClocks[(groupId, turnId)];
-      // Compaction or a restored turn may no longer expose the original input.
-      if (previous == null ||
-          !transcript.take(firstDecision).any((event) =>
-              event.eventType == ChatEventType.userMessage &&
-              event.sequence == previous.inputSequence)) {
-        return null;
-      }
-      return previous;
-    }
-    final input = transcript.reversed
-        .where((event) =>
-            event.eventType == ChatEventType.userMessage &&
-            event.userMessageKind != ChatEventUserMessageKind.systemReminder &&
-            ((event.content ?? '').trim().isNotEmpty ||
-                _attachmentsFromEvent(event).isNotEmpty))
+    final sequences = {for (final event in transcript) event.sequence};
+    final retained = [
+      for (final sample
+          in _plannerClocks[(groupId, turnId)] ?? const <PlannerClockSample>[])
+        if (sequences.contains(sample.afterSequence)) sample,
+    ];
+    final last = retained.lastOrNull;
+    if (last?.text == currentClock) return retained;
+
+    // Planning runs after executing a whole tool batch. A newer native
+    // assistant call without a receipt must never get a reminder in its gap.
+    final boundary = transcript.reversed
+        .where((event) => switch (event.eventType) {
+              ChatEventType.assistantTurnSnapshot => true,
+              ChatEventType.userMessage => event.userMessageKind !=
+                      ChatEventUserMessageKind.systemReminder &&
+                  ((event.content ?? '').trim().isNotEmpty ||
+                      _attachmentsFromEvent(event).isNotEmpty),
+              ChatEventType.toolResult ||
+              ChatEventType.toolError ||
+              ChatEventType.userInteractionResult =>
+                switch (event.payloadJson?['providerCallId']) {
+                  final String id => id.trim().isNotEmpty,
+                  _ => false,
+                },
+              _ => false,
+            })
         .firstOrNull;
-    return input == null
-        ? null
-        : (inputSequence: input.sequence, text: currentClock);
+    if (boundary == null ||
+        boundary.eventType == ChatEventType.assistantTurnSnapshot) {
+      return retained;
+    }
+    if (last?.afterSequence == boundary.sequence) retained.removeLast();
+    if (retained.length < _plannerClocksPerTurn) {
+      retained.add((afterSequence: boundary.sequence, text: currentClock));
+    }
+    return retained;
   }
 
   String _continuationText(String input, PromptLocale locale) {
@@ -1186,9 +1204,9 @@ class SessionContextService {
         events,
         toolResultContextProjector: _toolResultContextProjector,
         pastTaskSkillReceipts: true,
-        clockSample: includePlannerClocks
-            ? _plannerClocks[(turn.groupId, turnId)]
-            : null,
+        clockSamples: includePlannerClocks
+            ? _plannerClocks[(turn.groupId, turnId)] ?? const []
+            : const [],
       );
       if (messages.isEmpty && carriers.isEmpty) {
         continue;
@@ -1224,9 +1242,12 @@ class SessionContextService {
     ToolResultContextProjector toolResultContextProjector =
         const ToolResultContextProjector(),
     bool pastTaskSkillReceipts = false,
-    PlannerClockSample? clockSample,
+    List<PlannerClockSample> clockSamples = const [],
   }) {
     final carriers = <PlannerContextCarrier>[];
+    final clocks = {
+      for (final sample in clockSamples) sample.afterSequence: sample.text
+    };
     for (final event in events) {
       final skillReceipt =
           pastTaskSkillReceipts ? SkillInvocationGuard.summaryLabel(event) : null;
@@ -1243,10 +1264,6 @@ class SessionContextService {
                     .toList(growable: false),
               ),
             );
-            if (clockSample != null &&
-                event.sequence == clockSample.inputSequence) {
-              carriers.add(SyntheticCarrier.user(clockSample.text));
-            }
           }
 
         case ChatEventType.assistantTurnSnapshot:
@@ -1305,6 +1322,9 @@ class SessionContextService {
         case ChatEventType.finalAnswer:
         case ChatEventType.error:
           break;
+      }
+      if (clocks[event.sequence] case final sample?) {
+        carriers.add(SyntheticCarrier.user(sample));
       }
     }
     return carriers;

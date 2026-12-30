@@ -27,6 +27,16 @@ void main() {
       tags: const ['live-headless-agent'],
       skip: !isHeadlessLiveEnabled(style),
     );
+    test(
+      'planner cache probe across sequential Read calls for $apiStyle',
+      () => _probePlannerCache(
+        style: style,
+        apiStyle: apiStyle,
+        sequentialReads: true,
+      ),
+      tags: const ['live-headless-agent'],
+      skip: !isHeadlessLiveEnabled(style),
+    );
   }
 
   const chatCompletions = ChatTurnProviderStyle.openaiChatCompletions;
@@ -152,6 +162,7 @@ Future<void> _probePlannerCache({
   _ClockLayout? comparisonLayout,
   int? comparisonSample,
   String? comparisonNonce,
+  bool sequentialReads = false,
 }) async {
   final client = _PlannerProbeClient(
     clockLayout: comparisonLayout,
@@ -167,11 +178,15 @@ Future<void> _probePlannerCache({
   addTearDown(harness.dispose);
 
   const receiptPath = 'docs/receipt.md';
+  const indexPath = 'docs/current.md';
   const receiptId = 'BATCH-Q9K2-N';
   const warehouse = 'NORTH-67';
   await harness.prepareWorkspaceFixture(
     scenarioId: 'planner_cache',
-    files: {receiptPath: 'Receipt: $receiptId\nWarehouse: $warehouse\n'},
+    files: {
+      if (sequentialReads) indexPath: 'Receipt file: $receiptPath\n',
+      receiptPath: 'Receipt: $receiptId\nWarehouse: $warehouse\n',
+    },
   );
   final probeHeader =
       'Synthetic cache probe ${comparisonNonce ?? DateTime.now().microsecondsSinceEpoch}';
@@ -181,23 +196,33 @@ Future<void> _probePlannerCache({
     120,
     (index) => '0/71/$index/${index * 23 + 333}/23/156/915',
   ).join('\n');
+  final readInstruction = sequentialReads
+      ? 'Read $indexPath, then read only the receipt file it points to. '
+          'Tell me the receipt identifier exactly.'
+      : 'Read $receiptPath from the current workspace and tell me the receipt '
+          'identifier exactly.';
   await harness.sendUserMessage(
     '$probeHeader\n\n'
     'Background calibration notes below are synthetic.\n\n$context\n'
-    'Read $receiptPath from the current workspace and tell me the receipt '
-    'identifier exactly. I only need the identifier in the answer.',
+    '$readInstruction I only need the identifier in the answer.',
   );
   final firstTurn = await harness.snapshotState();
   expectNoPlannerRequestFailure(firstTurn);
   expectTurnState(firstTurn, expectedStatus: ChatTurnStatus.completed);
-  expect(
-    firstTurn.events.any(
-      (event) =>
-          event.eventType == ChatEventType.toolResult &&
-          event.payloadJson?['toolName'] == 'Read',
-    ),
-    isTrue,
-  );
+  final readEvents = firstTurn.events.where((event) =>
+      event.eventType == ChatEventType.toolResult &&
+      event.payloadJson?['toolName'] == 'Read');
+  expect(readEvents.length, greaterThanOrEqualTo(sequentialReads ? 2 : 1));
+  if (sequentialReads) {
+    expect(
+      [
+        for (final event in readEvents)
+          if (event.payloadJson?['data'] case {'filePath': final String path})
+            path,
+      ],
+      containsAllInOrder([endsWith(indexPath), endsWith(receiptPath)]),
+    );
+  }
   expect(_finalAnswer(firstTurn), contains(receiptId));
 
   List<Map<String, dynamic>> plannerUsage() => harness
@@ -206,7 +231,7 @@ Future<void> _probePlannerCache({
       .toList(growable: false);
 
   final firstTurnRequestCount = plannerUsage().length;
-  expect(firstTurnRequestCount, greaterThanOrEqualTo(2));
+  expect(firstTurnRequestCount, greaterThanOrEqualTo(sequentialReads ? 3 : 2));
   expect(client.requests, hasLength(firstTurnRequestCount));
   if (comparisonLayout != null &&
       comparisonLayout != _ClockLayout.clockAtTail) {

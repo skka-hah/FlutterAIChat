@@ -57,7 +57,7 @@ class UserContextMessageBuilder {
     return messages;
   }
 
-  /// A standalone clock sample can follow its original user input in replay.
+  /// Standalone clock text can follow the original input or completed batch.
   String? buildClockReminder({
     required RuntimeUserContextSnapshot snapshot,
     required PromptLocale locale,
