@@ -1083,7 +1083,10 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     final answer =
         message.isAssistant && message.payloadJson?['isFinalAnswer'] == true;
     await Clipboard.setData(ClipboardData(
-      text: answer ? readableAnswer(message.text) : message.text,
+      text: answer
+          ? readableAnswer(message.text,
+              mediaByLine: group?.isLocal == true ? const {} : null)
+          : message.text,
     ));
     if (!mounted) return;
     ScaffoldMessenger.of(context)

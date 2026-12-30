@@ -340,8 +340,8 @@ class ToolResultContextProjector {
     if (images.isNotEmpty) {
       lines.add(
         'Candidate images only. Relevance and usage rights are unverified. '
-        'For an HTML visualization in this turn only, use '
-        '<img data-photo-id="PHOTO_ID" alt="..."> with a photoId below.',
+        'For this turn only, use a matching photoId below in an answer-media '
+        'fence or in HTML as <img data-photo-id="PHOTO_ID" alt="...">.',
       );
       for (final image in images) {
         final url = image['url']!;
@@ -550,7 +550,8 @@ class ToolResultContextProjector {
         source is String &&
         source.trim().isNotEmpty) {
       lines.add('Artifact $artifactId created for inline display in chat. '
-          'Rendering is unverified.');
+          'If the final prose discusses it, use this artifactId in an '
+          'answer-media fence at that point. Rendering is unverified.');
     } else if (message != null) {
       lines.add(message);
     }

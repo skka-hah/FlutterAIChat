@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/services/presentation/turn_sources.dart';
@@ -7,6 +8,7 @@ import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
+import 'package:ai_chat/widgets/chat_blocks/answer_media_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_selection.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_sources_menu.dart';
@@ -55,6 +57,10 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Sources for the optional sheet, independent of the answer text.
   final AnswerReferences? references;
 
+  /// Tool assets the host resolved at their positions in this answer.
+  /// Null means the source is outside the local answer media contract.
+  final Map<int, ResolvedAnswerMedia>? answerMediaByLine;
+
   /// True while SSE deltas are still arriving. Drives cursor visibility and
   /// reasoning default expansion; never changes which widget renders the body.
   final bool isStreaming;
@@ -78,6 +84,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.onContinueInterrupted,
     this.onChooseModel,
     this.references,
+    this.answerMediaByLine,
     this.isStreaming = false,
     this.components = true,
     this.streamTraceId,
@@ -242,7 +249,11 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
   }
 
   String get _readableText =>
-      widget.components ? readableAnswer(widget.text) : widget.text;
+      widget.components || widget.answerMediaByLine != null
+          ? readableAnswer(widget.text,
+              components: widget.components,
+              mediaByLine: widget.answerMediaByLine)
+          : widget.text;
 
   Future<void> _pickExcerpt() async {
     final original = widget;
@@ -337,10 +348,14 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
               ),
         child: ComponentPhase(
           streaming: widget.isStreaming,
-          child: FlutterMarkdownImpl(
-            key: _markdownKey,
-            data: widget.text,
-            components: widget.components,
+          child: AnswerMediaScope(
+            byLine: widget.answerMediaByLine ?? const {},
+            child: FlutterMarkdownImpl(
+              key: _markdownKey,
+              data: widget.text,
+              components: widget.components,
+              answerMedia: widget.answerMediaByLine != null,
+            ),
           ),
         ),
       ),

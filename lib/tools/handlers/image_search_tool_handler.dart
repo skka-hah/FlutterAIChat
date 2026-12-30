@@ -21,7 +21,7 @@ class ImageSearchToolHandler extends ToolHandler {
       'Find existing photos of one specific subject for an illustrated answer. '
       'Use when seeing the subject helps the reader recognize, compare or choose. '
       'Use a focused visual query. Independent searches can run together. '
-      'Returns up to three candidate photoIds with descriptions and source domains for HTML in this turn. '
+      'Returns up to three candidate photoIds with descriptions and source domains for the answer or HTML in this turn. '
       'Use only relevant matches. If none fit, continue without a photo.';
 
   @override
@@ -34,7 +34,7 @@ class ImageSearchToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english: _description,
           chinese:
-              '为图文回答查找一个具体对象的现有照片。当看到实物有助于辨认、比较或选择时使用。搜索词聚焦画面主体，独立检索可并行。返回至多三张候选图的 photoId、描述和来源域名，供本轮 HTML 使用。只选匹配的照片，没有合适的就省略。',
+              '为图文回答查找一个具体对象的现有照片。当看到实物有助于辨认、比较或选择时使用。搜索词聚焦画面主体，独立检索可并行。返回至多三张候选图的 photoId、描述和来源域名，供本轮正文或 HTML 使用。只选匹配的照片，没有合适的就省略。',
         ),
         isConcurrencySafe: true,
         parameters: {'query': 'string'},

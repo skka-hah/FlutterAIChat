@@ -18,6 +18,7 @@ import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
+import 'package:ai_chat/services/presentation/answer_media_projector.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
@@ -54,6 +55,9 @@ class ChatTimelineProjectionService {
   ChatTimelineProjection build({
     required List<ChatMessage> messages,
     int? groupId,
+
+    /// Enable local tool references only for a verified local conversation.
+    bool allowAnswerMedia = false,
     ApplicationLifecycle? applicationLifecycle,
     RuntimeAssistantDraft? runtimeDraft,
     RuntimeStreamingPreviewState runtimePreviewState =
@@ -62,6 +66,7 @@ class ChatTimelineProjectionService {
       prepareHistory(
           messages: messages,
           groupId: groupId,
+          allowAnswerMedia: allowAnswerMedia,
           applicationLifecycle: applicationLifecycle)(
         runtimeDraft: runtimeDraft,
         runtimePreviewState: runtimePreviewState,
@@ -72,6 +77,9 @@ class ChatTimelineProjectionService {
   ProjectTimeline prepareHistory({
     required List<ChatMessage> messages,
     int? groupId,
+
+    /// Enable local tool references only for a verified local conversation.
+    bool allowAnswerMedia = false,
     ApplicationLifecycle? applicationLifecycle,
   }) {
     final latestTurnId = _latestUserTurnId(messages, groupId);
@@ -95,6 +103,16 @@ class ChatTimelineProjectionService {
       groupId: groupId,
       applicationLifecycle: applicationLifecycle,
     );
+    final answerMedia = allowAnswerMedia && groupId != null
+        ? AnswerMediaProjector(
+            messages: messages, artifactBlocks: artifactBlocks)
+        : null;
+    final answerBlocks = answerMedia?.projectSaved(blocks) ?? blocks;
+    final standaloneArtifacts = answerMedia == null
+        ? artifactBlocks
+        : artifactBlocks
+            .where((block) => !answerMedia.claimedBySavedAnswer(block))
+            .toList(growable: false);
     final resolvedArtifactProviderCallIds = artifactBlocks
         .where((block) => block.artifactProjection?.isApplication != true)
         .map((block) => block.artifactProjection?.providerCallId?.trim())
@@ -149,9 +167,9 @@ class ChatTimelineProjectionService {
         mergedBlocks = previous.replace(live);
       } else {
         mergedBlocks = _mergeBlocks(
-          baseBlocks: [...blocks, ...toolBlocks, ...liveBlocks],
+          baseBlocks: [...answerBlocks, ...toolBlocks, ...liveBlocks],
           artifactBlocks: [
-            for (final block in artifactBlocks)
+            for (final block in standaloneArtifacts)
               if (anchors[block.logicalId] case final anchor?)
                 block.copyWith(
                   sequence: anchor.sequence,
@@ -169,7 +187,9 @@ class ChatTimelineProjectionService {
       return ChatTimelineProjection(
         activeAskUserQuestionMessage: question,
         pendingToolConfirmation: confirmation,
-        assistantBlocks: mergedBlocks,
+        assistantBlocks:
+            answerMedia?.projectRuntime(mergedBlocks, liveBlocks) ??
+                mergedBlocks,
         toolPresentationEvents: toolPresentationEvents,
         interruptedTurns: interruptedTurns,
         runtimeAssistantDraft: runtimeDraft,

@@ -55,7 +55,8 @@ class _BranchPreviewState extends State<_BranchPreview> {
       '> $role\n${const LineSplitter().convert(body).map((line) => '> $line').join('\n')}';
 
   late final _questionBody = widget.source.question.trim();
-  late final _answerBody = readableAnswer(widget.source.answer).trim();
+  late final _answerBody =
+      readableAnswer(widget.source.answer, mediaByLine: const {}).trim();
 
   @override
   void initState() {

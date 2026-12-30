@@ -283,6 +283,11 @@ class ChatTimelineRow extends ConsumerWidget {
             : null;
         final canContinue = task != null &&
             ref.watch(_canContinueProvider(task)).valueOrNull == true;
+        final allowAnswerMedia = local &&
+            (block.payload?['isFinalAnswer'] == true ||
+                block.payload?['isTerminal'] != false &&
+                    (isRuntimePreview ||
+                        sourceMessage?.status == MessageStatus.interrupted));
         final finalResponse = FinalResponseBlock(
           onChooseModel: localFailure
               ? () => ref.read(modelPickerRequestProvider(currentGroupId).notifier)
@@ -292,6 +297,7 @@ class ChatTimelineRow extends ConsumerWidget {
               ? () => actions.continueInterrupted(task.turnId)
               : null,
           references: references,
+          answerMediaByLine: allowAnswerMedia ? block.answerMediaByLine : null,
           onQuote: terminal ? actions.quote : null,
           onEditPrompt: prompt == null ? null : () => actions.edit(prompt),
           components:

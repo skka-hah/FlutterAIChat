@@ -1,9 +1,12 @@
 import 'dart:convert';
 
+import 'package:ai_chat/models/chat/answer_math_block_syntax.dart';
+import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../chat_blocks/answer_media_block.dart';
 import '../inline_components/component_markdown.dart';
 import 'callout_block_syntax.dart';
 import 'reader_link.dart';
@@ -11,7 +14,6 @@ import 'code_block_builder.dart';
 import 'flutter_markdown_reader_tokens.dart';
 import 'markdown_callout_builder.dart';
 import 'markdown_math_builder.dart';
-import 'math_block_syntax.dart';
 import 'math_inline_syntax.dart';
 import 'rich_table_block_syntax.dart';
 import 'rich_table_element_builder.dart';
@@ -23,6 +25,9 @@ class FlutterMarkdownImpl extends StatelessWidget {
   /// Only enabled by the assistant answer host.
   final bool components;
 
+  /// Render host-scoped media fences within this local assistant answer.
+  final bool answerMedia;
+
   /// Embedded copy cannot open links or load external media.
   final bool embedded;
   const FlutterMarkdownImpl({
@@ -30,6 +35,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
     required this.data,
     this.selectable = false,
     this.components = false,
+    this.answerMedia = false,
     this.embedded = false,
   });
 
@@ -43,6 +49,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
       source: data,
       streaming: phase.streaming,
       components: components,
+      answerMedia: answerMedia,
       selectable: selectable,
       buildBody: _body,
     );
@@ -59,14 +66,14 @@ class FlutterMarkdownImpl extends StatelessWidget {
         selectable: selectable,
         fitContent: false,
         // A lone control must have the same parent after more prose arrives.
-        shrinkWrap: !components || !_hasComponentFence(data),
+        shrinkWrap: !_hasAnswerBlockFence(data, components, answerMedia),
         onTapLink: embedded
             ? null
             : (text, href, _) =>
                 openReaderLink(context, Uri.tryParse(href ?? text)),
         imageBuilder: embedded ? (uri, title, alt) => Text(alt ?? '') : null,
         extensionSet: _extensions,
-        blockSyntaxes: _blocks(components),
+        blockSyntaxes: _blocks(components, answerMedia),
         inlineSyntaxes: [
           MathInlineSyntax(),
         ],
@@ -113,6 +120,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
                   selectable: selectable,
                   embedded: true,
                 )),
+          if (answerMedia) answerMediaFence: AnswerMediaBuilder(),
           'math-inline': MarkdownInlineMathBuilder(),
           'math-block': MarkdownBlockMathBuilder(),
           'callout': MarkdownCalloutBuilder(),
@@ -125,12 +133,19 @@ class FlutterMarkdownImpl extends StatelessWidget {
   }
 }
 
-// Keep interactive content in one MarkdownBody from the opening fence.
-// Moving a mounted control to a different segment would discard its input.
+// Keep positioned assets and controls in one MarkdownBody from the opening
+// fence. Their line numbers and mounted state belong to the whole answer.
 final _componentOpening =
     RegExp(const ComponentSyntax().pattern.pattern, multiLine: true);
-bool _hasComponentFence(String text) =>
-    text.contains('component') && _componentOpening.hasMatch(text);
+final _mediaOpening =
+    RegExp(const AnswerMediaSyntax().pattern.pattern, multiLine: true);
+bool _hasAnswerBlockFence(String text, bool components, bool answerMedia) =>
+    (components &&
+        text.contains('component') &&
+        _componentOpening.hasMatch(text)) ||
+    (answerMedia &&
+        text.contains(answerMediaFence) &&
+        _mediaOpening.hasMatch(text));
 
 const double _spacing = 10;
 final _extensions = md.ExtensionSet(
@@ -142,8 +157,9 @@ final _extensions = md.ExtensionSet(
   md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
 );
 
-List<md.BlockSyntax> _blocks(bool components) => [
+List<md.BlockSyntax> _blocks(bool components, bool answerMedia) => [
       if (components) const ComponentSyntax(),
+      if (answerMedia) const AnswerMediaSyntax(),
       const MathBlockSyntax(),
       const CalloutBlockSyntax(),
     ];
@@ -155,6 +171,7 @@ class _AnswerMarkdown extends StatefulWidget {
     required this.source,
     required this.streaming,
     required this.components,
+    required this.answerMedia,
     required this.selectable,
     required this.buildBody,
   });
@@ -162,6 +179,7 @@ class _AnswerMarkdown extends StatefulWidget {
   final String source;
   final bool streaming;
   final bool components;
+  final bool answerMedia;
   final bool selectable;
   final Widget Function(BuildContext, String) buildBody;
 
@@ -198,6 +216,7 @@ class _AnswerMarkdownState extends State<_AnswerMarkdown> {
   void didUpdateWidget(_AnswerMarkdown oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.components != widget.components ||
+        oldWidget.answerMedia != widget.answerMedia ||
         oldWidget.selectable != widget.selectable ||
         !widget.source.startsWith(oldWidget.source)) {
       _reset();
@@ -209,11 +228,12 @@ class _AnswerMarkdownState extends State<_AnswerMarkdown> {
     final data = widget.source;
     if ((_offset > 0 || widget.streaming && data.length >= _nextScan) &&
         (_wholeDocument.hasMatch(data) ||
-            (widget.components && _hasComponentFence(data)))) {
+            _hasAnswerBlockFence(
+                data, widget.components, widget.answerMedia))) {
       _reset();
     } else if (widget.streaming && data.length >= _nextScan) {
       final tail = data.substring(_offset);
-      final cut = _breakBeforeTail(tail, widget.components);
+      final cut = _breakBeforeTail(tail, widget.components, widget.answerMedia);
       if (cut >= _target ~/ 2) {
         _stable.add(widget.buildBody(context, tail.substring(0, cut)));
         _offset += cut;
@@ -235,14 +255,14 @@ class _AnswerMarkdownState extends State<_AnswerMarkdown> {
 /// Ask the same block parser that renders the answer where it consumed a
 /// top-level blank line. A fenced example, list, quote or component owns
 /// its internal newlines, regardless of their spelling or indentation.
-int _breakBeforeTail(String source, bool components) {
+int _breakBeforeTail(String source, bool components, bool answerMedia) {
   if (!source.contains('\n\n')) return 0;
   final lines = const LineSplitter().convert(source).map(md.Line.new).toList();
   final gap = _TopLevelGap(lines);
   final parser = md.BlockParser(
     lines,
     md.Document(
-      blockSyntaxes: [gap, ..._blocks(components)],
+      blockSyntaxes: [gap, ..._blocks(components, answerMedia)],
       extensionSet: _extensions,
       encodeHtml: false,
     ),

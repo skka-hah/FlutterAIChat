@@ -306,7 +306,9 @@ class _TimelinePreview {
 // A message edit publishes a fresh list even when an individual message
 // object is reused. Preview-only updates should never re-read that history.
 final _timelineHistoryProvider = Provider<ProjectTimeline>((ref) {
-  final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
+  final (groupId, isLocal) = ref.watch(
+    currentGroupProvider.select((group) => (group?.id, group?.isLocal == true)),
+  );
   final messages = ref.watch(messagesProvider);
   final lifecycle =
       groupId == null || !messages.any(ApplicationLifecycle.affectsApplications)
@@ -314,6 +316,7 @@ final _timelineHistoryProvider = Provider<ProjectTimeline>((ref) {
           : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
   return ref.watch(chatTimelineProjectionServiceProvider).prepareHistory(
         groupId: groupId,
+        allowAnswerMedia: isLocal,
         applicationLifecycle: lifecycle,
         messages: messages,
       );
@@ -341,13 +344,16 @@ final visibleTimelineProjectionProvider =
     Provider.autoDispose<ChatTimelineProjection>((ref) {
   final window = ref.watch(readingWindowProvider);
   if (window == null) return ref.watch(chatTimelineProjectionProvider);
-  final groupId = ref.watch(currentGroupProvider.select((group) => group?.id));
+  final (groupId, isLocal) = ref.watch(
+    currentGroupProvider.select((group) => (group?.id, group?.isLocal == true)),
+  );
   final lifecycle = groupId == null ||
           !window.messages.any(ApplicationLifecycle.affectsApplications)
       ? null
       : ref.watch(applicationLifecycleProvider(groupId)).valueOrNull;
   return ref.watch(savedTimelineServiceProvider).build(
         groupId: groupId,
+        allowAnswerMedia: isLocal,
         applicationLifecycle: lifecycle,
         messages: window.messages,
       );
