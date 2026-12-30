@@ -40,6 +40,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_input.dart';
+import 'package:ai_chat/widgets/shared/app_animated_icon.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -1251,8 +1252,18 @@ void main() {
       await pumpInput(tester, phase: ChatSendPhase.streamingResponse);
       await tester.enterText(field, '发一条');
       await tester.pumpAndSettle();
+      final slot =
+          find.descendant(of: send, matching: find.byType(AppAnimatedIcon));
+      final size = tester.getSize(send);
+      final iconState = tester.state(slot);
+      expect(find.byTooltip(AppChatIcon.send.label), findsOneWidget);
       await tester.tap(send);
       await tester.pump();
+      expect(tester.state(slot), same(iconState));
+      expect(tester.getSize(send), size);
+      expect(tester.getCenter(slot), tester.getCenter(send));
+      expect(find.byTooltip(AppChatIcon.stop.label), findsOneWidget);
+      expect(find.byIcon(AppChatIcon.send.icon), findsNothing);
       expect(find.byIcon(AppChatIcon.stop.icon), findsOneWidget);
       await tester.tap(send);
       await tester.pump();

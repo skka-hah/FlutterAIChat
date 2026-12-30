@@ -33,6 +33,7 @@ import 'chat_input_attachment_strip.dart';
 import 'chat_photo_sheet.dart';
 import 'composer_voice_button.dart';
 import 'interaction/pending_decisions.dart';
+import 'shared/app_animated_icon.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_chat_icons.dart';
 
@@ -988,11 +989,16 @@ class _ChatInputState extends ConsumerState<ChatInput>
                             : showStop
                                 ? colors.primaryText
                                 : colors.workflowRunning),
-                    child: Icon(primary.icon,
-                        key: ValueKey(
-                            showStop ? 'chat-input-stop-icon' : '发送消息'),
-                        color: colors.semantic.text.inverse,
-                        size: primary.size),
+                    alignment: Alignment.center,
+                    child: AppAnimatedIcon(
+                      value: primary,
+                      size: primary.size,
+                      child: Icon(primary.icon,
+                          key: ValueKey(
+                              showStop ? 'chat-input-stop-icon' : '发送消息'),
+                          color: colors.semantic.text.inverse,
+                          size: primary.size),
+                    ),
                   ),
                 ),
               ),
