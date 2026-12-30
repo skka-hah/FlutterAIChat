@@ -57,18 +57,18 @@ class AppAsyncButton extends StatelessWidget {
         ),
       ],
     );
-    final style = ButtonStyle(
+    final secondaryStyle = ButtonStyle(
       animationDuration: context.motionDuration(spec.core.motion.quick),
     );
     return AppPressFeedback(
       enabled: press != null,
       child: switch (variant) {
         AppAsyncButtonVariant.filled =>
-          FilledButton(style: style, onPressed: press, child: content),
-        AppAsyncButtonVariant.outlined =>
-          OutlinedButton(style: style, onPressed: press, child: content),
+          FilledButton(onPressed: press, child: content),
+        AppAsyncButtonVariant.outlined => OutlinedButton(
+            style: secondaryStyle, onPressed: press, child: content),
         AppAsyncButtonVariant.text =>
-          TextButton(style: style, onPressed: press, child: content),
+          TextButton(style: secondaryStyle, onPressed: press, child: content),
       },
     );
   }

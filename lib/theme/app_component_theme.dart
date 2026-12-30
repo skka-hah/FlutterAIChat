@@ -44,7 +44,9 @@ class AppComponentTheme {
     ButtonStyle button({bool primary = false, bool bordered = false}) {
       final foreground = primary ? c.text.inverse : ink;
       return ButtonStyle(
-        animationDuration: spec.core.motion.quick,
+        // Material swaps a solid fill immediately but tweens its label. Keep
+        // them on the same frame. Ink overlays still handle press feedback.
+        animationDuration: primary ? Duration.zero : spec.core.motion.quick,
         minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
         padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
             horizontal: primary || bordered ? gap.lg : gap.sm,
