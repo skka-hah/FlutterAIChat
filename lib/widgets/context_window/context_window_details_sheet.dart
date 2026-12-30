@@ -5,6 +5,7 @@ import '../../models/llm/api_protocol_resolver.dart';
 import '../../models/llm/llm_config.dart';
 import '../../providers/chat_model_selection_provider.dart';
 import '../../providers/chat_providers.dart';
+import '../../providers/context_window_cache_provider.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/app_alert.dart';
 import '../shared/app_bottom_sheet.dart';
@@ -64,39 +65,50 @@ class _ContextWindowDetails extends ConsumerWidget {
       (group) => group?.id == inspection.groupId && group?.isLocal == true,
     ));
     final gap = context.appThemeSpec.core.spacing;
-    Widget notice(Widget child) => SingleChildScrollView(
+    Widget notice(Widget child, {Widget? cacheUsage}) => SingleChildScrollView(
           padding: EdgeInsets.all(gap.xl),
-          child: Center(heightFactor: 1, child: child),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(heightFactor: 1, child: child),
+              if (cacheUsage != null) cacheUsage,
+            ],
+          ),
         );
     if (!isOwner) return notice(const AppEmpty(title: '当前会话已切换'));
     final provider = contextWindowSnapshotProvider(inspection);
-    final cacheUsage = ContextWindowCacheUsage(groupId: inspection.groupId);
+    final cacheUsage = ContextWindowCacheUsage(
+      stats: ref.watch(contextWindowCacheStatsProvider(inspection.groupId)),
+    );
     return ref.watch(provider).when(
           skipLoadingOnReload: true,
           skipLoadingOnRefresh: false,
           data: (snapshot) => snapshot == null
-              ? notice(Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const AppEmpty(title: '暂无上下文用量'),
-                    cacheUsage,
-                  ],
-                ))
+              ? notice(
+                  const AppEmpty(title: '暂无上下文用量'),
+                  cacheUsage: cacheUsage,
+                )
               : ContextWindowBottomSheet(
                   snapshot: snapshot,
                   cacheUsage: cacheUsage,
                 ),
-          error: (_, __) => notice(AppAlert(
-            message: '暂时无法读取上下文用量',
-            action: TextButton(
-              onPressed: () => ref.invalidate(provider),
-              child: const Text('重试'),
+          error: (_, __) => notice(
+            AppAlert(
+              message: '暂时无法读取上下文用量',
+              action: TextButton(
+                onPressed: () => ref.invalidate(provider),
+                child: const Text('重试'),
+              ),
             ),
-          )),
-          loading: () => notice(const AppStatusIndicator(
-            phase: AppStatusPhase.running,
-            label: '正在计算上下文用量',
-          )),
+            cacheUsage: cacheUsage,
+          ),
+          loading: () => notice(
+            const AppStatusIndicator(
+              phase: AppStatusPhase.running,
+              label: '正在计算上下文用量',
+            ),
+            cacheUsage: cacheUsage,
+          ),
         );
   }
 }

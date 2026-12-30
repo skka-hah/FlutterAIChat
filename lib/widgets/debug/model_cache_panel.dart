@@ -7,10 +7,17 @@ import 'package:flutter/material.dart';
 
 /// Recent model cache usage reported on this device, across conversations.
 class ModelCachePanel extends StatelessWidget {
-  const ModelCachePanel({super.key, required this.projection});
+  const ModelCachePanel({
+    super.key,
+    required this.projection,
+    this.showCacheStrategy = false,
+  });
 
   /// The latest read of local cache request traces.
   final DebugCachePanelProjection? projection;
+
+  /// Includes the app's per-request cache strategy in debug inspection.
+  final bool showCacheStrategy;
 
   @override
   Widget build(BuildContext context) {
@@ -22,7 +29,12 @@ class ModelCachePanel extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(gap.lg, gap.md, gap.lg, gap.xl),
       itemCount: records.length + 1,
       itemBuilder: (context, index) {
-        if (index > 0) return _CacheRequestRow(record: records[index - 1]);
+        if (index > 0) {
+          return _CacheRequestRow(
+            record: records[index - 1],
+            showCacheStrategy: showCacheStrategy,
+          );
+        }
         if (data == null || count == 0) {
           return Text(
             data?.warningMessage ?? '暂无模型请求记录。完成一次本地对话后刷新查看。',
@@ -121,9 +133,13 @@ class _BucketRow extends StatelessWidget {
 }
 
 class _CacheRequestRow extends StatelessWidget {
-  const _CacheRequestRow({required this.record});
+  const _CacheRequestRow({
+    required this.record,
+    required this.showCacheStrategy,
+  });
 
   final LlmCacheRequestRecord record;
+  final bool showCacheStrategy;
 
   @override
   Widget build(BuildContext context) {
@@ -131,6 +147,7 @@ class _CacheRequestRow extends StatelessWidget {
     final body = context.uiType(14);
     final caption = context.uiType(13);
     final prefix = _prefixDescription(record.prefixChange);
+    final strategy = showCacheStrategy ? record.cacheStrategy : null;
     final hit = record.hitInputTokens;
     final status = switch (hit) {
       null => '未报告',
@@ -192,7 +209,7 @@ class _CacheRequestRow extends StatelessWidget {
                 SizedBox(height: gap.xs),
                 Text(
                   [
-                    '应用前缀',
+                    '请求对比（工具、指令、上下文）',
                     switch (record.prefixScope) {
                       'sameTurn' => '同轮',
                       'nextTurn' => '跨轮',
@@ -206,10 +223,13 @@ class _CacheRequestRow extends StatelessWidget {
                   style: caption,
                 ),
               ],
-              if (record.turnId != null || record.requestId != null) ...[
+              if (strategy != null ||
+                  record.turnId != null ||
+                  record.requestId != null) ...[
                 SizedBox(height: gap.xxs),
                 Text(
                   [
+                    if (strategy != null) '缓存策略 $strategy',
                     if (record.turnId case final turn?) '轮次 #$turn',
                     if (record.requestId case final request?) '请求 $request',
                   ].join(' · '),
@@ -244,11 +264,11 @@ String _apiLabel(String? api) => switch (api) {
 
 String? _prefixDescription(String? change) => switch (change) {
       'firstSample' => '暂无前序请求可比较',
-      'tools' => '工具定义变化',
+      'tools' => '工具或工具设置变化',
       'system' => '系统指令变化',
       'context' => '上下文前缀变化',
       'appendOnly' => '上下文仅追加',
-      'same' => '前缀相同',
+      'same' => '已比较内容相同',
       'comparisonLimit' => '超出前缀比较范围',
       _ => null,
     };

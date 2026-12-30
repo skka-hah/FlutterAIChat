@@ -1,6 +1,5 @@
 import 'package:ai_chat/models/debug/debug_cache_panel_projection.dart';
 import 'package:ai_chat/models/session/context_window_snapshot.dart';
-import 'package:ai_chat/providers/context_window_cache_provider.dart';
 import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/context_window/context_window_bottom_sheet.dart';
@@ -71,39 +70,32 @@ Future<DebugCachePanelProjection> _sample(List<String> fields) {
 }
 
 Widget _panel(DebugCachePanelProjection projection, {double textScale = 1}) =>
-    ProviderScope(
-      key: ObjectKey(projection),
-      overrides: [
-        contextWindowCacheStatsProvider(11).overrideWith((ref) => projection),
-      ],
-      child: MaterialApp(
-        theme: AppTheme.light(),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(textScale),
-              disableAnimations: true),
-          child: child!,
-        ),
-        home: const Scaffold(
-          body: AppBottomSheetScaffold(
-            title: '上下文用量',
-            mode: AppBottomSheetMode.fixed80,
-            body: ContextWindowBottomSheet(
-              cacheUsage: ContextWindowCacheUsage(groupId: 11),
-              snapshot: ContextWindowSnapshot(
-                modelName: 'DeepSeek V4 Pro',
-                maxContextTokens: 128000,
-                effectiveInputBudget: 104000,
-                autoCompactTriggerTokens: 91000,
-                totalEstimatedInputTokens: 64000,
-                plannerInputUsageRatio: 0.70,
-                totalWindowUsageRatio: 0.5,
-                effectiveInputUsageRatio: 0.61,
-                didCompactHistory: false,
-                snapshotCoveredUntilTurnId: null,
-                recentCompletedTurnCount: 1,
-                segments: [],
-              ),
+    MaterialApp(
+      theme: AppTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale), disableAnimations: true),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: AppBottomSheetScaffold(
+          title: '上下文用量',
+          mode: AppBottomSheetMode.fixed80,
+          body: ContextWindowBottomSheet(
+            cacheUsage: ContextWindowCacheUsage(stats: AsyncData(projection)),
+            snapshot: const ContextWindowSnapshot(
+              modelName: 'DeepSeek V4 Pro',
+              maxContextTokens: 128000,
+              effectiveInputBudget: 104000,
+              autoCompactTriggerTokens: 91000,
+              totalEstimatedInputTokens: 64000,
+              plannerInputUsageRatio: 0.70,
+              totalWindowUsageRatio: 0.5,
+              effectiveInputUsageRatio: 0.61,
+              didCompactHistory: false,
+              snapshotCoveredUntilTurnId: null,
+              recentCompletedTurnCount: 1,
+              segments: [],
             ),
           ),
         ),

@@ -480,7 +480,12 @@ void main() {
     expect(find.text('未读取 40'), findsOneWidget);
     expect(find.text('Agent 规划'), findsOneWidget);
     expect(find.text('Responses'), findsWidgets);
-    expect(find.textContaining('同轮 · 上下文仅追加 · 相同上下文项 4/4'), findsOneWidget);
+    expect(
+      find.textContaining(
+        '请求对比（工具、指令、上下文） · 同轮 · 上下文仅追加 · 相同上下文项 4/4',
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('gpt-5.4'), findsWidgets);
   });
 
@@ -535,7 +540,8 @@ void main() {
     const trace =
         '2026-12-30T12:00:00.000+08:00 INFO [trace] [ConfigurableHttpLLM] llm.request.done';
     final projection = await LlmCacheStatsService().readFromLines([
-      '$trace apiStyle=chatCompletions purpose=planner estimatedInputTokens=0',
+      '$trace apiStyle=chatCompletions purpose=planner estimatedInputTokens=0 '
+          'cacheStrategy=observeOnly prefixChange=tools',
       '$trace apiStyle=anthropicMessages purpose=planner inputTokens=100 cacheReadInputTokens=0 cacheWriteInputTokens=20 prefixChange=comparisonLimit',
     ]);
     await tester.pumpWidget(
@@ -557,6 +563,8 @@ void main() {
     expect(find.text('读取 —'), findsOneWidget);
     expect(find.text('输入 —'), findsOneWidget);
     expect(find.text('输入约 0'), findsNothing);
+    expect(find.textContaining('工具或工具设置变化'), findsOneWidget);
+    expect(find.textContaining('缓存策略'), findsNothing);
   });
 
   testWidgets('cache tab keeps model cache details readable on a narrow screen',
@@ -598,6 +606,7 @@ void main() {
     expect(find.text('读取 60'), findsOneWidget);
     expect(find.textContaining('Responses'), findsWidgets);
     expect(find.textContaining('900 ms'), findsOneWidget);
+    expect(find.textContaining('缓存策略 observeOnly'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

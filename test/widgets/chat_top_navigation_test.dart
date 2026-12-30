@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/debug/debug_cache_panel_projection.dart';
+import 'package:ai_chat/models/debug/llm_cache_stats_summary.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/model_capability_override.dart';
@@ -10,6 +12,7 @@ import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/context_window_cache_provider.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/assistant_profile_store.dart';
@@ -90,6 +93,21 @@ const _usage = ContextWindowSnapshot(
   segments: [],
 );
 
+const _cacheUsage = DebugCachePanelProjection(
+  sampleSize: 100,
+  sourceLogPath: null,
+  summary: LlmCacheStatsSummary(
+    totalRequests: 1,
+    requestsWithCacheUsage: 1,
+    hitRequests: 1,
+    totalInputTokens: 100,
+    hitInputTokens: 75,
+  ),
+  bucketsByApiStyle: [],
+  bucketsByPurpose: [],
+  recentRequests: [],
+);
+
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
   LlmLocalDefaults? defaults = _models,
@@ -104,6 +122,7 @@ Future<ProviderContainer> _pump(
   double width = 390,
   ModelsDevCatalog? referenceCatalog,
   Future<ContextWindowSnapshot?> Function(ContextWindowInspection)? loadUsage,
+  Future<DebugCachePanelProjection> Function(int)? loadCacheUsage,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 740);
@@ -124,6 +143,9 @@ Future<ProviderContainer> _pump(
     if (loadUsage != null)
       contextWindowSnapshotProvider
           .overrideWith((_, inspection) => loadUsage(inspection)),
+    if (loadCacheUsage != null)
+      contextWindowCacheStatsProvider
+          .overrideWith((_, groupId) => loadCacheUsage(groupId)),
   ]);
   addTearDown(scope.dispose);
   scope.read(currentGroupProvider.notifier).state = group;
@@ -582,12 +604,17 @@ void main() {
       'top navigation only loads context usage when explicitly opening details',
       (tester) async {
     final inspections = <ContextWindowInspection>[];
+    final cacheOwners = <int>[];
     await _pump(
       tester,
       group: ChatGroup(id: 7, title: '对话'),
       loadUsage: (inspection) async {
         inspections.add(inspection);
         return _usage;
+      },
+      loadCacheUsage: (groupId) async {
+        cacheOwners.add(groupId);
+        return _cacheUsage;
       },
     );
     expect(tester.getCenter(_picker).dx, 195);
@@ -599,59 +626,90 @@ void main() {
     await _tap(tester, find.byTooltip('关闭').hitTestable());
     await _tap(tester, _picker);
     expect(inspections, isEmpty);
+    expect(cacheOwners, isEmpty);
     await _tap(tester, _usageButton);
     expect(_usageDetails, findsOneWidget);
     expect(find.text('54%'), findsOneWidget);
     expect(find.text('缓存命中率'), findsOneWidget);
+    expect(find.text('75.0%'), findsOneWidget);
+    expect(cacheOwners, [7]);
     final inspection = inspections.single;
     expect(inspection.groupId, 7);
     expect(inspection.runtimeConfig?.model, 'sonnet');
     expect(inspection.runtimeConfig?.apiKey, isEmpty);
   });
 
-  testWidgets('context details can retry and reopen without using old results',
+  testWidgets('cache usage stays visible while the context estimate retries',
       (tester) async {
     var attempts = 0;
+    var cacheReads = 0;
+    final pendingEstimate = Completer<ContextWindowSnapshot?>();
     await _pump(
       tester,
       group: ChatGroup(id: 7, title: '对话'),
       loadUsage: (_) async {
-        if (attempts++ == 0) throw StateError('offline');
+        if (attempts++ == 0) return pendingEstimate.future;
         return _usage;
       },
-    );
-    await _tap(tester, _picker);
-    await _tap(tester, _usageButton);
-    expect(find.text('暂时无法读取上下文用量'), findsOneWidget);
-    await _tap(tester, find.text('重试'));
-    expect(_usageDetails, findsOneWidget);
-    await _tap(tester, find.byTooltip('关闭').hitTestable());
-    expect(_sheet, findsOneWidget);
-    expect(attempts, 2);
-    await _tap(tester, _usageButton);
-    expect(_usageDetails, findsOneWidget);
-    expect(attempts, 3);
-  });
-
-  testWidgets('context details do not show a late result after switching chats',
-      (tester) async {
-    final completer = Completer<ContextWindowSnapshot?>();
-    final scope = await _pump(
-      tester,
-      group: ChatGroup(id: 7, title: '原对话'),
-      loadUsage: (_) => completer.future,
+      loadCacheUsage: (_) async {
+        cacheReads++;
+        return _cacheUsage;
+      },
     );
     await _tap(tester, _picker);
     await tester.tap(_usageButton);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('正在计算上下文用量'), findsOneWidget);
+    expect(find.text('75.0%').hitTestable(), findsOneWidget);
+    pendingEstimate.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂时无法读取上下文用量'), findsOneWidget);
+    expect(find.text('75.0%').hitTestable(), findsOneWidget);
+    await _tap(tester, find.text('重试'));
+    expect(_usageDetails, findsOneWidget);
+    expect(find.text('75.0%').hitTestable(), findsOneWidget);
+    expect(cacheReads, 1);
+    await _tap(tester, find.byTooltip('关闭').hitTestable());
+    expect(_sheet, findsOneWidget);
+    expect(attempts, 2);
+    await _tap(tester, _usageButton);
+    expect(_usageDetails, findsOneWidget);
+    expect(attempts, 3);
+    expect(cacheReads, 2);
+  });
+
+  testWidgets(
+      'context details hide late estimate and cache data after switching',
+      (tester) async {
+    final completer = Completer<ContextWindowSnapshot?>();
+    final pendingCache = Completer<DebugCachePanelProjection>();
+    final cacheOwners = <int>[];
+    final scope = await _pump(
+      tester,
+      group: ChatGroup(id: 7, title: '原对话'),
+      loadUsage: (_) => completer.future,
+      loadCacheUsage: (groupId) {
+        cacheOwners.add(groupId);
+        return pendingCache.future;
+      },
+    );
+    await _tap(tester, _picker);
+    await tester.tap(_usageButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('正在计算上下文用量'), findsOneWidget);
+    expect(find.text('缓存命中率'), findsOneWidget);
     scope.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 8, title: '新对话');
     completer.complete(_usage);
+    pendingCache.complete(_cacheUsage);
     await tester.pumpAndSettle();
     expect(_usageDetails, findsNothing);
+    expect(find.text('缓存命中率'), findsNothing);
+    expect(find.text('75.0%'), findsNothing);
     expect(find.text('当前会话已切换'), findsOneWidget);
+    expect(cacheOwners, [7]);
   });
 
   testWidgets(

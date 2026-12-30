@@ -1,23 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../providers/context_window_cache_provider.dart';
+import '../../models/debug/debug_cache_panel_projection.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/app_status_indicator.dart';
 
 /// Token-weighted cache reads for recently completed planner requests.
-class ContextWindowCacheUsage extends ConsumerWidget {
-  const ContextWindowCacheUsage({super.key, required this.groupId});
+class ContextWindowCacheUsage extends StatelessWidget {
+  const ContextWindowCacheUsage({super.key, required this.stats});
 
-  /// Saved local conversation that owns the open details route.
-  final int groupId;
+  /// Recent provider-reported statistics for the owning local conversation.
+  final AsyncValue<DebugCachePanelProjection> stats;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final cache = ref.watch(contextWindowCacheStatsProvider(groupId));
+  Widget build(BuildContext context) {
     final gap = context.appThemeSpec.core.spacing;
-    final (value, detail) = cache.when(
+    final (value, detail) = stats.when(
       data: (projection) {
         final summary = projection.summary;
         final ratio = summary.tokenHitRate;

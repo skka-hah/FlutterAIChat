@@ -310,7 +310,10 @@ class _DebugTurnInspectorSheetState
                     )
                     .toList(growable: false),
               ),
-              ModelCachePanel(projection: _projection.cachePanel),
+              ModelCachePanel(
+                projection: _projection.cachePanel,
+                showCacheStrategy: true,
+              ),
             ],
           ),
         ),
