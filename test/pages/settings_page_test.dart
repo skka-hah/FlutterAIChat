@@ -409,7 +409,7 @@ void main() {
     final executionModeText = tester.widget<Text>(find.text('平衡').first);
     expect(providerText.style?.fontSize, 12);
     expect(modelText.style?.fontSize, 12);
-    expect(skillText.style?.fontSize, 12);
+    expect(skillText.style?.fontSize, 13);
     expect(executionModeText.style?.fontSize, 12);
   });
 
@@ -734,10 +734,15 @@ void main() {
     await _pumpSettingsPage(tester, repository: repository);
 
     expect(find.text('已安装 Skills'), findsNothing);
+    expect(find.text('重复调用时重载'), findsNothing);
     final management =
         find.byKey(const ValueKey('settings-row-shell-管理 Skills'));
     expect(find.descendant(of: management, matching: find.text('1/2 已启用')),
         findsOneWidget);
+    final title = tester.getTopLeft(find.text('管理 Skills'));
+    final status = tester.getTopLeft(find.text('1/2 已启用'));
+    expect(status.dx, title.dx);
+    expect(status.dy, greaterThan(title.dy));
   });
 
   testWidgets(
@@ -752,41 +757,6 @@ void main() {
 
     expect(find.text('兼容适配器'), findsNothing);
     expect(find.text('SDK'), findsNothing);
-  });
-
-  testWidgets(
-      'settings page renders duplicate invocation mode as a compact switch row',
-      (tester) async {
-    await tester.binding.setSurfaceSize(const Size(800, 1200));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    final repository = await _buildRepository();
-
-    await _pumpSettingsPage(tester, repository: repository);
-
-    expect(find.text('重复调用时重载'), findsOneWidget);
-    expect(find.byKey(const ValueKey('duplicate-invocation-toggle')),
-        findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
-    expect(find.text('复用'), findsNothing);
-    expect(find.text('重载'), findsNothing);
-    expect(
-      find.byKey(const ValueKey('settings-row-shell-重复调用时重载')),
-      findsNothing,
-    );
-
-    final overviewRowHeight = tester
-        .getSize(find.byKey(const ValueKey('settings-row-shell-管理 Skills')))
-        .height;
-    final toggleRowHeight = tester
-        .getSize(find.byKey(const ValueKey('settings-row-display-重复调用时重载')))
-        .height;
-    final toggleHeight = tester
-        .getSize(find.byKey(const ValueKey('duplicate-invocation-toggle')))
-        .height;
-
-    expect(toggleHeight, lessThanOrEqualTo(22));
-    expect(toggleRowHeight, lessThanOrEqualTo(overviewRowHeight));
   });
 
   testWidgets('settings rows use lighter item title weight', (tester) async {

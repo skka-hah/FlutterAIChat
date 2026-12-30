@@ -1,15 +1,16 @@
 import 'package:ai_chat/repositories/app_settings_repository.dart';
-import 'package:ai_chat/models/skill/duplicate_skill_invocation_mode.dart';
+import 'package:ai_chat/models/skill/bundled_skill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AppSettingsRepository skills', () {
+    late SharedPreferences preferences;
     late AppSettingsRepository repository;
 
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
-      final preferences = await SharedPreferences.getInstance();
+      preferences = await SharedPreferences.getInstance();
       repository = AppSettingsRepository(
         preferences,
         localDefaultsLoader: () async => null,
@@ -28,6 +29,24 @@ void main() {
       expect(await repository.getDisabledSkillIds(), isEmpty);
     });
 
+    test('ignores saved preinstalled opt-outs and refuses to add one',
+        () async {
+      await preferences.setStringList('skills.disabled_ids', [
+        ' $skillCreatorId ',
+        'CREATE_PERSONAL_TASK',
+        'edge-to-edge',
+      ]);
+      expect(await repository.getDisabledSkillIds(), {'edge-to-edge'});
+      await preferences.remove('skills.disabled_ids');
+
+      await repository.disableSkillId(skillCreatorId);
+      await repository.disableSkillId(' CREATE_PERSONAL_TASK ');
+      expect(preferences.getStringList('skills.disabled_ids'), isNull);
+
+      await repository.disableSkillId('edge-to-edge');
+      expect(preferences.getStringList('skills.disabled_ids'), ['edge-to-edge']);
+    });
+
     test('stores the latest skill install url', () async {
       await repository.saveLatestSkillInstallUrl(
         'https://github.com/android/skills/tree/main/edge-to-edge',
@@ -39,23 +58,5 @@ void main() {
       );
     });
 
-    test('defaults duplicate skill invocation mode to reuse without reload',
-        () async {
-      expect(
-        await repository.getDuplicateSkillInvocationMode(),
-        DuplicateSkillInvocationMode.reuse,
-      );
-    });
-
-    test('persists duplicate skill invocation mode', () async {
-      await repository.saveDuplicateSkillInvocationMode(
-        DuplicateSkillInvocationMode.reload,
-      );
-
-      expect(
-        await repository.getDuplicateSkillInvocationMode(),
-        DuplicateSkillInvocationMode.reload,
-      );
-    });
   });
 }

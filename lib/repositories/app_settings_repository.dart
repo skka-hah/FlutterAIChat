@@ -13,7 +13,8 @@ import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/llm/llm_selection_state.dart';
-import '../models/skill/duplicate_skill_invocation_mode.dart';
+import '../models/skill/bundled_skill.dart';
+import '../models/skill/skill_catalog_entry.dart';
 import '../models/speech/speech_input_config.dart';
 import '../services/model_profile_resolver.dart';
 import 'llm_local_defaults.dart';
@@ -30,8 +31,6 @@ class AppSettingsRepository {
   static const String _latestSkillInstallUrlKey = 'skills.latest_install_url';
   static const String _chatCompletionsAdapterKey =
       'llm.chat_completions_adapter';
-  static const String _duplicateSkillInvocationModeKey =
-      'skills.duplicate_invocation_mode';
   static const _turnPresentationKey = 'appearance.turn_presentation';
   static const String _themeIdKey = 'appearance.theme_id';
   static const String _additionalConfigJsonKey = 'llm.additional_config_json';
@@ -827,17 +826,22 @@ class AppSettingsRepository {
         );
       });
 
+  /// Returns the disabled user-installed Skill IDs.
   Future<Set<String>> getDisabledSkillIds() async {
     final values = _preferences.getStringList(_disabledSkillIdsKey) ?? const [];
     return values
         .map((item) => item.trim())
-        .where((item) => item.isNotEmpty)
+        .where((item) =>
+            item.isNotEmpty && !isPreinstalledSkillId(normalizeSkillId(item)))
         .toSet();
   }
 
+  /// Persists a user-installed Skill opt-out.
   Future<void> disableSkillId(String skillId) => _writes.run(() async {
+        final id = skillId.trim();
+        if (id.isEmpty || isPreinstalledSkillId(normalizeSkillId(id))) return;
         final disabled = await getDisabledSkillIds();
-        disabled.add(skillId.trim());
+        disabled.add(id);
         await _preferences.setStringList(
           _disabledSkillIdsKey,
           disabled.toList()..sort(),
@@ -879,26 +883,6 @@ class AppSettingsRepository {
 
   Future<void> setChatCompletionsAdapterType(String type) async {
     await _preferences.setString(_chatCompletionsAdapterKey, type);
-  }
-
-  Future<DuplicateSkillInvocationMode> getDuplicateSkillInvocationMode() async {
-    final raw =
-        _preferences.getString(_duplicateSkillInvocationModeKey)?.trim();
-    if (raw == null || raw.isEmpty) {
-      return DuplicateSkillInvocationMode.reuse;
-    }
-    for (final mode in DuplicateSkillInvocationMode.values) {
-      if (mode.name == raw) {
-        return mode;
-      }
-    }
-    return DuplicateSkillInvocationMode.reuse;
-  }
-
-  Future<void> saveDuplicateSkillInvocationMode(
-    DuplicateSkillInvocationMode mode,
-  ) async {
-    await _preferences.setString(_duplicateSkillInvocationModeKey, mode.name);
   }
 
   Future<bool> _writeProviders(List<LlmProviderConfig> providers) =>

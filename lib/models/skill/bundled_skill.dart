@@ -41,7 +41,7 @@ class BundledSkill {
   /// Complete SKILL.md text published into the installed catalog.
   final String contents;
 
-  /// The host installs and maintains this package. The user can disable it.
+  /// The app installs and maintains this package as an always-enabled Skill.
   final bool preinstalled;
 }
 

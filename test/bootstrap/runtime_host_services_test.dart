@@ -9,7 +9,7 @@ import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('native bootstrap installs supported Skills and preserves opt-out',
+  test('native bootstrap keeps supported preinstalled Skills enabled',
       () async {
     final root = await Directory.systemTemp.createTemp('builtin-skills-');
     addTearDown(() => root.delete(recursive: true));
@@ -41,18 +41,24 @@ void main() {
         await coldStart.skillRuntimeService.loadSkillById('skill-creator');
     expect(creator?.entryFilePath, '/skills/builtin/skill-creator/SKILL.md');
     expect(await original.readAsString(), originalText);
-    await settings.disableSkillId('skill-creator');
+    await preferences.setStringList('skills.disabled_ids', [
+      'skill-creator',
+      'create-personal-task',
+    ]);
 
     final reopened = await start(supportsScheduling: true);
     final installed = await reopened.skillRuntimeService.listInstalledSkills();
     expect(
         installed.singleWhere((skill) => skill.id == 'skill-creator').isEnabled,
-        isFalse);
-    expect(await reopened.skillRuntimeService.loadSkillById('skill-creator'),
-        isNull);
+        isTrue);
     expect(
-      (await reopened.skillRuntimeService.listUserInvocableSkills()).single.id,
-      'create-personal-task',
+        (await reopened.skillRuntimeService.loadSkillById('skill-creator'))
+            ?.entryFilePath,
+        '/skills/builtin/skill-creator/SKILL.md');
+    expect(
+      (await reopened.skillRuntimeService.listUserInvocableSkills())
+          .map((skill) => skill.id),
+      unorderedEquals(['create-personal-task', 'skill-creator']),
     );
 
     final withoutScheduler = await start(supportsScheduling: false);

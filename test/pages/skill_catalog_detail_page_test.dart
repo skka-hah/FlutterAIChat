@@ -5,6 +5,7 @@ import 'package:ai_chat/pages/skill_catalog_detail_page.dart';
 import 'package:ai_chat/services/skills/skill_installer_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/settings/skill_catalog_emblem.dart';
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,8 +15,7 @@ const _enabled = ValueKey('skill-catalog-enabled');
 const _retryStatus = ValueKey('skill-catalog-retry-status');
 
 void main() {
-  testWidgets(
-      'pending Skill actions keep their visible labels with reduced motion',
+  testWidgets('reduced motion keeps installation status and an in-place switch',
       (tester) async {
     final reading = Completer<BundledSkillInstallState>();
     final installing = Completer<void>();
@@ -61,16 +61,23 @@ void main() {
 
     installing.complete();
     await tester.pumpAndSettle();
-    final enabledLabelLeft = tester.getTopLeft(find.text('已启用')).dx;
-    await tester.tap(find.byKey(_enabled));
+    final enabledLabelOrigin = tester.getTopLeft(find.text('已启用'));
+    final toggle = find.byKey(_enabled);
+    final switchBounds = tester.getRect(toggle);
+    final commandBounds = tester.getRect(find.text('/document-outline'));
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(find.text('正在停用'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('正在停用')).dx, enabledLabelLeft);
+    expect(find.text('已停用'), findsOneWidget);
+    expect(enabled, isTrue);
+    expect(tester.getTopLeft(find.text('已停用')), enabledLabelOrigin);
+    expect(tester.getRect(toggle), switchBounds);
+    expect(tester.getRect(find.text('/document-outline')), commandBounds);
+    expect(tester.widget<AppCompactSwitch>(toggle).value, isFalse);
     expect(tester.binding.hasScheduledFrame, isFalse);
     disabling.complete();
     await tester.pumpAndSettle();
     expect(find.text('已停用'), findsOneWidget);
-    expect(find.text('正在停用'), findsNothing);
+    expect(tester.getRect(toggle), switchBounds);
   });
 
   testWidgets('detail assigns one explicit action and reports enable state',

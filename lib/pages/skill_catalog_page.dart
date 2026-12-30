@@ -57,7 +57,7 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
   void initState() {
     super.initState();
     for (final skill in widget.skills) {
-      unawaited(_load(skill.id));
+      unawaited(_load(skill));
     }
   }
 
@@ -68,12 +68,13 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
     super.dispose();
   }
 
-  Future<void> _load(String id) async {
+  Future<void> _load(BundledSkill skill) async {
+    final id = skill.id;
     _InstalledState? state;
     try {
       final install = await widget.loadState(id);
       final enabled = install == BundledSkillInstallState.installed
-          ? await widget.loadEnabled?.call(id) ?? true
+          ? skill.preinstalled || (await widget.loadEnabled?.call(id) ?? true)
           : false;
       state = (install: install, enabled: enabled);
     } catch (_) {
@@ -97,7 +98,7 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
       ),
     ));
     if (!mounted) return;
-    unawaited(_load(skill.id));
+    unawaited(_load(skill));
     if (restoreKeyboard) _searchFocus.requestFocus();
   }
 
@@ -285,6 +286,10 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
     final state = _states[skill.id];
     final (status, color) = switch (state?.install) {
       BundledSkillInstallState.available => (null, spec.secondaryText),
+      BundledSkillInstallState.installed when skill.preinstalled => (
+          '预装',
+          spec.secondaryText
+        ),
       BundledSkillInstallState.installed when state!.enabled => (
           '已启用',
           spec.workflowSuccess

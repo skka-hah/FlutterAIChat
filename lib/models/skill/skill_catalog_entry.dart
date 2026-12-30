@@ -42,6 +42,19 @@ class SkillCatalogEntry {
     this.userInvocable = true,
   });
 
+  /// Updates display metadata after a successful enable preference change.
+  SkillCatalogEntry withEnabled(bool enabled) => SkillCatalogEntry(
+        id: id,
+        name: name,
+        description: description,
+        compatibility: compatibility,
+        qualifiedPath: qualifiedPath,
+        isEnabled: enabled,
+        isPreinstalled: isPreinstalled,
+        modelInvocable: modelInvocable,
+        userInvocable: userInvocable,
+      );
+
   /// Applies the installation switch and the author's invocation policy.
   bool allowsInvocation(SkillInvocationSource source) =>
       isEnabled &&

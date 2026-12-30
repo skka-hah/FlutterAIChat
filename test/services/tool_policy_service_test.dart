@@ -28,11 +28,11 @@ void main() {
     });
 
     test(
-        'a scoped action requires an enabled first-party activation and approval',
+        'a scoped action requires first-party activation and approval',
         () async {
       const definition = ToolDefinition(
         name: 'schedule',
-        requiredPreinstalledSkillId: 'task-skill',
+        requiredPreinstalledSkillId: skillCreatorId,
         requiresExplicitApproval: true,
       );
       await service.saveExecutionMode(ToolExecutionMode.aggressive);
@@ -49,21 +49,22 @@ void main() {
             payloadJson: {
               'toolName': 'skill',
               'status': status,
-              'data': {'skillId': 'task-skill', 'qualifiedPath': path},
+              'data': {'skillId': skillCreatorId, 'qualifiedPath': path},
             },
           );
-      final firstParty = loaded('/skills/builtin/task-skill');
+      final firstParty = loaded(preinstalledSkillPath(skillCreatorId));
       expect(await access([]), ToolPolicyDecision.blocked);
-      expect(await access([loaded('/skills/installed/task-skill')]),
+      expect(await access([loaded('/skills/installed/$skillCreatorId')]),
           ToolPolicyDecision.blocked);
       expect(
           await access(
-              [loaded('/skills/builtin/task-skill', status: 'failure')]),
+              [loaded(preinstalledSkillPath(skillCreatorId), status: 'failure')]),
           ToolPolicyDecision.blocked);
       expect(
           await access([firstParty]), ToolPolicyDecision.requireConfirmation);
-      await repository.disableSkillId('task-skill');
-      expect(await access([firstParty]), ToolPolicyDecision.blocked);
+      await repository.disableSkillId(skillCreatorId);
+      expect(
+          await access([firstParty]), ToolPolicyDecision.requireConfirmation);
     });
 
     test('an activated personal task can run in conservative mode', () async {
@@ -105,7 +106,7 @@ void main() {
       await service.unblockTool(definition.name);
       await repository.disableSkillId(personalTaskSkillId);
       expect((await access(activated: true)).executionDecision,
-          ToolPolicyDecision.blocked);
+          ToolPolicyDecision.autoRun);
     });
 
     test('balanced mode auto-runs read-only tools', () async {

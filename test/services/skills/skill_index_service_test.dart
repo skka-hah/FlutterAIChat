@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_chat/models/skill/bundled_skill.dart';
 import 'package:ai_chat/services/skills/skill_frontmatter_parser.dart';
 import 'package:ai_chat/services/skills/skill_index_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
@@ -88,6 +89,34 @@ Use Android edge-to-edge guidance.
       expect(result.invalidRecords, hasLength(1));
       expect(result.invalidRecords.single.skillId, 'broken-skill');
       expect(result.invalidRecords.single.status.name, 'invalid');
+    });
+
+    test('ignores disabled IDs for entries from the preinstalled directory',
+        () async {
+      final storage =
+          SkillStorageService(rootDirectoryProvider: () async => tempDir);
+      for (final (id, preinstalled) in [
+        (skillCreatorId, true),
+        ('review', false),
+      ]) {
+        final directory =
+            await storage.skillDirectory(id, preinstalled: preinstalled);
+        await directory.create(recursive: true);
+        await File('${directory.path}/SKILL.md').writeAsString(
+            '---\nname: $id\ndescription: Review work.\n---\nInstructions.');
+      }
+
+      final index = SkillIndexService(
+        storageService: storage,
+        preinstalledSkillIds: {skillCreatorId},
+      );
+      final result = await index.loadIndex(
+        disabledSkillIds: {skillCreatorId, 'review'},
+      );
+      expect(
+        {for (final entry in result.entries) entry.id: entry.isEnabled},
+        {skillCreatorId: true, 'review': false},
+      );
     });
 
     test('uses a stable normalized id when frontmatter name differs', () async {

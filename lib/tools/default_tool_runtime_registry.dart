@@ -94,7 +94,6 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
       if (skillRuntimeService != null)
         SkillToolHandler(
           skillRuntimeService: skillRuntimeService,
-          settingsRepository: appSettingsRepository,
         ),
       AskUserQuestionToolHandler(),
       SearchChatHistoryToolHandler(

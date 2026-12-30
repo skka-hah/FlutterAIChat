@@ -2,11 +2,13 @@ import 'dart:io';
 
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/skill/duplicate_skill_invocation_mode.dart';
 import 'package:ai_chat/models/skill/invoked_skill_context.dart';
+import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
+import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/skills/skill_context_formatter.dart';
+import 'package:ai_chat/services/skills/skill_index_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
@@ -20,6 +22,7 @@ void main() {
     late Directory tempDir;
     late SkillStorageService storageService;
     late AppSettingsRepository settingsRepository;
+    late _RecordingSkillIndexService indexService;
     late SkillRuntimeService runtimeService;
     late SkillToolHandler handler;
 
@@ -34,13 +37,14 @@ void main() {
         preferences,
         localDefaultsLoader: () async => null,
       );
+      indexService = _RecordingSkillIndexService(storageService: storageService);
       runtimeService = SkillRuntimeService(
         storageService: storageService,
         settingsRepository: settingsRepository,
+        indexService: indexService,
       );
       handler = SkillToolHandler(
         skillRuntimeService: runtimeService,
-        settingsRepository: settingsRepository,
       );
 
       final installedRoot = await storageService.installedSkillsDirectory();
@@ -232,8 +236,7 @@ Prefer Android edge-to-edge guidance for this task.
       expect(result.data['instructionBody'], contains('# Workflow'));
     });
 
-    test(
-        'execute reuses duplicate skill invocation in the same turn by default',
+    test('execute reuses duplicate skill invocation in the same turn',
         () async {
       final result = await handler.execute(
         ToolExecutionContext(
@@ -269,47 +272,48 @@ Prefer Android edge-to-edge guidance for this task.
       expect(result.data['duplicateInvocation'], isTrue);
       expect(result.data['reloadPerformed'], isFalse);
       expect(result.errorMessage, isNull);
+      expect(indexService.bodyReads, 0);
     });
 
-    test('execute reloads duplicate skill invocation when mode is reload',
+    test('opens the body once per turn and checks current availability',
         () async {
-      await settingsRepository.saveDuplicateSkillInvocationMode(
-        DuplicateSkillInvocationMode.reload,
-      );
+      Future<ToolResult> invoke(List<ChatEvent> currentTurnEvents) =>
+          handler.execute(ToolExecutionContext(
+            groupId: 1,
+            toolName: 'skill',
+            arguments: const {'skill': 'edge-to-edge'},
+            history: const [],
+            currentTurnEvents: currentTurnEvents,
+            now: DateTime(2026, 5, 9),
+          ));
 
-      final result = await handler.execute(
-        ToolExecutionContext(
+      final firstRead = await invoke([]);
+      expect(firstRead.data['instructionBody'], contains('# Workflow'));
+      expect(indexService.bodyReads, 1);
+      final currentTurnEvents = [
+        ChatEvent(
+          turnId: 10,
           groupId: 1,
-          toolName: 'skill',
-          arguments: const {'skill': 'edge-to-edge'},
-          history: const <ChatMessage>[],
-          currentTurnEvents: [
-            ChatEvent(
-              turnId: 10,
-              groupId: 1,
-              sequence: 1,
-              eventType: ChatEventType.toolResult,
-              role: MessageRole.system,
-              payloadJson: const {
-                'toolName': 'skill',
-                'status': 'success',
-                'data': {
-                  'skillId': 'edge-to-edge',
-                  'name': 'edge-to-edge',
-                },
-              },
-            ),
-          ],
-          now: DateTime(2026, 5, 9),
+          sequence: 1,
+          eventType: ChatEventType.toolResult,
+          role: MessageRole.system,
+          payloadJson: firstRead.toJson(),
         ),
-      );
+      ];
+      final repeated = await invoke(currentTurnEvents);
+      expect(repeated.status, ToolExecutionStatus.success);
+      expect(repeated.data['reloadPerformed'], isFalse);
+      expect(indexService.bodyReads, 1);
 
-      expect(result.status, ToolExecutionStatus.success);
-      expect(result.summary, contains('edge-to-edge'));
-      expect(result.data['instructionBody'], contains('# Workflow'));
-      expect(result.data['skillId'], 'edge-to-edge');
-      expect(result.data['duplicateInvocation'], isTrue);
-      expect(result.data['reloadPerformed'], isTrue);
+      await settingsRepository.disableSkillId('edge-to-edge');
+      final disabled = await invoke(currentTurnEvents);
+      expect(disabled.errorMessage, 'skill_not_available');
+      expect(indexService.bodyReads, 1);
+
+      await settingsRepository.enableSkillId('edge-to-edge');
+      final nextTurn = await invoke([]);
+      expect(nextTurn.data['instructionBody'], contains('# Workflow'));
+      expect(indexService.bodyReads, 2);
     });
 
     test('the model reuses a skill activated by the user in this turn',
@@ -408,4 +412,16 @@ $longBody
       expect(result.data['instructionBody'], isNot(contains('tail-sentinel')));
     });
   });
+}
+
+class _RecordingSkillIndexService extends SkillIndexService {
+  _RecordingSkillIndexService({required super.storageService});
+
+  int bodyReads = 0;
+
+  @override
+  Future<SkillDescriptor?> loadSkill(SkillCatalogEntry entry) {
+    bodyReads++;
+    return super.loadSkill(entry);
+  }
 }

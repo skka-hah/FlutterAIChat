@@ -74,7 +74,7 @@ class SkillIndexService {
           qualifiedPath: preinstalled
               ? preinstalledSkillPath(id)
               : '/skills/installed/$folder',
-          isEnabled: !disabledSkillIds.contains(id),
+          isEnabled: preinstalled || !disabledSkillIds.contains(id),
           isPreinstalled: preinstalled,
         ));
       } on SkillFrontmatterFormatException catch (error) {

@@ -1,12 +1,10 @@
 import '../../models/chat_message.dart';
-import '../../models/skill/duplicate_skill_invocation_mode.dart';
 import '../../models/skill/invoked_skill_context.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
-import '../../repositories/app_settings_repository.dart';
 import '../../services/skills/skill_invocation_guard.dart';
 import '../../services/skills/skill_context_formatter.dart';
 import '../../services/skills/skill_runtime_service.dart';
@@ -18,16 +16,13 @@ import '../core/tool_handler.dart';
 class SkillToolHandler extends ToolHandler {
   SkillToolHandler({
     required SkillRuntimeService skillRuntimeService,
-    AppSettingsRepository? settingsRepository,
     SkillInvocationGuard invocationGuard = const SkillInvocationGuard(),
     SkillContextFormatter skillContextFormatter = const SkillContextFormatter(),
   })  : _skillRuntimeService = skillRuntimeService,
-        _settingsRepository = settingsRepository,
         _invocationGuard = invocationGuard,
         _skillContextFormatter = skillContextFormatter;
 
   final SkillRuntimeService _skillRuntimeService;
-  final AppSettingsRepository? _settingsRepository;
   final SkillInvocationGuard _invocationGuard;
   final SkillContextFormatter _skillContextFormatter;
 
@@ -35,12 +30,12 @@ class SkillToolHandler extends ToolHandler {
       'Load a clearly applicable skill before continuing by passing its ID as skill. '
       'If the available list is incomplete, use catalog_query to search the full '
       'catalog. An empty query browses it. Use the returned offset for the next page. '
-      'Search results list metadata only. Load the selected skill before using it, '
-      'unless that skill was already loaded in the current turn.';
+      'Search results list metadata only. Load a skill before its first use in a turn. '
+      'For the rest of that turn, follow its instructions already in context.';
   static const _chineseDescription =
       '任务明显匹配某个技能时，先将技能 ID 作为 skill 参数加载。可用列表不完整时，'
       '通过 catalog_query 查找完整目录，空字符串可浏览，下一页使用结果中的 offset。'
-      '查询只返回元数据，使用前须加载选中的技能。本轮已加载的技能无需再次调用。';
+      '查询只返回元数据。每轮首次使用技能时加载，之后沿用本轮上下文中的指令。';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -137,42 +132,29 @@ class SkillToolHandler extends ToolHandler {
       return _searchCatalog(query, context.arguments['offset'] as int? ?? 0);
     }
     final skillName = (context.arguments['skill'] as String?)?.trim() ?? '';
-    final descriptor = await _skillRuntimeService.loadSkillById(skillName);
-    if (descriptor == null || !descriptor.isEnabled) {
+    final entry =
+        await _skillRuntimeService.resolveSkillForInvocation(skillName);
+    if (entry == null) return _unavailable(skillName);
+    if (_invocationGuard.wasSkillInvoked(
+      events: context.currentTurnEvents,
+      skillId: entry.id,
+      skillName: entry.name,
+    )) {
       return ToolResult(
         toolName: 'skill',
-        status: ToolExecutionStatus.failure,
-        summary: 'Skill failed: skill not available',
+        status: ToolExecutionStatus.success,
+        summary: 'Skill reused: ${entry.name}',
         data: {
-          'skill': skillName,
+          'skillId': entry.id,
+          'name': entry.name,
+          'duplicateInvocation': true,
+          'reloadPerformed': false,
         },
-        errorMessage: 'skill_not_available',
       );
     }
-    final duplicate = _invocationGuard.wasSkillInvoked(
-      events: context.currentTurnEvents,
-      skillId: descriptor.id,
-      skillName: descriptor.name,
-    );
-    if (duplicate) {
-      final mode =
-          await _settingsRepository?.getDuplicateSkillInvocationMode() ??
-              DuplicateSkillInvocationMode.reuse;
-      if (mode == DuplicateSkillInvocationMode.reuse) {
-        return ToolResult(
-          toolName: 'skill',
-          status: ToolExecutionStatus.success,
-          summary: 'Skill reused: ${descriptor.name}',
-          data: {
-            'skillId': descriptor.id,
-            'name': descriptor.name,
-            'duplicateInvocation': true,
-            'reloadPerformed': false,
-          },
-        );
-      }
-    }
 
+    final descriptor = await _skillRuntimeService.loadSkillForInvocation(entry);
+    if (descriptor == null) return _unavailable(skillName);
     final invoked = _skillContextFormatter.prepareInvokedContext(
       InvokedSkillContext.fromDescriptor(descriptor),
     );
@@ -180,14 +162,22 @@ class SkillToolHandler extends ToolHandler {
     return ToolResult(
       toolName: 'skill',
       status: ToolExecutionStatus.success,
-      summary: 'Skill ${duplicate ? 'reloaded' : 'loaded'}: ${descriptor.name}',
+      summary: 'Skill loaded: ${descriptor.name}',
       data: {
         ...invoked.toJson(),
-        'duplicateInvocation': duplicate,
+        'duplicateInvocation': false,
         'reloadPerformed': true,
       },
     );
   }
+
+  ToolResult _unavailable(String skillName) => ToolResult(
+        toolName: 'skill',
+        status: ToolExecutionStatus.failure,
+        summary: 'Skill failed: skill not available',
+        data: {'skill': skillName},
+        errorMessage: 'skill_not_available',
+      );
 
   Future<ToolResult> _searchCatalog(String query, int offset) async {
     const pageSize = 10;

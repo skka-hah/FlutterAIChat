@@ -54,8 +54,17 @@ class SkillRuntimeService {
     return entry == null ? null : _indexService.loadSkill(entry);
   }
 
-  /// Resolves a stable ID first, then accepts an unambiguous display name.
+  /// Resolves and reads a Skill that the caller may invoke.
   Future<SkillDescriptor?> loadSkillById(
+    String lookup, {
+    SkillInvocationSource source = SkillInvocationSource.model,
+  }) async {
+    final entry = await resolveSkillForInvocation(lookup, source: source);
+    return entry == null ? null : loadSkillForInvocation(entry, source: source);
+  }
+
+  /// Resolves a stable ID or unambiguous display name using catalog metadata.
+  Future<SkillCatalogEntry?> resolveSkillForInvocation(
     String lookup, {
     SkillInvocationSource source = SkillInvocationSource.model,
   }) async {
@@ -67,10 +76,16 @@ class SkillRuntimeService {
     final aliases =
         skills.where((skill) => normalizeSkillId(skill.name) == key);
     final match = exact ?? (aliases.length == 1 ? aliases.single : null);
-    if (match == null || !match.allowsInvocation(source)) {
-      return null;
-    }
-    final descriptor = await _indexService.loadSkill(match);
+    return match?.allowsInvocation(source) == true ? match : null;
+  }
+
+  /// Reads a resolved entry and rechecks invocation policy from its file.
+  Future<SkillDescriptor?> loadSkillForInvocation(
+    SkillCatalogEntry entry, {
+    SkillInvocationSource source = SkillInvocationSource.model,
+  }) async {
+    if (!entry.allowsInvocation(source)) return null;
+    final descriptor = await _indexService.loadSkill(entry);
     return descriptor?.allowsInvocation(source) == true ? descriptor : null;
   }
 }

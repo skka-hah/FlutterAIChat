@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
 import 'package:ai_chat/models/skill/skill_descriptor.dart';
 import 'package:ai_chat/pages/settings_page.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
 import 'package:ai_chat/services/skills/skill_installer_service.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -99,6 +101,82 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(await repository.getDisabledSkillIds(), isEmpty);
+    expect(tester.widget<AppCompactSwitch>(toggle).value, isTrue);
+  });
+
+  testWidgets('preinstalled Skill is fixed and a pending switch stays in place',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const builtin = SkillCatalogEntry(
+      id: 'skill-creator',
+      name: '技能制作',
+      description: '整理流程',
+      qualifiedPath: '/skills/builtin/skill-creator',
+      isEnabled: true,
+      isPreinstalled: true,
+    );
+    const papers = SkillCatalogEntry(
+      id: 'papers',
+      name: '论文阅读',
+      description: '按主题归档本地文献',
+      qualifiedPath: '/skills/installed/papers',
+      isEnabled: false,
+    );
+    const notes = SkillCatalogEntry(
+      id: 'notes',
+      name: '笔记整理',
+      description: '整理每日笔记',
+      qualifiedPath: '/skills/installed/notes',
+      isEnabled: true,
+    );
+    final saved = Completer<List<SkillCatalogEntry>>();
+    final writes = <(String, bool)>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+          body: SkillInstallSheet(
+        skills: const [builtin, papers, notes],
+        resolver: const GitHubSkillSourceResolver(),
+        onToggle: (id, value) {
+          writes.add((id, value));
+          return saved.future;
+        },
+      )),
+    ));
+    final title = find.text('已安装');
+    final summary = find.text('已启用 2 / 3');
+    expect(tester.getTopLeft(summary).dx - tester.getTopRight(title).dx,
+        lessThan(24));
+    expect(find.text('预装'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('skill-toggle-skill-creator')), findsNothing);
+    await tester.tap(find.text('技能制作'));
+    expect(writes, isEmpty);
+
+    final toggle = find.byKey(const ValueKey('skill-toggle-papers'));
+    final neighbor = find.byKey(const ValueKey('skill-toggle-notes'));
+    final label = find.text('论文阅读');
+    final textOrigin = tester.getTopLeft(label);
+    final switchOrigin = tester.getTopLeft(toggle);
+    await tester.tap(toggle);
+    for (final delta in [
+      Duration.zero,
+      const Duration(milliseconds: 16),
+      const Duration(milliseconds: 200)
+    ]) {
+      await tester.pump(delta);
+      expect(tester.getTopLeft(label), textOrigin);
+      expect(tester.getTopLeft(toggle), switchOrigin);
+      expect(tester.widget<AppCompactSwitch>(toggle).value, isTrue);
+      expect(tester.widget<AppCompactSwitch>(neighbor).onChanged, isNotNull);
+    }
+    expect(writes, [('papers', true)]);
+    expect(find.text('已启用 3 / 3'), findsOneWidget);
+    saved.complete([builtin, papers.withEnabled(true), notes]);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(label), textOrigin);
+    expect(tester.getTopLeft(toggle), switchOrigin);
     expect(tester.widget<AppCompactSwitch>(toggle).value, isTrue);
   });
 

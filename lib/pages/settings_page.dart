@@ -9,8 +9,9 @@ import '../constants/route_constant.dart';
 import '../database/database_helper.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
-import '../models/skill/duplicate_skill_invocation_mode.dart';
+import '../models/skill/bundled_skill.dart';
 import '../models/skill/skill_catalog_entry.dart';
+import '../repositories/app_settings_repository.dart';
 import '../models/tool/tool_policy.dart';
 import '../providers/chat_providers.dart';
 import '../providers/model_recommendation_provider.dart';
@@ -63,8 +64,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _isTestingModel = false;
   bool _isInstallingSkill = false;
   ToolExecutionMode _toolExecutionMode = ToolExecutionMode.balanced;
-  DuplicateSkillInvocationMode _duplicateSkillInvocationMode =
-      DuplicateSkillInvocationMode.reuse;
   List<String> _trustedToolNames = const [];
   List<String> _blockedToolNames = const [];
   List<SkillCatalogEntry> _skills = const [];
@@ -78,8 +77,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final providers = await repository.getProviders();
     final selection = await repository.getSelectionState();
     final toolExecutionModeName = await repository.getToolExecutionModeName();
-    final duplicateSkillInvocationMode =
-        await repository.getDuplicateSkillInvocationMode();
     final trustedToolNames = await repository.getTrustedToolNames();
     final blockedToolNames = await repository.getBlockedToolNames();
     final latestSkillInstallUrl = await repository.getLatestSkillInstallUrl();
@@ -120,7 +117,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _currentProvider = currentProvider;
       _currentModel = currentModel;
       _toolExecutionMode = _parseToolExecutionMode(toolExecutionModeName);
-      _duplicateSkillInvocationMode = duplicateSkillInvocationMode;
       _trustedToolNames = trustedToolNames.toList()..sort();
       _blockedToolNames = blockedToolNames.toList()..sort();
       _latestSkillInstallUrl = latestSkillInstallUrl;
@@ -198,20 +194,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     });
   }
 
-  Future<void> _saveDuplicateSkillInvocationMode(
-    DuplicateSkillInvocationMode mode,
-  ) async {
-    await ref
-        .read(appSettingsRepositoryProvider)
-        .saveDuplicateSkillInvocationMode(mode);
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _duplicateSkillInvocationMode = mode;
-    });
-  }
-
   Future<void> _openModelManagement() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -238,6 +220,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _openSkillManagement() async {
     if (_isInstallingSkill) return;
+    final repository = ref.read(appSettingsRepositoryProvider);
     final url = await showAppBottomSheet<String>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
@@ -246,12 +229,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         skills: _skills,
         initialUrl: _latestSkillInstallUrl,
         resolver: ref.read(gitHubSkillSourceResolverProvider),
-        onToggle: _toggleSkill,
+        onToggle: (id, enabled) => _toggleSkill(repository, id, enabled),
       ),
     );
     if (!mounted || url == null) return;
     setState(() => _isInstallingSkill = true);
-    final repository = ref.read(appSettingsRepositoryProvider);
     try {
       await ref.read(skillInstallerServiceProvider).installFromGitHubUrl(url);
       await repository.saveLatestSkillInstallUrl(url);
@@ -293,7 +275,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           await _loadSkills();
         },
         onSetEnabled: (id, enabled) async {
-          await _toggleSkill(id, enabled);
+          await _toggleSkill(repository, id, enabled);
         },
         mcpPanel: DeepWikiCatalogPanel(
           loadConnected: deepWiki.isConnected,
@@ -333,8 +315,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         route.isFirst || route.settings.name == RouteConstant.chatPage);
   }
 
-  Future<List<SkillCatalogEntry>> _toggleSkill(String id, bool enabled) async {
-    final repository = ref.read(appSettingsRepositoryProvider);
+  Future<List<SkillCatalogEntry>> _toggleSkill(
+      AppSettingsRepository repository, String id, bool enabled) async {
+    if (isPreinstalledSkillId(id)) return _skills;
     if (enabled) {
       await repository.enableSkillId(id);
     } else {
@@ -342,7 +325,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     if (mounted) {
       ref.invalidate(enabledSkillCatalogProvider);
-      await _loadSkills();
+      setState(() {
+        _skills = [
+          for (final skill in _skills)
+            if (skill.id == id) skill.withEnabled(enabled) else skill,
+        ];
+      });
     }
     return _skills;
   }
@@ -618,36 +606,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                       SettingsRow(
                         title: '管理 Skills',
+                        subtitle: _skills.isEmpty
+                            ? '未安装'
+                            : '$enabledSkillCount/${_skills.length} 已启用',
                         leading: _isInstallingSkill
                             ? working
                             : const Icon(Icons.extension_outlined),
                         onTap: _isInstallingSkill ? null : _openSkillManagement,
                         trailing: _isInstallingSkill
                             ? const Text('安装中')
-                            : _TrailingTextValue(
-                                label: _skills.isEmpty
-                                    ? '未安装'
-                                    : '$enabledSkillCount/${_skills.length} 已启用',
-                                emphasize: enabledSkillCount > 0,
-                              ),
-                      ),
-                      SettingsRow.toggle(
-                        title: '重复调用时重载',
-                        leading: const Icon(Icons.refresh_rounded),
-                        trailing: AppCompactSwitch(
-                          key: const ValueKey(
-                            'duplicate-invocation-toggle',
-                          ),
-                          value: _duplicateSkillInvocationMode ==
-                              DuplicateSkillInvocationMode.reload,
-                          onChanged: (value) {
-                            _saveDuplicateSkillInvocationMode(
-                              value
-                                  ? DuplicateSkillInvocationMode.reload
-                                  : DuplicateSkillInvocationMode.reuse,
-                            );
-                          },
-                        ),
+                            : const SizedBox.shrink(),
                       ),
                       if (kDebugMode)
                         Consumer(builder: (context, ref, _) {
