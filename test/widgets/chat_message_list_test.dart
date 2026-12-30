@@ -142,6 +142,8 @@ void main() {
         textController.selection,
         TextSelection.collapsed(offset: textController.text.length),
       );
+      expect(find.text('解释').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('解释'), findsNothing);
       expect(find.text('今天想聊点什么？'), findsNothing);
       final container = ProviderScope.containerOf(
@@ -173,6 +175,8 @@ void main() {
       await tester.tap(find.text('计划'));
       await tester.pump();
       expect(text.value, draft);
+      expect(find.text('计划').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('计划'), findsNothing);
     });
 
@@ -186,10 +190,11 @@ void main() {
       final document = container.read(composerDocumentControllerProvider);
       document.startSpeechNode();
       await tester.pump();
-      expect(find.text('润色'), findsNothing);
+      expect(find.text('润色').hitTestable(), findsNothing);
       document.clearSpeechNode();
       document.insertCommand('/compact');
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('润色'), findsNothing);
       document.removeCommand('/compact');
       await tester.pump();
@@ -206,6 +211,8 @@ void main() {
       ];
       await tester.tap(find.text('润色'));
       await tester.pump();
+      expect(find.text('润色').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('润色'), findsNothing);
       expect(photos.state.single.localId, 'draft');
       expect(container.read(textControllerProvider).text, isEmpty);

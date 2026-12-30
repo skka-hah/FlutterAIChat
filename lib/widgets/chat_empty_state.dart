@@ -48,39 +48,81 @@ class ChatEmptyState extends StatefulWidget {
   State<ChatEmptyState> createState() => _ChatEmptyStateState();
 }
 
-class _ChatEmptyStateState extends State<ChatEmptyState> {
+class _ChatEmptyStateState extends State<ChatEmptyState>
+    with SingleTickerProviderStateMixin {
   static const _assistantAvatarSize = 152.0;
 
   // Capture local time once. Typing, rebuilding or passing noon should not
   // replace a scene while the user is thinking about the first message.
   final _scene = WelcomeScene.at(DateTime.now());
   bool _skipEntrance = false;
+  bool get _visible => widget.onSuggestionSelected != null;
+  late final AnimationController _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _opacity = AnimationController(vsync: this, value: _visible ? 1 : 0)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed) setState(() {});
+      });
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) _skipEntrance = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _skipEntrance = true;
+      _opacity.value = _visible ? 1 : 0;
+    }
   }
 
   @override
   void didUpdateWidget(ChatEmptyState oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.onSuggestionSelected == null ||
-        oldWidget.onSuggestionSelected == null ||
-        widget.showModelSetupCallout ||
-        oldWidget.showModelSetupCallout) {
+    if (widget.showModelSetupCallout || oldWidget.showModelSetupCallout) {
       _skipEntrance = true;
+      _opacity.value = _visible ? 1 : 0;
+      return;
+    }
+    if (_visible == (oldWidget.onSuggestionSelected != null)) return;
+    // Reverse from the current opacity if the draft changes mid-fade.
+    final motion = Theme.of(context).extension<AppThemeSpec>()!.core.motion;
+    if (_visible) {
+      _skipEntrance = true;
+      _opacity.duration = context.motionDuration(motion.quick);
+      _opacity.animateTo(1, curve: motion.easeOut);
+    } else {
+      _opacity.duration = context.motionDuration(motion.instant);
+      _opacity.animateBack(0, curve: motion.easeIn);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.showModelSetupCallout && widget.onSuggestionSelected == null) {
+    if (!widget.showModelSetupCallout && !_visible && _opacity.isDismissed) {
       return const SizedBox.shrink();
     }
-    return Padding(
+    final content = Padding(
       padding: widget.insets,
       child: LayoutBuilder(builder: _welcome),
+    );
+    if (widget.showModelSetupCallout) return content;
+    return ExcludeFocus(
+      excluding: !_visible,
+      child: ExcludeSemantics(
+        excluding: !_visible,
+        child: IgnorePointer(
+          ignoring: !_visible,
+          child: FadeTransition(opacity: _opacity, child: content),
+        ),
+      ),
     );
   }
 
@@ -184,7 +226,7 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
                     for (final starter in starters)
                       _SuggestionChip(
                         label: starter.label,
-                        onTap: () => onSelect!(starter.prompt),
+                        onTap: () => onSelect?.call(starter.prompt),
                       ),
                   ],
                 ),
