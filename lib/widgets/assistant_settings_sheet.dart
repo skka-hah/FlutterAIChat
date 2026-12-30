@@ -10,6 +10,7 @@ import 'assistant_tasks_panel.dart';
 import 'chat_top_model_picker.dart';
 import 'settings/settings_activity.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_fields.dart';
 
 /// Edits the local personality file and returns a task ID if one was selected.
 Future<int?> showAssistantSettingsSheet(
@@ -166,22 +167,17 @@ class _AssistantSettingsSheetState extends State<_AssistantSettingsSheet> {
               const Center(child: AssistantAvatar(size: 72)),
               const ChatTopModelPicker(inAssistantSettings: true),
               if (profile != null)
-                TextField(
-                  key: const ValueKey('assistant-personality-editor'),
+                AppTextArea(
+                  inputKey: const ValueKey('assistant-personality-editor'),
+                  label: '个性设定',
                   controller: _editor,
                   readOnly: _busy,
                   minLines: 5,
                   maxLines: 10,
                   maxLength: AssistantProfileStore.maxTextLength,
-                  style: context.uiType(15),
-                  decoration: InputDecoration(
-                    labelText: '个性设定',
-                    helperText: AssistantProfileStore.fileName,
-                    hintText: '例如：直接给结论，有疑问时先问我。',
-                    alignLabelWithHint: true,
-                    border: const OutlineInputBorder(),
-                    errorText: tooLong ? '请缩短设定后再保存。' : null,
-                  ),
+                  helperText: AssistantProfileStore.fileName,
+                  hintText: '例如：直接给结论，有疑问时先问我。',
+                  errorText: tooLong ? '请缩短设定后再保存。' : null,
                   onChanged: (_) => setState(() {}),
                 ),
               if (_status != _ProfileStatus.ready) _feedback(),

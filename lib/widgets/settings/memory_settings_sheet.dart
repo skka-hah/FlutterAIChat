@@ -301,18 +301,20 @@ class _EditorState extends State<_Editor> {
     return SingleChildScrollView(
       padding: EdgeInsets.all(spacing.lg),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        AppTextInputField(label: '标题', hintText: '主题', controller: _title),
+        AppTextInputField(
+            enabled: !_busy, label: '标题', hintText: '主题', controller: _title),
         SizedBox(height: spacing.md),
         AppTextInputField(
-            label: '索引提示', hintText: '什么时候使用这条记忆', controller: _description),
+            enabled: !_busy,
+            label: '索引提示',
+            hintText: '什么时候使用这条记忆',
+            controller: _description),
         SizedBox(height: spacing.md),
-        TextField(
+        AppTextArea(
           controller: _text,
-          style: context.uiType(14),
-          minLines: 3,
-          maxLines: 8,
+          label: '记忆内容',
           maxLength: 2000,
-          decoration: const InputDecoration(labelText: '记忆内容'),
+          readOnly: _busy,
         ),
         if (_error != null)
           Text(_error!,

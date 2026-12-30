@@ -354,20 +354,14 @@ class _TaskFormState extends State<_TaskForm> {
               mainAxisSize: MainAxisSize.min,
               spacing: gap.md,
               children: [
-                TextField(
-                  key: const ValueKey('personal-task-prompt'),
+                AppTextArea(
+                  inputKey: const ValueKey('personal-task-prompt'),
+                  label: '任务内容',
                   controller: _prompt,
                   focusNode: _promptFocus,
                   readOnly: _saving,
                   minLines: 4,
                   maxLines: 7,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  style: context.uiType(15).copyWith(height: 1.5),
-                  decoration: const InputDecoration(
-                    labelText: '任务内容',
-                    alignLabelWithHint: true,
-                  ),
                   onChanged: (_) => _update(),
                 ),
                 AppTextInputField(
