@@ -41,13 +41,15 @@ void main() {
       }
     });
 
-    ToolExecutionContext contextForDelete(String filePath) {
+    ToolExecutionContext contextForDelete(String filePath,
+        {bool confirmed = true}) {
       return ToolExecutionContext(
         groupId: 1,
         toolName: 'Delete',
         arguments: {'file_path': filePath},
         history: const <ChatMessage>[],
         now: DateTime(2026, 6, 19),
+        explicitlyConfirmed: confirmed,
         cwd: '/workspaces/ws_current',
         workspace: const ResolvedWorkspace(
           workspaceId: 'ws_current',
@@ -80,13 +82,38 @@ void main() {
       expect(definition.name, 'Delete');
       expect(
           definition.resolvedRuntimeKind, ToolRuntimeKind.requiresConfirmation);
-      expect(definition.requiresConfirmation, isTrue);
+      expect(definition.requiresExplicitApproval, isTrue);
       expect(definition.isConcurrencySafe, isFalse);
       for (final locale in PromptLocale.values) {
         final schema = definition.toPlannerJsonSchema(locale: locale);
         expect(schema['required'], ['file_path']);
         expect(schema['properties']['file_path']['type'], 'string');
       }
+    });
+
+    test('does not delete a file without approval for this call', () async {
+      const target = '/workspaces/ws_current/keep.txt';
+      final file = rootService.resolveFile('workspaces/ws_current/keep.txt');
+      await file.create(recursive: true);
+      await file.writeAsString('keep');
+
+      final result =
+          await handler.execute(contextForDelete(target, confirmed: false));
+
+      expect(result.errorMessage, 'explicit_approval_required');
+      expect(await file.readAsString(), 'keep');
+    });
+
+    test('a stored relative path cannot be interpreted as an approved target',
+        () async {
+      final file = rootService.resolveFile('workspaces/ws_current/keep.txt');
+      await file.create(recursive: true);
+      await file.writeAsString('keep');
+
+      final result = await handler.execute(contextForDelete('keep.txt'));
+
+      expect(result.errorMessage, 'missing_approved_path');
+      expect(await file.readAsString(), 'keep');
     });
 
     test('normalizes file_path by trimming whitespace', () async {

@@ -35,6 +35,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_controller.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/utils/logger.dart';
+import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
@@ -387,6 +388,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       settingsRepository: settingsRepository,
     );
     return TurnHarness(
+      limits: AgentLoopLimits.localChat,
       explicitSkillParser: ExplicitSkillInvocationParser(
         skillRuntimeService: hostServices.skillRuntimeService,
       ),

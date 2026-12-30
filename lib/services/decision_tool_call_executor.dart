@@ -78,12 +78,14 @@ class DecisionToolExecutionBatch {
 }
 
 abstract class DecisionToolCallExecutor {
+  /// Executes only calls within the turn's remaining admission budget.
   Stream<DecisionToolExecutionUpdate> executeDecisionToolCalls({
     required ChatTurn turn,
     required ModelTurnDecision decision,
     required ChatConfig config,
     required int consecutiveFailures,
     int? sharedStepId,
+    bool Function()? hasTimeRemaining,
   });
 }
 
@@ -123,13 +125,29 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatConfig config,
     required int consecutiveFailures,
     int? sharedStepId,
+    bool Function()? hasTimeRemaining,
   }) async* {
     final decisionResponseId = _resolveDecisionResponseId(decision);
-    var executedToolCount = 0;
+    final startedCalls = <ModelToolCall>{};
     var summary = const DecisionToolExecutionSummary();
     String? stopReason;
-    final filtered = ListQueue<SkippedToolCall>.of(decision.skippedToolCalls);
-    final deferred = <_PreparedDecisionToolCall>[];
+    final runnable = <ModelToolCall>[];
+    final skipped = [...decision.skippedToolCalls];
+    final maxCalls = _limits.maxToolCallsPerTurn;
+    var admitted = turn.toolCallCount;
+    for (final call in decision.toolCalls) {
+      if (_isQuestion(call)) {
+        runnable.add(call);
+      } else if (maxCalls == null || admitted < maxCalls) {
+        admitted++;
+        runnable.add(call);
+      } else {
+        skipped.add((call: call, reason: 'max_tool_calls_reached'));
+      }
+    }
+    skipped.sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
+    final filtered = ListQueue<SkippedToolCall>.of(skipped);
+    final deferred = <_PreparedDecisionToolCall>{};
 
     Stream<DecisionToolExecutionUpdate> skippedResults(
       List<SkippedToolCall> calls,
@@ -141,6 +159,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           calls: calls,
           responseId: decisionResponseId,
           plannedStepIds: {
+            if (sharedStepId != null && decision.toolCalls.length == 1)
+              decision.toolCalls.single: sharedStepId,
             for (final call in deferred)
               if (call.stepId != null) call.toolCall: call.stepId!,
           },
@@ -148,10 +168,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               summary.enteredAwaitingUserInteraction,
         ).map(DecisionToolExecutionUpdate.event);
 
-    for (final batch in debugBuildExecutionBatches(
-      decision.toolCalls,
-      previousCalls: turn.toolCallCount,
-    )) {
+    for (final batch in debugBuildExecutionBatches(runnable)) {
       if (config.run?.isCancellationRequested == true) break;
       // A filtered call belongs in the transcript but must neither execute nor
       // contribute to the failure count or stop a later, valid batch.
@@ -171,16 +188,28 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         stopReason = 'pending_user_input';
         break;
       }
+      if (hasTimeRemaining?.call() == false) {
+        stopReason = 'max_duration_reached';
+        break;
+      }
       final preparedCalls = await _createPreparedToolCalls(
         turnId: turn.id!,
         toolCalls: batch.toolCalls,
         sharedStepId: sharedStepId,
         decisionResponseId: decisionResponseId,
       );
-      if (config.run?.isCancellationRequested == true) break;
+      if (config.run?.isCancellationRequested == true) {
+        deferred.addAll(preparedCalls);
+        break;
+      }
       if (_hasWaitingSteer?.call(turn.groupId) == true) {
         deferred.addAll(preparedCalls);
         stopReason = 'pending_user_input';
+        break;
+      }
+      if (hasTimeRemaining?.call() == false) {
+        deferred.addAll(preparedCalls);
+        stopReason = 'max_duration_reached';
         break;
       }
 
@@ -190,6 +219,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               calls: preparedCalls,
               questionCount: batch.questionCount,
               config: config,
+              onDeferred: deferred.addAll,
+              hasTimeRemaining: hasTimeRemaining,
             )
           : batch.isConcurrent
               ? _executeConcurrentBatch(
@@ -197,6 +228,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
                   preparedCalls: preparedCalls,
                   config: config,
                   onDeferred: deferred.addAll,
+                  hasTimeRemaining: hasTimeRemaining,
                 )
               : _executePlannedToolCall(
                   turn: turn,
@@ -233,11 +265,14 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         }
         yield DecisionToolExecutionUpdate.event(event);
       }
-      final started =
-          preparedCalls.take(preparedCalls.length - deferred.length);
-      executedToolCount += started.length;
+      final started = preparedCalls.where((call) => !deferred.contains(call));
+      startedCalls.addAll(started.map((call) => call.toolCall));
       if (config.run?.isCancellationRequested == true) break;
-      if (deferred.isNotEmpty) stopReason ??= 'pending_user_input';
+      if (deferred.isNotEmpty) {
+        stopReason ??= hasTimeRemaining?.call() == false
+            ? 'max_duration_reached'
+            : 'pending_user_input';
+      }
 
       summary = await _summarizeBatchOutcome(
         turn: turn,
@@ -263,19 +298,21 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       }
     }
 
+    final wasCancelled = config.run?.isCancellationRequested == true;
+    if (wasCancelled) stopReason = 'turn_cancelled';
     final remaining = [
       ...filtered,
       if (stopReason != null)
-        for (final call in decision.toolCalls.skip(executedToolCount))
-          (call: call, reason: stopReason),
+        for (final call in runnable)
+          if (!startedCalls.contains(call)) (call: call, reason: stopReason),
     ];
-    if (remaining.isNotEmpty && config.run?.isCancellationRequested != true) {
+    if (remaining.isNotEmpty) {
       if (stopReason == 'pending_user_input') {
         Logger.trace(_tag, 'tools.steered', data: {
           'turnId': turn.id,
           'groupId': turn.groupId,
-          'started': executedToolCount,
-          'unstarted': decision.toolCalls.length - executedToolCount,
+          'started': startedCalls.length,
+          'unstarted': runnable.length - startedCalls.length,
         });
       }
       remaining.sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
@@ -289,16 +326,15 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         hasFailedStep: summary.hasFailedStep,
         shouldStopFurtherExecution:
             summary.shouldStopFurtherExecution || stopReason != null,
-        executedToolCount: executedToolCount,
+        executedToolCount: startedCalls.length,
         consecutiveFailures: consecutiveFailures,
       ),
     );
   }
 
   List<DecisionToolExecutionBatch> debugBuildExecutionBatches(
-    List<ModelToolCall> toolCalls, {
-    int previousCalls = 0,
-  }) {
+    List<ModelToolCall> toolCalls,
+  ) {
     final batches = <DecisionToolExecutionBatch>[];
     var index = 0;
     while (index < toolCalls.length) {
@@ -306,7 +342,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       if (_isQuestion(current)) {
         final questions = [current];
         final reads = <ModelToolCall>[];
-        final limit = _limits.maxToolCallsPerTurn;
         index++;
         while (index < toolCalls.length) {
           final next = toolCalls[index];
@@ -323,8 +358,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
               definition.canReadAlongsideQuestion &&
               definition.isConcurrencySafe &&
               definition.resolvedRuntimeKind == ToolRuntimeKind.immediate &&
-              !definition.requiresConfirmation &&
-              (limit == null || previousCalls + reads.length < limit)) {
+              !definition.requiresConfirmation) {
             reads.add(next);
           } else {
             break;
@@ -355,7 +389,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           isConcurrent: isConcurrent,
         ),
       );
-      previousCalls += batchCalls.length;
     }
     return batches;
   }
@@ -418,6 +451,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatConfig config,
     bool alongsideQuestion = false,
     void Function(Iterable<_PreparedDecisionToolCall>)? onDeferred,
+    bool Function()? hasTimeRemaining,
   }) async* {
     if (preparedCalls.isEmpty) {
       return;
@@ -448,7 +482,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     }
 
     void scheduleNext() {
-      if (config.run?.isCancellationRequested == true) {
+      if (config.run?.isCancellationRequested == true ||
+          hasTimeRemaining?.call() == false) {
         onDeferred?.call(queue);
         queue.clear();
       }
@@ -456,6 +491,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       // Let active calls settle and recheck for withdrawal before closing the
       // unstarted tail. Reads bound to an active question keep its checkpoint.
       if (queue.isNotEmpty &&
+          !alongsideQuestion &&
           onDeferred != null &&
           _hasWaitingSteer?.call(turn.groupId) == true) {
         if (activeCount > 0) return;
@@ -570,6 +606,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required List<_PreparedDecisionToolCall> calls,
     required int questionCount,
     required ChatConfig config,
+    required void Function(Iterable<_PreparedDecisionToolCall>) onDeferred,
+    bool Function()? hasTimeRemaining,
   }) async* {
     final readCount = calls.length - questionCount;
     final questions = calls.skip(readCount);
@@ -591,10 +629,16 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         preparedCalls: calls.take(readCount).toList(growable: false),
         config: config,
         alongsideQuestion: true,
+        onDeferred: onDeferred,
+        hasTimeRemaining: hasTimeRemaining,
       );
     }
     for (final call in questions) {
-      if (config.run?.isCancellationRequested == true) return;
+      if (config.run?.isCancellationRequested == true ||
+          hasTimeRemaining?.call() == false) {
+        onDeferred(questions);
+        return;
+      }
       yield await _appendProposal(
         turn: turn,
         toolCall: call.toolCall,
@@ -602,7 +646,11 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         providerResponseId: call.providerResponseId,
       );
     }
-    if (config.run?.isCancellationRequested == true) return;
+    if (config.run?.isCancellationRequested == true ||
+        hasTimeRemaining?.call() == false) {
+      onDeferred(questions);
+      return;
+    }
     final request = checkpoint.prompt;
     final providerResponseId = questions.first.providerResponseId;
     await _turnRepository.markAwaitingUserInteraction(turn.id!);
@@ -701,7 +749,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         final currentTurnEvents =
             batchEvents ?? await _eventRepository.listEventsByTurn(turn.id!);
         final run = config.run;
-        if (run?.isCancellationRequested == true) return;
         final turnId = turn.id!;
         final model = config.runtimeConfigOverride;
         final LocalAgentToolExecution? localAgentExecution = run != null &&
@@ -723,6 +770,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
           sideModelUnavailable: config.sideModelUnavailable,
           localAgentExecution: localAgentExecution,
+          isCancellationRequested:
+              run == null ? null : () => run.isCancellationRequested,
           onExecutionStarted: (
               {required invocation, required toolAccess}) async {
             final toolPayload = _buildToolInvocationPayload(
@@ -792,6 +841,18 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
   }) async* {
     final turnId = turn.id!;
     final groupId = turn.groupId;
+    final toolResult = execution.toolResult ??
+        ToolResult.missing(toolName: invocation.toolName);
+    if (toolResult.isSkipped) {
+      yield await recordUnexecutedToolCall(
+        stepRepository: _stepRepository,
+        eventRepository: _eventRepository,
+        turn: turn,
+        invocation: invocation,
+        result: toolResult,
+      );
+      return;
+    }
     final toolInvocation = _stableToolInvocation(
       fallback: invocation,
       override: execution.toolInvocation,
@@ -837,8 +898,6 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       }
     }
 
-    final toolResult = execution.toolResult ??
-        ToolResult.missing(toolName: invocation.toolName);
     if (toolResult.status == ToolExecutionStatus.failure) {
       Logger.trace(
         _tag,
@@ -1021,37 +1080,60 @@ Future<void> recordCancelledToolCall({
   required ChatTurn turn,
   required ToolInvocation invocation,
 }) async {
-  final id = invocation.stepId;
-  final step = id == null ? null : await stepRepository.getStep(id);
   final result = ToolResult(
     toolName: invocation.toolName,
     status: ToolExecutionStatus.failure,
     summary: invocation.summary,
     errorMessage: 'tool_cancelled',
-    providerCallId: invocation.providerCallId,
   );
-  if (step != null && step.turnId == turn.id) {
-    await stepRepository.updateStep(step.copyWith(
-      status: ChatTurnStepStatus.skipped,
-      errorCode: result.errorMessage,
-      resultSummary: result.summary,
-      updatedAt: DateTime.now(),
-      completedAt: DateTime.now(),
-    ));
-  }
-  await eventRepository.appendToolError(
-    turnId: turn.id!,
-    groupId: turn.groupId,
-    content: result.summary,
-    errorCode: result.errorMessage,
-    payloadJson: {...result.toJson(), if (id != null) 'stepId': id},
+  await recordUnexecutedToolCall(
+    stepRepository: stepRepository,
+    eventRepository: eventRepository,
+    turn: turn,
+    invocation: invocation,
+    result: result,
   );
   await appendDeferredToolResults(
     stepRepository: stepRepository,
     eventRepository: eventRepository,
     turn: turn,
-    checkpointId: id,
+    checkpointId: invocation.stepId,
   ).drain<void>();
+}
+
+/// Closes an existing proposal after a stop or rejected approval.
+Future<ChatEvent> recordUnexecutedToolCall({
+  required ChatTurnStepRepository? stepRepository,
+  required ChatEventRepository eventRepository,
+  required ChatTurn turn,
+  required ToolInvocation invocation,
+  required ToolResult result,
+}) async {
+  final id = invocation.stepId;
+  final step = id == null ? null : await stepRepository?.getStep(id);
+  if (step != null && step.turnId == turn.id) {
+    final now = DateTime.now();
+    await stepRepository!.updateStep(step.copyWith(
+      status: ChatTurnStepStatus.skipped,
+      errorCode: result.errorMessage,
+      resultSummary: result.summary,
+      resultJson: result.data.isEmpty ? step.resultJson : result.data,
+      updatedAt: now,
+      completedAt: now,
+    ));
+  }
+  return eventRepository.appendToolError(
+    turnId: turn.id!,
+    groupId: turn.groupId,
+    content: result.summary,
+    errorCode: result.errorMessage,
+    payloadJson: {
+      ...result.toJson(),
+      if (id != null) 'stepId': id,
+      if (invocation.providerCallId != null)
+        'providerCallId': invocation.providerCallId,
+    },
+  );
 }
 
 /// Finish the unexecuted tail of a suspended decision after its checkpoint.

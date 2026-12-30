@@ -408,6 +408,30 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
       });
 
   @override
+  Future<int> commitCompactionContinuation(
+          int parentTurnId, ChatTurn continuation) =>
+      _writes.run(() async {
+        if ((await getGroupById(continuation.groupId))?.isLocal != true) {
+          throw StateError('Compaction owner is unavailable');
+        }
+        final turns = await _readTurns();
+        final index = turns.indexWhere((row) =>
+            row['id'] == parentTurnId &&
+            row['group_id'] == continuation.groupId &&
+            row['status'] == ChatTurnStatus.running.name);
+        if (index < 0) {
+          throw StateError('Compaction parent is no longer running');
+        }
+        final nextId =
+            _nextId(turns.map((row) => row['id'] as int?), key: _turnsKey);
+        final parent = ChatTurn.fromMap(turns[index]);
+        turns[index] = parent.completeForCompaction(DateTime.now()).toMap();
+        turns.add({...continuation.toMap(), 'id': nextId});
+        await _writeTurns(turns);
+        return nextId;
+      });
+
+  @override
   Future<ChatTurn?> getTurn(int id) async {
     final turns = await _readTurns();
     final match = turns.where((turn) => turn['id'] == id);
@@ -603,6 +627,24 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
       }
     }
     return maxSequence + 1;
+  }
+
+  @override
+  Future<ChatEvent?> latestFinalAnswer(int groupId, int turnId) async {
+    Map<String, dynamic>? latest;
+    for (final row in await _readEvents()) {
+      if (row['group_id'] != groupId ||
+          row['turn_id'] != turnId ||
+          row['event_type'] != ChatEventType.finalAnswer.name ||
+          row['role'] != MessageRole.assistant.name) {
+        continue;
+      }
+      if (latest == null ||
+          (row['sequence'] as int) >= (latest['sequence'] as int)) {
+        latest = row;
+      }
+    }
+    return latest == null ? null : ChatEvent.fromMap(latest);
   }
 
   @override

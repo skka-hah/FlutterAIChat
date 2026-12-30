@@ -9,6 +9,7 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/delete_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,8 +28,7 @@ void main() {
       service = ToolPolicyService(repository: repository);
     });
 
-    test(
-        'a scoped action requires first-party activation and approval',
+    test('a scoped action requires first-party activation and approval',
         () async {
       const definition = ToolDefinition(
         name: 'schedule',
@@ -57,8 +57,9 @@ void main() {
       expect(await access([loaded('/skills/installed/$skillCreatorId')]),
           ToolPolicyDecision.blocked);
       expect(
-          await access(
-              [loaded(preinstalledSkillPath(skillCreatorId), status: 'failure')]),
+          await access([
+            loaded(preinstalledSkillPath(skillCreatorId), status: 'failure')
+          ]),
           ToolPolicyDecision.blocked);
       expect(
           await access([firstParty]), ToolPolicyDecision.requireConfirmation);
@@ -129,6 +130,20 @@ void main() {
         await service.resolveExecutionMode(fetchTool),
         ToolPolicyDecision.autoRun,
       );
+    });
+
+    test(
+        'Delete requires per-call approval in aggressive mode with saved trust',
+        () async {
+      final definition = DeleteToolHandler().definition;
+      await service.saveExecutionMode(ToolExecutionMode.aggressive);
+      await service.trustTool(definition.name);
+      expect(await service.resolveExecutionMode(definition),
+          ToolPolicyDecision.requireConfirmation);
+
+      await service.blockTool(definition.name);
+      expect(await service.resolveExecutionMode(definition),
+          ToolPolicyDecision.blocked);
     });
 
     test('DeepWiki needs live permission even when trusted', () async {

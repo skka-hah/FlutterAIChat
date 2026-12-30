@@ -28,7 +28,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | 周期个人任务 | 评估重复规则、时区变更和漏跑策略。当前每个计划触发一次，可在多个会话分别安排多条。 |
 | 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
 | 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
-| Personal Agent | [Android 首轮](superpowers/plans/2026-12-29-personal-task-android-pilot.md)已通过聊天确认创建、一次性文本任务的后台唤起和结果回收，模型使用替身。待验证真实模型、重启和实际执行窗口，并评估改期与提醒。 |
+| Personal Agent | [一次性任务复验](investigations/2026-12-30-new-feature-verification.md#个人任务直接排程和原对话执行)已覆盖多会话、多项任务、直接排程、改期和原会话真实模型写回。小米 14 自然后台唤起、重启后执行窗口与通知点击仍待真机复核。 |
 | 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`，已通过 OpenAI 和 Tavily 两档实测。待复测预算与费用，真机核对锁屏和终止进程后恢复草稿。 |
 | Labs Android OS Agent | 暂缓。验证范围保留在 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)与 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。 |
 | 附件 | Android 纯扫描 PDF 已通过[真机 OCR 验收](investigations/2026-12-29-android-scanned-pdf.md)，覆盖中英识别、页数截断与受保护文件。iOS 已支持系统文件打开，独立分享扩展仍待评估。 |

@@ -80,6 +80,7 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
     final name = widget._toolName ?? invocation!.toolName;
     final title = resolveToolDisplayName(name);
     final isSkill = invocation?.toolName.trim() == 'create_skill';
+    final isDelete = invocation?.toolName.trim() == 'Delete';
     final review = isSkill ? _readSkillReview(invocation!.arguments) : null;
     final canApprove = !isSkill || review != null;
     final invocationSummary = invocation?.summary.trim();
@@ -124,11 +125,13 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         ] else if (!canApprove) ...[
           SizedBox(height: gap.md),
           const DecisionError('提案内容不完整。拒绝后可请助手重新生成。'),
-        ] else if (summary.isNotEmpty) ...[
+        ] else if (!isDelete && summary.isNotEmpty) ...[
           SizedBox(height: gap.md),
           Text(summary, style: context.uiType(15, color: spec.secondaryText)),
         ],
-        if (!isSkill && path.isNotEmpty && !summary.contains(path)) ...[
+        if (!isSkill &&
+            path.isNotEmpty &&
+            (isDelete || !summary.contains(path))) ...[
           SizedBox(height: gap.md),
           Container(
             padding: EdgeInsets.all(gap.md),
@@ -139,6 +142,11 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
             child:
                 Text(path, style: context.uiType(14, weight: FontWeight.w500)),
           ),
+        ],
+        if (isDelete) ...[
+          SizedBox(height: gap.sm),
+          Text('将永久删除此路径。若目标是目录，其中的内容也会删除。',
+              style: context.uiType(14, color: spec.secondaryText)),
         ],
         SizedBox(height: review == null ? gap.xl : gap.sm),
         if (_submission.error case final error?) DecisionError(error),
@@ -154,11 +162,16 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
             ),
             FilledButton(
               onPressed: canApprove ? _action(widget.onContinue) : null,
-              child: Text(isSkill ? '确认创建' : '仅本次允许'),
+              child: Text(switch ((isSkill, isDelete)) {
+                (true, _) => '确认创建',
+                (_, true) => '确认删除',
+                _ => '仅本次允许',
+              }),
             ),
           ],
         ),
         if (!isSkill &&
+            !isDelete &&
             invocation != null &&
             widget.onContinueAndTrust != null) ...[
           SizedBox(height: gap.md),

@@ -31,7 +31,9 @@ Skill 可以声明 `disable-model-invocation: true` 或 `user-invocable: false`�
 2. [AgentPathResolver](../../lib/services/file_tools/agent_path_resolver.dart) 和 [FileToolPathPolicy](../../lib/services/file_tools/file_tool_path_policy.dart) 归一化分隔符、`.` 和 `..`，拒绝越出沙箱根的路径。对外返回 Agent 绝对路径。路径可解析只说明位置有效，具体操作还必须满足工具访问策略及确认要求。
 3. `LS`、`Glob`、`Grep`、`Read` 负责发现和读取。`LS .` 与未指定目录的 `Glob`、`Grep` 从执行所属的 `cwd` 开始。显式的 `/` 指向沙盒根，访问仍须遵守工具策略。`Write` 覆盖已有文件及 `Edit` 修改文件时，[FileToolSessionGuard](../../lib/services/file_tools/file_tool_session_guard.dart) 按规范路径核对已读版本。不同会话不得借用彼此的读取记录，写入必须在共享文件资源处协调。
 4. 默认工作区中，`Write` 新建普通文件时可以为会话分配独立工作区。相对目标随新工作目录重新解析，以执行结果中的实际路径为准。写入 `/memories` 不得触发分配。
-5. `Delete` 可删除当前工作区内的文件或递归删除子目录。不得删除工作区根或其他工作区的内容。记忆目录有独立规则，允许删除具体主题或子目录，必须保护 `/memories` 和 `/memories/MEMORY.md`。[调用策略](../../lib/services/tool_policy_service.dart)默认要求确认。信任列表或激进模式允许自动执行，封禁优先。[删除执行器](../../lib/tools/handlers/delete_tool_handler.dart)始终校验路径。
+5. `Delete` 永久删除当前工作区内的文件或子目录及其内容。工作区根和其他工作区的内容必须保留。记忆目录允许删除具体主题或子目录，必须保护 `/memories` 和 `/memories/MEMORY.md`。[调用策略](../../lib/services/tool_policy_service.dart)在所有执行模式下要求逐次批准，封禁优先。[删除执行器](../../lib/tools/handlers/delete_tool_handler.dart)使用确认时绑定的路径执行，并重新校验当前工作区范围。
+
+写入、编辑和删除在共享文件锁内检查停止状态。执行器在提交文件变更前再次检查。已提交的结果必须按实际状态结算。
 
 ## 作品、附件与会话文件
 

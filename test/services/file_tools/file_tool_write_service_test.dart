@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:ai_chat/services/file_tools/file_tool_post_write_hook.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
@@ -67,6 +69,79 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('stopped write leaves the file untouched after waiting for a lock',
+        () async {
+      final file = rootService.resolveFile('memories/keep.md');
+      await file.create(recursive: true);
+      await file.writeAsString('keep');
+      final held = Completer<void>();
+      final release = Completer<void>();
+      final lock = FileToolWriteService.withHostFileLock(file.path, () async {
+        held.complete();
+        await release.future;
+      });
+      await held.future;
+      var stopped = false;
+      final write = expectLater(
+        service.writeFile(
+          relativePath: 'memories/keep.md',
+          content: 'changed',
+          isCancellationRequested: () => stopped,
+        ),
+        throwsA(isA<FileToolWriteCancelled>()),
+      );
+      stopped = true;
+      release.complete();
+      await lock;
+      await write;
+      expect(await file.readAsString(), 'keep');
+    });
+
+    test('stop after validation skips source replacement', () async {
+      final file = rootService.resolveFile('memories/keep.md');
+      await file.create(recursive: true);
+      await file.writeAsString('keep');
+      guard.markRead(
+        filePath: '/memories/keep.md',
+        version: guard.snapshotForStat(await file.stat()),
+      );
+      var stopped = false;
+
+      await expectLater(
+        service.editFile(
+          relativePath: 'memories/keep.md',
+          oldString: 'keep',
+          newString: 'changed',
+          replaceAll: false,
+          isCancellationRequested: () => stopped,
+          validate: (_, __, ___) async {
+            stopped = true;
+            return () => fail('Stopped edit cannot enter the commit guard');
+          },
+        ),
+        throwsA(isA<FileToolWriteCancelled>()),
+      );
+      expect(await file.readAsString(), 'keep');
+    });
+
+    test('stop after the write leaves the committed success intact', () async {
+      var stopped = false;
+      final writing = FileToolWriteService(
+        rootService: rootService,
+        sessionGuard: guard,
+        postWriteHook: _StopAfterWrite(() => stopped = true),
+      );
+      final result = await writing.writeFile(
+        relativePath: 'memories/saved.md',
+        content: 'saved',
+        isCancellationRequested: () => stopped,
+      );
+      expect(stopped, isTrue);
+      expect(result.filePath, '/memories/saved.md');
+      expect(await rootService.resolveFile('memories/saved.md').readAsString(),
+          'saved');
     });
 
     test('write creates new file and refreshes seen state', () async {
@@ -211,4 +286,17 @@ void main() {
       expect(guard.hasSeen('/workspaces/ws_1/artifacts/tree'), isFalse);
     });
   });
+}
+
+class _StopAfterWrite extends FileToolPostWriteHook {
+  const _StopAfterWrite(this.stop);
+
+  final void Function() stop;
+
+  @override
+  Future<Map<String, dynamic>> afterWrite(
+      FileToolPostWriteContext context) async {
+    stop();
+    return const {};
+  }
 }

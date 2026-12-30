@@ -41,6 +41,7 @@ import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
@@ -1785,6 +1786,101 @@ void main() {
       expect(resultEvent.payloadJson?['providerCallId'], 'call_reminder_1');
     });
 
+    for (final explicit in [false, true]) {
+      test('stop during approval resume pairs the original tool call '
+          '(explicit approval: $explicit)', () async {
+        const invocation = ToolInvocation(
+          toolName: 'test_action',
+          arguments: {'input': 'keep'},
+          status: ToolInvocationStatus.awaitingConfirmation,
+          summary: '确认测试工具',
+          requiresConfirmation: true,
+          stepId: 7,
+          providerCallId: 'approved_call',
+        );
+        final turns = _InMemoryChatTurnRepository();
+        final steps = _InMemoryChatTurnStepRepository();
+        final events = _InMemoryChatEventRepository();
+        final turnId = await turns.createTurn(ChatTurn(
+          groupId: 1,
+          status: ChatTurnStatus.awaitingToolConfirmation,
+          userInput: '测试停止',
+        ));
+        await steps.createStep(ChatTurnStep(
+          id: invocation.stepId,
+          turnId: turnId,
+          stepIndex: 1,
+          toolName: invocation.toolName,
+          providerCallId: invocation.providerCallId,
+          toolArgsJson: invocation.arguments,
+          status: ChatTurnStepStatus.planned,
+        ));
+        await events.appendToolConfirmation(
+          turnId: turnId,
+          groupId: 1,
+          toolName: invocation.toolName,
+          arguments: invocation.arguments,
+          summary: invocation.summary,
+          payloadJson: invocation.toJson(),
+        );
+        final storage = _NoopChatStorage();
+        SharedPreferences.setMockInitialValues({});
+        final settings = AppSettingsRepository(
+          await SharedPreferences.getInstance(),
+          localDefaultsLoader: () async => null,
+        );
+        final handler = _FixtureToolHandler(
+          invocation.toolName,
+          (_) => throw StateError('Stopped tool should not execute'),
+          explicitApproval: explicit,
+        );
+        final harness = TurnHarness(
+          plannerService: _FakePlannerService([]),
+          turnRepository: turns,
+          turnStepRepository: steps,
+          eventRepository: events,
+          transcriptBuilderService:
+              TranscriptBuilderService(eventRepository: events),
+          turnVerifier: TurnVerifier(),
+          toolCallService: ToolCallService(
+            runtimeRegistry: ToolRuntimeRegistry(handlers: [handler]),
+            toolExecutor: ToolExecutor(chatStorage: storage),
+            toolPolicyService: ToolPolicyService(repository: settings),
+          ),
+          limits: const AgentLoopLimits(maxConsecutiveFailures: 1),
+          chatStorage: storage,
+        );
+        final runs = AgentRunManager();
+        final run = runs.start(groupId: 1, execute: (run) async {
+          run.bindTurn(turnId);
+          events.onToolExecutionStarted = () => runs.cancel(run.runId);
+          await harness.resumeAfterConfirmation(
+            turnId: turnId,
+            invocation: invocation,
+            config: ChatConfig(
+              systemPrompt: '',
+              run: run,
+              runtimeConfigOverride:
+                  const LLMConfig(apiKey: '', apiUrl: '', model: 'test'),
+            ),
+          ).drain<void>();
+          return AgentRunOutcome.cancelled;
+        })!;
+
+        expect(await run.done, AgentRunOutcome.cancelled);
+        final step = await steps.getStep(invocation.stepId!);
+        expect(step?.status, ChatTurnStepStatus.skipped);
+        expect(step?.errorCode, 'tool_not_executed');
+        expect((await turns.getTurn(turnId))?.toolCallCount, 0);
+        final receipt = (await events.listEventsByTurn(turnId))
+            .where((event) => event.eventType == ChatEventType.toolError)
+            .single;
+        expect(receipt.payloadJson?['stepId'], invocation.stepId);
+        expect(receipt.payloadJson?['providerCallId'], invocation.providerCallId);
+        expect(receipt.payloadJson?['data'], {'reason': 'turn_cancelled'});
+      });
+    }
+
     test('resumeAfterConfirmation completes the original pending turn step',
         () async {
       final eventRepository = _InMemoryChatEventRepository();
@@ -3333,6 +3429,72 @@ void main() {
         (await turnRepository.getTurn(52))!.errorMessage,
         'max_duration_reached',
       );
+    });
+
+    test('active time limit closes a stalled planner request', () async {
+      final events = _InMemoryChatEventRepository();
+      final turns = _InMemoryChatTurnRepository();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '继续搜',
+      ));
+      final turn = (await turns.getTurn(turnId))!;
+      final response = Completer<void>();
+      addTearDown(() {
+        if (!response.isCompleted) response.complete();
+      });
+      PlannerRequest? request;
+      final llm = _QueuedNativeDecisionLLM(const [
+        ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: 'Late answer',
+          providerState: {},
+          isTerminal: true,
+        ),
+      ]);
+      final harness = TurnHarness(
+        plannerService: AgentPlannerService(llm: llm),
+        turnRepository: turns,
+        eventRepository: events,
+        transcriptBuilderService:
+            TranscriptBuilderService(eventRepository: events),
+        turnVerifier: _AlwaysStopVerifier(),
+        toolCallService: _FakeToolCallService(
+          executeResult: const ToolPreparationResult.noTool(),
+        ),
+        limits: const AgentLoopLimits(
+          maxActiveDuration: Duration(milliseconds: 180),
+        ),
+        chatStorage: _NoopChatStorage(),
+      );
+      final run = AgentRunManager().start(
+        groupId: 1,
+        execute: (run) async {
+          run.bindTurn(turnId);
+          llm.onNextRequest = () {
+            request = run.plannerRequest;
+            return response.future;
+          };
+          await harness
+              .runTurn(
+                  turn: turn, config: ChatConfig(systemPrompt: '', run: run))
+              .drain<void>();
+          return AgentRunOutcome.completed;
+        },
+      )!;
+
+      expect(await run.done, AgentRunOutcome.completed);
+      expect(request?.isCancellationRequested, true);
+      expect(
+          (await turns.getTurn(turnId))!.errorMessage, 'max_duration_reached');
+      response.complete();
+      final transcript = await events.listEventsByTurn(turnId);
+      expect(transcript.last.content, 'max_duration_reached');
+      expect(
+          transcript
+              .where((event) => event.eventType == ChatEventType.finalAnswer),
+          isEmpty);
     });
 
     group('partial decisions', () {
@@ -5449,14 +5611,15 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
   }
 }
 
-class _FixtureToolHandler implements ToolHandler {
+class _FixtureToolHandler extends ToolHandler {
   @override
   final ToolDefinition definition;
   final ToolResult Function(ToolExecutionContext) _run;
 
-  _FixtureToolHandler(String name, this._run)
+  _FixtureToolHandler(String name, this._run, {bool explicitApproval = false})
       : definition = ToolDefinition(
           name: name,
+          requiresExplicitApproval: explicitApproval,
           isConcurrencySafe: true,
           argumentSchema: const ToolArgumentSchema(
             properties: {
@@ -5809,6 +5972,7 @@ class _FakeToolCallService extends ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     if (onExecutionStarted != null && executeResult.executionStarted) {
@@ -5850,6 +6014,7 @@ class _SequencedToolCallService extends ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final result = executeResults.removeFirst();
@@ -5893,6 +6058,7 @@ class _ThrowingToolCallService extends ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     if (onExecutionStarted != null) {
@@ -5922,6 +6088,20 @@ class _InMemoryChatTurnRepository extends ChatTurnRepository {
   Future<int> createTurn(ChatTurn turn) async {
     final id = turn.id ?? turns.length + 1;
     turns[id] = turn.copyWith(id: id);
+    return id;
+  }
+
+  @override
+  Future<int> createCompactionContinuation(
+      int parentTurnId, ChatTurn continuation) async {
+    final parent = turns[parentTurnId]!;
+    if (parent.status != ChatTurnStatus.running ||
+        parent.groupId != continuation.groupId) {
+      throw StateError('Invalid compaction owner');
+    }
+    final id = turns.length + 1;
+    turns[id] = continuation.copyWith(id: id);
+    turns[parentTurnId] = parent.completeForCompaction(DateTime.now());
     return id;
   }
 
@@ -6062,6 +6242,11 @@ class _InMemoryChatTurnStepRepository extends ChatTurnStepRepository {
   Future<ChatTurnStep?> getStep(int id) async => steps[id];
 
   @override
+  Future<void> updateStep(ChatTurnStep step) async {
+    steps[step.id!] = step;
+  }
+
+  @override
   Future<void> markRunning(int stepId) async {
     final step = steps[stepId]!;
     steps[stepId] = step.copyWith(
@@ -6106,6 +6291,7 @@ class _InMemoryChatTurnStepRepository extends ChatTurnStepRepository {
 }
 
 class _InMemoryChatEventRepository extends ChatEventRepository {
+  void Function()? onToolExecutionStarted;
   final List<ChatEvent> events = [];
 
   _InMemoryChatEventRepository() : super(_NoopChatStorage());
@@ -6205,6 +6391,7 @@ class _InMemoryChatEventRepository extends ChatEventRepository {
     required String content,
     Map<String, dynamic>? payloadJson,
   }) async {
+    onToolExecutionStarted?.call();
     return _append(
       turnId: turnId,
       groupId: groupId,
@@ -6443,6 +6630,7 @@ class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatConfig config,
     required int consecutiveFailures,
     int? sharedStepId,
+    bool Function()? hasTimeRemaining,
   }) async* {
     executeCalls.add(
       _DecisionExecutorCall(

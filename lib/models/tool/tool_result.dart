@@ -78,6 +78,16 @@ class ToolResult {
           data: const {'outcome': 'unconfirmed'},
         );
 
+  /// The owning execution stopped before this operation took effect.
+  const ToolResult.notExecutedAfterStop({required String toolName})
+      : this(
+          toolName: toolName,
+          status: ToolExecutionStatus.failure,
+          summary: '已停止，工具未执行',
+          errorMessage: 'tool_not_executed',
+          data: const {'reason': 'turn_cancelled'},
+        );
+
   /// The planner proposed this call, but the executor stopped before it ran.
   bool get isSkipped => errorMessage == 'tool_not_executed';
 

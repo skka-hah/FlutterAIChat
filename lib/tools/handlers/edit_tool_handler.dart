@@ -137,6 +137,7 @@ class EditToolHandler extends ToolHandler {
 
     try {
       final outcome = await writeService.editFile(
+        isCancellationRequested: context.isCancellationRequested,
         relativePath: resolution.relativePath!,
         oldString: context.arguments['old_string'] as String,
         newString: context.arguments['new_string'] as String,
@@ -155,7 +156,13 @@ class EditToolHandler extends ToolHandler {
           ...outcome.toJson(),
         },
       );
+    } on FileToolWriteCancelled {
+      return const ToolResult.notExecutedAfterStop(toolName: 'Edit');
     } on ApplicationReactCompileException catch (error) {
+      if (error.code == 'cancelled' &&
+          context.isCancellationRequested?.call() == true) {
+        return const ToolResult.notExecutedAfterStop(toolName: 'Edit');
+      }
       return applicationCompilationFailure('Edit', error,
           path: resolution.agentPath);
     } on FileToolGuardException catch (error) {

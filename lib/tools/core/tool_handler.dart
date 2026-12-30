@@ -17,6 +17,10 @@ abstract class ToolHandler {
     required DateTime now,
   });
 
+  /// Binds normalized arguments to the target the user will approve.
+  ToolArgumentResolution bindApprovalTarget(ToolExecutionContext context) =>
+      ToolArgumentResolution.valid(context.arguments);
+
   /// Executes the tool using normalized input.
   Future<ToolResult> execute(ToolExecutionContext context);
 }

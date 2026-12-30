@@ -275,13 +275,15 @@ class TurnHarness {
     bool trustTool = false,
   }) async* {
     final currentTurn = await _requireTurn(turnId);
+    final run = config.run;
     if (currentTurn.status != ChatTurnStatus.awaitingToolConfirmation ||
+        (run != null &&
+            (run.groupId != currentTurn.groupId || run.turnId != turnId)) ||
         !await _isPendingStep(
           turnId,
           invocation.stepId,
           invocation.providerCallId,
-        ) ||
-        config.run?.isCancellationRequested == true) {
+        )) {
       return;
     }
     final explicit = _toolCallService
@@ -291,11 +293,9 @@ class TurnHarness {
     final approvedEvents =
         explicit ? await _eventRepository.listEventsByTurn(turnId) : null;
     final confirmed =
-        explicit ? _approvedCreation(approvedEvents!, invocation) : invocation;
-    if (confirmed == null || config.run?.isCancellationRequested == true) {
-      return;
-    }
-    final run = config.run;
+        explicit ? _storedApproval(approvedEvents!, invocation) : invocation;
+    if (confirmed == null) return;
+    final cancellation = run == null ? null : () => run.isCancellationRequested;
     final model = config.runtimeConfigOverride;
     final LocalAgentToolExecution? localAgentExecution = run != null &&
             run.phase == AgentRunPhase.running &&
@@ -304,7 +304,11 @@ class TurnHarness {
             model != null
         ? (run: run, turnId: turnId, model: model, locale: config.promptLocale)
         : null;
-    if (explicit && localAgentExecution == null) return;
+    if (explicit &&
+        localAgentExecution == null &&
+        cancellation?.call() != true) {
+      return;
+    }
     Logger.trace(
       _tag,
       'interaction.resume_confirmation',
@@ -315,13 +319,14 @@ class TurnHarness {
         'trustTool': trustTool,
       },
     );
-    await _turnRepository.markRunning(turnId);
+    if (cancellation?.call() != true) {
+      await _turnRepository.markRunning(turnId);
+    }
     final controller = StreamController<ChatEvent>();
     unawaited(() async {
       try {
         final currentTurnEvents =
             approvedEvents ?? await _eventRepository.listEventsByTurn(turnId);
-        if (config.run?.isCancellationRequested == true) return;
         Future<void> onExecutionStarted({
           required ToolInvocation invocation,
           required ToolAccessSnapshot toolAccess,
@@ -343,23 +348,30 @@ class TurnHarness {
           }
         }
 
-        final execution = explicit
-            ? await _toolCallService.executeApprovedToolInvocation(
-                groupId: currentTurn.groupId,
-                invocation: confirmed,
-                currentTurnEvents: currentTurnEvents,
-                localAgentExecution: localAgentExecution!,
-                onExecutionStarted: onExecutionStarted,
+        final execution = cancellation?.call() == true
+            ? ToolPreparationResult(
+                toolResult: ToolResult.notExecutedAfterStop(
+                    toolName: confirmed.toolName),
               )
-            : await _toolCallService.executeToolInvocation(
-                groupId: currentTurn.groupId,
-                invocation: confirmed,
-                trustTool: trustTool,
-                currentTurnEvents: currentTurnEvents,
-                sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
-                sideModelUnavailable: config.sideModelUnavailable,
-                onExecutionStarted: onExecutionStarted,
-              );
+            : explicit
+                ? await _toolCallService.executeApprovedToolInvocation(
+                    groupId: currentTurn.groupId,
+                    invocation: confirmed,
+                    currentTurnEvents: currentTurnEvents,
+                    localAgentExecution: localAgentExecution!,
+                    isCancellationRequested: cancellation,
+                    onExecutionStarted: onExecutionStarted,
+                  )
+                : await _toolCallService.executeToolInvocation(
+                    groupId: currentTurn.groupId,
+                    invocation: confirmed,
+                    trustTool: trustTool,
+                    currentTurnEvents: currentTurnEvents,
+                    sideRuntimeConfigOverride: config.sideRuntimeConfigOverride,
+                    sideModelUnavailable: config.sideModelUnavailable,
+                    isCancellationRequested: cancellation,
+                    onExecutionStarted: onExecutionStarted,
+                  );
 
         await for (final event in _handleToolExecution(
           turn: currentTurn,
@@ -372,7 +384,8 @@ class TurnHarness {
 
         final refreshedTurn =
             await _turnRepository.getTurn(turnId) ?? currentTurn;
-        if (refreshedTurn.status == ChatTurnStatus.awaitingToolConfirmation) {
+        if (refreshedTurn.status == ChatTurnStatus.awaitingToolConfirmation &&
+            execution.toolResult?.isSkipped != true) {
           return;
         }
         await for (final event in appendDeferredToolResults(
@@ -383,7 +396,8 @@ class TurnHarness {
         )) {
           controller.add(event);
         }
-        if (refreshedTurn.status == ChatTurnStatus.running) {
+        if (refreshedTurn.status == ChatTurnStatus.running &&
+            execution.toolResult?.isSkipped != true) {
           await for (final event in _continueTurnLoop(
             turn: refreshedTurn,
             config: config,
@@ -405,7 +419,7 @@ class TurnHarness {
     yield* controller.stream;
   }
 
-  ToolInvocation? _approvedCreation(
+  ToolInvocation? _storedApproval(
     List<ChatEvent> events,
     ToolInvocation selected,
   ) {
@@ -449,8 +463,8 @@ class TurnHarness {
     );
     if (checkpoint == null) return;
     if (checkpoint.calls.length > 1 &&
-        checkpoint.prompt.questions.any((item) =>
-            !response.answersByQuestionId.containsKey(item.id))) {
+        checkpoint.prompt.questions.any(
+            (item) => !response.answersByQuestionId.containsKey(item.id))) {
       // Incomplete forms remain actionable. An explicit skip has an entry
       // whose value is the empty string.
       return;
@@ -508,9 +522,33 @@ class TurnHarness {
     required ChatConfig config,
     required int consecutiveFailures,
     int? continuedFromMessageId,
+    Stopwatch? activeTime,
+    DateTime? wallStartedAt,
   }) async* {
     final turnId = turn.id!;
     var failures = consecutiveFailures;
+
+    final maxActiveDuration = _limits.maxActiveDuration;
+    final activeClock = activeTime ??
+        (maxActiveDuration == null ? null : (Stopwatch()..start()));
+    final wallStart = wallStartedAt ?? turn.createdAt;
+
+    Duration? timeRemaining() {
+      final maxDuration = _limits.maxDuration;
+      final wall = maxDuration == null
+          ? null
+          : maxDuration - DateTime.now().difference(wallStart);
+      final active = maxActiveDuration == null
+          ? null
+          : maxActiveDuration - activeClock!.elapsed;
+      if (wall == null) return active;
+      return active != null && active < wall ? active : wall;
+    }
+
+    bool hasTimeRemaining() {
+      final remaining = timeRemaining();
+      return remaining == null || remaining > Duration.zero;
+    }
 
     while (config.run?.isCancellationRequested != true) {
       final currentTurn = await _turnRepository.getTurn(turnId) ?? turn;
@@ -518,43 +556,17 @@ class TurnHarness {
       final maxToolCallsPerTurn = _limits.maxToolCallsPerTurn;
       if (maxToolCallsPerTurn != null &&
           currentTurn.toolCallCount >= maxToolCallsPerTurn) {
-        await _turnRepository.markFailed(
-          turnId,
-          errorMessage: 'max_tool_calls_reached',
-        );
-        yield await _eventRepository.appendTurnStatus(
-          turnId: turnId,
-          groupId: currentTurn.groupId,
-          content: 'max_tool_calls_reached',
-        );
+        yield await _stopForBudget(currentTurn, 'max_tool_calls_reached');
         break;
       }
-      final maxDuration = _limits.maxDuration;
-      final elapsed = DateTime.now().difference(currentTurn.createdAt);
-      if (maxDuration != null && elapsed >= maxDuration) {
-        await _turnRepository.markFailed(
-          turnId,
-          errorMessage: 'max_duration_reached',
-        );
-        yield await _eventRepository.appendTurnStatus(
-          turnId: turnId,
-          groupId: currentTurn.groupId,
-          content: 'max_duration_reached',
-        );
+      if (!hasTimeRemaining()) {
+        yield await _stopForBudget(currentTurn, 'max_duration_reached');
         break;
       }
       final maxIterations = _limits.maxIterations;
       if (maxIterations != null &&
           currentTurn.iterationCount >= maxIterations) {
-        await _turnRepository.markFailed(
-          turnId,
-          errorMessage: 'max_iterations_reached',
-        );
-        yield await _eventRepository.appendTurnStatus(
-          turnId: turnId,
-          groupId: currentTurn.groupId,
-          content: 'max_iterations_reached',
-        );
+        yield await _stopForBudget(currentTurn, 'max_iterations_reached');
         break;
       }
 
@@ -574,6 +586,7 @@ class TurnHarness {
         currentTurnTranscript: transcript,
         config: config,
       );
+      if (config.run?.isCancellationRequested == true) return;
       if (prepared?.compaction case final compaction?) {
         final compactionRestart = await _restartCompactedTurn(
           turn: currentTurn,
@@ -589,6 +602,8 @@ class TurnHarness {
           turn: compactionRestart.continuationTurn,
           config: config,
           consecutiveFailures: failures,
+          activeTime: activeClock,
+          wallStartedAt: wallStart,
           continuedFromMessageId: continuedFromMessageId ??
               ChatEvent.firstInputMessageId(transcript, currentTurn.groupId),
         );
@@ -621,7 +636,8 @@ class TurnHarness {
           [
             ..._fallbackPlannerCarriers(transcript),
             if (webLookupReminder(transcript, config.promptLocale,
-                budget: budget) case final hint?)
+                    budget: budget)
+                case final hint?)
               SyntheticCarrier.user(hint),
           ];
       final group = await _chatStorage.getGroupById(currentTurn.groupId);
@@ -634,6 +650,11 @@ class TurnHarness {
       // Input can arrive during context preparation. Only interrupt a live
       // planner request, never a tool execution or a suspended checkpoint.
       if (_hasWaitingSteer(currentTurn.groupId)) continue;
+      final remaining = timeRemaining();
+      if (remaining != null && remaining <= Duration.zero) {
+        yield await _stopForBudget(currentTurn, 'max_duration_reached');
+        break;
+      }
       final run = config.run;
       final planner = run?.beginPlannerRequest();
       final canReplan = maxIterations == null ||
@@ -645,9 +666,10 @@ class TurnHarness {
       }
 
       final ModelTurnDecision? result;
+      var deadlineReached = false;
       _followUpDispatchQueue?.addListener(onInput);
       try {
-        result = await _plannerService.planNextDecision(
+        final request = _plannerService.planNextDecision(
           turn: currentTurn,
           transcript: transcript,
           steps: steps,
@@ -659,11 +681,22 @@ class TurnHarness {
               ChatTurnProviderStyle.openaiChatCompletions,
           currentTurnRunning: true,
         );
+        result = remaining == null
+            ? await request
+            : await request.timeout(remaining, onTimeout: () {
+                deadlineReached = true;
+                planner?.interrupt();
+                return null;
+              });
       } finally {
         _followUpDispatchQueue?.removeListener(onInput);
         run?.endPlannerRequest();
       }
       if (run?.isCancellationRequested == true) return;
+      if (deadlineReached) {
+        yield await _stopForBudget(currentTurn, 'max_duration_reached');
+        break;
+      }
       if (planner?.isCancellationRequested == true) {
         Logger.trace(_tag, 'planner.steered', data: {
           'turnId': turnId,
@@ -810,24 +843,24 @@ class TurnHarness {
         final sharedStepId = _stepRepository == null ||
                 decision.toolCalls.length != 1 ||
                 decision.skippedToolCalls.isNotEmpty
-                ? null
-                : await _stepRepository!.createStep(
-                    ChatTurnStep(
-                      turnId: turnId,
-                      stepIndex: steps.length + 1,
-                      providerResponseId: decisionResponseId,
-                      providerCallId: decision.toolCalls.length == 1
-                          ? decision.toolCalls.single.providerCallId
-                          : null,
-                      toolName: decision.toolCalls.length == 1
-                          ? decision.toolCalls.single.toolName
-                          : decision.toolCalls.map((c) => c.toolName).join(','),
-                      toolArgsJson: decision.toolCalls.length == 1
-                          ? decision.toolCalls.single.arguments
-                          : const {},
-                      status: ChatTurnStepStatus.planned,
-                    ),
-                  );
+            ? null
+            : await _stepRepository!.createStep(
+                ChatTurnStep(
+                  turnId: turnId,
+                  stepIndex: steps.length + 1,
+                  providerResponseId: decisionResponseId,
+                  providerCallId: decision.toolCalls.length == 1
+                      ? decision.toolCalls.single.providerCallId
+                      : null,
+                  toolName: decision.toolCalls.length == 1
+                      ? decision.toolCalls.single.toolName
+                      : decision.toolCalls.map((c) => c.toolName).join(','),
+                  toolArgsJson: decision.toolCalls.length == 1
+                      ? decision.toolCalls.single.arguments
+                      : const {},
+                  status: ChatTurnStepStatus.planned,
+                ),
+              );
         if (config.run?.isCancellationRequested == true) return;
         await for (final update
             in _decisionToolCallExecutor.executeDecisionToolCalls(
@@ -841,6 +874,7 @@ class TurnHarness {
           config: config,
           consecutiveFailures: failures,
           sharedStepId: sharedStepId,
+          hasTimeRemaining: hasTimeRemaining,
         )) {
           if (update.event != null) {
             final event = update.event!;
@@ -886,7 +920,8 @@ class TurnHarness {
             content: '',
             payloadJson: {
               'deliveryOnly': true,
-              'resultSequences': deliveryResults.map((e) => e.sequence).toList(),
+              'resultSequences':
+                  deliveryResults.map((e) => e.sequence).toList(),
             },
           );
           await _turnRepository.markCompleted(turnId,
@@ -1032,6 +1067,19 @@ class TurnHarness {
     }
   }
 
+  Future<ChatEvent> _stopForBudget(ChatTurn turn, String reason) async {
+    Logger.trace(_tag, 'turn.failed', level: LogLevel.warning, data: {
+      'turnId': turn.id,
+      'reason': reason,
+    });
+    await _turnRepository.markFailed(turn.id!, errorMessage: reason);
+    return _eventRepository.appendTurnStatus(
+      turnId: turn.id!,
+      groupId: turn.groupId,
+      content: reason,
+    );
+  }
+
   bool _hasWaitingSteer(int groupId) =>
       _followUpDispatchQueue?.hasWaitingSteer(groupId) ?? false;
 
@@ -1122,16 +1170,15 @@ class TurnHarness {
     required ToolFailureGuard toolFailures,
     required ChatConfig config,
   }) async {
-    await _turnRepository.markCompleted(
+    final continuationTurnId = await _turnRepository.createCompactionContinuation(
       turn.id!,
-      stopReason: 'auto_compacted_continue',
-    );
-    final continuationTurnId = await _turnRepository.createTurn(
       ChatTurn(
         groupId: turn.groupId,
         status: ChatTurnStatus.running,
         userInput: compactionResult.continuationUserInput,
         goalSummary: turn.goalSummary,
+        iterationCount: turn.iterationCount,
+        toolCallCount: turn.toolCallCount,
         providerStyle: turn.providerStyle,
         modelName: turn.modelName,
         providerStateJson: _buildContinuationProviderState(
@@ -1140,6 +1187,8 @@ class TurnHarness {
     );
     config.run?.bindContinuation(
         previousTurnId: turn.id!, turnId: continuationTurnId);
+    final published =
+        await _sessionContextService!.publishActiveCompaction(compactionResult);
     final continuationTurn = await _requireTurn(continuationTurnId);
     Logger.i(
       _tag,
@@ -1147,7 +1196,7 @@ class TurnHarness {
     );
     return _AutoCompactionRestartResult(
       continuationTurn: continuationTurn,
-      boundaryEvent: compactionResult.boundaryEvent,
+      boundaryEvent: published.boundaryEvent,
     );
   }
 
@@ -1213,7 +1262,8 @@ class TurnHarness {
     final runtime = turn.providerStateJson?[runtimeKey];
     final nextProviderState = decision.providerState.isEmpty
         ? null
-        : (Map<String, dynamic>.from(decision.providerState)..remove(runtimeKey));
+        : (Map<String, dynamic>.from(decision.providerState)
+          ..remove(runtimeKey));
     if (nextProviderState != null &&
         runtime is Map &&
         (runtime[TurnModelBinding.key] is Map || runtime[updatesKey] is Map)) {
@@ -1322,7 +1372,8 @@ class TurnHarness {
     final payload = <String, dynamic>{
       'isFinalAnswer': true,
       'logicalId': 'final:$turnId',
-      if (_isPlannerFailure(decision)) 'messageStatus': MessageStatus.failed.name,
+      if (_isPlannerFailure(decision))
+        'messageStatus': MessageStatus.failed.name,
       if (_resolveDecisionResponseId(decision) != null)
         'responseId': _resolveDecisionResponseId(decision),
     };
@@ -1381,6 +1432,18 @@ class TurnHarness {
   }) async* {
     final turnId = turn.id!;
     final groupId = turn.groupId;
+    final toolResult = execution.toolResult ??
+        ToolResult.missing(toolName: invocation.toolName);
+    if (toolResult.isSkipped) {
+      yield await recordUnexecutedToolCall(
+        stepRepository: _stepRepository,
+        eventRepository: _eventRepository,
+        turn: turn,
+        invocation: invocation,
+        result: toolResult,
+      );
+      return;
+    }
     final toolInvocation = execution.toolInvocation;
     final toolPayload = _buildToolInvocationPayload(
       invocation: toolInvocation ?? invocation,
@@ -1421,8 +1484,6 @@ class TurnHarness {
       }
     }
 
-    final toolResult = execution.toolResult ??
-        ToolResult.missing(toolName: invocation.toolName);
     if (toolResult.status == ToolExecutionStatus.failure) {
       Logger.trace(
         _tag,
@@ -1648,6 +1709,7 @@ class _TurnUserMessageSeed {
 
   final String text;
   final ChatEventUserMessageKind kind;
+
   /// Timeline row that starts this input, used as the history search boundary.
   final int? messageId;
   final List<ChatAttachment> attachments;

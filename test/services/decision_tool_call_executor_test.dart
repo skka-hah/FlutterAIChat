@@ -49,6 +49,73 @@ void main() {
       sequence: 0,
     );
 
+    test('a parallel batch uses only the remaining tool allowance', () async {
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '检查资料',
+        toolCallCount: 2,
+      ));
+      final service = _TrackingToolCallService(
+        definitionsByName: const {
+          'Read': ToolDefinition(name: 'Read', isConcurrencySafe: true),
+        },
+        handlersByKey: {'a': () => _delayedSuccess('Read', 'a')},
+      );
+      final executor = DefaultDecisionToolCallExecutor(
+        turnRepository: turns,
+        stepRepository: steps,
+        eventRepository: _InMemoryChatEventRepository(),
+        toolCallService: service,
+        limits: const AgentLoopLimits(maxToolCallsPerTurn: 3),
+      );
+
+      final updates = await executor
+          .executeDecisionToolCalls(
+            turn: (await turns.getTurn(turnId))!,
+            decision: ModelTurnDecision(
+              toolCalls: [
+                for (final (sequence, key) in ['a', 'b', 'c'].indexed)
+                  ModelToolCall(
+                    toolName: 'Read',
+                    arguments: {'file_path': key},
+                    providerCallId: key,
+                    sequence: sequence,
+                  ),
+              ],
+              assistantMessage: null,
+              providerState: const {},
+              isTerminal: false,
+            ),
+            config: ChatConfig(systemPrompt: ''),
+            consecutiveFailures: 0,
+          )
+          .toList();
+
+      expect(service.executedKeys, ['a']);
+      expect((await turns.getTurn(turnId))!.toolCallCount, 3);
+      expect(updates.last.summary!.executedToolCount, 1);
+      final ledger = await steps.listSteps(turnId);
+      expect(ledger.map((step) => step.providerCallId), ['a', 'b', 'c']);
+      expect(ledger.map((step) => step.status), [
+        ChatTurnStepStatus.completed,
+        ChatTurnStepStatus.skipped,
+        ChatTurnStepStatus.skipped,
+      ]);
+      expect(ledger.skip(1).map((step) => step.resultJson?['reason']),
+          everyElement('max_tool_calls_reached'));
+      final receipts = updates
+          .map((update) => update.event)
+          .whereType<ChatEvent>()
+          .where((event) =>
+              event.eventType == ChatEventType.toolResult ||
+              event.eventType == ChatEventType.toolError);
+      expect(receipts.map((event) => event.payloadJson?['providerCallId']),
+          ['a', 'b', 'c']);
+    });
+
     test('only a matching planned local attempt supplies delegation metadata',
         () async {
       SharedPreferences.setMockInitialValues({});
@@ -621,12 +688,12 @@ void main() {
         expect(tools.startedKeys, isEmpty);
         expect(events.events.map((event) => event.eventType),
             isNot(contains(ChatEventType.toolExecutionStarted)));
-        if (!cancel) {
-          final skipped = await steps.listSteps(id);
-          expect(skipped, hasLength(2));
-          expect(skipped.map((step) => step.resultJson?['reason']),
-              everyElement('pending_user_input'));
-        }
+        final skipped = await steps.listSteps(id);
+        expect(skipped, hasLength(2));
+        expect(skipped.map((step) => step.status),
+            everyElement(ChatTurnStepStatus.skipped));
+        expect(skipped.map((step) => step.resultJson?['reason']),
+            everyElement(cancel ? 'turn_cancelled' : 'pending_user_input'));
       });
     }
 
@@ -1354,6 +1421,7 @@ class _TrackingToolCallService extends ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final key =

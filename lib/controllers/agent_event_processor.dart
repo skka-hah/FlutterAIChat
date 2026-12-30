@@ -567,11 +567,11 @@ class AgentEventProcessor {
     required ChatEvent event,
   }) async {
     _receivedFinalAnswer = true;
-    if (event.payloadJson?['deliveryOnly'] == true && !event.isFailedAnswer &&
-        (event.content ?? '').isEmpty) {
+    if (event.isDeliveryOnlyAnswer) {
       _assistantDraftStage = null;
-      _ref.read(runtimeAssistantDraftForGroupProvider(_groupId).notifier).state =
-          null;
+      _ref
+          .read(runtimeAssistantDraftForGroupProvider(_groupId).notifier)
+          .state = null;
       _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
             isGenerating: false,
             phase: ChatSendPhase.idle,
@@ -580,36 +580,10 @@ class AgentEventProcessor {
     }
     final runtimeDraft =
         _ref.read(runtimeAssistantDraftForGroupProvider(_groupId));
-    final finalText = event.content ?? _latestRuntimePreviewResponseText ?? '';
-
-    final message = ChatMessage(
-      text: finalText,
-      role: MessageRole.assistant,
-      status:
-          event.isFailedAnswer ? MessageStatus.failed : MessageStatus.completed,
+    final message = event.projectFinalAnswer(
+      fallbackText: _latestRuntimePreviewResponseText,
       reasoningContent: _resolvedFinalAnswerReasoning(runtimeDraft),
-      // Distinguish the genuine terminal answer from intermediate planner
-      // messages. `ChatBlockBuilder` reads this to scope the `logicalId`
-      // dedup contract so a mid-turn planner message cannot block the
-      // streaming preview of a later iteration's final answer.
-      payloadJson: _withIdentity({
-        'isFinalAnswer': true,
-        if ((event.payloadJson?['logicalId'] ?? '')
-            .toString()
-            .trim()
-            .isNotEmpty)
-          'logicalId': event.payloadJson!['logicalId'],
-        if ((event.payloadJson?['previewMessageId'] ?? '')
-            .toString()
-            .trim()
-            .isNotEmpty)
-          'previewMessageId': event.payloadJson!['previewMessageId'],
-        if ((event.payloadJson?['previewContentBlockId'] ?? '')
-            .toString()
-            .trim()
-            .isNotEmpty)
-          'previewContentBlockId': event.payloadJson!['previewContentBlockId'],
-      }),
+      traceIdentity: _identityFields(),
     );
     final insertedId = await dbHelper.insertMessage(message, _groupId);
     message.id = insertedId;

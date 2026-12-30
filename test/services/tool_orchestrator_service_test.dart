@@ -1,9 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:ai_chat/models/trace/chat_trace_event.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/workspace/resolved_workspace.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/file_tools/file_tool_budget_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_discovery_service.dart';
@@ -12,18 +16,20 @@ import 'package:ai_chat/services/file_tools/file_tool_path_policy.dart';
 import 'package:ai_chat/services/file_tools/file_tool_read_formatter.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
+import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
 import 'package:ai_chat/services/tool_orchestrator_service.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
+import 'package:ai_chat/services/workspace/workspace_tool_host_adapters.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/core/tool_argument_resolution.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/core/tool_handler.dart';
 import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
+import 'package:ai_chat/tools/handlers/delete_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/read_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:io';
 
 void main() {
   group('ToolOrchestratorService.executeToolInvocation', () {
@@ -300,6 +306,119 @@ void main() {
       expect(result.executionStarted, isTrue);
     });
 
+    for (final approved in [false, true]) {
+      test(
+          'stop during the dispatch checkpoint skips the handler '
+          '(approved: $approved)', () async {
+        final handler =
+            _ExecutionStartedProbeToolHandler(explicitApproval: approved);
+        final service = await _createService(
+          runtimeRegistry: ToolRuntimeRegistry(handlers: [handler]),
+        );
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        var stopped = false;
+        final result = service.executeToolInvocation(
+          groupId: 1,
+          invocation: ToolInvocation(
+            toolName: 'web_search',
+            arguments: const {'query': 'stop test'},
+            status: approved
+                ? ToolInvocationStatus.awaitingConfirmation
+                : ToolInvocationStatus.running,
+            summary: '联网搜索',
+            requiresConfirmation: approved,
+            stepId: 7,
+            providerCallId: 'call_7',
+          ),
+          explicitlyConfirmed: approved,
+          isCancellationRequested: () => stopped,
+          onExecutionStarted: ({required invocation, required toolAccess}) {
+            handler.executionStarted = true;
+            entered.complete();
+            return release.future;
+          },
+        );
+        await entered.future;
+        stopped = true;
+        release.complete();
+
+        final receipt = (await result).toolResult!;
+        expect(handler.sawExecutionStartedBeforeExecute, isFalse);
+        expect(receipt.isSkipped, isTrue);
+        expect(receipt.data['reason'], 'turn_cancelled');
+      });
+    }
+
+    test('Delete approval binds a relative path to the displayed workspace',
+        () async {
+      final temp = await Directory.systemTemp.createTemp('delete-approval-');
+      addTearDown(() => temp.delete(recursive: true));
+      final root = FileToolRootService(rootDirectory: temp);
+      final paths = FileToolPathPolicy(rootService: root);
+      final guard = FileToolSessionGuard();
+      final first = root.resolveFile('workspaces/first/target.txt');
+      final second = root.resolveFile('workspaces/second/target.txt');
+      for (final file in [first, second]) {
+        await file.create(recursive: true);
+        await file.writeAsString('keep');
+      }
+      var workspaceId = 'first';
+      final service = await _createService(
+        runtimeRegistry: ToolRuntimeRegistry(handlers: [DeleteToolHandler()]),
+        hostAdapters: ToolHostAdapters(
+          fileTools: FileToolHostAdapters(
+            rootService: root,
+            pathPolicy: paths,
+            sessionGuard: guard,
+            budgetService: const FileToolBudgetService(),
+            readFormatter: const FileToolReadFormatter(),
+            discoveryService:
+                FileToolDiscoveryService(rootService: root, pathPolicy: paths),
+            writeService:
+                FileToolWriteService(rootService: root, sessionGuard: guard),
+          ),
+          workspace: WorkspaceToolHostAdapters(
+            resolveWorkspaceForGroup: (_) async => ResolvedWorkspace(
+              workspaceId: workspaceId,
+              isDefault: false,
+              fileRoot: '/workspaces/$workspaceId',
+            ),
+            ensureWorkspaceForLongLivedOutput: (_) =>
+                throw StateError('Delete cannot change the workspace'),
+          ),
+        ),
+      );
+      final proposed = await service.executeToolInvocation(
+        groupId: 1,
+        trustTool: true,
+        invocation: const ToolInvocation(
+          toolName: 'Delete',
+          arguments: {'file_path': 'target.txt'},
+          status: ToolInvocationStatus.running,
+          summary: '删除',
+          requiresConfirmation: false,
+        ),
+      );
+      final approval = proposed.toolInvocation!;
+      expect(approval.requiresConfirmation, isTrue);
+      expect(approval.arguments['file_path'], '/workspaces/first/target.txt');
+      expect(await first.exists(), isTrue);
+      workspaceId = 'second';
+
+      final denied = await service.executeToolInvocation(
+          groupId: 1, invocation: approval, explicitlyConfirmed: true);
+      expect(denied.toolResult?.errorMessage, 'path_outside_workspace');
+      expect(await first.exists(), isTrue);
+      expect(await second.exists(), isTrue);
+      workspaceId = 'first';
+      final deleted = await service.executeToolInvocation(
+          groupId: 1, invocation: approval, explicitlyConfirmed: true);
+      expect(deleted.toolResult?.status, ToolExecutionStatus.success);
+      expect(await first.exists(), isFalse);
+      expect(await second.exists(), isTrue);
+    });
+
     test('passes host adapters through execution context for file tools',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
@@ -392,7 +511,8 @@ Future<ToolOrchestratorService> _createService({
   Set<String> blockedToolNames = const {},
 }) async {
   SharedPreferences.setMockInitialValues({
-    if (blockedToolNames.isNotEmpty) 'tool.blocked_names': blockedToolNames.toList(),
+    if (blockedToolNames.isNotEmpty)
+      'tool.blocked_names': blockedToolNames.toList(),
   });
   final preferences = await SharedPreferences.getInstance();
   return ToolOrchestratorService(
@@ -436,7 +556,6 @@ class _FakeShareToolHandler extends ToolHandler {
     );
   }
 
-
   @override
   Future<ToolArgumentResolution> normalizeArguments({
     required Map<String, dynamic> rawArguments,
@@ -474,7 +593,6 @@ class _FakeReminderToolHandler extends ToolHandler {
     );
   }
 
-
   @override
   Future<ToolArgumentResolution> normalizeArguments({
     required Map<String, dynamic> rawArguments,
@@ -498,7 +616,6 @@ class _FakeAskUserQuestionToolHandler extends ToolHandler {
   Future<ToolResult> execute(ToolExecutionContext context) async {
     throw StateError('interaction tools should not execute via orchestrator');
   }
-
 
   @override
   Future<ToolArgumentResolution> normalizeArguments({
@@ -539,7 +656,6 @@ class _RecordingNormalizeToolHandler extends ToolHandler {
     );
   }
 
-
   @override
   Future<ToolArgumentResolution> normalizeArguments({
     required Map<String, dynamic> rawArguments,
@@ -565,7 +681,6 @@ class _InvalidNormalizeToolHandler extends ToolHandler {
         },
       );
 
-
   @override
   Future<ToolResult> execute(ToolExecutionContext context) async {
     throw UnimplementedError('invalid arguments should not execute');
@@ -586,18 +701,21 @@ class _InvalidNormalizeToolHandler extends ToolHandler {
 }
 
 class _ExecutionStartedProbeToolHandler extends ToolHandler {
+  _ExecutionStartedProbeToolHandler({this.explicitApproval = false});
+
+  final bool explicitApproval;
   bool executionStarted = false;
   bool sawExecutionStartedBeforeExecute = false;
 
   @override
-  ToolDefinition get definition => const ToolDefinition(
+  ToolDefinition get definition => ToolDefinition(
         name: 'web_search',
         title: '联网搜索',
-        parameters: {
+        requiresExplicitApproval: explicitApproval,
+        parameters: const {
           'query': 'string',
         },
       );
-
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) async {

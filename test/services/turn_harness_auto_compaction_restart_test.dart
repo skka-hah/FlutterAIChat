@@ -311,6 +311,7 @@ class _FakeDecisionToolCallExecutor implements DecisionToolCallExecutor {
     required ChatConfig config,
     required int consecutiveFailures,
     int? sharedStepId,
+    bool Function()? hasTimeRemaining,
   }) async* {
     final toolCall = decision.toolCalls.single;
     final event = await eventRepository.appendToolResult(

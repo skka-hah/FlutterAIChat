@@ -389,7 +389,7 @@ class SessionContextService {
         evaluated: state,
       );
       if (prepared != null) {
-        final result = await _persistActiveCompaction(
+        final result = _prepareCompactionResult(
           groupId: groupId,
           currentTurnId: currentTurnId,
           boundaryEventId: boundary,
@@ -637,20 +637,20 @@ class SessionContextService {
       boundaryEventId: boundaryEventId,
     );
     if (prepared == null) return null;
-    return _persistActiveCompaction(
+    return publishActiveCompaction(_prepareCompactionResult(
       groupId: groupId,
       currentTurnId: currentTurnId,
       boundaryEventId: boundaryEventId,
       prepared: prepared,
-    );
+    ));
   }
 
-  Future<ActiveTurnCompactionApplyResult> _persistActiveCompaction({
+  ActiveTurnCompactionApplyResult _prepareCompactionResult({
     required int groupId,
     required int currentTurnId,
     required int boundaryEventId,
     required _PreparedCompaction prepared,
-  }) async {
+  }) {
     final snapshot = SessionContextSnapshot(
       groupId: groupId,
       summaryText: prepared.summaryText,
@@ -659,20 +659,34 @@ class SessionContextService {
       estimatedTokens:
           _tokenBudgetService.estimateTextTokens(prepared.summaryText),
     );
-    await _snapshotRepository.upsertLatest(snapshot);
-    final boundaryEvent = await _persistContextCompactedBoundary(
-      groupId: groupId,
-      turnId: currentTurnId,
-    );
-    final persistedSnapshot =
-        await _snapshotRepository.getLatestByGroup(groupId) ?? snapshot;
-
     return ActiveTurnCompactionApplyResult(
-      snapshot: persistedSnapshot,
+      snapshot: snapshot,
       coveredUntilTurnId: currentTurnId,
       coveredUntilEventId: boundaryEventId,
       continuationUserInput: prepared.userInput,
       continuationUpdates: prepared.updates,
+      didWriteBoundary: false,
+    );
+  }
+
+  /// Publishes the prepared snapshot after a continuation owns the task.
+  Future<ActiveTurnCompactionApplyResult> publishActiveCompaction(
+      ActiveTurnCompactionApplyResult prepared) async {
+    if (prepared.didWriteBoundary) return prepared;
+    final snapshot = prepared.snapshot;
+    await _snapshotRepository.upsertLatest(snapshot);
+    final boundaryEvent = await _persistContextCompactedBoundary(
+      groupId: snapshot.groupId,
+      turnId: prepared.coveredUntilTurnId,
+    );
+    final persistedSnapshot =
+        await _snapshotRepository.getLatestByGroup(snapshot.groupId) ?? snapshot;
+    return ActiveTurnCompactionApplyResult(
+      snapshot: persistedSnapshot,
+      coveredUntilTurnId: prepared.coveredUntilTurnId,
+      coveredUntilEventId: prepared.coveredUntilEventId,
+      continuationUserInput: prepared.continuationUserInput,
+      continuationUpdates: prepared.continuationUpdates,
       didWriteBoundary: true,
       boundaryEvent: boundaryEvent,
     );

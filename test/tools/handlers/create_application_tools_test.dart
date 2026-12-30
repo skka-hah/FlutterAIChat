@@ -79,6 +79,7 @@ void main() {
   late ToolRuntimeRegistry registry;
   late ToolExecutor executor;
   late ToolCallService tools;
+  void Function()? beforeResolvingArtifactWorkspace;
 
   ToolRuntimeRegistry buildRegistry({
     bool supported = true,
@@ -110,6 +111,7 @@ void main() {
   }
 
   setUp(() async {
+    beforeResolvingArtifactWorkspace = null;
     final root = await Directory.systemTemp.createTemp('app-tools-');
     storage = DatabaseHelper(databaseName: '${root.path}/chat.db');
     final db = await storage.database;
@@ -121,7 +123,12 @@ void main() {
     publisher = ArtifactSourcePublisher(
       artifactRepository: ArtifactRepository(storage),
       fileStorageService: ArtifactFileStorageService(
-          rootDirectory: Directory('${root.path}/agent')),
+        rootDirectory: Directory('${root.path}/agent'),
+        workspaceIdResolver: (_) async {
+          beforeResolvingArtifactWorkspace?.call();
+          return null;
+        },
+      ),
       compileReact: (source) async {
         if (source == 'invalid JSX') {
           throw const ApplicationReactCompileException(
@@ -141,6 +148,30 @@ void main() {
       toolExecutor: executor,
       toolPolicyService: policy,
     );
+  });
+
+  test('stopping before an HTML application is saved leaves no source file',
+      () async {
+    var stopped = false;
+    beforeResolvingArtifactWorkspace = () => stopped = true;
+    final result = await tools.executeToolInvocation(
+      groupId: groupId,
+      invocation: const ToolInvocation(
+        toolName: _app,
+        arguments: _args,
+        status: ToolInvocationStatus.running,
+        summary: '',
+        requiresConfirmation: false,
+      ),
+      isCancellationRequested: () => stopped,
+    );
+
+    expect(stopped, isTrue);
+    expect(result.toolResult?.isSkipped, isTrue);
+    expect(result.toolResult?.data['reason'], 'turn_cancelled');
+    final files =
+        publisher.fileStorageService.rootDirectory.list(recursive: true);
+    expect(await files.where((entry) => entry is File).isEmpty, isTrue);
   });
 
   test('only supported, fully wired mobile hosts expose both application tools',

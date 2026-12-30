@@ -520,7 +520,7 @@ void main() {
   }
 
   test(
-      'active-turn compaction reuses the evaluated state and records the exact event boundary',
+      'active-turn compaction prepares an exact boundary and preserves recovery when the continuation insert fails',
       () async {
     final current =
         await add('Summarize my notes', status: ChatTurnStatus.running);
@@ -534,11 +534,42 @@ void main() {
     expect(turns.reads, 1);
     expect(events.batches, isEmpty);
     expect(result.carriers, isEmpty);
-    expect(result.compaction!.coveredUntilTurnId, current);
-    expect(result.compaction!.coveredUntilEventId, event.id);
-    expect((await snapshots.getLatestByGroup(groupId))!.coveredUntilEventId,
-        event.id);
+    final compaction = result.compaction!;
+    expect(compaction.coveredUntilTurnId, current);
+    expect(compaction.coveredUntilEventId, event.id);
+    expect(compaction.didWriteBoundary, isFalse);
+    expect(compaction.boundaryEvent, isNull);
+    expect(await snapshots.getLatestByGroup(groupId), isNull);
     expect(summaries, hasLength(1));
+
+    final database = await storage.database;
+    await database.execute('''
+      CREATE TEMP TRIGGER reject_continuation
+      BEFORE INSERT ON chat_turns
+      BEGIN SELECT RAISE(ABORT, 'continuation unavailable'); END
+    ''');
+    await expectLater(
+      turns.createCompactionContinuation(
+        current,
+        ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.running,
+          userInput: compaction.continuationUserInput,
+        ),
+      ),
+      throwsA(isA<DatabaseException>()),
+    );
+    expect((await storage.getTurnsByGroup(groupId)).single.status,
+        ChatTurnStatus.running);
+    expect(await snapshots.getLatestByGroup(groupId), isNull);
+    expect((await events.listEventsByTurn(current)).last.id, event.id);
+
+    expect(await turns.interruptAbandonedTurns(), isEmpty);
+    expect(
+        (await turns.getTurn(current))?.stopReason, 'app_process_interrupted');
+    final draft = await turns.continuationDraft(groupId, current);
+    expect(draft?.text, contains('Summarize my notes'));
+    expect(draft?.text, contains(event.content!));
   });
 }
 

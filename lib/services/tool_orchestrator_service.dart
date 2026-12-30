@@ -48,8 +48,18 @@ class ToolOrchestratorService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
+    final cancellation = isCancellationRequested ??
+        (localAgentExecution == null
+            ? null
+            : () => localAgentExecution.run.isCancellationRequested);
+    final stopped = ToolPreparationResult(
+      toolResult:
+          ToolResult.notExecutedAfterStop(toolName: invocation.toolName),
+    );
+    if (cancellation?.call() == true) return stopped;
     Logger.i(
       _tag,
       'executeToolInvocation start groupId=$groupId tool=${invocation.toolName} trustTool=$trustTool rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
@@ -77,6 +87,7 @@ class ToolOrchestratorService {
             (!explicit || explicitlyConfirmed);
     final toolAccess =
         await _resolveToolAccess(toolDefinition, currentTurnEvents);
+    if (cancellation?.call() == true) return stopped;
     if (!explicit &&
         !alreadyConfirmed &&
         toolAccess.executionDecision ==
@@ -111,9 +122,7 @@ class ToolOrchestratorService {
         executionStarted: false,
       );
     }
-    // Approved creation arguments were normalized and persisted with the
-    // confirmation. Running the normalizer again could shift an approved time
-    // or silently replace the model binding shown to the user.
+    // The persisted approval already contains the normalized, bound target.
     final normalizedArguments = explicit && alreadyConfirmed
         ? ToolArgumentResolution.valid(invocation.arguments)
         : await runtimeHandler.normalizeArguments(
@@ -122,6 +131,7 @@ class ToolOrchestratorService {
             history: const <ChatMessage>[],
             now: DateTime.now(),
           );
+    if (cancellation?.call() == true) return stopped;
     if (!normalizedArguments.isValid) {
       final failureResult = _attachToolAccess(
         ToolResult(
@@ -164,20 +174,9 @@ class ToolOrchestratorService {
         executionStarted: false,
       );
     }
-    if (explicit && !alreadyConfirmed) {
-      return _pendingConfirmation(
-        invocation.copyWith(arguments: normalizedArguments.normalizedArguments),
-        toolAccess,
-      );
-    }
-
-    final runningInvocation = invocation.copyWith(
-      status: ToolInvocationStatus.running,
-      summary: '正在执行工具：${toolDefinition.title}',
-      requiresConfirmation: false,
-    );
     final resolvedWorkspace =
         await _hostAdapters.workspace?.resolveWorkspaceForGroup(groupId);
+    if (cancellation?.call() == true) return stopped;
     final executionContext = ToolExecutionContext(
       groupId: groupId,
       toolName: invocation.toolName,
@@ -191,10 +190,38 @@ class ToolOrchestratorService {
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
       sideModelUnavailable: sideModelUnavailable,
       localAgentExecution: localAgentExecution,
+      isCancellationRequested: cancellation,
       explicitlyConfirmed: explicitlyConfirmed && alreadyConfirmed,
       callId: localAgentExecution != null && invocation.stepId != null
           ? '${localAgentExecution.turnId}:${invocation.stepId}'
           : null,
+    );
+    if (explicit && !alreadyConfirmed) {
+      final target = runtimeHandler.bindApprovalTarget(executionContext);
+      if (target.isValid) {
+        return _pendingConfirmation(
+          invocation.copyWith(arguments: target.normalizedArguments),
+          toolAccess,
+        );
+      }
+      return ToolPreparationResult(
+        toolResult: _attachToolAccess(
+          ToolResult(
+            toolName: invocation.toolName,
+            status: ToolExecutionStatus.failure,
+            summary: target.errorSummary ?? '无法确定授权目标',
+            errorMessage: target.errorCode ?? 'invalid_approval_target',
+          ),
+          toolAccess,
+        ),
+        toolAccess: toolAccess,
+      );
+    }
+
+    final runningInvocation = invocation.copyWith(
+      status: ToolInvocationStatus.running,
+      summary: '正在执行工具：${toolDefinition.title}',
+      requiresConfirmation: false,
     );
     Logger.i(
       _tag,
@@ -206,26 +233,31 @@ class ToolOrchestratorService {
         toolAccess: toolAccess,
       );
     }
+    if (cancellation?.call() == true) return stopped;
     final toolResult = _attachToolAccess(
       await runtimeHandler.execute(executionContext),
       toolAccess,
     );
-    Logger.i(
-      _tag,
-      'tool execution finished tool=${invocation.toolName} status=${toolResult.status.name} summary=${toolResult.summary}',
-    );
-    _recordTrace(
-      turnId: turnId,
-      stage: ChatTraceStage.toolExecuteDone,
-      status: toolResult.status == ToolExecutionStatus.success
-          ? ChatTraceStatus.success
-          : ChatTraceStatus.failure,
-      summary: '工具执行完成',
-      data: {
-        'toolName': invocation.toolName,
-        'resultStatus': toolResult.status.name,
-      },
-    );
+    if (toolResult.isSkipped) {
+      Logger.i(_tag, 'tool execution skipped tool=${invocation.toolName}');
+    } else {
+      Logger.i(
+        _tag,
+        'tool execution finished tool=${invocation.toolName} status=${toolResult.status.name} summary=${toolResult.summary}',
+      );
+      _recordTrace(
+        turnId: turnId,
+        stage: ChatTraceStage.toolExecuteDone,
+        status: toolResult.status == ToolExecutionStatus.success
+            ? ChatTraceStatus.success
+            : ChatTraceStatus.failure,
+        summary: '工具执行完成',
+        data: {
+          'toolName': invocation.toolName,
+          'resultStatus': toolResult.status.name,
+        },
+      );
+    }
     return ToolPreparationResult(
       toolInvocation: runningInvocation,
       toolAccess: toolAccess,

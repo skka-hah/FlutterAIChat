@@ -2935,6 +2935,7 @@ class _QueuedToolCallService extends ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final queue = _queuedResultsByTool[invocation.toolName];

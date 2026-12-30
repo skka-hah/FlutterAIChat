@@ -126,6 +126,8 @@ bash scripts/build_web_release.sh
 - `AgentRunManager` owns app-wide execution slots and per-group main-turn reservations. Bind send, resume, preview callbacks and stop actions to the owning group and execution. Reserve the group before asynchronous work and release the slot when an interaction suspends the turn.
 - Build a fresh `TurnHarness` and planner/tool execution graph for each execution attempt. Keep follow-up inputs, file-read history, and automatic summary timers scoped to their conversation. Coordinate writes at the shared storage or file resource.
 - `TurnHarness` calls `AgentPlannerService.planNextDecision()` and coordinates tool execution, transcript replay, cancellation checks, and completion. A feature may supply task instructions, tool definitions, budgets, and result validation.
+- Apply the local chat budget before dispatch. Carry planner and tool counts across active compaction. Stop at the attempt deadline, preserve completed results, and settle undispatched calls against their original IDs.
+- Check cancellation after asynchronous preparation and at the mutation boundary. Startup recovery may project an authoritative terminal event or an editable recovery draft. It must never replay a provider or host action.
 - Do not bypass the harness with direct `BaseLLM.planTurnDecision()` calls from a feature or with a feature-managed sequence of planning, execution, and resubmission. This includes fixed-stage flows and tasks that return only JSON.
 - The [model execution boundary test](test/scripts/model_execution_boundary_test.dart) checks production references to both planner methods as part of the offline suite. Verify a new Agent feature through its normal `TurnHarness` entry point.
 - `ToolDefinition.descriptionForModel` is the only planner-facing tool description source; new tools must provide `descriptionForModel` and structured `argumentSchema`.
@@ -189,7 +191,7 @@ To add or extend provider support:
 - `config/local_defaults.json` is a runtime-facing local defaults file; schema changes must consider app boot config, settings fallback behavior, and automation scripts that read it directly. Debug loads it from debug-only resources. A signed local iOS Release install receives a private copy through `scripts/ios_install_release.sh`; Release builds must not embed it in app resources.
 - `ChatGroup.workspaceId` may be `NULL` in storage, but runtime must always resolve `NULL` to `.default`.
 - Workspace-scoped files live under `/workspaces/<workspaceId>/...`; file tools should default to the resolved workspace root.
-- `Delete` may delete files and directories under the current resolved workspace. The only other supported scope is the protected memory area described below.
+- `Delete` may delete files and directories under the current resolved workspace. The only other supported scope is the protected memory area described below. Require approval for each permanent deletion in every execution mode. Bind the approved path to the original step and validate the workspace again before deleting.
 - `Delete` must never delete the current workspace root directory itself.
 - Long-term memory uses `/memories/MEMORY.md` plus topic Markdown files; runtime memory usage belongs in `runtime user context`, with `side`-based recall for a small number of clearly relevant topics.
 - `/memories` is the global long-term memory directory, not part of the current workspace; `Write /memories/...` must not trigger workspace auto-promotion.

@@ -9,7 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ToolConfirmationBottomBar', () {
-    testWidgets('file approvals show the target while preserving its identity',
+    testWidgets(
+        'delete approval shows permanent effect and only one-time action',
         (tester) async {
       const target = '/workspaces/old-id/notes/old/draft.md';
       const invocation = ToolInvocation(
@@ -28,12 +29,15 @@ void main() {
             invocation: invocation,
             onContinue: () =>
                 approved = invocation.arguments['file_path'] as String?,
+            onContinueAndTrust: () => fail('Delete cannot be trusted globally'),
           ),
         ),
       ));
       expect(find.text('notes/old/draft.md'), findsOneWidget);
       expect(find.textContaining('/workspaces/'), findsNothing);
-      await tester.tap(find.text('仅本次允许'));
+      expect(find.textContaining('永久删除'), findsOneWidget);
+      expect(find.textContaining('始终允许'), findsNothing);
+      await tester.tap(find.text('确认删除'));
       expect(approved, target);
     });
 

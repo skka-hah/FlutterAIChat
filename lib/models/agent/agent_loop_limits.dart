@@ -1,8 +1,15 @@
 class AgentLoopLimits {
-  /// Maximum planner rounds allowed for one turn before forcing a stop.
+  /// Default limits for the interactive local chat, including compaction.
+  static const localChat = AgentLoopLimits(
+    maxIterations: 32,
+    maxToolCallsPerTurn: 64,
+    maxActiveDuration: Duration(minutes: 10),
+  );
+
+  /// Maximum planner rounds allowed for one user task before forcing a stop.
   final int? maxIterations;
 
-  /// Maximum completed tool executions allowed in a single turn.
+  /// Maximum tool executions allowed over the user task and its continuations.
   final int? maxToolCallsPerTurn;
 
   /// Maximum number of consecutive failed tool executions before aborting.
@@ -10,6 +17,9 @@ class AgentLoopLimits {
 
   /// Maximum wall-clock duration allowed for a single turn.
   final Duration? maxDuration;
+
+  /// Maximum time in one active attempt, excluding time waiting for the user.
+  final Duration? maxActiveDuration;
 
   /// Parallel lookup decisions per input, independent of non-web work.
   final int maxWebLookupRounds;
@@ -24,6 +34,7 @@ class AgentLoopLimits {
     this.maxToolCallsPerTurn,
     this.maxConsecutiveFailures,
     this.maxDuration,
+    this.maxActiveDuration,
   })  : assert(maxWebLookupRounds >= 0),
         assert(maxExtendedWebLookupRounds >= maxWebLookupRounds);
 }

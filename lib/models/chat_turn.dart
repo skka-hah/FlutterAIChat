@@ -18,6 +18,9 @@ enum ChatTurnStatus {
 }
 
 class ChatTurn {
+  /// Completion reason for a segment with a durable logical continuation.
+  static const compactionContinuationReason = 'auto_compacted_continue';
+
   final int? id;
   final int groupId;
   final ChatTurnStatus status;
@@ -46,6 +49,14 @@ class ChatTurn {
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? completedAt;
+
+  /// Closes the physical segment while its logical request stays in progress.
+  ChatTurn completeForCompaction(DateTime at) => copyWith(
+        status: ChatTurnStatus.completed,
+        stopReason: compactionContinuationReason,
+        updatedAt: at,
+        completedAt: at,
+      );
 
   ChatTurn({
     this.id,

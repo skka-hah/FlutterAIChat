@@ -59,6 +59,42 @@ class ChatEvent {
       eventType == ChatEventType.finalAnswer &&
       payloadJson?['messageStatus'] == MessageStatus.failed.name;
 
+  /// An explicit terminal delivery with no extra assistant message.
+  bool get isDeliveryOnlyAnswer =>
+      eventType == ChatEventType.finalAnswer &&
+      payloadJson?['deliveryOnly'] == true &&
+      !isFailedAnswer &&
+      (content ?? '').isEmpty;
+
+  /// Projects the same terminal message for live delivery and cold recovery.
+  ChatMessage projectFinalAnswer({
+    String? fallbackText,
+    String? reasoningContent,
+    Map<String, dynamic> traceIdentity = const {},
+    DateTime? timestamp,
+  }) {
+    assert(eventType == ChatEventType.finalAnswer && !isDeliveryOnlyAnswer);
+    return ChatMessage(
+      text: content ?? fallbackText ?? '',
+      role: MessageRole.assistant,
+      status: isFailedAnswer ? MessageStatus.failed : MessageStatus.completed,
+      reasoningContent: reasoningContent,
+      timestamp: timestamp,
+      payloadJson: {
+        ...traceIdentity,
+        'agentTurnId': turnId,
+        'isFinalAnswer': true,
+        for (final key in [
+          'logicalId',
+          'previewMessageId',
+          'previewContentBlockId',
+        ])
+          if ((payloadJson?[key] ?? '').toString().trim().isNotEmpty)
+            key: payloadJson![key],
+      },
+    );
+  }
+
   ChatEventUserMessageKind? get userMessageKind {
     final raw = payloadJson?['userMessageKind']?.toString();
     if (raw == null || raw.trim().isEmpty) {
@@ -79,7 +115,8 @@ class ChatEvent {
         ChatEventType.userMessage
             when event.userMessageKind == ChatEventUserMessageKind.start =>
           event.payloadJson?['messageId'],
-        ChatEventType.turnStatus => event.payloadJson?['continuedFromMessageId'],
+        ChatEventType.turnStatus =>
+          event.payloadJson?['continuedFromMessageId'],
         _ => null,
       };
       if (id is int) return id;

@@ -55,6 +55,9 @@ class ToolExecutionContext {
   /// Present when a bound local planner supplied the current tool call.
   final LocalAgentToolExecution? localAgentExecution;
 
+  /// Indicates when the execution owner has requested a stop.
+  final bool Function()? isCancellationRequested;
+
   /// Approval carried by the owning turn's explicit confirmation resume.
   final bool explicitlyConfirmed;
 
@@ -74,6 +77,7 @@ class ToolExecutionContext {
     this.sideRuntimeConfigOverride,
     this.sideModelUnavailable = false,
     this.localAgentExecution,
+    this.isCancellationRequested,
     this.explicitlyConfirmed = false,
     this.callId,
   })  : arguments = Map<String, dynamic>.unmodifiable(arguments),

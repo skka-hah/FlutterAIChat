@@ -15,7 +15,8 @@ class DeleteToolHandler extends ToolHandler {
       'Use only when the user clearly requests deletion. Delete can remove a '
       'file or recursively remove a directory in the current workspace, or '
       'remove a specific memory topic or subdirectory under /memories. '
-      'This is a high-risk operation. Inspect the target and verify directory '
+      'This permanently deletes the target and requires approval for each call. '
+      'Inspect the target and verify directory '
       'contents before recursive deletion. Never delete the workspace root, '
       '/memories, /memories/MEMORY.md, or anything outside those two areas.';
 
@@ -29,9 +30,9 @@ class DeleteToolHandler extends ToolHandler {
           english: _description,
           chinese:
               '仅在用户明确要求删除内容时使用。可以删除当前工作区内的文件或递归删除子目录，也可以删除 /memories 下的具体记忆主题或子目录。'
-              '删除属于高风险操作，请先检查目标，递归删除前务必核对目录内容。禁止删除工作区根目录、/memories、/memories/MEMORY.md 及这两个区域之外的任何内容。',
+              '删除会永久移除目标，每次调用都须获得用户批准。请先检查目标，递归删除前务必核对目录内容。禁止删除工作区根目录、/memories、/memories/MEMORY.md 及这两个区域之外的任何内容。',
         ),
-        requiresConfirmation: true,
+        requiresExplicitApproval: true,
         isConcurrencySafe: false,
         supportedPlatforms: ['android', 'ios', 'macos', 'windows', 'linux'],
         argumentSchema: ToolArgumentSchema(
@@ -71,7 +72,32 @@ class DeleteToolHandler extends ToolHandler {
   }
 
   @override
+  ToolArgumentResolution bindApprovalTarget(ToolExecutionContext context) {
+    final path =
+        context.hostAdapters.fileTools?.pathPolicy.normalizeSandboxPath(
+      context.arguments['file_path'] as String,
+      cwd: context.cwd,
+    );
+    final target = path?.agentPath;
+    if (target == null) {
+      return ToolArgumentResolution.invalid(
+        errorCode: path?.errorCode ?? 'unsupported_tool',
+        errorSummary: '无法确认要删除的路径',
+      );
+    }
+    return ToolArgumentResolution.valid({'file_path': target});
+  }
+
+  @override
   Future<ToolResult> execute(ToolExecutionContext context) async {
+    if (!context.explicitlyConfirmed) {
+      return const ToolResult(
+        toolName: 'Delete',
+        status: ToolExecutionStatus.failure,
+        summary: '删除需要用户逐次确认',
+        errorMessage: 'explicit_approval_required',
+      );
+    }
     final fileTools = context.hostAdapters.fileTools;
     final writeService = fileTools?.writeService;
     if (fileTools == null || writeService == null) {
@@ -83,8 +109,17 @@ class DeleteToolHandler extends ToolHandler {
       );
     }
 
+    final approvedPath = context.arguments['file_path'];
+    if (approvedPath is! String || !approvedPath.startsWith('/')) {
+      return const ToolResult(
+        toolName: 'Delete',
+        status: ToolExecutionStatus.failure,
+        summary: '请重新发起删除请求以确认目标路径',
+        errorMessage: 'missing_approved_path',
+      );
+    }
     final resolution = fileTools.pathPolicy.normalizeSandboxPath(
-      context.arguments['file_path'] as String,
+      approvedPath,
       cwd: context.cwd,
     );
     if (!resolution.isValid || resolution.relativePath == null) {
@@ -142,6 +177,7 @@ class DeleteToolHandler extends ToolHandler {
 
     try {
       final outcome = await writeService.deletePath(
+        isCancellationRequested: context.isCancellationRequested,
         relativePath: resolution.relativePath!,
       );
       return ToolResult(
@@ -154,6 +190,8 @@ class DeleteToolHandler extends ToolHandler {
           ...outcome.toJson(),
         },
       );
+    } on FileToolWriteCancelled {
+      return const ToolResult.notExecutedAfterStop(toolName: 'Delete');
     } on FileToolWriteException catch (error) {
       return ToolResult(
         toolName: 'Delete',
