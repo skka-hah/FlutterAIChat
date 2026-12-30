@@ -50,7 +50,10 @@ class FlutterMarkdownImpl extends StatelessWidget {
     final phase = embedded
         ? null
         : context.dependOnInheritedWidgetOfExactType<ComponentPhase>();
-    if (phase == null) return _body(context, data);
+    if (phase == null) {
+      return _body(context, data,
+          shrinkWrap: !_hasAnswerBlockFence(data, components, answerMedia));
+    }
     return _AnswerMarkdown(
       source: data,
       streaming: phase.streaming,
@@ -61,7 +64,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
     );
   }
 
-  Widget _body(BuildContext context, String data) {
+  Widget _body(BuildContext context, String data, {bool shrinkWrap = false}) {
     final selectable = this.selectable;
     final theme = Theme.of(context);
     final reader = FlutterMarkdownReaderTokens.build(context);
@@ -71,8 +74,9 @@ class FlutterMarkdownImpl extends StatelessWidget {
         data: data,
         selectable: selectable,
         fitContent: false,
-        // A lone control must have the same parent after more prose arrives.
-        shrinkWrap: !_hasAnswerBlockFence(data, components, answerMedia),
+        // The answer column already sizes to its children. Keep MarkdownBody's
+        // column around a lone block so appending text preserves its state.
+        shrinkWrap: shrinkWrap,
         onTapLink: embedded
             ? null
             : (text, href, _) {
