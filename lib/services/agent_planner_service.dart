@@ -18,6 +18,7 @@ import 'debug/streaming_trace_recorder.dart';
 import 'planner_tool_exposure_service.dart';
 import 'prompt/prompt_builder_service.dart';
 import 'prompt/prompt_locale.dart';
+import 'tool_failure_guard.dart';
 import 'tool_policy_service.dart';
 import 'turn_delivery.dart';
 import 'web_lookup_budget.dart';
@@ -119,15 +120,24 @@ class AgentPlannerService {
         .map((access) => access.definition)
         .toList(growable: false);
     final allowedToolNames = _resolveAllowedToolNames(visibleTools);
-    // Leave the authorization list intact for validation. The harness
-    // acknowledges any stale web proposal as skipped, not unsupported.
+    // Leave the authorization list intact so the harness can acknowledge
+    // stale proposals for paused tools with a matching skipped receipt.
     final budget = WebLookupBudget.from(turn, transcript, limits);
+    final failureGuard = ToolFailureGuard.from(turn, transcript);
+    final pausedNames = [
+      for (final tool in visibleTools)
+        if (failureGuard.pauses(tool.name)) tool.name,
+    ];
+    final paused = pausedNames.join(', ');
+    if (pausedNames.isNotEmpty) {
+      Logger.i(_tag, 'Paused tools for turn ${turn.id}: $paused');
+    }
     final plannerToolOptions = _buildPlannerToolOptions(
-      budget.remaining > 0
-          ? visibleToolAccess
-          : visibleToolAccess
-              .where((a) => !WebLookupBudget.covers(a.definition.name))
-              .toList(),
+      visibleToolAccess.where((a) {
+        final name = a.definition.name;
+        return !failureGuard.pauses(name) &&
+            (budget.remaining > 0 || !WebLookupBudget.covers(name));
+      }).toList(),
       locale: config.promptLocale,
     );
     final runtimeStreamTraceId = streamingTraceIdForTurn(turn.id!);
@@ -204,6 +214,10 @@ class AgentPlannerService {
                 allowedToolNames.contains('search_chat_history'))
               SyntheticCarrier.user(historyReminder),
             ...resolved,
+            if (pausedNames.isNotEmpty)
+              SyntheticCarrier.user(config.promptLocale == PromptLocale.chinese
+                  ? '以下工具连续失败，当前请求内已暂停：$paused。请使用已有结果或其他可用工具。如果无法完成，请说明尚未完成的部分。'
+                  : 'These tools are paused for the current request after repeated failures: $paused. Use existing results or other available tools. If you cannot finish, explain what remains undone.'),
           ],
           activeApiStyle: activeApiStyle,
           currentTurnRunning: currentTurnRunning,

@@ -3,6 +3,7 @@ import 'dart:async';
 import '../tools/core/tool_execution_context.dart';
 
 import 'turn_delivery.dart';
+import 'tool_failure_guard.dart';
 import 'web_lookup_budget.dart';
 import 'prompt/web_lookup_reminder.dart';
 
@@ -560,6 +561,7 @@ class TurnHarness {
       }
       final transcript = await _transcriptBuilderService.loadTranscript(turnId);
       final budget = WebLookupBudget.from(currentTurn, transcript, _limits);
+      final toolFailures = ToolFailureGuard.from(currentTurn, transcript);
       final prepared = await _sessionContextService?.preparePlannerIteration(
         limits: _limits,
         groupId: currentTurn.groupId,
@@ -572,6 +574,7 @@ class TurnHarness {
           turn: currentTurn,
           compactionResult: compaction,
           budget: budget,
+          toolFailures: toolFailures,
           config: config,
         );
         if (compactionRestart.boundaryEvent != null) {
@@ -668,7 +671,9 @@ class TurnHarness {
         await _turnRepository.incrementIteration(turnId);
         continue;
       }
-      final decision = (result == null ? null : budget.enforce(result)) ??
+      final decision = (result == null
+              ? null
+              : toolFailures.enforce(budget.enforce(result))) ??
           const ModelTurnDecision(
             toolCalls: [],
             assistantMessage: '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。',
@@ -736,15 +741,18 @@ class TurnHarness {
           calls: decision.skippedToolCalls,
           responseId: decisionResponseId,
         );
+        final refusal = decision.skippedToolCalls
+                .any((entry) => entry.reason == ToolFailureGuard.skipReason)
+            ? ToolFailureGuard.skipReason
+            : WebLookupBudget.skipReason;
         if (!decision.isTerminal &&
-            decision.skippedToolCalls
-                .any((entry) => entry.reason == WebLookupBudget.skipReason)) {
+            decision.skippedToolCalls.any((entry) => entry.reason == refusal)) {
           // Only an entirely refused decision uses the repair opportunity.
           // Partial batches can still finish or resume other authorized work.
           yield await _eventRepository.appendTurnStatus(
             turnId: turnId,
             groupId: runtimeTurn.groupId,
-            content: WebLookupBudget.skipReason,
+            content: refusal,
             continuedFromMessageId: continuedFromMessageId,
           );
           continuedFromMessageId = null;
@@ -1099,6 +1107,7 @@ class TurnHarness {
     required ChatTurn turn,
     required ActiveTurnCompactionApplyResult compactionResult,
     required WebLookupBudget budget,
+    required ToolFailureGuard toolFailures,
     required ChatConfig config,
   }) async {
     await _turnRepository.markCompleted(
@@ -1113,11 +1122,12 @@ class TurnHarness {
         goalSummary: turn.goalSummary,
         providerStyle: turn.providerStyle,
         modelName: turn.modelName,
-        providerStateJson:
-            _buildContinuationProviderState(turn, compactionResult, budget),
+        providerStateJson: _buildContinuationProviderState(
+            turn, compactionResult, budget, toolFailures),
       ),
     );
-    config.run?.bindContinuation(previousTurnId: turn.id!, turnId: continuationTurnId);
+    config.run?.bindContinuation(
+        previousTurnId: turn.id!, turnId: continuationTurnId);
     final continuationTurn = await _requireTurn(continuationTurnId);
     Logger.i(
       _tag,
@@ -1133,6 +1143,7 @@ class TurnHarness {
     ChatTurn turn,
     ActiveTurnCompactionApplyResult result,
     WebLookupBudget budget,
+    ToolFailureGuard toolFailures,
   ) {
     final runtimeContext =
         turn.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
@@ -1143,6 +1154,12 @@ class TurnHarness {
       context[WebLookupBudget.runtimeKey] = budget.toContinuation();
     } else {
       context.remove(WebLookupBudget.runtimeKey);
+    }
+    final failures = toolFailures.toContinuation();
+    if (failures.isEmpty) {
+      context.remove(ToolFailureGuard.runtimeKey);
+    } else {
+      context[ToolFailureGuard.runtimeKey] = failures;
     }
     // Keep the parent link even when the summary budget admits no updates.
     // A restart can interrupt the continuation before it emits any events.
@@ -1195,6 +1212,9 @@ class TurnHarness {
         if (runtime[updatesKey] is Map &&
             runtime[WebLookupBudget.runtimeKey] is Map)
           WebLookupBudget.runtimeKey: runtime[WebLookupBudget.runtimeKey],
+        if (runtime[updatesKey] is Map &&
+            runtime[ToolFailureGuard.runtimeKey] is Map)
+          ToolFailureGuard.runtimeKey: runtime[ToolFailureGuard.runtimeKey],
       };
     }
     final hasChanges = nextProviderStyle != null ||
@@ -1277,7 +1297,8 @@ class TurnHarness {
 
   bool _isPlannerFailure(ModelTurnDecision decision) =>
       decision.diagnosticCode == 'planner_request_failed' ||
-      decision.diagnosticCode == 'planner_unsupported_tool';
+      decision.diagnosticCode == 'planner_unsupported_tool' ||
+      decision.diagnosticCode == ToolFailureGuard.terminalCode;
 
   Map<String, dynamic>? _buildFinalAnswerPayload({
     required int turnId,

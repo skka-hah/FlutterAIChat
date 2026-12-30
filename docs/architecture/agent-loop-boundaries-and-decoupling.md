@@ -57,6 +57,8 @@
 
 [网页查询预算](../../lib/services/web_lookup_budget.dart)按实际运行 `web_search` 或 `fetch_webpage` 的决策批次计数。同批并行调用只占一轮，审批恢复和压缩接续保留计数，接收新的用户补充后重置。超出[配置上限](../../lib/models/agent/agent_loop_limits.dart)的查询按未执行结算，不得阻断其他工具或冒充检索结果。见[预算测试](../../test/services/web_lookup_budget_test.dart)。
 
+[工具重复失败拦截](../../lib/services/tool_failure_guard.dart)按当前用户输入、工具名和规划轮计数。同工具出现三轮失败后暂停该工具，后续规划仍可使用其他工具和已有结果。同一轮的多个失败只计一次，达到上限前该工具在一轮中成功且无失败时重置。取消、策略拒绝和未执行等回执不计数。审批恢复和压缩接续保留计数，新一轮输入或已领取的用户引导重置。模型仍提交已暂停的调用时，必须按原调用标识结算为未执行。仅提出暂停调用时允许一次纠正，未取得其他工具回执便重复时必须以失败结束。服务请求的暂态重试仍由各自的传输层负责。
+
 ## 展示和观测
 
 - [聊天投影](../../lib/providers/chat_ui_providers.dart) 用 `chatTimelineProjectionProvider` 提供实际最新状态。`visibleTimelineProjectionProvider` 可以只展示历史窗口，历史翻页不得恢复过期的授权。

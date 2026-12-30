@@ -23,6 +23,7 @@ import '../utils/logger.dart';
 import 'agent_run_manager.dart';
 import 'question_checkpoint.dart';
 import 'tool_call_service.dart';
+import 'tool_failure_guard.dart';
 
 class DecisionToolExecutionSummary {
   final bool enteredAwaitingConfirmation;
@@ -1006,7 +1007,9 @@ ChatTurnStep _skippedStep({
       toolArgsJson: call.arguments,
       status: ChatTurnStepStatus.skipped,
       errorCode: 'tool_not_executed',
-      resultSummary: '未执行：${resolveToolDisplayName(call.toolName)}',
+      resultSummary: reason == ToolFailureGuard.skipReason
+          ? '${resolveToolDisplayName(call.toolName)}连续失败，本轮已暂停'
+          : '未执行：${resolveToolDisplayName(call.toolName)}',
       resultJson: {'reason': reason},
       completedAt: DateTime.now(),
     );

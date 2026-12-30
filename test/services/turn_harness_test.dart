@@ -57,6 +57,9 @@ import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/core/tool_argument_resolution.dart';
+import 'package:ai_chat/tools/core/tool_handler.dart';
+import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
@@ -3387,6 +3390,339 @@ void main() {
         ),
       );
 
+      group('repeated tool failure limit', () {
+        const failingTool = 'prepare_example';
+        const independentTool = 'read_example';
+        const names = {failingTool, independentTool};
+        const skipReason = 'tool_failure_limit_reached';
+        const unusedAnswer = ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: '已整理已有结果。',
+          providerState: {},
+          isTerminal: true,
+        );
+        late _QueuedNativeDecisionLLM llm;
+        late FollowUpDispatchQueue followUps;
+        late List<(String, String)> executed;
+
+        setUp(() {
+          llm = _QueuedNativeDecisionLLM([]);
+          followUps = FollowUpDispatchQueue();
+          executed = [];
+        });
+
+        Future<TurnHarness> harness({SessionContextService? context}) async {
+          final registry = ToolRuntimeRegistry(
+            handlers: [
+              for (final name in names)
+                _FixtureToolHandler(name, (context) {
+                  final input = context.arguments['input'] as String;
+                  executed.add((name, input));
+                  final failed =
+                      name == failingTool && !input.startsWith('valid-');
+                  return ToolResult(
+                    toolName: name,
+                    status: failed
+                        ? ToolExecutionStatus.failure
+                        : ToolExecutionStatus.success,
+                    errorMessage: failed ? 'invalid_example_input' : null,
+                    data: {'input': input},
+                  );
+                }),
+            ],
+          );
+          final storage = _NoopChatStorage();
+          final policy = await _createToolPolicyService();
+          return TurnHarness(
+            plannerService: AgentPlannerService(
+              llm: llm,
+              toolPolicyService: policy,
+              availableTools: registry.getAllDefinitions(),
+            ),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            transcriptBuilderService: TranscriptBuilderService(
+              eventRepository: events,
+            ),
+            turnVerifier: TurnVerifier(),
+            toolCallService: ToolCallService(
+              runtimeRegistry: registry,
+              toolExecutor: ToolExecutor(chatStorage: storage),
+              toolPolicyService: policy,
+            ),
+            followUpDispatchQueue: followUps,
+            sessionContextService: context,
+            chatStorage: storage,
+          );
+        }
+
+        ModelTurnDecision batch(List<(String, String)> proposals) {
+          final calls = [
+            for (final (index, (name, id)) in proposals.indexed)
+              ModelToolCall(
+                toolName: name,
+                providerCallId: id,
+                arguments: {'input': id},
+                sequence: index,
+              ),
+          ];
+          return ModelTurnDecision(
+            toolCalls: calls,
+            providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            assistantMessage: null,
+            providerState: {
+              'raw_assistant_message': {
+                'role': 'assistant',
+                'tool_calls': [
+                  for (final call in calls)
+                    {
+                      'id': call.providerCallId,
+                      'type': 'function',
+                      'function': {
+                        'name': call.toolName,
+                        'arguments': jsonEncode(call.arguments),
+                      },
+                    },
+                ],
+              },
+            },
+            isTerminal: false,
+          );
+        }
+
+        test(
+          'pauses one tool after three failed decisions and pairs stale calls before failing',
+          () async {
+            llm.decisions.addAll([
+              batch([(failingTool, 'first')]),
+              batch([(independentTool, 'read-one')]),
+              batch([(failingTool, 'second')]),
+              batch([(independentTool, 'read-two')]),
+              batch([(failingTool, 'third')]),
+              batch([
+                (failingTool, 'blocked-mixed'),
+                (independentTool, 'read-three'),
+              ]),
+              batch([(failingTool, 'blocked-repair')]),
+              batch([(failingTool, 'blocked-stop')]),
+              unusedAnswer,
+            ]);
+
+            final emitted = await (await harness())
+                .runTurn(turn: turn, config: config)
+                .toList();
+            expect(executed, [
+              (failingTool, 'first'),
+              (independentTool, 'read-one'),
+              (failingTool, 'second'),
+              (independentTool, 'read-two'),
+              (failingTool, 'third'),
+              (independentTool, 'read-three'),
+            ]);
+            expect(llm.offeredTools, [
+              for (var round = 0; round < 5; round++) names,
+              for (var round = 0; round < 3; round++) {independentTool},
+            ]);
+            expect(llm.decisions.single, unusedAnswer);
+            final skipped = emitted
+                .where(
+                  (e) =>
+                      e.eventType == ChatEventType.toolError &&
+                      e.payloadJson?['errorMessage'] == 'tool_not_executed',
+                )
+                .toList();
+            expect(skipped.map((e) => e.payloadJson?['providerCallId']), [
+              'blocked-mixed',
+              'blocked-repair',
+              'blocked-stop',
+            ]);
+            expect(
+              skipped.map((e) => e.payloadJson?['data']['reason']),
+              everyElement(skipReason),
+            );
+            expect(
+              llm.lastCarriers
+                  .whereType<SyntheticCarrier>()
+                  .where(
+                    (carrier) =>
+                        carrier.role == SyntheticRole.toolResult &&
+                        carrier.content.contains(skipReason),
+                  )
+                  .map((c) => c.toolCallId),
+              ['blocked-mixed', 'blocked-repair'],
+            );
+
+            final ledger = await steps.listSteps(turn.id!);
+            expect(
+              ledger
+                  .where((step) => step.status == ChatTurnStepStatus.skipped)
+                  .map((step) => step.providerCallId),
+              ['blocked-mixed', 'blocked-repair', 'blocked-stop'],
+            );
+            final result = (await turns.getTurn(turn.id!))!;
+            expect(result.status, ChatTurnStatus.failed);
+            expect(result.errorMessage, 'planner_tool_failure_limit_reached');
+            expect(result.toolCallCount, 6);
+            expect(emitted.last.isFailedAnswer, isTrue);
+          },
+        );
+
+        test(
+          'counts one outcome per tool and decision and clears on its own success',
+          () async {
+            llm.decisions.addAll([
+              batch([
+                (failingTool, 'same-round-one'),
+                (failingTool, 'same-round-two'),
+                (failingTool, 'same-round-three'),
+              ]),
+              batch([(failingTool, 'second-round')]),
+              batch([(failingTool, 'valid-reset')]),
+              batch([(failingTool, 'after-reset-one')]),
+              batch([(failingTool, 'after-reset-two')]),
+              batch([(failingTool, 'valid-again')]),
+              unusedAnswer,
+            ]);
+
+            final emitted = await (await harness())
+                .runTurn(turn: turn, config: config)
+                .toList();
+            expect(
+              executed.map((call) => call.$2).toList(),
+              unorderedEquals([
+                'same-round-one',
+                'same-round-two',
+                'same-round-three',
+                'second-round',
+                'valid-reset',
+                'after-reset-one',
+                'after-reset-two',
+                'valid-again',
+              ]),
+            );
+            expect(llm.offeredTools, everyElement(names));
+            expect(
+              emitted.where(
+                (event) =>
+                    event.payloadJson?['errorMessage'] == 'tool_not_executed',
+              ),
+              isEmpty,
+            );
+            expect(
+              (await turns.getTurn(turn.id!))!.status,
+              ChatTurnStatus.completed,
+            );
+          },
+        );
+
+        test(
+          'an accepted user follow-up allows the paused tool in the new request',
+          () async {
+            llm.decisions.addAll([
+              batch([(failingTool, 'first')]),
+              batch([(failingTool, 'second')]),
+              batch([(failingTool, 'third')]),
+              batch([(failingTool, 'before-followup')]),
+              batch([(failingTool, 'valid-after-followup')]),
+              unusedAnswer,
+            ]);
+            final current = await harness();
+            await for (final event in current.runTurn(
+              turn: turn,
+              config: config,
+            )) {
+              if (event.eventType == ChatEventType.toolError &&
+                  event.payloadJson?['providerCallId'] == 'before-followup' &&
+                  event.payloadJson?['errorMessage'] == 'tool_not_executed') {
+                followUps.enqueue(
+                  groupId: turn.groupId,
+                  request: const SendMessageRequest(text: '请改用新的输入'),
+                );
+              }
+            }
+            expect(executed, [
+              (failingTool, 'first'),
+              (failingTool, 'second'),
+              (failingTool, 'third'),
+              (failingTool, 'valid-after-followup'),
+            ]);
+            expect(llm.offeredTools, [
+              names,
+              names,
+              names,
+              {independentTool},
+              names,
+              names,
+            ]);
+            expect(
+              llm.lastCarriers.whereType<SyntheticCarrier>().any(
+                (carrier) => carrier.content == '请改用新的输入',
+              ),
+              isTrue,
+            );
+            expect(
+              (await turns.getTurn(turn.id!))!.status,
+              ChatTurnStatus.completed,
+            );
+          },
+        );
+
+        test(
+          'keeps failed rounds through compaction and the next provider reply',
+          () async {
+            llm.decisions.addAll([
+              batch([(failingTool, 'before-one')]),
+              batch([(failingTool, 'before-two')]),
+              batch([(independentTool, 'lookup-before-compaction')]),
+              batch([(failingTool, 'after-compaction')]),
+              batch([(failingTool, 'blocked-after-compaction')]),
+              unusedAnswer,
+            ]);
+
+            final current = await harness(context: _CompactAfterLookup());
+            final emitted = await current
+                .runTurn(turn: turn, config: config)
+                .toList();
+            expect(
+              (await turns.getTurn(turn.id!))!.stopReason,
+              'auto_compacted_continue',
+            );
+            final continuation = turns.turns.values.singleWhere(
+              (entry) => entry.id != turn.id,
+            );
+            expect(
+              continuation.finalResponseText,
+              unusedAnswer.assistantMessage,
+            );
+            expect(executed, [
+              (failingTool, 'before-one'),
+              (failingTool, 'before-two'),
+              (independentTool, 'lookup-before-compaction'),
+              (failingTool, 'after-compaction'),
+            ]);
+            expect(llm.offeredTools, [
+              names,
+              names,
+              names,
+              names,
+              {independentTool},
+              {independentTool},
+            ]);
+            final skipped = emitted.singleWhere(
+              (event) =>
+                  event.payloadJson?['errorMessage'] == 'tool_not_executed',
+            );
+            expect(skipped.turnId, continuation.id);
+            expect(
+              skipped.payloadJson?['providerCallId'],
+              'blocked-after-compaction',
+            );
+            expect(skipped.payloadJson?['data']['reason'], skipReason);
+          },
+        );
+      });
+
       group('web lookup budget', () {
         final storage = _NoopChatStorage();
         late _QueuedNativeDecisionLLM llm;
@@ -5100,6 +5436,38 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
     }
     return decision;
   }
+}
+
+class _FixtureToolHandler implements ToolHandler {
+  @override
+  final ToolDefinition definition;
+  final ToolResult Function(ToolExecutionContext) _run;
+
+  _FixtureToolHandler(String name, this._run)
+      : definition = ToolDefinition(
+          name: name,
+          isConcurrencySafe: true,
+          argumentSchema: const ToolArgumentSchema(
+            properties: {
+              'input':
+                  ToolArgumentProperty.string(description: 'Sample input.'),
+            },
+            required: ['input'],
+          ),
+        );
+
+  @override
+  Future<ToolArgumentResolution> normalizeArguments({
+    required Map<String, dynamic> rawArguments,
+    required String userMessage,
+    required List<ChatMessage> history,
+    required DateTime now,
+  }) async =>
+      ToolArgumentResolution.valid(rawArguments);
+
+  @override
+  Future<ToolResult> execute(ToolExecutionContext context) async =>
+      _run(context);
 }
 
 class _QueuedNativeDecisionLLM implements BaseLLM {
