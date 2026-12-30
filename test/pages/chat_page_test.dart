@@ -27,6 +27,7 @@ import 'package:ai_chat/widgets/chat_drawer_gestures.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/animations/message_growth_animation.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
@@ -84,6 +85,70 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('解释').hitTestable(), findsOneWidget);
   });
+
+  for (final first in [true, false]) {
+    testWidgets(
+        '${first ? "first" : "next"} sent bubble keeps entering across its database ID assignment',
+        (tester) async {
+      final scope = _createChatPageTestContainer();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+      });
+      final selection = scope.read(currentGroupProvider.notifier);
+      selection.state = ChatGroup(id: first ? null : 9, title: '对话');
+      scope.read(isInitializingProvider.notifier).state = false;
+      if (!first) _seedShortChatHistory(scope);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const ChatPage(title: 'AI Chat'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final growth = find.byType(MessageGrowthAnimation);
+      expect(growth, findsNothing);
+
+      // Mirror the coordinator's draft promotion, live append and in-place ID.
+      if (first) selection.state = selection.state!.copyWith(id: 9);
+      final send = scope.read(selectedChatSendNotifierProvider);
+      send.setPhase(ChatSendPhase.preparing);
+      final question = ChatMessage(
+        text: '新问题',
+        timestamp: DateTime(2026, 6, 1, 13),
+        role: MessageRole.user,
+        status: MessageStatus.completed,
+      );
+      scope.read(pendingPinnedUserMessageStableKeyProvider.notifier).state =
+          'user-${question.timestamp.microsecondsSinceEpoch}';
+      scope.read(selectedMessagesNotifierProvider).addMessage(question);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(growth, findsOneWidget);
+      final bubble = find.text(question.text);
+      final element = tester.element(bubble);
+      final top = tester.getTopLeft(bubble).dy;
+      double opacity() => tester
+          .widget<Opacity>(
+              find.descendant(of: growth, matching: find.byType(Opacity)).first)
+          .opacity;
+      final middle = opacity();
+      expect(middle, inExclusiveRange(0, 1));
+
+      question.id = 30;
+      send.update(phase: ChatSendPhase.streamingResponse, isGenerating: true);
+      await tester.pump();
+      expect(tester.element(bubble), same(element));
+      expect(tester.getTopLeft(bubble).dy, closeTo(top, .01));
+      expect(opacity(), middle);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(opacity(), inExclusiveRange(middle, 1));
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(opacity(), 1);
+    });
+  }
 
   testWidgets('assistant settings retain a conflicted draft and open a task',
       (tester) async {

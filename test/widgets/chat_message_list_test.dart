@@ -1564,6 +1564,17 @@ void main() {
           contentType: MessageContentType.plainText,
         );
 
+    testWidgets('opening a preparing conversation does not replay its question',
+        (tester) async {
+      await _pumpMessageList(
+        tester,
+        messages: [question(1)],
+        sendPhase: ChatSendPhase.preparing,
+      );
+      expect(find.text('问题 1'), findsOneWidget);
+      expect(find.byType(MessageGrowthAnimation), findsNothing);
+    });
+
     testWidgets('paging, leaving history and switching groups skip entrances',
         (tester) async {
       await _pumpMessageList(tester, messages: [question(2), question(3)]);

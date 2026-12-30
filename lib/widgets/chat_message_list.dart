@@ -68,6 +68,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   final _historySliverKey = GlobalKey(debugLabel: 'history-sliver');
   HistoryDestination? _destination;
   List<ChatTimelineItem> _items = const [];
+  // The coordinator fills in the database ID on the same message object.
+  // Hold its first key weakly so persistence cannot replace a mounted bubble.
+  final _liveUserRowKeys = Expando<String>();
   ChatHistoryTarget? _positioning;
   ChatHistoryTarget? _highlight;
   double _headerInset = 0;
@@ -409,18 +412,25 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       _reveal(target);
     }
 
-    // Only a live append may start an entrance. A restored history window or
-    // an earlier page can change both the length and the last projected key.
-    var hasNewItems = _historyLoad == null &&
-        window == null &&
-        !returningToLatest &&
-        previousItems.isNotEmpty &&
+    final pinningSend = latestUserStableKey != null &&
+        latestUserStableKey == pendingPinnedUserStableKey &&
+        sendPhase == ChatSendPhase.preparing &&
+        latestUserStableKey != _lastPinnedLatestUserStableKey;
+    // A new draft has no previous row. Only the coordinator's explicit pin
+    // distinguishes its first send from a saved conversation opening.
+    final firstSend =
+        pinningSend && previousItems.isEmpty && timelineItems.length == 1;
+    final appended = previousItems.isNotEmpty &&
         _hasPositionedInitialHistory &&
         timelineItems.length > previousItems.length &&
         timelineItems[previousItems.length - 1].stableKey ==
             previousItems.last.stableKey &&
-        previousItems.last.stableKey != timelineItems.last.stableKey &&
-        target == null;
+        previousItems.last.stableKey != timelineItems.last.stableKey;
+    var hasNewItems = _historyLoad == null &&
+        window == null &&
+        !returningToLatest &&
+        target == null &&
+        (firstSend || appended);
     if (hasNewItems) {
       // The sliver delegate can mount a previously offscreen row long after
       // this frame. A late mount should show the finished message directly.
@@ -452,10 +462,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     // A scroll can queue a measurement before this build. Replace the whole
     // set of pending work so a completed turn cannot leave a stale anchor.
     _inlineStatus = messages.isEmpty ? null : activeTurnStatus;
-    _pendingPin = latestUserStableKey != null &&
-            latestUserStableKey == pendingPinnedUserStableKey &&
-            sendPhase == ChatSendPhase.preparing &&
-            latestUserStableKey != _lastPinnedLatestUserStableKey
+    _pendingPin = pinningSend
         ? (key: latestUserStableKey, top: topPinnedTargetInset)
         : null;
     _minInsetForGrowth = extraBottomInset > 0 &&
@@ -800,9 +807,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         final hasAssistantOutput = blocks.isNotEmpty;
         items.add(
           ChatTimelineItem(
-            stableKey: current.id == null
-                ? _buildUserItemKey(current)
-                : 'user-id-${current.id}',
+            stableKey: _userRowKey(current),
             type: ChatTimelineItemType.userBubble,
             userMessage: current,
             sourceMessages: segment,
@@ -970,6 +975,13 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
   String _buildUserItemKey(ChatMessage message) {
     return 'user-${message.timestamp.microsecondsSinceEpoch}';
+  }
+
+  String _userRowKey(ChatMessage message) {
+    if (message.id == null) {
+      return _liveUserRowKeys[message] ??= _buildUserItemKey(message);
+    }
+    return _liveUserRowKeys[message] ?? 'user-id-${message.id}';
   }
 
   String _buildAssistantItemKey(AssistantTurnBlock block) {
