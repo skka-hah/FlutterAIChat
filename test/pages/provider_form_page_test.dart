@@ -6,6 +6,7 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/model_capability_override.dart';
 import 'package:ai_chat/pages/provider_form_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/image_generation_config_resolver.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -886,6 +887,58 @@ void main() {
       additionalConfig['image_generation.default_model_id'],
       'gpt-image-2',
     );
+  });
+
+  testWidgets(
+      'saving a backup from the image editor keeps the active image model',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final repository = await _createRepository();
+    const provider = LlmProviderConfig(
+      id: 'images',
+      name: 'Images',
+      apiKey: 'test-key',
+      baseUrl: 'https://images.example/v1',
+      models: [
+        LlmProviderModel(
+          id: 'original-image',
+          name: 'Original',
+          supportsImageGeneration: true,
+        ),
+      ],
+    );
+    await repository.saveProvider(provider);
+    Future<ImageGenerationRuntimeConfig?> resolveImageModel() async =>
+        const ImageGenerationConfigResolver().resolve(
+          providers: await repository.getProviders(),
+          additionalConfig: await repository.getAdditionalConfig(),
+        );
+    expect((await resolveImageModel())?.model, 'original-image');
+    expect(await repository.getAdditionalConfig(), isEmpty);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        repository: repository,
+        discoveryService: _FakeDiscoveryService(),
+        testService: _FakeModelTestService(),
+        initialProvider: provider,
+        imageModelOnly: true,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, '模型 ID'), 'backup-image');
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final saved = (await repository.getProviders()).single;
+    expect(saved.models.map((model) => model.id),
+        ['original-image', 'backup-image']);
+    expect((await resolveImageModel())?.model, 'original-image');
   });
 
   testWidgets(

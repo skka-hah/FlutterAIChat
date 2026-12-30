@@ -16,6 +16,7 @@ import '../models/llm/llm_selection_state.dart';
 import '../models/skill/bundled_skill.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../models/speech/speech_input_config.dart';
+import '../services/image_generation_config_resolver.dart';
 import '../services/model_profile_resolver.dart';
 import 'llm_local_defaults.dart';
 import 'model_recommendation_recovery_repository.dart';
@@ -184,7 +185,8 @@ class AppSettingsRepository {
 
   Future<void> saveProvider(LlmProviderConfig provider) =>
       _writes.run(() async {
-        final providers = [...await getProviders()];
+        final previous = await getProviders();
+        final providers = [...previous];
         final index = providers.indexWhere((item) => item.id == provider.id);
         if (index >= 0) {
           providers[index] = provider;
@@ -192,7 +194,7 @@ class AppSettingsRepository {
           providers.add(provider);
         }
 
-        await _writeProviders(providers);
+        await _writeProviderEdits(previous, providers);
 
         final selection = await _normalizeSelection(
           await getSelectionState(),
@@ -222,7 +224,8 @@ class AppSettingsRepository {
     required bool adding,
   }) =>
       _writes.run(() async {
-        final providers = [...await getProviders()];
+        final previous = await getProviders();
+        final providers = [...previous];
         final providerIndex = providers.indexWhere((p) => p.id == baseline.id);
         if (providerIndex < 0) throw StateError('供应商已移除');
         final current = providers[providerIndex];
@@ -257,7 +260,7 @@ class AppSettingsRepository {
           sideModelId: current.sideModelId,
         );
         providers[providerIndex] = updated;
-        if (!await _writeProviders(providers)) throw StateError('未能保存模型');
+        await _writeProviderEdits(previous, providers);
         await getSelectionState();
         return updated;
       });
@@ -282,7 +285,8 @@ class AppSettingsRepository {
         buildAdditions,
   }) =>
       _writes.run(() async {
-        final providers = _readProvidersFromPreferences();
+        final previous = _readProvidersFromPreferences();
+        final providers = [...previous];
         final index = providers.indexWhere((item) => item.id == providerId);
         if (index < 0) throw StateError('Provider no longer exists');
         final current = providers[index];
@@ -300,9 +304,7 @@ class AppSettingsRepository {
           models: [...current.models, ...additions],
           sideModelId: current.sideModelId,
         );
-        if (!await _writeProviders(providers)) {
-          throw Exception('Could not save provider models');
-        }
+        await _writeProviderEdits(previous, providers);
         return true;
       });
 
@@ -612,12 +614,11 @@ class AppSettingsRepository {
     return Map<String, dynamic>.from(decoded);
   }
 
-  Future<void> _writeStoredAdditionalConfig(Map<String, dynamic> config) async {
+  Future<bool> _writeStoredAdditionalConfig(Map<String, dynamic> config) {
     if (config.isEmpty) {
-      await _preferences.remove(_additionalConfigJsonKey);
-      return;
+      return _preferences.remove(_additionalConfigJsonKey);
     }
-    await _preferences.setString(
+    return _preferences.setString(
       _additionalConfigJsonKey,
       jsonEncode(config),
     );
@@ -644,11 +645,16 @@ class AppSettingsRepository {
     required String modelId,
   }) =>
       _writes.run(() async {
-        final config = _readStoredAdditionalConfig()
-          ..['image_generation.default_provider_id'] = providerId.trim()
-          ..['image_generation.default_model_id'] = modelId.trim();
-        await _writeStoredAdditionalConfig(config);
+        await _writeStoredAdditionalConfig({
+          ..._readStoredAdditionalConfig(),
+          ..._imageSelection(providerId.trim(), modelId.trim()),
+        });
       });
+
+  Map<String, String> _imageSelection(String providerId, String modelId) => {
+        'image_generation.default_provider_id': providerId,
+        'image_generation.default_model_id': modelId,
+      };
 
   Future<LLMConfig> getLlmConfig() async {
     final providers = await getProviders();
@@ -883,6 +889,53 @@ class AppSettingsRepository {
 
   Future<void> setChatCompletionsAdapterType(String type) async {
     await _preferences.setString(_chatCompletionsAdapterKey, type);
+  }
+
+  /// Persists the working image selection before an edit makes it ambiguous.
+  Future<void> _writeProviderEdits(
+    List<LlmProviderConfig> previous,
+    List<LlmProviderConfig> providers,
+  ) async {
+    final config = await getAdditionalConfig();
+    const resolver = ImageGenerationConfigResolver();
+    final current =
+        resolver.resolve(providers: previous, additionalConfig: config);
+    Map<String, dynamic>? previousStoredConfig;
+    if (current != null &&
+        resolver.resolve(providers: providers, additionalConfig: config) ==
+            null) {
+      final selection = _imageSelection(current.providerId, current.model);
+      final stillAvailable = resolver.resolve(
+        providers: providers,
+        additionalConfig: {...config, ...selection},
+      );
+      if (stillAvailable != null) {
+        previousStoredConfig = _readStoredAdditionalConfig();
+        try {
+          if (!await _writeStoredAdditionalConfig({
+            ...previousStoredConfig,
+            ...selection,
+          })) {
+            throw Exception('Could not save the current image model');
+          }
+        } catch (_) {
+          await _writeStoredAdditionalConfig(previousStoredConfig);
+          rethrow;
+        }
+      }
+    }
+    try {
+      if (!await _writeProviders(providers)) {
+        throw Exception('Could not save provider models');
+      }
+    } catch (_) {
+      // SharedPreferences updates its local cache even if the write fails.
+      final restored = await _writeProviders(previous);
+      if (restored && previousStoredConfig != null) {
+        await _writeStoredAdditionalConfig(previousStoredConfig);
+      }
+      rethrow;
+    }
   }
 
   Future<bool> _writeProviders(List<LlmProviderConfig> providers) =>
