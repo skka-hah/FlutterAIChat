@@ -6,7 +6,7 @@
 
 用户从会话抽屉打开固定的「个人助手」，在同一个输入框里提问、交办工作和补充要求。简短问题直接回答。需要独立执行的工作由模型按意图交办，用户可以继续聊天。可从会话内的交办回执或助手设置的「助手任务」进入对应任务，看进度、读结果和继续补充。
 
-助手会话顶部中央显示小熊猫头像。右上角进入助手设置，集中选择模型、编辑性格文件和查看任务。静态画面只显示头部。头像进入时播放一次短动作，之后点按轮换探身招手、歪头与轻跳。招手时上半身短暂出现，动作结束收回，聊天布局保持稳定。开启减少动态效果时直接显示静态头像。助手模型选择只更新此助手会话。普通会话保留顶部模型选择。
+助手会话顶部中央显示小熊猫头像。右上角进入助手设置，集中选择模型、编辑性格文件和查看任务。静态画面只显示头部。点按头像轮换探身招手、歪头与轻跳。招手时上半身短暂出现，动作结束收回，聊天布局保持稳定。开启减少动态效果时直接显示静态头像。助手模型选择只更新此助手会话。普通会话保留顶部模型选择。
 
 每项任务有独立的本地执行会话。结果和待回应事项复用应用内通知。打开结果定位原消息，打开待回应回到原会话的处理面板。切换到其他会话、查看历史或继续编辑草稿时，通知只更新入口。打开通知与同意执行是两个动作。
 
@@ -60,8 +60,8 @@ OpenClaw 用工作区内的 Markdown 文件保存性格、语气和身份。Chat
 
 ## 头像素材
 
-头像和招手姿态使用内置 ImageGen 生成，保存为 512 × 512 透明 WebP。圆耳、浅色脸颊和圆眼镜用于顶部小尺寸辨识。探身时保留同一张脸，短暂露出身体和抬起的爪子。 [头像](../../../assets/images/assistant/avatar.webp) · [招手](../../../assets/images/assistant/greeting.webp)
+招手动作由 GPT Image 一次生成 12 帧原生 GIF，去除绿幕后转为 352 × 352 透明动画 WebP，并以第一帧作为静态头像。素材随应用打包。探身时小熊猫短暂露出上半身和抬起的爪子，1.2 秒后回到头像。 [头像](../../../assets/images/assistant/avatar.webp) · [招手](../../../assets/images/assistant/greeting-animation.webp)
 
-> Redesign the referenced head-only red-panda personal assistant avatar into an original, dramatically more abstract and adorable character icon for a 40-pixel mobile chat toolbar. Reduce it to a single soft, slightly asymmetrical squishy terracotta bean-shaped head with two tiny rounded ears and a very simple cream pair of cheek shapes. Keep the recognizable thick round chocolate glasses, two tiny dot eyes and one small cheerful curved mouth. Express friendliness through proportion, not detail: broad pillowy cheeks, tiny ears, tiny face. Flat modern 2D cutout style, solid warm terracotta, cream and dark chocolate tones, at most four simple color masses, crisp smooth silhouette. No drawn fur, gradient, grain, shiny highlights, outline around the outer body, decorative sparkle, prop, badge, text, body, clothing, paws, background or shadow. Front-facing with a barely perceptible tilt, all content centered and filling about 76 percent of the square width. Output one isolated head only with real transparent background. This is a wholly original mascot, not a logo or a recognizable franchise character.
+生成提示词
 
-> Create the peek-and-wave animation pose of exactly the tiny abstract red panda icon in the reference. Reuse the same simple orange bean head silhouette, undersized cream ears, creme cheeks, bold round dark brown glasses, dot eyes, and little smiling arc. Change as little as possible about its head and face. Under the head add only a compact round orange torso with a small cream chest patch, and at viewer right one small casually lifted round paw with two simple cream pads, clearly separated from the glasses and cheek, as if the character has just popped up out of the chat toolbar to greet the user. The head remains the visual focus and should occupy about 61 percent of the square canvas width, sitting in the upper-middle, with nearly matching face proportions to the supplied avatar. The entire visible half body, ears and waving paw fit in one square with transparent margins. Keep the exact same bold flat color cutout look, small number of solid warm color shapes and crisp rounded outline, readable at 50 pixels. No clothing, shading, fur detail, structural contours, sparkles, outlines around the silhouette, scenery, text, logo, badge, floor or shadows. One original character only. Genuine transparency, and tightly aligned to the facial scale of the source avatar when this image is shown at 1.24 times the avatar display size.
+> 参考图一是静态头像，参考图二是探身挥手的姿态。保留温暖立体的橙色毛发、圆眼镜、棕色爪子和青绿色背心。固定正面机位和光照，以纯绿色背景生成 12 帧 GIF，每帧 100 毫秒。先显示头部，小熊猫向镜头探出上半身，抬起一只爪子挥手一次，再收回到原来的头部构图。所有帧都保留耳朵和爪子，无道具、文字或声音。
