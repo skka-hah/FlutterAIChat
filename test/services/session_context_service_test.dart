@@ -17,6 +17,8 @@ import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
+import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -31,7 +33,8 @@ void main() {
   });
 
   group('SessionContextService', () {
-    test('prepends date change reminder before current turn transcript',
+    test(
+        'refreshes planner time across midnight without replaying a date marker',
         () async {
       final storage = DatabaseHelper(
         databaseName: 'session_context_service_date_reminder_test.db',
@@ -42,20 +45,22 @@ void main() {
       final turnRepository = ChatTurnRepository(storage);
       final eventRepository = ChatEventRepository(storage);
       final snapshotRepository = SessionContextSnapshotRepository(storage);
+      const dateMarkerState = {
+        'runtime_context': {
+          'date_change_reminder':
+              '<system-reminder>\nThe date has changed. Today\'s date is now 2026-04-25.\nDO NOT mention this to the user explicitly because they are already aware.\n</system-reminder>',
+        },
+      };
       final currentTurnId = await turnRepository.createTurn(
         ChatTurn(
           groupId: groupId,
           status: ChatTurnStatus.running,
           userInput: '今天的最新新闻是什么',
-          providerStateJson: const {
-            'runtime_context': {
-              'date_change_reminder':
-                  '<system-reminder>\nThe date has changed. Today\'s date is now 2026-04-25.\nDO NOT mention this to the user explicitly because they are already aware.\n</system-reminder>',
-            },
-          },
+          providerStateJson: dateMarkerState,
         ),
       );
 
+      var now = DateTime.utc(2026, 4, 25, 23, 59, 59);
       final service = SessionContextService(
         chatTurnRepository: turnRepository,
         chatEventRepository: eventRepository,
@@ -71,27 +76,59 @@ void main() {
           summaryGenerator: (_) async => throw UnimplementedError(),
         ),
         chatService: ChatService(llm: _FakeBaseLlm()),
+        runtimeUserContextService: RuntimeUserContextService(
+          nowProvider: () => now,
+        ),
       );
 
-      final plannerMessages = await service.buildPlannerMessages(
+      final transcript = [
+        ChatEvent(
+          turnId: currentTurnId,
+          groupId: groupId,
+          sequence: 1,
+          eventType: ChatEventType.userMessage,
+          role: MessageRole.user,
+          content: '今天的最新新闻是什么',
+        ),
+      ];
+      final config = ChatConfig(
+        systemPrompt: '你是一个助手',
+        promptLocale: PromptLocale.chinese,
+      );
+      Future<List<String>> plannerInputs() async {
+        final iteration = await service.preparePlannerIteration(
+          groupId: groupId,
+          currentTurnId: currentTurnId,
+          currentTurnTranscript: transcript,
+          config: config,
+        );
+        return iteration.carriers
+            .whereType<SyntheticCarrier>()
+            .map((input) => input.content)
+            .toList();
+      }
+
+      final beforeMidnight = await plannerInputs();
+      expect(beforeMidnight.first, contains('2026-04-25T23:59:59+00:00'));
+      now = DateTime.utc(2026, 4, 26, 0, 0, 2);
+      final afterMidnight = await plannerInputs();
+      expect(afterMidnight.first,
+          contains('设备当前本地日期和时间为 2026-04-26T00:00:02+00:00。'));
+      expect(afterMidnight.join('\n'), isNot(contains('2026-04-25')));
+      expect(afterMidnight.last, '今天的最新新闻是什么');
+
+      final messages = await service.buildPlannerMessages(
         groupId: groupId,
         currentTurnId: currentTurnId,
-        currentTurnTranscript: [
-          ChatEvent(
-            turnId: currentTurnId,
-            groupId: groupId,
-            sequence: 1,
-            eventType: ChatEventType.userMessage,
-            role: MessageRole.user,
-            content: '今天的最新新闻是什么',
-          ),
-        ],
-        config: ChatConfig(systemPrompt: '你是一个助手'),
+        currentTurnTranscript: transcript,
+        config: config,
       );
-
-      expect(plannerMessages.first.text, contains('# currentDate'));
-      expect(plannerMessages[1].text, contains('The date has changed.'));
-      expect(plannerMessages[2].text, '今天的最新新闻是什么');
+      expect(messages.map((message) => message.text).join('\n'),
+          isNot(contains('2026-04-25')));
+      expect(messages.last.text, '今天的最新新闻是什么');
+      expect(await eventRepository.listEventsByTurn(currentTurnId), isEmpty);
+      expect((await turnRepository.getTurn(currentTurnId))?.providerStateJson,
+          dateMarkerState);
 
       await storage.deleteGroup(groupId);
     });
@@ -715,8 +752,7 @@ void main() {
         final storage = DatabaseHelper(
           databaseName: 'session_context_interrupted_$reason.db',
         );
-        final groupId =
-            await storage.insertGroup(ChatGroup(title: '中断后的会话'));
+        final groupId = await storage.insertGroup(ChatGroup(title: '中断后的会话'));
         addTearDown(() => storage.deleteGroup(groupId));
         final turns = ChatTurnRepository(storage);
         final events = ChatEventRepository(storage);
@@ -1601,7 +1637,8 @@ void main() {
           .where((c) => c.attachments.isNotEmpty)
           .toList();
       expect(attachmentUserCarriers, hasLength(1));
-      expect(attachmentUserCarriers.single.content, contains('Text from notes'));
+      expect(
+          attachmentUserCarriers.single.content, contains('Text from notes'));
       expect(attachmentUserCarriers.single.attachments.single.localId, 'att-1');
 
       await storage.deleteGroup(groupId);
@@ -1971,7 +2008,8 @@ void main() {
             sequence: 4,
             eventType: ChatEventType.toolResult,
             role: MessageRole.system,
-            content: 'create_visualization__guideline returned structured result',
+            content:
+                'create_visualization__guideline returned structured result',
             payloadJson: const {
               'toolName': 'create_visualization__guideline',
               'status': 'success',

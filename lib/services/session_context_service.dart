@@ -745,8 +745,10 @@ class SessionContextService {
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
     );
-    final runtimeSnapshot =
-        await _runtimeUserContextService.buildSnapshot(groupId: groupId);
+    final runtimeSnapshot = await _runtimeUserContextService.buildSnapshot(
+      groupId: groupId,
+      locale: config.promptLocale,
+    );
     Future<List<ChatMessage>> buildUserContext() async =>
         _userContextMessageBuilder.buildMessages(
           memory: await config.memory
@@ -756,7 +758,7 @@ class SessionContextService {
     var userContextMessages = await buildUserContext();
     final currentItems = <ModelContextItem>[
       ..._contextProjector.projectMessagesToContextItems(
-        _extractRuntimeReminderMessages(currentTurn),
+        _extractWorkspaceReminderMessages(currentTurn),
       ),
       ..._contextProjector.projectEventsToContextItems(
         filteredCurrentTurnTranscript,
@@ -1433,36 +1435,22 @@ class SessionContextService {
     return parts.join('\n');
   }
 
-  List<ChatMessage> _extractRuntimeReminderMessages(ChatTurn? turn) {
+  List<ChatMessage> _extractWorkspaceReminderMessages(ChatTurn? turn) {
     final runtimeContext =
         turn?.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
     if (runtimeContext is! Map) {
       return const <ChatMessage>[];
     }
-    final reminders = <ChatMessage>[];
-    final dateReminder =
-        runtimeContext[SessionRuntimeMarkerService.dateChangeReminderKey];
-    if (dateReminder is String && dateReminder.trim().isNotEmpty) {
-      reminders.add(
-        ChatMessage(
-          text: dateReminder,
-          role: MessageRole.user,
-          status: MessageStatus.completed,
-        ),
-      );
-    }
     final workspaceReminder =
         runtimeContext[SessionRuntimeMarkerService.workspaceChangeReminderKey];
-    if (workspaceReminder is String && workspaceReminder.trim().isNotEmpty) {
-      reminders.add(
+    return [
+      if (workspaceReminder is String && workspaceReminder.trim().isNotEmpty)
         ChatMessage(
           text: workspaceReminder,
           role: MessageRole.user,
           status: MessageStatus.completed,
         ),
-      );
-    }
-    return reminders;
+    ];
   }
 }
 

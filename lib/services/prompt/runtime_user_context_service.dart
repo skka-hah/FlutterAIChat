@@ -5,6 +5,7 @@ import '../../models/skill/skill_catalog_entry.dart';
 import '../../models/prompt/runtime_user_context_snapshot.dart';
 import '../workspace/workspace_binding_service.dart';
 import '../skills/skill_context_formatter.dart';
+import 'prompt_locale.dart';
 
 typedef RuntimeNowProvider = DateTime Function();
 typedef AgentsMdProvider = Future<String> Function();
@@ -42,16 +43,25 @@ class RuntimeUserContextService {
   final WorkspaceBindingService _workspaceBindingService;
   final SkillContextFormatter _skillContextFormatter;
 
-  Future<RuntimeUserContextSnapshot> buildSnapshot({int? groupId}) async {
-    final now = _nowProvider();
+  /// Samples the device clock for one ephemeral planner context.
+  Future<RuntimeUserContextSnapshot> buildSnapshot({
+    int? groupId,
+    PromptLocale locale = PromptLocale.english,
+  }) async {
     final platformSections = _platformContextProvider();
     final skillCatalog = await _skillCatalogProvider();
     final workspaceId = await _workspaceIdResolver(groupId);
     final resolvedWorkspace =
         _workspaceBindingService.resolveWorkspaceId(workspaceId);
+    final agentsMd = (await _agentsMdProvider()).trim();
+    final localTime = _formatIsoDateTime(_nowProvider());
     return RuntimeUserContextSnapshot(
-      currentDateText: "Today's date is ${_formatIsoDate(now)}.",
-      agentsMdText: (await _agentsMdProvider()).trim(),
+      currentDateText: switch (locale) {
+        PromptLocale.english =>
+          'The current local date and time is $localTime.',
+        PromptLocale.chinese => '设备当前本地日期和时间为 $localTime。',
+      },
+      agentsMdText: agentsMd,
       skillsSectionText:
           _skillContextFormatter.formatCatalogReminder(skillCatalog),
       additionalSections: [
@@ -140,11 +150,17 @@ class RuntimeUserContextService {
     }
   }
 
-  static String _formatIsoDate(DateTime value) {
+  static String _formatIsoDateTime(DateTime value) {
     final year = value.year.toString().padLeft(4, '0');
-    final month = value.month.toString().padLeft(2, '0');
-    final day = value.day.toString().padLeft(2, '0');
-    return '$year-$month-$day';
+    String twoDigits(int component) => component.toString().padLeft(2, '0');
+    final date = '$year-${twoDigits(value.month)}-${twoDigits(value.day)}';
+    final time = '${twoDigits(value.hour)}:${twoDigits(value.minute)}:'
+        '${twoDigits(value.second)}';
+    final offset = value.timeZoneOffset.inMinutes;
+    final minutes = offset.abs();
+    final sign = offset < 0 ? '-' : '+';
+    return '${date}T$time$sign${twoDigits(minutes ~/ 60)}:'
+        '${twoDigits(minutes % 60)}';
   }
 
   static String _englishMonthName(int month) {
