@@ -45,8 +45,12 @@ class ModelsDevCatalog extends ChangeNotifier {
   ModelsDevCatalog({
     SharedPreferences? preferences,
     http.Client? client,
+    DateTime Function() now = DateTime.now,
   })  : _preferences = preferences,
-        _client = client {
+        _client = client,
+        _now = now {
+    _retryAfter =
+        DateTime.tryParse(preferences?.getString(_retryAfterKey) ?? '');
     final cached = preferences?.getString(_cacheKey);
     if (cached != null) {
       try {
@@ -55,9 +59,12 @@ class ModelsDevCatalog extends ChangeNotifier {
         final cachedModels = snapshot['models'];
         _models = _readModels(cachedModels);
         _cachedRows = Map<String, dynamic>.from(cachedModels as Map);
-        final checkedAt = snapshot['checkedAt'];
-        _fetchedAt = checkedAt is String ? DateTime.tryParse(checkedAt) : null;
-        _etag = _readEtag(snapshot['etag']);
+        if (_models.isNotEmpty) {
+          final checkedAt = snapshot['checkedAt'];
+          _checkedAt =
+              checkedAt is String ? DateTime.tryParse(checkedAt) : null;
+          _etag = _readEtag(snapshot['etag']);
+        }
       } on FormatException {
         // A damaged cache is replaced after the next successful refresh.
       }
@@ -65,6 +72,9 @@ class ModelsDevCatalog extends ChangeNotifier {
   }
 
   static const _cacheKey = 'models_dev.reference_catalog.v1';
+  static const _retryAfterKey = 'models_dev.reference_catalog.retry_after';
+  static const _refreshInterval = Duration(hours: 24);
+  static const _retryInterval = Duration(hours: 1);
   static const _maxBytes = 16 * 1024 * 1024;
   static final _uri = Uri.parse('https://models.dev/api.json');
   static const presets = [
@@ -80,14 +90,16 @@ class ModelsDevCatalog extends ChangeNotifier {
 
   final SharedPreferences? _preferences;
   final http.Client? _client;
+  final DateTime Function() _now;
   Map<String, Map<String, ModelsDevModelReference>> _models = const {};
   Map<String, dynamic> _cachedRows = const {};
   Future<void>? _refreshing;
-  DateTime? _fetchedAt;
+  DateTime? _checkedAt;
+  DateTime? _retryAfter;
   String? _etag;
 
-  /// UTC time of the last successful catalog download.
-  DateTime? get fetchedAt => _fetchedAt;
+  /// UTC time of the last successful download or cache revalidation.
+  DateTime? get checkedAt => _checkedAt;
 
   /// Matches only the known official endpoint and exact upstream model ID.
   ModelsDevModelReference? lookup(
@@ -137,16 +149,55 @@ class ModelsDevCatalog extends ChangeNotifier {
       model.withReferenceMetadata(
           lookup(baseUrl, style, model.id)?.capabilities);
 
-  /// Refreshes in the background, retaining the previous snapshot on failure.
+  /// Refreshes a stale or missing snapshot when the retry interval allows it.
   Future<void> refresh() {
     final active = _refreshing;
     if (active != null) return active;
-    final operation = _fetch();
-    _refreshing = operation;
-    return operation.whenComplete(() => _refreshing = null);
+    final now = _now().toUtc();
+    if (_retryAfter?.isAfter(now) == true ||
+        _checkedAt?.add(_refreshInterval).isAfter(now) == true) {
+      return Future<void>.value();
+    }
+    final operation = _refresh(now).whenComplete(() => _refreshing = null);
+    return _refreshing = operation;
   }
 
-  Future<void> _fetch() async {
+  Future<void> _refresh(DateTime startedAt) async {
+    // Persist the deadline before sending so an interrupted launch also backs off.
+    await _recordRetryAfter(startedAt.add(_retryInterval));
+    final bool changed;
+    try {
+      changed = await _fetch();
+    } catch (_) {
+      // Start a full retry interval when the failed check finishes.
+      await _recordRetryAfter(_now().toUtc().add(_retryInterval));
+      return;
+    }
+    _checkedAt = _now().toUtc();
+    try {
+      await _preferences?.setString(
+          _cacheKey,
+          jsonEncode({
+            'checkedAt': _checkedAt!.toIso8601String(),
+            if (_etag != null) 'etag': _etag,
+            'models': _cachedRows,
+          }));
+    } catch (_) {
+      // The in-memory snapshot remains usable if local storage is full.
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> _recordRetryAfter(DateTime deadline) async {
+    _retryAfter = deadline;
+    try {
+      await _preferences?.setString(_retryAfterKey, deadline.toIso8601String());
+    } catch (_) {
+      // Continue to enforce the retry interval in this process.
+    }
+  }
+
+  Future<bool> _fetch() async {
     final client = _client ?? http.Client();
     final abort = Completer<void>();
     try {
@@ -179,32 +230,23 @@ class ModelsDevCatalog extends ChangeNotifier {
       }
 
       final response = await read().timeout(const Duration(seconds: 30));
-      if (response == null) return;
+      if (response == null) {
+        if (_models.isEmpty) {
+          throw const FormatException('No cached catalog to revalidate');
+        }
+        return false;
+      }
       final compact = await compute(_extractRows, response.bytes);
       final parsed = _readModels(compact);
-      if (parsed.isEmpty) return;
+      if (parsed.isEmpty) throw const FormatException('Empty catalog');
       // A degraded upstream response must not erase other providers' facts.
       _models = {..._models, ...parsed};
       _cachedRows = {
         ..._cachedRows,
         for (final id in parsed.keys) id: compact[id],
       };
-      _fetchedAt = DateTime.now().toUtc();
       _etag = parsed.length == presets.length ? response.etag : null;
-      try {
-        await _preferences?.setString(
-            _cacheKey,
-            jsonEncode({
-              'checkedAt': _fetchedAt!.toIso8601String(),
-              if (_etag != null) 'etag': _etag,
-              'models': _cachedRows,
-            }));
-      } catch (_) {
-        // The in-memory snapshot remains usable if local storage is full.
-      }
-      notifyListeners();
-    } catch (_) {
-      // Offline, malformed and timed-out responses leave the cache intact.
+      return true;
     } finally {
       if (!abort.isCompleted) abort.complete();
       if (_client == null) client.close();

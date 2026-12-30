@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
@@ -68,13 +69,15 @@ const _catalog = {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('fetches public facts without credentials and restores the cache',
+  test('uses cached public facts for 24 hours after a download or revalidation',
       () async {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
+    var now = DateTime.utc(2026, 12, 29);
     var requests = 0;
     final catalog = ModelsDevCatalog(
       preferences: preferences,
+      now: () => now,
       client: MockClient((request) async {
         requests++;
         expect(request.url.toString(), 'https://models.dev/api.json');
@@ -86,7 +89,7 @@ void main() {
     );
     await Future.wait([catalog.refresh(), catalog.refresh()]);
     expect(requests, 1);
-    expect(catalog.fetchedAt, isNotNull);
+    expect(catalog.checkedAt, now);
     final reference = catalog.lookup('https://api.openai.com/v1/responses',
         ApiStyle.responses, 'new-model')!;
     expect(reference.capabilities.contextWindowTotal, 250000);
@@ -98,15 +101,24 @@ void main() {
     expect(preferences.getString('models_dev.reference_catalog.v1'),
         isNot(contains('"cost"')));
 
-    final restored = ModelsDevCatalog(
-      preferences: preferences,
-      client: MockClient((request) async {
-        expect(request.headers['If-None-Match'], 'W/"catalog-release"');
-        return http.Response('', 304);
-      }),
-    );
+    Future<ModelsDevCatalog> restart() async {
+      await preferences.reload();
+      return ModelsDevCatalog(
+        preferences: preferences,
+        now: () => now,
+        client: MockClient((request) async {
+          requests++;
+          expect(request.headers['If-None-Match'], 'W/"catalog-release"');
+          return http.Response('', 304);
+        }),
+      );
+    }
+
+    now = now.add(const Duration(hours: 23, minutes: 59));
+    final restored = await restart();
     await restored.refresh();
-    expect(restored.fetchedAt, catalog.fetchedAt);
+    expect(requests, 1);
+    expect(restored.checkedAt, catalog.checkedAt);
     expect(
         restored
             .lookup(
@@ -114,6 +126,136 @@ void main() {
             .capabilities
             .maxOutputTokens,
         32000);
+
+    now = now.add(const Duration(minutes: 1));
+    await restored.refresh();
+    expect(requests, 2);
+    expect(restored.checkedAt, now);
+
+    now = now.add(const Duration(hours: 23, minutes: 59));
+    final revalidated = await restart();
+    await revalidated.refresh();
+    expect(requests, 2);
+    expect(revalidated.checkedAt, restored.checkedAt);
+    now = now.add(const Duration(minutes: 1));
+    await revalidated.refresh();
+    expect(requests, 3);
+    expect(revalidated.checkedAt, now);
+  });
+
+  test('keeps stale data and backs off for a full hour after a failed refresh',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    var now = DateTime.utc(2026, 12, 29);
+    final client =
+        MockClient((_) async => http.Response(jsonEncode(_catalog), 200));
+    final catalog = ModelsDevCatalog(
+      preferences: preferences,
+      now: () => now,
+      client: client,
+    );
+    await catalog.refresh();
+    final checkedAt = catalog.checkedAt;
+    final cached = preferences.getString('models_dev.reference_catalog.v1');
+
+    now = now.add(const Duration(hours: 24));
+    final offline = ModelsDevCatalog(
+      preferences: preferences,
+      now: () => now,
+      client: MockClient((_) async {
+        now = now.add(const Duration(minutes: 2));
+        return http.Response('', 503);
+      }),
+    );
+    await offline.refresh();
+    expect(offline.checkedAt, checkedAt);
+    expect(preferences.getString('models_dev.reference_catalog.v1'), cached);
+
+    await preferences.reload();
+    var requests = 0;
+    final restarted = ModelsDevCatalog(
+      preferences: preferences,
+      now: () => now,
+      client: MockClient((_) async {
+        requests++;
+        return http.Response(jsonEncode(_catalog), 200);
+      }),
+    );
+    now = now.add(const Duration(minutes: 59));
+    await restarted.refresh();
+    expect(requests, 0);
+    expect(
+        restarted.lookup(
+            'https://api.openai.com/v1', ApiStyle.responses, 'new-model'),
+        isNotNull);
+    now = now.add(const Duration(minutes: 1));
+    await restarted.refresh();
+    expect(requests, 1);
+    expect(restarted.checkedAt, now);
+  });
+
+  test(
+      'a 304 without a cached snapshot leaves the first download eligible after backoff',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    var now = DateTime.utc(2026, 12, 29);
+    var requests = 0;
+    ModelsDevCatalog open() => ModelsDevCatalog(
+          preferences: preferences,
+          now: () => now,
+          client: MockClient((_) async {
+            if (++requests == 1) return http.Response('', 304);
+            return http.Response(jsonEncode(_catalog), 200);
+          }),
+        );
+    final initial = open();
+    await initial.refresh();
+    expect(requests, 1);
+    expect(initial.checkedAt, isNull);
+
+    await preferences.reload();
+    final restarted = open();
+    await restarted.refresh();
+    expect(requests, 1);
+    now = now.add(const Duration(hours: 1));
+    await restarted.refresh();
+    expect(requests, 2);
+    expect(restarted.checkedAt, now);
+  });
+
+  test('persists retry eligibility before sending the first request', () async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final now = DateTime.utc(2026, 12, 29);
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    final catalog = ModelsDevCatalog(
+      preferences: preferences,
+      now: () => now,
+      client: MockClient((_) {
+        started.complete();
+        return response.future;
+      }),
+    );
+    final inProgress = catalog.refresh();
+    await started.future;
+
+    await preferences.reload();
+    var requests = 0;
+    final restarted = ModelsDevCatalog(
+      preferences: preferences,
+      now: () => now,
+      client: MockClient((_) async {
+        requests++;
+        return http.Response(jsonEncode(_catalog), 200);
+      }),
+    );
+    await restarted.refresh();
+    expect(requests, 0);
+    response.complete(http.Response('', 503));
+    await inProgress;
   });
 
   test('does not match proxies, other styles, or approximate model IDs',
@@ -235,7 +377,7 @@ void main() {
       client: MockClient((_) async => http.Response('not json', 200)),
     );
     await catalog.refresh();
-    expect(catalog.fetchedAt, isNull);
+    expect(catalog.checkedAt, isNull);
     expect(
         catalog.lookup(
             'https://api.openai.com/v1', ApiStyle.responses, 'new-model'),
@@ -245,9 +387,11 @@ void main() {
   test('a partial update preserves cached data for other providers', () async {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
+    var now = DateTime.utc(2026, 12, 29);
     Map<String, Object?> payload = _catalog;
     final catalog = ModelsDevCatalog(
       preferences: preferences,
+      now: () => now,
       client: MockClient((_) async => http.Response(jsonEncode(payload), 200)),
     );
     await catalog.refresh();
@@ -261,6 +405,7 @@ void main() {
         }
       },
     };
+    now = now.add(const Duration(hours: 24));
     await catalog.refresh();
     final restored = ModelsDevCatalog(preferences: preferences);
     expect(
