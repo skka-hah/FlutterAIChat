@@ -30,6 +30,7 @@ class FetchWebpageToolHandler extends ToolHandler {
           english: 'Fetch Webpage',
           chinese: '读取网页',
         ),
+        supportedPlatforms: ['android', 'ios', 'macos', 'web'],
         descriptionForModel: _description,
         localizedDescriptionForModel: LocalizedToolText(
           english: _description,

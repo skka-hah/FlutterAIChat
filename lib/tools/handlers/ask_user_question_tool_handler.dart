@@ -19,6 +19,7 @@ class AskUserQuestionToolHandler extends ToolHandler {
           english: 'Ask User Question',
           chinese: '向用户提问',
         ),
+        supportedPlatforms: ['android', 'ios', 'macos', 'web'],
         descriptionForModel:
             'When you cannot continue the current task and the missing critical information can only come from the user, you must prefer this tool instead of asking in plain assistant text. It supports single-question, multi-question, single-select, multi-select, and Other custom input. After the user answers, the system continues within the same turn.',
         localizedDescriptionForModel: LocalizedToolText(

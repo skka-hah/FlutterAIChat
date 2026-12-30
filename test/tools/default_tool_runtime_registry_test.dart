@@ -23,6 +23,7 @@ import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
+import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
@@ -234,6 +235,22 @@ void main() {
         reason: platform,
       );
     }
+  });
+
+  test('delegated work exposes its web research and question tools on macOS',
+      () {
+    const workerTools = ['web_search', 'fetch_webpage', 'ask_user_question'];
+    final chatRegistry = buildDefaultToolRuntimeRegistry(
+      toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
+    );
+    final workerRegistry = ToolRuntimeRegistry(
+      handlers: [
+        for (final name in workerTools) chatRegistry.findHandler(name)!
+      ],
+    );
+
+    final visibleTools = workerRegistry.getDefinitionsForPlatform('macos');
+    expect(visibleTools.map((tool) => tool.name), unorderedEquals(workerTools));
   });
 
   test(

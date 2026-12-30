@@ -30,6 +30,7 @@ class WebSearchToolHandler extends ToolHandler {
         title: 'Web Search',
         localizedTitle:
             const LocalizedToolText(english: 'Web Search', chinese: '联网搜索'),
+        supportedPlatforms: const ['android', 'ios', 'macos', 'web'],
         descriptionForModel: _buildEnglishDescription(),
         localizedDescriptionForModel: LocalizedToolText(
           english: _buildEnglishDescription(),
