@@ -273,6 +273,25 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
+    testWidgets('the status can return before its outgoing fade ends',
+        (tester) async {
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
+      final mark = tester.element(find.byType(ActionMark));
+      await tester.pumpWidget(
+          statusBar(ActiveTurnStatusPhase.streamingResponse));
+      await tester.pump(const Duration(milliseconds: 24));
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
+      await tester.pump(const Duration(milliseconds: 24));
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorWidget), findsNothing);
+      expect(tester.element(find.byType(ActionMark)), same(mark));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('thinking'), findsOneWidget);
+      expect(find.text('executingTool'), findsNothing);
+      expect(find.text('streamingResponse'), findsNothing);
+    });
+
     testWidgets(
         'reduced motion stops running effects and replaces the label immediately',
         (tester) async {

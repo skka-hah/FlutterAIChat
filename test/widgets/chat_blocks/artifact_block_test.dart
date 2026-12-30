@@ -10,6 +10,7 @@ import 'package:ai_chat/providers/conversation_files_provider.dart';
 import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/web_search_images.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
@@ -233,6 +234,100 @@ void main() {
         same(replacement));
   });
 
+  testWidgets('checking an application preserves the card and its neighbors',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    const title = '计数器';
+    const description = '记录手机上操作次数，关闭应用并重开后继续计数。支持增加、撤销和重置。';
+    final saved = ChatMessage(
+      id: 2,
+      role: MessageRole.assistant,
+      text: '',
+      timestamp: DateTime(2026),
+      contentType: MessageContentType.toolResult,
+      payloadJson: const {
+        'toolName': 'create_application',
+        'status': 'success',
+        'data': {
+          'artifactId': 'counter',
+          'title': title,
+          'description': description,
+          'type': 'html',
+          'instanceId': '11111111111111111111111111111111',
+          'sourcePath': '/workspaces/.default/artifacts/counter.html',
+        },
+      },
+    );
+    final history = ApplicationLifecycle.resolve([saved], 7);
+    final loading = Completer<ApplicationLifecycle>();
+    final refresh = Completer<ApplicationLifecycle>();
+    var attempts = 0;
+    final container = ProviderContainer(overrides: [
+      applicationLifecycleProvider(7).overrideWith(
+          (_) => ++attempts == 1 ? loading.future : refresh.future),
+    ]);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ArtifactBlock(
+                  projection: history.entries[2],
+                  verifyApplicationHistory: true),
+              const Text('下一行'),
+            ],
+          ),
+        ),
+      ),
+    ));
+    final card = find.byType(ArtifactBlock);
+    final material = find.descendant(of: card, matching: find.byType(Material));
+    final status = find.semantics.byValue('正在检查应用状态');
+    (Rect, Offset, Color?) layout() => (
+          tester.getRect(card),
+          tester.getTopLeft(find.text('下一行')),
+          tester.widget<Material>(material).color,
+        );
+
+    final before = layout();
+    expect(status, findsOneWidget);
+    await tester.tap(find.text(title));
+    await tester.pump();
+    expect(find.byType(ApplicationPage), findsNothing);
+
+    loading.complete(history);
+    await tester.pumpAndSettle();
+    final confirmed = layout();
+    expect(before, confirmed);
+    expect(status, findsNothing);
+    expect(find.text(description), findsOneWidget);
+
+    container.invalidate(applicationLifecycleProvider(7));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(layout(), confirmed);
+    expect(status, findsOneWidget);
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+    await tester.tap(find.text(title));
+    await tester.pump();
+    expect(find.byType(ApplicationPage), findsNothing);
+
+    refresh.complete(history);
+    await tester.pumpAndSettle();
+    expect(layout(), confirmed);
+    expect(status, findsNothing);
+    expect(find.byType(ArtifactPreviewSurface), findsNothing);
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(find.byType(ApplicationPage), findsOneWidget);
+  });
+
   testWidgets('timeline waits for full application history and retries errors',
       (tester) async {
     ChatMessage create(int id, String name, String instance,
@@ -279,7 +374,7 @@ void main() {
         ),
       ),
     ));
-    expect(find.text('正在检查应用状态'), findsOneWidget);
+    expect(find.semantics.byValue('正在检查应用状态'), findsOneWidget);
     await tester.tap(find.text('笔记'));
     await tester.pump();
     expect(find.byType(ApplicationPage), findsNothing);

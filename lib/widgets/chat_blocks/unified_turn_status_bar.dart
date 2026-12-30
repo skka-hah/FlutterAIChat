@@ -29,6 +29,11 @@ class UnifiedTurnStatusBar extends StatelessWidget {
 
   bool get _isFloating => variant == UnifiedTurnStatusBarVariant.floating;
 
+  // Give overlapping transitions separate identities when a label returns
+  // before its previous fade has ended.
+  static Widget _fadeLabel(Widget child, Animation<double> animation) =>
+      FadeTransition(opacity: animation, child: child);
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
@@ -93,6 +98,7 @@ class UnifiedTurnStatusBar extends StatelessWidget {
                   duration: context.motionDuration(motion.quick),
                   switchInCurve: motion.easeOut,
                   switchOutCurve: motion.easeIn,
+                  transitionBuilder: _fadeLabel,
                   layoutBuilder: (current, previous) => Stack(
                     alignment: AlignmentDirectional.centerStart,
                     children: [...previous, if (current != null) current],
