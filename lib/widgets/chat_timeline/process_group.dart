@@ -50,7 +50,9 @@ class ProcessGroup extends ConsumerWidget {
     final expanded = view == ProcessView.expanded;
     final calls = process.toolCalls;
     final activePhase = activeStatus?.phase;
-    final running = process.previewing &&
+    // The inline or floating status owns the running animation when present.
+    final animateHeader = buildStatus == null &&
+        process.previewing &&
         (activePhase == ActiveTurnStatusPhase.thinking ||
             activePhase == ActiveTurnStatusPhase.planning ||
             activePhase == ActiveTurnStatusPhase.executingTool);
@@ -95,8 +97,7 @@ class ProcessGroup extends ConsumerWidget {
             child: Row(children: [
               ActionMark(
                 glyph: calls == 0 ? ActionGlyph.thinking : ActionGlyph.process,
-                // The live status already animates a reasoning-only turn.
-                running: running && (calls > 0 || buildStatus == null),
+                running: animateHeader,
               ),
               SizedBox(width: gap.xs),
               Flexible(
@@ -115,8 +116,9 @@ class ProcessGroup extends ConsumerWidget {
               ),
               SizedBox(width: gap.xxs),
               AnimatedRotation(
+                key: ValueKey(MediaQuery.disableAnimationsOf(context)),
                 turns: expanded ? .25 : 0,
-                duration: context.motionDuration(motion.quick),
+                duration: context.motionDuration(motion.standard),
                 curve: motion.easeOut,
                 child: Icon(Icons.chevron_right_rounded,
                     size: 17, color: spec.secondaryText),
@@ -221,10 +223,15 @@ class ProcessGroup extends ConsumerWidget {
                     child: ActionMark(
                       glyph: toolActionGlyph(line.tool),
                       size: 16,
-                      running: line.status == ToolWorkflowStepStatus.running,
-                      color: line.status == ToolWorkflowStepStatus.completed
-                          ? spec.workflowSuccess
-                          : null,
+                      running: activeStatus == null &&
+                          buildStatus == null &&
+                          line.status == ToolWorkflowStepStatus.running,
+                      color: switch (line.status) {
+                        ToolWorkflowStepStatus.completed =>
+                          spec.workflowSuccess,
+                        ToolWorkflowStepStatus.running => spec.workflowRunning,
+                        _ => null,
+                      },
                     ),
                   )),
               SizedBox(width: gap.xs),
@@ -252,25 +259,44 @@ class _ProcessBody extends StatefulWidget {
 }
 
 class _ProcessBodyState extends State<_ProcessBody> {
+  final _content = GlobalKey();
+  Widget? _closing;
   bool _offscreenCollapse = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _closing = null;
+  }
 
   @override
   void didUpdateWidget(_ProcessBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.view == widget.view) return;
     _offscreenCollapse = false;
-    if (oldWidget.view != ProcessView.preview ||
-        widget.view != ProcessView.collapsed) {
-      return;
-    }
+    _closing = null;
+    if (widget.view != ProcessView.collapsed) return;
     final box = context.findRenderObject();
-    final position = Scrollable.maybeOf(context)?.position;
-    if (position == null ||
-        box is! RenderBox ||
-        !box.hasSize ||
-        position.isScrollingNotifier.value) {
-      return;
+    if (box is! RenderBox || !box.hasSize || box.size.height == 0) return;
+    if (oldWidget.view == ProcessView.preview) _preserveAnswerPosition(box);
+    if (!_offscreenCollapse && !MediaQuery.disableAnimationsOf(context)) {
+      _closing = oldWidget.body;
+      // Consecutive size changes may settle immediately without an onEnd.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _closing != null && context.size?.height == 0) {
+          _clearClosing();
+        }
+      });
     }
+  }
+
+  void _clearClosing() {
+    if (_closing != null) setState(() => _closing = null);
+  }
+
+  void _preserveAnswerPosition(RenderBox box) {
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == null || position.isScrollingNotifier.value) return;
     final viewport = RenderAbstractViewport.maybeOf(box);
     if (viewport == null) return;
     final top = viewport.measuredLeadingOffset(box);
@@ -280,10 +306,10 @@ class _ProcessBodyState extends State<_ProcessBody> {
     _offscreenCollapse = true;
     final pixels = position.pixels;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !_offscreenCollapse ||
-          position.isScrollingNotifier.value ||
-          position.pixels != pixels) {
+      if (!mounted || !_offscreenCollapse) return;
+      // Restore the zero-height animation host before the next manual tap.
+      setState(() => _offscreenCollapse = false);
+      if (position.isScrollingNotifier.value || position.pixels != pixels) {
         return;
       }
       final current = context.findRenderObject();
@@ -300,30 +326,48 @@ class _ProcessBodyState extends State<_ProcessBody> {
     });
   }
 
+  Widget _body() {
+    final closed = widget.view == ProcessView.collapsed;
+    if (closed && _closing == null) return widget.body;
+    // Keep one subtree when reversing or toggling reduced motion. The closing
+    // body still paints inside the shrinking clip but relinquishes input now.
+    return TickerMode(
+      key: _content,
+      enabled: !closed,
+      child: ExcludeFocus(
+        excluding: closed,
+        child: ExcludeSemantics(
+          excluding: closed,
+          child: IgnorePointer(
+            ignoring: closed,
+            child: Align(
+              alignment: AlignmentDirectional.topStart,
+              heightFactor: closed ? 0 : 1,
+              child: _closing ?? widget.body,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final body = _body();
     if (_offscreenCollapse || MediaQuery.disableAnimationsOf(context)) {
-      return widget.body;
+      return body;
     }
     final motion = context.appThemeSpec.core.motion;
-    return AnimatedSwitcher(
-      duration: motion.standard,
-      switchInCurve: motion.easeOut,
-      switchOutCurve: motion.easeInOut,
-      layoutBuilder: (current, previous) => Stack(
-        alignment: Alignment.topLeft,
-        children: [
-          for (final old in previous)
-            ExcludeSemantics(child: IgnorePointer(child: old)),
-          if (current != null) current,
-        ],
+    return ClipRect(
+      child: AnimatedSize(
+        duration:
+            widget.view == ProcessView.preview ? motion.quick : motion.standard,
+        curve: motion.easeOut,
+        alignment: AlignmentDirectional.topStart,
+        clipBehavior: Clip.none,
+        onEnd: _clearClosing,
+        child: body,
       ),
-      transitionBuilder: (child, animation) => SizeTransition(
-        sizeFactor: animation,
-        axisAlignment: -1,
-        child: FadeTransition(opacity: animation, child: child),
-      ),
-      child: KeyedSubtree(key: ValueKey(widget.view), child: widget.body),
     );
   }
 }

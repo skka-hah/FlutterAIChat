@@ -257,11 +257,15 @@ void main() {
     addTearDown(scroll.dispose);
   });
 
-  Future<void> mount(WidgetTester tester) async {
+  Future<void> mount(WidgetTester tester,
+      {int calls = 4, bool reduce = false, bool settle = true}) async {
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
           theme: AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: reduce),
+              child: child!),
           home: Scaffold(
             body: ListView(controller: scroll, children: [
               ValueListenableBuilder<bool>(
@@ -269,12 +273,11 @@ void main() {
                   builder: (_, running, __) => ProcessGroup(
                         identity: 'turn-1',
                         process: TurnProcess(previewing: running, blocks: [
-                          _block(1, tool: 'Read'),
-                          _block(2, tool: 'Read'),
-                          _block(3, tool: 'Read'),
+                          for (var i = 1; i <= calls && i < 4; i++)
+                            _block(i, tool: 'Read'),
                           _block(5).copyWith(
                               text: '读取后按字段归并', payload: {'isTerminal': false}),
-                          _block(4, tool: 'Read')
+                          if (calls == 4) _block(4, tool: 'Read')
                         ]),
                         buildTool: (_, __, ___) => const Text('文件详情'),
                       )),
@@ -284,8 +287,122 @@ void main() {
             ]),
           )),
     ));
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
+
+  testWidgets('new preview rows grow in place and never paint over details',
+      (tester) async {
+    double height() => tester.getSize(find.byType(ProcessGroup)).height;
+    await mount(tester, calls: 1);
+    final first = height();
+    await mount(tester, calls: 2, settle: false);
+    expect(height(), first);
+    await tester.pump(const Duration(milliseconds: 60));
+    final partial = height();
+    expect(partial, greaterThan(first));
+    await tester.pumpAndSettle();
+    expect(height(), greaterThan(partial));
+    await mount(tester);
+    final header = find.text('执行过程');
+    final top = tester.getTopLeft(header).dy;
+    final preview = height();
+    await tester.tap(header);
+    await tester.pump();
+    expect(height(), preview);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(height(), greaterThan(preview));
+    expect(find.textContaining(' · 4.md'), findsNothing);
+    expect(find.text('文件详情'), findsNWidgets(4));
+    expect(tester.getTopLeft(header).dy, top);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('closing releases focus and a reversal reuses one detail body',
+      (tester) async {
+    active.value = false;
+    await mount(tester);
+    final header = find.text('执行过程');
+    final detail = find.text('文件详情');
+    final labels = find.bySemanticsLabel(RegExp('文件详情'));
+    double answer() => tester.getTopLeft(find.text('正文阅读位置')).dy;
+    await tester.tap(header);
+    await tester.pumpAndSettle();
+    final open = answer();
+    final first = tester.element(detail.first);
+    final focus =
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode;
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    expect(detail.hitTestable(), findsNWidgets(4));
+    expect(labels, findsWidgets);
+    await tester.tap(header);
+    await tester.pump();
+    expect(focus.canRequestFocus, isFalse);
+    expect(detail.hitTestable(), findsNothing);
+    expect(labels, findsNothing);
+    await tester.pump(const Duration(milliseconds: 80));
+    final paused = answer();
+    expect(paused, lessThan(open));
+    await tester.tap(header);
+    await tester.pump();
+    expect(answer(), paused);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(detail, findsNWidgets(4));
+    expect(tester.element(detail.first), same(first));
+    expect(answer(), greaterThan(paused));
+    await tester.pumpAndSettle();
+    expect(answer(), open);
+  });
+
+  testWidgets('returning to an auto-collapsed header still animates on tap',
+      (tester) async {
+    await mount(tester);
+    scroll.jumpTo(155);
+    await tester.pumpAndSettle();
+    active.value = false;
+    await tester.pumpAndSettle();
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    double height() => tester.getSize(find.byType(ProcessGroup)).height;
+    final closed = height();
+    await tester.tap(find.text('执行过程'));
+    await tester.pump();
+    expect(height(), closed);
+    await tester.pump(const Duration(milliseconds: 80));
+    final opening = height();
+    expect(opening, greaterThan(closed));
+    await tester.pumpAndSettle();
+    expect(height(), greaterThan(opening));
+  });
+
+  testWidgets('reduced motion finishes in place without replacing open details',
+      (tester) async {
+    active.value = false;
+    await mount(tester);
+    final header = find.text('执行过程');
+    double height() => tester.getSize(find.byType(ProcessGroup)).height;
+    final closed = height();
+    await tester.tap(header);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final partial = height();
+    final first = tester.element(find.text('文件详情').first);
+    await mount(tester, reduce: true, settle: false);
+    final open = height();
+    expect(open, greaterThan(partial));
+    expect(tester.element(find.text('文件详情').first), same(first));
+    await mount(tester, settle: false);
+    expect(height(), open);
+    expect(tester.element(find.text('文件详情').first), same(first));
+    await tester.tap(header);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await mount(tester, reduce: true, settle: false);
+    expect(height(), closed);
+    expect(find.text('文件详情'), findsNothing);
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('reasoning uses the live status without duplicating its motion',
       (tester) async {
@@ -331,6 +448,16 @@ void main() {
       type: AssistantTurnBlockType.toolWorkflow,
       workflowSteps: const [
         ToolWorkflowStep(
+          stepId: 'parallel',
+          turnId: 'test',
+          toolName: 'Read',
+          title: '读取文件',
+          summary: '',
+          status: ToolWorkflowStepStatus.running,
+          requiresConfirmation: false,
+          details: {'filePath': 'notes.md'},
+        ),
+        ToolWorkflowStep(
           stepId: 'read',
           turnId: 'test',
           toolName: 'fetch_webpage',
@@ -368,16 +495,66 @@ void main() {
     ));
     final marks = find.byType(ActionMark);
     expect(find.text('正在读取网页 · example.org'), findsOneWidget);
+    expect(find.textContaining(' · notes.md'), findsOneWidget);
     expect(
         tester.widgetList<ActionMark>(marks).map((m) => (m.glyph, m.running)), [
-      (ActionGlyph.process, true),
+      (ActionGlyph.process, false),
       (ActionGlyph.webSearch, false),
+      (ActionGlyph.read, false),
       (ActionGlyph.webpage, true),
     ]);
     active.value = false;
     await tester.pumpAndSettle();
     expect(tester.widget<ActionMark>(marks).glyph, ActionGlyph.process);
     expect(tester.widget<ActionMark>(marks).running, isFalse);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets(
+      'only an active process without a status line animates its header',
+      (tester) async {
+    Future<void> show(ActiveTurnStatusPhase? phase, {bool line = false}) async {
+      final status = phase == null
+          ? null
+          : ActiveTurnStatusPresentation(
+              phase: phase,
+              sourceKind: ActiveTurnStatusSourceKind.toolEvent,
+              turnId: 'test',
+              allowFloating: true,
+              text: '下一步',
+            );
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ProcessGroup(
+              identity: 'turn',
+              activeStatus: status,
+              process: TurnProcess(
+                  previewing: true, blocks: [_block(1, tool: 'Read')]),
+              buildTool: (_, __, ___) => const SizedBox.shrink(),
+              buildStatus:
+                  line ? (_) => UnifiedTurnStatusBar(status: status!) : null,
+            ),
+          ),
+        ),
+      ));
+    }
+
+    Iterable<ActionGlyph> running() => tester
+        .widgetList<ActionMark>(find.byType(ActionMark))
+        .where((mark) => mark.running)
+        .map((mark) => mark.glyph);
+    await show(ActiveTurnStatusPhase.planning, line: true);
+    expect(running(), [ActionGlyph.thinking]);
+    await show(ActiveTurnStatusPhase.planning);
+    expect(running(), [ActionGlyph.process]);
+    await show(ActiveTurnStatusPhase.queued);
+    expect(running(), isEmpty);
+    await show(null);
+    expect(running(), isEmpty);
+    await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
