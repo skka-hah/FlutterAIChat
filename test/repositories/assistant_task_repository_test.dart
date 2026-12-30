@@ -99,6 +99,42 @@ void main() {
     expect(await storage.getAllGroups(), hasLength(2));
   });
 
+  test('upgrades version 23 when assistant tables already hold queued work',
+      () async {
+    final home = await repository.openHome();
+    final homeId = home.id!;
+    final origin = await source(homeId);
+    final accepted = await enqueue(homeId, origin);
+    final task = accepted.task;
+
+    // Preserve the real assistant tables and rows from the previous build.
+    await db.setVersion(23);
+    await db.close();
+    storage = DatabaseHelper(databaseName: filename);
+    db = await storage.database;
+    repository = AssistantTaskRepository(storage);
+
+    expect(await db.getVersion(), 24);
+    expect((await repository.findHome())?.id, homeId);
+    expect((await storage.getTurn(origin.turnId))?.groupId, homeId);
+    final step = (await storage.getTurnSteps(origin.turnId)).single;
+    expect('${step.turnId}:${step.id}', origin.callId);
+    final recovered = (await repository.listTasks(homeId)).single;
+    expect(recovered.id, task.id);
+    expect(recovered.groupId, task.groupId);
+    expect(await repository.listExecutionGroupIds(homeId), {task.groupId});
+    expect((await storage.getGroupById(task.groupId))?.title, task.title);
+    expect(recovered.latestRequestId, accepted.requestId);
+    expect(recovered.latestPrompt, task.latestPrompt);
+    expect(recovered.requestState, AssistantTaskRequestState.queued);
+    expect(await storage.getTurnsByGroup(task.groupId), isEmpty);
+
+    final duplicate = await enqueue(homeId, origin);
+    expect(duplicate.created, isFalse);
+    expect(duplicate.requestId, accepted.requestId);
+    expect(await storage.getAllGroups(), hasLength(2));
+  });
+
   test('one source step creates exactly one task and execution conversation',
       () async {
     final home = (await repository.openHome()).id!;

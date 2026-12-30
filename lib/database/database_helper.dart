@@ -300,15 +300,17 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       'CREATE UNIQUE INDEX idx_personal_tasks_request ON personal_tasks(request_key)');
 
   Future<void> _createAssistantTaskTables(Database db) async {
+    // A prior install can leave these tables present while the reported
+    // schema version is still below 24. Keep the saved homes and requests.
     await db.execute('''
-      CREATE TABLE assistant_home (
+      CREATE TABLE IF NOT EXISTS assistant_home (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         group_id INTEGER NOT NULL UNIQUE
           REFERENCES chat_groups(id) ON DELETE CASCADE
       )
     ''');
     await db.execute('''
-      CREATE TABLE assistant_tasks (
+      CREATE TABLE IF NOT EXISTS assistant_tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         assistant_group_id INTEGER NOT NULL
           REFERENCES assistant_home(group_id) ON DELETE CASCADE,
@@ -317,7 +319,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       )
     ''');
     await db.execute('''
-      CREATE TABLE assistant_task_requests (
+      CREATE TABLE IF NOT EXISTS assistant_task_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         task_id INTEGER NOT NULL REFERENCES assistant_tasks(id) ON DELETE CASCADE,
         source_turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
@@ -329,10 +331,12 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       )
     ''');
     await db.execute('''
-      CREATE INDEX idx_assistant_tasks_home ON assistant_tasks(assistant_group_id)
+      CREATE INDEX IF NOT EXISTS idx_assistant_tasks_home
+      ON assistant_tasks(assistant_group_id)
     ''');
     await db.execute('''
-      CREATE INDEX idx_assistant_requests_task ON assistant_task_requests(task_id, id)
+      CREATE INDEX IF NOT EXISTS idx_assistant_requests_task
+      ON assistant_task_requests(task_id, id)
     ''');
   }
 
