@@ -8,6 +8,7 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
 import '../shared/app_bottom_sheet.dart';
+import '../shared/app_collapsible.dart';
 import '../shared/app_compact_switch.dart';
 import '../shared/app_fields.dart';
 import 'settings_row.dart';
@@ -172,55 +173,20 @@ class _MemoryDisclosureState extends State<_MemoryDisclosure> {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
-    final motion = spec.core.motion;
-    final duration = context.motionDuration(motion.quick);
     final muted = context.uiType(13, color: spec.secondaryText);
-    final details = _expanded
-        ? Padding(
-            padding: EdgeInsets.only(top: gap.sm),
-            child: Text(
-                '仅处理你本轮输入的文字和记忆索引，不包括附件和工具输出。跨对话使用会让对话模型参考相关记忆。自动整理会在每轮结束后更新长期偏好。关闭开关会保留已存内容。',
-                style: muted),
-          )
-        : const SizedBox.shrink();
-    return Semantics(
-      button: true,
-      expanded: _expanded,
-      hint: _expanded ? '收起使用说明' : '展开使用说明',
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: () => setState(() => _expanded = !_expanded),
-          borderRadius: BorderRadius.circular(spec.core.radius.md),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding:
-                EdgeInsets.symmetric(horizontal: gap.xxs, vertical: gap.xs),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(children: [
-                    Expanded(
-                        child: Text('启用后辅助模型处理文字和记忆索引，可能收费。', style: muted)),
-                    SizedBox(width: gap.sm),
-                    AnimatedRotation(
-                      turns: _expanded ? .5 : 0,
-                      duration: duration,
-                      curve: motion.easeOut,
-                      child: Icon(Icons.keyboard_arrow_down_rounded,
-                          color: spec.secondaryText, size: 18),
-                    ),
-                  ]),
-                  if (duration == Duration.zero)
-                    details
-                  else
-                    AnimatedSize(
-                      alignment: Alignment.topLeft,
-                      duration: duration,
-                      curve: motion.easeOut,
-                      child: details,
-                    ),
-                ]),
+    return Material(
+      type: MaterialType.transparency,
+      child: AppCollapsible(
+        compact: true,
+        expanded: _expanded,
+        onChanged: (value) => setState(() => _expanded = value),
+        hint: _expanded ? '收起使用说明' : '展开使用说明',
+        header: Text('启用后辅助模型处理文字和记忆索引，可能收费。', style: muted),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(gap.xxs, 0, gap.xxs, gap.xs),
+          child: Text(
+            '仅处理你本轮输入的文字和记忆索引，不包括附件和工具输出。跨对话使用会让对话模型参考相关记忆。自动整理会在每轮结束后更新长期偏好。关闭开关会保留已存内容。',
+            style: muted,
           ),
         ),
       ),
