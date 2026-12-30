@@ -6,6 +6,7 @@ import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/application/application_react_compiler.dart';
 import '../../services/file_tools/file_tool_session_guard.dart';
+import '../../services/file_tools/file_tool_write_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
@@ -136,6 +137,7 @@ class WriteToolHandler extends ToolHandler {
       }
       effectiveAgentPath = effectiveResolution.agentPath ?? effectiveAgentPath;
       final outcome = await writeService.writeFile(
+        isCancellationRequested: context.isCancellationRequested,
         relativePath: effectiveResolution.relativePath!,
         content: context.arguments['content'] as String,
         validate: applicationPublisher == null
@@ -155,7 +157,13 @@ class WriteToolHandler extends ToolHandler {
           ...outcome.toJson(),
         },
       );
+    } on FileToolWriteCancelled {
+      return const ToolResult.notExecutedAfterStop(toolName: 'Write');
     } on ApplicationReactCompileException catch (error) {
+      if (error.code == 'cancelled' &&
+          context.isCancellationRequested?.call() == true) {
+        return const ToolResult.notExecutedAfterStop(toolName: 'Write');
+      }
       return applicationCompilationFailure('Write', error,
           path: effectiveAgentPath);
     } on FileToolGuardException catch (error) {

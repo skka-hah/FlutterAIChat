@@ -13,6 +13,7 @@ import '../models/chat_message.dart';
 import '../models/interaction/question_card_payload.dart';
 import '../models/response/message_content_type.dart';
 import '../pages/artifact_library_page.dart';
+import '../providers/assistant_task_providers.dart';
 import '../providers/chat_providers.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_list_placement_provider.dart';
@@ -20,11 +21,13 @@ import '../providers/chat_reading_position_providers.dart';
 import '../providers/memory_providers.dart';
 import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
+import 'assistant_avatar.dart';
 import 'conversation_actions_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_menu.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
+import 'task_notification_entry.dart';
 
 /// Conversation titles and matching local user or final-answer excerpts.
 class ChatDrawer extends ConsumerStatefulWidget {
@@ -63,10 +66,33 @@ enum _TaskFilter {
 class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   final _search = TextEditingController();
   bool _showArchive = false;
+  bool _openingAssistant = false;
   _TaskFilter _filter = _TaskFilter.recent;
 
   void _close() {
     if (!widget.persistent) Scaffold.maybeOf(context)?.closeDrawer();
+  }
+
+  Future<void> _openAssistant() async {
+    if (_openingAssistant) return;
+    _openingAssistant = true;
+    final messenger = ScaffoldMessenger.of(context);
+    final name = ref.read(assistantDisplayNameProvider);
+    try {
+      final navigator = ref.read(assistantTaskNavigatorProvider);
+      _close();
+      if (await navigator.openHome()) return;
+    } catch (_) {
+      // A failed selection leaves the current conversation available.
+    } finally {
+      _openingAssistant = false;
+    }
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(
+        content: Text('暂时无法打开$name'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
   }
 
   Future<void> _openResult(ChatGroup group, int messageId) async {
@@ -95,7 +121,14 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
 
   @override
   Widget build(BuildContext context) {
-    final groups = ref.watch(groupsProvider);
+    final allGroups = ref.watch(groupsProvider);
+    final assistantAvailable = ref.watch(
+        assistantTaskServiceProvider.select((service) => service != null));
+    final assistantHomeId =
+        assistantAvailable ? ref.watch(assistantHomeGroupIdProvider) : null;
+    final groups = assistantHomeId == null
+        ? allGroups
+        : allGroups.where((group) => group.id != assistantHomeId).toList();
     final currentGroup = ref.watch(currentGroupProvider);
     final isLocalBackend = currentGroup?.isLocal == true;
     final currentRuntime = ref.watch(currentSessionRuntimeConfigProvider);
@@ -155,6 +188,17 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
               ),
             ),
           ),
+          if (assistantAvailable)
+            Padding(
+              padding:
+                  EdgeInsets.fromLTRB(spacing.md, 0, spacing.md, spacing.sm),
+              child: _AssistantDrawerEntry(
+                name: ref.watch(assistantDisplayNameProvider),
+                selected: assistantHomeId != null &&
+                    currentGroup?.id == assistantHomeId,
+                onOpen: _openAssistant,
+              ),
+            ),
           Expanded(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
@@ -410,8 +454,16 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
             padding: EdgeInsets.fromLTRB(
                 spacing.md, spacing.xxs, spacing.md, spacing.xs),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                if (ref.watch(isBootstrapReadyProvider))
+                  const Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TaskNotificationEntry(),
+                    ),
+                  )
+                else
+                  const Spacer(),
                 if (ref.watch(artifactLibraryAvailableProvider))
                   _DrawerShortcut(
                     action: AppChatIcon.library,
@@ -482,6 +534,57 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
       return 'GPT';
     }
     return null;
+  }
+}
+
+class _AssistantDrawerEntry extends StatelessWidget {
+  const _AssistantDrawerEntry({
+    required this.name,
+    required this.selected,
+    required this.onOpen,
+  });
+
+  final String name;
+  final bool selected;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final border = BorderRadius.circular(spec.core.radius.lg);
+    return Material(
+      color: selected ? spec.userBubbleSurface : Colors.transparent,
+      borderRadius: border,
+      animationDuration: context.motionDuration(spec.core.motion.quick),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: InkWell(
+          key: const ValueKey('drawer-assistant-home'),
+          borderRadius: border,
+          onTap: onOpen,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: Padding(
+              padding:
+                  EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
+              child: Row(spacing: gap.sm, children: [
+                const AssistantAvatar(size: 28),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiType(15, weight: FontWeight.w600),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

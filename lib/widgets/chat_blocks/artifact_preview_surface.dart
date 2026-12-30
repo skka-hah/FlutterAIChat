@@ -967,6 +967,8 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   late final String _sessionId;
   bool _hasFinishedSession = false;
   bool _hasRenderedVisibleContent = false;
+  late bool _canRevealFirstContent;
+  bool _revealingFirstContent = false;
   int _lastObservedSourceLength = 0;
   int _controllerOrdinal = 0;
 
@@ -988,6 +990,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   @override
   void initState() {
     super.initState();
+    _canRevealFirstContent = widget.isRuntimePreview &&
+        widget.waitForInteractiveContent &&
+        !widget.enableInternalScroll;
     _lastRenderedSource = null;
     _sessionRecorder =
         widget.sessionRecorder ?? ArtifactRenderSessionRecorder();
@@ -1015,6 +1020,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (_reduceMotion != reduce) {
       _reduceMotion = reduce;
+      if (reduce) _revealingFirstContent = false;
       unawaited(_syncMotionPreference(_controller));
       unawaited(_syncMotionPreference(_pendingFinalController));
     }
@@ -1159,6 +1165,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _hasRebuiltControllerForApplyFailure = false;
     _errorText = null;
     _hasRenderedVisibleContent = false;
+    _revealingFirstContent = false;
     _isWaitingForHeightRenderCatchUp = false;
     _recordSurfaceLifecycle(
       'runtime_restart_host_rebuild',
@@ -1622,6 +1629,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       // A replacement controller has no painted document yet. Keep the
       // measured row height, but wait for this controller's own ready event.
       _hasRenderedVisibleContent = false;
+      _revealingFirstContent = false;
       _beginControllerDocumentLoad();
       late final WebViewController controller;
       controller = WebViewController()
@@ -2387,10 +2395,24 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     if (!mounted || _hasRenderedVisibleContent) {
       return;
     }
+    final reveal = _takeFirstContentReveal();
     setState(() {
       _hasRenderedVisibleContent = true;
+      _revealingFirstContent = reveal;
     });
     _reportStreamingVisibility();
+  }
+
+  bool _takeFirstContentReveal() {
+    if (!_canRevealFirstContent) return false;
+    _canRevealFirstContent = false;
+    // A live preview can be mounted again when the reader returns to its
+    // conversation. Tie the entrance to the same call as its measured height.
+    final storage = PageStorage.maybeOf(context);
+    final key = ('artifact_preview_revealed', _previewStorageId);
+    if (storage?.readState(context, identifier: key) == true) return false;
+    storage?.writeState(context, true, identifier: key);
+    return !_reduceMotion;
   }
 
   void _reportStreamingVisibility() {
@@ -2466,6 +2488,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         // header continues to show generation status until takeover.
         else if (_isWaitingForHeightRenderCatchUp)
           const AbsorbPointer(key: Key(_artifactPreviewResizeShieldKey)),
+        if (_revealingFirstContent) _buildFirstContentReveal(context),
       ],
     );
     return ClipRRect(
@@ -2475,6 +2498,24 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         width: double.infinity,
         height: widget.enableInternalScroll ? null : _previewHeight,
         child: viewport,
+      ),
+    );
+  }
+
+  Widget _buildFirstContentReveal(BuildContext context) {
+    final spec =
+        Theme.of(context).extension<AppThemeSpec>() ?? AppThemeSpec.light();
+    // Keep the WebView's native layer and hit testing independent of the
+    // fading cover. The waiting animation and its status are already gone.
+    return IgnorePointer(
+      child: TweenAnimationBuilder<double>(
+        key: const Key('artifact-preview-first-content-reveal'),
+        tween: Tween(begin: 1, end: 0),
+        duration: spec.core.motion.quick,
+        curve: spec.core.motion.easeOut,
+        onEnd: () => setState(() => _revealingFirstContent = false),
+        builder: (_, opacity, __) =>
+            ColoredBox(color: spec.chatBackground.withValues(alpha: opacity)),
       ),
     );
   }

@@ -17,13 +17,21 @@ import 'context_window/context_window_usage_indicator.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_choice_tile.dart';
+import 'shared/app_settings_row.dart';
 import 'shared/model_search_field.dart';
 
 /// The same selector serves both direct navigation and model recovery actions.
 class ChatTopModelPicker extends ConsumerStatefulWidget {
-  const ChatTopModelPicker({super.key, this.nativeGlass = false});
+  const ChatTopModelPicker({
+    super.key,
+    this.nativeGlass = false,
+    this.inAssistantSettings = false,
+  });
 
   final bool nativeGlass;
+
+  /// A settings row with changes scoped to the assistant's current session.
+  final bool inAssistantSettings;
 
   @override
   ConsumerState<ChatTopModelPicker> createState() => _ChatTopModelPickerState();
@@ -76,7 +84,10 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
       if (latest == null || !isCurrent()) return;
       if (result.providerId != latest.provider?.id ||
           result.modelId != latest.model?.id) {
-        await latest.select(result.providerId, result.modelId);
+        final select = widget.inAssistantSettings
+            ? latest.selectForSession
+            : latest.select;
+        await select(result.providerId, result.modelId);
       }
     } catch (_) {
       if (!mounted) return;
@@ -102,15 +113,30 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
     final group = ref.watch(currentGroupProvider);
     final remote = group != null && !group.isLocal;
     final current = ref.watch(chatModelSelectionProvider);
-    ref.listen(modelPickerRequestProvider(group?.id), (_, __) {
-      if (!remote) unawaited(_open());
-    });
+    if (!widget.inAssistantSettings) {
+      ref.listen(modelPickerRequestProvider(group?.id), (_, __) {
+        if (!remote) unawaited(_open());
+      });
+    }
     final failed = !remote && current.hasError && !current.isLoading;
     final title = failed
         ? '重试加载模型'
         : remote
             ? group.backendId.toUpperCase()
             : current.valueOrNull?.label ?? '选择模型';
+    final onPressed = failed
+        ? () => ref.invalidate(chatModelSelectionProvider)
+        : remote || current.asData?.value == null
+            ? null
+            : _open;
+    if (widget.inAssistantSettings) {
+      return AppSettingsRow(
+        key: const ValueKey('assistant-settings-model'),
+        title: '模型',
+        value: title,
+        onTap: onPressed,
+      );
+    }
     return TextFieldTapRegion(
       child: ChatTopBarButton(
         buttonKey: const ValueKey('chat-top-model-chip'),
@@ -123,11 +149,7 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
         width: 300,
         nativeGlass: widget.nativeGlass,
         action: remote ? null : AppChatIcon.model,
-        onPressed: failed
-            ? () => ref.invalidate(chatModelSelectionProvider)
-            : remote || current.asData?.value == null
-                ? null
-                : _open,
+        onPressed: onPressed,
       ),
     );
   }

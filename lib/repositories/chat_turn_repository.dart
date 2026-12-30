@@ -44,9 +44,23 @@ class ChatTurnRepository {
         final owned = messages.where((message) =>
             message.isAssistant &&
             message.payloadJson?['agentTurnId'] == turnId);
-        final answer = owned
-            .where((message) => message.payloadJson?['isFinalAnswer'] == true)
-            .lastOrNull;
+        final answer = owned.where(_isFinalAnswer).lastOrNull;
+        final terminal = await _persistedTerminalAnswer(groupId, turnId);
+        if (terminal != null) {
+          final storage = _storage;
+          // The terminal projection can already exist outside the first page.
+          final existing = answer ??
+              (storage is LocalChatHistory && !terminal.isDeliveryOnlyAnswer
+                  ? (await storage.interactionMessagesSince(
+                          groupId, terminal.createdAt))
+                      .where((message) =>
+                          message.payloadJson?['agentTurnId'] == turnId &&
+                          _isFinalAnswer(message))
+                      .lastOrNull
+                  : null);
+          await _restoreTerminalAnswer(turn, terminal, existing);
+          continue;
+        }
         if (answer?.status == MessageStatus.completed) {
           await markCompleted(turnId, finalResponseText: answer!.text);
           continue;
@@ -80,6 +94,62 @@ class ChatTurnRepository {
       recovery?.write(groupId, 'preview', null);
     }
     return checkpoints;
+  }
+
+  bool _isFinalAnswer(ChatMessage message) =>
+      message.isAssistant && message.payloadJson?['isFinalAnswer'] == true;
+
+  Future<ChatEvent?> _persistedTerminalAnswer(int groupId, int turnId) async {
+    final storage = _storage;
+    final event = storage is LocalChatHistory
+        ? await storage.latestFinalAnswer(groupId, turnId)
+        : (await storage.getEventsByTurn(turnId))
+            .where((item) =>
+                item.turnId == turnId &&
+                item.groupId == groupId &&
+                item.eventType == ChatEventType.finalAnswer &&
+                item.role == MessageRole.assistant)
+            .lastOrNull;
+    return event != null &&
+            (event.isDeliveryOnlyAnswer ||
+                (event.content?.trim().isNotEmpty ?? false))
+        ? event
+        : null;
+  }
+
+  Future<void> _restoreTerminalAnswer(
+      ChatTurn turn, ChatEvent event, ChatMessage? existing) async {
+    if (!event.isDeliveryOnlyAnswer) {
+      final projection = event.projectFinalAnswer(timestamp: event.createdAt);
+      final existingId = existing?.id;
+      if (existingId == null) {
+        await _storage.insertMessage(projection, turn.groupId);
+      } else if (existing!.text != projection.text ||
+          existing.status != projection.status) {
+        await _storage.updateStructuredMessage(
+          existingId,
+          text: projection.text,
+          status: projection.status,
+          contentType: projection.contentType,
+          payloadJson: jsonEncode({
+            ...?existing.payloadJson,
+            ...?projection.payloadJson,
+          }),
+        );
+      }
+    }
+    // Write any missing visible projection first. If startup is interrupted
+    // again, the same terminal event can settle the existing row.
+    if (event.isFailedAnswer) {
+      await markFailed(turn.id!, errorMessage: event.content);
+    } else {
+      await markCompleted(
+        turn.id!,
+        stopReason:
+            event.isDeliveryOnlyAnswer ? 'visible_deliveries_ready' : null,
+        finalResponseText: event.isDeliveryOnlyAnswer ? null : event.content,
+      );
+    }
   }
 
   Future<List<ChatTurn>> _unfinishedLocalTurns() async {
@@ -210,7 +280,10 @@ class ChatTurnRepository {
         }
       } else {
         final invocation = ToolInvocation.fromJson(cardPayload);
+        // A task proposal created by the previous workflow is never an
+        // executable approval or a saved schedule.
         if (invocation.toolName != step.toolName ||
+            invocation.toolName == 'create_personal_task' ||
             invocation.status != ToolInvocationStatus.awaitingConfirmation ||
             !invocation.requiresConfirmation) {
           return null;
@@ -438,7 +511,7 @@ class ChatTurnRepository {
       if (parent == null ||
           parent.groupId != turn.groupId ||
           parent.status != ChatTurnStatus.completed ||
-          parent.stopReason != 'auto_compacted_continue' ||
+          parent.stopReason != ChatTurn.compactionContinuationReason ||
           parent.userInput != turn.userInput) {
         break;
       }
@@ -476,6 +549,18 @@ class ChatTurnRepository {
 
   Future<int> createTurn(ChatTurn turn) {
     return _storage.insertTurn(turn);
+  }
+
+  /// Moves one running segment to a fresh continuation without an orphan gap.
+  Future<int> createCompactionContinuation(
+      int parentTurnId, ChatTurn continuation) {
+    final storage = _storage;
+    if (storage is! LocalChatHistory ||
+        continuation.id != null ||
+        continuation.status != ChatTurnStatus.running) {
+      throw StateError('Compaction requires a durable local continuation');
+    }
+    return storage.commitCompactionContinuation(parentTurnId, continuation);
   }
 
   Future<ChatTurn?> getTurn(int id) {

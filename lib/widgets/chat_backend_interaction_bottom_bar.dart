@@ -12,12 +12,16 @@ class ChatBackendInteractionBottomBar extends StatefulWidget {
   const ChatBackendInteractionBottomBar({
     super.key,
     this.submission,
+    this.onApprovalPointerDown,
     required this.interaction,
     required this.onAction,
   });
 
   /// Retain progress when the enclosing panel changes page or closes.
   final DecisionSubmission? submission;
+
+  /// Lets the host cancel a repeated tap that landed on a new permission.
+  final ValueChanged<PointerDownEvent>? onApprovalPointerDown;
 
   final ChatBackendPendingInteraction interaction;
   final Future<void> Function(String, Map<String, Object?>) onAction;
@@ -45,6 +49,7 @@ class _ChatBackendInteractionBottomBarState
     if (interaction.reference.kind == 'approval') {
       return ToolConfirmationBottomBar.backend(
         submission: _submission,
+        onApprovalPointerDown: widget.onApprovalPointerDown,
         toolName: interaction.reference.payload['toolName'] as String? ?? '工具',
         summary: interaction.prompt,
         onContinue: interaction.actions.contains('allow-once')

@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
+import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 
@@ -75,6 +76,9 @@ class AssistantTurnBlock {
   /// Typed artifact projection for inline artifact rendering.
   final ArtifactTurnProjection? artifactProjection;
 
+  /// Same-turn media resolved for top-level reference lines in this answer.
+  final Map<int, ResolvedAnswerMedia> answerMediaByLine;
+
   /// Typed ask-user-question request projection for active prompt rendering.
   final AskUserQuestionRequest? askUserQuestionRequest;
 
@@ -97,6 +101,7 @@ class AssistantTurnBlock {
     this.workflowSteps,
     this.toolResult,
     this.artifactProjection,
+    this.answerMediaByLine = const {},
     this.askUserQuestionRequest,
     this.askUserQuestionResponse,
   });
@@ -117,6 +122,7 @@ class AssistantTurnBlock {
     List<ToolWorkflowStep>? workflowSteps,
     ToolResult? toolResult,
     ArtifactTurnProjection? artifactProjection,
+    Map<int, ResolvedAnswerMedia>? answerMediaByLine,
     AskUserQuestionRequest? askUserQuestionRequest,
     AskUserQuestionResponse? askUserQuestionResponse,
   }) {
@@ -136,6 +142,7 @@ class AssistantTurnBlock {
       workflowSteps: workflowSteps ?? this.workflowSteps,
       toolResult: toolResult ?? this.toolResult,
       artifactProjection: artifactProjection ?? this.artifactProjection,
+      answerMediaByLine: answerMediaByLine ?? this.answerMediaByLine,
       askUserQuestionRequest:
           askUserQuestionRequest ?? this.askUserQuestionRequest,
       askUserQuestionResponse:

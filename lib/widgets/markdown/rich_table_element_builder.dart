@@ -1,11 +1,12 @@
+import 'package:ai_chat/models/chat/answer_math_block_syntax.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/markdown/callout_block_syntax.dart';
+import 'package:ai_chat/widgets/markdown/cjk_strong_syntax.dart';
 import 'package:ai_chat/widgets/markdown/code_block_builder.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_reader_tokens.dart';
 import 'package:ai_chat/widgets/markdown/markdown_callout_builder.dart';
 import 'package:ai_chat/widgets/markdown/markdown_math_builder.dart';
-import 'package:ai_chat/widgets/markdown/math_block_syntax.dart';
 import 'package:ai_chat/widgets/markdown/math_inline_syntax.dart';
 import 'package:ai_chat/widgets/markdown/rich_table_inline_serializer.dart';
 import 'package:ai_chat/widgets/markdown/table_edge_fade_scroll_shell.dart';
@@ -212,7 +213,7 @@ class RichTableElementBuilder extends MarkdownElementBuilder {
               selectable: selectable,
               fitContent: true,
               extensionSet: md.ExtensionSet.gitHubFlavored,
-              inlineSyntaxes: [MathInlineSyntax()],
+              inlineSyntaxes: [MathInlineSyntax(), CjkStrongSyntax()],
               blockSyntaxes: const [
                 MathBlockSyntax(),
                 CalloutBlockSyntax(),

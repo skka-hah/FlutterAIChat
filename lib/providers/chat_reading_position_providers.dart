@@ -7,6 +7,9 @@ import '../services/turn_delivery.dart';
 import '../repositories/chat_recovery_repository.dart';
 import 'chat_collection_providers.dart';
 import 'chat_dependency_providers.dart';
+import 'chat_ui_providers.dart'
+    show chatHistoryTargetProvider, scrollToBottomButtonVisibleProvider;
+import 'task_notifications.dart';
 
 /// Persist a message anchor, independent of screen size and dynamic row heights.
 final chatReadingPositionProvider = Provider<ChatReadingPosition>((ref) {
@@ -15,6 +18,27 @@ final chatReadingPositionProvider = Provider<ChatReadingPosition>((ref) {
 
 /// Mobile and desktop chat readers publish app visibility to result delivery.
 final chatReaderForegroundProvider = StateProvider<bool>((ref) => true);
+
+/// The mounted chat route answers visibility checks even between two frames.
+final chatReaderSurfaceProvider = Provider<ChatReaderSurface>(
+  (ref) => ChatReaderSurface(),
+);
+
+class ChatReaderSurface {
+  bool Function()? _visible;
+  bool _hasMounted = false;
+
+  bool get isVisible => _visible?.call() ?? !_hasMounted;
+
+  /// Binds a mounted reader and returns a callback that only detaches it.
+  void Function() attach(bool Function() visible) {
+    _hasMounted = true;
+    _visible = visible;
+    return () {
+      if (identical(_visible, visible)) _visible = null;
+    };
+  }
+}
 
 /// The latest delivered result this conversation's reader has yet to open.
 final unreadConversationResultIdProvider =
@@ -37,6 +61,16 @@ class ChatReadingPosition {
     return id is int ? id : null;
   }
 
+  /// True only while the reader can see newly appended rows in this chat.
+  bool isFollowingLatest(int groupId) =>
+      _ref.read(currentGroupProvider)?.id == groupId &&
+      _ref.read(chatReaderForegroundProvider) &&
+      _ref.read(chatReaderSurfaceProvider).isVisible &&
+      _ref.read(readingWindowProvider) == null &&
+      _ref.read(chatHistoryTargetProvider) == null &&
+      !_ref.read(scrollToBottomButtonVisibleProvider) &&
+      get(groupId) == null;
+
   /// Keep the result watermark stable when the user scrolls through history.
   void save(int groupId, int? messageId) {
     final unread = _ref.read(unreadConversationResultIdProvider(groupId));
@@ -57,11 +91,7 @@ class ChatReadingPosition {
   /// Mark durable results delivered while the reader is elsewhere.
   void noteDeliveredResult(int groupId, ChatMessage result) {
     if (!_isResult(result)) return;
-    if (_ref.read(currentGroupProvider)?.id == groupId &&
-        get(groupId) == null &&
-        _ref.read(chatReaderForegroundProvider)) {
-      return;
-    }
+    if (isFollowingLatest(groupId)) return;
     final provider = unreadConversationResultIdProvider(groupId);
     final id = result.id!;
     if (id <= (_ref.read(provider) ?? 0)) return;
@@ -81,6 +111,9 @@ class ChatReadingPosition {
     if (remaining['anchor'] is int) remaining['lastResult'] = messageId;
     _storage.write(groupId, 'reading', remaining.isEmpty ? null : remaining);
     _ref.read(provider.notifier).state = null;
+    _ref
+        .read(inAppTaskNoticesProvider.notifier)
+        .markResultRead(groupId, messageId);
   }
 
   /// Ignore intermediate progress, previews, failed answers and older pages.

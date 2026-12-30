@@ -40,7 +40,9 @@
 
 - 工具回执的结构化 payload 来自 [ToolResult.toJson](../../lib/models/tool/tool_result.dart)。`summary` 和事件 `content` 用于紧凑展示。规划输入由 [ToolResultContextProjector](../../lib/services/tool_result_context_projector.dart) 根据 `toolName`、`status`、`data` 与 `errorMessage` 生成。缺少可用数据时使用明确的空结果或失败说明，禁止拿展示文案冒充事实。
 - 调用被过滤或未开始执行时，使用 `skipped` 步骤、`tool_not_executed` 和原因结算。遇到交互挂起时，允许延后写回尚待配对的结果。拒绝授权必须说明未执行。无法确认结果的调用保留不确定状态，不得声称外部动作已完成。
+- 普通派发和审批恢复必须使用所属执行的停止信号。工具在分派前停止，或在受保护的文件提交点前退出时，以 `turn_cancelled` 结算原调用。回执必须携带原步骤和供应商调用标识，且不得增加执行或失败计数。
 - [QuestionCheckpoint](../../lib/services/question_checkpoint.dart) 的合并表单只用于交互。回答或明确跳过后，原请求逐项写回 `ChatTurnStep.resultJson` 和交互事件。禁止把合并后的表单 ID 作为新的工具调用 ID。
+- 冷启动发现未结算的轮次时，读取所属会话和轮次已持久化的终答。成功或失败终答复用已有消息标识，缺失时补建时间线投影。仅成果交付按成功结算。恢复只补齐投影和轮次状态，保留原事件。
 - 已停止或进程中断的历史走[只读投影](../../lib/services/interrupted_turn_context.dart)，不重放未闭合的原生调用链，不继承授权。
 
 ## 删除范围
@@ -54,4 +56,5 @@ SQLite 连接必须启用外键，删除在事务内提交。Web 持久化删除
 - [协议和配对校验](../../test/models/llm/planner_invariant_validator_test.dart) 覆盖协议不匹配、运行中的等待项和已结束的未配对调用。
 - [会话上下文测试](../../test/services/session_context_service_test.dart) 与[结果投影测试](../../test/services/tool_result_context_projector_test.dart) 核对实际载体、摘要边界和结构化回执。
 - [执行器测试](../../test/services/decision_tool_call_executor_test.dart) 与[循环测试](../../test/services/turn_harness_test.dart) 验证并发、跳过、等待和恢复。
+- [冷启动回归](../../test/repositories/chat_turn_recovery_test.dart) 覆盖 SQLite 与 Web 的终答投影缺失、重复恢复和压缩接续恢复。
 - 变更请求格式还需按[提供方适配与实测](provider-adapter-runtime-and-live-matrix.md)核对真正发出的请求。分别构造缺少响应 ID、缺少调用 ID 和缺少原始助手消息的输入。缺少响应 ID 不能改变完整事件的回放，缺少配对数据时不得伪造调用或回执。

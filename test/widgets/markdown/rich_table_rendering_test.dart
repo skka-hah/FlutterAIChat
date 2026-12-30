@@ -1,4 +1,5 @@
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/markdown/table_edge_fade_scroll_shell.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +29,77 @@ void main() {
 
       final Table table = tester.widget(find.byType(Table));
       expect(table.defaultColumnWidth, isA<TableColumnWidth>());
+    });
+
+    testWidgets('streamed rows update both edges without another scroll',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const short = '| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |';
+      const longCell = '这是一行需要在窄屏上换行显示的长内容';
+      const wide = '$short\n| $longCell | $longCell | 4 |';
+      const wider = '$wide\n| 5 | 6 | $longCell |';
+      final left = find.byKey(const ValueKey('table-edge-fade-left'));
+      final right = find.byKey(const ValueKey('table-edge-fade-right'));
+      Future<ScrollPosition> show(String source,
+          {bool streaming = true}) async {
+        await tester.pumpWidget(_wrap(ComponentPhase(
+          streaming: streaming,
+          child: FlutterMarkdownImpl(data: source, components: true),
+        )));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final scroll = find.descendant(
+            of: find.byType(TableEdgeFadeScrollShell),
+            matching: find.byType(Scrollable));
+        return tester.state<ScrollableState>(scroll).position;
+      }
+
+      expect((await show(short)).maxScrollExtent, 0);
+      expect(left, findsNothing);
+      expect(right, findsNothing);
+      expect((await show(wide)).maxScrollExtent, greaterThan(0));
+      expect(right, findsOneWidget);
+      expect(left, findsNothing);
+      expect((await show(short)).maxScrollExtent, 0);
+      expect(right, findsNothing);
+
+      final position = await show(wide);
+      final oldEnd = position.maxScrollExtent;
+      position.jumpTo(oldEnd);
+      await tester.pumpAndSettle();
+      expect(left, findsOneWidget);
+      expect(right, findsNothing);
+      final expanded = await show(wider);
+      expect(expanded.maxScrollExtent, greaterThan(oldEnd));
+      expect(expanded.pixels, oldEnd);
+      expect(left, findsOneWidget);
+      expect(right, findsOneWidget);
+      await show(wider, streaming: false);
+      expect(left, findsOneWidget);
+      expect(right, findsOneWidget);
+    });
+
+    testWidgets('viewport changes show and clear the fade without a drag',
+        (tester) async {
+      Future<void> resize(double width) async {
+        await tester.pumpWidget(_wrap(SizedBox(
+          width: width,
+          child: const TableEdgeFadeScrollShell(
+            child: SizedBox(width: 420, height: 64),
+          ),
+        )));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      final right = find.byKey(const ValueKey('table-edge-fade-right'));
+      await resize(500);
+      expect(right, findsNothing);
+      await resize(280);
+      expect(right, findsOneWidget);
+      await resize(500);
+      expect(right, findsNothing);
     });
 
     testWidgets('cell inline bold renders as a styled span, not literal **',

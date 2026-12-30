@@ -1,5 +1,6 @@
 import '../../models/skill/invoked_skill_context.dart';
 import '../../models/skill/skill_catalog_entry.dart';
+import '../../models/skill/skill_descriptor.dart';
 import 'skill_context_formatter.dart';
 import 'skill_runtime_service.dart';
 
@@ -25,7 +26,12 @@ class ExplicitSkillInvocationParser {
 
   final SkillRuntimeService _skillRuntimeService;
 
-  Future<ExplicitSkillInvocationParseResult> parse(String input) async {
+  /// Parses an explicit command and reuses an activation from the current task
+  /// only after rechecking that the user can still invoke its installation.
+  Future<ExplicitSkillInvocationParseResult> parse(
+    String input, {
+    Iterable<InvokedSkillContext> activeSkills = const [],
+  }) async {
     final trimmed = input.trim();
     if (!trimmed.startsWith('/')) {
       return ExplicitSkillInvocationParseResult(cleanedUserText: input);
@@ -37,17 +43,36 @@ class ExplicitSkillInvocationParser {
       return ExplicitSkillInvocationParseResult(cleanedUserText: input);
     }
 
-    final descriptor = await _skillRuntimeService.loadSkillById(
-      lookup,
-      source: SkillInvocationSource.user,
-    );
-    if (descriptor == null ||
-        !descriptor.allowsInvocation(SkillInvocationSource.user)) {
+    final String cleaned = trimmed.substring(match.end).trimRight();
+    const source = SkillInvocationSource.user;
+    final SkillDescriptor? descriptor;
+    if (activeSkills.isEmpty) {
+      descriptor =
+          await _skillRuntimeService.loadSkillById(lookup, source: source);
+    } else {
+      final entry = await _skillRuntimeService.resolveSkillForInvocation(lookup,
+          source: source);
+      if (entry == null) {
+        return ExplicitSkillInvocationParseResult(cleanedUserText: input);
+      }
+      final active = activeSkills.where((skill) =>
+          skill.skillId == entry.id &&
+          skill.qualifiedPath == entry.qualifiedPath);
+      if (active.isNotEmpty) {
+        return ExplicitSkillInvocationParseResult(
+          cleanedUserText: cleaned,
+          invokedSkill: active.first,
+        );
+      }
+      descriptor = await _skillRuntimeService.loadSkillForInvocation(entry,
+          source: source);
+    }
+    if (descriptor == null || !descriptor.allowsInvocation(source)) {
       return ExplicitSkillInvocationParseResult(cleanedUserText: input);
     }
 
     return ExplicitSkillInvocationParseResult(
-      cleanedUserText: trimmed.substring(match.end).trimRight(),
+      cleanedUserText: cleaned,
       invokedSkill: const SkillContextFormatter().prepareInvokedContext(
         InvokedSkillContext.fromDescriptor(descriptor),
       ),

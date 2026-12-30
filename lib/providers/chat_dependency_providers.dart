@@ -26,6 +26,7 @@ import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
+import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/services/latest_message_running_status_resolver.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
@@ -62,9 +63,12 @@ import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/widgets/tool_renderers/compact_tool_row_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_tool_renderer.dart';
+import 'package:ai_chat/widgets/tool_renderers/assistant_task_tool_renderer.dart';
+import 'package:ai_chat/widgets/tool_renderers/create_personal_task_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/edit_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_workflow_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
+import 'package:ai_chat/widgets/tool_renderers/skill_read_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/web_search_tool_workflow_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/write_tool_renderer.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -274,6 +278,10 @@ final latestMessageRunningStatusResolverProvider =
   return const LatestMessageRunningStatusResolver();
 });
 
+/// Local schedule service used by saved Personal Task receipts.
+final personalTaskChatServiceProvider = Provider<PersonalTaskService?>(
+    (ref) => ref.watch(appBootstrapRuntimeProvider)?.personalTaskService);
+
 final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
   return const ToolUiRendererRegistry(
     renderers: [
@@ -306,6 +314,9 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
       WebSearchToolUiRenderer(),
       FetchWebpageToolUiRenderer(),
       GenerateImageToolUiRenderer(),
+      SkillReadToolUiRenderer(),
+      CreatePersonalTaskToolUiRenderer(),
+      AssistantTaskToolUiRenderer(),
     ],
   );
 });

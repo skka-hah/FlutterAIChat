@@ -83,6 +83,30 @@ void main() {
     expect(reads.last, _writing.id);
   });
 
+  testWidgets('catalog only shows status for an installed preinstalled Skill',
+      (tester) async {
+    final builtin = bundledSkills.firstWhere((skill) => skill.preinstalled);
+    await _open(
+        tester,
+        SkillCatalogPage(
+          skills: [builtin],
+          loadState: (_) async => BundledSkillInstallState.installed,
+          loadEnabled: (_) async =>
+              fail('The preinstalled state does not use a switch preference'),
+          onInstall: (_) async =>
+              fail('Preinstalled Skills are provisioned by the app'),
+          onSetEnabled: (id, enabled) async =>
+              fail('Preinstalled Skills cannot be toggled'),
+        ));
+
+    expect(find.text('预装'), findsOneWidget);
+    await tester.tap(_key('skill-catalog-entry-${builtin.id}'));
+    await tester.pumpAndSettle();
+    expect(find.text('已启用 · 由应用管理'), findsOneWidget);
+    expect(_key('skill-catalog-enabled'), findsNothing);
+    expect(_key('skill-catalog-install'), findsNothing);
+  });
+
   testWidgets('returning from a routed detail restores the scrolled results',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));

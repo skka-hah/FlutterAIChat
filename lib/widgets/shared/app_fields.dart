@@ -41,7 +41,7 @@ class AppTextInputField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Field(
+    return AppField(
         label: label,
         child: TextFormField(
             key: inputKey,
@@ -84,7 +84,7 @@ class AppSelectField extends StatelessWidget {
     final spec = context.appThemeSpec;
     final hasValue = (valueText ?? '').trim().isNotEmpty;
     final radius = BorderRadius.circular(spec.core.radius.md);
-    return _Field(
+    return AppField(
         label: label,
         child: Semantics(
             button: true,
@@ -114,10 +114,16 @@ class AppSelectField extends StatelessWidget {
   }
 }
 
-class _Field extends StatelessWidget {
-  const _Field({required this.label, required this.child});
+/// Stable external label for form controls, announced with the input once.
+class AppField extends StatelessWidget {
+  const AppField({super.key, required this.label, required this.child});
+
+  /// Single visible and accessible name for the field.
   final String label;
+
+  /// Input without a duplicate decoration label.
   final Widget child;
+
   @override
   Widget build(BuildContext context) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,4 +135,85 @@ class _Field extends StatelessWidget {
             ),
             Semantics(label: label, child: child)
           ]);
+}
+
+/// Multiline editor for an existing, caller-owned draft. Keeps selection,
+/// composition and focus when validation or saving changes the decoration.
+class AppTextArea extends StatelessWidget {
+  const AppTextArea({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.inputKey,
+    this.focusNode,
+    this.minLines = 3,
+    this.maxLines = 8,
+    this.maxLength,
+    this.readOnly = false,
+    this.hintText,
+    this.helperText,
+    this.errorText,
+    this.onChanged,
+  }) : assert(minLines > 0 && maxLines >= minLines);
+
+  /// Label above the editor.
+  final String label;
+
+  /// Owned and disposed by the surrounding form.
+  final TextEditingController controller;
+
+  /// Identity of the native text control for tests and focus lookup.
+  final Key? inputKey;
+
+  /// Optional focus restored by the caller after an auxiliary picker.
+  final FocusNode? focusNode;
+
+  /// Initial number of visible lines.
+  final int minLines;
+
+  /// Lines before internal scrolling starts.
+  final int maxLines;
+
+  /// Optional character limit and counter.
+  final int? maxLength;
+
+  /// Allow selection but lock changes during a save.
+  final bool readOnly;
+
+  /// Example shown while the draft is empty.
+  final String? hintText;
+
+  /// Persistent guidance unless an error takes its place.
+  final String? helperText;
+
+  /// Validation message provided by the form.
+  final String? errorText;
+
+  /// Notifies the owner of edits only.
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => AppField(
+        label: label,
+        child: TextField(
+          key: inputKey,
+          controller: controller,
+          focusNode: focusNode,
+          readOnly: readOnly,
+          minLines: minLines,
+          maxLines: maxLines,
+          maxLength: maxLength,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          style: context.uiType(15).copyWith(height: 1.5),
+          decoration: InputDecoration(
+            hintText: hintText,
+            helperText: helperText,
+            helperMaxLines: 3,
+            errorText: errorText,
+            errorMaxLines: 4,
+          ),
+          onChanged: onChanged,
+        ),
+      );
 }

@@ -9,7 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ToolConfirmationBottomBar', () {
-    testWidgets('file approvals show the target while preserving its identity',
+    testWidgets(
+        'delete approval shows permanent effect and only one-time action',
         (tester) async {
       const target = '/workspaces/old-id/notes/old/draft.md';
       const invocation = ToolInvocation(
@@ -28,12 +29,15 @@ void main() {
             invocation: invocation,
             onContinue: () =>
                 approved = invocation.arguments['file_path'] as String?,
+            onContinueAndTrust: () => fail('Delete cannot be trusted globally'),
           ),
         ),
       ));
       expect(find.text('notes/old/draft.md'), findsOneWidget);
       expect(find.textContaining('/workspaces/'), findsNothing);
-      await tester.tap(find.text('仅本次允许'));
+      expect(find.textContaining('永久删除'), findsOneWidget);
+      expect(find.textContaining('始终允许'), findsNothing);
+      await tester.tap(find.text('确认删除'));
       expect(approved, target);
     });
 
@@ -183,52 +187,51 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('task review shows the local schedule and supports rejection',
+    testWidgets('personality approval shows full text in a scrollable review',
         (tester) async {
-      const prompt = '  整理读书笔记。\n按章节提炼问题。  ';
-      var declined = 0;
+      final text = '  # 工作偏好\n${'优先给出依据。\n' * 65}  ';
+      var approved = 0;
       await _openProposal(
         tester,
-        tool: 'create_personal_task',
-        arguments: {
-          'title': '复习准备',
-          'prompt': prompt,
-          'runAt': DateTime(2031, 4, 18, 9, 20, 37).toUtc().toIso8601String(),
-          'modelLabel': '测试供应商 · 测试模型',
-        },
-        deny: () => declined++,
+        tool: 'update_assistant_personality',
+        arguments: {'text': text, 'expectedRevision': 'base-revision'},
+        confirm: () => approved++,
       );
-      expect(find.text('安排个人任务'), findsOneWidget);
-      expect(find.text('复习准备'), findsOneWidget);
-      expect(find.text('2031-04-18 09:20:37（本机时间）'), findsOneWidget);
-      expect(find.text('可在计划时间后的 30 分钟内启动'), findsOneWidget);
-      expect(find.text('执行模型 测试供应商 · 测试模型'), findsOneWidget);
+
+      expect(find.text('更新性格'), findsOneWidget);
+      expect(find.widgetWithText(SelectableText, text), findsOneWidget);
+      final review = find.byKey(const ValueKey('assistant-personality-review'));
+      final scrollables =
+          find.descendant(of: review, matching: find.byType(Scrollable));
+      expect(
+          tester
+              .state<ScrollableState>(scrollables.first)
+              .position
+              .maxScrollExtent,
+          greaterThan(0));
+      expect(find.text('base-revision'), findsNothing);
       expect(find.textContaining('始终允许'), findsNothing);
-      await tester.tap(find.text('查看完整任务'));
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(SelectableText, prompt), findsOneWidget);
-      expect(declined, 0);
-      await tester.tap(find.byTooltip('关闭'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('拒绝'));
-      await tester.pumpAndSettle();
-      expect(declined, 1);
+      expect(approved, 0);
+
+      await tester.tap(find.text('确认保存'));
+      expect(approved, 1);
     });
 
-    testWidgets('time without a zone cannot be approved', (tester) async {
+    testWidgets('clearing a personality has its own confirmation label',
+        (tester) async {
+      var denied = false;
       await _openProposal(
         tester,
-        tool: 'create_personal_task',
-        arguments: const {
-          'title': '无法确定的任务',
-          'prompt': '整理提纲',
-          'runAt': '2031-04-18T09:20:00',
-        },
+        tool: 'update_assistant_personality',
+        arguments: const {'text': '', 'expectedRevision': 'base-revision'},
+        deny: () => denied = true,
       );
-      final approve = find.widgetWithText(FilledButton, '确认安排');
-      expect(tester.widget<FilledButton>(approve).onPressed, isNull);
-      expect(find.text('提案内容不完整。拒绝后可请助手重新生成。'), findsOneWidget);
-      expect(find.text('查看完整任务'), findsNothing);
+
+      expect(find.text('保存后将清空性格描述。'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '确认清空'), findsOneWidget);
+      expect(find.textContaining('始终允许'), findsNothing);
+      await tester.tap(find.text('拒绝'));
+      expect(denied, isTrue);
     });
   });
 }

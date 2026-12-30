@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
+import '../models/skill/skill_read_cursor.dart';
 import 'chat_history_sources.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
 import 'turn_delivery.dart';
@@ -39,6 +40,13 @@ class ToolResultContextProjector {
         _projectArtifactGuideline(result),
       'create_application' => _projectApplication(result),
       'create_personal_task' => _projectPersonalTask(result),
+      'delegate_assistant_task' ||
+      'continue_assistant_task' =>
+        _projectAssistantTaskReceipt(result),
+      'list_assistant_tasks' => _projectAssistantTaskList(result),
+      'update_assistant_personality' => result.data['profileUpdated'] == true
+          ? 'The assistant personality profile was saved.'
+          : null,
       'create_skill' => _projectCreatedSkill(result),
       'delegate_readonly' => _projectDelegation(result),
       'deepwiki_read_structure' => _projectDeepWikiStructure(result),
@@ -162,9 +170,11 @@ class ToolResultContextProjector {
     if (!TurnDelivery.hasDisplayableResult(result)) return null;
     final data = result.data;
     return [
-      'create_application path: ${data['sourcePath']}',
-      'Application ${data['artifactId']} saved for the user to open. '
+      'Application ${data['artifactId']} saved. The user opens the application '
+          'card in this conversation to run it with the host SDK.',
+      'App storage, if used, belongs to the saved instance in this host. '
           'Execution and device actions are unverified.',
+      'Source path for inspection or revision with file tools: ${data['sourcePath']}',
       if (data['runtime'] case final String runtime) 'Saved runtime: $runtime',
       'Declared modules: ${data['uses']}',
     ].join('\n');
@@ -194,6 +204,41 @@ class ToolResultContextProjector {
     if (receipt == null) return null;
     return '$receipt\nEarliest start (UTC): ${runAt.toIso8601String()}\n'
         'Start window ends (UTC): ${expiresAt.toIso8601String()}';
+  }
+
+  String? _projectAssistantTaskReceipt(ToolResult result) {
+    final taskId = result.data['taskId'];
+    final title = _boundedText(result.data['title'], 120);
+    final queued = result.data['queued'];
+    if (taskId is! int || taskId <= 0 || title == null || queued is! bool) {
+      return null;
+    }
+    final acceptance = queued
+        ? 'Assignment accepted into the task queue.'
+        : 'Assignment accepted.';
+    return '$acceptance Execution status is not confirmed by this receipt.\n'
+        'taskId: $taskId\nTask title: ${jsonEncode(title)}';
+  }
+
+  String? _projectAssistantTaskList(ToolResult result) {
+    final tasks = result.data['tasks'];
+    if (tasks is! List) return null;
+    final entries = <String>[];
+    for (final task in tasks.take(20).whereType<Map>()) {
+      final taskId = task['taskId'];
+      final title = _boundedText(task['title'], 120);
+      final status = _boundedText(task['status'], 64);
+      if (taskId is! int || taskId <= 0 || title == null || status == null) {
+        continue;
+      }
+      entries.add(
+        'taskId: $taskId, title: ${jsonEncode(title)}, status: ${jsonEncode(status)}',
+      );
+    }
+    return entries.isEmpty
+        ? 'No recent assistant tasks were returned.'
+        : 'Recent assistant tasks in this home (bounded list):\n'
+            '${entries.join('\n')}';
   }
 
   String? _projectCreatedSkill(ToolResult result) {
@@ -339,8 +384,8 @@ class ToolResultContextProjector {
     if (images.isNotEmpty) {
       lines.add(
         'Candidate images only. Relevance and usage rights are unverified. '
-        'For an HTML visualization in this turn only, use '
-        '<img data-photo-id="PHOTO_ID" alt="..."> with a photoId below.',
+        'For this turn only, use a matching photoId below in an answer-media '
+        'fence or in HTML as <img data-photo-id="PHOTO_ID" alt="...">.',
       );
       for (final image in images) {
         final url = image['url']!;
@@ -494,6 +539,18 @@ class ToolResultContextProjector {
   }
 
   String? _projectFileResult(ToolResult result) {
+    if (result.data['characterOffset'] case final int offset
+        when result.toolName == 'Read') {
+      final cursor =
+          SkillReadCursor.tryFromJson(result.data[SkillReadCursor.payloadKey]);
+      return [
+        'Skill instructions from ${result.data['filePath']} at character offset $offset:',
+        result.data['content'] as String,
+        if (cursor != null)
+          'Continue with Read using these arguments: ${jsonEncode(cursor.toJson())}',
+        if (cursor == null) 'End of Skill instructions.',
+      ].join('\n');
+    }
     final path = _text(result.data['filePath']) ??
         _text(result.data['path']) ??
         _text(result.data['sourcePath']);
@@ -537,7 +594,8 @@ class ToolResultContextProjector {
         source is String &&
         source.trim().isNotEmpty) {
       lines.add('Artifact $artifactId created for inline display in chat. '
-          'Rendering is unverified.');
+          'If the final prose discusses it, use this artifactId in an '
+          'answer-media fence at that point. Rendering is unverified.');
     } else if (message != null) {
       lines.add(message);
     }
@@ -722,6 +780,9 @@ class ToolResultContextProjector {
         'Read the current file before retrying the change.',
       ('Edit', 'old_string_not_found' || 'ambiguous_old_string') =>
         'Read the current text and select a unique old_string.',
+      ('update_assistant_personality', 'assistant_personality_conflict') =>
+        'The profile changed after this proposal. Review the current profile '
+            'in a fresh turn before making a new proposal.',
       _ => null,
     };
     return [

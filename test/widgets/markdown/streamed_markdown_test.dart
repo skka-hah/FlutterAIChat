@@ -1,6 +1,8 @@
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/markdown/code_widget.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
+import 'package:ai_chat/widgets/markdown/table_edge_fade_scroll_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +34,67 @@ void main() {
 
   final paragraphs =
       'A complete paragraph with **emphasis** and 等宽文字。\n\n' * 27;
+
+  testWidgets('a short answer uses only the height of its text',
+      (tester) async {
+    for (final streaming in [true, false]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Align(
+            child: ComponentPhase(
+              streaming: streaming,
+              child: const FlutterMarkdownImpl(data: 'Short answer'),
+            ),
+          ),
+        ),
+      ));
+      expect(tester.getSize(find.byType(FlutterMarkdownImpl)).height,
+          tester.getSize(find.text('Short answer')).height);
+    }
+  });
+
+  testWidgets('prose after a lone code block keeps its wrap choice',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const code = '~~~dart\nfinal destination = "International Airport";\n~~~';
+    await show(tester, code);
+    final block = find.byType(CodeBlockWidget);
+    final wrapped = tester.getSize(block).height;
+    await tester.tap(find.byTooltip('关闭自动换行'));
+    await tester.pumpAndSettle();
+    final unwrapped = tester.getSize(block).height;
+    expect(unwrapped, lessThan(wrapped));
+    for (final streaming in [true, false]) {
+      await show(tester, '$code\n\nMore details.', streaming: streaming);
+      expect(find.byTooltip('开启自动换行'), findsOneWidget);
+      expect(tester.getSize(block).height, unwrapped);
+      expect(tester.getTopLeft(find.text('More details.')).dy,
+          closeTo(tester.getBottomLeft(block).dy + 10, .01));
+    }
+  });
+
+  testWidgets('prose after a lone table keeps the visible columns',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const table = '| Origin | Destination | Platform | Status |\n'
+        '| --- | --- | --- | --- |\n'
+        '| North Square | International Airport | 15 | On time |';
+    await show(tester, table);
+    final first = find.text('North Square', findRichText: true);
+    final shell = find.byType(TableEdgeFadeScrollShell);
+    final x = tester.getTopLeft(first).dx;
+    await tester.drag(shell, const Offset(-125, 0));
+    await tester.pumpAndSettle();
+    final scrolled = tester.getTopLeft(first);
+    expect(scrolled.dx, lessThan(x));
+    for (final streaming in [true, false]) {
+      await show(tester, '$table\n\nMore details.', streaming: streaming);
+      expect(tester.getTopLeft(first), scrolled);
+    }
+  });
 
   testWidgets(
       'append reuses sealed Markdown and preserves mixed layout through completion',

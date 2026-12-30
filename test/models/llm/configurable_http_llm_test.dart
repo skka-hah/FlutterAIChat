@@ -1029,6 +1029,7 @@ void main() {
         'id': 'chatcmpl_stream',
         'choices': [
           {
+            'finish_reason': 'tool_calls',
             'delta': {
               'tool_calls': [
                 {
@@ -1506,8 +1507,7 @@ void main() {
       });
     }
 
-    test(
-        'chat completions streaming planner assembles terminal assistant decision',
+    test('chat completions keeps readable text from a text-only length stop',
         () async {
       final firstChunk = jsonEncode({
         'id': 'chatcmpl_stream',
@@ -1524,6 +1524,7 @@ void main() {
         'id': 'chatcmpl_stream',
         'choices': [
           {
+            'finish_reason': 'length',
             'delta': {
               'content': '答案',
             },
@@ -1563,6 +1564,85 @@ void main() {
       expect(decision.visibleReasoning, '先分析');
       expect(decision.isTerminal, isTrue);
     });
+
+    for (final (label, arguments) in [
+      ('incomplete JSON', '{"query":"synthetic_argument_marker'),
+      ('complete JSON', '{"query":"synthetic_argument_marker"}'),
+    ]) {
+      test('chat completions rejects a length-stopped tool batch with $label',
+          () async {
+        final chunks = [
+          {
+            'id': 'chatcmpl_stream',
+            'choices': [
+              {
+                'delta': {
+                  'content': '准备查找记录',
+                  'tool_calls': [
+                    {
+                      'index': 0,
+                      'id': 'call_1',
+                      'function': {
+                        'name': 'search_chat_history',
+                        'arguments': arguments,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            'id': 'chatcmpl_stream',
+            'choices': [
+              {'finish_reason': 'length'},
+            ],
+          },
+        ];
+        var requests = 0;
+        final client = _RecordingHttpClient(handler: (request) {
+          requests++;
+          return http.StreamedResponse(
+            Stream<List<int>>.fromIterable([
+              for (final chunk in chunks)
+                utf8.encode('data: ${jsonEncode(chunk)}\n\n'),
+              utf8.encode('data: [DONE]\n\n'),
+            ]),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        });
+        final failures = <Map<String, dynamic>?>[];
+        var completions = 0;
+        final llm = await _buildLlm(
+          baseUrl: 'https://planner.example/v1/chat/completions',
+          httpClient: client,
+          traceEmitter: (tag, message, {level = LogLevel.info, data}) {
+            if (message == 'llm.request.failed') failures.add(data);
+            if (message == 'llm.request.done') completions++;
+          },
+        );
+
+        await expectLater(
+          llm.planTurnDecision(
+            carriers: const [SyntheticCarrier.user('查历史记录')],
+            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            currentTurnRunning: false,
+            config: ChatConfig(systemPrompt: ''),
+            availableTools: const [],
+          ),
+          throwsA(isA<PlannerOutputTruncatedException>()),
+        );
+        expect(requests, 1);
+        expect(completions, 0);
+        expect(
+            failures.single,
+            containsPair('diagnosticCode',
+                PlannerOutputTruncatedException.diagnosticCode));
+        expect(jsonEncode(failures.single),
+            isNot(contains('synthetic_argument_marker')));
+      });
+    }
 
     test('chat completions streaming planner returns null on empty stream',
         () async {

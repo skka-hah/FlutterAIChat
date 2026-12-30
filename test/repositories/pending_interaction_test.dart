@@ -61,7 +61,11 @@ void main() {
         owner = await store.insertGroup(ChatGroup(title: 'A'));
       });
 
-      Future<ChatMessage> request({bool question = false, int? group}) async {
+      Future<ChatMessage> request({
+        bool question = false,
+        int? group,
+        String toolName = 'create_reminder',
+      }) async {
         final groupId = group ?? owner;
         final turn = await store.insertTurn(ChatTurn(
           groupId: groupId,
@@ -85,7 +89,7 @@ void main() {
                 {'id': 'time', 'question': 'When?'}
               ]
             else ...{
-              'toolName': 'create_reminder',
+              'toolName': toolName,
               'arguments': {'title': 'Meeting'},
             }
           },
@@ -104,6 +108,21 @@ void main() {
                     : ChatTurnStatus.awaitingToolConfirmation,
             source: source,
           );
+
+      test('startup interrupts an obsolete personal task approval', () async {
+        final card = await request(toolName: 'create_personal_task');
+        final turn = card.payloadJson!['agentTurnId'] as int;
+        expect(await valid(card), isFalse);
+
+        expect(await turns.interruptAbandonedTurns(), isEmpty);
+        expect((await turns.getTurn(turn))?.status, ChatTurnStatus.cancelled);
+        expect((await store.getMessagesByGroup(owner)).last.status,
+            MessageStatus.interrupted);
+        expect(await valid(card), isFalse);
+        final eventTypes =
+            (await store.getEventsByTurn(turn)).map((event) => event.eventType);
+        expect(eventTypes, [ChatEventType.assistantToolConfirmation]);
+      });
 
       test(
           'a card outside the latest 20 is actionable without attachment reads',

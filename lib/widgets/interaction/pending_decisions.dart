@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/chat_backend_interaction_bottom_bar.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,12 +89,32 @@ class PendingDecisionPanel extends ConsumerStatefulWidget {
 class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   final _focusNode = FocusNode();
   final _panel = GlobalKey();
+  final _viewport = GlobalKey();
   late final AppLifecycleListener _lifecycle;
   int? _groupId;
   Object? _selection;
   bool _automaticOpen = false;
   final _offered = <Object>{};
   final _submissions = <Object, DecisionSubmission>{};
+  Offset? _releasedAt;
+  ({Object request, Offset position})? _lastSubmission;
+  Timer? _tapExpiry;
+
+  void _recordRelease(PointerUpEvent event) {
+    // The button handles this pointer immediately after the hit-test path.
+    // A subsequent keyboard or accessibility action has no pointer location.
+    _releasedAt = event.position;
+    scheduleMicrotask(() => _releasedAt = null);
+  }
+
+  void _guardApproval(Object request, PointerDownEvent event) {
+    final last = _lastSubmission;
+    if (last != null &&
+        last.request != request &&
+        (event.position - last.position).distance <= kDoubleTapSlop) {
+      WidgetsBinding.instance.cancelPointer(event.pointer);
+    }
+  }
 
   @override
   void initState() {
@@ -108,11 +132,17 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   }
 
   DecisionSubmission _submissionFor(Object request) {
-    _submissions
-        .removeWhere((key, value) => key != request && value.action == null);
     return _submissions[request] ??
         DecisionSubmission((submission) {
           if (!mounted) return;
+          final position = _releasedAt;
+          if (submission.action != null && position != null) {
+            // Keep the double-tap window across an empty frame or a replaced
+            // panel, independent of animation duration and reduced motion.
+            _lastSubmission = (request: request, position: position);
+            _tapExpiry?.cancel();
+            _tapExpiry = Timer(kDoubleTapTimeout, () => _lastSubmission = null);
+          }
           setState(() {
             if (submission.action == null && submission.error == null) {
               _submissions.remove(request);
@@ -125,6 +155,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
 
   @override
   void dispose() {
+    _tapExpiry?.cancel();
     widget.controlsOpacity?.removeListener(_controlsChanged);
     _lifecycle.dispose();
     _focusNode.dispose();
@@ -180,7 +211,8 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   }
 
   double _horizontalTravel = 0;
-  double _verticalTravel = 0;
+  int? _lastPage;
+  int _direction = 0;
 
   void _collapse() {
     _focusNode.unfocus();
@@ -214,13 +246,29 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     if (_groupId != groupId) {
       _groupId = groupId;
       _selection = null;
+      _lastPage = null;
       _automaticOpen = false;
       _offered.clear();
     }
     final visible = ref.watch(pendingDecisionExpandedProvider);
     final batches = ref.watch(pendingDecisionBatchesProvider);
+    // Reconnecting may reuse the same display key. The controller accepts
+    // only the live reference, so never carry a busy state to a replacement.
+    Object identity(PendingDecisionBatch item) => (
+          groupId,
+          item.key,
+          item.backend?.reference,
+          item.confirmation?.invocation.stepId
+        );
+    // The panel may close or browse another question while a request fails.
+    // Retain its recovery actions until the owning request actually leaves.
+    _submissions.removeWhere((key, value) =>
+        value.action == null && !batches.any((item) => identity(item) == key));
     _offered.retainAll(batches.map((batch) => batch.key));
-    if (!visible) _automaticOpen = false;
+    if (!visible || batches.isEmpty) {
+      _automaticOpen = false;
+      _lastPage = null;
+    }
     if (batches.isEmpty) return const SizedBox.expand();
     if (!visible) {
       if (ModalRoute.isCurrentOf(context) == false ||
@@ -253,6 +301,11 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final page = batches
         .takeWhile((b) => b != batch)
         .fold<int>(withinBatch, (sum, b) => sum + b.count);
+    final opening = _lastPage == null;
+    if (page != _lastPage) {
+      _direction = _lastPage == null ? 0 : page.compareTo(_lastPage!);
+      _lastPage = page;
+    }
     final previous = page > 0 ? () => _browse(batches, page - 1) : null;
     final next = page < total - 1 ? () => _browse(batches, page + 1) : null;
     final spec = context.appThemeSpec;
@@ -261,208 +314,216 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final duration = context.motionDuration(motion.quick);
     final corners = BorderRadius.circular(spec.core.radius.lg + gap.md);
     final primaryFocus = FocusManager.instance.primaryFocus;
-    // Reconnecting may reuse the same display key. The controller accepts
-    // only the live reference, so never carry a busy state to a replacement.
-    final request = (
-      groupId,
-      batch.key,
-      batch.backend?.reference,
-      batch.confirmation?.invocation.stepId
+    final request = identity(batch);
+    final body = Listener(
+      onPointerUp: _recordRelease,
+      child: _body(batch, _submissionFor(request),
+          (event) => _guardApproval(request, event)),
     );
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onVerticalDragStart: (_) => _verticalTravel = 0,
-          onVerticalDragUpdate: (details) =>
-              _verticalTravel += details.delta.dy,
-          onVerticalDragEnd: (details) {
-            if (_verticalTravel > 36 || (details.primaryVelocity ?? 0) > 300) {
-              _collapse();
-            }
-          },
-          child: _DecisionNavigation(
+    Widget buildPanel(BuildContext context, Widget Function(Widget) handle,
+        VoidCallback collapse, bool moving) {
+      final editing = moving &&
+          _focusNode.hasFocus &&
+          FocusManager.instance.primaryFocus?.context
+                  ?.findAncestorWidgetOfExactType<EditableText>() !=
+              null;
+      // Bypass AnimatedSize in reduced motion. Reparent the same viewport
+      // when the setting changes so the cursor and scroll position survive.
+      final viewport = KeyedSubtree(
+        key: _viewport,
+        child: SingleChildScrollView(
+          primary: false,
+          key: ValueKey((request, withinBatch)),
+          padding: EdgeInsets.only(
+            left: gap.lg,
+            right: gap.lg,
+            top: gap.xs,
+            bottom: total > 1 ? 0 : gap.xs,
+          ),
+          child: _DecisionTransition(
+            opening: opening,
+            direction: _direction,
+            moving: moving,
+            editing: editing,
+            child: body,
+          ),
+        ),
+      );
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          handle(_DecisionNavigation(
             page: page,
             total: total,
             previous: previous,
             next: next,
-            collapse: _collapse,
-          ),
-        ),
-        Flexible(
-          child: SingleChildScrollView(
-            primary: false,
-            key: ValueKey((request, withinBatch)),
-            padding: EdgeInsets.only(
-              left: gap.lg,
-              right: gap.lg,
-              top: gap.xs,
-              bottom: total > 1 ? 0 : gap.xs,
-            ),
-            child: TweenAnimationBuilder<double>(
-              duration: duration,
-              curve: motion.easeOut,
-              tween: Tween(begin: 0, end: 1),
-              builder: (context, value, child) => Transform.translate(
-                offset: Offset(0, gap.xs * (1 - value)),
-                // A second tap on the previous item must never confirm a
-                // permission that is still fading into view.
-                child: IgnorePointer(
-                  ignoring: value < 1,
-                  child: ExcludeFocus(
-                    excluding: value < 1,
-                    child: Opacity(opacity: value, child: child),
-                  ),
-                ),
-              ),
-              child: _body(batch, _submissionFor(request)),
-            ),
-          ),
-        ),
-        if (total > 1) ...[
-          SizedBox(height: gap.xs),
-          SizedBox(
-            width: 76,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                shape: const StadiumBorder(),
-                color: spec.structuredSurface,
-              ),
-              child: AnimatedAlign(
-                alignment: Alignment(page * 2 / (total - 1) - 1, 0),
-                duration: duration,
-                curve: motion.easeOut,
-                child: Container(
-                  width: (76 / total).clamp(6, 38),
-                  height: 3,
-                  decoration: ShapeDecoration(
-                    shape: const StadiumBorder(),
-                    color: spec.workflowWarning,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-        SizedBox(height: gap.lg),
-      ],
-    );
-
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: corners,
-        boxShadow: [
-          BoxShadow(
-            color: spec.primaryText.withValues(alpha: .12),
-            blurRadius: gap.xl,
-            offset: Offset(0, gap.xxs),
-          ),
-        ],
-      ),
-      child: Material(
-        key: const ValueKey('pending-decision-panel'),
-        color: spec.paper,
-        shape: RoundedRectangleBorder(
-          borderRadius: corners,
-          side: BorderSide(color: spec.divider),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Focus(
-          autofocus: !_automaticOpen ||
-              primaryFocus == null ||
-              primaryFocus is FocusScopeNode,
-          focusNode: _focusNode,
-          onKeyEvent: (node, event) {
-            if (event is! KeyDownEvent) return KeyEventResult.ignored;
-            if (event.logicalKey == LogicalKeyboardKey.escape) {
-              _collapse();
-              return KeyEventResult.handled;
-            }
-            // Editing a free response owns keyboard caret movement.
-            if (!node.hasPrimaryFocus &&
-                FocusManager.instance.primaryFocus?.context
-                        ?.findAncestorWidgetOfExactType<EditableText>() !=
-                    null) {
-              return KeyEventResult.ignored;
-            }
-            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-              previous?.call();
-            } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-              next?.call();
-            } else {
-              return KeyEventResult.ignored;
-            }
-            return KeyEventResult.handled;
-          },
-          child: content,
-        ),
-      ),
-    );
-
-    _measure();
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped) _collapse();
-      },
-      child: SafeArea(
-        minimum: EdgeInsets.all(gap.sm),
-        child: LayoutBuilder(builder: (context, constraints) {
-          final maxHeight = constraints.maxHeight;
-          return Align(
-            alignment: Alignment.bottomCenter,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 550,
-                maxHeight: maxHeight > 450 ? maxHeight * .78 : maxHeight,
-              ),
-              child: NotificationListener<SizeChangedLayoutNotification>(
-                onNotification: (notification) {
-                  _measure();
-                  return false;
-                },
-                child: SizeChangedLayoutNotifier(
-                  key: _panel,
-                  child: TweenAnimationBuilder<double>(
+            collapse: collapse,
+          )),
+          Flexible(
+            child: duration == Duration.zero
+                ? viewport
+                : AnimatedSize(
                     duration: duration,
                     curve: motion.easeOut,
-                    tween: Tween(begin: 0, end: 1),
-                    builder: (context, value, child) => Opacity(
-                      opacity: value,
-                      child: Transform.translate(
-                        offset: Offset(0, gap.xl * (1 - value)),
-                        child: child,
-                      ),
-                    ),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onHorizontalDragStart: (_) => _horizontalTravel = 0,
-                      onHorizontalDragUpdate: (event) =>
-                          _horizontalTravel += event.delta.dx,
-                      onHorizontalDragEnd: (event) {
-                        final dx = _horizontalTravel;
-                        final velocity = event.primaryVelocity ?? 0;
-                        if (dx.abs() < 40 && velocity.abs() < 320) return;
-                        if ((dx.abs() >= 40 ? dx : velocity) < 0) {
-                          next?.call();
-                        } else {
-                          previous?.call();
-                        }
-                      },
-                      child: surface,
+                    alignment: Alignment.topCenter,
+                    child: viewport,
+                  ),
+          ),
+          if (total > 1) ...[
+            SizedBox(height: gap.xs),
+            SizedBox(
+              width: 76,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  shape: const StadiumBorder(),
+                  color: spec.structuredSurface,
+                ),
+                child: AnimatedAlign(
+                  key: ValueKey(duration == Duration.zero),
+                  alignment: Alignment(page * 2 / (total - 1) - 1, 0),
+                  duration: duration,
+                  curve: motion.easeOut,
+                  child: Container(
+                    width: (76 / total).clamp(6, 38),
+                    height: 3,
+                    decoration: ShapeDecoration(
+                      shape: const StadiumBorder(),
+                      color: spec.workflowWarning,
                     ),
                   ),
                 ),
               ),
             ),
-          );
-        }),
-      ),
+          ],
+          SizedBox(height: gap.lg),
+        ],
+      );
+
+      final surface = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: corners,
+          boxShadow: [
+            BoxShadow(
+              color: spec.primaryText.withValues(alpha: .12),
+              blurRadius: gap.xl,
+              offset: Offset(0, gap.xxs),
+            ),
+          ],
+        ),
+        child: Material(
+          key: const ValueKey('pending-decision-panel'),
+          color: spec.paper,
+          shape: RoundedRectangleBorder(
+            borderRadius: corners,
+            side: BorderSide(color: spec.divider),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Focus(
+            autofocus: !_automaticOpen ||
+                primaryFocus == null ||
+                primaryFocus is FocusScopeNode,
+            focusNode: _focusNode,
+            onKeyEvent: (node, event) {
+              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              if (moving) return KeyEventResult.handled;
+              if (event.logicalKey == LogicalKeyboardKey.escape) {
+                collapse();
+                return KeyEventResult.handled;
+              }
+              // Editing a free response owns keyboard caret movement.
+              if (!node.hasPrimaryFocus &&
+                  FocusManager.instance.primaryFocus?.context
+                          ?.findAncestorWidgetOfExactType<EditableText>() !=
+                      null) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                previous?.call();
+              } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                next?.call();
+              } else {
+                return KeyEventResult.ignored;
+              }
+              return KeyEventResult.handled;
+            },
+            child: content,
+          ),
+        ),
+      );
+
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) collapse();
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => _horizontalTravel = 0,
+          onHorizontalDragUpdate: (event) =>
+              _horizontalTravel += event.delta.dx,
+          onHorizontalDragEnd: (event) {
+            if (moving) return;
+            final dx = _horizontalTravel;
+            final velocity = event.primaryVelocity ?? 0;
+            if (dx.abs() < 40 && velocity.abs() < 320) return;
+            if ((dx.abs() >= 40 ? dx : velocity) < 0) {
+              next?.call();
+            } else {
+              previous?.call();
+            }
+          },
+          child: surface,
+        ),
+      );
+    }
+
+    _measure();
+    return SafeArea(
+      minimum: EdgeInsets.all(gap.sm),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final maxHeight = constraints.maxHeight;
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 550,
+              // Follow the keyboard continuously. A single inset pixel at
+              // the compact threshold must never expose 99 extra pixels.
+              maxHeight: maxHeight <= 450
+                  ? maxHeight
+                  : (maxHeight * .78).clamp(450, maxHeight),
+            ),
+            child: NotificationListener<SizeChangedLayoutNotification>(
+              onNotification: (notification) {
+                _measure();
+                return false;
+              },
+              child: SizeChangedLayoutNotifier(
+                key: _panel,
+                child: AppDragToCollapse(
+                  key: ValueKey(request),
+                  entranceOffset: opening ? gap.xl : 0,
+                  builder: buildPanel,
+                  onCollapsed: () {
+                    if (ref.read(currentGroupProvider)?.id == groupId &&
+                        ref.read(pendingDecisionExpandedProvider) &&
+                        ref
+                            .read(pendingDecisionBatchesProvider)
+                            .any((item) => identity(item) == request)) {
+                      _collapse();
+                    }
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
 
-  Widget _body(PendingDecisionBatch batch, DecisionSubmission submission) {
+  Widget _body(PendingDecisionBatch batch, DecisionSubmission submission,
+      ValueChanged<PointerDownEvent> onApprovalPointerDown) {
     final question = batch.question;
     if (question != null) {
       return AskUserQuestionCard(message: question, submission: submission);
@@ -475,6 +536,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
       }
       return ChatBackendInteractionBottomBar(
         submission: submission,
+        onApprovalPointerDown: onApprovalPointerDown,
         interaction: backend,
         onAction: (action, payload) =>
             ref.read(chatControllerProvider).resolveBackendPendingInteraction(
@@ -488,6 +550,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final controller = ref.read(chatControllerProvider);
     return ToolConfirmationBottomBar(
       submission: submission,
+      onApprovalPointerDown: onApprovalPointerDown,
       message: confirmation.message,
       invocation: confirmation.invocation,
       onContinue: () => controller.confirmToolInvocation(confirmation.message),
@@ -496,6 +559,77 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
         confirmation.message,
         trustTool: true,
       ),
+    );
+  }
+}
+
+// A new scroll view owns each decision. Its first mount either accompanies
+// panel entry or replaces a previous item that could still be tapped.
+class _DecisionTransition extends StatefulWidget {
+  const _DecisionTransition({
+    required this.opening,
+    required this.direction,
+    required this.moving,
+    required this.editing,
+    required this.child,
+  });
+
+  final bool opening;
+  final int direction;
+  final bool moving;
+  final bool editing;
+  final Widget child;
+
+  @override
+  State<_DecisionTransition> createState() => _DecisionTransitionState();
+}
+
+class _DecisionTransitionState extends State<_DecisionTransition>
+    with SingleTickerProviderStateMixin {
+  late final _progress =
+      AnimationController(vsync: this, value: widget.opening ? 1 : 0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _progress.value = 1;
+    } else if (_progress.isDismissed) {
+      _progress.duration = context.appThemeSpec.core.motion.quick;
+      _progress.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final core = context.appThemeSpec.core;
+    return AnimatedBuilder(
+      animation: _progress,
+      builder: (context, child) {
+        final value = core.motion.easeOut.transform(_progress.value);
+        final blocked = widget.moving || !_progress.isCompleted;
+        return Transform.translate(
+          offset: Offset(widget.direction * core.spacing.md * (1 - value), 0),
+          child: AbsorbPointer(
+            absorbing: blocked,
+            child: ExcludeFocus(
+              // A short drag must not dismiss the active keyboard.
+              excluding: blocked && !widget.editing,
+              child: ExcludeSemantics(
+                excluding: blocked,
+                child: Opacity(opacity: value, child: child),
+              ),
+            ),
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

@@ -58,7 +58,8 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
     try {
       final state = await widget.loadState(_id);
       final enabled = state == BundledSkillInstallState.installed &&
-          (await widget.loadEnabled?.call(_id) ?? true);
+          (widget.skill.preinstalled ||
+              (await widget.loadEnabled?.call(_id) ?? true));
       if (!mounted) return;
       setState(() {
         _installation = state;
@@ -76,20 +77,32 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
     }
   }
 
-  Future<void> _change(
-      _DetailAction action, Future<void> Function() work) async {
-    if (_reading || _action != null || _readFailed) return;
+  Future<void> _change(_DetailAction action, Future<void> Function() work,
+      {bool? enabled}) async {
+    if (widget.skill.preinstalled ||
+        _reading ||
+        _action != null ||
+        _readFailed) {
+      return;
+    }
+    final previous = _enabled;
     setState(() {
       _action = action;
       _failedAction = null;
+      if (enabled != null) _enabled = enabled;
     });
     try {
       await work();
     } catch (_) {
-      if (mounted) setState(() => _failedAction = action);
+      if (mounted) {
+        setState(() {
+          _enabled = previous;
+          _failedAction = action;
+        });
+      }
     }
     if (!mounted) return;
-    await _refresh();
+    if (action == _DetailAction.install) await _refresh();
     if (mounted) setState(() => _action = null);
   }
 
@@ -110,8 +123,8 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
     final accent = SkillCatalogEmblem.accent(context, skill);
     final conflict = _installation == BundledSkillInstallState.conflict;
     final usage = switch (_installation) {
-      BundledSkillInstallState.installed when _enabled => '在聊天输入命令，接着写下任务。',
-      BundledSkillInstallState.installed => '启用后可在聊天使用。',
+      BundledSkillInstallState.installed => '在聊天输入命令，接着写下任务。',
+      _ when skill.preinstalled => '此 Skill 由应用管理。',
       _ => '安装后，在聊天输入命令并接着写下任务。',
     };
     return ImmersiveSettingsScaffold(
@@ -200,7 +213,11 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
                               AppToolbarButton(
                                   tooltip: '复制调用命令',
                                   icon: Icons.content_copy_rounded,
-                                  onPressed: _copyCommand),
+                                  onPressed: _copyCommand)
+                            else if (_installation ==
+                                BundledSkillInstallState.installed)
+                              const SizedBox.square(
+                                  dimension: AppToolbarButton.extent),
                           ]),
                         ),
                       ),
@@ -248,22 +265,15 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
     final installed = _installation == BundledSkillInstallState.installed;
     final available = _installation == BundledSkillInstallState.available;
     if (!installed && !available) return const SizedBox.shrink();
+    if (widget.skill.preinstalled) {
+      return installed
+          ? Text('已启用 · 由应用管理', style: context.captionStyle)
+          : const SizedBox.shrink();
+    }
     final action = _action;
     final changeEnabled = widget.onSetEnabled;
     final failure = _failedAction;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (failure != null)
-        Padding(
-          padding: EdgeInsets.only(bottom: spacing.sm),
-          child: Semantics(
-              liveRegion: true,
-              child: Text(
-                  failure == _DetailAction.install
-                      ? '安装失败，请重试。'
-                      : '未能更新启停状态，请重试。',
-                  style:
-                      context.uiType(13, color: theme.semantic.state.error))),
-        ),
       if (available)
         FilledButton(
           key: const ValueKey('skill-catalog-install'),
@@ -279,27 +289,35 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
         Semantics(
           key: const ValueKey('skill-catalog-installed-state'),
           liveRegion: true,
+          hint: action == _DetailAction.changeAvailability ? '正在保存' : null,
           child: changeEnabled == null
               ? Padding(
                   padding: EdgeInsets.all(spacing.md),
                   child: Text(_enabled ? '已启用' : '已停用'))
               : SettingsRow.toggle(
-                  title: action == _DetailAction.changeAvailability
-                      ? (_enabled ? '正在停用' : '正在启用')
-                      : (_enabled ? '已启用' : '已停用'),
-                  leading: ActionMark(
-                    glyph: ActionGlyph.skill,
-                    running: action == _DetailAction.changeAvailability,
-                  ),
+                  title: _enabled ? '已启用' : '已停用',
+                  leading: const ActionMark(
+                      glyph: ActionGlyph.skill, running: false),
                   trailing: AppCompactSwitch(
                       key: const ValueKey('skill-catalog-enabled'),
                       value: _enabled,
-                      onChanged: action == null
-                          ? (enabled) => _change(
-                              _DetailAction.changeAvailability,
-                              () => changeEnabled(_id, enabled))
-                          : null),
+                      onChanged: (enabled) => _change(
+                          _DetailAction.changeAvailability,
+                          () => changeEnabled(_id, enabled),
+                          enabled: enabled)),
                 ),
+        ),
+      if (failure != null)
+        Padding(
+          padding: EdgeInsets.only(top: spacing.sm),
+          child: Semantics(
+              liveRegion: true,
+              child: Text(
+                  failure == _DetailAction.install
+                      ? '安装失败，请重试。'
+                      : '未能更新启停状态，请重试。',
+                  style:
+                      context.uiType(13, color: theme.semantic.state.error))),
         ),
     ]);
   }

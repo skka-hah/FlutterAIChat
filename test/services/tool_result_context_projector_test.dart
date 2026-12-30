@@ -405,6 +405,31 @@ void main() {
         isNot(contains('inline display')));
   });
 
+  test('saved application receipts identify the user entry and revision source',
+      () {
+    const source = '/workspaces/trips/artifacts/itinerary.app.html';
+    const data = {
+      'artifactId': 'itinerary',
+      'instanceId': '0123456789abcdef0123456789abcdef',
+      'title': 'Itinerary',
+      'sourcePath': source,
+      'runtime': 'html',
+      'type': 'html',
+      'uses': <String>[],
+      'bytes': 120,
+    };
+    final text = project('create_application', data);
+    expect(text, contains('application card in this conversation'));
+    expect(text, contains('run it with the host SDK'));
+    expect(text, contains('storage, if used, belongs to the saved instance'));
+    expect(text, contains('revision with file tools: $source'));
+    expect(text, contains('Execution and device actions are unverified.'));
+    expect(text, isNot(contains(data['instanceId'] as String)));
+
+    final incomplete = project('create_application', {...data, 'bytes': 0});
+    expect(incomplete, isNot(contains('application card')));
+  });
+
   test(
       'merged sources preserve attribution, empty responses and failed queries',
       () {

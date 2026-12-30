@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bootstrap/app_bootstrap_state.dart';
+import '../providers/assistant_task_providers.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
@@ -14,8 +16,11 @@ import '../providers/chat_reading_position_providers.dart';
 import '../providers/conversation_files_provider.dart';
 import '../providers/pending_decision_providers.dart'
     show pendingDecisionHeightProvider;
+import '../providers/personal_task_chat_delivery_provider.dart';
 import '../providers/task_notifications.dart';
 import '../widgets/animations/action_mark.dart';
+import '../widgets/assistant_avatar.dart';
+import '../widgets/assistant_settings_sheet.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
@@ -31,6 +36,7 @@ import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
+import '../widgets/task_notification_banner.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
@@ -53,18 +59,146 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _didScheduleBootstrapReadyLoad = false;
   bool _initialHistorySettled = false;
   bool _sidebarOpen = true;
+  bool _openingAssistantSettings = false;
+  VoidCallback? _releaseReaderSurface;
+  late final AppLifecycleListener _noticeLifecycle;
 
   final _controlsOpacity = ValueNotifier<double>(1);
   late final _controls =
       Animation<double>.fromValueListenable(_controlsOpacity);
 
   @override
+  void initState() {
+    super.initState();
+    _controlsOpacity.addListener(_refreshAssistantAvatarVisibility);
+    _noticeLifecycle = AppLifecycleListener(onResume: () {
+      if (ref.read(isBootstrapReadyProvider)) {
+        unawaited(_restoreTaskNotices());
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    _releaseReaderSurface?.call();
+    _releaseReaderSurface = ref.read(chatReaderSurfaceProvider).attach(
+          () =>
+              mounted &&
+              (route?.isCurrent ?? true) &&
+              _controlsOpacity.value >= .999 &&
+              _scaffoldKey.currentState?.isDrawerOpen != true &&
+              !ref.read(isInitializingProvider),
+        );
+  }
+
+  @override
   void dispose() {
+    _noticeLifecycle.dispose();
+    _releaseReaderSurface?.call();
     _controlsOpacity.dispose();
     super.dispose();
   }
 
   void _openHistory() => _scaffoldKey.currentState?.openDrawer();
+
+  void _refreshAssistantAvatarVisibility() {
+    // The drawer changes opacity while mounting or unmounting its own subtree.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final homeId = ref.read(assistantHomeGroupIdProvider);
+      if (homeId != null && ref.read(currentGroupProvider)?.id == homeId) {
+        setState(() {});
+      }
+    });
+  }
+
+  AssistantAvatarActivity _assistantActivity(int groupId) {
+    final needsInput = ref.watch(activeAskUserQuestionMessageProvider
+        .select((question) => question != null));
+    if (needsInput) return AssistantAvatarActivity.needsInput;
+    return ref.watch(chatSendStateForGroupProvider(groupId).select((state) {
+      return switch ((state.phase, state.completedTurnId)) {
+        (ChatSendPhase.idle, int()) => AssistantAvatarActivity.completed,
+        (
+          ChatSendPhase.preparing ||
+              ChatSendPhase.executingTool ||
+              ChatSendPhase.streamingResponse,
+          _
+        ) =>
+          AssistantAvatarActivity.working,
+        (
+          ChatSendPhase.idle ||
+              ChatSendPhase.queued ||
+              ChatSendPhase.awaitingConfirmation,
+          _
+        ) =>
+          AssistantAvatarActivity.idle,
+      };
+    }));
+  }
+
+  Future<void> _openAssistantSettings(int groupId) async {
+    final store = ref.read(assistantProfileStoreProvider);
+    final origin = ModalRoute.of(context);
+    bool ownsSession() =>
+        mounted &&
+        ref.read(currentGroupProvider)?.id == groupId &&
+        ref.read(assistantHomeGroupIdProvider) == groupId;
+    if (store == null ||
+        _openingAssistantSettings ||
+        origin?.isCurrent == false ||
+        !ownsSession()) {
+      return;
+    }
+    _openingAssistantSettings = true;
+    final messenger = ScaffoldMessenger.of(context);
+    final editor = ref.read(textControllerProvider);
+    final draft = editor.value;
+    final focus = ref.read(focusNodeProvider);
+    final platform = Theme.of(context).platform;
+    final mobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final restoreFocus =
+        focus.hasFocus && (!mobile || View.of(context).viewInsets.bottom > 0);
+    if (focus.hasFocus) focus.unfocus();
+    bool sameSurface() => ownsSession() && (origin?.isCurrent ?? true);
+    try {
+      final taskId = await showAssistantSettingsSheet(
+        context,
+        store: store,
+        canWrite: ownsSession,
+      );
+      if (taskId == null || !sameSurface()) return;
+      if (await ref.read(assistantTaskNavigatorProvider).openTask(taskId)) {
+        return;
+      }
+    } catch (_) {
+      // Leave the assistant open if the task target is unavailable.
+    } finally {
+      _openingAssistantSettings = false;
+      if (restoreFocus &&
+          sameSurface() &&
+          identical(ref.read(textControllerProvider), editor) &&
+          editor.text == draft.text) {
+        if (draft.selection.isValid) editor.selection = draft.selection;
+        focus.requestFocus();
+      }
+    }
+    if (sameSurface() && messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('暂时无法打开任务'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Future<void> _restoreTaskNotices() async {
+    await ref.read(inAppTaskNoticesProvider.notifier).reconcile();
+    if (!mounted) return;
+    await ref.read(personalTaskChatDeliveryProvider).restoreRecentResults();
+  }
 
   Future<void> _openNotification(int groupId) async {
     if (!mounted) return;
@@ -97,12 +231,29 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
     final selectedGroup = ref.watch(currentGroupProvider);
     final selectedGroupId = selectedGroup?.id;
+    final isAssistantHome = selectedGroupId != null &&
+        selectedGroup?.isLocal == true &&
+        selectedGroupId == ref.watch(assistantHomeGroupIdProvider);
+    final assistantActivity = isAssistantHome
+        ? _assistantActivity(selectedGroupId)
+        : AssistantAvatarActivity.idle;
+    final reactToAssistantActivity = isAssistantHome &&
+        isBootstrapReady &&
+        !isInitializing &&
+        ref.watch(chatReaderForegroundProvider) &&
+        ModalRoute.isCurrentOf(context) != false &&
+        _controlsOpacity.value >= .999;
+    if (isAssistantHome) {
+      ref.listen(modelPickerRequestProvider(selectedGroupId), (_, __) {
+        unawaited(_openAssistantSettings(selectedGroupId));
+      });
+    }
     final groupWithFiles = !isInitializing &&
             selectedGroupId != null &&
             selectedGroup?.isLocal == true &&
             ref.watch(conversationFilesProvider(selectedGroupId).select(
-                  (files) => files.valueOrNull?.isNotEmpty ?? false,
-                ))
+              (files) => files.valueOrNull?.isNotEmpty ?? false,
+            ))
         ? selectedGroupId
         : null;
     final unavailable = selectedGroup == null
@@ -149,6 +300,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         await ref
             .read(taskNotificationsProvider.notifier)
             .listenForTaps(_openNotification);
+        if (mounted) await _restoreTaskNotices();
       });
     }
 
@@ -212,7 +364,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                   _initialHistorySettled)
                                 ChatHistorySwipe(
                                   onOpen: wide ? null : _openHistory,
-                                  child: const ChatMessageList(),
+                                  child: ChatMessageList(
+                                    isAssistantHome: isAssistantHome,
+                                  ),
                                 )
                               else
                                 const ChatMessageListSkeleton(),
@@ -433,6 +587,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           },
                           onNewChatPressed:
                               ref.read(chatControllerProvider).createNewGroup,
+                          onAssistantSettingsPressed: isAssistantHome
+                              ? () => _openAssistantSettings(selectedGroupId)
+                              : null,
+                          assistantActivity: assistantActivity,
+                          reactToAssistantActivity: reactToAssistantActivity,
                           onConversationFilesPressed: groupWithFiles == null
                               ? null
                               : () => showConversationFiles(
@@ -489,6 +648,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     child:
                         PendingDecisionPanel(controlsOpacity: _controlsOpacity),
                   ),
+                  if (isBootstrapReady)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + spacing.xs,
+                      left: spacing.md,
+                      right: spacing.md,
+                      child: TaskNotificationBanner(
+                          controlsOpacity: _controlsOpacity),
+                    ),
                 ],
               )),
         ]),

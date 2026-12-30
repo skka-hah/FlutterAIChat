@@ -1,39 +1,35 @@
 import '../../models/chat_message.dart';
 import '../../models/personal_task.dart';
-import '../../models/session/turn_model_binding.dart';
 import '../../models/skill/bundled_skill.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/agent_run_manager.dart';
 import '../../services/personal_task_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
 
-/// Saves the approved plan under the identity of its conversation tool step.
+/// Saves a task under the identity of its conversation tool step.
 typedef PersonalTaskScheduler = Future<PersonalTask> Function({
   required String title,
   required String prompt,
   required DateTime runAt,
-  required TurnModelBinding model,
   required String requestId,
 });
 
-/// Prepares and saves a one-time, text-only AI task from a local conversation.
+/// Schedules a one-time, text-only AI task from the active local conversation.
 class CreatePersonalTaskToolHandler extends ToolHandler {
   CreatePersonalTaskToolHandler({
-    required Future<PersonalTaskModelChoice?> Function() modelChoice,
     required PersonalTaskScheduler schedule,
     required bool Function() ownsExecution,
-  })  : _modelChoice = modelChoice,
-        _schedule = schedule,
+  })  : _schedule = schedule,
         _ownsExecution = ownsExecution;
 
   static const name = 'create_personal_task';
 
-  final Future<PersonalTaskModelChoice?> Function() _modelChoice;
   final PersonalTaskScheduler _schedule;
   final bool Function() _ownsExecution;
 
@@ -51,8 +47,6 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
           chinese: _descriptionChinese,
         ),
         supportedPlatforms: ['android'],
-        requiresConfirmation: true,
-        requiresExplicitApproval: true,
         requiredPreinstalledSkillId: personalTaskSkillId,
         argumentSchema: ToolArgumentSchema(
           properties: {
@@ -116,58 +110,43 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         errorSummary: '请选择有效的未来时间，或明确安排立即执行',
       );
     }
-    PersonalTaskModelChoice? choice;
-    if (_ownsExecution()) {
-      try {
-        choice = await _modelChoice();
-      } catch (_) {
-        // Failure to resolve the model leaves no plan to confirm.
-      }
-    }
     if (!_ownsExecution()) {
       return ToolArgumentResolution.invalid(
         errorCode: 'personal_task_owner_unavailable',
         errorSummary: '当前对话已无法安排任务',
       );
     }
-    if (choice == null) {
-      return ToolArgumentResolution.invalid(
-        errorCode: 'personal_task_model_unavailable',
-        errorSummary: '请先配置可用的默认聊天模型',
-      );
-    }
     return ToolArgumentResolution.valid({
       'title': title.trim(),
       'prompt': prompt,
       'runAt': runAt.toUtc().toIso8601String(),
-      'modelLabel': choice.label,
-      'modelBinding': choice.binding.toJson(),
     });
   }
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) async {
     final requestId = context.callId;
-    if (!context.explicitlyConfirmed ||
-        requestId == null ||
-        requestId.isEmpty) {
-      return _failure('personal_task_confirmation_required', '请先确认这次任务计划');
-    }
-    if (!_ownsExecution()) {
+    final execution = context.localAgentExecution;
+    if (requestId == null ||
+        requestId.isEmpty ||
+        execution == null ||
+        execution.run.groupId != context.groupId ||
+        execution.run.turnId != execution.turnId ||
+        execution.run.phase != AgentRunPhase.running ||
+        execution.run.isCancellationRequested ||
+        !_ownsExecution()) {
       return _failure('personal_task_owner_unavailable', '当前对话已无法安排任务');
     }
     final arguments = context.arguments;
     final title = arguments['title'];
     final prompt = arguments['prompt'];
     final runAt = _parseTime(arguments['runAt']);
-    final model = TurnModelBinding.fromJson(arguments['modelBinding']);
     if (title is! String ||
         !_validTitle(title) ||
         prompt is! String ||
         !_validPrompt(prompt) ||
-        runAt == null ||
-        model == null) {
-      return _failure('invalid_personal_task_plan', '已确认的任务计划无效');
+        runAt == null) {
+      return _failure('invalid_personal_task_plan', '任务计划无效');
     }
     if (!runAt.add(PersonalTaskService.executionWindow).isAfter(context.now)) {
       return _failure('personal_task_window_expired', '任务执行窗口已过，请重新安排');
@@ -179,7 +158,6 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         title: title,
         prompt: prompt,
         runAt: runAt,
-        model: model,
         requestId: requestId,
       );
     } catch (_) {
@@ -190,6 +168,7 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
       toolName: name,
       status: ToolExecutionStatus.success,
       summary: acknowledged ? '个人任务已安排' : '个人任务已保存，等待系统确认',
+      // The chat card uses the receipt and reads instructions from the task.
       data: {
         'taskId': task.id,
         'title': task.title,
@@ -236,8 +215,9 @@ DateTime? _parseTime(Object? value) {
 }
 
 const _descriptionEnglish =
-    'Submit a one-time background AI task for confirmation. The user approves '
-    'the instructions, model and earliest start before the host saves the plan. '
-    'The result reports whether the scheduler acknowledged it.';
-const _descriptionChinese = '提交单次后台 AI 任务供用户确认。用户审核指令、模型和最早开始时间后，'
-    '宿主保存计划。结果会报告系统是否已确认排程。';
+    'Save and schedule one background AI task when the user explicitly asks '
+    'the app to do that work once. Use a separate call for each task. '
+    'Ask for missing timing or materials before scheduling. Recurrence is '
+    'unsupported. Each result reports whether Android acknowledged the schedule.';
+const _descriptionChinese = '用户明确要求应用在后台完成一次工作时，保存并安排这项 AI 任务。'
+    '多项任务分别调用。时间或必要材料缺失时先询问。当前仅支持单次任务。每条回执报告 Android 是否已确认排程。';

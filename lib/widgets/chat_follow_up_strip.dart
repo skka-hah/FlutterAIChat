@@ -7,10 +7,12 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat/send_message_request.dart';
+import '../providers/assistant_task_providers.dart';
 import '../providers/chat_providers.dart';
 import '../services/follow_up_dispatch_queue.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_spec.dart';
+import '../utils/logger.dart';
 import 'animations/action_mark.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_press_feedback.dart';
@@ -200,6 +202,14 @@ class _GroupQueueState extends ConsumerState<_GroupQueue> {
       // The planner may have claimed this row during a pointer gesture.
       if (!entry.canWithdraw) return;
       widget.queue.withdraw(entry);
+      final requestId = entry.request.assistantRequestId;
+      final assistant =
+          requestId == null ? null : ref.read(assistantTaskServiceProvider);
+      if (assistant != null) {
+        unawaited(assistant.markInterrupted(requestId!).catchError((Object _) {
+          Logger.w('AssistantTask', 'task.receipt_update_failed');
+        }));
+      }
     }
     final draft = ref.read(activeComposerDraftProvider);
     if (draft.text.text.isNotEmpty ||

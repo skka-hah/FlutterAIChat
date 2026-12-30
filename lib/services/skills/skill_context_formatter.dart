@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import '../../models/skill/invoked_skill_context.dart';
 import '../../models/skill/skill_catalog_entry.dart';
+import '../../models/skill/skill_read_cursor.dart';
 
 /// Formats planner-visible skill context with stable limits and metadata.
 class SkillContextFormatter {
@@ -10,7 +13,7 @@ class SkillContextFormatter {
 
   const SkillContextFormatter({
     this.maxCatalogItems = 20,
-    this.maxInstructionCharacters = 6000,
+    this.maxInstructionCharacters = SkillReadCursor.pageCharacters,
   });
 
   String formatCatalogReminder(List<SkillCatalogEntry> skills) {
@@ -61,15 +64,29 @@ class SkillContextFormatter {
     if (context.instructionBody.length <= limit) {
       return context;
     }
+    final end = SkillReadCursor.endOffset(context.instructionBody, 0, limit);
+    final cursor = context.readContinuation;
+    final originalLength =
+        context.originalInstructionLength ?? context.instructionBody.length;
     return InvokedSkillContext(
       skillId: context.skillId,
       name: context.name,
       qualifiedPath: context.qualifiedPath,
       baseDirectory: context.baseDirectory,
-      instructionBody: context.instructionBody.substring(0, limit),
+      instructionBody: context.instructionBody.substring(0, end),
       compatibility: context.compatibility,
       instructionBodyTruncated: true,
-      originalInstructionLength: context.instructionBody.length,
+      originalInstructionLength: originalLength,
+      readContinuation: cursor == null
+          ? null
+          : SkillReadCursor(
+              filePath: cursor.filePath,
+              characterOffset: cursor.characterOffset +
+                  (context.instructionBodyTruncated
+                      ? end - context.instructionBody.length
+                      : end),
+              contentHash: cursor.contentHash,
+            ),
     );
   }
 
@@ -91,8 +108,11 @@ class SkillContextFormatter {
       if (context.instructionBodyTruncated) ...[
         '',
         '[truncated] Skill instructions were shortened from ${context.originalInstructionLength ?? 'unknown'} characters for planner context.',
-        'If the remaining instructions matter, use Read with line offsets on '
-            '${context.baseDirectory}/SKILL.md.',
+        if (context.readContinuation case final cursor?)
+          'Continue reading the Skill instructions with Read using these arguments: '
+              '${jsonEncode(cursor.toJson())}. Follow each next Read until the body is complete.',
+        if (context.readContinuation == null)
+          'Read ${context.baseDirectory}/SKILL.md for the remaining instructions.',
       ],
       '</system-reminder>',
     ];

@@ -5,18 +5,23 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
+import 'package:ai_chat/pages/artifact_library_page.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_list_placement_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
+import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('conversation list', () {
@@ -523,6 +528,108 @@ void main() {
   });
 
   for (final persistent in [false, true]) {
+    testWidgets('drawer inbox opens a saved notice (persistent: $persistent)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(persistent ? 1200 : 320, 780);
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final storage = WebChatStorage(preferences);
+      final current = ChatGroup(title: '正在阅读');
+      current.id = await storage.insertGroup(current);
+      final background = ChatGroup(title: '调研资料');
+      final backgroundId =
+          background.id = await storage.insertGroup(background);
+      final turnId = await storage.insertTurn(ChatTurn(
+        groupId: backgroundId,
+        status: ChatTurnStatus.completed,
+        userInput: '核对调研资料目录',
+      ));
+      final messageId = await storage.insertMessage(
+        ChatMessage(
+          text: '调研目录已核对',
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          payloadJson: {'agentTurnId': turnId, 'isFinalAnswer': true},
+        ),
+        backgroundId,
+      );
+      final scope = ProviderContainer(overrides: [
+        databaseProvider.overrideWithValue(storage),
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        isBootstrapReadyProvider.overrideWithValue(true),
+        artifactLibraryAvailableProvider.overrideWithValue(true),
+      ]);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+      });
+      scope.read(groupsProvider.notifier).setGroups([current, background]);
+      scope.read(currentGroupProvider.notifier).state = current;
+      scope.read(inAppTaskNoticesProvider.notifier).record(InAppTaskNotice(
+            groupId: backgroundId,
+            turnId: turnId,
+            messageId: messageId,
+            kind: InAppTaskNoticeKind.chatCompleted,
+            createdAt: DateTime.now(),
+          ));
+      final scaffold = GlobalKey<ScaffoldState>();
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: persistent ? AppTheme.dark() : AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(persistent ? 1 : 2),
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            key: scaffold,
+            drawer: persistent ? null : const ChatDrawer(),
+            body: persistent
+                ? const SizedBox(
+                    width: 310, child: ChatDrawer(persistent: true))
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ));
+      if (!persistent) scaffold.currentState!.openDrawer();
+      await tester.pumpAndSettle();
+
+      final drawer = find.byType(ChatDrawer);
+      final inbox = find.descendant(of: drawer, matching: find.text('全部通知'));
+      final library = find.byTooltip(AppChatIcon.library.label);
+      final settings = find.byTooltip(AppChatIcon.settings.label);
+      expect(tester.renderObject<RenderParagraph>(inbox).didExceedMaxLines,
+          isFalse);
+      expect(
+          tester.getRect(inbox).right, lessThan(tester.getRect(library).left));
+      expect(tester.getRect(library).right,
+          lessThanOrEqualTo(tester.getRect(settings).left));
+      expect(tester.takeException(), isNull);
+      await tester.tap(inbox);
+      await tester.pumpAndSettle();
+
+      final list = find.byKey(const ValueKey('task-notification-list'));
+      final notice =
+          find.descendant(of: list, matching: find.text(background.title));
+      expect(scope.read(inAppTaskNoticesProvider).single.isRead, isFalse);
+      await tester.tap(notice);
+      await tester.pumpAndSettle();
+
+      expect(scaffold.currentState, isNotNull);
+      expect(scaffold.currentState!.isDrawerOpen, isFalse);
+      expect(
+          find.byKey(const ValueKey('task-notification-list')), findsNothing);
+      expect(scope.read(currentGroupProvider)?.id, backgroundId);
+      expect(scope.read(visibleMessagesProvider).single.id, messageId);
+      expect(scope.read(inAppTaskNoticesProvider).single.isRead, isTrue);
+      if (persistent) expect(inbox, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
         'drawer keeps settings at the bottom right (persistent: $persistent)',
         (tester) async {

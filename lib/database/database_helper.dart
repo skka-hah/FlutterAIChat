@@ -49,7 +49,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
       return await openDatabase(
         path,
-        version: 22,
+        version: 24,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) async {
@@ -102,6 +102,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           await _createSessionRuntimeMarkerTable(db);
           await _createMessageAttachmentsTable(db);
           await _createPersonalTasksTable(db);
+          await _createAssistantTaskTables(db);
           Logger.i(_tag, '数据库表创建成功');
         },
         onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -152,6 +153,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await _createSessionRuntimeMarkerTable(db);
             await _createMessageAttachmentsTable(db);
             await _createPersonalTasksTable(db);
+            await _createAssistantTaskTables(db);
             return;
           }
           if (oldVersion < 19) {
@@ -180,6 +182,13 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await db.execute(
                 'ALTER TABLE personal_tasks ADD COLUMN request_key TEXT');
             await _createPersonalTaskRequestIndex(db);
+          }
+          if (oldVersion >= 21 && oldVersion < 23) {
+            await db.execute('ALTER TABLE personal_tasks ADD COLUMN '
+                'result_turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL');
+          }
+          if (oldVersion < 24) {
+            await _createAssistantTaskTables(db);
           }
         },
       );
@@ -280,6 +289,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         result_group_id INTEGER UNIQUE,
         failure_code TEXT,
         request_key TEXT,
+        result_turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
         FOREIGN KEY (result_group_id) REFERENCES chat_groups (id) ON DELETE SET NULL
       )
     ''');
@@ -288,6 +298,47 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
   Future<void> _createPersonalTaskRequestIndex(Database db) => db.execute(
       'CREATE UNIQUE INDEX idx_personal_tasks_request ON personal_tasks(request_key)');
+
+  Future<void> _createAssistantTaskTables(Database db) async {
+    // A prior install can leave these tables present while the reported
+    // schema version is still below 24. Keep the saved homes and requests.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS assistant_home (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        group_id INTEGER NOT NULL UNIQUE
+          REFERENCES chat_groups(id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS assistant_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assistant_group_id INTEGER NOT NULL
+          REFERENCES assistant_home(group_id) ON DELETE CASCADE,
+        group_id INTEGER UNIQUE REFERENCES chat_groups(id) ON DELETE SET NULL,
+        title TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS assistant_task_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL REFERENCES assistant_tasks(id) ON DELETE CASCADE,
+        source_turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
+        source_step_id INTEGER UNIQUE
+          REFERENCES chat_turn_steps(id) ON DELETE SET NULL,
+        turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
+        prompt TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'interrupted'))
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_assistant_tasks_home
+      ON assistant_tasks(assistant_group_id)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_assistant_requests_task
+      ON assistant_task_requests(task_id, id)
+    ''');
+  }
 
   Future<void> _createSessionContextSnapshotTable(Database db) async {
     await db.execute('''
@@ -555,6 +606,37 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       ORDER BY t.group_id, t.created_at, t.id
     ''', [localAgentBackendId, ...unfinishedTurnStatuses]);
     return rows.map(ChatTurn.fromMap).toList();
+  }
+
+  @override
+  Future<int> commitCompactionContinuation(
+      int parentTurnId, ChatTurn continuation) async {
+    final db = await database;
+    return db.transaction((tx) async {
+      final rows = await tx.rawQuery('''
+        SELECT t.* FROM chat_turns t
+        JOIN chat_groups g ON g.id = t.group_id
+        WHERE t.id = ? AND t.group_id = ? AND t.status = ?
+          AND g.backend_id = ? AND g.backend_session_id IS NULL
+      ''', [
+        parentTurnId,
+        continuation.groupId,
+        ChatTurnStatus.running.name,
+        localAgentBackendId,
+      ]);
+      if (rows.isEmpty) {
+        throw StateError('Compaction parent is no longer running');
+      }
+      final parent = ChatTurn.fromMap(_decodeTurnMap(rows.single));
+      final completed = parent.completeForCompaction(DateTime.now());
+      await tx.update(
+        'chat_turns',
+        _encodeTurnMap(completed.toMap()),
+        where: 'id = ?',
+        whereArgs: [parentTurnId],
+      );
+      return insertTurn(continuation, transaction: tx);
+    });
   }
 
   @override
@@ -913,6 +995,24 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       Logger.e(_tag, '读取 event sequence 失败', e);
       rethrow;
     }
+  }
+
+  @override
+  Future<ChatEvent?> latestFinalAnswer(int groupId, int turnId) async {
+    final db = await database;
+    final rows = await db.query(
+      'chat_events',
+      where: 'group_id = ? AND turn_id = ? AND event_type = ? AND role = ?',
+      whereArgs: [
+        groupId,
+        turnId,
+        ChatEventType.finalAnswer.name,
+        MessageRole.assistant.name,
+      ],
+      orderBy: 'sequence DESC, id DESC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : ChatEvent.fromMap(rows.single);
   }
 
   @override

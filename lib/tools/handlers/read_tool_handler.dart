@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../models/chat_message.dart';
+import '../../models/skill/skill_read_cursor.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
@@ -48,9 +49,26 @@ class ReadToolHandler extends ToolHandler {
             'limit': ToolArgumentProperty.integer(
               description: 'Maximum number of lines to return for pagination.',
               localizedDescription: LocalizedToolText(
-                english:
-                    'Maximum number of lines to return for pagination.',
+                english: 'Maximum number of lines to return for pagination.',
                 chinese: '最多返回多少行，用于分页读取。',
+              ),
+            ),
+            SkillReadCursor.offsetArgument: ToolArgumentProperty.integer(
+              description:
+                  'For a Skill continuation, use the exact character offset supplied by the previous result.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'For a Skill continuation, use the exact character offset supplied by the previous result.',
+                chinese: '续读 Skill 时填写上一结果给出的字符偏移。',
+              ),
+            ),
+            SkillReadCursor.hashArgument: ToolArgumentProperty.string(
+              description:
+                  'For a Skill continuation, copy the file hash supplied by the previous result.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'For a Skill continuation, copy the file hash supplied by the previous result.',
+                chinese: '续读 Skill 时填写上一结果给出的文件校验值。',
               ),
             ),
           },
@@ -75,6 +93,23 @@ class ReadToolHandler extends ToolHandler {
 
     final offset = rawArguments['offset'];
     final limit = rawArguments['limit'];
+    final characterOffset = rawArguments[SkillReadCursor.offsetArgument];
+    final hash = rawArguments[SkillReadCursor.hashArgument];
+    if ((characterOffset != null && characterOffset != 0) ||
+        (hash != null && hash != '')) {
+      final cursor = SkillReadCursor.tryFromJson({
+        'file_path': filePath.trim(),
+        SkillReadCursor.offsetArgument: characterOffset,
+        SkillReadCursor.hashArgument: hash,
+      });
+      if (cursor == null) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_skill_read_cursor',
+          errorSummary: 'Read failed: copy the Skill continuation arguments',
+        );
+      }
+      return ToolArgumentResolution.valid(cursor.toJson());
+    }
     return ToolArgumentResolution.valid({
       'file_path': filePath.trim(),
       'offset': offset is num ? offset.toInt().clamp(0, 1 << 31) : 0,
@@ -104,6 +139,26 @@ class ReadToolHandler extends ToolHandler {
         status: ToolExecutionStatus.failure,
         summary: 'Read failed: invalid file path',
         errorMessage: resolution.errorCode ?? 'invalid_file_path',
+      );
+    }
+
+    final filePath = resolution.agentPath!;
+    if (!await fileTools.readAccess(context.currentTurnEvents)(filePath)) {
+      return const ToolResult(
+        toolName: 'Read',
+        status: ToolExecutionStatus.failure,
+        summary: 'Read failed: Skill file access unavailable',
+        errorMessage: 'skill_file_access_denied',
+      );
+    }
+    final cursor = SkillReadCursor.tryFromJson(context.arguments);
+    if (cursor != null &&
+        !(filePath.startsWith('/skills/') && filePath.endsWith('/SKILL.md'))) {
+      return const ToolResult(
+        toolName: 'Read',
+        status: ToolExecutionStatus.failure,
+        summary: 'Read failed: Skill continuation file required',
+        errorMessage: 'invalid_skill_read_cursor',
       );
     }
 
@@ -154,6 +209,39 @@ class ReadToolHandler extends ToolHandler {
       );
     }
 
+    if (cursor != null) {
+      final offset = cursor.characterOffset;
+      if (offset >= text.length ||
+          !SkillReadCursor.isCharacterBoundary(text, offset) ||
+          SkillReadCursor.hash(text) != cursor.contentHash) {
+        return const ToolResult(
+          toolName: 'Read',
+          status: ToolExecutionStatus.failure,
+          summary: 'Read failed: original Skill file has changed',
+          errorMessage: 'stale_skill_read_cursor',
+        );
+      }
+      final end = SkillReadCursor.endOffset(
+          text, offset, SkillReadCursor.pageCharacters);
+      guard.markRead(filePath: filePath, version: version);
+      return ToolResult(
+        toolName: 'Read',
+        status: ToolExecutionStatus.success,
+        summary: '已读取 Skill 指令分页',
+        data: {
+          'filePath': filePath,
+          'content': text.substring(offset, end),
+          'characterOffset': offset,
+          if (end < text.length)
+            SkillReadCursor.payloadKey: SkillReadCursor(
+              filePath: filePath,
+              characterOffset: end,
+              contentHash: cursor.contentHash,
+            ).toJson(),
+        },
+      );
+    }
+
     final lines = const LineSplitter().convert(text);
     final offset = context.arguments['offset'] as int? ?? 0;
     final limit = context.arguments['limit'] as int?;
@@ -188,7 +276,6 @@ class ReadToolHandler extends ToolHandler {
       },
     );
   }
-
 
   bool _looksBinary(List<int> bytes) {
     for (final byte in bytes.take(512)) {

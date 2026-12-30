@@ -1,11 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../../models/skill/bundled_skill.dart';
 import '../../models/skill/skill_catalog_entry.dart';
 import '../../services/skills/github_skill_source_resolver.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
-import '../animations/action_mark.dart';
 import '../shared/app_compact_switch.dart';
 import '../shared/app_fields.dart';
 import 'settings_row.dart';
@@ -42,7 +44,8 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
   late List<SkillCatalogEntry> _skills = widget.skills;
   final _controller = TextEditingController();
   final _focus = FocusNode();
-  String? _changing;
+  final _pending = <String, bool>{};
+  bool _saving = false;
   String? _error;
   bool _editing = false;
 
@@ -68,19 +71,50 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
     }
   }
 
-  Future<void> _toggle(SkillCatalogEntry skill, bool enabled) async {
-    if (_changing != null) return;
+  bool _enabled(SkillCatalogEntry skill) =>
+      skill.isPreinstalled || (_pending[skill.id] ?? skill.isEnabled);
+
+  void _toggle(SkillCatalogEntry skill, bool enabled) {
+    if (skill.isPreinstalled) return;
     setState(() {
-      _changing = skill.id;
+      _pending[skill.id] = enabled;
       _error = null;
     });
+    unawaited(_saveChanges());
+  }
+
+  Future<void> _saveChanges() async {
+    if (_saving) return;
+    _saving = true;
+    final onToggle = widget.onToggle;
     try {
-      final refreshed = await widget.onToggle(skill.id, enabled);
-      if (mounted) setState(() => _skills = refreshed);
-    } catch (_) {
-      if (mounted) setState(() => _error = '未能更新 Skill，请重试。');
+      while (_pending.isNotEmpty) {
+        final change = _pending.entries.first;
+        List<SkillCatalogEntry>? refreshed;
+        try {
+          refreshed = await onToggle(change.key, change.value);
+        } catch (_) {
+          // A failed write restores the last saved value below.
+        }
+        void settle() {
+          if (_pending[change.key] == change.value) {
+            _pending.remove(change.key);
+          }
+          if (refreshed case final saved?) {
+            _skills = saved;
+          } else {
+            _error = '未能更新 Skill，请重试。';
+          }
+        }
+
+        if (mounted) {
+          setState(settle);
+        } else {
+          settle();
+        }
+      }
     } finally {
-      if (mounted) setState(() => _changing = null);
+      _saving = false;
     }
   }
 
@@ -114,7 +148,7 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final recent = _publicUrl(widget.initialUrl);
-    final enabled = _skills.where((s) => s.isEnabled).length;
+    final enabled = _skills.where(_enabled).length;
     final radius = BorderRadius.circular(spec.core.radius.lg);
     return PopScope<String>(
       canPop: !_editing,
@@ -176,7 +210,7 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
                       title: '从 GitHub 安装',
                       leading: const Icon(Icons.add_rounded),
                       trailing: const SizedBox.shrink(),
-                      onTap: _changing == null ? () => _edit(true) : null,
+                      onTap: () => _edit(true),
                     ),
                   ),
                 SizedBox(height: gap.lg),
@@ -184,49 +218,65 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
                   Center(
                       child: Text('还没有安装 Skill', style: context.captionStyle))
                 else ...[
-                  Row(children: [
-                    Expanded(child: Text('已安装', style: context.sectionTitle)),
-                    Flexible(
-                        child: Text('已启用 $enabled / ${_skills.length}',
-                            style: context.captionStyle)),
-                  ]),
+                  Wrap(
+                    spacing: gap.sm,
+                    runSpacing: gap.xxs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('已安装', style: context.sectionTitle),
+                      Text('已启用 $enabled / ${_skills.length}',
+                          style: context.captionStyle),
+                    ],
+                  ),
                   SizedBox(height: gap.xs),
-                  if (_error != null)
-                    Semantics(
-                        liveRegion: true,
-                        child: Text(_error!,
-                            style: context.uiType(13,
-                                color: spec.semantic.state.error))),
                   Material(
                     color: spec.structuredSurface.withValues(alpha: .68),
                     borderRadius: radius,
                     clipBehavior: Clip.antiAlias,
                     child: Column(children: [
                       for (final skill in _skills)
-                        SettingsRow.toggle(
-                          title: skill.name,
-                          subtitle: [
-                            if (skill.isPreinstalled) '预装',
-                            if (skill.userInvocable && !skill.modelInvocable)
-                              '仅手动调用',
-                            skill.description,
-                          ].join(' · '),
-                          leading: _changing == skill.id
-                              ? const ActionMark(
-                                  glyph: ActionGlyph.skill, running: true)
-                              : null,
-                          trailing: AppCompactSwitch(
-                            key: ValueKey('skill-toggle-${skill.id}'),
-                            value: skill.isEnabled,
-                            onChanged: _changing == null
-                                ? (value) => _toggle(skill, value)
-                                : null,
-                          ),
-                        ),
+                        KeyedSubtree(
+                          key: ValueKey(skill.id),
+                          child: _skillRow(context, skill),
+                        )
                     ]),
                   ),
+                  if (_error case final message?) ...[
+                    SizedBox(height: gap.xs),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(message,
+                          style: context.uiType(13,
+                              color: spec.semantic.state.error)),
+                    ),
+                  ],
                 ],
               ],
+      ),
+    );
+  }
+
+  Widget _skillRow(BuildContext context, SkillCatalogEntry skill) {
+    final subtitle = [
+      if (skill.userInvocable && !skill.modelInvocable) '仅手动调用',
+      skill.description,
+    ].join(' · ');
+    if (skill.isPreinstalled) {
+      final bundled =
+          bundledSkills.where((item) => item.id == skill.id).firstOrNull;
+      return SettingsRow(
+        title: bundled?.title ?? skill.name,
+        subtitle: subtitle,
+        trailing: Text('预装', style: context.captionStyle),
+      );
+    }
+    return SettingsRow.toggle(
+      title: skill.name,
+      subtitle: subtitle,
+      trailing: AppCompactSwitch(
+        key: ValueKey('skill-toggle-${skill.id}'),
+        value: _enabled(skill),
+        onChanged: (value) => _toggle(skill, value),
       ),
     );
   }

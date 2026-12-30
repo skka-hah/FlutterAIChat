@@ -1,3 +1,4 @@
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
@@ -8,9 +9,13 @@ import 'package:flutter/material.dart';
 class UserAnchorBubble extends StatelessWidget {
   final String text;
 
+  /// Optional provenance visible above the message body.
+  final String? originLabel;
+
   const UserAnchorBubble({
     super.key,
     required this.text,
+    this.originLabel,
   });
 
   @override
@@ -19,6 +24,13 @@ class UserAnchorBubble extends StatelessWidget {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
 
+    final label = originLabel;
+    final body = Text(text,
+        style: AppTypography.documentStyle(
+            context: context,
+            color: colors.primaryText,
+            fontSize: 15,
+            height: 23 / 15));
     return LayoutBuilder(builder: (context, box) {
       return Align(
         alignment: Alignment.centerRight,
@@ -31,12 +43,24 @@ class UserAnchorBubble extends StatelessWidget {
             color: colors.userBubbleSurface,
             borderRadius: BorderRadius.circular(radius.lg + spacing.xxs),
           ),
-          child: Text(text,
-              style: AppTypography.documentStyle(
-                  context: context,
-                  color: colors.primaryText,
-                  fontSize: 15,
-                  height: 23 / 15)),
+          child: label == null
+              ? body
+              : MergeSemantics(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: spacing.xxs,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.uiType(13, color: colors.secondaryText),
+                      ),
+                      body,
+                    ],
+                  ),
+                ),
         ),
       );
     });

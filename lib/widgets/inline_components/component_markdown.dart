@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:ai_chat/models/chat/answer_component_syntax.dart';
+import 'package:ai_chat/models/chat/answer_math_block_syntax.dart';
+import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/inline_components/inline_document.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -7,45 +10,9 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../animations/action_mark.dart';
 import '../markdown/callout_block_syntax.dart';
-import '../markdown/math_block_syntax.dart';
 import 'inline_view.dart';
 
-/// Recognize dedicated top-level fences. Markdown owns code, quotes and lists.
-class ComponentSyntax extends md.BlockSyntax {
-  const ComponentSyntax();
-  static final _opening = RegExp(r'^ {0,3}(```|~~~)[ \t]*component[ \t]*$');
-
-  @override
-  RegExp get pattern => _opening;
-
-  @override
-  bool canParse(md.BlockParser parser) =>
-      parser.parentSyntax == null && super.canParse(parser);
-
-  @override
-  md.Node parse(md.BlockParser parser) {
-    final marker = pattern.firstMatch(parser.current.content)![1]!;
-    final start = parser.lines.indexOf(parser.current);
-    final block = md.Element.empty('inline-component');
-    block.attributes['line'] = start.toString();
-    parser.advance();
-    final lines = <String>[];
-    while (!parser.isDone) {
-      final line = parser.current.content;
-      parser.advance();
-      if (line.trim() == marker) {
-        block.attributes['closed'] = 'true';
-        break;
-      }
-      lines.add(line);
-    }
-    block.attributes['source'] = lines.join('\n');
-    block.attributes['length'] =
-        (lines.length + (block.attributes.containsKey('closed') ? 2 : 1))
-            .toString();
-    return block;
-  }
-}
+export 'package:ai_chat/models/chat/answer_component_syntax.dart';
 
 /// Keep identical neighboring blocks independent across streamed text appends.
 class ComponentBuilder extends MarkdownElementBuilder {
@@ -60,7 +27,7 @@ class ComponentBuilder extends MarkdownElementBuilder {
   Widget visitElementAfter(md.Element element, TextStyle? preferredStyle) {
     final source = element.attributes['source']!;
     if (element.attributes['closed'] != 'true') {
-      return const _UnfinishedComponent();
+      return const PendingAnswerBlock();
     }
     return InlineView(
         key: ValueKey((element.attributes['line'], source)),
@@ -81,8 +48,9 @@ class ComponentPhase extends InheritedWidget {
       streaming != oldWidget.streaming;
 }
 
-class _UnfinishedComponent extends StatelessWidget {
-  const _UnfinishedComponent();
+/// Indicates a streamed fence that has not received its closing delimiter.
+class PendingAnswerBlock extends StatelessWidget {
+  const PendingAnswerBlock({super.key});
   @override
   Widget build(BuildContext context) {
     final phase = context.dependOnInheritedWidgetOfExactType<ComponentPhase>();
@@ -98,32 +66,52 @@ class _UnfinishedComponent extends StatelessWidget {
   }
 }
 
-/// Preserve prose and example fences exactly, replacing only real components.
-String readableAnswer(String text) {
-  if (!text.contains('component')) return text;
+/// Preserve prose and examples, replacing rendered blocks with readable text.
+String readableAnswer(String text,
+    {bool components = true, Map<int, ResolvedAnswerMedia>? mediaByLine}) {
+  final hasComponent = components && text.contains('component');
+  final hasMedia = mediaByLine != null && text.contains(answerMediaFence);
+  if (!hasComponent && !hasMedia) {
+    return text;
+  }
   final lines = const LineSplitter().convert(text);
   final document = md.Document(
     extensionSet: md.ExtensionSet.gitHubFlavored,
-    blockSyntaxes: const [
-      ComponentSyntax(),
-      MathBlockSyntax(),
-      CalloutBlockSyntax()
+    blockSyntaxes: [
+      if (components) const ComponentSyntax(),
+      if (hasMedia) const AnswerMediaSyntax(),
+      const MathBlockSyntax(),
+      const CalloutBlockSyntax(),
     ],
   );
   final nodes = document.parseLines(lines);
   var changed = false;
   for (final node in nodes.reversed.whereType<md.Element>()) {
-    if (node.tag != 'inline-component') continue;
+    if (node.tag != 'inline-component' && node.tag != answerMediaFence) {
+      continue;
+    }
     final start = int.parse(node.attributes['line']!);
     final length = int.parse(node.attributes['length']!);
     final source = node.attributes['source']!;
-    final description = node.attributes['closed'] == 'true'
-        ? InlineDocument.parse(source)?.text
-        : null;
-    lines.replaceRange(start, start + length, [
-      description ?? InlineDocument.fallback(source),
-    ]);
+    final closed = node.attributes['closed'] == 'true';
+    final description = node.tag == answerMediaFence
+        ? _readableMedia(closed ? AnswerMediaReference.parse(source) : null,
+            closed ? (mediaByLine?[start]) : null)
+        : (closed ? InlineDocument.parse(source)?.text : null) ??
+            InlineDocument.fallback(source);
+    lines.replaceRange(start, start + length, [description]);
     changed = true;
   }
   return changed ? lines.join('\n') : text;
+}
+
+String _readableMedia(
+    AnswerMediaReference? reference, ResolvedAnswerMedia? media) {
+  if (reference == null) return '媒体内容不可用';
+  final caption = reference.caption;
+  return switch (media) {
+    ResolvedAnswerPhoto(:final url) =>
+      '$caption\n图片来源：[${Uri.parse(url).host}](<$url>)',
+    _ => caption,
+  };
 }

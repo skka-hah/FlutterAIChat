@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../models/chat_message.dart';
 import '../../models/tool/tool_invocation.dart';
-import '../../services/personal_task_service.dart';
 import '../../services/workspace/workspace_display_path.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
@@ -14,12 +13,15 @@ import '../animations/tool_action_glyph.dart';
 import '../interaction/decision_submission.dart';
 import '../shared/app_bottom_sheet.dart';
 
+const _personalityToolName = 'update_assistant_personality';
+
 /// Authorization choices for the current page of the decision panel.
 /// Presentation paths never replace the original invocation target.
 class ToolConfirmationBottomBar extends StatefulWidget {
   const ToolConfirmationBottomBar({
     super.key,
     this.submission,
+    this.onApprovalPointerDown,
     required ChatMessage message,
     required ToolInvocation invocation,
     this.onContinue,
@@ -34,6 +36,7 @@ class ToolConfirmationBottomBar extends StatefulWidget {
   const ToolConfirmationBottomBar.backend({
     super.key,
     this.submission,
+    this.onApprovalPointerDown,
     required String toolName,
     required String summary,
     required this.onContinue,
@@ -46,6 +49,9 @@ class ToolConfirmationBottomBar extends StatefulWidget {
 
   /// Retain progress when the enclosing panel changes page or closes.
   final DecisionSubmission? submission;
+
+  /// Applied only to permission-granting buttons, never to refusal or browsing.
+  final ValueChanged<PointerDownEvent>? onApprovalPointerDown;
 
   final ChatMessage? _message;
   final ToolInvocation? _invocation;
@@ -80,13 +86,14 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
     final invocation = widget._invocation;
     final name = widget._toolName ?? invocation!.toolName;
     final title = resolveToolDisplayName(name);
-    final creation = switch (invocation?.toolName.trim()) {
-      'create_skill' => _CreationKind.skill,
-      'create_personal_task' => _CreationKind.task,
-      _ => null,
-    };
-    final review = creation?.readReview(invocation!.arguments);
-    final canApprove = creation == null || review != null;
+    final isSkill = invocation?.toolName.trim() == 'create_skill';
+    final isDelete = invocation?.toolName.trim() == 'Delete';
+    final isPersonality = invocation?.toolName.trim() == _personalityToolName;
+    final review = isSkill ? _readSkillReview(invocation!.arguments) : null;
+    final personality =
+        isPersonality ? _readPersonalityReview(invocation!.arguments) : null;
+    final canApprove =
+        (!isSkill || review != null) && (!isPersonality || personality != null);
     final invocationSummary = invocation?.summary.trim();
     final summary = widget._summary ??
         displayToolPathReferences(
@@ -126,14 +133,20 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         if (review != null) ...[
           SizedBox(height: gap.md),
           _CreationReviewPanel(review: review, enabled: !_submitting),
+        ] else if (personality != null) ...[
+          SizedBox(height: gap.md),
+          _PersonalityReviewPanel(text: personality),
         ] else if (!canApprove) ...[
           SizedBox(height: gap.md),
           const DecisionError('提案内容不完整。拒绝后可请助手重新生成。'),
-        ] else if (summary.isNotEmpty) ...[
+        ] else if (!isDelete && summary.isNotEmpty) ...[
           SizedBox(height: gap.md),
           Text(summary, style: context.uiType(15, color: spec.secondaryText)),
         ],
-        if (creation == null && path.isNotEmpty && !summary.contains(path)) ...[
+        if (!isSkill &&
+            !isPersonality &&
+            path.isNotEmpty &&
+            (isDelete || !summary.contains(path))) ...[
           SizedBox(height: gap.md),
           Container(
             padding: EdgeInsets.all(gap.md),
@@ -145,7 +158,13 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
                 Text(path, style: context.uiType(14, weight: FontWeight.w500)),
           ),
         ],
-        SizedBox(height: review == null ? gap.xl : gap.sm),
+        if (isDelete) ...[
+          SizedBox(height: gap.sm),
+          Text('将永久删除此路径。若目标是目录，其中的内容也会删除。',
+              style: context.uiType(14, color: spec.secondaryText)),
+        ],
+        SizedBox(
+            height: review == null && personality == null ? gap.xl : gap.sm),
         if (_submission.error case final error?) DecisionError(error),
         OverflowBar(
           alignment: MainAxisAlignment.end,
@@ -157,13 +176,24 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
               onPressed: _action(widget.onCancel),
               child: const Text('拒绝'),
             ),
-            FilledButton(
-              onPressed: canApprove ? _action(widget.onContinue) : null,
-              child: Text(creation?.approvalLabel ?? '仅本次允许'),
+            Listener(
+              onPointerDown: widget.onApprovalPointerDown,
+              child: FilledButton(
+                onPressed: canApprove ? _action(widget.onContinue) : null,
+                child: Text(switch (invocation?.toolName.trim()) {
+                  'create_skill' => '确认创建',
+                  'Delete' => '确认删除',
+                  _personalityToolName =>
+                    personality?.isEmpty == true ? '确认清空' : '确认保存',
+                  _ => '仅本次允许',
+                }),
+              ),
             ),
           ],
         ),
-        if (creation == null &&
+        if (!isSkill &&
+            !isDelete &&
+            !isPersonality &&
             invocation != null &&
             widget.onContinueAndTrust != null) ...[
           SizedBox(height: gap.md),
@@ -171,11 +201,14 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
           SizedBox(height: gap.xxs),
           Semantics(
             hint: '以后在其他对话中也会自动执行此工具，可在设置撤销',
-            child: TextButton(
-              onPressed: _action(widget.onContinueAndTrust),
-              child: Text('始终允许「$title」',
-                  textAlign: TextAlign.center,
-                  style: context.uiType(13, color: spec.secondaryText)),
+            child: Listener(
+              onPointerDown: widget.onApprovalPointerDown,
+              child: TextButton(
+                onPressed: _action(widget.onContinueAndTrust),
+                child: Text('始终允许「$title」',
+                    textAlign: TextAlign.center,
+                    style: context.uiType(13, color: spec.secondaryText)),
+              ),
             ),
           ),
         ],
@@ -190,72 +223,58 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
   }
 }
 
-enum _CreationKind {
-  skill('name', 'instructions', '确认创建', '查看完整指令', 'Skill 指令'),
-  task('title', 'prompt', '确认安排', '查看完整任务', '任务内容');
+typedef _SkillReview = ({String title, String description, String content});
 
-  const _CreationKind(this.titleKey, this.contentKey, this.approvalLabel,
-      this.previewLabel, this.contentLabel);
-
-  final String titleKey;
-  final String contentKey;
-  final String approvalLabel;
-  final String previewLabel;
-  final String contentLabel;
-
-  _CreationReview? readReview(Map<String, dynamic> arguments) {
-    final title = _nonEmptyString(arguments[titleKey]);
-    final content = _nonEmptyString(arguments[contentKey]);
-    if (title == null || content == null) return null;
-    switch (this) {
-      case _CreationKind.skill:
-        final description = _nonEmptyString(arguments['description']);
-        if (description == null) return null;
-        return (
-          kind: this,
-          title: title,
-          subtitle: description,
-          modelLabel: null,
-          content: content,
-        );
-      case _CreationKind.task:
-        final runAt = _nonEmptyString(arguments['runAt']);
-        final instant = runAt == null ? null : DateTime.tryParse(runAt);
-        if (instant == null || !instant.isUtc) return null;
-        final local = instant.toLocal();
-        final iso = local.toIso8601String().replaceFirst('T', ' ');
-        final localTime =
-            switch ((local.second, local.millisecond, local.microsecond)) {
-          (0, 0, 0) => iso.substring(0, iso.lastIndexOf(':')),
-          (_, 0, 0) => iso.substring(0, iso.indexOf('.')),
-          _ => iso,
-        };
-        return (
-          kind: this,
-          title: title,
-          subtitle: localTime,
-          modelLabel: _nonEmptyString(arguments['modelLabel']),
-          content: content,
-        );
-    }
-  }
-
-  static String? _nonEmptyString(Object? value) =>
-      value is String && value.trim().isNotEmpty ? value : null;
+_SkillReview? _readSkillReview(Map<String, dynamic> arguments) {
+  final title = _nonEmptyString(arguments['name']);
+  final description = _nonEmptyString(arguments['description']);
+  final content = _nonEmptyString(arguments['instructions']);
+  if (title == null || description == null || content == null) return null;
+  return (title: title, description: description, content: content);
 }
 
-typedef _CreationReview = ({
-  _CreationKind kind,
-  String title,
-  String subtitle,
-  String? modelLabel,
-  String content,
-});
+String? _nonEmptyString(Object? value) =>
+    value is String && value.trim().isNotEmpty ? value : null;
+
+String? _readPersonalityReview(Map<String, dynamic> arguments) {
+  final text = arguments['text'];
+  final revision = _nonEmptyString(arguments['expectedRevision']);
+  return text is String && revision != null ? text : null;
+}
+
+class _PersonalityReviewPanel extends StatelessWidget {
+  const _PersonalityReviewPanel({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    if (text.isEmpty) {
+      return Text('保存后将清空性格描述。',
+          style: context.uiType(15, color: spec.secondaryText));
+    }
+    return Container(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .26),
+      decoration: BoxDecoration(
+        color: spec.structuredSurface,
+        borderRadius: BorderRadius.circular(spec.core.radius.md),
+      ),
+      child: SingleChildScrollView(
+        key: const ValueKey('assistant-personality-review'),
+        primary: false,
+        padding: EdgeInsets.all(spec.core.spacing.md),
+        child: SelectableText(text, style: context.uiType(15)),
+      ),
+    );
+  }
+}
 
 class _CreationReviewPanel extends StatelessWidget {
   const _CreationReviewPanel({required this.review, required this.enabled});
 
-  final _CreationReview review;
+  final _SkillReview review;
   final bool enabled;
 
   Future<void> _openPreview(BuildContext context) async {
@@ -264,14 +283,16 @@ class _CreationReviewPanel extends StatelessWidget {
     await showAppBottomSheet<void>(
       context: context,
       mode: AppBottomSheetMode.fixed80,
-      title: review.kind.contentLabel,
+      title: 'Skill 指令',
       body: Builder(builder: (context) {
         return ListView(
           padding: EdgeInsets.fromLTRB(gap.xl, gap.xs, gap.xl, gap.xl),
           children: [
             SelectableText(review.title, style: context.sectionTitle),
             SizedBox(height: gap.sm),
-            _CreationReviewOverview(review: review),
+            SelectableText(review.description,
+                style: context.uiType(14,
+                    color: context.appThemeSpec.secondaryText)),
             SizedBox(height: gap.lg),
             Divider(height: 1, color: context.appThemeSpec.divider),
             SizedBox(height: gap.lg),
@@ -294,53 +315,14 @@ class _CreationReviewPanel extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: context.sectionTitle),
         SizedBox(height: gap.xxs),
-        _CreationReviewOverview(review: review, compact: true),
-        if (review.kind == _CreationKind.task) ...[
-          SizedBox(height: gap.sm),
-          Text(review.content,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.uiType(14, color: spec.secondaryText)),
-        ],
+        Text(review.description,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.uiType(14, color: spec.secondaryText)),
         TextButton(
           onPressed: enabled ? () => _openPreview(context) : null,
-          child: Text(review.kind.previewLabel),
+          child: const Text('查看完整指令'),
         ),
-      ],
-    );
-  }
-}
-
-class _CreationReviewOverview extends StatelessWidget {
-  const _CreationReviewOverview({required this.review, this.compact = false});
-
-  final _CreationReview review;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final spec = context.appThemeSpec;
-    final style = context.uiType(14, color: spec.secondaryText);
-    if (review.kind == _CreationKind.skill) {
-      return compact
-          ? Text(review.subtitle,
-              maxLines: 2, overflow: TextOverflow.ellipsis, style: style)
-          : SelectableText(review.subtitle, style: style);
-    }
-    final modelLabel = review.modelLabel;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('${review.subtitle}（本机时间）', style: style),
-        Text(
-          '可在计划时间后的 ${PersonalTaskService.executionWindow.inMinutes} 分钟内启动',
-          style: style,
-        ),
-        if (modelLabel != null)
-          Text('执行模型 $modelLabel',
-              maxLines: compact ? 2 : null,
-              overflow: compact ? TextOverflow.ellipsis : null,
-              style: style),
       ],
     );
   }

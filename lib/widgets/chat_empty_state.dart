@@ -5,6 +5,7 @@ import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 
 import 'animations/welcome_art.dart';
+import 'assistant_avatar.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_surface.dart';
 
@@ -15,6 +16,7 @@ const _starters = [
   (label: '比较', prompt: '帮我比较以下选项的优缺点。\n'),
   (label: '计划', prompt: '帮我制定一个分步计划，我的目标是'),
 ];
+const _assistantStarter = (label: '交办任务', prompt: '帮我安排一项任务：');
 
 /// Calm empty state shown before the conversation begins.
 class ChatEmptyState extends StatefulWidget {
@@ -23,6 +25,9 @@ class ChatEmptyState extends StatefulWidget {
 
   /// Inserts a starter into an empty draft. Null hides the whole welcome group.
   final ValueChanged<String>? onSuggestionSelected;
+
+  /// The display name when this conversation belongs to the assistant.
+  final String? assistantName;
 
   /// Whether a local model must be configured before chatting.
   final bool showModelSetupCallout;
@@ -34,6 +39,7 @@ class ChatEmptyState extends StatefulWidget {
     super.key,
     this.insets = EdgeInsets.zero,
     this.onSuggestionSelected,
+    this.assistantName,
     this.showModelSetupCallout = false,
     this.onConfigureModel,
   });
@@ -42,37 +48,81 @@ class ChatEmptyState extends StatefulWidget {
   State<ChatEmptyState> createState() => _ChatEmptyStateState();
 }
 
-class _ChatEmptyStateState extends State<ChatEmptyState> {
+class _ChatEmptyStateState extends State<ChatEmptyState>
+    with SingleTickerProviderStateMixin {
+  static const _assistantAvatarSize = 152.0;
+
   // Capture local time once. Typing, rebuilding or passing noon should not
   // replace a scene while the user is thinking about the first message.
   final _scene = WelcomeScene.at(DateTime.now());
   bool _skipEntrance = false;
+  bool get _visible => widget.onSuggestionSelected != null;
+  late final AnimationController _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _opacity = AnimationController(vsync: this, value: _visible ? 1 : 0)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed) setState(() {});
+      });
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) _skipEntrance = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _skipEntrance = true;
+      _opacity.value = _visible ? 1 : 0;
+    }
   }
 
   @override
   void didUpdateWidget(ChatEmptyState oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.onSuggestionSelected == null ||
-        oldWidget.onSuggestionSelected == null ||
-        widget.showModelSetupCallout ||
-        oldWidget.showModelSetupCallout) {
+    if (widget.showModelSetupCallout || oldWidget.showModelSetupCallout) {
       _skipEntrance = true;
+      _opacity.value = _visible ? 1 : 0;
+      return;
+    }
+    if (_visible == (oldWidget.onSuggestionSelected != null)) return;
+    // Reverse from the current opacity if the draft changes mid-fade.
+    final motion = Theme.of(context).extension<AppThemeSpec>()!.core.motion;
+    if (_visible) {
+      _skipEntrance = true;
+      _opacity.duration = context.motionDuration(motion.quick);
+      _opacity.animateTo(1, curve: motion.easeOut);
+    } else {
+      _opacity.duration = context.motionDuration(motion.instant);
+      _opacity.animateBack(0, curve: motion.easeIn);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.showModelSetupCallout && widget.onSuggestionSelected == null) {
+    if (!widget.showModelSetupCallout && !_visible && _opacity.isDismissed) {
       return const SizedBox.shrink();
     }
-    return Padding(
+    final content = Padding(
       padding: widget.insets,
       child: LayoutBuilder(builder: _welcome),
+    );
+    if (widget.showModelSetupCallout) return content;
+    return ExcludeFocus(
+      excluding: !_visible,
+      child: ExcludeSemantics(
+        excluding: !_visible,
+        child: IgnorePointer(
+          ignoring: !_visible,
+          child: FadeTransition(opacity: _opacity, child: content),
+        ),
+      ),
     );
   }
 
@@ -81,13 +131,18 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
     final onSelect = widget.onSuggestionSelected;
+    final assistantName = widget.assistantName;
+    final starters =
+        assistantName == null ? _starters : const [_assistantStarter];
     final titleStyle = AppTypography.welcomeStyle(
       context,
       color: colors.primaryText,
     );
     // Give the greeting and shortcuts priority when the keyboard takes space.
+    final artHeight =
+        assistantName == null ? WelcomeArt.extent.height : _assistantAvatarSize;
     final room = available.maxHeight >=
-        WelcomeArt.extent.height +
+        artHeight +
             spacing.xs +
             2 * spacing.md +
             spacing.xl +
@@ -157,7 +212,7 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
                 Semantics(
                   header: true,
                   child: Text(
-                    '今天想聊点什么？',
+                    assistantName == null ? '今天想聊点什么？' : '我是$assistantName',
                     textAlign: TextAlign.center,
                     style: titleStyle,
                   ),
@@ -168,10 +223,10 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
                   spacing: spacing.xs,
                   runSpacing: spacing.xxs,
                   children: [
-                    for (final starter in _starters)
+                    for (final starter in starters)
                       _SuggestionChip(
                         label: starter.label,
-                        onTap: () => onSelect!(starter.prompt),
+                        onTap: () => onSelect?.call(starter.prompt),
                       ),
                   ],
                 ),
@@ -184,16 +239,36 @@ class _ChatEmptyStateState extends State<ChatEmptyState> {
   }
 
   Widget _illustration(BuildContext context, AppThemeSpec colors) {
-    final duration = context.motionDuration(colors.core.motion.sweep);
+    final assistantName = widget.assistantName;
+    final avatar = assistantName == null
+        ? null
+        : AssistantAvatarButton(
+            size: _assistantAvatarSize, assistantName: assistantName);
+    final duration = context.motionDuration(
+      avatar == null
+          ? colors.core.motion.sweep
+          : const Duration(milliseconds: 560),
+    );
     if (_skipEntrance || duration == Duration.zero) {
-      return WelcomeArt(scene: _scene, progress: 1);
+      return avatar ?? WelcomeArt(scene: _scene, progress: 1);
     }
     return TweenAnimationBuilder<double>(
       duration: duration,
       tween: Tween(begin: 0, end: 1),
       onEnd: () => _skipEntrance = true,
-      builder: (_, progress, child) =>
-          WelcomeArt(scene: _scene, progress: progress),
+      child: avatar,
+      builder: (_, progress, child) {
+        if (child == null) return WelcomeArt(scene: _scene, progress: progress);
+        final eased = colors.core.motion.easeOut.transform(progress);
+        return Opacity(
+          key: const ValueKey('assistant-avatar-entrance'),
+          opacity: eased,
+          child: Transform.translate(
+            offset: Offset(0, 8 * (1 - eased)),
+            child: Transform.scale(scale: .94 + .06 * eased, child: child),
+          ),
+        );
+      },
     );
   }
 }

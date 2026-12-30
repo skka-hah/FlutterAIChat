@@ -27,6 +27,17 @@ typedef PlannerRuntimeStreamListener = void Function(
   StreamingMessageEvent event,
 );
 
+/// The provider reached an output limit before supplying a usable decision.
+class PlannerOutputTruncatedException implements Exception {
+  const PlannerOutputTruncatedException();
+
+  /// Stable diagnostic for the failed planner outcome.
+  static const diagnosticCode = 'planner_output_truncated';
+
+  @override
+  String toString() => diagnosticCode;
+}
+
 abstract class BaseLLM {
   /// Architecture:
   /// - docs/architecture/append-only-transcript.md

@@ -85,11 +85,10 @@ class RichTableInlineSerializer {
     }
   }
 
-  // GFM table cells use `|` as the separator. The `markdown` parser already
-  // unescapes `\|` during cell parsing, so we must re-escape pipes in raw
-  // text before nesting them through MarkdownBody again. Backslashes are
-  // escaped first so the pipe escape we add is not itself escaped on a
-  // subsequent pass.
-  static String _escapeText(String text) =>
-      text.replaceAll(r'\', r'\\').replaceAll('|', r'\|');
+  // The first parse consumes escapes. Keep literal stars and pipes in text
+  // nodes distinct from emphasis and table delimiters on the second parse.
+  static String _escapeText(String text) => text
+      .replaceAll(r'\', r'\\')
+      .replaceAll('|', r'\|')
+      .replaceAll('*', r'\*');
 }

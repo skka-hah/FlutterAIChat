@@ -1,6 +1,6 @@
-import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/shared/app_animated_icon.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:flutter/material.dart';
@@ -51,7 +51,6 @@ class AnswerActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.appThemeSpec;
-    final duration = context.motionDuration(colors.core.motion.quick);
     return AppPressFeedback(
       enabled: onPressed != null,
       child: IconButton(
@@ -66,8 +65,9 @@ class AnswerActionButton extends StatelessWidget {
                   ? colors.workflowRunning
                   : colors.secondaryText,
         ),
-        icon: AnimatedSwitcher(
-          duration: duration,
+        icon: AppAnimatedIcon(
+          value: activeGlyph ?? icon,
+          size: iconSize,
           child: activeGlyph != null
               ? ActionMark(glyph: activeGlyph!, running: true, size: iconSize)
               : Icon(icon, key: ValueKey(icon), size: iconSize),

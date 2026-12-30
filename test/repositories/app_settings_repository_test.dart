@@ -6,8 +6,35 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/image_generation_config_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _FailingSettingsPreferences extends Fake implements SharedPreferences {
+  _FailingSettingsPreferences(this.delegate);
+
+  final SharedPreferences delegate;
+  String? failNextWrite;
+
+  @override
+  bool? getBool(String key) => delegate.getBool(key);
+
+  @override
+  String? getString(String key) => delegate.getString(key);
+
+  @override
+  Future<bool> remove(String key) => delegate.remove(key);
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    final saved = await delegate.setString(key, value);
+    // As with SharedPreferences, the new value is visible to local readers
+    // even if the acknowledgment reports a failed write.
+    if (key != failNextWrite) return saved;
+    failNextWrite = null;
+    return false;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +47,123 @@ void main() {
     await Future.wait(
         [a.addTrustedToolName('Read'), b.addTrustedToolName('Write')]);
     expect(await a.getTrustedToolNames(), {'Read', 'Write'});
+  });
+
+  group('image generation selection during catalog changes', () {
+    const original = LlmProviderConfig(
+      id: 'original-provider',
+      name: 'Original',
+      apiKey: 'original-key',
+      baseUrl: 'https://original.example/v1',
+      models: [
+        LlmProviderModel(
+          id: 'original-image',
+          name: 'Original Image',
+          supportsImageGeneration: true,
+        ),
+      ],
+    );
+    const backupModel = LlmProviderModel(
+      id: 'backup-image',
+      name: 'Backup Image',
+      supportsImageGeneration: true,
+    );
+    const backup = LlmProviderConfig(
+      id: 'backup-provider',
+      name: 'Backup',
+      apiKey: 'backup-key',
+      baseUrl: 'https://backup.example/v1',
+      models: [backupModel],
+    );
+    late AppSettingsRepository repository;
+    late _FailingSettingsPreferences preferences;
+
+    Future<ImageGenerationRuntimeConfig?> resolveImageModel() async =>
+        const ImageGenerationConfigResolver().resolve(
+          providers: await repository.getProviders(),
+          additionalConfig: await repository.getAdditionalConfig(),
+        );
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      preferences =
+          _FailingSettingsPreferences(await SharedPreferences.getInstance());
+      repository = AppSettingsRepository(
+        preferences,
+        localDefaultsLoader: () async => null,
+      );
+      await repository.saveProvider(original);
+    });
+
+    test('keeps the working model when a backup provider is saved', () async {
+      expect(await repository.getAdditionalConfig(), isEmpty);
+      await repository.saveProvider(backup);
+      await (await SharedPreferences.getInstance()).reload();
+
+      final current = await resolveImageModel();
+      expect(current?.providerId, original.id);
+      expect(current?.model, original.models.single.id);
+
+      await repository.saveImageGenerationSelection(
+        providerId: backup.id,
+        modelId: backupModel.id,
+      );
+      expect((await resolveImageModel())?.providerId, backup.id);
+      await repository.deleteProvider(backup.id);
+      expect(await resolveImageModel(), isNull);
+    });
+
+    test('keeps the working model when recommendations append a backup',
+        () async {
+      expect(await repository.getAdditionalConfig(), isEmpty);
+      expect(
+        await repository.appendProviderModels(
+          providerId: original.id,
+          buildAdditions: (_) => [backupModel],
+        ),
+        isTrue,
+      );
+
+      final saved = (await repository.getProviders()).single;
+      expect(saved.models.map((model) => model.id),
+          [original.models.single.id, backupModel.id]);
+      expect((await resolveImageModel())?.model, original.models.single.id);
+    });
+
+    test('keeps an invalid explicit selection when new options are saved',
+        () async {
+      await repository.saveImageGenerationSelection(
+        providerId: original.id,
+        modelId: 'removed-image',
+      );
+      await repository.saveProvider(backup);
+
+      expect(
+          (await repository
+              .getAdditionalConfig())['image_generation.default_model_id'],
+          'removed-image');
+      expect(await resolveImageModel(), isNull);
+    });
+
+    for (final (stage, key) in [
+      ('default', 'llm.additional_config_json'),
+      ('catalog', 'llm.providers_json'),
+    ]) {
+      test('a failed $stage write can be retried from the original catalog',
+          () async {
+        preferences.failNextWrite = key;
+        await expectLater(repository.saveProvider(backup), throwsException);
+
+        expect((await repository.getProviders()).map((provider) => provider.id),
+            [original.id]);
+        expect(await repository.getAdditionalConfig(), isEmpty);
+        expect((await resolveImageModel())?.providerId, original.id);
+
+        await repository.saveProvider(backup);
+        expect(await repository.getProviders(), hasLength(2));
+        expect((await resolveImageModel())?.providerId, original.id);
+      });
+    }
   });
 
   group('AppSettingsRepository provider-first settings', () {

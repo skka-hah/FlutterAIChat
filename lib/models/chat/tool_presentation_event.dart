@@ -35,6 +35,9 @@ class ToolPresentationEvent {
   /// Source assistant message id when the event was reconstructed from one.
   final int? sourceMessageId;
 
+  /// Display identity for a receipt that does not complete a tool call.
+  final String? standaloneId;
+
   /// When the event became visible in the transcript timeline.
   final DateTime timestamp;
 
@@ -50,6 +53,7 @@ class ToolPresentationEvent {
     this.stepId,
     this.providerCallId,
     this.sourceMessageId,
+    this.standaloneId,
     this.data = const <String, dynamic>{},
   });
 }

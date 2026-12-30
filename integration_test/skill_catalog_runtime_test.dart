@@ -49,8 +49,7 @@ void main() {
     );
     final tool = ToolCallService(
       runtimeRegistry: ToolRuntimeRegistry(handlers: [
-        SkillToolHandler(
-            skillRuntimeService: runtime, settingsRepository: repository),
+        SkillToolHandler(skillRuntimeService: runtime),
       ]),
       toolExecutor: ToolExecutor(chatStorage: WebChatStorage.inMemory()),
       toolPolicyService: ToolPolicyService(repository: repository),

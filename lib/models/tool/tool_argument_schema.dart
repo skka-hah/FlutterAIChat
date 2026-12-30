@@ -9,9 +9,13 @@ class ToolArgumentSchema {
   /// Required argument names that must be present for execution.
   final List<String> required;
 
+  /// Whether the schema permits arguments beyond its declared properties.
+  final bool? additionalProperties;
+
   const ToolArgumentSchema({
     required this.properties,
     this.required = const [],
+    this.additionalProperties,
   });
 
   Map<String, dynamic> toJsonSchema({
@@ -24,6 +28,8 @@ class ToolArgumentSchema {
           entry.key: entry.value.toJsonSchema(locale: locale),
       },
       'required': required,
+      if (additionalProperties != null)
+        'additionalProperties': additionalProperties,
     };
   }
 }

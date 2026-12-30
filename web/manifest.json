@@ -1,6 +1,6 @@
 {
-    "name": "ai_chat",
-    "short_name": "ai_chat",
+    "name": "AI Chat",
+    "short_name": "AI Chat",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#FCFBF9",

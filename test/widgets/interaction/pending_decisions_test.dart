@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -8,6 +11,8 @@ import 'package:ai_chat/widgets/interaction/pending_decisions.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,6 +61,17 @@ class _Recorder extends Fake implements ChatController {
   final answers = <Map<String, Object?>>[];
 
   @override
+  Future<void> confirmToolInvocation(ChatMessage message,
+      {bool trustTool = false}) async {
+    actions.add(trustTool ? 'trust' : 'allow-once');
+  }
+
+  @override
+  Future<void> cancelToolInvocation(ChatMessage message) async {
+    actions.add('reject');
+  }
+
+  @override
   Future<void> resolveBackendPendingInteraction(
     ChatBackendPendingInteraction interaction, {
     required String action,
@@ -77,6 +93,12 @@ void main() {
     recorder = _Recorder();
     container = ProviderContainer(overrides: [
       chatControllerProvider.overrideWithValue(recorder),
+      chatInteractionCoordinatorProvider.overrideWith((ref) =>
+          DefaultChatInteractionCoordinator(ref,
+              submitQuestionToBackend: (_, response) async {
+            recorder.actions.add('answer');
+            recorder.answers.add(response.toJson());
+          })),
     ]);
     container.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 1, backendId: 'dsh', title: '路线');
@@ -88,6 +110,7 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     bool reduce = false,
+    bool settle = true,
     double? scale,
     Widget? editor,
   }) async {
@@ -121,8 +144,207 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+    }
   }
+
+  double panelOffset(WidgetTester tester) =>
+      tester.getTopLeft(panel).dy -
+      tester.getTopLeft(find.byType(AppDragToCollapse)).dy;
+
+  Future<Offset> answerThenConfirm(WidgetTester tester,
+      {bool reduce = false, bool gap = false}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 780);
+    addTearDown(tester.view.reset);
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 2, title: '本地');
+    final timeline = container.read(selectedMessagesNotifierProvider);
+    timeline.setMessages([
+      ChatMessage(
+        id: 101,
+        text: '请确认安排',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.askUserQuestionPrompt,
+        payloadJson: const {
+          'type': 'prompt',
+          'agentTurnId': 42,
+          'status': 'awaitingResponse',
+          'questions': [
+            {
+              'id': 'when',
+              'question': '什么时候出发？',
+              'options': [
+                {'label': '上午'},
+                {'label': '下午'},
+              ]
+            }
+          ]
+        },
+      ),
+    ]);
+    await mount(tester, reduce: reduce, scale: 1);
+    await tester.tap(find.text('上午'));
+    await tester.pumpAndSettle();
+    final position = tester.getCenter(find.text('提交并继续'));
+    await tester.tapAt(position);
+    await tester.pump();
+    expect(recorder.actions, ['answer']);
+    if (gap) {
+      timeline.setMessages([]);
+      await tester.pump();
+      expect(panel, findsNothing);
+    }
+    timeline.setMessages([
+      ChatMessage(
+        id: 102,
+        text: '删除清单',
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        contentType: MessageContentType.actionConfirmation,
+        payloadJson: const ToolInvocation(
+          toolName: 'Delete',
+          arguments: {'file_path': 'docs/plan.md'},
+          status: ToolInvocationStatus.awaitingConfirmation,
+          requiresConfirmation: true,
+          summary: '删除清单',
+        ).toJson(),
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    return position;
+  }
+
+  for (final reduce in [false, true]) {
+    for (final gap in [false, true]) {
+      testWidgets(
+          'answer double tap cannot approve deletion '
+          '(reduced: $reduce, gap: $gap)', (tester) async {
+        final position =
+            await answerThenConfirm(tester, reduce: reduce, gap: gap);
+        await tester.pump(Duration(milliseconds: reduce || gap ? 45 : 225));
+        final confirm = find.ancestor(
+            of: find.text('确认删除'), matching: find.byType(FilledButton));
+        expect(tester.getRect(confirm).contains(position), isTrue);
+        await tester.tapAt(position);
+        await tester.pump();
+        expect(recorder.actions, ['answer']);
+        await tester.pump(kDoubleTapTimeout);
+        await tester.tap(confirm);
+        expect(recorder.actions, ['answer', 'allow-once']);
+      });
+    }
+  }
+
+  testWidgets('a nearby refusal still works after an answer', (tester) async {
+    await answerThenConfirm(tester, reduce: true);
+    await tester.pump(const Duration(milliseconds: 45));
+    await tester.tap(find.text('拒绝'));
+    expect(recorder.actions, ['answer', 'reject']);
+  });
+
+  testWidgets('an explicit keyboard approval bypasses the pointer guard',
+      (tester) async {
+    await answerThenConfirm(tester, reduce: true);
+    Focus.of(tester.element(find.text('确认删除'))).requestFocus();
+    await tester.pump(const Duration(milliseconds: 45));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(recorder.actions, ['answer', 'allow-once']);
+  });
+
+  testWidgets('an explicit semantics approval bypasses the pointer guard',
+      (tester) async {
+    await answerThenConfirm(tester, reduce: true);
+    await tester.pump(const Duration(milliseconds: 45));
+    tester.semantics.tap(find.semantics.byLabel('确认删除'));
+    await tester.pump();
+    expect(recorder.actions, ['answer', 'allow-once']);
+  });
+
+  testWidgets('repeat taps cannot authorize a replacement remote approval',
+      (tester) async {
+    final pending = container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier);
+    pending.state = const [_approval];
+    await mount(tester, reduce: true);
+    final allow = find.text('仅本次允许');
+    await tester.tap(allow);
+    expect(recorder.actions, ['allow-once']);
+    pending.state = [
+      ChatBackendPendingInteraction(
+        reference: const ChatBackendInteractionReference(
+          backendId: 'dsh',
+          executionId: 'run',
+          interactionId: 'write-again',
+          kind: 'approval',
+          appSessionId: 1,
+          payload: {'toolName': 'Write'},
+        ),
+        title: '另存路线',
+        prompt: '允许另存一份吗？',
+        actions: _approval.actions,
+      ),
+    ];
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    await tester.tap(allow);
+    expect(recorder.actions, ['allow-once']);
+    await tester.pump(kDoubleTapTimeout);
+    await tester.tap(allow);
+    expect(recorder.actions, ['allow-once', 'allow-once']);
+  });
+
+  testWidgets('the first visible decision can be tapped during its short entry',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester, settle: false);
+    expect(panelOffset(tester), 20);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(panelOffset(tester), inExclusiveRange(0, 20));
+    await tester.tap(find.text('仅本次允许'));
+    expect(recorder.actions, ['allow-once']);
+    await tester.pumpAndSettle();
+    expect(panelOffset(tester), 0);
+  });
+
+  testWidgets('grabbing the header interrupts entry without shifting the body',
+      (tester) async {
+    await mount(tester, settle: false);
+    await tester.pump(const Duration(milliseconds: 45));
+    final offset = panelOffset(tester);
+    expect(offset, inExclusiveRange(0, 20));
+    final press =
+        await tester.startGesture(tester.getCenter(find.text('1 / 3')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(panelOffset(tester), offset);
+    await press.moveBy(const Offset(0, 24));
+    await tester.pump();
+    expect(panelOffset(tester), closeTo(offset + 24, .1));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(panelOffset(tester), 0);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('a reduced motion panel is fully docked on its first frame',
+      (tester) async {
+    await mount(tester, reduce: true, settle: false);
+    expect(panelOffset(tester), 0);
+    await tester.tap(find.text('安静的街巷'));
+    await tester.pump();
+    await tester.tap(find.text('下一题'));
+    await tester.pump();
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
 
   testWidgets('pending questions open without a tap and can be collapsed', (
     tester,
@@ -146,6 +368,113 @@ void main() {
     pending.state = [_form, _approval];
     await tester.pumpAndSettle();
     expect(panel, findsNothing);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('dragging the header locks approval until the spring settles',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester);
+    final top = tester.getTopLeft(panel).dy;
+    final header = tester.getCenter(find.byTooltip('收起待处理事项'));
+    final gesture = await tester.startGesture(header - const Offset(80, 0));
+    await gesture.moveBy(const Offset(0, 26));
+    await tester.pump();
+    expect(tester.getTopLeft(panel).dy, closeTo(top + 26, .1));
+    final approve = find.text('仅本次允许');
+    await tester.tapAt(tester.getCenter(approve));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.getTopLeft(panel).dy, inExclusiveRange(top, top + 26));
+    await tester.tapAt(tester.getCenter(approve));
+    await tester.pumpAndSettle();
+    expect(recorder.actions, isEmpty);
+    expect(tester.getTopLeft(panel).dy, top);
+    await tester.tap(approve);
+    expect(recorder.actions, ['allow-once']);
+  });
+
+  testWidgets('system back dismisses without submitting an approval',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 25));
+    expect(panel, findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('仅本次允许')));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(open, findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('an approval press held before dragging cannot commit on release',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester);
+    final press =
+        await tester.startGesture(tester.getCenter(find.text('仅本次允许')));
+    final header = tester.getCenter(find.byTooltip('收起待处理事项'));
+    final gesture = await tester.startGesture(header - const Offset(80, 0));
+    await gesture.moveBy(const Offset(0, 24));
+    await tester.pump();
+    await press.up();
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('an old exit cannot hide the next request or conversation',
+      (tester) async {
+    await mount(tester);
+    await tester.tap(find.byTooltip('收起待处理事项'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(panel, findsOneWidget);
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await tester.pumpAndSettle();
+    expect(find.text('仅本次允许').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('收起待处理事项'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    final group = container.read(currentGroupProvider.notifier);
+    group.state = ChatGroup(id: 2, title: '另一会话');
+    await tester.pump();
+    expect(panel, findsNothing);
+    group.state = ChatGroup(id: 1, backendId: 'dsh', title: '路线');
+    await tester.pumpAndSettle();
+    expect(find.text('仅本次允许').hitTestable(), findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('browsing shows only the new page from its own direction',
+      (tester) async {
+    await mount(tester);
+    await tester.tap(find.byTooltip('查看下一项'));
+    await tester.pump();
+    final next = find.text('什么时候出发？');
+    final fromRight = tester.getTopLeft(next).dx;
+    expect(find.text('更想沿着哪种街道走？'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(fromRight, greaterThan(tester.getTopLeft(next).dx));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    final previous = find.text('更想沿着哪种街道走？');
+    final fromLeft = tester.getTopLeft(previous).dx;
+    expect(next, findsNothing);
+    await tester.pumpAndSettle();
+    expect(fromLeft, lessThan(tester.getTopLeft(previous).dx));
     expect(recorder.actions, isEmpty);
   });
 
@@ -235,7 +564,9 @@ void main() {
       if (i == 0) await tester.pumpAndSettle();
     }
     await tester.pump();
+    expect(panelOffset(tester), 0);
     await tester.pump(const Duration(milliseconds: 40));
+    expect(panelOffset(tester), 0);
     final allow = find.text('仅本次允许');
     await tester.tapAt(tester.getCenter(allow));
     await tester.pumpAndSettle();

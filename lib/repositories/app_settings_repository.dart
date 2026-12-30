@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/assistant_display_name.dart';
 import '../models/chat/turn_presentation.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_override.dart';
@@ -13,8 +14,10 @@ import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/llm/llm_selection_state.dart';
-import '../models/skill/duplicate_skill_invocation_mode.dart';
+import '../models/skill/bundled_skill.dart';
+import '../models/skill/skill_catalog_entry.dart';
 import '../models/speech/speech_input_config.dart';
+import '../services/image_generation_config_resolver.dart';
 import '../services/model_profile_resolver.dart';
 import '../services/models_dev_catalog.dart';
 import 'llm_local_defaults.dart';
@@ -31,9 +34,8 @@ class AppSettingsRepository {
   static const String _latestSkillInstallUrlKey = 'skills.latest_install_url';
   static const String _chatCompletionsAdapterKey =
       'llm.chat_completions_adapter';
-  static const String _duplicateSkillInvocationModeKey =
-      'skills.duplicate_invocation_mode';
   static const _turnPresentationKey = 'appearance.turn_presentation';
+  static const _assistantDisplayNameKey = 'assistant.display_name';
   static const String _themeIdKey = 'appearance.theme_id';
   static const String _additionalConfigJsonKey = 'llm.additional_config_json';
   static const String _runtimeImageInputSupportKey =
@@ -232,7 +234,8 @@ class AppSettingsRepository {
 
   Future<void> saveProvider(LlmProviderConfig provider) =>
       _writes.run(() async {
-        final providers = [...await getProviders()];
+        final previous = await getProviders();
+        final providers = [...previous];
         final index = providers.indexWhere((item) => item.id == provider.id);
         if (index >= 0) {
           providers[index] = provider;
@@ -240,7 +243,7 @@ class AppSettingsRepository {
           providers.add(provider);
         }
 
-        await _writeProviders(providers);
+        await _writeProviderEdits(previous, providers);
 
         final selection = await _normalizeSelection(
           await getSelectionState(),
@@ -270,7 +273,8 @@ class AppSettingsRepository {
     required bool adding,
   }) =>
       _writes.run(() async {
-        final providers = [...await getProviders()];
+        final previous = await getProviders();
+        final providers = [...previous];
         final providerIndex = providers.indexWhere((p) => p.id == baseline.id);
         if (providerIndex < 0) throw StateError('供应商已移除');
         final current = providers[providerIndex];
@@ -305,7 +309,7 @@ class AppSettingsRepository {
           sideModelId: current.sideModelId,
         );
         providers[providerIndex] = updated;
-        if (!await _writeProviders(providers)) throw StateError('未能保存模型');
+        await _writeProviderEdits(previous, providers);
         await getSelectionState();
         return updated;
       });
@@ -330,7 +334,8 @@ class AppSettingsRepository {
         buildAdditions,
   }) =>
       _writes.run(() async {
-        final providers = _readProvidersFromPreferences();
+        final previous = _readProvidersFromPreferences();
+        final providers = [...previous];
         final index = providers.indexWhere((item) => item.id == providerId);
         if (index < 0) throw StateError('Provider no longer exists');
         final current = providers[index];
@@ -348,9 +353,7 @@ class AppSettingsRepository {
           models: [...current.models, ...additions],
           sideModelId: current.sideModelId,
         );
-        if (!await _writeProviders(providers)) {
-          throw Exception('Could not save provider models');
-        }
+        await _writeProviderEdits(previous, providers);
         return true;
       });
 
@@ -570,6 +573,39 @@ class AppSettingsRepository {
     await _preferences.setString(_turnPresentationKey, mode.name);
   }
 
+  /// The installation-wide name of the dedicated personal assistant.
+  String get assistantDisplayName {
+    final saved = _preferences.get(_assistantDisplayNameKey);
+    if (saved is! String) return defaultAssistantDisplayName;
+    try {
+      return normalizeAssistantDisplayName(saved);
+    } on ArgumentError {
+      return defaultAssistantDisplayName;
+    }
+  }
+
+  /// Persists a display name without changing the owning assistant conversation.
+  Future<String> saveAssistantDisplayName(
+    String raw, {
+    bool Function()? canWrite,
+  }) =>
+      _writes.run(() async {
+        final name = normalizeAssistantDisplayName(raw);
+        if (canWrite?.call() == false) {
+          throw StateError('Assistant display name editor is no longer active');
+        }
+        try {
+          final saved = name == defaultAssistantDisplayName
+              ? await _preferences.remove(_assistantDisplayNameKey)
+              : await _preferences.setString(_assistantDisplayNameKey, name);
+          if (!saved) throw StateError('Could not save assistant display name');
+        } catch (_) {
+          await _preferences.reload();
+          rethrow;
+        }
+        return name;
+      });
+
   String? getThemeIdSync() {
     final value = _preferences.getString(_themeIdKey)?.trim();
     if (value == null || value.isEmpty) {
@@ -660,12 +696,11 @@ class AppSettingsRepository {
     return Map<String, dynamic>.from(decoded);
   }
 
-  Future<void> _writeStoredAdditionalConfig(Map<String, dynamic> config) async {
+  Future<bool> _writeStoredAdditionalConfig(Map<String, dynamic> config) {
     if (config.isEmpty) {
-      await _preferences.remove(_additionalConfigJsonKey);
-      return;
+      return _preferences.remove(_additionalConfigJsonKey);
     }
-    await _preferences.setString(
+    return _preferences.setString(
       _additionalConfigJsonKey,
       jsonEncode(config),
     );
@@ -692,11 +727,16 @@ class AppSettingsRepository {
     required String modelId,
   }) =>
       _writes.run(() async {
-        final config = _readStoredAdditionalConfig()
-          ..['image_generation.default_provider_id'] = providerId.trim()
-          ..['image_generation.default_model_id'] = modelId.trim();
-        await _writeStoredAdditionalConfig(config);
+        await _writeStoredAdditionalConfig({
+          ..._readStoredAdditionalConfig(),
+          ..._imageSelection(providerId.trim(), modelId.trim()),
+        });
       });
+
+  Map<String, String> _imageSelection(String providerId, String modelId) => {
+        'image_generation.default_provider_id': providerId,
+        'image_generation.default_model_id': modelId,
+      };
 
   Future<LLMConfig> getLlmConfig() async {
     final providers = await getProviders();
@@ -874,17 +914,22 @@ class AppSettingsRepository {
         );
       });
 
+  /// Returns the disabled user-installed Skill IDs.
   Future<Set<String>> getDisabledSkillIds() async {
     final values = _preferences.getStringList(_disabledSkillIdsKey) ?? const [];
     return values
         .map((item) => item.trim())
-        .where((item) => item.isNotEmpty)
+        .where((item) =>
+            item.isNotEmpty && !isPreinstalledSkillId(normalizeSkillId(item)))
         .toSet();
   }
 
+  /// Persists a user-installed Skill opt-out.
   Future<void> disableSkillId(String skillId) => _writes.run(() async {
+        final id = skillId.trim();
+        if (id.isEmpty || isPreinstalledSkillId(normalizeSkillId(id))) return;
         final disabled = await getDisabledSkillIds();
-        disabled.add(skillId.trim());
+        disabled.add(id);
         await _preferences.setStringList(
           _disabledSkillIdsKey,
           disabled.toList()..sort(),
@@ -928,24 +973,51 @@ class AppSettingsRepository {
     await _preferences.setString(_chatCompletionsAdapterKey, type);
   }
 
-  Future<DuplicateSkillInvocationMode> getDuplicateSkillInvocationMode() async {
-    final raw =
-        _preferences.getString(_duplicateSkillInvocationModeKey)?.trim();
-    if (raw == null || raw.isEmpty) {
-      return DuplicateSkillInvocationMode.reuse;
-    }
-    for (final mode in DuplicateSkillInvocationMode.values) {
-      if (mode.name == raw) {
-        return mode;
+  /// Persists the working image selection before an edit makes it ambiguous.
+  Future<void> _writeProviderEdits(
+    List<LlmProviderConfig> previous,
+    List<LlmProviderConfig> providers,
+  ) async {
+    final config = await getAdditionalConfig();
+    const resolver = ImageGenerationConfigResolver();
+    final current =
+        resolver.resolve(providers: previous, additionalConfig: config);
+    Map<String, dynamic>? previousStoredConfig;
+    if (current != null &&
+        resolver.resolve(providers: providers, additionalConfig: config) ==
+            null) {
+      final selection = _imageSelection(current.providerId, current.model);
+      final stillAvailable = resolver.resolve(
+        providers: providers,
+        additionalConfig: {...config, ...selection},
+      );
+      if (stillAvailable != null) {
+        previousStoredConfig = _readStoredAdditionalConfig();
+        try {
+          if (!await _writeStoredAdditionalConfig({
+            ...previousStoredConfig,
+            ...selection,
+          })) {
+            throw Exception('Could not save the current image model');
+          }
+        } catch (_) {
+          await _writeStoredAdditionalConfig(previousStoredConfig);
+          rethrow;
+        }
       }
     }
-    return DuplicateSkillInvocationMode.reuse;
-  }
-
-  Future<void> saveDuplicateSkillInvocationMode(
-    DuplicateSkillInvocationMode mode,
-  ) async {
-    await _preferences.setString(_duplicateSkillInvocationModeKey, mode.name);
+    try {
+      if (!await _writeProviders(providers)) {
+        throw Exception('Could not save provider models');
+      }
+    } catch (_) {
+      // SharedPreferences updates its local cache even if the write fails.
+      final restored = await _writeProviders(previous);
+      if (restored && previousStoredConfig != null) {
+        await _writeStoredAdditionalConfig(previousStoredConfig);
+      }
+      rethrow;
+    }
   }
 
   Future<bool> _writeProviders(List<LlmProviderConfig> providers) =>

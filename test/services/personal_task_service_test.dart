@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
+import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/personal_task.dart';
-import 'package:ai_chat/models/session/turn_model_binding.dart';
-import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/personal_task_repository.dart';
 import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:flutter/services.dart';
@@ -20,8 +21,7 @@ void main() {
   late String filename;
   late Database db;
   late PersonalTaskRepository repository;
-  late AppSettingsRepository settings;
-  late TurnModelBinding binding;
+  late DatabaseHelper database;
   late DateTime now;
 
   setUpAll(() {
@@ -30,7 +30,7 @@ void main() {
   });
 
   Future<void> open() async {
-    final database = DatabaseHelper(databaseName: filename);
+    database = DatabaseHelper(databaseName: filename);
     db = await database.database;
     repository = PersonalTaskRepository(database);
   }
@@ -39,8 +39,6 @@ void main() {
     now = DateTime.now();
     filename = 'personal-task-service-${now.microsecondsSinceEpoch}.db';
     await open();
-    settings = await createPersonalTaskFixtureSettings();
-    binding = await bindPersonalTaskFixtureModel(settings);
   });
 
   tearDown(() async {
@@ -50,12 +48,10 @@ void main() {
         .deleteDatabase(p.join(await getDatabasesPath(), filename));
   });
 
-  PersonalTaskService service() =>
-      PersonalTaskService(repository: repository, settings: settings);
+  PersonalTaskService service() => PersonalTaskService(repository: repository);
 
   Future<PersonalTaskService?> start() => PersonalTaskService.startIfSupported(
         repository: repository,
-        settings: settings,
       );
 
   Future<PersonalTask> plan({int minutes = 0}) {
@@ -63,7 +59,6 @@ void main() {
     return repository.plan(
       title: '交付记录',
       prompt: fixturePersonalTaskPrompt,
-      model: binding,
       runAt: runAt,
       expiresAt: runAt.add(PersonalTaskService.executionWindow),
     );
@@ -74,6 +69,158 @@ void main() {
         'revision': task.revision,
         'earliestMs': task.runAt.millisecondsSinceEpoch,
       };
+
+  Future<({int groupId, int turnId, int stepId, PersonalTask task})> chatPlan(
+      DateTime runAt) async {
+    final groupId = await database.insertGroup(ChatGroup(title: '任务请求'));
+    final turnId = await database.insertTurn(ChatTurn(
+      groupId: groupId,
+      status: ChatTurnStatus.completed,
+      userInput: '请稍后执行这项工作。',
+    ));
+    final stepId = await database.insertTurnStep(ChatTurnStep(
+      turnId: turnId,
+      stepIndex: 0,
+      toolName: 'create_personal_task',
+      toolArgsJson: const {},
+      status: ChatTurnStepStatus.completed,
+    ));
+    final task = await repository.plan(
+      title: '交付记录',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: runAt,
+      expiresAt: runAt.add(PersonalTaskService.executionWindow),
+      requestId: '$turnId:$stepId',
+    );
+    return (groupId: groupId, turnId: turnId, stepId: stepId, task: task);
+  }
+
+  test('edits the owned task revision and prevents the old job from claiming',
+      () async {
+    final tasks = service();
+    final original = await chatPlan(now.add(const Duration(minutes: 1)));
+    final other = await chatPlan(now.add(const Duration(minutes: 2)));
+    final edit = PersonalTaskEdit(
+      title: '  Updated title  ',
+      prompt: '  Full body\n\nSecond paragraph.  ',
+      runAt: DateTime.parse('2035-06-04T10:20:00+05:30'),
+    );
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'schedule' && calls.length == 1) {
+        throw PlatformException(code: 'lost_receipt');
+      }
+      return null;
+    });
+    Future<PersonalTask> save({
+      int? groupId,
+      int? stepId,
+      int? revision,
+      bool Function()? ownsConversation,
+    }) =>
+        tasks.editChatTask(
+          groupId: groupId ?? original.groupId,
+          taskId: original.task.id,
+          turnId: original.turnId,
+          stepId: stepId ?? original.stepId,
+          revision: revision ?? original.task.revision,
+          edit: edit,
+          ownsConversation: ownsConversation ?? () => true,
+        );
+    await expectLater(
+        save(groupId: other.groupId), throwsA(PersonalTaskEditFailure.stale));
+    await expectLater(
+        save(stepId: other.stepId), throwsA(PersonalTaskEditFailure.stale));
+    var checks = 0;
+    await expectLater(save(ownsConversation: () => ++checks == 1),
+        throwsA(PersonalTaskEditFailure.stale));
+    expect(calls, isEmpty);
+
+    final updated = await save();
+    expect(updated.id, original.task.id);
+    expect(updated.revision, original.task.revision + 1);
+    expect(updated.title, 'Updated title');
+    expect(updated.prompt, edit.prompt);
+    expect(updated.runAt.toUtc(), DateTime.utc(2035, 6, 4, 4, 50));
+    expect(updated.model, isNull);
+    expect(updated.enqueuedAt, isNull);
+    expect(calls.map((call) => call.method), ['schedule', 'cancel']);
+    expect(calls.first.arguments, payload(updated));
+    expect(calls.last.arguments, {
+      'id': original.task.id,
+      'revision': original.task.revision,
+    });
+
+    await expectLater(save(), throwsA(PersonalTaskEditFailure.stale));
+    expect(
+      await repository.claim(
+          updated.id, original.task.revision, original.task.runAt),
+      isNull,
+    );
+    await tasks.load();
+    expect(calls.last.arguments, payload(updated));
+    final visible = await tasks.loadChatTask(
+      groupId: original.groupId,
+      taskId: updated.id,
+      turnId: original.turnId,
+      stepId: original.stepId,
+    );
+    expect(visible!.enqueuedAt, isNotNull);
+    expect(
+        (await repository.get(other.task.id))!.revision, other.task.revision);
+  });
+
+  test(
+      'a due plan can retain its window, but an expired plan requires a new date',
+      () async {
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    final tasks = service();
+    final due = await chatPlan(now.subtract(const Duration(minutes: 10)));
+    final expired = await chatPlan(now.subtract(const Duration(minutes: 31)));
+    Future<PersonalTask> editPlan(
+            ({int groupId, int turnId, int stepId, PersonalTask task}) source,
+            DateTime newTime) =>
+        tasks.editChatTask(
+          groupId: source.groupId,
+          taskId: source.task.id,
+          turnId: source.turnId,
+          stepId: source.stepId,
+          revision: source.task.revision,
+          edit: PersonalTaskEdit(
+            title: 'Updated title',
+            prompt: fixturePersonalTaskPrompt,
+            runAt: newTime,
+          ),
+          ownsConversation: () => true,
+        );
+    final revisedDue = await editPlan(due, due.task.runAt);
+    expect(revisedDue.expiresAt, due.task.expiresAt);
+    expect(revisedDue.model, isNull);
+    await expectLater(editPlan(expired, expired.task.runAt),
+        throwsA(PersonalTaskEditFailure.expired));
+    await expectLater(
+        editPlan(expired, now.subtract(const Duration(minutes: 1))),
+        throwsA(PersonalTaskEditFailure.invalidTime));
+
+    final moved = await editPlan(expired, now.add(const Duration(hours: 1)));
+    expect(moved.status, PersonalTaskStatus.planned);
+    final claimed =
+        await repository.claim(moved.id, moved.revision, moved.runAt);
+    expect(claimed!.status, PersonalTaskStatus.running);
+    await expectLater(
+      editPlan(
+        (
+          task: claimed,
+          groupId: expired.groupId,
+          turnId: expired.turnId,
+          stepId: expired.stepId
+        ),
+        moved.runAt.add(const Duration(hours: 1)),
+      ),
+      throwsA(PersonalTaskEditFailure.stale),
+    );
+  });
 
   test(
       'cold start recovers both sides of a lost WorkManager acknowledgement '
@@ -100,7 +247,6 @@ void main() {
     final accepted = await service().schedule(
       title: '交付记录',
       prompt: fixturePersonalTaskPrompt,
-      model: binding,
       runAt: now.subtract(const Duration(minutes: 1)),
       requestId: 'turn:2:step:19',
     );
@@ -118,7 +264,7 @@ void main() {
       expect(recovered.enqueuedAt, isNotNull);
       expect(recovered.status, PersonalTaskStatus.planned);
       expect(recovered.expiresAt, accepted.expiresAt);
-      expect(recovered.model.toJson(), binding.toJson());
+      expect(recovered.model, isNull);
       expect(calls, [payload(accepted), payload(accepted), payload(unsent)]);
 
       // The separately constructed settings service joins the in-flight job.

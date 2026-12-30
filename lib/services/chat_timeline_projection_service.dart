@@ -9,6 +9,7 @@ import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/adapters/adapter_utils.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/skill/skill_read_receipt.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
@@ -17,6 +18,7 @@ import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
+import 'package:ai_chat/services/presentation/answer_media_projector.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
@@ -53,6 +55,9 @@ class ChatTimelineProjectionService {
   ChatTimelineProjection build({
     required List<ChatMessage> messages,
     int? groupId,
+
+    /// Enable local tool references only for a verified local conversation.
+    bool allowAnswerMedia = false,
     ApplicationLifecycle? applicationLifecycle,
     RuntimeAssistantDraft? runtimeDraft,
     RuntimeStreamingPreviewState runtimePreviewState =
@@ -61,6 +66,7 @@ class ChatTimelineProjectionService {
       prepareHistory(
           messages: messages,
           groupId: groupId,
+          allowAnswerMedia: allowAnswerMedia,
           applicationLifecycle: applicationLifecycle)(
         runtimeDraft: runtimeDraft,
         runtimePreviewState: runtimePreviewState,
@@ -71,6 +77,9 @@ class ChatTimelineProjectionService {
   ProjectTimeline prepareHistory({
     required List<ChatMessage> messages,
     int? groupId,
+
+    /// Enable local tool references only for a verified local conversation.
+    bool allowAnswerMedia = false,
     ApplicationLifecycle? applicationLifecycle,
   }) {
     final latestTurnId = _latestUserTurnId(messages, groupId);
@@ -94,6 +103,16 @@ class ChatTimelineProjectionService {
       groupId: groupId,
       applicationLifecycle: applicationLifecycle,
     );
+    final answerMedia = allowAnswerMedia && groupId != null
+        ? AnswerMediaProjector(
+            messages: messages, artifactBlocks: artifactBlocks)
+        : null;
+    final answerBlocks = answerMedia?.projectSaved(blocks) ?? blocks;
+    final standaloneArtifacts = answerMedia == null
+        ? artifactBlocks
+        : artifactBlocks
+            .where((block) => !answerMedia.claimedBySavedAnswer(block))
+            .toList(growable: false);
     final resolvedArtifactProviderCallIds = artifactBlocks
         .where((block) => block.artifactProjection?.isApplication != true)
         .map((block) => block.artifactProjection?.providerCallId?.trim())
@@ -148,9 +167,9 @@ class ChatTimelineProjectionService {
         mergedBlocks = previous.replace(live);
       } else {
         mergedBlocks = _mergeBlocks(
-          baseBlocks: [...blocks, ...toolBlocks, ...liveBlocks],
+          baseBlocks: [...answerBlocks, ...toolBlocks, ...liveBlocks],
           artifactBlocks: [
-            for (final block in artifactBlocks)
+            for (final block in standaloneArtifacts)
               if (anchors[block.logicalId] case final anchor?)
                 block.copyWith(
                   sequence: anchor.sequence,
@@ -168,7 +187,9 @@ class ChatTimelineProjectionService {
       return ChatTimelineProjection(
         activeAskUserQuestionMessage: question,
         pendingToolConfirmation: confirmation,
-        assistantBlocks: mergedBlocks,
+        assistantBlocks:
+            answerMedia?.projectRuntime(mergedBlocks, liveBlocks) ??
+                mergedBlocks,
         toolPresentationEvents: toolPresentationEvents,
         interruptedTurns: interruptedTurns,
         runtimeAssistantDraft: runtimeDraft,
@@ -265,18 +286,31 @@ class ChatTimelineProjectionService {
           if (result.toolName.trim().isEmpty) {
             break;
           }
+          final receiptAnchor =
+              message.payloadJson?[SkillReadReceipt.sourceMessageIdKey];
+          final explicitSkill = receiptAnchor is int &&
+              receiptAnchor > 0 &&
+              SkillReadReceipt.fromResult(result) != null;
+          final resultTurnId = explicitSkill
+              ? _buildTurnId(
+                  groupId: groupId,
+                  messageId: receiptAnchor,
+                  fallbackIndex: fallbackUserIndex,
+                )
+              : currentTurnId;
           events.add(
             ToolPresentationEvent(
               toolName: result.toolName,
               phase: ToolPresentationEventPhase.result,
-              turnId: currentTurnId,
+              turnId: resultTurnId,
               stepId: _resolveStepId(
-                turnId: currentTurnId,
+                turnId: resultTurnId,
                 payload: message.payloadJson,
               ),
               providerCallId: _readProviderCallId(message.payloadJson),
               sourceContentType: message.contentType,
               sourceMessageId: message.id,
+              standaloneId: explicitSkill ? 'skill-read:$resultTurnId' : null,
               timestamp: message.timestamp,
               data: {
                 ...?message.payloadJson,

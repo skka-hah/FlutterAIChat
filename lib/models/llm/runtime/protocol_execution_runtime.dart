@@ -42,14 +42,19 @@ class ProtocolExecutionResult {
   final LlmCacheUsage? cacheUsage;
 }
 
+/// Provider-reported stops that matter when validating a streamed decision.
+enum ProtocolStreamTermination { outputLength }
+
 class ProtocolStreamExecutionResult {
   ProtocolStreamExecutionResult({
     required this.events,
     this.nonStreamingFallbackJson,
     LlmCacheUsage? cacheUsage,
     LlmCacheUsage? Function()? readStreamUsage,
+    ProtocolStreamTermination? Function()? readStreamTermination,
   })  : _initialUsage = cacheUsage,
-        _readStreamUsage = readStreamUsage;
+        _readStreamUsage = readStreamUsage,
+        _readStreamTermination = readStreamTermination;
 
   /// Unified preview events consumed by accumulator and preview projector.
   final Stream<StreamingMessageEvent> events;
@@ -59,8 +64,12 @@ class ProtocolStreamExecutionResult {
 
   final LlmCacheUsage? _initialUsage;
   final LlmCacheUsage? Function()? _readStreamUsage;
+  final ProtocolStreamTermination? Function()? _readStreamTermination;
 
   /// Read after consuming [events]. Some providers report usage only in a
   /// trailing data frame, after the last text or tool delta.
   LlmCacheUsage? get cacheUsage => _readStreamUsage?.call() ?? _initialUsage;
+
+  /// Read after consuming [events]. This diagnostic is not replay state.
+  ProtocolStreamTermination? get termination => _readStreamTermination?.call();
 }

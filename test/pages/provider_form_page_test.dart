@@ -6,9 +6,11 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/model_capability_override.dart';
 import 'package:ai_chat/pages/provider_form_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/image_generation_config_resolver.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/settings/model_catalog.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
@@ -104,7 +106,9 @@ void main() {
 
   group('model settings drafts on a phone', () {
     Future<AppSettingsRepository> open(
-        WidgetTester tester, LlmProviderModel model) async {
+        WidgetTester tester, LlmProviderModel model,
+        {_FakeDiscoveryService? discovery,
+        List<LlmProviderModel> additionalModels = const []}) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
       addTearDown(tester.view.reset);
@@ -117,10 +121,10 @@ void main() {
             name: 'Provider',
             apiKey: 'test',
             baseUrl: 'https://example.test/v1',
-            models: [model],
+            models: [model, ...additionalModels],
           ),
           repository: repository,
-          discoveryService: _FakeDiscoveryService(),
+          discoveryService: discovery ?? _FakeDiscoveryService(),
           testService: _FakeModelTestService(),
         ),
       ));
@@ -148,6 +152,127 @@ void main() {
       discoveredMetadata: ModelCapabilityOverride(maxOutputTokens: 24000),
       imagePreferences: ImageGenerationPreferences(format: 'webp'),
     );
+
+    void expectRefreshInHeader(WidgetTester tester) {
+      final header = find.byKey(const ValueKey('settings-floating-header'));
+      final label = find.text('正在刷新资料');
+      expect(label, findsOneWidget);
+      expect(find.descendant(of: header, matching: label), findsOneWidget);
+      expect(find.bySemanticsLabel('正在刷新资料'), findsOneWidget);
+      expect(find.text('正在探测模型'), findsNothing);
+      expect(find.byType(ActionMark), findsOneWidget);
+      expect(find.descendant(of: header, matching: find.byType(ActionMark)),
+          findsOneWidget);
+      final bounds = tester.getRect(header);
+      final text = tester.getRect(label);
+      final mark = tester.getRect(find.byType(ActionMark));
+      expect(bounds.contains(text.topLeft), isTrue);
+      expect(bounds.contains(text.bottomRight), isTrue);
+      expect(mark.overlaps(tester.getRect(find.byTooltip('返回'))), isFalse);
+    }
+
+    testWidgets(
+        'capability refresh disables its button and restores it on failure',
+        (tester) async {
+      final pending = Completer<List<LlmProviderModel>>();
+      final discovery = _FakeDiscoveryService(pending: pending);
+      await open(tester, configuredModel, discovery: discovery);
+      await tap(tester, find.text('模型能力与参数'));
+      final refresh = find.text('刷新供应商资料');
+      await Scrollable.ensureVisible(tester.element(refresh), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(refresh);
+      await tester.pump();
+      expectRefreshInHeader(tester);
+      final button = find.widgetWithText(TextButton, '刷新供应商资料');
+      expect(tester.widget<TextButton>(button).onPressed, isNull);
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(discovery.callCount, 1);
+      pending.complete([]);
+      await tester.pumpAndSettle();
+      expect(find.text('刷新失败，请检查模型列表和连接配置'), findsOneWidget);
+      expect(refresh.hitTestable(), findsOneWidget);
+      expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+      expect(find.byType(ActionMark), findsNothing);
+      expect(find.text('编辑 Provider'), findsOneWidget);
+    });
+
+    testWidgets('capability refresh survives collapse and catalog filtering',
+        (tester) async {
+      final pending = Completer<List<LlmProviderModel>>();
+      final discovery = _FakeDiscoveryService(pending: pending);
+      await open(tester, configuredModel,
+          discovery: discovery,
+          additionalModels: List.generate(modelSearchThreshold - 1,
+              (i) => LlmProviderModel(id: 'other-$i', name: 'Other $i')));
+      await tap(tester, find.text('Custom'));
+      final section = find.text('模型能力与参数');
+      await tap(tester, section);
+      final refresh = find.text('刷新供应商资料');
+      await Scrollable.ensureVisible(tester.element(refresh), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(refresh);
+      await tester.pump();
+      expectRefreshInHeader(tester);
+
+      await Scrollable.ensureVisible(tester.element(section), alignment: .5);
+      await tester.pump();
+      await tester.tap(section);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(refresh, findsNothing);
+      expectRefreshInHeader(tester);
+      await tester.tap(section);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(refresh, findsOneWidget);
+      expectRefreshInHeader(tester);
+
+      final search = find.descendant(
+          of: find.byType(ModelSearchField), matching: find.byType(TextField));
+      await Scrollable.ensureVisible(tester.element(search), alignment: .5);
+      await tester.pump();
+      await tester.enterText(search, 'other');
+      await tester.pump();
+      expect(section, findsNothing);
+      expectRefreshInHeader(tester);
+      await tester.enterText(search, '');
+      await tester.pump();
+      expect(section, findsOneWidget);
+      expectRefreshInHeader(tester);
+      expect(discovery.callCount, 1);
+      pending.complete([configuredModel]);
+      await tester.pumpAndSettle();
+      expect(find.text('模型资料已刷新，请保存配置'), findsOneWidget);
+      expect(find.byType(ActionMark), findsNothing);
+      expect(find.text('编辑 Provider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'capability refresh stays readable on a narrow reduced-motion screen',
+        (tester) async {
+      final pending = Completer<List<LlmProviderModel>>();
+      await open(tester, configuredModel,
+          discovery: _FakeDiscoveryService(pending: pending));
+      tester.view.physicalSize = const Size(320, 740);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('模型能力与参数'));
+      await tap(tester, find.text('刷新供应商资料'));
+      expectRefreshInHeader(tester);
+      pending.complete([configuredModel]);
+      await tester.pumpAndSettle();
+      expect(find.byType(ActionMark), findsNothing);
+      expect(find.text('编辑 Provider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
 
     for (final restore in [true, false]) {
       testWidgets(
@@ -962,6 +1087,58 @@ void main() {
   });
 
   testWidgets(
+      'saving a backup from the image editor keeps the active image model',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final repository = await _createRepository();
+    const provider = LlmProviderConfig(
+      id: 'images',
+      name: 'Images',
+      apiKey: 'test-key',
+      baseUrl: 'https://images.example/v1',
+      models: [
+        LlmProviderModel(
+          id: 'original-image',
+          name: 'Original',
+          supportsImageGeneration: true,
+        ),
+      ],
+    );
+    await repository.saveProvider(provider);
+    Future<ImageGenerationRuntimeConfig?> resolveImageModel() async =>
+        const ImageGenerationConfigResolver().resolve(
+          providers: await repository.getProviders(),
+          additionalConfig: await repository.getAdditionalConfig(),
+        );
+    expect((await resolveImageModel())?.model, 'original-image');
+    expect(await repository.getAdditionalConfig(), isEmpty);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        repository: repository,
+        discoveryService: _FakeDiscoveryService(),
+        testService: _FakeModelTestService(),
+        initialProvider: provider,
+        imageModelOnly: true,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, '模型 ID'), 'backup-image');
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final saved = (await repository.getProviders()).single;
+    expect(saved.models.map((model) => model.id),
+        ['original-image', 'backup-image']);
+    expect((await resolveImageModel())?.model, 'original-image');
+  });
+
+  testWidgets(
       'set as global image generation model persists independent config',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
@@ -1203,7 +1380,9 @@ Future<AppSettingsRepository> _createRepository() async {
 }
 
 class _FakeDiscoveryService extends LlmModelDiscoveryService {
-  _FakeDiscoveryService({this.models = const []});
+  _FakeDiscoveryService({this.models = const [], this.pending});
+
+  final Completer<List<LlmProviderModel>>? pending;
 
   final List<LlmProviderModel> models;
   int callCount = 0;
@@ -1213,6 +1392,7 @@ class _FakeDiscoveryService extends LlmModelDiscoveryService {
     required LlmProviderConfig provider,
   }) async {
     callCount += 1;
+    if (pending != null) return pending!.future;
     return models;
   }
 }

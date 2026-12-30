@@ -1,4 +1,5 @@
 import '../../models/artifact/application_runtime.dart';
+import '../../models/artifact/artifact_create_result.dart';
 import '../../models/artifact/artifact_record.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/tool/localized_tool_text.dart';
@@ -10,6 +11,7 @@ import '../../services/application/application_source_path.dart';
 import '../../services/application/application_store.dart';
 import '../../services/artifact/artifact_file_storage_service.dart';
 import '../../services/artifact/artifact_source_sanitizer.dart';
+import '../../services/file_tools/file_tool_write_service.dart';
 import '../core/tool_execution_context.dart';
 
 /// Saves an editable source file and updates the latest index for its group.
@@ -74,6 +76,10 @@ class ArtifactSourcePublisher {
     })? application,
   }) async {
     final toolName = context.toolName;
+    final cancellation = context.isCancellationRequested;
+    if (cancellation?.call() == true) {
+      return ToolResult.notExecutedAfterStop(toolName: toolName);
+    }
     final label = application == null ? '可视化' : '应用';
     final artifactId = context.arguments['id'] as String;
     final title = context.arguments['title'] as String;
@@ -104,28 +110,48 @@ class ArtifactSourcePublisher {
             active: active);
         _checkActive();
       } on ApplicationReactCompileException catch (error) {
+        if (error.code == 'cancelled' && cancellation?.call() == true) {
+          return ToolResult.notExecutedAfterStop(toolName: toolName);
+        }
         return applicationCompilationFailure(toolName, error);
       }
     }
 
+    if (cancellation?.call() == true) {
+      return ToolResult.notExecutedAfterStop(toolName: toolName);
+    }
     final transition = context.workspace?.isDefault == true
         ? await context.hostAdapters.workspace
             ?.ensureWorkspaceForLongLivedOutput(
             context.groupId,
           )
         : null;
-    if (react) _checkActive();
-    final created = await fileStorageService.saveArtifactSource(
-      groupId: context.groupId,
-      artifactId: artifactId,
-      title: title,
-      type: type,
-      source: sanitized?.sanitizedSource ?? source,
-      warnings: sanitized?.warnings ?? const [],
-      independentPath: application != null,
-      applicationRuntime: application?.runtime,
-      commitGuard: react ? _checkActive : null,
-    );
+    final ArtifactCreateResult created;
+    try {
+      created = await fileStorageService.saveArtifactSource(
+        groupId: context.groupId,
+        artifactId: artifactId,
+        title: title,
+        type: type,
+        source: sanitized?.sanitizedSource ?? source,
+        warnings: sanitized?.warnings ?? const [],
+        independentPath: application != null,
+        applicationRuntime: application?.runtime,
+        commitGuard: () {
+          if (cancellation?.call() == true) {
+            throw const FileToolWriteCancelled();
+          }
+          if (react) _checkActive();
+        },
+      );
+    } on FileToolWriteCancelled {
+      return ToolResult.notExecutedAfterStop(toolName: toolName);
+    } on ApplicationReactCompileException catch (error) {
+      if (error.code == 'cancelled' && cancellation?.call() == true) {
+        return ToolResult.notExecutedAfterStop(toolName: toolName);
+      }
+      return applicationCompilationFailure(toolName, error);
+    }
 
     await artifactRepository.upsertRecord(
       ArtifactRecord(

@@ -1,5 +1,6 @@
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/providers/chat_interaction_providers.dart';
+import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
+import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:flutter/material.dart';
@@ -325,6 +326,94 @@ void main() {
     expect(find.text('Storage'), findsNothing);
     expect(find.text('Do we need offline mode?'), findsOneWidget);
   });
+
+  for (final reanswer in [false, true]) {
+    testWidgets(
+        reanswer
+            ? 'a new Chinese composition after skipping keeps focus and replaces the skip'
+            : 'skipping the final text question clears the editor and submits an empty answer',
+        (tester) async {
+      final answers = <AskUserQuestionResponse>[];
+      final container = ProviderContainer(overrides: [
+        chatInteractionCoordinatorProvider.overrideWith(
+          (ref) => DefaultChatInteractionCoordinator(
+            ref,
+            submitQuestionToBackend: (_, response) async =>
+                answers.add(response),
+          ),
+        ),
+      ]);
+      addTearDown(container.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: AskUserQuestionCard(
+              message: ChatMessage(
+                id: 49,
+                text: '出行安排',
+                role: MessageRole.assistant,
+                payloadJson: const {
+                  'agentTurnId': 42,
+                  'questions': [
+                    {'id': 'from', 'question': '从哪里出发？'},
+                    {'id': 'to', 'question': '准备去哪里？'},
+                  ],
+                },
+              ),
+            ),
+          ),
+        ),
+      ));
+      final field = find.byType(EditableText);
+      EditableText editor() => tester.widget<EditableText>(field);
+      await tester.enterText(field, '北京');
+      await tester.pump();
+      await tester.tap(find.text('下一题'));
+      await tester.pumpAndSettle();
+      expect(editor().controller.text, isEmpty);
+      await tester.enterText(field, '青岛');
+      await tester.pump();
+      await tester.tap(find.text('跳过'));
+      if (reanswer) {
+        // A late IME update can arrive before the old editor is disposed.
+        tester.testTextInput.updateEditingValue(
+            const TextEditingValue(text: '青岛市'));
+      }
+      await tester.pumpAndSettle();
+      expect(answers, isEmpty);
+      expect(find.text('已跳过'), findsOneWidget);
+      expect(editor().controller.text, isEmpty);
+      expect(editor().focusNode.hasFocus, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      final draft = container.read(questionCardDraftsProvider)[49]!;
+      expect(draft.otherTextByQuestionId, {'from': '北京', 'to': ''});
+      expect(draft.selectedOptionLabelsByQuestionId['to'], isEmpty);
+
+      if (reanswer) {
+        await tester.showKeyboard(field);
+        const composing = TextEditingValue(
+          text: 'nan',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        );
+        tester.testTextInput.updateEditingValue(composing);
+        await tester.pump();
+        expect(editor().controller.value, composing);
+        expect(editor().focusNode.hasFocus, isTrue);
+        expect(find.text('已跳过'), findsNothing);
+        await tester.enterText(field, '南京');
+        await tester.pump();
+      }
+      await tester.tap(find.text('提交并继续'));
+      await tester.pumpAndSettle();
+      expect(answers.single.answersByQuestionId,
+          {'from': '北京', 'to': reanswer ? '南京' : ''});
+      expect(answers.single.freeTextAnswersByQuestionId,
+          {'from': '北京', if (reanswer) 'to': '南京'});
+    });
+  }
 
   testWidgets(
       'ask user question card expands naturally without inner vertical scroll view',

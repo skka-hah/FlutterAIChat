@@ -79,6 +79,7 @@ void main() {
   late ToolRuntimeRegistry registry;
   late ToolExecutor executor;
   late ToolCallService tools;
+  void Function()? beforeResolvingArtifactWorkspace;
 
   ToolRuntimeRegistry buildRegistry({
     bool supported = true,
@@ -110,6 +111,7 @@ void main() {
   }
 
   setUp(() async {
+    beforeResolvingArtifactWorkspace = null;
     final root = await Directory.systemTemp.createTemp('app-tools-');
     storage = DatabaseHelper(databaseName: '${root.path}/chat.db');
     final db = await storage.database;
@@ -121,7 +123,12 @@ void main() {
     publisher = ArtifactSourcePublisher(
       artifactRepository: ArtifactRepository(storage),
       fileStorageService: ArtifactFileStorageService(
-          rootDirectory: Directory('${root.path}/agent')),
+        rootDirectory: Directory('${root.path}/agent'),
+        workspaceIdResolver: (_) async {
+          beforeResolvingArtifactWorkspace?.call();
+          return null;
+        },
+      ),
       compileReact: (source) async {
         if (source == 'invalid JSX') {
           throw const ApplicationReactCompileException(
@@ -141,6 +148,30 @@ void main() {
       toolExecutor: executor,
       toolPolicyService: policy,
     );
+  });
+
+  test('stopping before an HTML application is saved leaves no source file',
+      () async {
+    var stopped = false;
+    beforeResolvingArtifactWorkspace = () => stopped = true;
+    final result = await tools.executeToolInvocation(
+      groupId: groupId,
+      invocation: const ToolInvocation(
+        toolName: _app,
+        arguments: _args,
+        status: ToolInvocationStatus.running,
+        summary: '',
+        requiresConfirmation: false,
+      ),
+      isCancellationRequested: () => stopped,
+    );
+
+    expect(stopped, isTrue);
+    expect(result.toolResult?.isSkipped, isTrue);
+    expect(result.toolResult?.data['reason'], 'turn_cancelled');
+    final files =
+        publisher.fileStorageService.rootDirectory.list(recursive: true);
+    expect(await files.where((entry) => entry is File).isEmpty, isTrue);
   });
 
   test('only supported, fully wired mobile hosts expose both application tools',
@@ -195,7 +226,6 @@ void main() {
           unorderedEquals([
             ..._args.keys,
             'description',
-            'final_delivery',
             'replaces_source_path',
             'runtime',
           ]));
@@ -203,7 +233,6 @@ void main() {
       expect(fields['uses']['items']['type'], 'string');
       expect(fields['uses']['items']['enum'],
           unorderedEquals(ApplicationCapabilities.modules));
-      expect(fields['final_delivery']['type'], 'boolean');
       expect(fields['runtime']['enum'], ['html', 'react', 'three']);
       expect(fields['source']['description'], contains('#artifact-root'));
       for (final property in fields.values) {
@@ -439,6 +468,30 @@ void main() {
     expect(latest!.sourcePath, secondPath);
   });
 
+  test('empty replacement placeholders create independent applications',
+      () async {
+    final original = await execute(_app, _args);
+    expect(original.status, ToolExecutionStatus.success);
+    await storage.insertMessage(
+        ChatMessage(
+          text: '',
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.toolResult,
+          payloadJson: original.toJson(),
+        ),
+        groupId);
+
+    final ids = {original.data['instanceId']};
+    for (final placeholder in [null, '', ' \t\n ']) {
+      final result =
+          await execute(_app, {..._args, 'replaces_source_path': placeholder});
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.data, isNot(contains('replacesInstanceId')));
+      expect(ids.add(result.data['instanceId']), isTrue);
+    }
+  });
+
   test('replacement must name a current application in this conversation',
       () async {
     Future<void> persist(ToolResult result, int owner) async {
@@ -462,8 +515,13 @@ void main() {
     expect(denied.errorMessage, 'invalid_application_replacement');
 
     await persist(first, groupId);
+    final badType = await execute(_app, {..._args, 'replaces_source_path': 42});
+    expect(badType.errorMessage, 'invalid_application_replaces_source_path');
+    final outside = await execute(
+        _app, {..._args, 'replaces_source_path': '../other.html'});
+    expect(outside.errorMessage, 'invalid_application_replacement');
     final replacement =
-        await execute(_app, {..._args, 'replaces_source_path': path});
+        await execute(_app, {..._args, 'replaces_source_path': ' $path '});
     expect(replacement.status, ToolExecutionStatus.success);
     expect(replacement.data['replacesInstanceId'], first.data['instanceId']);
     expect(replacement.data['instanceId'], isNot(first.data['instanceId']));
@@ -538,31 +596,27 @@ void main() {
     expect(log, isNot(contains(_args['title'])));
   });
 
-  test('only explicitly requested, matching and openable results finish a turn',
+  test('a saved application stays displayable and leaves room for a reply',
       () async {
     final saved = await execute(_app, _args);
-    bool accepts(Map<String, dynamic> data, {bool optIn = true}) {
-      return TurnDelivery.verified(
-        calls: [
-          ModelToolCall(
-            toolName: _app,
-            providerCallId: 'call-1',
-            sequence: 1,
-            arguments: {..._args, if (optIn) 'final_delivery': true},
-          ),
-        ],
-        results: [
-          _event(ToolResult(
-              toolName: _app, status: ToolExecutionStatus.success, data: data)),
-        ],
-        steps: const [],
-      );
-    }
+    expect(saved.data['artifactId'], _args['id']);
+    expect(TurnDelivery.hasDisplayableResult(saved), isTrue);
+    expect(
+      TurnDelivery.verified(calls: const [
+        ModelToolCall(
+          toolName: _app,
+          providerCallId: 'call-1',
+          sequence: 1,
+          arguments: {..._args, 'final_delivery': true},
+        ),
+      ], results: [
+        _event(saved)
+      ], steps: const []),
+      isFalse,
+    );
 
-    expect(accepts(saved.data), isTrue);
-    expect(accepts(saved.data, optIn: false), isFalse);
     for (final changes in [
-      {'artifactId': 'other'},
+      {'artifactId': ''},
       {'instanceId': 'journal'},
       {'type': 'svg'},
       {'title': ''},
@@ -572,7 +626,13 @@ void main() {
         'uses': ['unknown']
       },
     ]) {
-      expect(accepts({...saved.data, ...changes}), isFalse,
+      expect(
+          TurnDelivery.hasDisplayableResult(ToolResult(
+            toolName: _app,
+            status: ToolExecutionStatus.success,
+            data: {...saved.data, ...changes},
+          )),
+          isFalse,
           reason: changes.toString());
     }
     expect(TurnDelivery.supportsTool(_guide), isFalse);

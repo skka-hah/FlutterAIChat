@@ -88,6 +88,14 @@ class DiagnosticEvent {
       };
     }
     if (data != null) {
+      final reason = switch (values['event']) {
+        'turn.failed' || 'tool.paused' => data['reason'],
+        'tool.failed' => data['error'],
+        _ => null,
+      };
+      if (_choices['failureReason']!.contains(reason)) {
+        values['failureReason'] = reason as String;
+      }
       for (final key in _measurements) {
         final value = data[key];
         if (value is int && value >= 0 && value <= 0x7fffffff) {
@@ -159,6 +167,7 @@ class DiagnosticEvent {
     'DecisionToolCallExecutor',
     'DefaultToolAdapters',
     'ToolPolicyService',
+    'ToolFailureGuard',
     'ToolOrchestratorService',
     'LocalAgentSessionBackend',
     'ApplicationPage',
@@ -208,10 +217,12 @@ class DiagnosticEvent {
     'planner.done',
     'planner.sanitized',
     'planner.steered',
+    'planner.retry_scheduled',
     'tools.steered',
     'tool.start',
     'tool.done',
     'tool.failed',
+    'tool.paused',
     'tool.awaiting_confirmation',
     'interaction.awaiting_user',
     'interaction.resume_confirmation',
@@ -293,10 +304,22 @@ class DiagnosticEvent {
     'reasoningChars',
     'webRoundsUsed',
     'webRoundsRemaining',
+    'attempt',
+    'retryDelayMs',
   };
   static const _choices = {
     'apiStyle': {'chatCompletions', 'responses', 'anthropicMessages'},
     'purpose': {'planner', 'summary', 'webpageProcessing', 'sideTask'},
+    'failureReason': {
+      'invalid_arguments',
+      'tool_blocked',
+      'tool_cancelled',
+      'tool_execution_failed',
+      'tool_failure_limit_reached',
+      'max_duration_reached',
+      'max_iterations_reached',
+      'max_tool_calls_reached',
+    },
     'stage': {
       'turnStarted',
       'modelRequestStarted',
@@ -329,6 +352,9 @@ class DiagnosticEvent {
       'fetch_webpage',
       'delegate_readonly',
       'skill',
+      'create_skill',
+      'create_personal_task',
+      'deepwiki_read_structure',
       'create_visualization__guideline',
       'create_visualization',
       'create_application__guideline',

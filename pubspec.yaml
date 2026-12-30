@@ -106,6 +106,17 @@ flutter:
   assets:
     - config/local_defaults.example.json
     - fonts/AIChatWelcomeSerif-OFL.txt
+    - assets/images/assistant/avatar.webp
+    - assets/images/assistant/celebration-animation.webp
+    - assets/images/assistant/celebration-animation-compact.webp
+    - assets/images/assistant/curious-animation.webp
+    - assets/images/assistant/curious-animation-compact.webp
+    - assets/images/assistant/greeting-animation.webp
+    - assets/images/assistant/greeting-animation-compact.webp
+    - assets/images/assistant/puzzled-animation.webp
+    - assets/images/assistant/puzzled-animation-compact.webp
+    - assets/images/assistant/working-animation.webp
+    - assets/images/assistant/working-animation-compact.webp
     - assets/application/react/compiler.html
     - assets/application/react/compiler.js
     - assets/application/react/babel.min.js

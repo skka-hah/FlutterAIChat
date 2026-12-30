@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/assistant_task.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/send_message_request.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -9,9 +12,14 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/pages/chat_page.dart';
+import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
+import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
+import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
@@ -20,14 +28,445 @@ import 'package:ai_chat/widgets/chat_drawer_gestures.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:ai_chat/widgets/chat_message_list_skeleton.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/animations/message_growth_animation.dart';
+import 'package:ai_chat/widgets/assistant_avatar.dart';
 import 'package:ai_chat/widgets/interaction/ask_user_question_card.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets(
+      'sending the first draft keeps starters hidden until storage settles',
+      (tester) async {
+    final storage = _PendingGroupStorage();
+    final scope = _createChatPageTestContainer(
+      stubSend: false,
+      additionalOverrides: [databaseProvider.overrideWithValue(storage)],
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+    });
+    scope.read(currentGroupProvider.notifier).state = ChatGroup(title: '新对话');
+    scope.read(isInitializingProvider.notifier).state = false;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    expect(find.text('解释').hitTestable(), findsOneWidget);
+    await tester.enterText(field, '我的问题');
+    await tester.pumpAndSettle();
+    expect(find.text('解释'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('chat-input-send-button')));
+    await tester.pump();
+    expect(scope.read(sendPhaseProvider), ChatSendPhase.preparing);
+    expect(scope.read(textControllerProvider).text, isEmpty);
+    expect(find.text('解释').hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('今天想聊点什么？'), findsNothing);
+    expect(find.text('解释'), findsNothing);
+
+    storage.group.completeError(StateError('save failed'), StackTrace.empty);
+    await tester.pumpAndSettle();
+    expect(scope.read(sendPhaseProvider), ChatSendPhase.idle);
+    await tester.tap(find.byTooltip('放回输入框'));
+    await tester.pumpAndSettle();
+    expect(scope.read(textControllerProvider).text, '我的问题');
+    expect(find.text('解释'), findsNothing);
+    await tester.enterText(field, '');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('解释').hitTestable(), findsOneWidget);
+  });
+
+  for (final first in [true, false]) {
+    testWidgets(
+        '${first ? "first" : "next"} sent bubble keeps entering across its database ID assignment',
+        (tester) async {
+      final scope = _createChatPageTestContainer();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+      });
+      final selection = scope.read(currentGroupProvider.notifier);
+      selection.state = ChatGroup(id: first ? null : 9, title: '对话');
+      scope.read(isInitializingProvider.notifier).state = false;
+      if (!first) _seedShortChatHistory(scope);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const ChatPage(title: 'AI Chat'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final growth = find.byType(MessageGrowthAnimation);
+      expect(growth, findsNothing);
+
+      // Mirror the coordinator's draft promotion, live append and in-place ID.
+      if (first) selection.state = selection.state!.copyWith(id: 9);
+      final send = scope.read(selectedChatSendNotifierProvider);
+      send.setPhase(ChatSendPhase.preparing);
+      final question = ChatMessage(
+        text: '新问题',
+        timestamp: DateTime(2026, 6, 1, 13),
+        role: MessageRole.user,
+        status: MessageStatus.completed,
+      );
+      scope.read(pendingPinnedUserMessageStableKeyProvider.notifier).state =
+          'user-${question.timestamp.microsecondsSinceEpoch}';
+      scope.read(selectedMessagesNotifierProvider).addMessage(question);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(growth, findsOneWidget);
+      final bubble = find.text(question.text);
+      final element = tester.element(bubble);
+      final top = tester.getTopLeft(bubble).dy;
+      double opacity() => tester
+          .widget<Opacity>(
+              find.descendant(of: growth, matching: find.byType(Opacity)).first)
+          .opacity;
+      final middle = opacity();
+      expect(middle, inExclusiveRange(0, 1));
+
+      question.id = 30;
+      send.update(phase: ChatSendPhase.streamingResponse, isGenerating: true);
+      await tester.pump();
+      expect(tester.element(bubble), same(element));
+      expect(tester.getTopLeft(bubble).dy, closeTo(top, .01));
+      expect(opacity(), middle);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(opacity(), inExclusiveRange(middle, 1));
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(opacity(), 1);
+    });
+  }
+
+  testWidgets('assistant avatar follows work and real pending questions',
+      (tester) async {
+    final scope = _createChatPageTestContainer(
+      additionalOverrides: [assistantHomeGroupIdProvider.overrideWithValue(2)],
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+    });
+    final assistant = ChatGroup(id: 2, title: '个人助手');
+    final selection = scope.read(currentGroupProvider.notifier);
+    selection.state = assistant;
+    scope.read(isInitializingProvider.notifier).state = false;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pump();
+
+    final avatar = find.byKey(const ValueKey('header-assistant-avatar'));
+    AssistantAvatarButton header() =>
+        tester.widget<AssistantAvatarButton>(avatar);
+    final send = scope.read(chatSendStateForGroupProvider(2).notifier);
+    expect(header().activity, AssistantAvatarActivity.idle);
+    expect(header().reactToActivity, isTrue);
+
+    send.setPhase(ChatSendPhase.queued);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.idle);
+
+    send.setPhase(ChatSendPhase.preparing);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.working);
+
+    send.setPhase(ChatSendPhase.executingTool);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.working);
+
+    send.setPhase(ChatSendPhase.awaitingConfirmation);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.idle);
+
+    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold));
+    scaffold.openDrawer();
+    await tester.pumpAndSettle();
+    expect(header().reactToActivity, isFalse);
+    scaffold.closeDrawer();
+    await tester.pumpAndSettle();
+    expect(header().reactToActivity, isTrue);
+
+    final navigator = Navigator.of(tester.element(avatar));
+    unawaited(navigator.push<void>(PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (_, __, ___) => const Material(),
+    )));
+    await tester.pump();
+    expect(header().reactToActivity, isFalse);
+
+    send.setPhase(ChatSendPhase.idle);
+    scope.read(selectedMessagesNotifierProvider).addMessage(ChatMessage(
+          id: 8,
+          text: '需要更多信息',
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.askUserQuestionPrompt,
+          payloadJson: const {
+            'type': 'prompt',
+            'agentTurnId': 42,
+            'status': 'awaitingResponse',
+            'questions': [
+              {
+                'id': 'city',
+                'header': '城市',
+                'question': '你要查询哪座城市？',
+                'multiSelect': false,
+                'options': [],
+              },
+            ],
+          },
+        ));
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.needsInput);
+    expect(header().reactToActivity, isFalse);
+
+    navigator.pop();
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.needsInput);
+    expect(header().reactToActivity, isTrue);
+
+    // Reopening preserves the question as the baseline, without replaying it.
+    selection.state = ChatGroup(id: 3, title: '普通对话');
+    await tester.pump();
+    expect(avatar, findsNothing);
+    selection.state = assistant;
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.needsInput);
+
+    scope.read(selectedMessagesNotifierProvider).clearMessages();
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.idle);
+
+    send.setPhase(ChatSendPhase.streamingResponse);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.working);
+    send.recordCompletedTurn(42);
+    send.setPhase(ChatSendPhase.idle);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.completed);
+    send.setPhase(ChatSendPhase.queued);
+    await tester.pump();
+    expect(header().activity, AssistantAvatarActivity.idle);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('assistant settings retain a conflicted draft and open a task',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 780);
+    addTearDown(tester.view.reset);
+    const mobileInput = MethodChannel('ai_chat/mobile_input');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(mobileInput, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(mobileInput, null));
+    final store = _AssistantProfileFixture();
+    final taskGroup = ChatGroup(id: 3, title: '出差计划');
+    const task = AssistantTask(
+      id: 12,
+      assistantGroupId: 2,
+      groupId: 3,
+      title: '出差计划',
+      requestState: AssistantTaskRequestState.queued,
+      latestRequestId: 1,
+      latestPrompt: '按日期列出行程',
+    );
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final scope = _createChatPageTestContainer(additionalOverrides: [
+      sharedPreferencesProvider.overrideWithValue(preferences),
+      appSettingsRepositoryProvider
+          .overrideWithValue(AppSettingsRepository(preferences)),
+      assistantHomeGroupIdProvider.overrideWithValue(2),
+      assistantProfileStoreProvider.overrideWithValue(store),
+      assistantTasksProvider.overrideWith((ref) async => const [
+            AssistantTaskView(
+                task: task, status: AssistantTaskViewStatus.queued),
+          ]),
+      assistantTaskNavigatorProvider.overrideWith(
+        (ref) => _AssistantNavigatorFixture(ref, task, taskGroup),
+      ),
+    ]);
+    addTearDown(scope.dispose);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 2, title: '个人助手');
+    scope.read(isInitializingProvider.notifier).state = false;
+    _seedShortChatHistory(scope);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final avatar = find.byKey(const ValueKey('header-assistant-avatar'));
+    final model = find.byKey(const ValueKey('chat-top-model-chip'));
+    final settings =
+        find.byKey(const ValueKey('header-assistant-settings-button'));
+    expect(model, findsNothing);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsNothing);
+    expect(tester.getCenter(avatar).dx, 160);
+    expect(tester.getSize(settings).shortestSide, greaterThanOrEqualTo(44));
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+
+    final nameRow = find.byKey(const ValueKey('assistant-settings-name'));
+    final name = find.descendant(of: nameRow, matching: find.text('小伴'));
+    expect(name, findsOneWidget);
+    await tester.tap(name);
+    await tester.pumpAndSettle();
+    final nameEditor = find.byKey(const ValueKey('assistant-name-editor'));
+    final saveName = find.byKey(const ValueKey('assistant-name-save'));
+    await tester.enterText(nameEditor, List.filled(25, '伴').join());
+    await tester.pump();
+    expect(find.text('名字最多 24 个字。'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.descendant(of: saveName, matching: find.byType(FilledButton)),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(nameEditor, ' 栗子 ');
+    await tester.pump();
+    await tester.tap(saveName);
+    await tester.pumpAndSettle();
+    expect(nameEditor, findsNothing);
+    expect(find.descendant(of: nameRow, matching: find.text('栗子')),
+        findsOneWidget);
+
+    final personality =
+        find.byKey(const ValueKey('assistant-settings-personality'));
+    final editor = find.byKey(const ValueKey('assistant-personality-editor'));
+    final save = find.byKey(const ValueKey('assistant-personality-save'));
+    final close = find.byTooltip('关闭').hitTestable();
+    final discard = find.text('放弃修改？');
+    String? draft() => tester.widget<TextField>(editor).controller?.text;
+
+    void expectOverview(String summary) {
+      expect(find.byKey(const ValueKey('assistant-settings-model')),
+          findsOneWidget);
+      expect(find.descendant(of: personality, matching: find.text(summary)),
+          findsOneWidget);
+      expect(editor, findsNothing);
+      expect(save, findsNothing);
+      expect(find.text('取消'), findsNothing);
+      expect(find.text('保存'), findsNothing);
+      expect(close, findsOneWidget);
+    }
+
+    Future<void> tapAndSettle(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> editPersonality() async {
+      await tester.ensureVisible(personality);
+      await tapAndSettle(personality);
+      expect(find.descendant(of: save, matching: find.text('保存性格')),
+          findsOneWidget);
+      expect(draft(), '先回答重点。');
+    }
+
+    expectOverview('先回答重点。');
+    await editPersonality();
+    await tapAndSettle(close);
+    expect(discard, findsNothing);
+    expectOverview('先回答重点。');
+    expect(store.profile.revision, 'base');
+
+    await editPersonality();
+    await tester.enterText(editor, '尚未保存的修改。');
+    await tester.pump();
+    await tapAndSettle(close);
+    expect(discard, findsOneWidget);
+    await tapAndSettle(find.text('继续编辑'));
+    expect(draft(), '尚未保存的修改。');
+    await tapAndSettle(close);
+    expect(discard, findsOneWidget);
+    await tapAndSettle(find.text('放弃修改'));
+    expectOverview('先回答重点。');
+    expect(store.profile.revision, 'base');
+
+    await editPersonality();
+    await tester.enterText(editor, '这是我输入的草稿。');
+    await tester.pump();
+    store.profile = const AssistantProfile(text: '外部更改', revision: 'external');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('设定已在别处更新，当前草稿已保留。'), findsOneWidget);
+    expect(draft(), '这是我输入的草稿。');
+    expect(store.profile.text, '外部更改');
+    final reload = find.text('载入最新');
+    await tester.ensureVisible(reload);
+    await tapAndSettle(reload);
+    expect(discard, findsOneWidget);
+    await tapAndSettle(find.text('继续编辑'));
+    expect(draft(), '这是我输入的草稿。');
+    await tapAndSettle(reload.hitTestable());
+    expect(discard, findsOneWidget);
+    await tapAndSettle(reload.hitTestable());
+    expect(draft(), '外部更改');
+    await tester.enterText(editor, '先问清问题，再给建议。');
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expectOverview('先问清问题，再给建议。');
+    expect(store.profile.text, '先问清问题，再给建议。');
+    await tapAndSettle(close);
+    expect(personality, findsNothing);
+    expect(find.byTooltip('栗子的设置'), findsOneWidget);
+
+    scope.read(modelPickerRequestProvider(2).notifier).state++;
+    await tester.pumpAndSettle();
+    expectOverview('先问清问题，再给建议。');
+    final tasks = find.byKey(const ValueKey('assistant-settings-tasks'));
+    expect(find.descendant(of: tasks, matching: find.text('已交办的任务')),
+        findsOneWidget);
+    await tester.ensureVisible(tasks);
+    await tester.tap(tasks);
+    await tester.pumpAndSettle();
+    expect(find.text('已交办的任务').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('出差计划'));
+    await tester.pumpAndSettle();
+    expect(scope.read(currentGroupProvider)?.id, taskGroup.id);
+    expect(avatar, findsNothing);
+    expect(settings, findsNothing);
+    expect(model, findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('header-new-chat-button')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('copy feedback clears the bottom composer area', (tester) async {
     const original = 'Copy  **this**\n  第二行';
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -1782,16 +2221,20 @@ const _debugCaseAwaitingInteractionAssertions = DebugTestCaseAssertions(
 );
 
 ProviderContainer _createChatPageTestContainer({
+  bool stubSend = true,
   ScrollController? scrollController,
   ActiveTurnStatusPresentation? activeStatus,
   bool showFloatingStatus = false,
   bool? showScrollToBottomButton,
+  List<Override> additionalOverrides = const [],
 }) {
   return ProviderContainer(
     overrides: [
       chatSessionCoordinatorProvider
           .overrideWith((ref) => _StubSessionCoordinator()),
-      chatSendCoordinatorProvider.overrideWith((ref) => _StubSendCoordinator()),
+      if (stubSend)
+        chatSendCoordinatorProvider
+            .overrideWith((ref) => _StubSendCoordinator()),
       chatSummaryControllerProvider.overrideWith(
         (ref) => _StubSummaryController(),
       ),
@@ -1799,6 +2242,7 @@ ProviderContainer _createChatPageTestContainer({
         (ref) => _StubPreferencesController(),
       ),
       hasMoreMessagesProvider.overrideWith((ref) => false),
+      ...additionalOverrides,
       if (scrollController != null)
         scrollControllerProvider.overrideWith((ref) => scrollController),
       if (activeStatus != null)
@@ -1815,6 +2259,44 @@ ProviderContainer _createChatPageTestContainer({
         ),
     ],
   );
+}
+
+class _AssistantProfileFixture extends AssistantProfileStore {
+  AssistantProfile profile =
+      const AssistantProfile(text: '先回答重点。', revision: 'base');
+
+  @override
+  Future<AssistantProfile> read() async => profile;
+
+  @override
+  Future<AssistantProfile> save(
+    String text, {
+    required String expectedRevision,
+    bool Function()? canWrite,
+  }) async {
+    if (canWrite?.call() != true) {
+      throw const AssistantProfileOwnerUnavailable();
+    }
+    if (profile.revision != expectedRevision) {
+      throw const AssistantProfileConflict();
+    }
+    return profile = AssistantProfile(text: text, revision: 'saved');
+  }
+}
+
+class _AssistantNavigatorFixture extends AssistantTaskNavigator {
+  _AssistantNavigatorFixture(this.ref, this.task, this.group) : super(ref);
+
+  final Ref ref;
+  final AssistantTask task;
+  final ChatGroup group;
+
+  @override
+  Future<bool> openTask(int taskId) async {
+    if (taskId != task.id) return false;
+    ref.read(currentGroupProvider.notifier).state = group;
+    return true;
+  }
 }
 
 void _seedShortChatHistory(ProviderContainer container,
@@ -1836,6 +2318,13 @@ void _seedShortChatHistory(ProviderContainer container,
       timestamp: baseTime.add(const Duration(minutes: 1)),
     ),
   ]);
+}
+
+class _PendingGroupStorage extends Fake implements ChatStorage {
+  final group = Completer<int>();
+
+  @override
+  Future<int> insertGroup(ChatGroup group) => this.group.future;
 }
 
 class _StubSendCoordinator implements ChatSendCoordinator {

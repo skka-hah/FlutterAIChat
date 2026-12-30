@@ -5,6 +5,7 @@ import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/llm/llm_selection_state.dart';
+import 'package:ai_chat/pages/image_model_management_page.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/model_recommendation_recovery_repository.dart';
@@ -14,13 +15,31 @@ import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/services/model_recommendation_controller.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
-import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/settings/model_recommendation_sheet.dart';
+import 'package:ai_chat/widgets/settings/settings_row.dart';
+import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _DeleteRepository extends AppSettingsRepository {
+  _DeleteRepository(super.preferences)
+      : super(localDefaultsLoader: () async => null);
+
+  final pending = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<void> deleteProvider(String providerId) async {
+    calls++;
+    await pending.future;
+    await super.deleteProvider(providerId);
+  }
+}
 
 void main() {
   testWidgets('missing catalog key leads to editing the target connection',
@@ -208,8 +227,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     catalog.complete(http.Response(
-      '{"data":[{"id":"analyst"},{"id":"vision-model","context_window":8192},'
-      '{"id":"luna-model"},{"id":"gpt-image-2.6-sunburst"}]}',
+      jsonEncode({
+        'data': [
+          {'id': 'analyst'},
+          {'id': 'vision-model', 'context_window': 8192},
+          {'id': 'luna-model'},
+          {'id': 'gpt-image-2.6-sunburst'},
+          for (var i = 1; i <= 4; i++) {'id': 'catalog-model-$i'},
+        ],
+      }),
       200,
     ));
     for (var i = 0;
@@ -231,6 +257,10 @@ void main() {
     expect(find.text('对话推荐'), findsOneWidget);
     expect(find.text('生图推荐'), findsOneWidget);
     expect(find.text('gpt-image-2.6-sunburst'), findsOneWidget);
+    final search = find.descendant(of: sheet, matching: find.byType(TextField));
+    await tester.enterText(search, 'vision');
+    await tester.pumpAndSettle();
+    expect(find.text('luna-model'), findsNothing);
     await tester.tap(find.text('vision-model'));
     await tester.pumpAndSettle();
     expect((await repository.getProviders()).single.models, hasLength(2));
@@ -243,6 +273,17 @@ void main() {
 
     await tester.tap(find.text('返回选择'));
     await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'vision');
+    expect(find.text('luna-model'), findsNothing);
+    expect(
+      tester
+          .getSemantics(find.byKey(const ValueKey('discovered-vision-model'))),
+      containsSemantics(isChecked: true),
+    );
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(find.text('luna-model'), findsOneWidget);
     await tester.tap(find.text('预览更新 1'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭'));
@@ -262,6 +303,60 @@ void main() {
     expect(saved.map((m) => m.id), ['analyst', 'backup', 'vision-model']);
     expect(saved.last.discoveredMetadata?.contextWindowTotal, 8192);
     expect(modelRequests, 2);
+  });
+
+  testWidgets('image model search survives returning from the editor',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final repository = AppSettingsRepository(
+      await SharedPreferences.getInstance(),
+      localDefaultsLoader: () async => null,
+    );
+    await repository.saveProvider(LlmProviderConfig(
+      id: 'demo',
+      name: '示例',
+      apiKey: 'mock-key',
+      baseUrl: 'https://api.example.org/v1',
+      models: [
+        for (var i = 1; i <= 9; i++)
+          LlmProviderModel(
+            id: 'image-model-$i',
+            name: '',
+            supportsImageGeneration: true,
+          ),
+      ],
+    ));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ImageModelManagementPage(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+
+    final search = find.descendant(
+      of: find.byType(ModelSearchField),
+      matching: find.byType(TextField),
+    );
+    final first = find.widgetWithText(SettingsRow, 'image-model-1');
+    final last = find.widgetWithText(SettingsRow, 'image-model-9');
+    await tester.enterText(search, 'image-model-9');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(first, findsNothing);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑生图模型'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(search).controller!.text, 'image-model-9');
+    expect(last, findsOneWidget);
+    expect(first, findsNothing);
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(first, findsOneWidget);
   });
 
   testWidgets(
@@ -386,6 +481,64 @@ void main() {
     expect(find.text('2 个模型'), findsOneWidget);
     expect(find.text('当前选中模型'), findsNothing);
     expect(find.text('用于当前会话'), findsNothing);
+  });
+
+  testWidgets(
+      'provider deletion cancels by default and rejects stale or repeated confirmation',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = _DeleteRepository(await SharedPreferences.getInstance());
+    const source = LlmProviderConfig(
+      id: 'test',
+      name: '测试连接',
+      apiKey: 'fake-private',
+      baseUrl: 'https://example.test/v1',
+      models: [LlmProviderModel(id: 'one', name: 'M')],
+    );
+    await repository.saveProvider(source);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark(),
+      home: ModelManagementPage(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> start() async {
+      await tester.tap(find.byTooltip('测试连接 的更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('连接配置和 1 个模型'), findsOneWidget);
+      expect(find.textContaining('https://example.test/v1'), findsNothing);
+      expect(find.textContaining('fake-private'), findsNothing);
+    }
+
+    await start();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(repository.calls, 0);
+    await start();
+    await repository.saveProvider(LlmProviderConfig.fromJson(
+        {...source.toJson(), 'apiKey': 'replacement'}));
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(repository.calls, 0);
+    expect(find.text('配置已变更，请重新核对后再删除。'), findsOneWidget);
+    expect(find.textContaining('replacement'), findsNothing);
+    await start();
+    final confirm = tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, '删除'))
+        .onPressed!;
+    confirm();
+    confirm();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 480));
+    expect(repository.calls, 1);
+    expect(find.bySemanticsLabel(RegExp('正在删除连接配置')), findsOneWidget);
+    repository.pending.complete();
+    await tester.pumpAndSettle();
+    expect(repository.calls, 1);
+    expect(await repository.getProviders(), isEmpty);
+    expect(find.text('模型配置'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('正在删除连接配置')), findsNothing);
   });
 
   testWidgets(

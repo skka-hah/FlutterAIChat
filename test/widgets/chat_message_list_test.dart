@@ -142,6 +142,8 @@ void main() {
         textController.selection,
         TextSelection.collapsed(offset: textController.text.length),
       );
+      expect(find.text('解释').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('解释'), findsNothing);
       expect(find.text('今天想聊点什么？'), findsNothing);
       final container = ProviderScope.containerOf(
@@ -173,6 +175,8 @@ void main() {
       await tester.tap(find.text('计划'));
       await tester.pump();
       expect(text.value, draft);
+      expect(find.text('计划').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('计划'), findsNothing);
     });
 
@@ -186,10 +190,11 @@ void main() {
       final document = container.read(composerDocumentControllerProvider);
       document.startSpeechNode();
       await tester.pump();
-      expect(find.text('润色'), findsNothing);
+      expect(find.text('润色').hitTestable(), findsNothing);
       document.clearSpeechNode();
       document.insertCommand('/compact');
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('润色'), findsNothing);
       document.removeCommand('/compact');
       await tester.pump();
@@ -206,6 +211,8 @@ void main() {
       ];
       await tester.tap(find.text('润色'));
       await tester.pump();
+      expect(find.text('润色').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('润色'), findsNothing);
       expect(photos.state.single.localId, 'draft');
       expect(container.read(textControllerProvider).text, isEmpty);
@@ -1524,9 +1531,85 @@ void main() {
           .widgetList<ChatTimelineRow>(find.byType(ChatTimelineRow))
           .map((row) => row.shouldAnimate);
       expect(flags(), [false, true]);
+      final growth = find.byType(MessageGrowthAnimation);
+      final entrance = tester.element(growth);
+      double opacity() => tester
+          .widget<Opacity>(
+              find.descendant(of: growth, matching: find.byType(Opacity)).first)
+          .opacity;
+      await tester.pump(const Duration(milliseconds: 40));
+      final middle = opacity();
+      expect(middle, inExclusiveRange(0, 1));
+      messages.appendToMessage(2, '增量');
+      await tester.pump();
+      expect(flags(), [false, false]);
+      expect(tester.element(growth), same(entrance));
+      expect(opacity(), middle);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(opacity(), inExclusiveRange(middle, 1));
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(opacity(), 1);
       messages.setMessages([...container.read(messagesProvider)]);
       await tester.pump();
       expect(flags(), [false, false]);
+      expect(opacity(), 1);
+      expect(find.textContaining('答复增量'), findsOneWidget);
+    });
+
+    ChatMessage question(int id) => _buildMessage(
+          id: id,
+          role: MessageRole.user,
+          text: '问题 $id',
+          timestamp: DateTime(2026, 1, 1, 10, id),
+          contentType: MessageContentType.plainText,
+        );
+
+    testWidgets('opening a preparing conversation does not replay its question',
+        (tester) async {
+      await _pumpMessageList(
+        tester,
+        messages: [question(1)],
+        sendPhase: ChatSendPhase.preparing,
+      );
+      expect(find.text('问题 1'), findsOneWidget);
+      expect(find.byType(MessageGrowthAnimation), findsNothing);
+    });
+
+    testWidgets('paging, leaving history and switching groups skip entrances',
+        (tester) async {
+      await _pumpMessageList(tester, messages: [question(2), question(3)]);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      );
+      final growth = find.byType(MessageGrowthAnimation);
+      expect(growth, findsNothing);
+      final messages = container.read(selectedMessagesNotifierProvider);
+      messages.insertMessages(0, [question(1)]);
+      await tester.pump();
+      expect(growth, findsNothing);
+      final window = container.read(readingWindowProvider.notifier);
+      window.state = (
+        messages: [question(1)],
+        hasOlder: false,
+        hasNewer: true,
+      );
+      await tester.pump();
+      messages.addMessage(question(4));
+      await tester.pump();
+      expect(growth, findsNothing);
+      window.state = null;
+      await tester.pump();
+      expect(growth, findsNothing);
+      messages.addMessage(question(5));
+      await tester.pump();
+      expect(growth, findsOneWidget);
+      container.read(currentGroupProvider.notifier).state =
+          ChatGroup(id: 2, title: '另一段对话');
+      container.read(selectedMessagesNotifierProvider).setMessages(
+          [for (var id = 1; id <= 5; id++) question(id)]);
+      await tester.pump();
+      expect(growth, findsNothing);
     });
 
     testWidgets('newly appended assistant row uses restrained growth motion',
@@ -1555,6 +1638,56 @@ void main() {
       );
       expect(animation.offsetY, 6);
       expect(animation.beginScale, 1);
+      final growth = find.byType(MessageGrowthAnimation);
+      final message = tester.element(find.text('新消息'));
+      double opacity() => tester
+          .widget<Opacity>(
+              find.descendant(of: growth, matching: find.byType(Opacity)).first)
+          .opacity;
+      void expectSettled() {
+        expect(tester.element(find.text('新消息')), same(message));
+        expect(opacity(), 1);
+        final transform = tester.widget<Transform>(
+            find.descendant(of: growth, matching: find.byType(Transform)).first);
+        expect(transform.transform.isIdentity(), isTrue);
+        expect(tester.hasRunningAnimations, isFalse);
+      }
+
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(opacity(), inExclusiveRange(0, 1));
+      final dispatcher = tester.platformDispatcher;
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await tester.pump();
+      expectSettled();
+      dispatcher.clearAccessibilityFeaturesTestValue();
+      await tester.pump();
+      expectSettled();
+      await tester.pump(const Duration(milliseconds: 40));
+      expectSettled();
+    });
+
+    testWidgets('scrolling to a missed live append never replays its entrance',
+        (tester) async {
+      await _pumpMessageList(tester, messages: [
+        for (var id = 1; id <= 48; id++) question(id),
+      ]);
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatMessageList)),
+        listen: false,
+      );
+      final scroll = container.read(scrollControllerProvider);
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      container.read(selectedMessagesNotifierProvider).addMessage(question(49));
+      await tester.pump();
+      expect(find.text('问题 49'), findsNothing);
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pump();
+      expect(find.text('问题 49'), findsOneWidget);
+      expect(find.byType(MessageGrowthAnimation), findsNothing);
     });
 
     testWidgets(

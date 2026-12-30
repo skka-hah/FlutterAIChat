@@ -149,7 +149,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> preview(WidgetTester tester, {bool composer = false}) async {
+  Future<void> preview(WidgetTester tester,
+      {bool composer = false, String expectedAnswer = reply}) async {
     await menu(tester, composer: composer);
     await tester.tap(find.text('从这里新建分支'));
     await tester.pumpAndSettle();
@@ -160,11 +161,19 @@ void main() {
     final markdown = tester.widget<MarkdownBody>(find.descendant(
         of: find.byKey(const ValueKey('branch-preview')),
         matching: find.byType(MarkdownBody)));
-    expect(markdown.data, reply);
+    expect(markdown.data, expectedAnswer);
     expect(markdown.onTapLink, isNull);
     expect(markdown.imageBuilder, isNotNull);
     expect(find.text(quote), findsNothing);
   }
+
+  testWidgets('local branch previews keep media captions without opening media',
+      (tester) async {
+    await tester.runAsync(() => saveExchange('先过桥。\n\n```answer-media\n'
+        '{"type":"photo","id":"abc123def456","caption":"入口在对岸"}\n```'));
+    scope.read(selectedMessagesNotifierProvider).setMessages([question, answer]);
+    await preview(tester, expectedAnswer: '先过桥。\n\n入口在对岸');
+  });
 
   testWidgets(
       'only selected text enters a fresh local draft, never the original history',

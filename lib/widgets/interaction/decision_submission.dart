@@ -39,12 +39,12 @@ class DecisionSubmission {
     try {
       await submit();
     } on PendingTurnModelUnavailable catch (error) {
-      if (context.mounted) {
-        _error = error.message;
-        _modelUnavailable = true;
-      }
+      // The request can still be active after its card is collapsed or paged
+      // away. Only the owner decides whether this result is still relevant.
+      _error = error.message;
+      _modelUnavailable = true;
     } catch (_) {
-      if (context.mounted) _error = failure;
+      _error = failure;
     } finally {
       _action = null;
       _changed(this);

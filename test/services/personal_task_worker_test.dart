@@ -3,14 +3,28 @@ import 'dart:async';
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
+import 'package:ai_chat/models/chat_event.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
+import 'package:ai_chat/models/llm/llm_provider_config.dart';
+import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/personal_task.dart';
 import 'package:ai_chat/models/session/turn_model_binding.dart';
+import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/personal_task_chat_delivery_provider.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/personal_task_repository.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/services/personal_task_worker.dart';
+import 'package:ai_chat/services/session_runtime_marker_service.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../fixtures/personal_task_worker_fixture.dart';
@@ -44,11 +58,12 @@ void main() {
         .deleteDatabase(p.join(await getDatabasesPath(), filename));
   });
 
-  PersonalTaskWorker worker(PersonalTaskFixtureModel model) =>
+  PersonalTaskWorker worker(PersonalTaskFixtureModel model,
+          {AgentRunManager? runs}) =>
       PersonalTaskWorker(
         repository: repository,
         settings: settings,
-        runs: AgentRunManager(maxConcurrentRuns: 1),
+        runs: runs ?? AgentRunManager(maxConcurrentRuns: 1),
         createModel: (_) => model,
       );
 
@@ -62,6 +77,225 @@ void main() {
       expiresAt: expiresAt ?? now.add(const Duration(minutes: 10)),
     );
   }
+
+  Future<PersonalTask> planFromChat(String requestId) {
+    final now = DateTime.now();
+    return repository.plan(
+      title: '交付记录',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: now.subtract(const Duration(seconds: 1)),
+      expiresAt: now.add(const Duration(minutes: 10)),
+      requestId: requestId,
+    );
+  }
+
+  test('uses the current conversation model and adds one result to its history',
+      () async {
+    final origin = await createPersonalTaskFixtureOrigin(database);
+    final task = await planFromChat(origin.requestId);
+    final runtime =
+        (await database.getSessionRuntimeConfigByGroup(origin.groupId))!;
+    const currentProvider = 'fixture-provider-picked-after-scheduling';
+    const currentModel = 'fixture-model-picked-after-scheduling';
+    await settings.saveProvider(const LlmProviderConfig(
+      id: currentProvider,
+      name: 'Current chat provider',
+      apiKey: 'fixture-current',
+      baseUrl: 'https://current-fixture.invalid/v1/responses',
+      apiStyle: ApiStyle.responses,
+      models: [LlmProviderModel(id: currentModel, name: 'Current chat model')],
+    ));
+    await database.updateSessionRuntimeConfig(runtime.copyWith(
+      providerId: currentProvider,
+      modelId: currentModel,
+      reasoningEffort: 'high',
+    ));
+    final started = Completer<void>();
+    final answer = Completer<ModelTurnDecision>();
+    final model = PersonalTaskFixtureModel(respond: () {
+      started.complete();
+      return answer.future;
+    });
+    final runs = AgentRunManager(maxConcurrentRuns: 2);
+    final runner = worker(model, runs: runs);
+    final execution = runner.execute(task.id, task.revision, retried: false);
+    try {
+      await started.future.timeout(const Duration(seconds: 5));
+      final reservation = runs.mainTurnForGroup(origin.groupId);
+      expect(reservation?.phase, AgentRunPhase.running);
+      expect(reservation?.turnId, isNull);
+      expect(await database.getTurnsByGroup(origin.groupId), hasLength(1));
+      final duplicate = PersonalTaskFixtureModel();
+      expect(
+          await worker(duplicate)
+              .execute(task.id, task.revision, retried: false),
+          'success');
+      expect(duplicate.requests, isEmpty);
+    } finally {
+      answer.complete(PersonalTaskFixtureModel.terminal);
+    }
+    expect(await execution, 'success');
+    expect(runs.mainTurnForGroup(origin.groupId), isNull);
+    expect(
+        await runner.execute(task.id, task.revision, retried: true), 'success');
+
+    final request = model.requests.single;
+    expect(request.inputs, [fixturePersonalTaskPrompt]);
+    expect(request.tools, isEmpty);
+    expect(request.config.runtimeConfigOverride?.model, currentModel);
+    expect(
+        request.config.runtimeConfigOverride?.sessionReasoningEffort, 'high');
+    final saved = (await repository.get(task.id))!;
+    expect(saved.model, isNull);
+    expect(saved.status, PersonalTaskStatus.completed);
+    expect(saved.originGroupId, origin.groupId);
+    expect(saved.resultTurnId, isNot(origin.turnId));
+    expect(await database.getAllGroups(), hasLength(1));
+    final turn = (await database.getTurn(saved.resultTurnId!))!;
+    expect(turn.groupId, origin.groupId);
+    expect(turn.modelName, currentModel);
+    final runtimeContext =
+        turn.providerStateJson![SessionRuntimeMarkerService.runtimeContextKey]
+            as Map;
+    final usedModel = (runtimeContext[TurnModelBinding.key] as Map)['primary'];
+    expect(TurnModelBinding.fromJson(usedModel)?.modelId, currentModel);
+    expect(TurnModelBinding.fromJson(usedModel)?.providerId, currentProvider);
+    final messages = await database.getMessagesByGroup(origin.groupId);
+    expect(messages.map((message) => message.text), [
+      fixturePersonalTaskPriorText,
+      fixturePersonalTaskPrompt,
+      fixturePersonalTaskAnswer,
+    ]);
+    final events = await database.getEventsByTurn(turn.id!);
+    expect(
+        ChatEvent.firstInputMessageId(events, origin.groupId), messages[1].id);
+
+    final preferences = await SharedPreferences.getInstance();
+    ProviderContainer createInbox() {
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        databaseProvider.overrideWithValue(database),
+        personalTaskChatServiceProvider
+            .overrideWithValue(PersonalTaskService(repository: repository)),
+      ]);
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    final expired = await repository.recentChatResults(
+      afterTurnId: null,
+      initialCutoff: DateTime.now().add(const Duration(days: 2)),
+    );
+    expect(expired.results, isEmpty);
+    expect(expired.throughTurnId, turn.id);
+
+    final afterColdTask = createInbox();
+    final delivery = afterColdTask.read(personalTaskChatDeliveryProvider);
+    await delivery.restoreRecentResults();
+    expect(
+        afterColdTask.read(messagesForGroupProvider(origin.groupId)), isEmpty);
+    final notice = afterColdTask.read(inAppTaskNoticesProvider).single;
+    expect(notice.groupId, origin.groupId);
+    expect(notice.turnId, turn.id);
+    expect(notice.messageId, messages.last.id);
+    expect(notice.kind, InAppTaskNoticeKind.personalTaskCompleted);
+    expect(notice.isRead, isFalse);
+    expect(
+        afterColdTask.read(unreadConversationResultIdProvider(origin.groupId)),
+        messages.last.id);
+    await delivery.publish(groupId: origin.groupId, turnId: turn.id!);
+    expect(afterColdTask.read(inAppTaskNoticesProvider), [notice]);
+    afterColdTask
+        .read(inAppTaskNoticesProvider.notifier)
+        .markResultRead(origin.groupId, messages.last.id!);
+    await Future<void>.delayed(Duration.zero);
+    await preferences.reload();
+
+    final restarted = createInbox();
+    expect(
+        restarted
+            .read(inAppTaskNoticesProvider.notifier)
+            .personalTaskRecoveryTurnId,
+        turn.id);
+    await restarted
+        .read(personalTaskChatDeliveryProvider)
+        .restoreRecentResults();
+    final restored = restarted.read(inAppTaskNoticesProvider).single;
+    expect(restored.key, notice.key);
+    expect(restored.isRead, isTrue);
+  });
+
+  test('an already occupied origin defers without claiming the task', () async {
+    final origin = await createPersonalTaskFixtureOrigin(database);
+    final task = await planFromChat(origin.requestId);
+    final runs = AgentRunManager(maxConcurrentRuns: 2)
+      ..restoreSuspendedTurn(groupId: origin.groupId, turnId: origin.turnId);
+    final model = PersonalTaskFixtureModel();
+    expect(
+        await worker(model, runs: runs)
+            .execute(task.id, task.revision, retried: false),
+        'retry');
+    expect(model.requests, isEmpty);
+    expect((await repository.get(task.id))?.status, PersonalTaskStatus.planned);
+
+    await database.insertTurn(ChatTurn(
+      groupId: origin.groupId,
+      status: ChatTurnStatus.running,
+      userInput: 'Another engine owns this conversation',
+    ));
+    expect(await worker(model).execute(task.id, task.revision, retried: true),
+        'retry');
+    expect(model.requests, isEmpty);
+    expect((await repository.get(task.id))?.status, PersonalTaskStatus.planned);
+  });
+
+  test('a deleted origin settles the task without model use or a new group',
+      () async {
+    final origin = await createPersonalTaskFixtureOrigin(database);
+    final task = await planFromChat(origin.requestId);
+    await database.deleteGroup(origin.groupId);
+    final model = PersonalTaskFixtureModel();
+    expect(await worker(model).execute(task.id, task.revision, retried: false),
+        'success');
+    final stored = (await repository.get(task.id))!;
+    expect(stored.status, PersonalTaskStatus.failed);
+    expect(stored.failureCode, 'session_unavailable');
+    expect(await database.getAllGroups(), isEmpty);
+    expect(model.requests, isEmpty);
+  });
+
+  test('an origin with no saved model cannot use the global default', () async {
+    final origin =
+        await createPersonalTaskFixtureOrigin(database, withRuntime: false);
+    final task = await planFromChat(origin.requestId);
+    final model = PersonalTaskFixtureModel();
+    expect(await worker(model).execute(task.id, task.revision, retried: false),
+        'success');
+    final stored = (await repository.get(task.id))!;
+    expect(stored.status, PersonalTaskStatus.failed);
+    expect(stored.failureCode, 'model_unavailable');
+    expect(model.requests, isEmpty);
+    expect(await database.getTurnsByGroup(origin.groupId), hasLength(1));
+  });
+
+  test('a standalone task without a model uses the current default', () async {
+    final now = DateTime.now();
+    final task = await repository.plan(
+      title: '交付记录',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: now.subtract(const Duration(seconds: 1)),
+      expiresAt: now.add(const Duration(minutes: 10)),
+    );
+    final model = PersonalTaskFixtureModel();
+    expect(await worker(model).execute(task.id, task.revision, retried: false),
+        'success');
+    final stored = (await repository.get(task.id))!;
+    expect(stored.status, PersonalTaskStatus.completed);
+    expect(stored.originGroupId, isNull);
+    expect(stored.resultGroupId, isNotNull);
+    expect(model.requests.single.config.runtimeConfigOverride?.model,
+        binding.modelId);
+  });
 
   test(
       'runs the bound prompt once through the harness and publishes the result',
@@ -158,7 +392,8 @@ void main() {
 
   test('system cancellation interrupts an active harness before publication',
       () async {
-    final task = await plan();
+    final origin = await createPersonalTaskFixtureOrigin(database);
+    final task = await planFromChat(origin.requestId);
     final started = Completer<void>();
     final response = Completer<ModelTurnDecision>();
     final model = PersonalTaskFixtureModel(respond: () {
@@ -181,7 +416,9 @@ void main() {
     final failed = (await repository.get(task.id))!;
     expect(failed.status, PersonalTaskStatus.failed);
     expect(failed.failureCode, 'work_interrupted');
-    expect(await database.getAllGroups(), isEmpty);
+    expect(await database.getAllGroups(), hasLength(1));
+    expect(await database.getTurnsByGroup(origin.groupId), hasLength(1));
+    expect(await database.getMessagesByGroup(origin.groupId), hasLength(1));
   });
 
   test('an unadvertised tool call cannot write a result or run a tool',

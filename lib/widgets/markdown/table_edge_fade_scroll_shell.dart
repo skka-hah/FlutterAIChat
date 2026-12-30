@@ -22,20 +22,15 @@ class _TableEdgeFadeScrollShellState extends State<TableEdgeFadeScrollShell> {
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_handleScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateFades());
+    _scrollController.addListener(_updateFades);
   }
 
   @override
   void dispose() {
     _scrollController
-      ..removeListener(_handleScroll)
+      ..removeListener(_updateFades)
       ..dispose();
     super.dispose();
-  }
-
-  void _handleScroll() {
-    _updateFades();
   }
 
   void _updateFades() {
@@ -60,10 +55,18 @@ class _TableEdgeFadeScrollShellState extends State<TableEdgeFadeScrollShell> {
 
     return Stack(
       children: [
-        SingleChildScrollView(
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          child: widget.child,
+        NotificationListener<ScrollMetricsNotification>(
+          // First layout, streamed rows and viewport changes can alter the
+          // scroll range without moving the offset. Metrics arrive after layout.
+          onNotification: (notification) {
+            if (notification.depth == 0) _updateFades();
+            return false;
+          },
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            child: widget.child,
+          ),
         ),
         if (_showLeftFade)
           Positioned(

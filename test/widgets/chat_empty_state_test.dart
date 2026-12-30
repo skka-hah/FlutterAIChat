@@ -1,4 +1,5 @@
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/assistant_avatar.dart';
 import 'package:ai_chat/widgets/chat_empty_state.dart';
 import 'package:ai_chat/widgets/animations/welcome_art.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ void main() {
   Future<void> home(WidgetTester tester,
       {bool draft = false,
       bool reduce = false,
+      bool assistant = false,
       bool setup = false,
       int conversation = 1,
       double available = 620}) async {
@@ -42,6 +44,7 @@ void main() {
               child: ChatEmptyState(
                 key: ValueKey(conversation),
                 showModelSetupCallout: setup,
+                assistantName: assistant ? '小伴' : null,
                 onSuggestionSelected: draft ? null : (_) {},
               )),
         ),
@@ -50,6 +53,16 @@ void main() {
   }
 
   final art = find.byType(WelcomeArt);
+  double opacity(WidgetTester tester) => tester
+      .widget<FadeTransition>(find
+          .descendant(
+            of: find.byType(ChatEmptyState),
+            matching: find.byType(FadeTransition),
+          )
+          .first)
+      .opacity
+      .value;
+
   testWidgets(
       'one entrance per conversation without moving the starter controls',
       (tester) async {
@@ -68,6 +81,7 @@ void main() {
     expect(tester.getRect(find.text('润色')), position);
     expect(tester.binding.transientCallbackCount, 0);
     await home(tester, draft: true);
+    await tester.pump(const Duration(milliseconds: 101));
     expect(art, findsNothing);
     expect(find.text('今天想聊点什么？'), findsNothing);
     await home(tester);
@@ -78,6 +92,63 @@ void main() {
     await home(tester, conversation: 2, draft: true);
     await home(tester, conversation: 2);
     expect(tester.widget<WelcomeArt>(art).progress, 1);
+  });
+
+  testWidgets('draft hides the whole greeting before the fade finishes',
+      (tester) async {
+    await home(tester);
+    await tester.pumpAndSettle();
+    final starter = find.text('润色');
+    final focus = Focus.of(tester.element(starter));
+    expect(focus.canRequestFocus, isTrue);
+    expect(find.semantics.byLabel('润色'), findsOneWidget);
+    await home(tester, draft: true);
+    expect(starter.hitTestable(), findsNothing);
+    expect(focus.canRequestFocus, isFalse);
+    expect(find.semantics.byLabel('润色'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opacity(tester), inExclusiveRange(0, 1));
+    expect(starter, findsOneWidget);
+    expect(art, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opacity(tester), 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(starter, findsNothing);
+    expect(art, findsNothing);
+    await home(tester);
+    expect(opacity(tester), 0);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(opacity(tester), inExclusiveRange(0, 1));
+    expect(tester.widget<WelcomeArt>(art).progress, 1);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(opacity(tester), 1);
+    expect(starter.hitTestable(), findsOneWidget);
+    expect(find.semantics.byLabel('润色'), findsOneWidget);
+  });
+
+  testWidgets(
+      'reversing the assistant greeting preserves opacity and still art',
+      (tester) async {
+    await home(tester, assistant: true);
+    await tester.pumpAndSettle();
+    await home(tester, assistant: true, draft: true);
+    await tester.pump(const Duration(milliseconds: 65));
+    final middle = opacity(tester);
+    expect(middle, inExclusiveRange(0, 1));
+    expect(find.byType(AssistantAvatarButton).hitTestable(), findsNothing);
+    await home(tester, assistant: true);
+    expect(opacity(tester), closeTo(middle, .001));
+    expect(
+        find.byKey(const ValueKey('assistant-avatar-entrance')), findsNothing);
+    await tester.pump(const Duration(milliseconds: 15));
+    expect(opacity(tester), greaterThan(middle));
+    await home(tester, assistant: true, draft: true, reduce: true);
+    expect(find.byType(AssistantAvatar), findsNothing);
+    await home(tester, assistant: true, reduce: true);
+    expect(find.byType(AssistantAvatarButton).hitTestable(), findsOneWidget);
+    expect(opacity(tester), 1);
+    await tester.pumpAndSettle();
+    expect(tester.binding.transientCallbackCount, 0);
   });
 
   testWidgets(
@@ -100,6 +171,25 @@ void main() {
     expect(art, findsNothing);
     expect(find.text('计划').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('assistant empty state offers an editable starter for delegation',
+      (tester) async {
+    final drafts = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: ChatEmptyState(
+          assistantName: '栗子',
+          onSuggestionSelected: drafts.add,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('我是栗子'), findsOneWidget);
+    expect(find.text('今天想聊点什么？'), findsNothing);
+    await tester.tap(find.text('交办任务'));
+    expect(drafts, ['帮我安排一项任务：']);
   });
 
   for (final dark in [false, true]) {

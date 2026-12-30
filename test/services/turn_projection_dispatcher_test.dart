@@ -335,7 +335,10 @@ void main() {
       final timeline = const StreamingTurnTimelineBuilder().build(
           recorder.activeSnapshot!,
           now: start.add(const Duration(milliseconds: 130)));
-      expect(timeline.firstResultMs, 80);
+      expect(timeline.firstOutputReadyMs, 80);
+      expect(timeline.firstTextVisibleMs, isNull);
+      expect(timeline.firstVisualVisibleMs, isNull);
+      expect(timeline.finalTextReceivedMs, isNull);
       expect(timeline.durationFor(StreamingTurnTimelineSegmentType.finalAnswer),
           0);
       expect(

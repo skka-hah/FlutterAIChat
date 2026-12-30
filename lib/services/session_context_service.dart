@@ -35,6 +35,7 @@ import 'session_context_projector.dart';
 import 'session_llm_config_resolver.dart';
 import 'session_summary_service.dart';
 import 'session_token_budget_service.dart';
+import 'skills/skill_invocation_guard.dart';
 import 'tool_result_context_projector.dart';
 
 class SessionContextTurnSegment {
@@ -389,7 +390,7 @@ class SessionContextService {
         evaluated: state,
       );
       if (prepared != null) {
-        final result = await _persistActiveCompaction(
+        final result = _prepareCompactionResult(
           groupId: groupId,
           currentTurnId: currentTurnId,
           boundaryEventId: boundary,
@@ -508,6 +509,13 @@ class SessionContextService {
     final compactedEvents = currentTurnTranscript
         .where((event) => (event.id ?? event.sequence) <= boundaryEventId)
         .toList(growable: false);
+    if (compactedEvents.isNotEmpty &&
+        compactedEvents.every((event) =>
+            SkillInvocationGuard.isActivationReminder(event))) {
+      // Compaction cannot shrink the retained preamble. Continue planning
+      // instead of starting another segment with exactly the same context.
+      return null;
+    }
     final sourceMessages = _buildActiveTurnCompactionMessages(
       recentSegments: state.recentSegments,
       compactedEvents: compactedEvents,
@@ -637,20 +645,20 @@ class SessionContextService {
       boundaryEventId: boundaryEventId,
     );
     if (prepared == null) return null;
-    return _persistActiveCompaction(
+    return publishActiveCompaction(_prepareCompactionResult(
       groupId: groupId,
       currentTurnId: currentTurnId,
       boundaryEventId: boundaryEventId,
       prepared: prepared,
-    );
+    ));
   }
 
-  Future<ActiveTurnCompactionApplyResult> _persistActiveCompaction({
+  ActiveTurnCompactionApplyResult _prepareCompactionResult({
     required int groupId,
     required int currentTurnId,
     required int boundaryEventId,
     required _PreparedCompaction prepared,
-  }) async {
+  }) {
     final snapshot = SessionContextSnapshot(
       groupId: groupId,
       summaryText: prepared.summaryText,
@@ -659,20 +667,34 @@ class SessionContextService {
       estimatedTokens:
           _tokenBudgetService.estimateTextTokens(prepared.summaryText),
     );
-    await _snapshotRepository.upsertLatest(snapshot);
-    final boundaryEvent = await _persistContextCompactedBoundary(
-      groupId: groupId,
-      turnId: currentTurnId,
-    );
-    final persistedSnapshot =
-        await _snapshotRepository.getLatestByGroup(groupId) ?? snapshot;
-
     return ActiveTurnCompactionApplyResult(
-      snapshot: persistedSnapshot,
+      snapshot: snapshot,
       coveredUntilTurnId: currentTurnId,
       coveredUntilEventId: boundaryEventId,
       continuationUserInput: prepared.userInput,
       continuationUpdates: prepared.updates,
+      didWriteBoundary: false,
+    );
+  }
+
+  /// Publishes the prepared snapshot after a continuation owns the task.
+  Future<ActiveTurnCompactionApplyResult> publishActiveCompaction(
+      ActiveTurnCompactionApplyResult prepared) async {
+    if (prepared.didWriteBoundary) return prepared;
+    final snapshot = prepared.snapshot;
+    await _snapshotRepository.upsertLatest(snapshot);
+    final boundaryEvent = await _persistContextCompactedBoundary(
+      groupId: snapshot.groupId,
+      turnId: prepared.coveredUntilTurnId,
+    );
+    final persistedSnapshot =
+        await _snapshotRepository.getLatestByGroup(snapshot.groupId) ?? snapshot;
+    return ActiveTurnCompactionApplyResult(
+      snapshot: persistedSnapshot,
+      coveredUntilTurnId: prepared.coveredUntilTurnId,
+      coveredUntilEventId: prepared.coveredUntilEventId,
+      continuationUserInput: prepared.continuationUserInput,
+      continuationUpdates: prepared.continuationUpdates,
       didWriteBoundary: true,
       boundaryEvent: boundaryEvent,
     );
@@ -745,8 +767,10 @@ class SessionContextService {
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
     );
-    final runtimeSnapshot =
-        await _runtimeUserContextService.buildSnapshot(groupId: groupId);
+    final runtimeSnapshot = await _runtimeUserContextService.buildSnapshot(
+      groupId: groupId,
+      locale: config.promptLocale,
+    );
     Future<List<ChatMessage>> buildUserContext() async =>
         _userContextMessageBuilder.buildMessages(
           memory: await config.memory
@@ -756,7 +780,7 @@ class SessionContextService {
     var userContextMessages = await buildUserContext();
     final currentItems = <ModelContextItem>[
       ..._contextProjector.projectMessagesToContextItems(
-        _extractRuntimeReminderMessages(currentTurn),
+        _extractWorkspaceReminderMessages(currentTurn),
       ),
       ..._contextProjector.projectEventsToContextItems(
         filteredCurrentTurnTranscript,
@@ -1012,8 +1036,12 @@ class SessionContextService {
         ));
         continue;
       }
-      final messages = _contextProjector.projectEventsToContext(events);
-      final carriers = _eventsToCarriers(events);
+      final messages = _projectHistoryMessages(events);
+      final carriers = transcriptCarriers(
+        events,
+        toolResultContextProjector: _toolResultContextProjector,
+        pastTaskSkillReceipts: true,
+      );
       if (messages.isEmpty && carriers.isEmpty) {
         continue;
       }
@@ -1051,12 +1079,15 @@ class SessionContextService {
     List<ChatEvent> events, {
     ToolResultContextProjector toolResultContextProjector =
         const ToolResultContextProjector(),
+    bool pastTaskSkillReceipts = false,
   }) {
     final carriers = <PlannerContextCarrier>[];
     for (final event in events) {
+      final skillReceipt =
+          pastTaskSkillReceipts ? SkillInvocationGuard.summaryLabel(event) : null;
       switch (event.eventType) {
         case ChatEventType.userMessage:
-          final text = (event.content ?? '').trim();
+          final text = skillReceipt ?? (event.content ?? '').trim();
           final attachments = _attachmentsFromEvent(event);
           if (text.isNotEmpty || attachments.isNotEmpty) {
             carriers.add(
@@ -1096,7 +1127,7 @@ class SessionContextService {
         case ChatEventType.userInteractionResult:
           final providerCallId =
               event.payloadJson?['providerCallId']?.toString().trim();
-          final content =
+          final content = skillReceipt ??
               _toolResultCarrierContent(event, toolResultContextProjector);
           if (providerCallId == null ||
               providerCallId.isEmpty ||
@@ -1180,9 +1211,19 @@ class SessionContextService {
   }) {
     return <ChatMessage>[
       ...recentSegments.expand((segment) => segment._summaryMessages),
-      ..._contextProjector.projectEventsToContext(compactedEvents),
+      ..._projectHistoryMessages(compactedEvents),
     ];
   }
+
+  List<ChatMessage> _projectHistoryMessages(List<ChatEvent> events) =>
+      _contextProjector.encodeContextItems([
+        for (final event in events)
+          if (SkillInvocationGuard.summaryLabel(event) case final label?)
+            ModelContextItem.systemMessage(label, timestamp: event.createdAt)
+          else if (_contextProjector.projectEventToContextItem(event)
+              case final item?)
+            item,
+      ]);
 
   static List<ChatAttachment> _attachmentsFromEvent(ChatEvent event) {
     final raw = event.payloadJson?['attachments'];
@@ -1433,36 +1474,22 @@ class SessionContextService {
     return parts.join('\n');
   }
 
-  List<ChatMessage> _extractRuntimeReminderMessages(ChatTurn? turn) {
+  List<ChatMessage> _extractWorkspaceReminderMessages(ChatTurn? turn) {
     final runtimeContext =
         turn?.providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
     if (runtimeContext is! Map) {
       return const <ChatMessage>[];
     }
-    final reminders = <ChatMessage>[];
-    final dateReminder =
-        runtimeContext[SessionRuntimeMarkerService.dateChangeReminderKey];
-    if (dateReminder is String && dateReminder.trim().isNotEmpty) {
-      reminders.add(
-        ChatMessage(
-          text: dateReminder,
-          role: MessageRole.user,
-          status: MessageStatus.completed,
-        ),
-      );
-    }
     final workspaceReminder =
         runtimeContext[SessionRuntimeMarkerService.workspaceChangeReminderKey];
-    if (workspaceReminder is String && workspaceReminder.trim().isNotEmpty) {
-      reminders.add(
+    return [
+      if (workspaceReminder is String && workspaceReminder.trim().isNotEmpty)
         ChatMessage(
           text: workspaceReminder,
           role: MessageRole.user,
           status: MessageStatus.completed,
         ),
-      );
-    }
-    return reminders;
+    ];
   }
 }
 

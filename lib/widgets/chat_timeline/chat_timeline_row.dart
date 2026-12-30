@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/presentation/turn_sources.dart';
 import '../chat_document_attachment.dart';
+import 'answer_application_link.dart';
 import 'chat_timeline_item.dart';
 import 'process_group.dart';
 
@@ -60,6 +61,7 @@ class ChatTimelineRow extends ConsumerWidget {
   /// Show message actions at the long-press location in global coordinates.
   final void Function(ChatMessage, Offset) onLongPressMessage;
   final VoidCallback? onLongPressRunningTail;
+  /// A one-frame request consumed only when a new live row first mounts.
   final bool shouldAnimate;
   final VoidCallback? onActiveStatusLayoutChanged;
 
@@ -88,7 +90,7 @@ class ChatTimelineRow extends ConsumerWidget {
     final status = item.activeStatus;
     final row = switch (item.type) {
       ChatTimelineItemType.contextBoundary => _buildContextBoundary(),
-      ChatTimelineItemType.userBubble => _buildUserBubble(context),
+      ChatTimelineItemType.userBubble => _buildUserBubble(context, ref),
       ChatTimelineItemType.assistantBlock => _buildAssistantBlock(
           context,
           ref,
@@ -119,28 +121,14 @@ class ChatTimelineRow extends ConsumerWidget {
         ),
     };
 
-    // Only animate if explicitly requested (for new messages)
-    final displayRow = shouldAnimate &&
-            item.process == null &&
-            !MediaQuery.disableAnimationsOf(context)
-        ? MessageGrowthAnimation(
-            beginScale: 1,
-            offsetY: 6,
-            duration: Theme.of(context).extension<AppMotion>()!.standard,
-            curve: Theme.of(context).extension<AppMotion>()!.easeOut,
-            child: row,
-          )
-        : row;
-
-    if (item.process != null || _artifactOwnsStatus) {
-      return SizeChangedLayoutNotifier(child: displayRow);
-    }
-    if (status == null) return displayRow;
-    return SizeChangedLayoutNotifier(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [displayRow, _inlineStatus(status)],
-      ),
+    if (item.process != null) return SizeChangedLayoutNotifier(child: row);
+    final artifactStatus = _artifactOwnsStatus;
+    return _RowEntrance(
+      key: ValueKey((currentGroupId, item.stableKey)),
+      animateOnMount: shouldAnimate,
+      inlineStatus:
+          status != null && !artifactStatus ? _inlineStatus(status) : null,
+      child: artifactStatus ? SizeChangedLayoutNotifier(child: row) : row,
     );
   }
 
@@ -170,11 +158,24 @@ class ChatTimelineRow extends ConsumerWidget {
     );
   }
 
-  Widget _buildUserBubble(BuildContext context) {
+  Widget _buildUserBubble(BuildContext context, WidgetRef ref) {
     final gap = Theme.of(context).extension<AppSpacing>()!;
     final message = item.userMessage!;
+    final taskId = message.payloadJson?['personalTaskId'];
+    final taskTitle = switch (message.payloadJson?['personalTaskTitle']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    final isTask = taskId is int &&
+        taskId > 0 &&
+        ref.watch(currentGroupProvider.select((group) => group?.isLocal)) ==
+            true;
+    final originLabel = isTask
+        ? ['个人任务', if (taskTitle.isNotEmpty) taskTitle].join(' · ')
+        : null;
     final photos = message.attachments
-        .where((a) => a.kind == ChatAttachmentKind.image).toList();
+        .where((a) => a.kind == ChatAttachmentKind.image)
+        .toList();
     return Padding(
       padding: EdgeInsets.only(right: gap.sm, bottom: gap.xxs),
       child: GestureDetector(
@@ -183,13 +184,14 @@ class ChatTimelineRow extends ConsumerWidget {
         child: Column(children: [
           for (final doc in message.attachments)
             if (doc.kind == ChatAttachmentKind.document)
-              Padding(padding: EdgeInsets.only(bottom: gap.xxs),
+              Padding(
+                  padding: EdgeInsets.only(bottom: gap.xxs),
                   child: ChatDocumentAttachment(attachment: doc)),
           if (photos.isNotEmpty)
             ChatMessageImageAttachments(attachments: photos),
           if (message.text.trim().isNotEmpty) ...[
             if (message.attachments.isNotEmpty) SizedBox(height: gap.xs),
-            UserAnchorBubble(text: message.text),
+            UserAnchorBubble(text: message.text, originLabel: originLabel),
           ],
         ]),
       ),
@@ -269,6 +271,13 @@ class ChatTimelineRow extends ConsumerWidget {
             : null;
         final canContinue = task != null &&
             ref.watch(_canContinueProvider(task)).valueOrNull == true;
+        final allowAnswerMedia = local &&
+            (block.payload?['isFinalAnswer'] == true ||
+                block.payload?['isTerminal'] != false &&
+                    (isRuntimePreview ||
+                        sourceMessage?.status == MessageStatus.interrupted));
+        final applicationGroupId =
+            local && terminal && !isStreaming ? currentGroupId : null;
         final finalResponse = FinalResponseBlock(
           onChooseModel: localFailure
               ? () => ref.read(modelPickerRequestProvider(currentGroupId).notifier)
@@ -278,6 +287,16 @@ class ChatTimelineRow extends ConsumerWidget {
               ? () => actions.continueInterrupted(task.turnId)
               : null,
           references: references,
+          answerMediaByLine: allowAnswerMedia ? block.answerMediaByLine : null,
+          onOpenLocalLink: applicationGroupId == null
+              ? null
+              : answerApplicationLinkAction(
+                  context: context,
+                  ref: ref,
+                  groupId: applicationGroupId,
+                  answer: sourceMessage,
+                  turnResults: item.turnResults ?? const [],
+                ),
           onQuote: terminal ? actions.quote : null,
           onEditPrompt: prompt == null ? null : () => actions.edit(prompt),
           components:
@@ -550,5 +569,56 @@ class ChatTimelineRow extends ConsumerWidget {
             : const {},
       );
     }).toList();
+  }
+}
+
+/// Keep the original tween alive across token, status and layout updates.
+/// A new group or message gets a fresh decision through the parent key.
+class _RowEntrance extends StatefulWidget {
+  const _RowEntrance({
+    required super.key,
+    required this.animateOnMount,
+    required this.inlineStatus,
+    required this.child,
+  });
+
+  final bool animateOnMount;
+  final Widget? inlineStatus;
+  final Widget child;
+
+  @override
+  State<_RowEntrance> createState() => _RowEntranceState();
+}
+
+class _RowEntranceState extends State<_RowEntrance> {
+  // Keep this mount decision fixed. A running entrance settles in place if
+  // reduced motion turns on; removing its wrapper would remount the answer.
+  late final _animate =
+      widget.animateOnMount && !MediaQuery.disableAnimationsOf(context);
+
+  @override
+  Widget build(BuildContext context) {
+    final status = widget.inlineStatus;
+    Widget content = widget.child;
+    if (_animate) {
+      final motion = Theme.of(context).extension<AppMotion>()!;
+      content = MessageGrowthAnimation(
+        beginScale: 1,
+        offsetY: 6,
+        duration: motion.standard,
+        curve: motion.easeOut,
+        child: content,
+      );
+    }
+    // Keep the same parent when the status retires, including when no entrance
+    // ran. Replacing it would reset code wrapping and horizontal table scroll.
+    // The floating-status anchor must stay outside the translation.
+    return SizeChangedLayoutNotifier(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [content, if (status != null) status],
+      ),
+    );
   }
 }

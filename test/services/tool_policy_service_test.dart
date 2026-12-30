@@ -4,9 +4,12 @@ import 'package:ai_chat/models/tool/tool_access_snapshot.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/skill/bundled_skill.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
+import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/delete_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,12 +28,11 @@ void main() {
       service = ToolPolicyService(repository: repository);
     });
 
-    test(
-        'a scoped action requires an enabled first-party activation and approval',
+    test('a scoped action requires first-party activation and approval',
         () async {
       const definition = ToolDefinition(
         name: 'schedule',
-        requiredPreinstalledSkillId: 'task-skill',
+        requiredPreinstalledSkillId: skillCreatorId,
         requiresExplicitApproval: true,
       );
       await service.saveExecutionMode(ToolExecutionMode.aggressive);
@@ -47,21 +49,65 @@ void main() {
             payloadJson: {
               'toolName': 'skill',
               'status': status,
-              'data': {'skillId': 'task-skill', 'qualifiedPath': path},
+              'data': {'skillId': skillCreatorId, 'qualifiedPath': path},
             },
           );
-      final firstParty = loaded('/skills/builtin/task-skill');
+      final firstParty = loaded(preinstalledSkillPath(skillCreatorId));
       expect(await access([]), ToolPolicyDecision.blocked);
-      expect(await access([loaded('/skills/installed/task-skill')]),
+      expect(await access([loaded('/skills/installed/$skillCreatorId')]),
           ToolPolicyDecision.blocked);
       expect(
-          await access(
-              [loaded('/skills/builtin/task-skill', status: 'failure')]),
+          await access([
+            loaded(preinstalledSkillPath(skillCreatorId), status: 'failure')
+          ]),
           ToolPolicyDecision.blocked);
       expect(
           await access([firstParty]), ToolPolicyDecision.requireConfirmation);
-      await repository.disableSkillId('task-skill');
-      expect(await access([firstParty]), ToolPolicyDecision.blocked);
+      await repository.disableSkillId(skillCreatorId);
+      expect(
+          await access([firstParty]), ToolPolicyDecision.requireConfirmation);
+    });
+
+    test('an activated personal task can run in conservative mode', () async {
+      final definition = CreatePersonalTaskToolHandler(
+        schedule: ({
+          required title,
+          required prompt,
+          required runAt,
+          required requestId,
+        }) async =>
+            throw StateError('Scheduler is not called by the policy'),
+        ownsExecution: () => false,
+      ).definition;
+      final activation = ChatEvent(
+        turnId: 1,
+        groupId: 1,
+        sequence: 1,
+        eventType: ChatEventType.toolResult,
+        payloadJson: {
+          'toolName': 'skill',
+          'status': 'success',
+          'data': {
+            'skillId': personalTaskSkillId,
+            'qualifiedPath': preinstalledSkillPath(personalTaskSkillId),
+          },
+        },
+      );
+      Future<ToolAccessSnapshot> access({required bool activated}) =>
+          service.resolveToolAccess(definition,
+              currentTurnEvents: activated ? [activation] : []);
+
+      await service.saveExecutionMode(ToolExecutionMode.conservative);
+      expect((await access(activated: false)).isVisibleToPlanner, isFalse);
+      expect((await access(activated: true)).executionDecision,
+          ToolPolicyDecision.autoRun);
+      await service.blockTool(definition.name);
+      expect((await access(activated: true)).executionDecision,
+          ToolPolicyDecision.blocked);
+      await service.unblockTool(definition.name);
+      await repository.disableSkillId(personalTaskSkillId);
+      expect((await access(activated: true)).executionDecision,
+          ToolPolicyDecision.autoRun);
     });
 
     test('balanced mode auto-runs read-only tools', () async {
@@ -84,6 +130,20 @@ void main() {
         await service.resolveExecutionMode(fetchTool),
         ToolPolicyDecision.autoRun,
       );
+    });
+
+    test(
+        'Delete requires per-call approval in aggressive mode with saved trust',
+        () async {
+      final definition = DeleteToolHandler().definition;
+      await service.saveExecutionMode(ToolExecutionMode.aggressive);
+      await service.trustTool(definition.name);
+      expect(await service.resolveExecutionMode(definition),
+          ToolPolicyDecision.requireConfirmation);
+
+      await service.blockTool(definition.name);
+      expect(await service.resolveExecutionMode(definition),
+          ToolPolicyDecision.blocked);
     });
 
     test('DeepWiki needs live permission even when trusted', () async {

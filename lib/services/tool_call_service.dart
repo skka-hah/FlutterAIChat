@@ -23,7 +23,7 @@ class ToolPreparationResult {
   /// Tool invocation payload for pending confirmation or running-state display.
   final ToolInvocation? toolInvocation;
 
-  /// Final tool execution result once a tool has actually run.
+  /// Verified execution outcome or a receipt that explains why it did not run.
   final ToolResult? toolResult;
 
   /// Shared access snapshot used by planner/runtime/event projection.
@@ -83,6 +83,7 @@ class ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) {
     return _orchestrator.executeToolInvocation(
@@ -94,6 +95,7 @@ class ToolCallService {
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
       sideModelUnavailable: sideModelUnavailable,
       localAgentExecution: localAgentExecution,
+      isCancellationRequested: isCancellationRequested,
       onExecutionStarted: onExecutionStarted,
     );
   }
@@ -104,6 +106,7 @@ class ToolCallService {
     required ToolInvocation invocation,
     required List<ChatEvent> currentTurnEvents,
     required LocalAgentToolExecution localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) {
     return _orchestrator.executeToolInvocation(
@@ -112,6 +115,7 @@ class ToolCallService {
       explicitlyConfirmed: true,
       currentTurnEvents: currentTurnEvents,
       localAgentExecution: localAgentExecution,
+      isCancellationRequested: isCancellationRequested,
       onExecutionStarted: onExecutionStarted,
     );
   }

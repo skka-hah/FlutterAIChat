@@ -192,7 +192,10 @@ class StreamingTurnTimeline {
     required this.turnId,
     required this.status,
     required this.totalElapsedMs,
-    this.firstResultMs,
+    this.firstTextVisibleMs,
+    this.firstOutputReadyMs,
+    this.firstVisualVisibleMs,
+    this.finalTextReceivedMs,
     required this.currentStatusTitle,
     required this.currentStatusDetail,
     required this.segments,
@@ -210,9 +213,17 @@ class StreamingTurnTimeline {
   /// Elapsed time from turn start to completed end or current wall clock.
   final int totalElapsedMs;
 
-  /// First visible answer text or a verified ready output. Null means no
-  /// evidence was observed, including a failed response without any output.
-  final int? firstResultMs;
+  /// First visible assistant text, which can still be a preamble.
+  final int? firstTextVisibleMs;
+
+  /// First locally available tool deliverable, before opening or rendering.
+  final int? firstOutputReadyMs;
+
+  /// First visible saved visualization frame, distinct from a tool receipt.
+  final int? firstVisualVisibleMs;
+
+  /// Nonempty successful terminal text reached the projection dispatcher.
+  final int? finalTextReceivedMs;
 
   /// Wall time with overlapping calls counted only once.
   int durationFor(StreamingTurnTimelineSegmentType type) => segments

@@ -10,6 +10,7 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/settings/memory_settings_sheet.dart';
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +36,7 @@ class _RetryStore extends Fake implements MemoryStore {
   final pendingDelete = Completer<void>();
   int attempts = 0;
   int deletes = 0;
+  bool failOnce = false;
 
   @override
   Future<List<MemoryTopic>> list() async {
@@ -46,6 +48,10 @@ class _RetryStore extends Fake implements MemoryStore {
   Future<void> delete(MemoryTopic topic) async {
     expect(topic, same(_topic));
     deletes++;
+    if (failOnce) {
+      failOnce = false;
+      throw StateError('private topic');
+    }
     await pendingDelete.future;
   }
 }
@@ -97,6 +103,60 @@ void main() {
       expect(find.text('仅整理'), findsOneWidget);
     });
   }
+
+  testWidgets(
+      'memory deletion requires a fresh confirmation after a failed attempt',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository =
+        AppSettingsRepository(await SharedPreferences.getInstance());
+    final store = _RetryStore()
+      ..attempts = 1
+      ..failOnce = true;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        appSettingsRepositoryProvider.overrideWithValue(repository),
+        memoryStoreProvider.overrideWithValue(store),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.dark(),
+        home: const Scaffold(body: MemorySettingsRow()),
+      ),
+    ));
+    Future<void> tap(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('长期记忆');
+    await tap('阅读偏好');
+    await tester.enterText(find.byType(TextField).first, '未保存的标题');
+    await tap('删除记忆');
+    expect(find.textContaining('永久删除「阅读偏好」'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(store.deletes, 0);
+    expect(find.text('未保存的标题'), findsOneWidget);
+    await tap('删除记忆');
+    final confirm = tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, '确认删除'))
+        .onPressed!;
+    confirm();
+    confirm();
+    await tester.pumpAndSettle();
+    expect(store.deletes, 1);
+    expect(find.text('未能删除记忆，请核对后重试。'), findsOneWidget);
+    expect(find.textContaining('private topic'), findsNothing);
+    await tap('删除记忆');
+    expect(store.deletes, 1);
+    await tester.tap(find.text('确认删除'));
+    await tester.pump();
+    expect(store.deletes, 2);
+    store.pendingDelete.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('还没有保存的记忆'), findsOneWidget);
+  });
 
   testWidgets(
       'narrow reduced-motion sheet supports retry and confirmed deletion',

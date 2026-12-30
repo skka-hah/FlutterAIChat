@@ -1,7 +1,10 @@
-import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
+import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/personal_task.dart';
-import 'package:ai_chat/models/session/turn_model_binding.dart';
+import 'package:ai_chat/models/skill/bundled_skill.dart';
+import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,21 +18,12 @@ void main() {
     'prompt': prompt,
     'runAt': '2026-07-02T13:10:30+08:00',
   };
-  const approvedModel = TurnModelBinding(
-    providerId: 'approved-provider',
-    modelId: 'approved-model',
-    style: ApiStyle.chatCompletions,
-    endpoint: 'endpoint-fingerprint',
-  );
-
   var acknowledged = true;
   var ownsExecution = true;
-  var modelResolutions = 0;
   final requests = <({
     String title,
     String prompt,
     DateTime runAt,
-    TurnModelBinding model,
     String id,
   })>[];
   late CreatePersonalTaskToolHandler handler;
@@ -37,36 +31,21 @@ void main() {
   setUp(() {
     acknowledged = true;
     ownsExecution = true;
-    modelResolutions = 0;
     requests.clear();
     handler = CreatePersonalTaskToolHandler(
-      modelChoice: () async {
-        modelResolutions++;
-        return (
-          label: 'Approved provider · Approved model',
-          binding: approvedModel
-        );
-      },
       ownsExecution: () => ownsExecution,
       schedule: (
           {required title,
           required prompt,
           required runAt,
-          required model,
           required requestId}) async {
-        requests.add((
-          title: title,
-          prompt: prompt,
-          runAt: runAt,
-          model: model,
-          id: requestId
-        ));
+        requests
+            .add((title: title, prompt: prompt, runAt: runAt, id: requestId));
         return PersonalTask(
           id: 42,
           revision: 1,
           title: title,
           prompt: prompt,
-          model: model,
           runAt: runAt,
           expiresAt: runAt.add(const Duration(minutes: 30)),
           status: PersonalTaskStatus.planned,
@@ -88,52 +67,73 @@ void main() {
     return result.normalizedArguments;
   }
 
-  ToolExecutionContext context(
+  Future<ToolResult> execute(
     Map<String, dynamic> arguments, {
-    bool approved = true,
-    String? callId = 'turn:2:step:19',
+    bool bindExecution = true,
+    int groupId = 1,
+    String? callId = '2:19',
     DateTime? time,
-  }) =>
-      ToolExecutionContext(
-        groupId: 1,
-        toolName: CreatePersonalTaskToolHandler.name,
-        arguments: arguments,
-        history: const [],
-        now: time ?? now,
-        explicitlyConfirmed: approved,
-        callId: callId,
-      );
+  }) async {
+    final manager = AgentRunManager();
+    late ToolResult result;
+    final run = manager.start(
+      groupId: 1,
+      execute: (run) async {
+        run.bindTurn(2);
+        result = await handler.execute(ToolExecutionContext(
+          groupId: groupId,
+          toolName: CreatePersonalTaskToolHandler.name,
+          arguments: arguments,
+          history: const [],
+          now: time ?? now,
+          callId: callId,
+          localAgentExecution: bindExecution
+              ? (
+                  run: run,
+                  turnId: 2,
+                  model: const LLMConfig(
+                    apiKey: 'fixture',
+                    apiUrl: 'https://example.invalid',
+                    model: 'chat-model',
+                  ),
+                  locale: PromptLocale.english,
+                )
+              : null,
+        ));
+        return AgentRunOutcome.completed;
+      },
+    );
+    await run!.done;
+    return result;
+  }
 
-  test('advertises only required planner inputs and requires explicit approval',
-      () {
+  test('advertises immediate scheduling scoped to the protected Skill', () {
     final definition = handler.definition;
     expect(definition.name, 'create_personal_task');
-    expect(definition.requiresExplicitApproval, isTrue);
+    expect(definition.resolvedRuntimeKind, ToolRuntimeKind.immediate);
+    expect(definition.requiredPreinstalledSkillId, personalTaskSkillId);
     expect(definition.argumentSchema!.properties.keys,
         ['title', 'prompt', 'runAt']);
     expect(definition.argumentSchema!.required, ['title', 'prompt', 'runAt']);
   });
 
-  test('normalizes the exact instant and replaces planner binding metadata',
-      () async {
+  test('normalizes the exact instant and discards model metadata', () async {
     final result = await prepare({
       ...input,
       'modelLabel': 'Planner-selected model',
-      'modelBinding': {'modelId': 'unapproved'},
+      'modelBinding': {'modelId': 'planner-selected'},
     });
 
     expect(result, {
       'title': 'Write a summary',
       'prompt': prompt,
       'runAt': '2026-07-02T05:10:30.000Z',
-      'modelLabel': 'Approved provider · Approved model',
-      'modelBinding': approvedModel.toJson(),
     });
     expect(requests, isEmpty);
   });
 
   test(
-      'rejects missing, ambiguous, past and overflowing times before model resolution',
+      'rejects missing, ambiguous, past and overflowing times before scheduling',
       () async {
     for (final invalid in [
       null,
@@ -153,7 +153,6 @@ void main() {
       );
       expect(result.errorCode, 'invalid_task_run_at', reason: '$invalid');
     }
-    expect(modelResolutions, 0);
     expect(requests, isEmpty);
   });
 
@@ -161,17 +160,15 @@ void main() {
       'uses the prepared instant for immediate execution and returns scheduler acknowledgement',
       () async {
     final arguments = await prepare({...input, 'runAt': 'now'});
-    final result = await handler.execute(context(
+    final result = await execute(
       arguments,
       time: now.add(const Duration(minutes: 1)),
-    ));
+    );
 
     expect(arguments['runAt'], '2026-07-01T13:00:00.000Z');
     expect(requests.single.runAt, now);
     expect(requests.single.prompt, prompt);
-    expect(requests.single.model.toJson(), approvedModel.toJson());
-    expect(requests.single.id, 'turn:2:step:19');
-    expect(modelResolutions, 1);
+    expect(requests.single.id, '2:19');
     expect(result.status, ToolExecutionStatus.success);
     expect(result.data, {
       'taskId': 42,
@@ -184,7 +181,7 @@ void main() {
 
   test('reports a saved plan that still awaits the scheduler', () async {
     acknowledged = false;
-    final result = await handler.execute(context(await prepare()));
+    final result = await execute(await prepare());
 
     expect(requests, hasLength(1));
     expect(result.status, ToolExecutionStatus.success);
@@ -192,25 +189,23 @@ void main() {
     expect(result.data['scheduleStatus'], 'awaiting_scheduler');
   });
 
-  test(
-      'requires approved current ownership and an unexpired plan before saving',
+  test('requires current local ownership, step identity and an unexpired plan',
       () async {
     final arguments = await prepare({...input, 'runAt': 'now'});
-    final unconfirmed =
-        await handler.execute(context(arguments, approved: false));
-    final unidentified =
-        await handler.execute(context(arguments, callId: null));
-    final expired = await handler.execute(context(
+    final detached = await execute(arguments, bindExecution: false);
+    final wrongGroup = await execute(arguments, groupId: 2);
+    final unidentified = await execute(arguments, callId: null);
+    final expired = await execute(
       arguments,
       time: now.add(const Duration(minutes: 30)),
-    ));
+    );
     ownsExecution = false;
-    final orphaned = await handler.execute(context(arguments));
+    final orphaned = await execute(arguments);
 
-    expect(unconfirmed.errorMessage, 'personal_task_confirmation_required');
-    expect(unidentified.errorMessage, 'personal_task_confirmation_required');
+    for (final result in [detached, wrongGroup, unidentified, orphaned]) {
+      expect(result.errorMessage, 'personal_task_owner_unavailable');
+    }
     expect(expired.errorMessage, 'personal_task_window_expired');
-    expect(orphaned.errorMessage, 'personal_task_owner_unavailable');
     expect(requests, isEmpty);
   });
 }

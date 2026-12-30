@@ -3,6 +3,7 @@ import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
@@ -13,6 +14,76 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('a result delivered during a drag stays unread', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final storage = WebChatStorage(prefs);
+    final group = ChatGroup(title: 'Reading');
+    final groupId = await storage.insertGroup(group);
+    group.id = groupId;
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+      sharedPreferencesProvider.overrideWithValue(prefs),
+    ]);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+    });
+    final start = DateTime(2026);
+    for (var i = 0; i < 20; i++) {
+      await storage.insertMessage(
+        ChatMessage(
+          text: 'Earlier request $i',
+          role: MessageRole.user,
+          timestamp: start.add(Duration(seconds: i)),
+        ),
+        groupId,
+      );
+    }
+    container.read(groupsProvider.notifier).setGroups([group]);
+    await container.read(chatControllerProvider).selectGroup(group);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: ChatMessageList()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final reader = container.read(chatReadingPositionProvider);
+    expect(reader.isFollowingLatest(groupId), isTrue);
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(CustomScrollView)),
+    );
+    await gesture.moveBy(const Offset(0, 180));
+    await tester.pump();
+    expect(reader.get(groupId), isNull);
+    expect(container.read(scrollToBottomButtonVisibleProvider), isTrue);
+
+    final answer = ChatMessage(
+      text: 'Delivered while reading older messages',
+      role: MessageRole.assistant,
+      status: MessageStatus.completed,
+      payloadJson: {'isFinalAnswer': true},
+    );
+    final answerId = await storage.insertMessage(answer, groupId);
+    reader.noteDeliveredResult(groupId, answer.copyWith(id: answerId));
+    final added = container.read(inAppTaskNoticesProvider.notifier).record(
+          InAppTaskNotice(
+            groupId: groupId,
+            turnId: 1,
+            kind: InAppTaskNoticeKind.chatCompleted,
+            messageId: answerId,
+            createdAt: answer.timestamp,
+          ),
+        );
+    expect(added, isTrue);
+    expect(
+        container.read(unreadConversationResultIdProvider(groupId)), answerId);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('search opens an old answer at its own row and restores reading',
       (tester) async {
     SharedPreferences.setMockInitialValues({});

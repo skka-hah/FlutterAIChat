@@ -374,6 +374,86 @@ void main() {
       expect(find.byKey(const ValueKey('app-bottom-sheet')), findsNothing);
     });
 
+    testWidgets('disabling drag keeps the header spacing and close action',
+        (tester) async {
+      const body = SizedBox(height: 120, child: Text('editor'));
+      await tester.pumpWidget(const _Harness(
+        mode: AppBottomSheetMode.adaptive,
+        subtitle: null,
+        body: body,
+      ));
+      final open = find.text('open');
+      final handle = find.byKey(const ValueKey('app-bottom-sheet-drag-handle'));
+      final sheet = find.byKey(const ValueKey('app-bottom-sheet'));
+      final close = find.byTooltip('关闭');
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final sheetRect = tester.getRect(sheet);
+      final closeRect = tester.getRect(close);
+      final dragStart = tester.getCenter(handle);
+      final offset = Offset(0, sheetRect.height * .8);
+      await tester.dragFrom(dragStart, offset);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+
+      final dismissed = showAppBottomSheet<void>(
+        context: tester.element(open),
+        mode: AppBottomSheetMode.adaptive,
+        title: 'Title',
+        enableDrag: false,
+        body: body,
+      );
+      await tester.pumpAndSettle();
+      expect(handle, findsNothing);
+      expect(tester.getRect(sheet), sheetRect);
+      expect(tester.getRect(close), closeRect);
+      await tester.dragFrom(dragStart, offset);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(sheet), sheetRect);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      await dismissed;
+    });
+
+    testWidgets('a non-draggable editor can guard all remaining dismissals',
+        (tester) async {
+      await tester.pumpWidget(const _Harness(
+        mode: AppBottomSheetMode.adaptive,
+        body: SizedBox.shrink(),
+      ));
+      final attempts = <bool>[];
+      final dismissed = showAppBottomSheet<void>(
+        context: tester.element(find.text('open')),
+        mode: AppBottomSheetMode.fixed80,
+        title: '编辑',
+        enableDrag: false,
+        body: PopScope<void>(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) => attempts.add(didPop),
+          child: const Text('草稿'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('编辑'), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(attempts, isEmpty);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(400, 20));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(attempts, [false, false, false]);
+      expect(find.text('草稿'), findsOneWidget);
+
+      Navigator.pop(tester.element(find.text('草稿')));
+      await tester.pumpAndSettle();
+      await dismissed;
+      expect(attempts.last, isTrue);
+      expect(find.byType(AppBottomSheetScaffold), findsNothing);
+    });
+
     testWidgets('sheet animation style follows app motion tokens',
         (tester) async {
       await tester.pumpWidget(

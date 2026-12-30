@@ -24,6 +24,11 @@ class FileToolWriteException implements Exception {
   String toString() => 'FileToolWriteException($code)';
 }
 
+/// The owner stopped before the filesystem operation was submitted.
+class FileToolWriteCancelled implements Exception {
+  const FileToolWriteCancelled();
+}
+
 class FileToolWriteOutcome {
   /// Agent path that was created, overwritten, or edited.
   final String filePath;
@@ -162,8 +167,10 @@ class FileToolWriteService {
     required String relativePath,
     required String content,
     FileToolWriteValidation? validate,
+    bool Function()? isCancellationRequested,
   }) =>
       _withFileLock(relativePath, () async {
+        _checkCancellation(isCancellationRequested);
         final agentPath = _normalizeAgentPath(relativePath);
         final file =
             _rootService.resolveFile(_relativePathFromAgentPath(agentPath));
@@ -178,10 +185,14 @@ class FileToolWriteService {
           );
         }
 
+        _checkCancellation(isCancellationRequested);
         final commitGuard =
             await validate?.call(agentPath, oldContent, content);
-        await file.parent.create(recursive: true);
-        await _replace(file, content, commitGuard: commitGuard);
+        _checkCancellation(isCancellationRequested);
+        file.parent.createSync(recursive: true);
+        await _replace(file, content,
+            commitGuard: commitGuard,
+            isCancellationRequested: isCancellationRequested);
         final version = _sessionGuard.snapshotForStat(await file.stat());
         _sessionGuard.markRead(filePath: agentPath, version: version);
         final postWriteData = await _postWriteHook.afterWrite(
@@ -212,8 +223,10 @@ class FileToolWriteService {
     required String newString,
     required bool replaceAll,
     FileToolWriteValidation? validate,
+    bool Function()? isCancellationRequested,
   }) =>
       _withFileLock(relativePath, () async {
+        _checkCancellation(isCancellationRequested);
         final agentPath = _normalizeAgentPath(relativePath);
         final file =
             _rootService.resolveFile(_relativePathFromAgentPath(agentPath));
@@ -240,9 +253,12 @@ class FileToolWriteService {
         final nextContent = replaceAll
             ? originalContent.replaceAll(oldString, newString)
             : originalContent.replaceFirst(oldString, newString);
+        _checkCancellation(isCancellationRequested);
         final commitGuard =
             await validate?.call(agentPath, originalContent, nextContent);
-        await _replace(file, nextContent, commitGuard: commitGuard);
+        await _replace(file, nextContent,
+            commitGuard: commitGuard,
+            isCancellationRequested: isCancellationRequested);
         final nextVersion = _sessionGuard.snapshotForStat(await file.stat());
         _sessionGuard.markRead(filePath: agentPath, version: nextVersion);
         final postWriteData = await _postWriteHook.afterWrite(
@@ -268,7 +284,9 @@ class FileToolWriteService {
       });
 
   Future<void> _replace(File file, String content,
-      {required void Function()? commitGuard}) async {
+      {required void Function()? commitGuard,
+      required bool Function()? isCancellationRequested}) async {
+    _checkCancellation(isCancellationRequested);
     if (commitGuard == null) {
       await file.writeAsString(content);
       return;
@@ -277,6 +295,7 @@ class FileToolWriteService {
     try {
       final stage = File(path.join(directory.path, 'source'));
       await stage.writeAsString(content, flush: true);
+      _checkCancellation(isCancellationRequested);
       commitGuard();
       await stage.rename(file.path);
     } finally {
@@ -286,8 +305,10 @@ class FileToolWriteService {
 
   Future<FileToolWriteOutcome> deletePath({
     required String relativePath,
+    bool Function()? isCancellationRequested,
   }) =>
       _withFileLock(relativePath, () async {
+        _checkCancellation(isCancellationRequested);
         final agentPath = _normalizeAgentPath(relativePath);
         final fileSystemEntity = _rootService.resolveFile(
           _relativePathFromAgentPath(agentPath),
@@ -303,6 +324,7 @@ class FileToolWriteService {
         if (entityType == FileSystemEntityType.file) {
           final file = File(fileSystemEntity.path);
           final originalContent = await file.readAsString();
+          _checkCancellation(isCancellationRequested);
           await file.delete();
           _sessionGuard.clearSeen(agentPath);
           return FileToolWriteOutcome(
@@ -338,6 +360,7 @@ class FileToolWriteService {
             deletedDirectoryCount += 1;
           }
         }
+        _checkCancellation(isCancellationRequested);
         await directory.delete(recursive: true);
         _sessionGuard.clearSeenUnder(agentPath);
         return FileToolWriteOutcome(
@@ -360,6 +383,12 @@ class FileToolWriteService {
           hadChildren: children.isNotEmpty,
         );
       });
+
+  void _checkCancellation(bool Function()? isCancellationRequested) {
+    if (isCancellationRequested?.call() == true) {
+      throw const FileToolWriteCancelled();
+    }
+  }
 
   String _previewContent(String content) {
     if (!_isPreviewTruncated(content)) {

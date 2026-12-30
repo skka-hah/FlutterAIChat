@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart' show IconData, Icons;
 
+import '../../models/assistant_display_name.dart';
+
 /// One semantic glyph per chat action. Keep the 44-point target independent
 /// of the optical size. Only the production navigation uses native SF Symbols.
 enum AppChatIcon {
@@ -8,6 +10,9 @@ enum AppChatIcon {
       sfSymbol: 'line.3.horizontal', sfSize: 16),
   newChat(CupertinoIcons.square_pencil, '新建对话',
       sfSymbol: 'square.and.pencil', sfSize: 16),
+  assistantSettings(
+      CupertinoIcons.slider_horizontal_3, '$defaultAssistantDisplayName的设置',
+      sfSymbol: 'slider.horizontal.3', sfSize: 16),
   model(CupertinoIcons.chevron_down, '选择模型',
       size: 12, sfSymbol: 'chevron.down', sfSize: 10),
   settings(CupertinoIcons.gear_alt, '设置'),

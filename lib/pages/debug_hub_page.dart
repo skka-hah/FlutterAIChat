@@ -28,7 +28,7 @@ class DebugHubPage extends StatelessWidget {
                       (
                         Icons.animation_outlined,
                         '组件与动效调试',
-                        '查看生成中和加载时的反馈',
+                        '试用待办手势、组件状态和减动效果',
                         RouteConstant.componentMotionDebugPage
                       ),
                       (

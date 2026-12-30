@@ -32,7 +32,7 @@ android {
 
     defaultConfig {
         applicationId = "com.skka.ai_chat"
-        manifestPlaceholders["appLabel"] = "ai_chat"
+        manifestPlaceholders["appLabel"] = "AI Chat"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

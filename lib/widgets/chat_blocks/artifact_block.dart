@@ -199,32 +199,34 @@ class _ApplicationCard extends ConsumerWidget {
     final history = historyProvider == null ? null : ref.watch(historyProvider);
     final checking = history?.isLoading == true;
     final failed = !checking && history?.hasError == true;
-    final entry = history == null
+    // Pending history may change what can be opened. Keep the last known
+    // presentation visible while the action waits for a current result.
+    final displayed = history == null
         ? application
-        : history.asData?.value?.entries[application.sourceMessageId];
-    final state = entry?.applicationState;
-    final compact = checking || state != ApplicationEntryState.current;
-    final target = checking
-        ? null
-        : switch (state) {
-            ApplicationEntryState.replaced => entry?.replacement,
-            ApplicationEntryState.current ||
-            ApplicationEntryState.earlier =>
-              entry,
-            _ => null,
-          };
-    final status = switch ((checking, failed, state)) {
-      (true, _, _) => '正在检查应用状态',
-      (_, true, _) => '无法检查应用状态 · 重试',
-      (_, _, null) => '应用记录已不可用',
-      (_, _, ApplicationEntryState.current) =>
-        entry!.isApplicationUpdate ? '已更新' : null,
-      (_, _, ApplicationEntryState.earlier) => '较早记录 · 查看最新',
-      (_, _, ApplicationEntryState.replaced) =>
-        target == null ? '已被替代' : '已被替代 · 查看新版',
-      (_, _, ApplicationEntryState.unavailable) => '源文件已移除',
+        : checking
+            ? history.valueOrNull?.entries[application.sourceMessageId] ??
+                application
+            : history.asData?.value?.entries[application.sourceMessageId];
+    final state = displayed?.applicationState;
+    final compact = state != ApplicationEntryState.current;
+    final target = switch (state) {
+      ApplicationEntryState.replaced => displayed?.replacement,
+      ApplicationEntryState.current ||
+      ApplicationEntryState.earlier =>
+        displayed,
+      _ => null,
     };
-    final description = entry?.description;
+    final status = switch ((failed, state)) {
+      (true, _) => '无法检查应用状态 · 重试',
+      (_, null) => '应用记录已不可用',
+      (_, ApplicationEntryState.current) =>
+        displayed!.isApplicationUpdate ? '已更新' : null,
+      (_, ApplicationEntryState.earlier) => '较早记录 · 查看最新',
+      (_, ApplicationEntryState.replaced) =>
+        target == null ? '已被替代' : '已被替代 · 查看新版',
+      (_, ApplicationEntryState.unavailable) => '源文件已移除',
+    };
+    final description = displayed?.description;
     void open() {
       if (target == null) return;
       if (historyProvider != null && ref.read(historyProvider) != history) {
@@ -237,7 +239,7 @@ class _ApplicationCard extends ConsumerWidget {
 
     final onTap = failed
         ? () => ref.invalidate(historyProvider!)
-        : target == null
+        : checking || target == null
             ? null
             : open;
 
@@ -245,7 +247,8 @@ class _ApplicationCard extends ConsumerWidget {
       padding: EdgeInsets.only(bottom: gap.sm),
       child: Semantics(
         button: onTap != null,
-        hint: target == null ? null : '打开应用',
+        hint: checking || target == null ? null : '打开应用',
+        value: checking ? '正在检查应用状态' : null,
         liveRegion: checking || failed,
         child: Material(
           color: compact ? Colors.transparent : spec.toolWorkflowSurface,
@@ -262,9 +265,10 @@ class _ApplicationCard extends ConsumerWidget {
                   children: [
                     if (checking)
                       const ActionMark(
-                          glyph: ActionGlyph.history, running: true)
+                          glyph: ActionGlyph.history, running: true, size: 24)
                     else
                       Icon(Icons.widgets_outlined,
+                          size: 24,
                           color: compact
                               ? spec.secondaryText
                               : spec.workflowRunning),
@@ -301,7 +305,9 @@ class _ApplicationCard extends ConsumerWidget {
                     if (target != null) ...[
                       SizedBox(width: gap.xs),
                       Icon(Icons.chevron_right_rounded,
-                          color: spec.secondaryText),
+                          color: checking
+                              ? Colors.transparent
+                              : spec.secondaryText),
                     ],
                   ],
                 ),

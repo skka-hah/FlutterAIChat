@@ -127,6 +127,8 @@ class ModelDiscoverySheet extends StatefulWidget {
     required this.models,
     required this.existingIds,
     this.initialSelection = const {},
+    this.initialQuery = '',
+    this.onQueryChanged,
     this.notes = const {},
     this.sections = const {},
     this.summary,
@@ -142,6 +144,12 @@ class ModelDiscoverySheet extends StatefulWidget {
 
   /// Previously checked IDs to restore when opening the picker.
   final Set<String> initialSelection;
+
+  /// The previous search text when returning to this catalog.
+  final String initialQuery;
+
+  /// Lets a caller remember the filter before replacing this picker.
+  final ValueChanged<String>? onQueryChanged;
 
   /// Visible captions keyed by exact model ID.
   final Map<String, String> notes;
@@ -172,8 +180,14 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
   };
   // Keep text and focus when a small keyboard viewport needs a scrollable footer.
   final _searchKey = GlobalKey();
-  String _query = '';
+  late final _search = TextEditingController(text: widget.initialQuery);
   bool _confirming = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<void> _confirm() async {
     if (_confirming || ModalRoute.isCurrentOf(context) != true) return;
@@ -198,8 +212,10 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
   @override
   Widget build(BuildContext context) {
     final gap = context.appThemeSpec.core.spacing;
+    final showSearch = widget.models.length >= modelSearchThreshold;
+    final query = showSearch ? _search.text : '';
     final visible = widget.models
-        .where((m) => matchesModel(m, _query))
+        .where((m) => matchesModel(m, query))
         .toList(growable: false);
     final headings = <int, String>{};
     String? previousSection;
@@ -215,7 +231,6 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
         .where((id) => !widget.existingIds.contains(id))
         .toSet();
     final all = available.isNotEmpty && _selected.containsAll(available);
-    final search = widget.models.length >= modelSearchThreshold;
     final actions = OverflowBar(
       alignment: MainAxisAlignment.spaceBetween,
       spacing: gap.xs,
@@ -232,7 +247,7 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
                   }),
           child: Text(all
               ? '取消全选'
-              : _query.trim().isEmpty
+              : query.trim().isEmpty
                   ? '全选'
                   : '全选结果'),
         ),
@@ -297,10 +312,15 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
             constraints.maxHeight < MediaQuery.textScalerOf(context).scale(112);
         final count = visible.isEmpty ? 1 : visible.length;
         // In landscape with a keyboard, allow every control to scroll into view.
-        final header = search
+        final header = showSearch
             ? ModelSearchField(
                 key: _searchKey,
-                onChanged: (value) => setState(() => _query = value))
+                controller: _search,
+                onChanged: (value) {
+                  setState(() {});
+                  widget.onQueryChanged?.call(value);
+                },
+              )
             : const SizedBox.shrink();
         final summary = widget.summary;
         final summaryHeader = summary == null
@@ -329,8 +349,8 @@ class _ModelDiscoverySheetState extends State<ModelDiscoverySheet> {
           SizedBox(height: gap.xs),
           Flexible(
               child: ListView.builder(
-            key: ValueKey(_query),
-            shrinkWrap: !search,
+            key: ValueKey(query),
+            shrinkWrap: !showSearch,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             itemCount: count + headerItems,
             itemBuilder: (context, i) => summaryHeader != null && i == 0

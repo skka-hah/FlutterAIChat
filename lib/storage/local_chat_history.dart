@@ -40,6 +40,13 @@ mixin LocalChatHistory implements ChatStorage {
   /// Opening and suspended turns in local conversations, ordered for recovery.
   Future<List<ChatTurn>> unfinishedLocalTurns();
 
+  /// Commits the compacted parent and its fresh continuation in one write.
+  Future<int> commitCompactionContinuation(
+      int parentTurnId, ChatTurn continuation);
+
+  /// The owning persisted terminal answer, without decoding the full turn.
+  Future<ChatEvent?> latestFinalAnswer(int groupId, int turnId);
+
   /// The latest question or approval and events that may have closed it,
   /// ordered by turn sequence. Excludes earlier tool and model output.
   Future<List<ChatEvent>> latestInteractionEvents(int groupId, int turnId);

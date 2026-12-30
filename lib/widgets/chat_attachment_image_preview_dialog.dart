@@ -13,6 +13,7 @@ import '../theme/app_theme_context.dart';
 import 'animations/action_mark.dart';
 import 'chat_attachment_image_content.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_carousel.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_menu.dart';
 
@@ -210,7 +211,6 @@ class _Gallery extends StatefulWidget {
 
 class _GalleryState extends State<_Gallery> {
   late int _current = widget.start;
-  late final _pages = PageController(initialPage: widget.start);
   bool _controls = true, _zoom = false, _dragging = false;
   double _drag = 0;
   int _pointers = 0;
@@ -229,36 +229,12 @@ class _GalleryState extends State<_Gallery> {
   }
 
   @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
-
-  void _pageBy(int delta) {
-    final next = _current + delta;
-    if (_zoom ||
-        _dragging ||
-        next < 0 ||
-        next >= widget.photos.length ||
-        ModalRoute.isCurrentOf(context) != true) {
-      return;
-    }
-    final motion = context.appThemeSpec.core.motion;
-    final duration = context.motionDuration(motion.quick);
-    if (duration == Duration.zero) {
-      _pages.jumpToPage(next);
-    } else {
-      _pages.animateToPage(next, duration: duration, curve: motion.easeOut);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final photos = widget.photos;
     final motion = Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
     final time = context.motionDuration(motion.quick);
     final visible = _controls && !_dragging;
-    final gallery = ScaffoldMessenger(
+    Widget frame(BuildContext _, Widget pages) => ScaffoldMessenger(
         child: Scaffold(
             backgroundColor: Colors.transparent,
             body: Stack(fit: StackFit.expand, children: [
@@ -303,28 +279,7 @@ class _GalleryState extends State<_Gallery> {
                       _pointers--;
                       _finish(cancel: true);
                     },
-                    child: PageView.builder(
-                      controller: _pages,
-                      itemCount: photos.length,
-                      physics:
-                          _zoom ? const NeverScrollableScrollPhysics() : null,
-                      onPageChanged: (index) => setState(() {
-                        _current = index;
-                        _zoom = false;
-                      }),
-                      itemBuilder: (_, i) => _ZoomPage(
-                        key: ValueKey(photos[i].localId),
-                        photo: photos[i],
-                        active: i == _current,
-                        origin: widget.origin,
-                        onTap: () => setState(() => _controls = !_controls),
-                        onZoom: (zoom) {
-                          if (_current == i && _zoom != zoom) {
-                            setState(() => _zoom = zoom);
-                          }
-                        },
-                      ),
-                    ),
+                    child: pages,
                   )),
               ExcludeFocus(
                 excluding: !visible,
@@ -349,10 +304,30 @@ class _GalleryState extends State<_Gallery> {
             () {
           if (ModalRoute.isCurrentOf(context) == true) Navigator.pop(context);
         },
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _pageBy(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _pageBy(1),
       },
-      child: Focus(autofocus: true, child: gallery),
+      child: AppCarousel(
+        itemCount: photos.length,
+        initialIndex: widget.start,
+        autofocus: true,
+        enabled: !_zoom && !_dragging,
+        frameBuilder: frame,
+        onPageChanged: (index) => setState(() {
+          _current = index;
+          _zoom = false;
+        }),
+        itemBuilder: (_, i) => _ZoomPage(
+          key: ValueKey(photos[i].localId),
+          photo: photos[i],
+          active: i == _current,
+          origin: widget.origin,
+          onTap: () => setState(() => _controls = !_controls),
+          onZoom: (zoom) {
+            if (_current == i && _zoom != zoom) {
+              setState(() => _zoom = zoom);
+            }
+          },
+        ),
+      ),
     );
   }
 

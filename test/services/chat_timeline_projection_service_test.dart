@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:ai_chat/models/artifact/artifact_type.dart';
+import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat/runtime_assistant_draft.dart';
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
@@ -20,6 +21,281 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   group('ChatTimelineProjectionService', () {
     final service = ChatTimelineProjectionService();
+
+    group('answer media placement', () {
+      late ChatTimelineProjectionService service;
+      late ArtifactFileStorageService files;
+      const groupId = 17;
+      const attempt = 42;
+      const photoUrl = 'https://media.example.org/castle.png';
+      final photoId = webSearchPhotoId(photoUrl);
+
+      DateTime at(int id) => DateTime.utc(2026, 12, 30, 9, 0, id);
+
+      ChatMessage user(int id, {bool steer = false}) => ChatMessage(
+            id: id,
+            role: MessageRole.user,
+            timestamp: at(id),
+            text: 'User $id',
+            payloadJson: steer
+                ? {'agentTurnId': attempt, 'dispatchMode': 'steer'}
+                : null,
+          );
+
+      ChatMessage result(int id, String toolName, Map<String, dynamic> data,
+              {int owner = attempt, String status = 'success'}) =>
+          ChatMessage(
+            id: id,
+            role: MessageRole.assistant,
+            status: MessageStatus.completed,
+            contentType: MessageContentType.toolResult,
+            timestamp: at(id),
+            text: toolName,
+            payloadJson: {
+              'agentTurnId': owner,
+              'toolName': toolName,
+              'status': status,
+              'providerCallId': 'call_$id',
+              'data': data,
+            },
+          );
+
+      ChatMessage photo(int id,
+              {int owner = attempt, String status = 'success'}) => result(
+            id,
+            'image_search',
+            {
+              'images': [
+                {'url': photoUrl, 'description': 'A castle in winter'},
+              ],
+            },
+            owner: owner,
+            status: status,
+          );
+
+      Future<ChatMessage> visual(int id, String name,
+          {int owner = attempt}) async {
+        final saved = await files.saveArtifactSource(
+          groupId: groupId,
+          artifactId: name,
+          title: 'Visual $id',
+          type: ArtifactType.html,
+          source: '<div>Visual $id</div>',
+        );
+        return result(id, 'create_visualization', saved.toJson(), owner: owner);
+      }
+
+      ChatMessage answer(int id, String text, {int owner = attempt}) =>
+          ChatMessage(
+            id: id,
+            role: MessageRole.assistant,
+            status: MessageStatus.completed,
+            timestamp: at(id),
+            text: text,
+            payloadJson: {
+              'agentTurnId': owner,
+              'isFinalAnswer': true,
+              'logicalId': 'final:$owner',
+            },
+          );
+
+      String fence(String type, String id) => '```answer-media\n'
+          '{"type":"$type","id":"$id","caption":"Evidence"}\n'
+          '```';
+
+      List<AssistantTurnBlock> artifacts(List<AssistantTurnBlock> blocks) =>
+          blocks.where((block) => block.artifactProjection != null).toList();
+
+      setUp(() async {
+        final directory = await Directory.systemTemp.createTemp('answer-media');
+        addTearDown(() => directory.delete(recursive: true));
+        files = ArtifactFileStorageService(rootDirectory: directory);
+        service = ChatTimelineProjectionService(
+          artifactTurnResolver: ArtifactTurnResolver(fileStorageService: files),
+        );
+      });
+
+      test(
+          'reopened final references exact same-attempt results before a steer',
+          () async {
+        final text = 'Introduction\n\n${fence('photo', photoId)}\n\n'
+            'Interpretation\n\n${fence('visualization', 'chart')}\n\n'
+            'More detail\n\n${fence('visualization', 'chart')}';
+        final history = [
+          user(1),
+          await visual(2, 'chart', owner: 41),
+          user(3),
+          photo(4),
+          await visual(5, 'chart'),
+          await visual(6, 'independent'),
+          user(7, steer: true),
+          answer(8, text),
+        ];
+        final blocks = service
+            .build(
+              groupId: groupId,
+              allowAnswerMedia: true,
+              messages: history,
+            )
+            .assistantBlocks;
+        final finalAnswer = blocks.singleWhere((block) => block.text == text);
+        expect(finalAnswer.answerMediaByLine.keys, orderedEquals([2, 8]));
+        final resolved = finalAnswer.answerMediaByLine.values.toList();
+        expect(
+            resolved.first,
+            isA<ResolvedAnswerPhoto>()
+                .having((photo) => photo.url, 'photo URL', photoUrl)
+                .having((photo) => photo.description, 'description',
+                    'A castle in winter'));
+        expect(
+            resolved.last,
+            isA<ResolvedAnswerVisualization>()
+                .having((visual) => visual.projection.sourceMessageId,
+                    'result ID', 5)
+                .having((visual) => visual.logicalId, 'render identity',
+                    'artifact:call_5'));
+        expect(
+            artifacts(blocks)
+                .map((block) => block.artifactProjection!.sourceMessageId),
+            orderedEquals([2, 6]));
+      });
+
+      test('claims only a complete streamed reference and keeps it on handoff',
+          () async {
+        final visualResult = await visual(2, 'chart');
+        final toolHistory = [user(1), visualResult];
+        final project = service.prepareHistory(
+          groupId: groupId,
+          allowAnswerMedia: true,
+          messages: toolHistory,
+        );
+        final first = 'Introduction\n\n${fence('visualization', 'chart')}';
+        final unfinished = first.substring(0, first.length - 2);
+        RuntimeStreamingPreviewState stream(String text,
+                {String turnId = '$attempt', bool planner = false}) =>
+            RuntimeStreamingPreviewState(messages: [
+              RuntimeStreamingPreviewMessage(
+                messageId: 'reply',
+                responseId: 'response_reply',
+                streamTurnId: turnId,
+                createdAt: at(3),
+                updatedAt: at(3),
+                blocks: [
+                  RuntimeStreamingPreviewBlock(
+                    contentBlockId: 'reply:text',
+                    blockType: StreamingContentBlockType.text,
+                    text: text,
+                    createdAt: at(3),
+                    updatedAt: at(3),
+                  ),
+                  if (planner)
+                    RuntimeStreamingPreviewBlock(
+                      contentBlockId: 'reply:tool',
+                      blockType: StreamingContentBlockType.toolUse,
+                      toolName: 'image_search',
+                      createdAt: at(3),
+                      updatedAt: at(3),
+                    ),
+                ],
+              ),
+            ]);
+
+        final partial =
+            project(runtimePreviewState: stream(unfinished)).assistantBlocks;
+        expect(artifacts(partial), hasLength(1));
+        expect(
+            partial
+                .singleWhere((block) => block.text == unfinished)
+                .answerMediaByLine,
+            isEmpty);
+
+        final live =
+            project(runtimePreviewState: stream(first)).assistantBlocks;
+        expect(artifacts(live), isEmpty);
+        final liveAnswer = live.singleWhere((block) => block.text == first);
+        final liveMedia =
+            liveAnswer.answerMediaByLine[2] as ResolvedAnswerVisualization;
+        expect(liveMedia.projection.sourceMessageId, 2);
+        expect(liveMedia.projection.isRuntimePreview, isFalse);
+        final extended = '$first\n\nMore explanation';
+        expect(
+          project(runtimePreviewState: stream(extended))
+              .assistantBlocks
+              .singleWhere((block) => block.text == extended)
+              .answerMediaByLine[2],
+          same(liveMedia),
+        );
+
+        for (final rejected in [
+          stream(first, turnId: '41'),
+          stream(first, planner: true)
+        ]) {
+          final blocks = project(runtimePreviewState: rejected).assistantBlocks;
+          expect(artifacts(blocks), hasLength(1));
+          expect(
+              blocks
+                  .singleWhere((block) => block.text == first)
+                  .answerMediaByLine,
+              isEmpty);
+        }
+
+        final saved = service
+            .build(
+              groupId: groupId,
+              allowAnswerMedia: true,
+              messages: [...toolHistory, answer(4, first)],
+              runtimePreviewState: stream(first),
+            )
+            .assistantBlocks;
+        expect(artifacts(saved), isEmpty);
+        final savedAnswer = saved.singleWhere((block) => block.text == first);
+        expect(savedAnswer.logicalId, liveAnswer.logicalId);
+        final savedMedia =
+            savedAnswer.answerMediaByLine[2] as ResolvedAnswerVisualization;
+        expect(savedMedia.logicalId, liveMedia.logicalId);
+      });
+
+      test('keeps ambiguous, unavailable and unsupported results standalone',
+          () async {
+        final text = '${fence('visualization', 'chart')}\n\n'
+            '${fence('visualization', 'missing')}\n\n'
+            '${fence('photo', photoId)}';
+        final messages = [
+          user(1),
+          await visual(2, 'chart'),
+          await visual(3, 'chart'),
+          result(4, 'create_visualization', const {
+            'artifactId': 'missing',
+            'type': 'html',
+            'sourcePath': '/workspaces/.default/artifacts/missing.html',
+          }),
+          photo(5, owner: 41),
+          photo(6, status: 'failure'),
+          answer(7, text),
+          photo(8), // A later result cannot supply an earlier answer.
+        ];
+        final blocks = service
+            .build(
+              groupId: groupId,
+              allowAnswerMedia: true,
+              messages: messages,
+            )
+            .assistantBlocks;
+        expect(
+            artifacts(blocks)
+                .map((block) => block.artifactProjection!.sourceMessageId),
+            orderedEquals([2, 3, 4]));
+        expect(
+            blocks.singleWhere((block) => block.text == text).answerMediaByLine,
+            isEmpty);
+
+        final external = service.build(
+          groupId: groupId,
+          messages: [user(1), photo(2), answer(3, fence('photo', photoId))],
+        ).assistantBlocks;
+        expect(external.last.answerMediaByLine, isEmpty);
+      });
+    });
 
     test(
         'returns active ask-user-question from projection instead of message scan',

@@ -1,4 +1,4 @@
-import 'package:ai_chat/widgets/markdown/math_block_syntax.dart';
+import 'package:ai_chat/models/chat/answer_math_block_syntax.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 

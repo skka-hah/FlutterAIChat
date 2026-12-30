@@ -12,6 +12,7 @@ import 'package:ai_chat/providers/memory_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/providers/chat_ui_providers.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/providers/chat_backend_providers.dart';
@@ -297,6 +298,9 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final group = await dbHelper.getGroupById(id);
       await dbHelper.deleteGroup(id);
       removed = true;
+      if (group?.isLocal == true) {
+        _ref.read(inAppTaskNoticesProvider.notifier).removeForGroup(id);
+      }
       if (group != null && !group.isLocal) {
         final session = chatBackendSessionFor(group);
         final backend = _backendRegistry.availability(group) ==
@@ -703,6 +707,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       await loadMessages();
       if (anchor == null &&
           _isSelected(selection, groupId) &&
+          _ref.read(chatReadingPositionProvider).isFollowingLatest(groupId) &&
           _ref.read(chatHistoryTargetProvider) == null) {
         final unread = _ref.read(unreadConversationResultIdProvider(groupId));
         if (unread != null &&

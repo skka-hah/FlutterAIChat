@@ -10,9 +10,12 @@ import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
 import 'package:ai_chat/services/models_dev_catalog.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
+import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/assistant_settings_sheet.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
@@ -76,6 +79,9 @@ Future<ProviderContainer> _pump(
   bool dark = false,
   bool debug = false,
   bool failOnce = false,
+  bool showFiles = false,
+  int? assistantHomeId,
+  AssistantProfileStore? profileStore,
   double width = 390,
   ModelsDevCatalog? referenceCatalog,
 }) async {
@@ -93,6 +99,8 @@ Future<ProviderContainer> _pump(
   final scope = ProviderContainer(overrides: [
     sharedPreferencesProvider.overrideWithValue(preferences),
     appSettingsRepositoryProvider.overrideWithValue(repository),
+    if (assistantHomeId != null)
+      databaseProvider.overrideWithValue(WebChatStorage(preferences)),
     contextWindowSnapshotProvider
         .overrideWith((_) async => const ContextWindowSnapshot(
               modelName: 'sonnet',
@@ -115,20 +123,30 @@ Future<ProviderContainer> _pump(
     container: scope,
     child: MaterialApp(
       theme: dark ? AppTheme.dark() : AppTheme.light(),
-      home: Scaffold(
-          body: Consumer(
-              builder: (context, ref, _) => Column(children: [
-                    ChatTopNavigation(
-                      scrollController: ref.watch(scrollControllerProvider),
-                      onMenuPressed: () {},
-                      onNewChatPressed: () {},
-                      onDebugCasesPressed: debug ? () {} : null,
-                    ),
-                    TextField(
-                      controller: ref.watch(textControllerProvider),
-                      focusNode: ref.watch(focusNodeProvider),
-                    ),
-                  ]))),
+      home: Scaffold(body: Consumer(builder: (context, ref, _) {
+        final isAssistant = assistantHomeId != null &&
+            ref.watch(currentGroupProvider)?.id == assistantHomeId;
+        return Column(children: [
+          ChatTopNavigation(
+            scrollController: ref.watch(scrollControllerProvider),
+            onMenuPressed: () {},
+            onNewChatPressed: () {},
+            onAssistantSettingsPressed: isAssistant
+                ? () => showAssistantSettingsSheet(
+                      context,
+                      store: profileStore ?? _AssistantProfileFixture(),
+                      canWrite: () => true,
+                    )
+                : null,
+            onConversationFilesPressed: showFiles ? () {} : null,
+            onDebugCasesPressed: debug ? () {} : null,
+          ),
+          TextField(
+            controller: ref.watch(textControllerProvider),
+            focusNode: ref.watch(focusNodeProvider),
+          ),
+        ]);
+      })),
     ),
   ));
   await tester.pumpAndSettle();
@@ -148,6 +166,123 @@ Future<void> _tapEffortEnd(WidgetTester tester, {required bool high}) async {
 }
 
 void main() {
+  testWidgets(
+      'assistant personality retries reads and saves above the keyboard',
+      (tester) async {
+    final store = _AssistantProfileFixture()..failRead = true;
+    await _pump(tester,
+        group: ChatGroup(id: 7, title: '个人助手'),
+        assistantHomeId: 7,
+        profileStore: store);
+    await _tap(
+        tester, find.byKey(const ValueKey('header-assistant-settings-button')));
+    final personality =
+        find.byKey(const ValueKey('assistant-settings-personality'));
+    expect(find.text('暂时无法读取性格。'), findsOneWidget);
+    expect(personality, findsNothing);
+    store.failRead = false;
+    await _tap(tester, find.text('重试'));
+    expect(find.descendant(of: personality, matching: find.text('先回答重点。')),
+        findsOneWidget);
+    await _tap(tester, personality);
+
+    final editor = find.byKey(const ValueKey('assistant-personality-editor'));
+    final save = find.byKey(const ValueKey('assistant-personality-save'));
+    const draft = '先给建议，再解释原因。';
+    await tester.enterText(editor, draft);
+    addTearDown(tester.view.resetViewInsets);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 360);
+    await tester.pumpAndSettle();
+    final keyboardTop =
+        tester.view.physicalSize.height - tester.view.viewInsets.bottom;
+    expect(tester.getRect(save).bottom, lessThanOrEqualTo(keyboardTop));
+    store.failSave = true;
+    await _tap(tester, save.hitTestable());
+    expect(find.text('暂时无法保存，请重试。').hitTestable(), findsOneWidget);
+    expect(tester.widget<TextField>(editor).controller?.text, draft);
+    expect(store.profile.text, '先回答重点。');
+    expect(tester.getRect(save).bottom, lessThanOrEqualTo(keyboardTop));
+    store.failSave = false;
+    await _tap(tester, save.hitTestable());
+    expect(editor, findsNothing);
+    expect(store.profile.text, draft);
+    expect(find.descendant(of: personality, matching: find.text(draft)),
+        findsOneWidget);
+  });
+
+  testWidgets('assistant model changes only its persisted session runtime',
+      (tester) async {
+    final scope = await _pump(tester,
+        group: ChatGroup(id: 7, title: '个人助手'),
+        assistantHomeId: 7,
+        runtime: SessionRuntimeConfig(
+          groupId: 7,
+          providerId: 'claude',
+          modelId: 'sonnet',
+          providerStyle: ChatTurnProviderStyle.anthropicMessages,
+        ));
+    final repository = scope.read(appSettingsRepositoryProvider);
+    final previous = await repository.getSelectionState();
+    final avatar = find.byKey(const ValueKey('header-assistant-avatar'));
+    final settings =
+        find.byKey(const ValueKey('header-assistant-settings-button'));
+    expect(avatar, findsOneWidget);
+    expect(_picker, findsNothing);
+    await _tap(tester, settings);
+    final modelRow = find.byKey(const ValueKey('assistant-settings-model'));
+    Finder inRow(String text) =>
+        find.descendant(of: modelRow, matching: find.text(text));
+    final label = tester.getRect(inRow('模型'));
+    final value = tester.getRect(inRow('sonnet'));
+    expect(value.left, greaterThan(label.right));
+    expect(value.center.dy, closeTo(label.center.dy, 1));
+    await _tap(tester, modelRow);
+    await _tap(tester, find.text('pro'));
+    expect(inRow('pro'), findsOneWidget);
+    await _tap(tester, find.byTooltip('关闭'));
+    expect(modelRow, findsNothing);
+
+    final after = await repository.getSelectionState();
+    expect(after.selectedProviderId, previous.selectedProviderId);
+    expect(after.selectedModelId, previous.selectedModelId);
+    expect(scope.read(currentSessionRuntimeConfigProvider)?.modelId, 'pro');
+    expect(
+        (await scope.read(databaseProvider).getSessionRuntimeConfigByGroup(7))
+            ?.modelId,
+        'pro');
+    expect(await scope.read(databaseProvider).getSessionRuntimeConfigByGroup(8),
+        isNull);
+
+    await _tap(tester, settings);
+    expect(inRow('pro'), findsOneWidget);
+    await _tap(tester, find.byTooltip('关闭'));
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 8, title: '普通聊天');
+    scope.read(currentSessionRuntimeConfigProvider.notifier).state = null;
+    await tester.pumpAndSettle();
+    expect(avatar, findsNothing);
+    expect(settings, findsNothing);
+    expect(_picker, findsOneWidget);
+    expect(find.text('sonnet'), findsOneWidget);
+  });
+
+  testWidgets(
+      'the file action leaves room for the centered model at 320 pixels',
+      (tester) async {
+    await _pump(tester, width: 320, showFiles: true);
+    final menu =
+        tester.getRect(find.byKey(const ValueKey('header-menu-button')));
+    final picker = tester.getRect(_picker);
+    final files =
+        tester.getRect(find.byKey(const ValueKey('header-conversation-files')));
+    expect(menu.width, greaterThanOrEqualTo(44));
+    expect(menu.right, lessThanOrEqualTo(picker.left));
+    expect(picker.right, lessThanOrEqualTo(files.left));
+    expect(picker.center.dx, closeTo(160, 1));
+    expect(find.byTooltip('通知'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'conversation picker excludes dedicated generators while keeping image chat',
       (tester) async {
@@ -651,4 +786,33 @@ void main() {
     await _tap(tester, _picker);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _AssistantProfileFixture extends AssistantProfileStore {
+  bool failRead = false;
+  bool failSave = false;
+  AssistantProfile profile =
+      const AssistantProfile(text: '先回答重点。', revision: 'base');
+
+  @override
+  Future<AssistantProfile> read() async {
+    if (failRead) throw StateError('read failed');
+    return profile;
+  }
+
+  @override
+  Future<AssistantProfile> save(
+    String text, {
+    required String expectedRevision,
+    bool Function()? canWrite,
+  }) async {
+    if (canWrite?.call() != true) {
+      throw const AssistantProfileOwnerUnavailable();
+    }
+    if (expectedRevision != profile.revision) {
+      throw const AssistantProfileConflict();
+    }
+    if (failSave) throw StateError('save failed');
+    return profile = AssistantProfile(text: text, revision: 'saved');
+  }
 }

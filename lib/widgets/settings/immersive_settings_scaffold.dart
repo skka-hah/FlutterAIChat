@@ -13,6 +13,7 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
     super.key,
     required this.title,
     required this.body,
+    this.headerStatus,
     this.headerStyle = SettingsHeaderStyle.root,
     this.leading,
     this.trailing,
@@ -24,6 +25,10 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
 
   final String title;
   final Widget body;
+
+  /// A temporary status in the title slot, visible while the body scrolls.
+  final Widget? headerStatus;
+
   final SettingsHeaderStyle headerStyle;
   final Widget? leading;
   final Widget? trailing;
@@ -84,6 +89,7 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
               const _SettingsTopOverlayVeil(),
               _SettingsFloatingHeader(
                 title: title,
+                headerStatus: headerStatus,
                 leading: leading,
                 trailing: trailing,
                 centerTitle: centerTitle,
@@ -169,12 +175,14 @@ class _SettingsTopOverlayVeil extends StatelessWidget {
 class _SettingsFloatingHeader extends StatelessWidget {
   const _SettingsFloatingHeader({
     required this.title,
+    required this.headerStatus,
     required this.leading,
     required this.trailing,
     required this.centerTitle,
   });
 
   final String title;
+  final Widget? headerStatus;
   final Widget? leading;
   final Widget? trailing;
   final bool centerTitle;
@@ -188,6 +196,16 @@ class _SettingsFloatingHeader extends StatelessWidget {
           tooltip: '返回',
           onPressed: () => Navigator.maybePop(context),
           icon: Icons.arrow_back_rounded,
+        );
+    final heading = headerStatus ??
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: colors.primaryText,
+              ),
         );
 
     return SafeArea(
@@ -208,35 +226,14 @@ class _SettingsFloatingHeader extends StatelessWidget {
               if (centerTitle)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: spacing.xl + 28),
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: colors.primaryText,
-                        ),
-                  ),
+                  child: heading,
                 ),
               Row(
                 children: [
                   _HeaderSlot(
                       alignment: Alignment.centerLeft, child: resolvedLeading),
                   Expanded(
-                    child: centerTitle
-                        ? const SizedBox.shrink()
-                        : Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.primaryText,
-                                ),
-                          ),
+                    child: centerTitle ? const SizedBox.shrink() : heading,
                   ),
                   _HeaderSlot(
                       alignment: Alignment.centerRight, child: trailing),

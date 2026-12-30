@@ -3,6 +3,7 @@ import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/tools/core/tool_display_names.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
@@ -214,20 +215,35 @@ void main() {
       expect(animatedBuilder.animation, isNotNull);
     });
 
-    Widget statusBar(ActiveTurnStatusPhase phase, {bool reduce = false}) =>
+    final startedAt = DateTime.now();
+    Widget statusBar(
+      ActiveTurnStatusPhase phase, {
+      bool reduce = false,
+      String? text,
+      String? target,
+      String turn = 'one',
+      bool floating = false,
+      bool running = true,
+      AppThemeSpec? colors,
+    }) =>
         MaterialApp(
-          theme: AppTheme.light(),
+          theme: colors == null ? AppTheme.light() : AppTheme.fromSpec(colors),
           home: MediaQuery(
             data: MediaQueryData(disableAnimations: reduce),
             child: Scaffold(
               body: UnifiedTurnStatusBar(
+                target: target,
+                isRunning: running,
+                variant: floating
+                    ? UnifiedTurnStatusBarVariant.floating
+                    : UnifiedTurnStatusBarVariant.inline,
                 status: ActiveTurnStatusPresentation(
                   phase: phase,
-                  text: phase.name,
-                  turnId: 'one',
+                  text: text ?? phase.name,
+                  turnId: turn,
                   sourceKind: ActiveTurnStatusSourceKind.runtimePreview,
                   allowFloating: true,
-                  startedAt: DateTime(2026),
+                  startedAt: startedAt,
                 ),
               ),
             ),
@@ -245,7 +261,7 @@ void main() {
       expect(tester.element(mark), same(element));
       await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
       await tester.pump(const Duration(milliseconds: 40));
-      expect(find.text('thinking'), findsOneWidget);
+      expect(find.text('thinking'), findsNothing);
       expect(find.text('executingTool'), findsOneWidget);
       expect(mark, findsOneWidget);
       expect(tester.element(mark), same(element));
@@ -273,18 +289,143 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
+    testWidgets('the status can return before the last transition ends',
+        (tester) async {
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
+      final mark = tester.element(find.byType(ActionMark));
+      await tester
+          .pumpWidget(statusBar(ActiveTurnStatusPhase.streamingResponse));
+      await tester.pump(const Duration(milliseconds: 24));
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
+      await tester.pump(const Duration(milliseconds: 24));
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
+      expect(find.text('executingTool'), findsNothing);
+      expect(find.text('streamingResponse'), findsNothing);
+      expect(find.bySemanticsLabel('thinking'), findsOneWidget);
+      expect(find.bySemanticsLabel('executingTool'), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorWidget), findsNothing);
+      expect(tester.element(find.byType(ActionMark)), same(mark));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('thinking'), findsOneWidget);
+      expect(find.text('executingTool'), findsNothing);
+      expect(find.text('streamingResponse'), findsNothing);
+    });
+
+    testWidgets('rapid tool changes share one emphasis and never stack labels',
+        (tester) async {
+      const tool = ActiveTurnStatusPhase.executingTool;
+      const reply = ActiveTurnStatusPhase.streamingResponse;
+      Color? ink(String label) =>
+          tester.widget<Text>(find.text(label)).style!.color;
+      final colors = AppThemeSpec.light();
+      await tester.pumpWidget(statusBar(reply, text: '正在生成回复'));
+      expect(ink('正在生成回复'), colors.secondaryText);
+      await tester.pumpWidget(statusBar(tool, text: '正在查找文件'));
+      expect(ink('正在查找文件'), colors.primaryText);
+      for (final (phase, label) in [
+        (tool, '正在执行工具'),
+        (tool, '正在列出目录'),
+        (reply, '正在生成回复'),
+      ]) {
+        await tester.pump(const Duration(milliseconds: 3));
+        await tester.pumpWidget(statusBar(phase, text: label));
+        expect(find.textContaining('正在'), findsOneWidget);
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+        expect(ink(label), isNot(colors.primaryText));
+      }
+      await tester.pump(const Duration(milliseconds: 40));
+      final midway = ink('正在生成回复');
+      expect(midway, isNot(colors.secondaryText));
+      await tester.pumpWidget(statusBar(reply, text: '正在生成回复'));
+      expect(ink('正在生成回复'), midway);
+      await tester
+          .pump(colors.core.motion.quick - const Duration(milliseconds: 49));
+      expect(ink('正在生成回复'), colors.secondaryText);
+    });
+
+    testWidgets('phase emphasis keeps readable ink throughout both palettes',
+        (tester) async {
+      for (final colors in AppThemeSpec.builtInThemes()) {
+        await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking,
+            colors: colors, turn: colors.id));
+        await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool,
+            colors: colors, turn: colors.id));
+        for (var frame = 0; frame <= 12; frame++) {
+          final label = find.text('executingTool');
+          final ink = tester.widget<Text>(label).style!.color!;
+          expect(ink.a, 1);
+          for (final background in [colors.chatBackground, colors.paper]) {
+            final contrast = (background.computeLuminance() + .05) /
+                (ink.computeLuminance() + .05);
+            expect(contrast, greaterThanOrEqualTo(4.5),
+                reason: '${colors.id}, frame $frame');
+          }
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('floating status uses only the latest width and current turn',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(280, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const tool = ActiveTurnStatusPhase.executingTool;
+      const reply = ActiveTurnStatusPhase.streamingResponse;
+      final elapsed = find.byType(OperationElapsed);
+      final bubble = find.byKey(const ValueKey('latest-message-running-tail'));
+      await tester.pumpWidget(statusBar(tool,
+          floating: true,
+          text: '读取',
+          target: 'a-very-long-document-with-a-long-name.md'));
+      final wide = tester.getSize(bubble);
+      await tester.pumpWidget(statusBar(reply, text: '生成', floating: true));
+      final timer = tester.getTopLeft(elapsed);
+      final narrow = tester.getSize(bubble);
+      expect(narrow.width, lessThan(wide.width));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.getSize(bubble), narrow);
+      expect(tester.getTopLeft(elapsed), timer);
+      await tester.pumpWidget(statusBar(tool, text: '读取', floating: true));
+      await tester.pump(const Duration(milliseconds: 40));
+      final ink = tester.widget<Text>(find.text('读取')).style!.color;
+      await tester.pumpWidget(
+          statusBar(tool, text: '读取', target: 'a.md', floating: true));
+      expect(tester.widget<Text>(find.text('读取 · a.md')).style!.color, ink);
+      await tester.pumpWidget(
+          statusBar(reply, text: '生成', turn: 'two', floating: true));
+      expect(tester.widget<Text>(find.text('生成')).style!.color,
+          AppThemeSpec.light().secondaryText);
+      await tester.pumpWidget(statusBar(tool, running: false));
+      expect(elapsed, findsNothing);
+      expect(
+          tester.widget<ActionMark>(find.byType(ActionMark)).running, isFalse);
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+    });
+
     testWidgets(
         'reduced motion stops running effects and replaces the label immediately',
         (tester) async {
       await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.thinking));
+      await tester.pumpWidget(statusBar(ActiveTurnStatusPhase.executingTool));
+      await tester.pump(const Duration(milliseconds: 40));
       await tester.pumpWidget(
           statusBar(ActiveTurnStatusPhase.streamingResponse, reduce: true));
+      expect(find.text('executingTool'), findsNothing);
+      expect(tester.widget<Text>(find.text('streamingResponse')).style!.color,
+          AppThemeSpec.light().secondaryText);
       await tester.pumpAndSettle();
       expect(find.text('thinking'), findsNothing);
       expect(find.text('streamingResponse'), findsOneWidget);
       expect(
           tester.widget<ActionMark>(find.byType(ActionMark)).running, isFalse);
       expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester
+          .pumpWidget(statusBar(ActiveTurnStatusPhase.streamingResponse));
+      expect(tester.widget<Text>(find.text('streamingResponse')).style!.color,
+          AppThemeSpec.light().secondaryText);
     });
 
     testWidgets('markdown typography follows hybrid reader rhythm', (

@@ -31,6 +31,8 @@ import 'package:ai_chat/models/tool/tool_argument_schema.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/chat_reading_position_providers.dart';
+import 'package:ai_chat/providers/task_notifications.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
@@ -127,6 +129,7 @@ void main() {
         addTearDown(container.dispose);
         container.read(currentGroupProvider.notifier).state =
             await database.getGroupById(groupId);
+        container.read(chatReaderForegroundProvider.notifier).state = false;
         container.read(followUpDispatchQueueProvider(groupId)).enqueue(
               groupId: groupId,
               request: const SendMessageRequest(text: '补充条件'),
@@ -152,6 +155,11 @@ void main() {
         final turns = await database.getTurnsByGroup(groupId);
         expect(turns.single.status,
             failed ? ChatTurnStatus.failed : ChatTurnStatus.completed);
+        final notice = container.read(inAppTaskNoticesProvider).single;
+        expect(notice.kind,
+            failed ? InAppTaskNoticeKind.chatFailed : InAppTaskNoticeKind.chatCompleted);
+        expect(notice.messageId, (await database.getMessagesByGroup(groupId)).last.id);
+        expect(notice.turnId, turns.single.id);
         expect(
             container
                 .read(streamingTraceRecorderForGroupProvider(groupId))
@@ -1118,6 +1126,7 @@ void main() {
               .single
               .messageId,
           'preview-$bId');
+      await chat.selectGroup(a.copyWith(id: aId));
       llm.finish[bId]!.complete();
       await sendB;
 
@@ -1128,7 +1137,14 @@ void main() {
       expect(await database.getTurnsByGroup(cId), isEmpty);
       expect((await database.getMessagesByGroup(aId)).last.status,
           MessageStatus.interrupted);
-      expect((await database.getMessagesByGroup(bId)).last.text, 'answer $bId');
+      final bAnswer = (await database.getMessagesByGroup(bId)).last;
+      expect(bAnswer.text, 'answer $bId');
+      expect(container.read(currentGroupProvider)?.id, aId);
+      final notice = container.read(inAppTaskNoticesProvider).single;
+      expect(notice.kind, InAppTaskNoticeKind.chatCompleted);
+      expect(notice.groupId, bId);
+      expect(notice.turnId, bTurn.id);
+      expect(notice.messageId, bAnswer.id);
       expect(
           (await database.getEventsByTurn(bTurn.id!))
               .every((event) => event.groupId == bId),
@@ -2935,6 +2951,7 @@ class _QueuedToolCallService extends ToolCallService {
     LLMConfig? sideRuntimeConfigOverride,
     bool sideModelUnavailable = false,
     LocalAgentToolExecution? localAgentExecution,
+    bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) async {
     final queue = _queuedResultsByTool[invocation.toolName];

@@ -19,7 +19,8 @@ import '../theme/app_theme_context.dart';
 import '../widgets/settings/model_catalog.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/shared/model_search_field.dart';
-import '../widgets/settings/settings_activity.dart';
+import '../widgets/shared/app_async_button.dart';
+import '../widgets/shared/app_status_indicator.dart';
 import '../widgets/settings/settings_row.dart';
 import '../widgets/shared/app_compact_switch.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
@@ -54,7 +55,15 @@ class ProviderFormPage extends StatefulWidget {
   State<ProviderFormPage> createState() => _ProviderFormPageState();
 }
 
-enum _FormAction { save, discover, measure, testImage, useModel, useImageModel }
+enum _FormAction {
+  save,
+  discover,
+  refresh,
+  measure,
+  testImage,
+  useModel,
+  useImageModel
+}
 
 class _ProviderFormPageState extends State<ProviderFormPage> {
   final _formKey = GlobalKey<FormState>();
@@ -78,6 +87,11 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   String? _savedImageModelId;
   String? _selectedPreset;
   bool get _busy => _action != null;
+
+  // The editor can disappear while the user filters or collapses the catalog.
+  Widget? get _refreshStatus => _action == _FormAction.refresh
+      ? const AppStatusIndicator(phase: AppStatusPhase.running, label: '正在刷新资料')
+      : null;
 
   bool get _isEdit => widget.initialProvider != null || _imageBaseline != null;
 
@@ -863,7 +877,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   Future<void> _refreshCapabilities(_EditableModelRow row) async {
     if (_busy || !_validate()) return;
-    setState(() => _action = _FormAction.discover);
+    setState(() => _action = _FormAction.refresh);
     try {
       final models = await widget.discoveryService.discoverModels(
         provider: _buildProvider(),
@@ -972,11 +986,11 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                     children: [
                       _modelEditor(provider, _models.indexOf(row), row),
                       SizedBox(height: spacing.sm),
-                      FilledButton(
+                      AppAsyncButton(
+                        label: '保存',
+                        busyLabel: '正在保存',
+                        busy: _action == _FormAction.save,
                         onPressed: _busy ? null : _save,
-                        child: _action == _FormAction.save
-                            ? const SettingsActivity(label: '正在保存')
-                            : const Text('保存'),
                       ),
                     ],
                   ),
@@ -1002,6 +1016,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       title: widget.imageModelOnly
           ? '新增生图供应商'
           : (_isEdit ? '编辑 Provider' : '新增 Provider'),
+      headerStatus: _refreshStatus,
       headerStyle: SettingsHeaderStyle.editor,
       bodyPadding: EdgeInsets.zero,
       body: Form(
@@ -1081,21 +1096,22 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                     Row(
                       children: [
                         Expanded(
-                          child: FilledButton(
+                          child: AppAsyncButton(
+                            label: '保存',
+                            busyLabel: '正在保存',
+                            busy: _action == _FormAction.save,
                             onPressed: _busy ? null : _save,
-                            child: _action == _FormAction.save
-                                ? const SettingsActivity(label: '正在保存')
-                                : const Text('保存'),
                           ),
                         ),
                         if (!widget.imageModelOnly) ...[
                           SizedBox(width: spacing.sm),
                           Expanded(
-                            child: OutlinedButton(
+                            child: AppAsyncButton(
+                              variant: AppAsyncButtonVariant.outlined,
+                              label: '测速',
+                              busyLabel: '正在测速',
+                              busy: _action == _FormAction.measure,
                               onPressed: _busy ? null : _speedTest,
-                              child: _action == _FormAction.measure
-                                  ? const SettingsActivity(label: '正在测速')
-                                  : const Text('测速'),
                             ),
                           ),
                         ],
@@ -1120,11 +1136,12 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                         spacing: spacing.xs,
                         runSpacing: spacing.xs,
                         children: [
-                          OutlinedButton(
+                          AppAsyncButton(
+                            variant: AppAsyncButtonVariant.outlined,
+                            label: '探测模型',
+                            busyLabel: '正在探测模型',
+                            busy: _action == _FormAction.discover,
                             onPressed: _busy ? null : _discoverModels,
-                            child: _action == _FormAction.discover
-                                ? const SettingsActivity(label: '正在探测模型')
-                                : const Text('探测模型'),
                           ),
                           TextButton(
                             onPressed: _busy ? null : _addModelRow,
@@ -1607,8 +1624,9 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
                     style: context.captionStyle),
               ),
             TextButton(
-                onPressed: busy ? null : onRefresh,
-                child: const Text('刷新供应商资料')),
+              onPressed: busy ? null : onRefresh,
+              child: const Text('刷新供应商资料'),
+            ),
             sectionHeading('上下文上限覆盖'),
             for (final field in row.limitFields.entries)
               limit(field.key, field.value),
@@ -1667,11 +1685,12 @@ class _ModelEditorSection extends StatelessWidget {
             children: [
               Text('模型 ${index + 1}', style: context.sectionTitle),
               if (onUseModelNow != null)
-                TextButton(
+                AppAsyncButton(
+                  variant: AppAsyncButtonVariant.text,
+                  label: '用于当前会话',
+                  busyLabel: '正在切换',
+                  busy: action == _FormAction.useModel,
                   onPressed: busy ? null : onUseModelNow,
-                  child: action == _FormAction.useModel
-                      ? const SettingsActivity(label: '正在切换')
-                      : const Text('用于当前会话'),
                 ),
             ],
           ),
@@ -1720,17 +1739,19 @@ class _ModelEditorSection extends StatelessWidget {
             spacing: spacing.sm,
             alignment: WrapAlignment.end,
             children: [
-              TextButton(
+              AppAsyncButton(
+                variant: AppAsyncButtonVariant.text,
+                label: '设为全局生图模型',
+                busyLabel: '正在设置',
+                busy: action == _FormAction.useImageModel,
                 onPressed: busy ? null : onSetAsGlobalImageGenerationModel,
-                child: action == _FormAction.useImageModel
-                    ? const SettingsActivity(label: '正在设置')
-                    : const Text('设为全局生图模型'),
               ),
-              OutlinedButton(
+              AppAsyncButton(
+                variant: AppAsyncButtonVariant.outlined,
+                label: '测试生图',
+                busyLabel: '测试中',
+                busy: action == _FormAction.testImage,
                 onPressed: busy ? null : onTestImageGeneration,
-                child: action == _FormAction.testImage
-                    ? const SettingsActivity(label: '测试中')
-                    : const Text('测试生图'),
               ),
               if (onDelete != null)
                 TextButton(

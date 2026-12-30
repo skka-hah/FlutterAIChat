@@ -55,19 +55,6 @@ class UnifiedTurnStatusBar extends StatelessWidget {
     final active = activity != null && isRunning;
     final animate = active && !reduceMotion;
     final label = target == null ? status.text : '${status.text} · $target';
-    final text = Text(
-      label,
-      key: ValueKey((status.phase, status.text)),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: AppTypography.uiStyle(
-        context: context,
-        color: colors.secondaryText,
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-        height: 1.4,
-      ),
-    );
     final line = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -85,20 +72,13 @@ class UnifiedTurnStatusBar extends StatelessWidget {
               color: colors.secondaryText),
         SizedBox(width: spacing.xs),
         Flexible(
-          // Switch only the text. The single activity mark stays in place,
-          // and a request for user input immediately clears past motion.
-          child: !animate
-              ? text
-              : AnimatedSwitcher(
-                  duration: context.motionDuration(motion.quick),
-                  switchInCurve: motion.easeOut,
-                  switchOutCurve: motion.easeIn,
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: AlignmentDirectional.centerStart,
-                    children: [...previous, if (current != null) current],
-                  ),
-                  child: text,
-                ),
+          child: _PhaseLabel(
+            key: ValueKey((status.turnId, animate)),
+            phase: (status.phase, status.text),
+            label: label,
+            duration:
+                active ? context.motionDuration(motion.quick) : Duration.zero,
+          ),
         ),
         if (active && status.startedAt != null) ...[
           SizedBox(width: spacing.xs),
@@ -124,6 +104,71 @@ class UnifiedTurnStatusBar extends StatelessWidget {
         label: label,
         excludeSemantics: true,
         child: line,
+      ),
+    );
+  }
+}
+
+// Replace the text and its width immediately. A burst of tool events shares
+// one emphasis, so a new target never restarts or queues another transition.
+class _PhaseLabel extends StatefulWidget {
+  const _PhaseLabel({
+    super.key,
+    required this.phase,
+    required this.label,
+    required this.duration,
+  });
+
+  final (ActiveTurnStatusPhase, String) phase;
+  final String label;
+  final Duration duration;
+
+  @override
+  State<_PhaseLabel> createState() => _PhaseLabelState();
+}
+
+class _PhaseLabelState extends State<_PhaseLabel>
+    with SingleTickerProviderStateMixin {
+  late final _settle = AnimationController(vsync: this, value: 1);
+
+  @override
+  void didUpdateWidget(_PhaseLabel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.duration != Duration.zero &&
+        widget.phase != oldWidget.phase &&
+        !_settle.isAnimating) {
+      _settle
+        ..duration = widget.duration
+        ..forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final style = AppTypography.uiStyle(
+      context: context,
+      color: colors.secondaryText,
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      height: 1.4,
+    );
+    return AnimatedBuilder(
+      animation: _settle,
+      builder: (context, _) => Text(
+        widget.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style.copyWith(
+          color: Color.lerp(colors.primaryText, colors.secondaryText,
+              colors.core.motion.easeOut.transform(_settle.value)),
+        ),
       ),
     );
   }

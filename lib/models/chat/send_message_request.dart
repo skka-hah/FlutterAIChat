@@ -13,6 +13,7 @@ class SendMessageRequest {
     this.allowUnsupportedImageInputAttempt = false,
     this.dispatchMode = SendMessageDispatchMode.steer,
     this.additionalStartMessages = const <SendMessageRequest>[],
+    this.assistantRequestId,
   });
 
   final String text;
@@ -20,4 +21,7 @@ class SendMessageRequest {
   final bool allowUnsupportedImageInputAttempt;
   final SendMessageDispatchMode dispatchMode;
   final List<SendMessageRequest> additionalStartMessages;
+
+  /// Host-owned dispatch receipt to bind once this input starts a task turn.
+  final int? assistantRequestId;
 }

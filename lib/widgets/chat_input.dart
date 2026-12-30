@@ -11,9 +11,11 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/shared/app_command.dart';
 import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/route_constant.dart';
@@ -31,6 +33,7 @@ import '../utils/logger.dart';
 import 'chat_follow_up_strip.dart';
 import 'chat_input_attachment_strip.dart';
 import 'chat_photo_sheet.dart';
+import 'composer_primary_button.dart';
 import 'composer_voice_button.dart';
 import 'interaction/pending_decisions.dart';
 import 'shared/app_press_feedback.dart';
@@ -327,9 +330,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
     _slashSuggestionsOverlayEntry = null;
   }
 
-  void _dismissSlashSuggestions() {
+  void _dismissSlashSuggestions({bool keepFocus = false}) {
     _slashSuggestionsDismissedText = _listenedController?.text;
-    _listenedFocusNode?.unfocus();
+    if (!keepFocus) _listenedFocusNode?.unfocus();
     _removeSlashSuggestionsOverlay();
   }
 
@@ -358,18 +361,43 @@ class _ChatInputState extends ConsumerState<ChatInput>
     }
 
     if (_slashSuggestionsOverlayEntry == null) {
-      _slashSuggestionsOverlayEntry = OverlayEntry(
-        builder: (context) => _AnchoredSlashSuggestionsOverlay(
+      late final OverlayEntry entry;
+      entry = OverlayEntry(builder: (_) {
+        final owner = _listenedController;
+        final query = owner?.text;
+        // A retained row or delayed tap must not edit a new query or owner.
+        bool current() =>
+            mounted &&
+            identical(entry, _slashSuggestionsOverlayEntry) &&
+            identical(owner, ref.read(textControllerProvider)) &&
+            owner?.text == query;
+        return AppCommand<_SlashSuggestionItem>(
+          key: const ValueKey('chat-input-skill-suggestions'),
+          semanticLabel: '命令和技能建议',
           anchorBuilder: () => _resolveSlashSuggestionsAnchorRect(
             composerRenderObject: composerRenderObject,
             overlay: overlay,
           ),
-          suggestions: _activeSlashSuggestions,
-          onSelected: _handleSlashSuggestionSelected,
-          onDismiss: _dismissSlashSuggestions,
-        ),
-      );
-      Overlay.of(context).insert(_slashSuggestionsOverlayEntry!);
+          items: [
+            for (final item in _activeSlashSuggestions)
+              AppMenuItem(
+                key: ValueKey(
+                    (owner, item.insertText, item.promotesToCommandNode)),
+                value: item,
+                label: item.title,
+                description: item.subtitle,
+              ),
+          ],
+          onSelected: (item) {
+            if (current()) _handleSlashSuggestionSelected(item);
+          },
+          onDismiss: () {
+            if (current()) _dismissSlashSuggestions();
+          },
+        );
+      });
+      _slashSuggestionsOverlayEntry = entry;
+      Overlay.of(context).insert(entry);
       return;
     }
 
@@ -926,7 +954,6 @@ class _ChatInputState extends ConsumerState<ChatInput>
 
     final showPlus = canAttach || moreActions;
     final primaryEnabled = showStop ? readyForStop : canSend;
-    final primary = showStop ? AppChatIcon.stop : AppChatIcon.send;
     final showPrimary = hasDraft || showStop;
     final bar = Row(
       key: const ValueKey('chat-input-bottom-bar'),
@@ -958,45 +985,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
               quiet: expanded || showStop,
               onPressed: toggleDictation),
         if (showPrimary)
-          Tooltip(
-            message: primary.label,
-            child: AppPressFeedback(
-              enabled: primaryEnabled,
-              child: SizedBox.square(
-                dimension: 44,
-                child: FilledButton(
-                  key: const ValueKey('chat-input-send-button'),
-                  style: FilledButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size.square(36),
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                      shape: const CircleBorder(),
-                      backgroundColor: Colors.transparent,
-                      disabledBackgroundColor: Colors.transparent,
-                      elevation: 0,
-                      foregroundColor: colors.semantic.text.inverse),
-                  onPressed: primaryEnabled ? activatePrimary : null,
-                  child: AnimatedContainer(
-                    duration: duration,
-                    curve: motion.easeOut,
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: !primaryEnabled
-                            ? colors.secondaryText.withValues(alpha: .45)
-                            : showStop
-                                ? colors.primaryText
-                                : colors.workflowRunning),
-                    child: Icon(primary.icon,
-                        key: ValueKey(
-                            showStop ? 'chat-input-stop-icon' : '发送消息'),
-                        color: colors.semantic.text.inverse,
-                        size: primary.size),
-                  ),
-                ),
-              ),
-            ),
+          ComposerPrimaryButton(
+            showStop: showStop,
+            onPressed: primaryEnabled ? activatePrimary : null,
           ),
       ],
     );
@@ -1035,6 +1026,19 @@ class _ChatInputState extends ConsumerState<ChatInput>
         submitDraft();
       },
     );
+    KeyEventResult dismissSuggestions(FocusNode _, KeyEvent event) {
+      final composing = textController.value.composing;
+      if (event is! KeyDownEvent ||
+          event.logicalKey != LogicalKeyboardKey.escape ||
+          _slashSuggestionsOverlayEntry == null ||
+          !sameDraft() ||
+          (composing.isValid && !composing.isCollapsed)) {
+        return KeyEventResult.ignored;
+      }
+      _dismissSlashSuggestions(keepFocus: true);
+      return KeyEventResult.handled;
+    }
+
     final commands =
         composerDocumentController.nodes.whereType<CommandComposerNode>();
     final dock = DecoratedBox(
@@ -1147,7 +1151,11 @@ class _ChatInputState extends ConsumerState<ChatInput>
                                                   color:
                                                       colors.workflowRunning))),
                                     ]),
-                              Semantics(label: '聊天输入框', child: field),
+                              Focus(
+                                canRequestFocus: false,
+                                onKeyEvent: dismissSuggestions,
+                                child: Semantics(label: '聊天输入框', child: field),
+                              ),
                               if (importingDocument) ...[
                                 SizedBox(height: spacing.xxs),
                                 Semantics(
@@ -1463,46 +1471,6 @@ class _CommandChip extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _AnchoredSlashSuggestionsOverlay extends StatelessWidget {
-  const _AnchoredSlashSuggestionsOverlay({
-    required this.anchorBuilder,
-    required this.suggestions,
-    required this.onSelected,
-    required this.onDismiss,
-  });
-
-  final ValueGetter<Rect> anchorBuilder;
-  final List<_SlashSuggestionItem> suggestions;
-  final ValueChanged<_SlashSuggestionItem> onSelected;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            excludeFromSemantics: true,
-            onTap: onDismiss),
-        AppMenuPanel(
-          key: const ValueKey('chat-input-skill-suggestions'),
-          anchorBuilder: anchorBuilder,
-          preferredWidth: MediaQuery.sizeOf(context).width < 700 ? 300 : 340,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (final item in suggestions)
-              AppMenuRow(
-                label: item.title,
-                description: item.subtitle,
-                onTap: () => onSelected(item),
-              ),
-          ]),
-        ),
-      ],
     );
   }
 }

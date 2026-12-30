@@ -21,12 +21,15 @@ class StreamingTurnTimelineBuilder {
       });
     final entries = indexed.map((e) => e.$2).toList();
     final turnStart = _resolveTurnStart(snapshot, entries);
-    final finalAnswerStart = _resolveFinalAnswerStart(entries);
-    final finalAnswerPreview = _resolveLatestPreviewText(entries);
     final timelineEnd =
         active ? resolvedNow : _resolveCompletedEnd(snapshot, entries);
     final modelPhases = _resolveModelPhases(entries, timelineEnd);
     final toolSpans = _resolveToolSpans(entries, timelineEnd, active);
+    final lastTool = toolSpans.lastOrNull;
+    final finalAnswerStart = lastTool?.isOngoing == true
+        ? null
+        : _resolveFinalAnswerStart(entries, after: lastTool?.endedAt) ??
+            (isCompleted ? _resolveFinalAnswerStart(entries) : null);
 
     final segments = <StreamingTurnTimelineSegment>[];
     var cursor = turnStart;
@@ -88,7 +91,7 @@ class StreamingTurnTimelineBuilder {
                   ? '回复已生成'
                   : '回复生成中',
           detail: _buildFinalAnswerDetail(
-            finalAnswerPreview,
+            _resolveLatestPreviewText(entries, since: finalAnswerStart),
             completed: isCompleted,
           ),
           startedAt: effectiveFinalAnswerStart,
@@ -143,8 +146,28 @@ class StreamingTurnTimelineBuilder {
       turnId: snapshot.turnId,
       status: snapshot.status,
       totalElapsedMs: totalElapsedMs,
-      firstResultMs:
-          _firstResult(entries)?.difference(turnStart).inMilliseconds,
+      firstTextVisibleMs: _elapsedTo(entries, turnStart, _isAnswerFrame),
+      firstOutputReadyMs: _elapsedTo(
+        entries,
+        turnStart,
+        (entry) =>
+            entry.stage == StreamingTraceStage.toolCallCompleted &&
+            entry.details['outputReady'] == true,
+      ),
+      firstVisualVisibleMs: _elapsedTo(
+        entries,
+        turnStart,
+        (entry) =>
+            entry.stage == StreamingTraceStage.uiFirstVisible &&
+            entry.details['source'] == 'artifact_final_preview',
+      ),
+      finalTextReceivedMs: _elapsedTo(
+        entries,
+        turnStart,
+        (entry) =>
+            entry.stage == StreamingTraceStage.finalTakeover &&
+            entry.details['answerAvailable'] == true,
+      ),
       currentStatusTitle: currentStatusTitle,
       currentStatusDetail: currentStatusDetail,
       segments: List.unmodifiable(
@@ -152,18 +175,14 @@ class StreamingTurnTimelineBuilder {
     );
   }
 
-  DateTime? _firstResult(List<StreamingTraceEntry> entries) {
-    for (final entry in entries) {
-      if (_isAnswerFrame(entry) ||
-          (entry.stage == StreamingTraceStage.uiFirstVisible &&
-              entry.details['source'] == 'artifact_final_preview') ||
-          entry.details['outputReady'] == true ||
-          entry.details['answerAvailable'] == true) {
-        return entry.timestamp;
-      }
-    }
-    return null;
-  }
+  int? _elapsedTo(List<StreamingTraceEntry> entries, DateTime turnStart,
+          bool Function(StreamingTraceEntry) matches) =>
+      entries
+          .where(matches)
+          .firstOrNull
+          ?.timestamp
+          .difference(turnStart)
+          .inMilliseconds;
 
   // The shared visibility reporter also sees unfinished artifact previews.
   // They are neither a delivered output nor the first frame of answer text.
@@ -199,17 +218,21 @@ class StreamingTurnTimelineBuilder {
     return snapshot.startedAt;
   }
 
-  DateTime? _resolveFinalAnswerStart(List<StreamingTraceEntry> entries) {
+  DateTime? _resolveFinalAnswerStart(List<StreamingTraceEntry> entries,
+      {DateTime? after}) {
     for (final entry in entries) {
-      if (_isAnswerFrame(entry)) {
+      if (_isAnswerFrame(entry) &&
+          (after == null || !entry.timestamp.isBefore(after))) {
         return entry.timestamp;
       }
     }
     return null;
   }
 
-  String? _resolveLatestPreviewText(List<StreamingTraceEntry> entries) {
+  String? _resolveLatestPreviewText(List<StreamingTraceEntry> entries,
+      {required DateTime since}) {
     for (final entry in entries.reversed) {
+      if (entry.timestamp.isBefore(since)) break;
       final value = entry.details['previewText'];
       if (value is String && value.trim().isNotEmpty) {
         return value.trim();
@@ -512,7 +535,7 @@ class StreamingTurnTimelineBuilder {
     final normalized =
         previewText?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
     if (normalized.isEmpty) {
-      return completed ? '最终回复已完整显示' : '正在生成回复';
+      return completed ? '已收到最终回复' : '正在生成回复';
     }
     final prefix = completed ? '最终回复：' : '正在生成：';
     return '$prefix${_truncate(normalized, 18)}';
@@ -522,7 +545,7 @@ class StreamingTurnTimelineBuilder {
     StreamingTurnTimelineSegment currentSegment,
   ) {
     if (currentSegment.type == StreamingTurnTimelineSegmentType.finalAnswer) {
-      return '最终回复已完整显示';
+      return '已收到最终回复';
     }
     return '本轮已完成';
   }
