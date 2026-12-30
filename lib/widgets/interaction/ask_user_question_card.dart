@@ -41,6 +41,10 @@ class AskUserQuestionCard extends ConsumerStatefulWidget {
 
 class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
   static const _externalOther = '\u0000custom';
+  // Skipping the last question leaves its ID unchanged. End that editor once,
+  // without remounting on the first IME composition that replaces the skip.
+  int _editSession = 0;
+
   late final _local = DecisionSubmission((_) {
     if (mounted) setState(() {});
   });
@@ -135,6 +139,7 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
     final canCancel = interaction?.actions.contains('cancel') ?? false;
     final canEndLocalTurn = message != null && _submission.modelUnavailable;
     final showText = allowCustom && (hasOther || question.options.isEmpty);
+    final editSession = _editSession;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -190,14 +195,14 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
         ],
         if (showText)
           TextFormField(
-            key: ValueKey((messageId, question.id)),
+            key: ValueKey((messageId, question.id, editSession)),
             initialValue: draft.otherTextByQuestionId[question.id],
             minLines: 1,
             maxLines: 4,
             enabled: !_submitting,
             style: context.uiType(15),
             onChanged: (value) {
-              if (_submitting) return;
+              if (_submitting || editSession != _editSession) return;
               final notifier = ref.read(questionCardDraftsProvider.notifier);
               if (!hasOther && question.options.isEmpty) {
                 notifier.selectOption(
@@ -231,6 +236,7 @@ class _AskUserQuestionCardState extends ConsumerState<AskUserQuestionCard> {
                     ? null
                     : () {
                         if (_submitting) return;
+                        setState(() => _editSession++);
                         ref
                             .read(chatInteractionCoordinatorProvider)
                             .skipCurrentQuestion(message);
