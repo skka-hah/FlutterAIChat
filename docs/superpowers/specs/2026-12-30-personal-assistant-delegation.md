@@ -23,7 +23,7 @@
 | Gemini Agent / Live | Agent 有一个连续会话，用户可随手提问并同时交办数项工作。Activity 查看进度，重要更新可主动提醒。Live 可在用户挂断或锁屏后继续并通知，产物可直接从 Live 界面打开。 [Agent 演示](https://gemini.google/overview/agent/) · [Gemini Live](https://blog.google/innovation-and-ai/products/gemini-app/new-gemini-live-agent/) | 用户交办后立即可以继续输入。普通进度留在任务目录，结果和待回应进入原有通知入口。 |
 | OpenClaw | 子任务在独立会话执行，默认不带用户聊天历史，结果回发起 Agent。需要由用户接续时可以创建可见的会话。Gateway 的 Automations 单独负责定时、事件和交付。 [子任务](https://docs.openclaw.ai/tools/subagents) · [Automations](https://docs.openclaw.ai/automation/cron-jobs) | 每项任务有稳定会话和独立的上下文。按需交办与系统定时使用各自的执行契约。 |
 
-OpenClaw 用工作区内的 Markdown 文件保存性格、语气和身份。ChatGPT dot 在对话和 Customize 中提供行为编辑，工具权限由独立规则管理。FlutterAIChat 用同一份私有性格文件接收手动编辑和确认后的模型提案。 [OpenClaw 工作区](https://docs.openclaw.ai/concepts/agent-workspace) · [ChatGPT dot 行为设置](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) · [dot 权限机制](https://openai.com/index/how-we-build-safety-security-and-privacy-into-dots/)
+OpenClaw 用工作区内的 Markdown 文件保存性格、语气和身份。ChatGPT dot 在对话和 Customize 中提供行为编辑，工具权限由独立规则管理。FlutterAIChat 的手动编辑和已获权限的模型编辑写入同一份私有性格文件。 [OpenClaw 工作区](https://docs.openclaw.ai/concepts/agent-workspace) · [ChatGPT dot 行为设置](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) · [dot 权限机制](https://openai.com/index/how-we-build-safety-security-and-privacy-into-dots/)
 
 ## 执行与数据边界
 
@@ -32,7 +32,7 @@ OpenClaw 用工作区内的 Markdown 文件保存性格、语气和身份。Chat
 - 助手只传交办文本给执行会话。执行会话使用独立历史，新任务绑定交办时的主模型标识。模型密钥继续由现有配置提供。附件、文件操作、外部应用写操作和再次交办均在任务工具范围之外。
 - 每个原始本地轮次及工具步骤最多保存一条交办。确认源轮次仍拥有执行权后写入，接收回执以持久化成功为准。执行会话经现有发送入口、`AgentRunManager` 和 `TurnHarness` 运行。同一任务的后续输入按其会话排队，其他任务遵守现有并发上限。
 - 回执确认接收。任务目录从已保存的交办和执行记录读取排队、运行、待回应、完成、失败和中断。启动时把上一进程遗留且尚未启动的交办标记为中断，由用户决定是否重新提交。已保存结果和待处理交互沿用既有恢复语义。
-- 性格文件 `PERSONALITY.md` 存于应用私有助手目录，作为助手会话的附加提示进入模型。Android、iOS 和 macOS 的小伴会话均提供 `update_assistant_personality`。用户要求调整日常语气或协作方式时，模型可以提出保存，限定于单次答复或交付物的风格只用于该输出。范围不清楚时询问是否应用于后续对话。手动保存和模型写入都校验文件版本。模型提案展示完整正文并逐次确认。确认前发生手动编辑时，保留较新的版本。性格配置不参与工作会话的上下文或工具授权。
+- 性格文件 `PERSONALITY.md` 存于应用私有助手目录，作为助手会话的附加提示进入模型。Android、iOS 和 macOS 的小伴会话均提供 `update_assistant_personality`。用户要求调整日常语气或协作方式时，模型可更新这份文件。单次答复或交付物的风格只用于该输出，范围不清楚时询问是否应用于后续对话。模型写入沿用普通文件编辑的权限策略，按现有权限直接编辑，需要授权时在待办中请求「仅本次允许」或「始终允许」。持续授权可在设置中撤销。手动保存、直接编辑和授权后恢复均校验文件版本与所属会话。性格配置不参与工作会话的上下文或工具授权。
 
 代码入口见 [助手服务](../../../lib/services/assistant_task_service.dart)、[交办工具](../../../lib/tools/handlers/assistant_task_tool_handlers.dart)和[本地执行边界](../../architecture/agent-loop-boundaries-and-decoupling.md)。
 
@@ -49,7 +49,7 @@ OpenClaw 用工作区内的 Markdown 文件保存性格、语气和身份。Chat
 | 停止与重启 | 在持久化前撤销原执行，未登记任务。对同一工具步骤重复提交，只保留一条请求。进程退出前有已登记的未启动任务时，重启后显示中断，核对没有新增模型调用或工具动作。分别检查已完成结果和已有待回应仍可打开。 |
 | 产品与能力 | Android 和 iOS 真机复核入口、回执、任务列表、原会话与通知。用[启动装配测试](../../../test/bootstrap/assistant_runtime_test.dart)覆盖 Android、iOS、macOS、产品关闭与存储不支持的情况。验证独立一次性定时任务仍走原入口，交办工具之外的宿主动作不进入执行会话。 |
 | 小伴身份与设置 | 从抽屉头像打开小伴，验证点按和实时处理状态的短动作，以及系统减少动态效果。右上角打开设置，确认名字、模型和性格修改各自保存。修改名字后核对抽屉与欢迎页，普通会话仍显示自己的模型入口。 |
-| 性格变更 | 按[调试用例](../../../assets/debug/test_cases.json)分别请求调整日常语气、协作方式和单次回答风格。前两项检查首轮提案，单次回答直接完成。分别确认、取消和在确认前手动另存，核对文件版本、后续回复和可见回执。普通会话与工作会话沿用各自配置。 |
+| 性格变更 | 按[调试用例](../../../assets/debug/test_cases.json)验证有权限时直接保存日常偏好、缺少权限时申请编辑、单次回答不改文件。分别允许一次、持续授权、拒绝、撤销和在授权前手动另存，核对文件版本、后续回复和可见回执。 |
 
 重点验证入口与用例见 [交办工具测试](../../../test/tools/handlers/assistant_task_tool_handlers_test.dart)、[持久化测试](../../../test/repositories/assistant_task_repository_test.dart)、[导航测试](../../../test/widgets/assistant_task_navigation_test.dart)和[现有通知测试](../../../test/providers/task_notifications_test.dart)。真机使用 [Android Debug 安装流程](../../ci/README.md)。
 

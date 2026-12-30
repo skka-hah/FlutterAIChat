@@ -140,7 +140,7 @@ bash scripts/build_web_release.sh
 
 - Keep accepted follow-ups distinct from pending, cancelled and recovered drafts. Recover interrupted work into an editable draft and never replay an external action on startup.
 - Keep the Standard personal assistant's source steps and local execution turns separately bound. Scope continuations to its saved tasks and tool policy. Opening the assistant, a receipt or a task must never submit input. Never replay an abandoned handoff on startup.
-- Treat the personal assistant's personality file as additive preferences for its home conversation. Keep it out of delegated execution and generic agent file access. Model edits require per-call confirmation bound to the reviewed file revision.
+- Treat the personal assistant's personality file as additive preferences for its home conversation. Keep it out of delegated execution and generic agent file access. Use the same permission policy as other file edits. Bind each write to the file revision and preserve the bound target if approval is required.
 - Record in-app task notices from durable local records. Keep a covered chat unread and route a tapped notice to its exact owning conversation and saved result or interaction. Merely viewing a notice never grants approval.
 - Pair each provider call with its own outcome. An unexecuted call closes the transcript without claiming execution. Only a verified, explicitly requested output-only delivery may finish without an extra text round.
 

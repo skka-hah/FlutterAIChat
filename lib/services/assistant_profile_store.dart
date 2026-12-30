@@ -7,6 +7,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import '../utils/serial_operations.dart';
+import 'agent_run_manager.dart';
 
 /// Assistant personality text and the revision required to replace it.
 class AssistantProfile {
@@ -57,12 +58,24 @@ class AssistantProfileStore {
   static final _operations = SerialOperations();
 
   final Future<Directory> Function() _supportDirectory;
+  final _planningRevisions = Expando<String>();
 
   /// Returns the stored text or the built-in personality before the first save.
   Future<AssistantProfile> read() => _operations.run(() async {
         final directory = await _assistantDirectory();
         return (await _readSnapshot(directory)).profile;
       });
+
+  /// Reads the profile and binds its exact revision to the planning attempt.
+  Future<AssistantProfile> readForPlanning(AgentRun owner) async {
+    _planningRevisions[owner] = null;
+    final snapshot = await read();
+    _planningRevisions[owner] = snapshot.revision;
+    return snapshot;
+  }
+
+  /// Returns the revision of the profile supplied to this planning attempt.
+  String? planningRevisionFor(AgentRun owner) => _planningRevisions[owner];
 
   /// Saves the document only if its base revision and owner are current.
   Future<AssistantProfile> save(

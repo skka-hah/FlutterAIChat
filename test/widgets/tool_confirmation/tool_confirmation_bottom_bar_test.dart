@@ -156,6 +156,7 @@ void main() {
           approved++;
           return confirmation.future;
         },
+        trust: () => fail('Skill creation requires individual approval'),
       );
       expect(find.text('创建 Skill'), findsOneWidget);
       expect(find.text('weekly-review'), findsOneWidget);
@@ -187,7 +188,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('personality approval shows full text in a scrollable review',
+    testWidgets('personality permission previews the proposed text',
         (tester) async {
       final text = '  # 工作偏好\n${'优先给出依据。\n' * 65}  ';
       var approved = 0;
@@ -196,9 +197,11 @@ void main() {
         tool: 'update_assistant_personality',
         arguments: {'text': text, 'expectedRevision': 'base-revision'},
         confirm: () => approved++,
+        trust: () => fail('One-time approval must not grant persistent trust'),
       );
 
       expect(find.text('更新性格'), findsOneWidget);
+      expect(find.text('本次将写入以下性格描述。'), findsOneWidget);
       expect(find.widgetWithText(SelectableText, text), findsOneWidget);
       final review = find.byKey(const ValueKey('assistant-personality-review'));
       final scrollables =
@@ -210,14 +213,59 @@ void main() {
               .maxScrollExtent,
           greaterThan(0));
       expect(find.text('base-revision'), findsNothing);
-      expect(find.textContaining('始终允许'), findsNothing);
+      expect(find.text('始终允许「更新性格」'), findsOneWidget);
       expect(approved, 0);
 
-      await tester.tap(find.text('确认保存'));
+      await tester.tap(find.text('仅本次允许'));
       expect(approved, 1);
     });
 
-    testWidgets('clearing a personality has its own confirmation label',
+    testWidgets(
+        'persistent personality permission uses the trust callback once',
+        (tester) async {
+      final pending = Completer<void>();
+      var grants = 0;
+      var approvalPresses = 0;
+      await _openProposal(
+        tester,
+        tool: 'update_assistant_personality',
+        arguments: const {'text': '先给结论。', 'expectedRevision': 'base-revision'},
+        trust: () {
+          grants++;
+          return pending.future;
+        },
+        onApprovalPointerDown: (_) => approvalPresses++,
+      );
+
+      final alwaysAllow = find.widgetWithText(TextButton, '始终允许「更新性格」');
+      final allowOnce = find.widgetWithText(FilledButton, '仅本次允许');
+      final reject = find.widgetWithText(OutlinedButton, '拒绝');
+      expect(
+        find.ancestor(
+          of: alwaysAllow,
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Semantics &&
+              widget.properties.hint == '以后小伴可以直接修改性格，可在设置撤销'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.getSize(alwaysAllow).height, greaterThanOrEqualTo(44));
+      await tester.tap(alwaysAllow);
+      await tester.tap(alwaysAllow);
+      await tester.pump();
+      expect(grants, 1);
+      expect(approvalPresses, 1);
+      expect(tester.widget<TextButton>(alwaysAllow).onPressed, isNull);
+      expect(tester.widget<FilledButton>(allowOnce).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(reject).onPressed, isNull);
+      expect(find.text('正在提交决定'), findsOneWidget);
+
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('正在提交决定'), findsNothing);
+    });
+
+    testWidgets('clearing a personality shows its effect before permission',
         (tester) async {
       var denied = false;
       await _openProposal(
@@ -227,11 +275,33 @@ void main() {
         deny: () => denied = true,
       );
 
-      expect(find.text('保存后将清空性格描述。'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, '确认清空'), findsOneWidget);
+      expect(find.text('本次修改将清空性格描述。'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '仅本次允许'), findsOneWidget);
       expect(find.textContaining('始终允许'), findsNothing);
       await tester.tap(find.text('拒绝'));
       expect(denied, isTrue);
+    });
+
+    testWidgets('incomplete personality proposal cannot grant permission',
+        (tester) async {
+      await _openProposal(
+        tester,
+        tool: 'update_assistant_personality',
+        arguments: const {'text': '先给结论。'},
+        trust: () => fail('Incomplete proposal cannot grant persistent trust'),
+      );
+
+      expect(find.textContaining('提案内容不完整'), findsOneWidget);
+      expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, '仅本次允许'))
+              .onPressed,
+          isNull);
+      expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, '始终允许「更新性格」'))
+              .onPressed,
+          isNull);
     });
   });
 }
@@ -242,6 +312,8 @@ Future<void> _openProposal(
   required Map<String, dynamic> arguments,
   FutureOr<void> Function()? confirm,
   VoidCallback? deny,
+  FutureOr<void> Function()? trust,
+  ValueChanged<PointerDownEvent>? onApprovalPointerDown,
 }) async {
   await tester.binding.setSurfaceSize(const Size(390, 844));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -261,7 +333,8 @@ Future<void> _openProposal(
           ),
           onContinue: confirm ?? () => fail('Unexpected approval'),
           onCancel: deny ?? () => fail('Unexpected rejection'),
-          onContinueAndTrust: () => fail('Persistent trust is unavailable'),
+          onContinueAndTrust: trust,
+          onApprovalPointerDown: onApprovalPointerDown,
         ),
       ),
     ),

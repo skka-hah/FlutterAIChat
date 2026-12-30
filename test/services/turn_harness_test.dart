@@ -42,6 +42,7 @@ import 'package:ai_chat/repositories/chat_turn_step_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
@@ -72,6 +73,7 @@ import 'package:ai_chat/tools/handlers/grep_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/ls_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/read_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/search_chat_history_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/update_assistant_personality_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/web_search_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/write_tool_handler.dart';
 
@@ -1697,6 +1699,108 @@ void main() {
       expect(finalAnswerEvent.content, '工具执行后给出最终回答');
       expect(
           (await turnRepository.getTurn(4))!.status, ChatTurnStatus.completed);
+    });
+
+    test('profile approval resumes the reviewed edit and remembers the grant',
+        () async {
+      const groupId = 1;
+      const reviewedText = '# 交流风格\n说话可爱一点。';
+      final directory =
+          await Directory.systemTemp.createTemp('assistant-profile-resume-');
+      addTearDown(() => directory.delete(recursive: true));
+      final profile =
+          AssistantProfileStore(rootDirectoryProvider: () async => directory);
+      final original = await profile.read();
+      final runs = AgentRunManager();
+      final handler = UpdateAssistantPersonalityToolHandler(
+        store: profile,
+        ownsExecution: () => true,
+        executionOwner: () => runs.mainTurnForGroup(groupId),
+      );
+      final policy = await _createToolPolicyService();
+      await policy.saveExecutionMode(ToolExecutionMode.balanced);
+      final turns = _InMemoryChatTurnRepository();
+      final steps = _InMemoryChatTurnStepRepository();
+      final events = _InMemoryChatEventRepository();
+      final storage = _NoopChatStorage();
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.running,
+        userInput: '以后说话可爱一点',
+      ));
+      final turn = (await turns.getTurn(turnId))!;
+
+      TurnHarness harness(AgentAction action) => TurnHarness(
+            plannerService: _FakePlannerService([action]),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            transcriptBuilderService:
+                TranscriptBuilderService(eventRepository: events),
+            turnVerifier: _AlwaysStopVerifier(),
+            toolCallService: ToolCallService(
+              runtimeRegistry: ToolRuntimeRegistry(handlers: [handler]),
+              toolExecutor: ToolExecutor(chatStorage: storage),
+              toolPolicyService: policy,
+            ),
+            chatStorage: storage,
+          );
+
+      ChatConfig config(AgentRun run) => ChatConfig(
+            systemPrompt: '',
+            run: run,
+            runtimeConfigOverride:
+                const LLMConfig(apiKey: '', apiUrl: '', model: 'test'),
+          );
+
+      final initial = runs.start(
+        groupId: turn.groupId,
+        execute: (run) async {
+          run.bindTurn(turnId);
+          await profile.readForPlanning(run);
+          await harness(const AgentAction.callTool(ToolCall(
+            toolName: UpdateAssistantPersonalityToolHandler.name,
+            arguments: {'text': reviewedText},
+          ))).runTurn(turn: turn, config: config(run)).drain<void>();
+          return AgentRunOutcome.suspended;
+        },
+      )!;
+      await initial.done;
+
+      final confirmation = (await events.listEventsByTurn(turnId)).singleWhere(
+          (e) => e.eventType == ChatEventType.assistantToolConfirmation);
+      final reviewed = ToolInvocation.fromJson(confirmation.payloadJson!);
+      expect(reviewed.arguments, {
+        'text': reviewedText,
+        'expectedRevision': original.revision,
+      });
+      expect((await profile.read()).revision, original.revision);
+      expect(await policy.resolveExecutionMode(handler.definition),
+          ToolPolicyDecision.requireConfirmation);
+
+      final resumed = runs.resume(
+        groupId: turn.groupId,
+        turnId: turnId,
+        execute: (run) async {
+          await harness(const AgentAction.respond('已保存交流偏好。'))
+              .resumeAfterConfirmation(
+                turnId: turnId,
+                invocation: reviewed.copyWith(arguments: {'text': '未审阅的正文'}),
+                config: config(run),
+                trustTool: true,
+              )
+              .drain<void>();
+          return AgentRunOutcome.completed;
+        },
+      )!;
+      await resumed.done;
+
+      expect((await profile.read()).text, reviewedText);
+      expect(await policy.resolveExecutionMode(handler.definition),
+          ToolPolicyDecision.autoRun);
+      expect((await steps.getStep(reviewed.stepId!))?.status,
+          ChatTurnStepStatus.completed);
+      expect((await turns.getTurn(turnId))?.status, ChatTurnStatus.completed);
     });
 
     test(

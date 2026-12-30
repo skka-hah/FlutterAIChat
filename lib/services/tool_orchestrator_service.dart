@@ -73,8 +73,8 @@ class ToolOrchestratorService {
       return const ToolPreparationResult.noTool();
     }
     final toolDefinition = runtimeHandler.definition;
-    final explicit = toolDefinition.requiresExplicitApproval;
-    if (trustTool && !explicit) {
+    final bindApproval = toolDefinition.bindsApprovalTarget;
+    if (trustTool && !bindApproval) {
       await _toolPolicyService?.trustTool(invocation.toolName);
     }
     if (toolDefinition.resolvedRuntimeKind == ToolRuntimeKind.userInteraction) {
@@ -84,11 +84,11 @@ class ToolOrchestratorService {
     }
     final alreadyConfirmed =
         invocation.status == ToolInvocationStatus.awaitingConfirmation &&
-            (!explicit || explicitlyConfirmed);
+            (!bindApproval || explicitlyConfirmed);
     final toolAccess =
         await _resolveToolAccess(toolDefinition, currentTurnEvents);
     if (cancellation?.call() == true) return stopped;
-    if (!explicit &&
+    if (!bindApproval &&
         !alreadyConfirmed &&
         toolAccess.executionDecision ==
             ToolPolicyDecision.requireConfirmation) {
@@ -122,8 +122,13 @@ class ToolOrchestratorService {
         executionStarted: false,
       );
     }
+    if (toolDefinition.requiresBoundApproval &&
+        invocation.status == ToolInvocationStatus.awaitingConfirmation &&
+        !alreadyConfirmed) {
+      return _pendingConfirmation(invocation, toolAccess);
+    }
     // The persisted approval already contains the normalized, bound target.
-    final normalizedArguments = explicit && alreadyConfirmed
+    final normalizedArguments = bindApproval && alreadyConfirmed
         ? ToolArgumentResolution.valid(invocation.arguments)
         : await runtimeHandler.normalizeArguments(
             rawArguments: invocation.arguments,
@@ -192,30 +197,42 @@ class ToolOrchestratorService {
       localAgentExecution: localAgentExecution,
       isCancellationRequested: cancellation,
       explicitlyConfirmed: explicitlyConfirmed && alreadyConfirmed,
+      toolAccess: toolAccess,
       callId: localAgentExecution != null && invocation.stepId != null
           ? '${localAgentExecution.turnId}:${invocation.stepId}'
           : null,
     );
-    if (explicit && !alreadyConfirmed) {
+    final requestApproval = bindApproval &&
+        !alreadyConfirmed &&
+        toolAccess.executionDecision == ToolPolicyDecision.requireConfirmation;
+    final grantPermission = bindApproval &&
+        !toolDefinition.requiresExplicitApproval &&
+        alreadyConfirmed &&
+        trustTool;
+    if (requestApproval || grantPermission) {
       final target = runtimeHandler.bindApprovalTarget(executionContext);
-      if (target.isValid) {
+      if (!target.isValid) {
+        return ToolPreparationResult(
+          toolResult: _attachToolAccess(
+            ToolResult(
+              toolName: invocation.toolName,
+              status: ToolExecutionStatus.failure,
+              summary: target.errorSummary ?? '无法确定授权目标',
+              errorMessage: target.errorCode ?? 'invalid_approval_target',
+            ),
+            toolAccess,
+          ),
+          toolAccess: toolAccess,
+        );
+      }
+      if (requestApproval) {
         return _pendingConfirmation(
           invocation.copyWith(arguments: target.normalizedArguments),
           toolAccess,
         );
       }
-      return ToolPreparationResult(
-        toolResult: _attachToolAccess(
-          ToolResult(
-            toolName: invocation.toolName,
-            status: ToolExecutionStatus.failure,
-            summary: target.errorSummary ?? '无法确定授权目标',
-            errorMessage: target.errorCode ?? 'invalid_approval_target',
-          ),
-          toolAccess,
-        ),
-        toolAccess: toolAccess,
-      );
+      await _toolPolicyService?.trustTool(invocation.toolName);
+      if (cancellation?.call() == true) return stopped;
     }
 
     final runningInvocation = invocation.copyWith(

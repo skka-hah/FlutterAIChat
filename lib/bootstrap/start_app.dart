@@ -396,6 +396,7 @@ Future<AppRuntime> _initializeRuntime(
               ? null
               : UpdateAssistantPersonalityToolHandler(
                   store: assistantProfile,
+                  executionOwner: () => owner,
                   ownsExecution: ownsTaskExecution,
                 ),
       createPersonalTaskHandler: tasks == null || owner == null || groupId <= 0

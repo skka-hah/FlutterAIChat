@@ -106,6 +106,7 @@ class ToolCallService {
     required ToolInvocation invocation,
     required List<ChatEvent> currentTurnEvents,
     required LocalAgentToolExecution localAgentExecution,
+    bool trustTool = false,
     bool Function()? isCancellationRequested,
     ToolExecutionStartedCallback? onExecutionStarted,
   }) {
@@ -113,6 +114,7 @@ class ToolCallService {
       groupId: groupId,
       invocation: invocation,
       explicitlyConfirmed: true,
+      trustTool: trustTool,
       currentTurnEvents: currentTurnEvents,
       localAgentExecution: localAgentExecution,
       isCancellationRequested: isCancellationRequested,

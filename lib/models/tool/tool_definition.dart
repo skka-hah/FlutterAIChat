@@ -23,6 +23,9 @@ class ToolDefinition {
   /// Requires approval for this call regardless of saved trust or execution mode.
   final bool requiresExplicitApproval;
 
+  /// When policy asks for approval, persist and resume the exact prepared target.
+  final bool requiresBoundApproval;
+
   /// First-party Skill that must have been activated in the current turn.
   final String? requiredPreinstalledSkillId;
 
@@ -46,6 +49,7 @@ class ToolDefinition {
     this.argumentSchema,
     this.requiresConfirmation = false,
     this.requiresExplicitApproval = false,
+    this.requiresBoundApproval = false,
     this.requiredPreinstalledSkillId,
     this.isConcurrencySafe = false,
     this.canReadAlongsideQuestion = false,
@@ -74,11 +78,15 @@ class ToolDefinition {
     return resolvedArgumentSchema.toJsonSchema(locale: locale);
   }
 
+  /// Keeps an approval tied to the normalized target recorded for that call.
+  bool get bindsApprovalTarget =>
+      requiresExplicitApproval || requiresBoundApproval;
+
   ToolRuntimeKind get resolvedRuntimeKind {
     if (runtimeKind != ToolRuntimeKind.immediate) {
       return runtimeKind;
     }
-    if (requiresConfirmation || requiresExplicitApproval) {
+    if (requiresConfirmation || bindsApprovalTarget) {
       return ToolRuntimeKind.requiresConfirmation;
     }
     return ToolRuntimeKind.immediate;

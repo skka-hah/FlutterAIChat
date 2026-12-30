@@ -289,14 +289,15 @@ class TurnHarness {
         )) {
       return;
     }
-    final explicit = _toolCallService
+    final bindApproval = _toolCallService
             .findDefinition(invocation.toolName)
-            ?.requiresExplicitApproval ==
+            ?.bindsApprovalTarget ==
         true;
     final approvedEvents =
-        explicit ? await _eventRepository.listEventsByTurn(turnId) : null;
-    final confirmed =
-        explicit ? _storedApproval(approvedEvents!, invocation) : invocation;
+        bindApproval ? await _eventRepository.listEventsByTurn(turnId) : null;
+    final confirmed = bindApproval
+        ? _storedApproval(approvedEvents!, invocation)
+        : invocation;
     if (confirmed == null) return;
     final cancellation = run == null ? null : () => run.isCancellationRequested;
     final model = config.runtimeConfigOverride;
@@ -307,7 +308,7 @@ class TurnHarness {
             model != null
         ? (run: run, turnId: turnId, model: model, locale: config.promptLocale)
         : null;
-    if (explicit &&
+    if (bindApproval &&
         localAgentExecution == null &&
         cancellation?.call() != true) {
       return;
@@ -356,12 +357,13 @@ class TurnHarness {
                 toolResult: ToolResult.notExecutedAfterStop(
                     toolName: confirmed.toolName),
               )
-            : explicit
+            : bindApproval
                 ? await _toolCallService.executeApprovedToolInvocation(
                     groupId: currentTurn.groupId,
                     invocation: confirmed,
                     currentTurnEvents: currentTurnEvents,
                     localAgentExecution: localAgentExecution!,
+                    trustTool: trustTool,
                     isCancellationRequested: cancellation,
                     onExecutionStarted: onExecutionStarted,
                   )

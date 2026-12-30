@@ -1,6 +1,7 @@
 import '../../models/chat_event.dart';
 import '../../models/chat_message.dart';
 import '../../models/llm/llm_config.dart';
+import '../../models/tool/tool_access_snapshot.dart';
 import '../../models/workspace/resolved_workspace.dart';
 import '../../services/agent_run_manager.dart';
 import '../../services/prompt/prompt_locale.dart';
@@ -61,6 +62,9 @@ class ToolExecutionContext {
   /// Approval carried by the owning turn's explicit confirmation resume.
   final bool explicitlyConfirmed;
 
+  /// The runtime policy decision made for this invocation.
+  final ToolAccessSnapshot? toolAccess;
+
   /// Stable identity of the persisted local turn and tool step.
   final String? callId;
 
@@ -79,6 +83,7 @@ class ToolExecutionContext {
     this.localAgentExecution,
     this.isCancellationRequested,
     this.explicitlyConfirmed = false,
+    this.toolAccess,
     this.callId,
   })  : arguments = Map<String, dynamic>.unmodifiable(arguments),
         history = List<ChatMessage>.unmodifiable(history),

@@ -79,6 +79,10 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         _submission.run(context, 'approval', callback, failure: '无法提交决定，请重试');
   }
 
+  void _recordApprovalPress(PointerDownEvent event) {
+    if (!_submitting) widget.onApprovalPointerDown?.call(event);
+  }
+
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
@@ -94,6 +98,8 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         isPersonality ? _readPersonalityReview(invocation!.arguments) : null;
     final canApprove =
         (!isSkill || review != null) && (!isPersonality || personality != null);
+    final allowOnce = canApprove ? _action(widget.onContinue) : null;
+    final allowAlways = canApprove ? _action(widget.onContinueAndTrust) : null;
     final invocationSummary = invocation?.summary.trim();
     final summary = widget._summary ??
         displayToolPathReferences(
@@ -135,6 +141,11 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
           _CreationReviewPanel(review: review, enabled: !_submitting),
         ] else if (personality != null) ...[
           SizedBox(height: gap.md),
+          if (personality.isNotEmpty) ...[
+            Text('本次将写入以下性格描述。',
+                style: context.uiType(15, color: spec.secondaryText)),
+            SizedBox(height: gap.sm),
+          ],
           _PersonalityReviewPanel(text: personality),
         ] else if (!canApprove) ...[
           SizedBox(height: gap.md),
@@ -177,14 +188,12 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
               child: const Text('拒绝'),
             ),
             Listener(
-              onPointerDown: widget.onApprovalPointerDown,
+              onPointerDown: allowOnce == null ? null : _recordApprovalPress,
               child: FilledButton(
-                onPressed: canApprove ? _action(widget.onContinue) : null,
+                onPressed: allowOnce,
                 child: Text(switch (invocation?.toolName.trim()) {
                   'create_skill' => '确认创建',
                   'Delete' => '确认删除',
-                  _personalityToolName =>
-                    personality?.isEmpty == true ? '确认清空' : '确认保存',
                   _ => '仅本次允许',
                 }),
               ),
@@ -193,18 +202,19 @@ class _ToolConfirmationBottomBarState extends State<ToolConfirmationBottomBar> {
         ),
         if (!isSkill &&
             !isDelete &&
-            !isPersonality &&
             invocation != null &&
             widget.onContinueAndTrust != null) ...[
           SizedBox(height: gap.md),
           Divider(height: 1, color: spec.divider),
           SizedBox(height: gap.xxs),
           Semantics(
-            hint: '以后在其他对话中也会自动执行此工具，可在设置撤销',
+            hint: isPersonality
+                ? '以后小伴可以直接修改性格，可在设置撤销'
+                : '以后在其他对话中也会自动执行此工具，可在设置撤销',
             child: Listener(
-              onPointerDown: widget.onApprovalPointerDown,
+              onPointerDown: allowAlways == null ? null : _recordApprovalPress,
               child: TextButton(
-                onPressed: _action(widget.onContinueAndTrust),
+                onPressed: allowAlways,
                 child: Text('始终允许「$title」',
                     textAlign: TextAlign.center,
                     style: context.uiType(13, color: spec.secondaryText)),
@@ -251,7 +261,7 @@ class _PersonalityReviewPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     if (text.isEmpty) {
-      return Text('保存后将清空性格描述。',
+      return Text('本次修改将清空性格描述。',
           style: context.uiType(15, color: spec.secondaryText));
     }
     return Container(

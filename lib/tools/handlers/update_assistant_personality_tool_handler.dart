@@ -3,6 +3,7 @@ import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
+import '../../models/tool/tool_policy.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/agent_run_manager.dart';
 import '../../services/assistant_profile_store.dart';
@@ -10,17 +11,20 @@ import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
 
-/// Proposes and applies an approved replacement for the assistant's profile.
+/// Applies a permitted, version-bound edit to the assistant's profile.
 class UpdateAssistantPersonalityToolHandler extends ToolHandler {
   UpdateAssistantPersonalityToolHandler({
     required AssistantProfileStore store,
+    required AgentRun? Function() executionOwner,
     required bool Function() ownsExecution,
   })  : _store = store,
+        _executionOwner = executionOwner,
         _ownsExecution = ownsExecution;
 
   static const name = 'update_assistant_personality';
 
   final AssistantProfileStore _store;
+  final AgentRun? Function() _executionOwner;
   final bool Function() _ownsExecution;
 
   @override
@@ -34,7 +38,8 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
         descriptionForModel: _english,
         localizedDescriptionForModel:
             LocalizedToolText(english: _english, chinese: _chinese),
-        requiresExplicitApproval: true,
+        requiresConfirmation: true,
+        requiresBoundApproval: true,
         supportedPlatforms: ['android', 'ios', 'macos'],
         argumentSchema: ToolArgumentSchema(
           properties: {
@@ -69,19 +74,19 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
         errorContextText: 'Provide only the complete replacement Markdown.',
       );
     }
-    if (!_ownsExecution()) return _unavailable();
-    try {
-      final current = await _store.read();
-      return ToolArgumentResolution.valid({
-        'text': text,
-        'expectedRevision': current.revision,
-      });
-    } catch (_) {
+    final owner = _executionOwner();
+    if (owner == null || !_ownsExecution()) return _unavailable();
+    final revision = _store.planningRevisionFor(owner);
+    if (revision == null) {
       return ToolArgumentResolution.invalid(
         errorCode: 'assistant_personality_unavailable',
         errorSummary: '暂时无法读取性格描述',
       );
     }
+    return ToolArgumentResolution.valid({
+      'text': text,
+      'expectedRevision': revision,
+    });
   }
 
   @override
@@ -90,10 +95,17 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) async {
-    bool canWrite() => context.explicitlyConfirmed && _ownsCall(context);
-    if (!canWrite()) {
+    final access = context.toolAccess;
+    final permitted = context.explicitlyConfirmed ||
+        (access?.definition.name == name &&
+            access?.executionDecision == ToolPolicyDecision.autoRun);
+    if (!permitted) {
       return _failure(
-          'assistant_personality_confirmation_required', '更新性格需要当前对话确认');
+          'assistant_personality_permission_required', '更新性格需要编辑权限');
+    }
+    bool canWrite() => _ownsCall(context);
+    if (!canWrite()) {
+      return _failure('assistant_personality_owner_unavailable', '当前对话已无法更新性格');
     }
     final arguments = context.arguments;
     final text = arguments['text'];
@@ -116,8 +128,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
     } on AssistantProfileConflict {
       return _failure('assistant_personality_conflict', '性格描述已改动，请重新审阅');
     } on AssistantProfileOwnerUnavailable {
-      return _failure(
-          'assistant_personality_confirmation_required', '性格描述更新确认已失效');
+      return _failure('assistant_personality_owner_unavailable', '当前对话已无法更新性格');
     } on ArgumentError {
       return _failure('invalid_assistant_personality', '性格描述提案无效');
     } catch (_) {
@@ -134,6 +145,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
         stepId > 0 &&
         callId == '${execution.turnId}:$stepId' &&
         context.toolName == name &&
+        identical(execution.run, _executionOwner()) &&
         execution.run.groupId == context.groupId &&
         execution.run.turnId == execution.turnId &&
         execution.run.phase == AgentRunPhase.running &&
@@ -160,18 +172,18 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
 }
 
 const _english =
-    'Propose a saved change when the user asks you to change how you generally '
+    'Save a change when the user asks you to change how you generally '
     'speak or work, even if they do not explicitly ask you to save it. Apply '
     'style instructions scoped to the current answer or a particular deliverable '
     'only to that output. If the intended scope is unclear, ask whether the '
     'change should apply to future conversations. Display name changes belong '
     'in assistant settings. Work from the current profile, preserve unrelated '
     'preferences, and supply the complete replacement Markdown. Use empty text '
-    'only if the user explicitly asks to clear the profile. The user must '
-    'confirm the exact proposal. The profile does not grant tool access or '
-    'change approval requirements.';
-const _chinese = '当用户要求改变你平时说话或做事的方式时，提出保存提案，即使用户没有明确说要保存。'
+    'only if the user explicitly asks to clear the profile. The app asks for '
+    'edit permission when necessary. Report a saved change after the tool reports '
+    'success. The profile does not grant tool access or change approval requirements.';
+const _chinese = '当用户要求改变你平时说话或做事的方式时，保存这项偏好，即使用户没有明确说要保存。'
     '限定于本次回答或某个具体交付物的风格要求只用于该输出。适用范围不清楚时，询问用户是否希望在后续对话中沿用。'
     '显示名称在助手设置中更改。'
     '基于当前性格描述保留无关偏好，并提交完整替换的 Markdown。只有用户明确要求清空性格描述时才提交空文本。'
-    '用户须确认具体提案。性格文件不授予工具访问权，也不修改审批要求。';
+    '缺少编辑权限时由应用申请授权。工具返回成功后再告知用户已保存。性格文件不授予工具访问权，也不修改审批要求。';

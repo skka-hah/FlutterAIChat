@@ -1148,9 +1148,10 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     if (_ref.read(assistantTaskServiceProvider)?.homeGroupId == run.groupId) {
       var personality = '';
       try {
-        personality =
-            (await _ref.read(assistantProfileStoreProvider)?.read())?.text ??
-                '';
+        final profile = await _ref
+            .read(assistantProfileStoreProvider)
+            ?.readForPlanning(run);
+        personality = profile?.text ?? '';
       } catch (_) {
         Logger.w('AssistantProfile', 'profile.read_failed');
       }

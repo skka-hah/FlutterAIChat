@@ -213,6 +213,7 @@ void main() {
       toolExecutor: executor,
       updateAssistantPersonalityHandler: UpdateAssistantPersonalityToolHandler(
         store: AssistantProfileStore(),
+        executionOwner: () => null,
         ownsExecution: () => true,
       ),
     );
@@ -223,7 +224,9 @@ void main() {
           .getDefinitionsForPlatform(platform)
           .where((tool) => tool.name == name);
       expect(personalityOptions, hasLength(1), reason: platform);
-      expect(personalityOptions.single.requiresExplicitApproval, isTrue,
+      expect(personalityOptions.single.requiresConfirmation, isTrue,
+          reason: platform);
+      expect(personalityOptions.single.requiresExplicitApproval, isFalse,
           reason: platform);
     }
     for (final platform in ['web', 'windows', 'linux']) {
