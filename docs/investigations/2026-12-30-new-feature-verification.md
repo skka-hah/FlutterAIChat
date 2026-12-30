@@ -138,6 +138,7 @@
 ### 模型设置修复复验
 
 - 生图编辑器保存第二个模型后，原先唯一可用的模型继续作为默认。仓库回归覆盖添加备选供应商、追加模型、显式改选、原绑定失效，以及默认和目录写入失败后的重试。[编辑器回归](../../test/pages/provider_form_page_test.dart) · [设置仓库回归](../../test/repositories/app_settings_repository_test.dart)
+- 生图编辑返回后，`image-model-9` 仍显示在搜索框中，列表仍筛到该模型。推荐预览返回后，`vision` 筛选和已勾选项均保留。两条路径都验证了清除搜索后恢复完整列表。[页面回归](../../test/pages/model_management_page_test.dart)
 
 ### Skill 管理
 

@@ -55,6 +55,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
   bool _saving = false;
   bool _editingConnection = false;
   String? _reviewRevision;
+  ({String revision, String query})? _catalogSearch;
   List<LlmProviderModel> _reviewSelection = const [];
   String? _applyError;
 
@@ -79,6 +80,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
         _allowWeb = false;
         _showReview = false;
         _reviewRevision = null;
+        _catalogSearch = null;
         _reviewSelection = const [];
         _inputs = _prepare();
       });
@@ -406,6 +408,7 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
     if (byId.isEmpty) return _form([summary]);
     final chatIds = summaries.keys.where((id) => !imageIds.contains(id));
     final otherIds = byId.keys.where((id) => !summaries.containsKey(id));
+    final search = _catalogSearch;
     return ModelDiscoverySheet(
       key: ValueKey(report.catalogRevision),
       models: [
@@ -415,6 +418,11 @@ class _ModelRecommendationSheetState extends State<ModelRecommendationSheet> {
       initialSelection: _reviewRevision == report.catalogRevision
           ? {for (final model in _reviewSelection) model.id}
           : const {},
+      initialQuery: search != null && search.revision == report.catalogRevision
+          ? search.query
+          : '',
+      onQueryChanged: (query) =>
+          _catalogSearch = (revision: report.catalogRevision, query: query),
       notes: summaries,
       sections: {
         for (final id in chatIds) id: '对话推荐',

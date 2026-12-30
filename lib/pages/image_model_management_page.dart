@@ -37,7 +37,13 @@ typedef _ImageModels = ({
 
 class _ImageModelManagementPageState extends State<ImageModelManagementPage> {
   late Future<_ImageModels> _data = _load();
-  String _query = '';
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<_ImageModels> _load() async {
     final providers = await widget.repository.getProviders();
@@ -132,7 +138,7 @@ class _ImageModelManagementPageState extends State<ImageModelManagementPage> {
             provider.models.where((m) => _isImageModel(provider, m)).toList(),
     };
     final count = models.values.fold(0, (sum, items) => sum + items.length);
-    final query = count >= modelSearchThreshold ? _query : '';
+    final query = count >= modelSearchThreshold ? _search.text : '';
     final visible = {
       for (final entry in models.entries)
         entry.key: entry.value.where((m) => matchesModel(m, query)).toList(),
@@ -149,7 +155,9 @@ class _ImageModelManagementPageState extends State<ImageModelManagementPage> {
         ),
         if (count >= modelSearchThreshold) ...[
           ModelSearchField(
-              onChanged: (query) => setState(() => _query = query)),
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+          ),
           SizedBox(height: gap.md),
         ],
         if (visible.values.every((items) => items.isEmpty))

@@ -17,7 +17,8 @@ bool matchesModel(LlmProviderModel model, String query) {
 
 /// A local catalog filter. Typing never selects a model or sends a query.
 class ModelSearchField extends AppSearchField {
-  const ModelSearchField({super.key, required super.onChanged})
+  const ModelSearchField(
+      {super.key, required super.onChanged, super.controller})
       : super(hintText: '搜索模型名称或 ID');
 }
 
@@ -27,10 +28,14 @@ class AppSearchField extends StatefulWidget {
       {super.key,
       required this.hintText,
       required this.onChanged,
+      this.controller,
       this.focusNode});
 
   /// Describes the fields matched by the catalog.
   final String hintText;
+
+  /// Optional caller-owned input, for catalogs whose search field can remount.
+  final TextEditingController? controller;
 
   /// Allows a directory to restore search focus after opening a detail.
   final FocusNode? focusNode;
@@ -43,23 +48,25 @@ class AppSearchField extends StatefulWidget {
 }
 
 class _AppSearchFieldState extends State<AppSearchField> {
-  final _controller = TextEditingController();
+  TextEditingController? _localController;
 
   @override
   void dispose() {
-    _controller.dispose();
+    _localController?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final controller =
+        widget.controller ?? (_localController ??= TextEditingController());
     final spec = context.appThemeSpec;
     final border = OutlineInputBorder(
       borderSide: BorderSide.none,
       borderRadius: BorderRadius.circular(spec.core.radius.md),
     );
     return TextField(
-      controller: _controller,
+      controller: controller,
       focusNode: widget.focusNode,
       onChanged: widget.onChanged,
       autocorrect: false,
@@ -83,14 +90,14 @@ class _AppSearchFieldState extends State<AppSearchField> {
         suffixIconConstraints:
             const BoxConstraints.tightFor(width: 44, height: 44),
         suffixIcon: ValueListenableBuilder(
-          valueListenable: _controller,
+          valueListenable: controller,
           builder: (context, value, _) => value.text.isEmpty
               ? const SizedBox.shrink()
               : IconButton(
                   tooltip: '清除搜索',
                   icon: const Icon(Icons.close_rounded, size: 17),
                   onPressed: () {
-                    _controller.clear();
+                    controller.clear();
                     widget.onChanged('');
                   },
                 ),
