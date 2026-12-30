@@ -35,7 +35,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
         localizedDescriptionForModel:
             LocalizedToolText(english: _english, chinese: _chinese),
         requiresExplicitApproval: true,
-        supportedPlatforms: ['android'],
+        supportedPlatforms: ['android', 'ios', 'macos'],
         argumentSchema: ToolArgumentSchema(
           properties: {
             'text': ToolArgumentProperty.string(
@@ -160,14 +160,18 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
 }
 
 const _english =
-    'Propose a saved change only when the user explicitly asks to change the '
-    'assistant’s persistent tone or work preferences. Display name changes '
-    'belong in assistant settings. Work from the '
-    'current profile, preserve unrelated preferences, and supply the complete '
-    'replacement Markdown. Use empty text only if the user explicitly asks to '
-    'clear the profile. A style requested for the current answer applies to '
-    'that answer. The user must confirm the exact proposal. The profile does '
-    'not grant tool access or change approval requirements.';
-const _chinese = '仅在用户明确要求长期修改助手语气或工作偏好时提出保存提案。显示名称在助手设置中更改。'
+    'Propose a saved change when the user asks you to change how you generally '
+    'speak or work, even if they do not explicitly ask you to save it. Apply '
+    'style instructions scoped to the current answer or a particular deliverable '
+    'only to that output. If the intended scope is unclear, ask whether the '
+    'change should apply to future conversations. Display name changes belong '
+    'in assistant settings. Work from the current profile, preserve unrelated '
+    'preferences, and supply the complete replacement Markdown. Use empty text '
+    'only if the user explicitly asks to clear the profile. The user must '
+    'confirm the exact proposal. The profile does not grant tool access or '
+    'change approval requirements.';
+const _chinese = '当用户要求改变你平时说话或做事的方式时，提出保存提案，即使用户没有明确说要保存。'
+    '限定于本次回答或某个具体交付物的风格要求只用于该输出。适用范围不清楚时，询问用户是否希望在后续对话中沿用。'
+    '显示名称在助手设置中更改。'
     '基于当前性格描述保留无关偏好，并提交完整替换的 Markdown。只有用户明确要求清空性格描述时才提交空文本。'
-    '本次回答的风格要求只用于本次回答。用户须确认具体提案。性格文件不授予工具访问权，也不修改审批要求。';
+    '用户须确认具体提案。性格文件不授予工具访问权，也不修改审批要求。';

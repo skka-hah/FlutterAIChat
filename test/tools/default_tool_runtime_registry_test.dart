@@ -16,6 +16,7 @@ import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/session_runtime_marker.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/assistant_profile_store.dart';
 import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
@@ -25,6 +26,7 @@ import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/update_assistant_personality_tool_handler.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -198,6 +200,40 @@ void main() {
         contains(DeepWikiStructureToolHandler.name));
     expect(registry.getDefinitionsForPlatform('web').map((tool) => tool.name),
         isNot(contains(DeepWikiStructureToolHandler.name)));
+  });
+
+  test('a registered assistant personality proposal reaches native planners',
+      () {
+    const name = UpdateAssistantPersonalityToolHandler.name;
+    final executor = ToolExecutor(chatStorage: _FakeChatStorage());
+    final ordinaryChat =
+        buildDefaultToolRuntimeRegistry(toolExecutor: executor);
+    final assistantChat = buildDefaultToolRuntimeRegistry(
+      toolExecutor: executor,
+      updateAssistantPersonalityHandler: UpdateAssistantPersonalityToolHandler(
+        store: AssistantProfileStore(),
+        ownsExecution: () => true,
+      ),
+    );
+
+    expect(ordinaryChat.findHandler(name), isNull);
+    for (final platform in ['android', 'ios', 'macos']) {
+      final personalityOptions = assistantChat
+          .getDefinitionsForPlatform(platform)
+          .where((tool) => tool.name == name);
+      expect(personalityOptions, hasLength(1), reason: platform);
+      expect(personalityOptions.single.requiresExplicitApproval, isTrue,
+          reason: platform);
+    }
+    for (final platform in ['web', 'windows', 'linux']) {
+      expect(
+        assistantChat
+            .getDefinitionsForPlatform(platform)
+            .map((tool) => tool.name),
+        isNot(contains(name)),
+        reason: platform,
+      );
+    }
   });
 
   test(

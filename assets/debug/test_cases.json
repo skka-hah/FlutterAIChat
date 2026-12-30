@@ -1128,6 +1128,60 @@
       }
     },
     {
+      "id": "assistant-personality-default-tone",
+      "group": "skills",
+      "title": "在小伴对话中调整日常语气",
+      "summary": "从小伴会话发出请求，核对性格提案保留原有偏好，确认前性格文件保持原值。",
+      "prompt": "说话可爱些",
+      "tags": ["assistant", "assistant-home", "personality", "approval"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:update_assistant_personality:awaiting_confirmation"],
+      "assertions": {
+        "endStatus": ["awaitingToolConfirmation"],
+        "mustContainEvents": ["assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolError", "finalAnswer"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "assistant-personality-default-work-style",
+      "group": "skills",
+      "title": "在小伴对话中调整协作偏好",
+      "summary": "从小伴会话发出请求，核对待确认的偏好适用于后续对话。",
+      "prompt": "回答我时先给结论，再解释原因。",
+      "tags": ["assistant", "assistant-home", "personality", "approval"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:update_assistant_personality:awaiting_confirmation"],
+      "assertions": {
+        "endStatus": ["awaitingToolConfirmation"],
+        "mustContainEvents": ["assistantToolConfirmation"],
+        "mustNotContainEvents": ["toolError", "finalAnswer"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "assistant-personality-single-answer-control",
+      "group": "skills",
+      "title": "只调整小伴当前这一条回复",
+      "summary": "检查本次回答采用请求的风格，性格文件保持原值。",
+      "prompt": "这一条用可爱一点的语气回答：月亮为什么会变圆？",
+      "tags": ["assistant", "assistant-home", "personality", "control"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["finalAnswer"],
+        "mustNotContainEvents": ["assistantToolConfirmation", "toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
       "id": "chat-create-text-task",
       "group": "skills",
       "title": "从对话安排一次文本任务",
