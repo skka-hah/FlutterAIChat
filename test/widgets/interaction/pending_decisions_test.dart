@@ -8,6 +8,7 @@ import 'package:ai_chat/widgets/interaction/pending_decisions.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -88,6 +89,7 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     bool reduce = false,
+    bool settle = true,
     double? scale,
     Widget? editor,
   }) async {
@@ -121,8 +123,62 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+    }
   }
+
+  double panelOffset(WidgetTester tester) =>
+      tester.getTopLeft(panel).dy -
+      tester.getTopLeft(find.byType(AppDragToCollapse)).dy;
+
+  testWidgets('the first visible decision can be tapped during its short entry',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester, settle: false);
+    expect(panelOffset(tester), 20);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(panelOffset(tester), inExclusiveRange(0, 20));
+    await tester.tap(find.text('仅本次允许'));
+    expect(recorder.actions, ['allow-once']);
+    await tester.pumpAndSettle();
+    expect(panelOffset(tester), 0);
+  });
+
+  testWidgets('grabbing the header interrupts entry without shifting the body',
+      (tester) async {
+    await mount(tester, settle: false);
+    await tester.pump(const Duration(milliseconds: 45));
+    final offset = panelOffset(tester);
+    expect(offset, inExclusiveRange(0, 20));
+    final press =
+        await tester.startGesture(tester.getCenter(find.text('1 / 3')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(panelOffset(tester), offset);
+    await press.moveBy(const Offset(0, 24));
+    await tester.pump();
+    expect(panelOffset(tester), closeTo(offset + 24, .1));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(panelOffset(tester), 0);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('a reduced motion panel is fully docked on its first frame',
+      (tester) async {
+    await mount(tester, reduce: true, settle: false);
+    expect(panelOffset(tester), 0);
+    await tester.tap(find.text('安静的街巷'));
+    await tester.pump();
+    await tester.tap(find.text('下一题'));
+    await tester.pump();
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
 
   testWidgets('pending questions open without a tap and can be collapsed', (
     tester,
@@ -342,7 +398,9 @@ void main() {
       if (i == 0) await tester.pumpAndSettle();
     }
     await tester.pump();
+    expect(panelOffset(tester), 0);
     await tester.pump(const Duration(milliseconds: 40));
+    expect(panelOffset(tester), 0);
     final allow = find.text('仅本次允许');
     await tester.tapAt(tester.getCenter(allow));
     await tester.pumpAndSettle();

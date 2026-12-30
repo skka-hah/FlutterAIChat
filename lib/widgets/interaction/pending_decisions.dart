@@ -216,13 +216,14 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     if (_groupId != groupId) {
       _groupId = groupId;
       _selection = null;
+      _lastPage = null;
       _automaticOpen = false;
       _offered.clear();
     }
     final visible = ref.watch(pendingDecisionExpandedProvider);
     final batches = ref.watch(pendingDecisionBatchesProvider);
     _offered.retainAll(batches.map((batch) => batch.key));
-    if (!visible) {
+    if (!visible || batches.isEmpty) {
       _automaticOpen = false;
       _lastPage = null;
     }
@@ -258,6 +259,7 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final page = batches
         .takeWhile((b) => b != batch)
         .fold<int>(withinBatch, (sum, b) => sum + b.count);
+    final opening = _lastPage == null;
     if (page != _lastPage) {
       _direction = _lastPage == null ? 0 : page.compareTo(_lastPage!);
       _lastPage = page;
@@ -305,7 +307,9 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
               child: TweenAnimationBuilder<double>(
                 duration: duration,
                 curve: motion.easeOut,
-                tween: Tween(begin: 0, end: 1),
+                // The panel owns initial entry. Fade and guard only when
+                // replacing a decision that could still be tapped.
+                tween: Tween(begin: opening ? 1 : 0, end: 1),
                 builder: (context, value, child) => Transform.translate(
                   offset: Offset(_direction * gap.md * (1 - value), 0),
                   // A second tap on the previous item must never confirm a
@@ -451,30 +455,19 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
               },
               child: SizeChangedLayoutNotifier(
                 key: _panel,
-                child: TweenAnimationBuilder<double>(
-                  duration: duration,
-                  curve: motion.easeOut,
-                  tween: Tween(begin: 0, end: 1),
-                  builder: (context, value, child) => Opacity(
-                    opacity: value,
-                    child: Transform.translate(
-                      offset: Offset(0, gap.xl * (1 - value)),
-                      child: child,
-                    ),
-                  ),
-                  child: AppDragToCollapse(
-                    key: ValueKey(request),
-                    builder: buildPanel,
-                    onCollapsed: () {
-                      if (ref.read(currentGroupProvider)?.id == groupId &&
-                          ref.read(pendingDecisionExpandedProvider) &&
-                          ref
-                              .read(pendingDecisionBatchesProvider)
-                              .any((item) => identity(item) == request)) {
-                        _collapse();
-                      }
-                    },
-                  ),
+                child: AppDragToCollapse(
+                  key: ValueKey(request),
+                  entranceOffset: opening ? gap.xl : 0,
+                  builder: buildPanel,
+                  onCollapsed: () {
+                    if (ref.read(currentGroupProvider)?.id == groupId &&
+                        ref.read(pendingDecisionExpandedProvider) &&
+                        ref
+                            .read(pendingDecisionBatchesProvider)
+                            .any((item) => identity(item) == request)) {
+                      _collapse();
+                    }
+                  },
                 ),
               ),
             ),

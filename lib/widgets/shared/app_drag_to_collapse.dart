@@ -19,7 +19,8 @@ class AppDragToCollapse extends StatefulWidget {
     super.key,
     required this.builder,
     required this.onCollapsed,
-  });
+    this.entranceOffset = 0,
+  }) : assert(entranceOffset >= 0 && entranceOffset < double.infinity);
 
   /// Provides panel content and the region that can start a drag.
   final AppDragToCollapseBuilder builder;
@@ -27,42 +28,62 @@ class AppDragToCollapse extends StatefulWidget {
   /// Removes the panel after its exit finishes, or immediately in reduced motion.
   final VoidCallback onCollapsed;
 
+  /// Initial downward offset in logical pixels. Entry plays only on mount and
+  /// leaves actions available until a drag is recognized or dismissal starts.
+  final double entranceOffset;
+
   @override
   State<AppDragToCollapse> createState() => _AppDragToCollapseState();
 }
 
 class _AppDragToCollapseState extends State<AppDragToCollapse>
     with SingleTickerProviderStateMixin {
-  late final _progress = AnimationController(vsync: this);
+  // A short entry can begin before layout. Use logical pixels throughout so
+  // the first drag can take over at exactly the displayed position.
+  late final _offset = AnimationController.unbounded(vsync: this);
   final _pointers = <int>{};
   int? _handlePointer;
   bool _moving = false;
+  bool _didEnter = false;
   bool _reduced = false;
   bool _cancelled = false;
   double _target = 0;
   double _origin = 0;
   double _travel = 0;
+  double _extent = double.infinity;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
-    if (_reduced && _progress.isAnimating) {
+    if (!_didEnter) {
+      _didEnter = true;
+      if (!_reduced && widget.entranceOffset > 0) {
+        _offset.value = widget.entranceOffset;
+        _settle(false, 0);
+      }
+    }
+    if (_reduced && _offset.isAnimating) {
       // Finish the pending release exactly once even if preferences change.
-      _progress.stop(canceled: false);
-      _progress.value = _target;
+      _offset.stop(canceled: false);
+      _offset.value = _target;
+    } else if (_reduced && _offset.value != 0) {
+      // A pointer may have paused the spring or already started dragging.
+      // Dock visually while retaining the gesture's actual travel for release.
+      _offset.value = 0;
     }
   }
 
   @override
   void dispose() {
-    _progress.dispose();
+    _offset.dispose();
     super.dispose();
   }
 
-  double get _extent => context.size!.height.clamp(1.0, double.infinity);
+  double get _position => _offset.value.clamp(0.0, _extent);
 
   void _beginMotion() {
+    _extent = context.size!.height.clamp(1.0, double.infinity);
     // Absorbing new taps does not cancel an action another finger is already
     // holding. Cancel only those presses that started inside this panel.
     for (final pointer in _pointers) {
@@ -76,14 +97,14 @@ class _AppDragToCollapseState extends State<AppDragToCollapse>
   void _start(DragStartDetails details) {
     _cancelled = false;
     _target = 0;
-    _origin = _progress.value;
+    _origin = _position;
     _travel = 0;
     _beginMotion();
   }
 
   void _update(DragUpdateDetails details) {
     _travel += details.delta.dy;
-    if (!_reduced) _progress.value = _origin + _travel / _extent;
+    if (!_reduced) _offset.value = (_origin + _travel).clamp(0.0, _extent);
   }
 
   void _release(DragEndDetails details) {
@@ -94,29 +115,28 @@ class _AppDragToCollapseState extends State<AppDragToCollapse>
   }
 
   void _settle(bool close, double velocity) {
-    _target = close ? 1.0 : 0.0;
+    if (close && !_moving) _beginMotion();
+    _target = close ? _extent : 0;
     void finish() {
-      if (!mounted) return;
+      if (!mounted || !_moving) return;
       if (close) {
         widget.onCollapsed();
       } else {
-        _progress.value = 0;
+        _offset.value = 0;
         setState(() => _moving = false);
       }
     }
 
-    if (_reduced || _progress.value == _target) return finish();
-    if (!_moving) _beginMotion();
-    // Position and velocity are fractions of this panel's height. Stopping the
-    // ticker on another grab cancels the old future and its completion action.
-    _progress
+    if (_reduced || _position == _target) return finish();
+    // Grabbing stops the ticker and cancels its pending completion action.
+    _offset
         .animateWith(SpringSimulation(
           context.appThemeSpec.core.motion.panelSpring,
-          _progress.value,
+          _position,
           _target,
-          velocity / _extent,
+          velocity,
           snapToEnd: true,
-          tolerance: const Tolerance(distance: .001, velocity: .01),
+          tolerance: const Tolerance(distance: .1, velocity: 1),
         ))
         .then<void>((_) => finish());
   }
@@ -132,12 +152,15 @@ class _AppDragToCollapseState extends State<AppDragToCollapse>
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
           dragStartBehavior: DragStartBehavior.down,
-          onVerticalDragDown: (_) => _progress.stop(),
+          onVerticalDragDown: (_) => _offset.stop(),
           onVerticalDragStart: _start,
           onVerticalDragUpdate: _update,
           onVerticalDragEnd: _release,
           onVerticalDragCancel: () {
-            if (_moving) _settle(_target == 1 && !_cancelled, 0);
+            // A tap on the handle can pause entry without starting a drag.
+            if (!_offset.isAnimating && (_moving || _position > 0)) {
+              _settle(_target > 0 && !_cancelled, 0);
+            }
           },
           child: IgnorePointer(
             ignoring: _moving,
@@ -151,13 +174,13 @@ class _AppDragToCollapseState extends State<AppDragToCollapse>
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-        animation: _progress,
+        animation: _offset,
         builder: (context, child) {
-          final progress = _progress.value;
-          return FractionalTranslation(
-            translation: Offset(0, progress),
+          final position = _position;
+          return Transform.translate(
+            offset: Offset(0, position),
             child: Opacity(
-              opacity: 1 - const Interval(.65, 1).transform(progress),
+              opacity: 1 - const Interval(.65, 1).transform(position / _extent),
               child: child,
             ),
           );

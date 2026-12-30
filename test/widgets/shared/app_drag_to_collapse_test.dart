@@ -1,6 +1,8 @@
+import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -10,14 +12,23 @@ void main() {
 
   setUp(() => collapsed = 0);
 
-  Future<void> mount(WidgetTester tester, {bool reduce = false}) async {
+  Future<void> mount(
+    WidgetTester tester, {
+    bool reduce = false,
+    double entranceOffset = 0,
+    double keyboard = 0,
+  }) async {
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light(),
       home: MediaQuery(
-        data: MediaQueryData(disableAnimations: reduce),
+        data: MediaQueryData(
+          disableAnimations: reduce,
+          viewInsets: EdgeInsets.only(bottom: keyboard),
+        ),
         child: Scaffold(
           body: Center(
             child: AppDragToCollapse(
+              entranceOffset: entranceOffset,
               onCollapsed: () => collapsed++,
               builder: (_, handle, collapse, moving) => SizedBox(
                 key: const ValueKey('surface'),
@@ -38,6 +49,77 @@ void main() {
       ),
     ));
   }
+
+  double offset(WidgetTester tester) =>
+      tester.getTopLeft(panel).dy -
+      tester.getTopLeft(find.byType(AppDragToCollapse)).dy;
+
+  testWidgets('one panel spring runs on entry and resumes after a handle tap',
+      (tester) async {
+    await mount(tester, entranceOffset: 20);
+    expect(offset(tester), 20);
+    expect(find.text('停靠'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 50));
+    final spring = SpringSimulation(AppMotion.base().panelSpring, 20, 0, 0);
+    expect(offset(tester), closeTo(spring.x(.05), .01));
+    final held = offset(tester);
+    final press = await tester.startGesture(tester.getCenter(header));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(offset(tester), held);
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(offset(tester), 0);
+    expect(collapsed, 0);
+    await mount(tester, entranceOffset: 20, keyboard: 150);
+    expect(offset(tester), 0);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(offset(tester), 0);
+  });
+
+  testWidgets('dismissal reverses entry without snapping to the dock',
+      (tester) async {
+    await mount(tester, entranceOffset: 20);
+    await tester.pump(const Duration(milliseconds: 40));
+    final before = offset(tester);
+    await tester.tap(find.text('收起'));
+    await tester.pump();
+    expect(offset(tester), closeTo(before, .01));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(offset(tester), greaterThan(before));
+    await tester.pumpAndSettle();
+    expect(collapsed, 1);
+  });
+
+  testWidgets('reduced motion also cancels a paused entry without replay',
+      (tester) async {
+    await mount(tester, entranceOffset: 20);
+    final press = await tester.startGesture(tester.getCenter(header));
+    await mount(tester, entranceOffset: 20, reduce: true);
+    expect(offset(tester), 0);
+    await press.up();
+    await mount(tester, entranceOffset: 20);
+    expect(offset(tester), 0);
+    expect(collapsed, 0);
+  });
+
+  testWidgets('switching to reduced motion docks an active drag immediately',
+      (tester) async {
+    await mount(tester);
+    final press = await tester.startGesture(tester.getCenter(header));
+    await press.moveBy(const Offset(0, 28));
+    await tester.pump();
+    expect(offset(tester), closeTo(28, .1));
+    await mount(tester, reduce: true);
+    expect(offset(tester), 0);
+    expect(find.text('移动中'), findsOneWidget);
+    await press.moveBy(const Offset(0, 16));
+    await tester.pump();
+    expect(offset(tester), 0);
+    expect(collapsed, 0);
+    await press.up();
+    await tester.pump();
+    expect(collapsed, 1);
+  });
 
   testWidgets('handle follows the pointer and a short release springs back',
       (tester) async {
