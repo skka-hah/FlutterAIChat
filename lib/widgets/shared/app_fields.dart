@@ -83,28 +83,34 @@ class AppSelectField extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final hasValue = (valueText ?? '').trim().isNotEmpty;
+    final radius = BorderRadius.circular(spec.core.radius.md);
     return _Field(
         label: label,
         child: Semantics(
             button: true,
             enabled: enabled,
-            child: InkWell(
-                onTap: enabled ? onTap : null,
-                borderRadius: BorderRadius.circular(spec.core.radius.md),
-                child: InputDecorator(
-                    decoration: InputDecoration(
-                        enabled: enabled,
-                        suffixIcon: const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 18)),
-                    child: Text(hasValue ? valueText! : placeholder,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.uiType(14,
-                            color: !enabled
-                                ? Theme.of(context).disabledColor
-                                : hasValue
-                                    ? spec.primaryText
-                                    : spec.semantic.text.tertiary))))));
+            child: Material(
+                color: spec.paper,
+                borderRadius: radius,
+                child: InkWell(
+                  onTap: enabled ? onTap : null,
+                  borderRadius: radius,
+                  child: InputDecorator(
+                      decoration: InputDecoration(
+                          filled: false,
+                          enabled: enabled,
+                          suffixIcon: const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 18)),
+                      child: Text(hasValue ? valueText! : placeholder,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.uiType(14,
+                              color: !enabled
+                                  ? Theme.of(context).disabledColor
+                                  : hasValue
+                                      ? spec.primaryText
+                                      : spec.semantic.text.tertiary))),
+                ))));
   }
 }
 
