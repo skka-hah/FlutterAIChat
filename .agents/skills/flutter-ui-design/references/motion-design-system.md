@@ -2,6 +2,23 @@
 
 [界面规范入口](../SKILL.md)管理控件和材质，[聊天交互](chat-interaction-standard.md)管理各状态的动作。以下规则也适用于设置、文件、工具、媒体、应用和新功能。
 
+## 先确定改变的对象
+
+以 [Apple Motion](https://developer.apple.com/design/human-interface-guidelines/motion)、[Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/) 和 [Animate with springs](https://developer.apple.com/videos/play/wwdc2023/10158/) 为交互依据。用动效解释位置、操作结果或当前阶段。频繁重复的操作只改变局部，正文、光标、命中区域和滚动锚点保持稳定。平台已接管的键盘、返回手势、标准抽屉和模态面板保留系统行为。
+
+按 [Material 3 Motion](https://m3.material.io/styles/motion/overview/how-it-works) 区分空间运动与视觉效果。只有位置、尺寸等空间量需要考虑手势初速。透明度和颜色在起止范围内插值，不能随弹簧越界。以下为项目基线，单位是逻辑像素和毫秒。时间从主题读取，新增参数先在真实尺寸原速调试。
+
+| 交互 | 起点、终点与节奏 | 中断与减动 |
+| --- | --- | --- |
+| 按压 | 触点所在控件以中心为锚，默认 1 → 0.97，按下 instant 100，释放 quick 180 | 移出、取消、禁用即回位。减动保留局部着色 |
+| 图标换义 | 触区至少 44，图形以固定中心淡入，quick 180。不要同时缩放外层按钮 | 旧动作和语义立即失效，重复点按保持业务防重。减动直接换图 |
+| 说明与详情 | 标题位置不变，从靠近标题的一边展开，短说明 quick 180，大块内容 standard 260。箭头与内容同步 | 允许从当前高度反向，收起即退出焦点、命中和读屏。减动直接显示目标 |
+| 面板 | 手柄垂直位移直接跟随手指。松手把当前位置、目标和释放速度传给物理弹簧，使用 panelSpring，感知时长 standard 260、bounce 0 | 再次触摸可接管，取消回位。减动直接落位，跳过模拟。收起、浏览与回位均不得触发业务提交 |
+| 消息和欢迎区 | 新消息淡入并从下方 6 回位，standard 260。草稿出现时问候、建议和插画整体 instant 100 淡出，清空后 quick 180 恢复静帧 | 同一条消息刷新延续当前进度，历史和分页不重播。欢迎区退场即禁用交互，快速删空可反向。减动直达终态 |
+| 运行与结果 | 固定 16–18 的局部图形，工作时 sweep 1200 或 ambient 2000 循环。交给用户或结束时停止。完成反馈只播一次 | 排队、纯等待和历史保持静止。减动保留图形与可读阶段，读屏只播报阶段变化 |
+
+弹簧的感知时长不等于停止时间。使用 Flutter 的 [SpringDescription.withDurationAndBounce](https://api.flutter.dev/flutter/physics/SpringDescription/SpringDescription.withDurationAndBounce.html) 和 SpringSimulation，位置、速度采用相同坐标系，速度单位为每秒。跟手期间不要再叠加缓动。拖动中不逐帧改变正文布局。入场、回位或收起过程中，若所属请求、会话或路由变化，先取消旧回调。业务完成由实际结果决定，避免用动画时长驱动提交或授权。
+
 ## 反馈跟随实际操作
 
 - 按下时让被操作的表面立即响应。手指移出、取消或重复点按时可回到正确状态。抽屉从侧边进入，面板从底边进入，局部折叠保留空间来源。应能中途打断和反向操作，保持焦点与阅读位置。

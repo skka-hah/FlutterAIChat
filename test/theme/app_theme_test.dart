@@ -6,9 +6,26 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('panel motion preserves release velocity and settles without recoil',
+      () {
+    for (final spec in AppThemeSpec.builtInThemes()) {
+      final motion = spec.core.motion;
+      for (final speed in [-180.0, 0.0, 180.0]) {
+        final spring = SpringSimulation(motion.panelSpring, 24, 0, speed);
+        expect(spring.x(0), 24);
+        expect(spring.dx(0), closeTo(speed, .01));
+        final duration = motion.standard.inMilliseconds / 1000;
+        expect(spring.x(duration / 2), inExclusiveRange(0, 24));
+        expect(spring.x(duration), inInclusiveRange(0, .5));
+        expect(spring.x(2 * duration), closeTo(0, .01));
+      }
+    }
+  });
+
   testWidgets('opaque page transitions separate outgoing and incoming text',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

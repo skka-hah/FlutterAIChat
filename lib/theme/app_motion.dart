@@ -2,35 +2,30 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 
-/// Motion design system for FlutterAIChat.
-///
-/// Based on human perception research and aligned with Claude/Apple standards.
-/// All durations and curves have scientific rationale.
+/// Shared timings for effects and physical parameters for direct manipulation.
 @immutable
 class AppMotion extends ThemeExtension<AppMotion> {
-  // Duration scale based on human perception
-
-  /// Instant feedback - based on tactile feedback delay (human finger touch)
+  /// Press feedback and short exits.
   final Duration instant;
 
-  /// Quick transition - based on visual tracking speed (eye movement)
+  /// Local changes, such as swapping icons.
   final Duration quick;
 
-  /// Standard animation - based on word recognition time (reading rhythm)
+  /// Panel travel, message entry and detail expansion.
   final Duration standard;
 
-  /// Emphasized animation - based on spatial perception (room size judgment)
+  /// Larger transitions.
   final Duration emphasized;
 
-  /// Gentle animation - based on attention shift cycle
+  /// One-shot decorative motion.
   final Duration gentle;
 
   // Loop animation rhythms
 
-  /// Pulse rhythm - based on resting breathing cycle (12-20 breaths/min)
+  /// Short repeating accent.
   final Duration pulse;
 
-  /// Sweep rhythm - based on visual scanning speed (reading a line)
+  /// Processing and writing indicators.
   final Duration sweep;
 
   /// Ambient rhythm - background animation that doesn't distract
@@ -47,8 +42,10 @@ class AppMotion extends ThemeExtension<AppMotion> {
   /// Element move - natural acceleration and deceleration
   final Curve easeInOut;
 
-  /// Spring effect - completion moment ceremony (tool execution complete)
-  final Curve spring;
+  /// Panel release uses the current displacement and velocity. The theme
+  /// duration is perceptual. Reduced motion bypasses the simulation entirely.
+  SpringDescription get panelSpring =>
+      SpringDescription.withDurationAndBounce(duration: standard, bounce: 0);
 
   /// Breathing curve - smooth loop animation (no jank)
   final Curve breathing;
@@ -68,7 +65,6 @@ class AppMotion extends ThemeExtension<AppMotion> {
     required this.easeOut,
     required this.easeIn,
     required this.easeInOut,
-    required this.spring,
     required this.breathing,
     required this.gentleCurve,
   });
@@ -88,7 +84,6 @@ class AppMotion extends ThemeExtension<AppMotion> {
       easeOut: Curves.easeOutCubic,
       easeIn: Curves.easeInCubic,
       easeInOut: Curves.easeInOutCubic,
-      spring: Curves.elasticOut,
       breathing: Curves.easeInOutSine,
       gentleCurve: Curves.easeOutQuart,
     );
@@ -107,7 +102,6 @@ class AppMotion extends ThemeExtension<AppMotion> {
     Curve? easeOut,
     Curve? easeIn,
     Curve? easeInOut,
-    Curve? spring,
     Curve? breathing,
     Curve? gentleCurve,
   }) {
@@ -123,7 +117,6 @@ class AppMotion extends ThemeExtension<AppMotion> {
       easeOut: easeOut ?? this.easeOut,
       easeIn: easeIn ?? this.easeIn,
       easeInOut: easeInOut ?? this.easeInOut,
-      spring: spring ?? this.spring,
       breathing: breathing ?? this.breathing,
       gentleCurve: gentleCurve ?? this.gentleCurve,
     );
@@ -205,7 +198,6 @@ class AppMotion extends ThemeExtension<AppMotion> {
       easeOut: easeOut,
       easeIn: easeIn,
       easeInOut: easeInOut,
-      spring: spring,
       breathing: breathing,
       gentleCurve: gentleCurve,
     );
