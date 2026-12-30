@@ -116,7 +116,12 @@ void main() {
         );
         expect(llm.lastMessages.where((m) => m.text == hint),
             hasLength(blocked ? 0 : 1));
-        expect(llm.lastCarriers.last, same(carriers.single));
+        expect(llm.lastCarriers[1], same(carriers.single));
+        if (!blocked) {
+          final reminder = llm.lastCarriers.last as SyntheticCarrier;
+          expect(reminder.isRuntimeReminder, isTrue);
+          expect(reminder.content, hint);
+        }
         expect(llm.lastToolOptions, hasLength(blocked ? 0 : 1));
       }
     });

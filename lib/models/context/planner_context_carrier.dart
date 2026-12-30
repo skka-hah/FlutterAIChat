@@ -29,11 +29,15 @@ class SyntheticCarrier extends PlannerContextCarrier {
   final String? toolCallId;
   final List<ChatAttachment> attachments;
 
+  /// Whether this request-only user-role reminder can vary without replay.
+  final bool isRuntimeReminder;
+
   const SyntheticCarrier._({
     required this.role,
     required this.content,
     this.toolCallId,
     this.attachments = const <ChatAttachment>[],
+    this.isRuntimeReminder = false,
   });
 
   const SyntheticCarrier.system(String content)
@@ -46,6 +50,14 @@ class SyntheticCarrier extends PlannerContextCarrier {
           role: SyntheticRole.user,
           content: content,
           attachments: attachments,
+        );
+
+  /// Adds volatile request guidance without treating it as replayed user input.
+  const SyntheticCarrier.runtimeReminder(String content)
+      : this._(
+          role: SyntheticRole.user,
+          content: content,
+          isRuntimeReminder: true,
         );
 
   const SyntheticCarrier.toolResult({

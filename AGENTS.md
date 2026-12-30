@@ -156,6 +156,7 @@ bash scripts/build_web_release.sh
 - Do not persist compression summaries into UI timeline messages.
 - Compression boundaries should prefer completed turns / interactions, not arbitrary event slices.
 - Date reminders belong to runtime user-context messages, not persisted timeline facts.
+- Place frequently changing runtime reminders after replayed planner history when their role permits it. Preserve the native tool transcript and effective authorization. Test model-visible prefixes with assembled requests and use provider-reported counters to measure hits.
 - Keep prompt composition limited to:
   - `base prompt`
   - `stage delta`

@@ -86,6 +86,9 @@ class SessionContextBuildResult {
   final String resolvedSystemPrompt;
   final int systemPromptTokens;
   final List<ChatMessage> runtimeUserContextMessages;
+
+  /// Live clock and recalled memory, rendered at the end of the request.
+  final ChatMessage? liveRuntimeReminder;
   final int runtimeUserContextTokens;
   final SessionContextSnapshot? activeSnapshot;
 
@@ -112,6 +115,7 @@ class SessionContextBuildResult {
     required this.resolvedSystemPrompt,
     required this.systemPromptTokens,
     required this.runtimeUserContextMessages,
+    this.liveRuntimeReminder,
     required this.runtimeUserContextTokens,
     required this.activeSnapshot,
     this.continuationReminder,
@@ -135,6 +139,7 @@ class SessionContextBuildResult {
           ),
         ...recentSegments.expand((segment) => segment.messages),
         ...currentTurnMessages,
+        if (liveRuntimeReminder case final reminder?) reminder,
       ];
 }
 
@@ -338,6 +343,7 @@ class SessionContextService {
             .projectSnapshotToContext(state.activeSnapshot!.summaryText),
       ...state.recentSegments.expand((segment) => segment.messages),
       ...state.currentTurnMessages,
+      if (state.liveRuntimeReminder case final reminder?) reminder,
     ];
   }
 
@@ -451,9 +457,12 @@ class SessionContextService {
     }
     carriers.addAll(_eventsToCarriers(filteredCurrentTurnTranscript));
     if (state.toolReminder case final guidance?) {
-      carriers.add(_chatMessageToSyntheticCarrier(guidance));
+      carriers.add(SyntheticCarrier.runtimeReminder(guidance.text));
     }
     carriers.addAll(_attachmentReminderCarriers(filteredCurrentTurnTranscript));
+    if (state.liveRuntimeReminder case final reminder?) {
+      carriers.add(SyntheticCarrier.runtimeReminder(reminder.text));
+    }
 
     return carriers;
   }
@@ -771,13 +780,15 @@ class SessionContextService {
       groupId: groupId,
       locale: config.promptLocale,
     );
-    Future<List<ChatMessage>> buildUserContext() async =>
-        _userContextMessageBuilder.buildMessages(
+    final userContextMessages = _userContextMessageBuilder.buildPrefixMessages(
+        snapshot: runtimeSnapshot);
+    Future<ChatMessage?> buildLiveReminder() async =>
+        _userContextMessageBuilder.buildLiveReminder(
           memory: await config.memory
               ?.runtimeContext(filteredCurrentTurnTranscript),
           snapshot: runtimeSnapshot,
         );
-    var userContextMessages = await buildUserContext();
+    var liveRuntimeReminder = await buildLiveReminder();
     final currentItems = <ModelContextItem>[
       ..._contextProjector.projectMessagesToContextItems(
         _extractWorkspaceReminderMessages(currentTurn),
@@ -830,8 +841,12 @@ class SessionContextService {
     final resolvedSystemPrompt = _resolveSystemPrompt(config);
     final systemPromptTokens =
         _tokenBudgetService.estimateTextTokens(resolvedSystemPrompt);
-    var runtimeUserContextTokens =
-        _tokenBudgetService.estimateMessagesTokens(userContextMessages);
+    int estimateRuntimeUserContextTokens() =>
+        _tokenBudgetService.estimateMessagesTokens([
+          ...userContextMessages,
+          if (liveRuntimeReminder case final reminder?) reminder,
+        ]);
+    var runtimeUserContextTokens = estimateRuntimeUserContextTokens();
     int fixedPrefixTokens() => systemPromptTokens + runtimeUserContextTokens;
     final currentTurnTokens =
         _tokenBudgetService.estimateMessagesTokens(normalizedCurrentMessages);
@@ -897,9 +912,8 @@ class SessionContextService {
       // Summarization may outlive consent or the selected notes. Revalidate
       // cached selections without another side request or history query.
       if (config.memory != null) {
-        userContextMessages = await buildUserContext();
-        runtimeUserContextTokens =
-            _tokenBudgetService.estimateMessagesTokens(userContextMessages);
+        liveRuntimeReminder = await buildLiveReminder();
+        runtimeUserContextTokens = estimateRuntimeUserContextTokens();
       }
       budget = _tokenBudgetService.evaluatePlannerBudgetForResolvedBudget(
         resolvedBudget: resolvedBudget,
@@ -933,6 +947,7 @@ class SessionContextService {
       resolvedSystemPrompt: resolvedSystemPrompt,
       systemPromptTokens: systemPromptTokens,
       runtimeUserContextMessages: userContextMessages,
+      liveRuntimeReminder: liveRuntimeReminder,
       runtimeUserContextTokens: runtimeUserContextTokens,
       activeSnapshot: activeSummary,
       continuationReminder: reminder,

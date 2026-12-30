@@ -210,14 +210,16 @@ class AgentPlannerService {
           // Keep the system prefix out of the persisted transcript and replay.
           carriers: [
             SyntheticCarrier.system(plannerConfig.systemPrompt),
+            ...resolved,
             if (historyReminder != null &&
                 allowedToolNames.contains('search_chat_history'))
-              SyntheticCarrier.user(historyReminder),
-            ...resolved,
+              SyntheticCarrier.runtimeReminder(historyReminder),
             if (pausedNames.isNotEmpty)
-              SyntheticCarrier.user(config.promptLocale == PromptLocale.chinese
-                  ? '以下工具连续失败，当前请求内已暂停：$paused。请使用已有结果或其他可用工具。如果无法完成，请说明尚未完成的部分。'
-                  : 'These tools are paused for the current request after repeated failures: $paused. Use existing results or other available tools. If you cannot finish, explain what remains undone.'),
+              SyntheticCarrier.runtimeReminder(
+                config.promptLocale == PromptLocale.chinese
+                    ? '以下工具连续失败，当前请求内已暂停：$paused。请使用已有结果或其他可用工具。如果无法完成，请说明尚未完成的部分。'
+                    : 'These tools are paused for the current request after repeated failures: $paused. Use existing results or other available tools. If you cannot finish, explain what remains undone.',
+              ),
           ],
           activeApiStyle: activeApiStyle,
           currentTurnRunning: currentTurnRunning,

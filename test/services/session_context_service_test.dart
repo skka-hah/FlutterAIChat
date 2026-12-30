@@ -45,6 +45,16 @@ void main() {
       final turnRepository = ChatTurnRepository(storage);
       final eventRepository = ChatEventRepository(storage);
       final snapshotRepository = SessionContextSnapshotRepository(storage);
+      final previousTurnId = await turnRepository.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.completed,
+        userInput: '之前关注的新闻主题',
+      ));
+      await eventRepository.appendUserMessage(
+        turnId: previousTurnId,
+        groupId: groupId,
+        content: '之前关注的新闻主题',
+      );
       const dateMarkerState = {
         'runtime_context': {
           'date_change_reminder':
@@ -95,27 +105,83 @@ void main() {
         systemPrompt: '你是一个助手',
         promptLocale: PromptLocale.chinese,
       );
-      Future<List<String>> plannerInputs() async {
+      Future<List<PlannerContextCarrier>> plannerInputs() async {
         final iteration = await service.preparePlannerIteration(
           groupId: groupId,
           currentTurnId: currentTurnId,
           currentTurnTranscript: transcript,
           config: config,
         );
-        return iteration.carriers
-            .whereType<SyntheticCarrier>()
-            .map((input) => input.content)
-            .toList();
+        return iteration.carriers;
       }
 
       final beforeMidnight = await plannerInputs();
-      expect(beforeMidnight.first, contains('2026-04-25T23:59:59+00:00'));
+      final originalPrefix = beforeMidnight
+          .take(beforeMidnight.length - 1)
+          .cast<SyntheticCarrier>()
+          .map((input) => (input.role, input.content))
+          .toList();
+      expect(
+          originalPrefix.map((input) => input.$2),
+          containsAllInOrder([
+            '之前关注的新闻主题',
+            '今天的最新新闻是什么',
+          ]));
+      expect((beforeMidnight.last as SyntheticCarrier).content,
+          contains('2026-04-25T23:59:59+00:00'));
+
+      const assistantReply = {
+        'role': 'assistant',
+        'tool_calls': [
+          {
+            'id': 'call_topic',
+            'type': 'function',
+            'function': {'name': 'AskUserQuestion', 'arguments': '{}'},
+          },
+        ],
+      };
+      transcript.addAll([
+        ChatEvent(
+          turnId: currentTurnId,
+          groupId: groupId,
+          sequence: 2,
+          eventType: ChatEventType.assistantTurnSnapshot,
+          role: MessageRole.assistant,
+          payloadJson: const {
+            'apiStyle': 'openaiChatCompletions',
+            'rawAssistantMessage': assistantReply,
+          },
+        ),
+        ChatEvent(
+          turnId: currentTurnId,
+          groupId: groupId,
+          sequence: 3,
+          eventType: ChatEventType.userInteractionResult,
+          role: MessageRole.user,
+          content: '体育新闻',
+          payloadJson: const {'providerCallId': 'call_topic'},
+        ),
+      ]);
       now = DateTime.utc(2026, 4, 26, 0, 0, 2);
       final afterMidnight = await plannerInputs();
-      expect(afterMidnight.first,
+      expect(
+        afterMidnight
+            .take(originalPrefix.length)
+            .cast<SyntheticCarrier>()
+            .map((input) => (input.role, input.content)),
+        originalPrefix,
+      );
+      final resumed = afterMidnight.skip(originalPrefix.length).toList();
+      expect(resumed, hasLength(3));
+      expect((resumed[0] as RawAssistantCarrier).rawJson, assistantReply);
+      final interaction = resumed[1] as SyntheticCarrier;
+      expect(interaction.role, SyntheticRole.toolResult);
+      expect(interaction.toolCallId, 'call_topic');
+      expect(interaction.content, '体育新闻');
+      final timeReminder = resumed.last as SyntheticCarrier;
+      expect(timeReminder.isRuntimeReminder, isTrue);
+      expect(timeReminder.content,
           contains('设备当前本地日期和时间为 2026-04-26T00:00:02+00:00。'));
-      expect(afterMidnight.join('\n'), isNot(contains('2026-04-25')));
-      expect(afterMidnight.last, '今天的最新新闻是什么');
 
       final messages = await service.buildPlannerMessages(
         groupId: groupId,
@@ -125,7 +191,7 @@ void main() {
       );
       expect(messages.map((message) => message.text).join('\n'),
           isNot(contains('2026-04-25')));
-      expect(messages.last.text, '今天的最新新闻是什么');
+      expect(messages.last.text, contains('2026-04-26T00:00:02+00:00'));
       expect(await eventRepository.listEventsByTurn(currentTurnId), isEmpty);
       expect((await turnRepository.getTurn(currentTurnId))?.providerStateJson,
           dateMarkerState);
@@ -388,7 +454,7 @@ void main() {
       final snapshot = await snapshotRepository.getLatestByGroup(groupId);
       expect(snapshot, isNotNull);
       expect(snapshot!.coveredUntilTurnId, historicalTurnId);
-      expect(plannerMessages.first.text, contains('# currentDate'));
+      expect(plannerMessages.last.text, contains('# currentDate'));
       final summaryMessage = plannerMessages.firstWhere(
         (message) => message.text.contains('已确认事实：需要按 token budget 自动压缩'),
       );
@@ -397,7 +463,7 @@ void main() {
         plannerMessages.map((message) => message.text).join('\n'),
         contains('最近历史：前一个 completed turn 应该保留原文'),
       );
-      expect(plannerMessages.last.text, '继续');
+      expect(plannerMessages[plannerMessages.length - 2].text, '继续');
 
       await storage.deleteGroup(groupId);
     });
@@ -732,7 +798,7 @@ void main() {
               );
       expect(summaryCarrier.role, SyntheticRole.user);
 
-      expect(plannerMessages.first.text, contains('# currentDate'));
+      expect(plannerMessages.last.text, contains('# currentDate'));
       expect(
         plannerMessages.map((message) => message.text).join('\n'),
         contains('最近需求：确认 recent working set 应保留哪些 turn'),

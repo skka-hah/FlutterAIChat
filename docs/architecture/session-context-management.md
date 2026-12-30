@@ -10,10 +10,11 @@
 
 | 输入 | 来源和边界 |
 | --- | --- |
-| 运行时用户上下文 | 每次规划组装时读取本机日期和时间，精确到秒并附 UTC 数字偏移。同时提供当前工作区、可用技能和允许使用的记忆。运行时钟不得写入会话历史、轮次或摘要 |
+| 运行时用户上下文 | 当前工作区、平台和可用技能置于历史之前 |
 | 历史摘要 | 当前会话最近有效的 `session_context_snapshots` 记录，包含已压缩区间的 `summary_text` |
 | 近期历史 | 快照边界之后选取的已完成轮次和符合条件的中断记录 |
 | 当前轮 | 当前轮尚未被快照覆盖的事件。接续提示放在这些事件之前，工具进度和图片提醒按需附加 |
+| 请求尾部提醒 | 每次规划时读取本机日期和时间，精确到秒并附 UTC 数字偏移，并附上允许使用的记忆和历史窗口提示。将变化频繁的内容放在回放之后，保留历史和已执行工具的共享请求前缀。提醒不得写入会话历史、轮次或摘要 |
 
 历史摘要、近期历史和当前轮覆盖范围必须互斥。`covered_until_turn_id` 记录轮次边界。同一轮内还有 `covered_until_event_id` 时，仅回放该边界之后的事件。禁止直接发送 UI 的 `messages`。时间线可以显示 `contextBoundary` 压缩标记，不能写入摘要正文。
 
@@ -52,7 +53,7 @@
 
 1. 总窗口优先采用模型的 `contextWindowTotal`，缺省时使用策略窗口。扣除输出、推理和安全预留后，若提供方或策略另有输入上限，取较小值作为 `effectiveInputBudget`。
 2. 从有效输入预算减去 `autoCompactBufferTokens`，将结果限制在零到有效输入预算之间，得到 `autoCompactTriggerTokens`。
-3. `totalInputTokens` 是固定前缀、摘要、近期历史、当前轮及传入的工具定义预算之和。达到或超过自动压缩阈值时 `shouldCompact` 为真。
+3. `totalInputTokens` 汇总系统提示、运行时上下文、摘要、近期历史、当前轮及传入的工具定义预算。达到或超过自动压缩阈值时 `shouldCompact` 为真。
 
 [SessionContextInspectorService](../../lib/services/session_context_inspector_service.dart) 提供只读估算。三个比例的分子均为估算输入量。不能根据页面上的百分比代替压缩判断。
 

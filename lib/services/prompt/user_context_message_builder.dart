@@ -17,9 +17,9 @@ class UserContextMessageBuilder {
     return '<system-reminder>\n$text\n</system-reminder>';
   }
 
-  List<ChatMessage> buildMessages({
+  /// Context that can precede replay without changing with each decision.
+  List<ChatMessage> buildPrefixMessages({
     required RuntimeUserContextSnapshot snapshot,
-    String? memory,
   }) {
     final sections = <String>[
       'As you answer the user\'s questions, you can use the following context:',
@@ -28,12 +28,6 @@ class UserContextMessageBuilder {
         '# agentsMd',
         snapshot.agentsMdText.trim(),
       ],
-      if (snapshot.currentDateText.trim().isNotEmpty) ...[
-        '',
-        '# currentDate',
-        snapshot.currentDateText.trim(),
-      ],
-      if (memory != null && memory.isNotEmpty) ...['', memory],
       for (final section in snapshot.additionalSections)
         if (section.trim().isNotEmpty) ...['', section.trim()],
       '',
@@ -61,5 +55,25 @@ class UserContextMessageBuilder {
     }
 
     return messages;
+  }
+
+  /// Put the clock and recalled memory after replay to preserve a stable
+  /// request prefix when either value changes.
+  ChatMessage? buildLiveReminder({
+    required RuntimeUserContextSnapshot snapshot,
+    String? memory,
+  }) {
+    final date = snapshot.currentDateText.trim();
+    final recalled = memory?.trim() ?? '';
+    if (date.isEmpty && recalled.isEmpty) return null;
+    final sections = [
+      if (date.isNotEmpty) '# currentDate\n$date',
+      if (recalled.isNotEmpty) recalled,
+    ];
+    return ChatMessage(
+      text: '<system-reminder>\n${sections.join('\n\n')}\n</system-reminder>',
+      role: MessageRole.user,
+      status: MessageStatus.completed,
+    );
   }
 }

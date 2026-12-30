@@ -170,13 +170,16 @@ void main() {
             'data': {'content': 'waiting'}
           });
       final messages = (await prepare(id)).carriers;
-      final last = messages.last as SyntheticCarrier;
+      final clock = messages.last as SyntheticCarrier;
+      expect(clock.content, contains('# currentDate'));
+      final last = messages[messages.length - 2] as SyntheticCarrier;
       if (i < 3) {
         expect(last.role, SyntheticRole.toolResult);
       } else {
         expect(last.role, SyntheticRole.user);
+        expect(last.isRuntimeReminder, isTrue);
         expect(last.content, startsWith('<system-reminder>'));
-        expect((messages[messages.length - 2] as SyntheticCarrier).toolCallId,
+        expect((messages[messages.length - 3] as SyntheticCarrier).toolCallId,
             'r3');
         expect((await events.listEventsByTurn(id)).last.eventType,
             ChatEventType.toolResult);
@@ -337,18 +340,21 @@ void main() {
       {first, second},
       {first, second}
     ]);
-    final appended = after.carriers.skip(before.carriers.length).toList();
-    expect(appended, hasLength(3));
+    final previousReplayItems = before.carriers.length - 1;
+    final appended = after.carriers.skip(previousReplayItems).toList();
+    expect(appended, hasLength(4));
     expect(appended.first, isA<RawAssistantCarrier>());
     final tool = appended[1] as SyntheticCarrier;
     expect(tool.role, SyntheticRole.toolResult);
     expect(tool.toolCallId, 'call_1');
     expect(tool.content, contains('Open on Sundays'));
     expect(tool.content, isNot(contains('UI summary')));
-    final hint = appended.last as SyntheticCarrier;
+    final hint = appended[2] as SyntheticCarrier;
     expect(hint.role, SyntheticRole.user);
+    expect(hint.isRuntimeReminder, isTrue);
     expect(hint.content, startsWith('<system-reminder>'));
     expect(hint.content, isNot(contains('Open on Sundays')));
+    expect((appended.last as SyntheticCarrier).content, contains('# currentDate'));
     expect(summaries, isEmpty);
 
     // The temporary hint is budgeted for this decision only. The stored

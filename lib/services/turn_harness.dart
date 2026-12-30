@@ -669,7 +669,7 @@ class TurnHarness {
             if (webLookupReminder(transcript, config.promptLocale,
                     budget: budget)
                 case final hint?)
-              SyntheticCarrier.user(hint),
+              SyntheticCarrier.runtimeReminder(hint),
           ];
       final group = await _chatStorage.getGroupById(currentTurn.groupId);
       if (group == null) {

@@ -184,12 +184,12 @@ void main() {
     expect(await session.runtimeContext([user, extra]), recalled);
     await session.complete();
     expect(requests.single, isNot(contains('少放盐')));
-    final context = const UserContextMessageBuilder().buildMessages(
+    final context = const UserContextMessageBuilder().buildLiveReminder(
       snapshot: const RuntimeUserContextSnapshot(
           currentDateText: 'today', agentsMdText: ''),
       memory: recalled,
     );
-    expect(context.single.text, contains('少放盐'));
+    expect(context?.text, contains('少放盐'));
     expect(user.content, '晚餐吃什么？');
   });
 

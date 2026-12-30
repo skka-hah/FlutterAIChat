@@ -125,7 +125,7 @@ void main() {
 
       expect(plannerMessages, hasLength(greaterThanOrEqualTo(3)));
       expect(
-        plannerMessages.first.text,
+        plannerMessages.last.text,
         contains('# currentDate'),
       );
       expect(
