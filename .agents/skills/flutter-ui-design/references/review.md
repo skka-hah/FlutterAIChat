@@ -9,6 +9,8 @@
 - 长目录与批量探测。用 30 项真实长度的样本记录同一屏宽下首屏可辨认、可点的条数和找到末项所需的操作。390 × 844、默认字号、单行名称的模型探测面板以约 10 项为参考。不要靠缩小触区或截掉关键差异达标。复核同名不同 ID、重复返回、跨筛选勾选、全选结果、取消后原目录与未保存编辑、零结果清空恢复，以及键盘弹出和收起时的焦点与文本。
 - 异步操作。加载指示只在请求实际进行时出现，结束后不留占位。翻页、收起再打开不得重复提交同一授权。检查失败后原处重试、返回旧会话和请求替换。涉及删除时，在确认前说明作用范围，执行时再次核对对象。
 - 涉及聊天。按[聊天交互](chat-interaction-standard.md)末尾清单走受影响的完整流程，关注历史、草稿、滚动、异步任务的归属，以及切换会话后的旧回调。界面状态与实际执行一致。
+- 回答阅读。对照中文标点前后的实际字重，检查代码和表格的显示与复制。关闭长代码换行、横滑宽表格，再追加正文、结束生成和追加下一条消息。比较同一单元格的屏幕坐标和换行选择。增减列宽时不触摸表格也要看到边缘提示更新。系统字号放大后量相邻代码行的基线距离。
+- 阶段与过程。逐帧看思考、连续工具调用、生成回复和等待确认，插入短于一帧的连续更新。检查最新文案、读屏名称、主动画数量和悬浮计时位置。预览连续增高、快速反向开合详情、切换减动和阅读屏幕下方答案时，核对实际绘制行数、当前高度、点击和焦点。
 - 首发与待办。延迟保存会话和消息，比较回填 ID 前后的气泡位置、透明度和欢迎区点击。长题选「其他」后逐帧开合键盘，检查可用高度跨过 450 时没有跳变。输入中轻拉回位、切换减动、跳过再答，核对光标、组合区和实际提交内容。问答紧接审批时用记录器验证原位连点不会授权。
 - 设备选择。优先使用用户实际机型，或选一台有代表性的主流手机，以默认字号走完高频操作。常用基线可选 390 × 844 逻辑像素。检查首屏信息量、单手可达、安全区、滚动和键盘开合。布局确有差异时补一台常见尺寸。保留已有自动回归，极窄屏与超大字号等组合只在相关改动、已知缺陷或用户反馈时专项复核，无需逐一出图。
 - 共用控件与主题。根据改动抽查内置配色和减少动态效果，主题目录逻辑验证额外测试主题。实底按钮双向切换可用状态时，从首帧开始核对[文字与背景的实际绘制颜色](../../../../test/theme/primary_button_transition_test.dart)。涉及桌面布局时检查限宽、侧栏、键盘与悬停。保持读屏语义、文字缩放和触区要求。
@@ -30,6 +32,8 @@
 - 输入、键盘逐帧位置与队列见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)。
 - 待办见[输入与跳过](../../../../test/widgets/interaction/ask_user_question_card_test.dart)、[面板高度、焦点与失败恢复](../../../../test/widgets/interaction/pending_decision_transitions_test.dart)、[浏览和授权防误触](../../../../test/widgets/interaction/pending_decisions_test.dart)。
 - 对话通知见[横幅展示与关闭](../../../../test/widgets/task_notification_banner_test.dart)、[长答阅读与切换会话](../../../../test/widgets/task_notification_banner_scope_test.dart)。
+- 回答阅读见[中文加粗](../../../../test/widgets/markdown/cjk_strong_rendering_test.dart)、[代码缩放](../../../../test/widgets/shared/highlighted_code_content_test.dart)、[表格边缘](../../../../test/widgets/markdown/rich_table_rendering_test.dart)、[流式追加](../../../../test/widgets/markdown/streamed_markdown_test.dart)与[定稿时的阅读位置](../../../../test/widgets/chat_timeline_reading_test.dart)。
+- 生成反馈见[阶段切换与对比度](../../../../test/widgets/chat_blocks/chat_blocks_test.dart)和[过程展开、反向与滚动](../../../../test/widgets/turn_presentation_test.dart)。
 - [调试页与重播](../../../../test/pages/component_motion_debug_page_test.dart)、[跟手与接管](../../../../test/widgets/shared/app_drag_to_collapse_test.dart)、[折叠与反向](../../../../test/widgets/shared/app_collapsible_test.dart)、[图标切换](../../../../test/widgets/shared/app_animated_icon_test.dart)、[运行与完成帧](../../../../test/widgets/shared/app_status_indicator_test.dart)。
 - [问候与草稿](../../../../test/widgets/chat_empty_state_test.dart)、[消息入场](../../../../test/widgets/chat_message_list_test.dart)、[助手回执](../../../../test/widgets/assistant_task_navigation_test.dart)、[图片预览](../../../../test/widgets/chat_media_test.dart)。
 - [目录行](../../../../test/widgets/shared/app_item_test.dart)、[多行输入](../../../../test/widgets/shared/app_text_area_test.dart)、[异步操作](../../../../test/widgets/shared/app_async_button_test.dart)、[空态与重试](../../../../test/widgets/shared/app_empty_alert_test.dart)、[骨架占位](../../../../test/widgets/shared/app_skeleton_test.dart)。
