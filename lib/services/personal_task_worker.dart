@@ -14,6 +14,7 @@ import '../models/llm/base_llm.dart';
 import '../models/llm/configurable_http_llm.dart';
 import '../models/llm/llm_config.dart';
 import '../models/personal_task.dart';
+import '../models/session/turn_model_binding.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/chat_event_repository.dart';
 import '../repositories/chat_turn_repository.dart';
@@ -27,6 +28,8 @@ import 'agent_run_manager.dart';
 import 'chat_service.dart';
 import 'model_budget_registry.dart';
 import 'personal_task_service.dart';
+import 'session_llm_config_resolver.dart';
+import 'session_runtime_config_service.dart';
 import 'tool_call_service.dart';
 import 'tool_executor.dart';
 import 'tool_policy_service.dart';
@@ -34,7 +37,7 @@ import 'transcript_builder_service.dart';
 import 'turn_harness.dart';
 import 'turn_verifier.dart';
 
-/// Executes a one-time task under a detached run slot after atomically claiming it.
+/// Executes a one-time task after reserving its owning conversation.
 class PersonalTaskWorker {
   PersonalTaskWorker({
     required PersonalTaskRepository repository,
@@ -53,39 +56,35 @@ class PersonalTaskWorker {
   final AppSettingsRepository _settings;
   final AgentRunManager _runs;
   final BaseLLM Function(LLMConfig)? _createModel;
-  final _active = <(int, int), AgentRun>{};
+  final _active = <(int, int), _PersonalTaskDispatch>{};
 
-  /// Receives only task identity from Android. The approved input comes from SQL.
+  /// Receives only task identity from Android and reads saved input from SQL.
   Future<String> execute(int id, int revision, {required bool retried}) async {
     final identity = (id, revision);
     if (_active.containsKey(identity)) return 'retry';
-    var response = 'retry';
-    final run = _runs.startDetached(execute: (run) async {
-      if (retried) await _repository.fail(id, revision, 'work_interrupted');
-      final task = await _repository.claim(id, revision, DateTime.now());
-      if (task == null) {
-        final pending = await _repository.get(id);
-        if (pending?.revision != revision ||
-            pending?.status != PersonalTaskStatus.planned) {
-          response = 'success';
-        }
+    final dispatch = _PersonalTaskDispatch();
+    _active[identity] = dispatch;
+    try {
+      final scheduled = await _repository.get(id);
+      if (dispatch.stopped) return 'retry';
+      if (scheduled == null || scheduled.revision != revision) return 'success';
+      final status = scheduled.status;
+      if (status != PersonalTaskStatus.planned &&
+          !(retried && status == PersonalTaskStatus.running)) {
+        return 'success';
+      }
+      var response = 'retry';
+      Future<AgentRunOutcome> execute(AgentRun owner) async {
+        response = await _claimAndRun(id, revision, retried, owner);
         return AgentRunOutcome.completed;
       }
 
-      final receipt = {'taskId': id, 'revision': revision};
-      Logger.trace(_tag, 'task.started', data: receipt);
-      final failure = await _run(task, run);
-      if (failure != null) await _repository.fail(id, revision, failure);
-      Logger.trace(
-        _tag,
-        failure == null ? 'task.completed' : 'task.failed',
-        data: {...receipt, if (failure != null) 'reason': failure},
-      );
-      response = 'success';
-      return AgentRunOutcome.completed;
-    });
-    _active[identity] = run;
-    try {
+      final origin = scheduled.originGroupId;
+      final run = origin == null
+          ? _runs.startDetached(execute: execute)
+          : _runs.start(groupId: origin, execute: execute);
+      if (run == null) return 'retry';
+      dispatch.run = run;
       await run.done;
       return response;
     } catch (_) {
@@ -95,17 +94,51 @@ class PersonalTaskWorker {
     }
   }
 
+  Future<String> _claimAndRun(
+      int id, int revision, bool retried, AgentRun run) async {
+    if (run.isCancellationRequested) return 'retry';
+    if (retried) await _repository.fail(id, revision, 'work_interrupted');
+    final task = await _repository.claim(id, revision, DateTime.now());
+    if (task == null) {
+      final pending = await _repository.get(id);
+      return pending?.revision == revision &&
+              pending?.status == PersonalTaskStatus.planned
+          ? 'retry'
+          : 'success';
+    }
+
+    final receipt = {'taskId': id, 'revision': revision};
+    Logger.trace(_tag, 'task.started', data: receipt);
+    final failure = await _run(task, run);
+    if (failure != null) await _repository.fail(id, revision, failure);
+    Logger.trace(
+      _tag,
+      failure == null ? 'task.completed' : 'task.failed',
+      data: {...receipt, if (failure != null) 'reason': failure},
+    );
+    return 'success';
+  }
+
   /// Releases only the attempt owned by the cancelled system job.
   void stop(int id, int revision) {
-    final run = _active[(id, revision)];
+    final dispatch = _active[(id, revision)];
+    if (dispatch == null) return;
+    dispatch.stopped = true;
+    final run = dispatch.run;
     if (run != null) _runs.cancel(run.runId);
   }
 
   Future<String?> _run(PersonalTask task, AgentRun run) async {
     if (run.isCancellationRequested) return 'work_interrupted';
     final LLMConfig config;
+    final TurnModelBinding binding;
     try {
-      config = await resolvePersonalTaskModel(_settings, task.model);
+      config = await _resolveModel(task);
+      final captured = TurnModelBinding.capture(config, primary: true);
+      if (captured == null || config.apiKey.trim().isEmpty) {
+        return 'model_unavailable';
+      }
+      binding = captured;
     } catch (_) {
       return 'model_unavailable';
     }
@@ -154,17 +187,19 @@ class PersonalTaskWorker {
           status: ChatTurnStatus.running,
           userInput: task.prompt,
           modelName: config.model,
-          providerStyle: task.model.style.toChatTurnProviderStyle(),
+          providerStyle: binding.style.toChatTurnProviderStyle(),
         );
         final turnId = await turns.createTurn(turn);
         if (run.isCancellationRequested) return 'work_interrupted';
-        run.bindTurn(turnId);
+        // The staged ledger is private. A chat reservation must never expose
+        // its temporary turn ID as a persisted turn in the original group.
+        if (!task.fromChat) run.bindTurn(turnId);
         await harness
             .runTurn(
               turn: turn.copyWith(id: turnId),
               config: ChatConfig(
                 systemPrompt:
-                    'Complete the confirmed text task using only the supplied material. '
+                    'Complete the scheduled text task using only the supplied material. '
                     'Respond in the language of the request. Give a self-contained answer. '
                     'Identify gaps in the provided material without asking a follow-up.',
                 runtimeConfigOverride: config,
@@ -185,10 +220,15 @@ class PersonalTaskWorker {
         final published = await _repository.complete(
           task.id,
           task.revision,
+          model: binding,
           turn: completed!,
           events: await events.listEventsByTurn(turnId),
+          canPublish: () => !run.isCancellationRequested,
         );
-        return published ? null : 'execution_failed';
+        if (published) return null;
+        return run.isCancellationRequested
+            ? 'work_interrupted'
+            : 'execution_failed';
       });
     } catch (_) {
       return 'execution_failed';
@@ -196,6 +236,25 @@ class PersonalTaskWorker {
       timer.cancel();
       client.close();
     }
+  }
+
+  Future<LLMConfig> _resolveModel(PersonalTask task) async {
+    if (task.fromChat) {
+      final groupId = task.originGroupId;
+      final runtime =
+          groupId == null ? null : await _repository.loadOriginRuntime(groupId);
+      if (runtime == null) {
+        throw StateError('The original conversation has no available model');
+      }
+      return SessionLlmConfigResolver(_settings).resolve(runtime);
+    }
+    final binding = task.model;
+    if (binding != null) return resolvePersonalTaskModel(_settings, binding);
+    final runtime = await SessionRuntimeConfigService(
+      settingsRepository: _settings,
+      runtimeConfigRepository: null,
+    ).createDraftRuntime();
+    return SessionLlmConfigResolver(_settings).resolve(runtime);
   }
 
   Future<BaseLLM> _model(LLMConfig config, http.Client client) async {
@@ -217,6 +276,11 @@ class PersonalTaskWorker {
         await _settings.getChatCompletionsAdapterType());
     return model;
   }
+}
+
+class _PersonalTaskDispatch {
+  AgentRun? run;
+  bool stopped = false;
 }
 
 /// Headless Dart entry used when the app's main engine is not available.
@@ -255,41 +319,86 @@ Future<void> runPersonalTaskWorker({
 Future<void> registerPersonalTaskWorkerHost({
   required AppSettingsRepository settings,
   required AgentRunManager runs,
+  Future<void> Function(int groupId, int? resultTurnId)? onFinished,
 }) async {
   const channel = PersonalTaskService.platformChannel;
+  final repository = PersonalTaskRepository(DatabaseHelper());
   final worker = PersonalTaskWorker(
-    repository: PersonalTaskRepository(DatabaseHelper()),
+    repository: repository,
     settings: settings,
     runs: runs,
   );
   final releaseColdSlot = Completer<AgentRunOutcome>();
-  channel.setMethodCallHandler((call) async {
-    if (call.method == 'coldWorkerReleased') {
-      if (!releaseColdSlot.isCompleted) {
-        releaseColdSlot.complete(AgentRunOutcome.completed);
+  AgentRun? coldReservation;
+  Future<void> notifyFinished(int id, int revision) async {
+    if (onFinished == null) return;
+    try {
+      final task = await repository.get(id);
+      final groupId = task?.originGroupId ?? task?.resultGroupId;
+      if (task?.revision == revision && groupId != null) {
+        await onFinished(groupId, task?.resultTurnId);
       }
-      return null;
+    } catch (_) {
+      Logger.w('PersonalTask', 'task.refresh_failed');
     }
+  }
+
+  channel.setMethodCallHandler((call) async {
     final payload = call.arguments;
     final identity = personalTaskWorkIdentity(payload);
     if (identity == null) {
       throw PlatformException(code: 'invalid_personal_task');
     }
     final (id, revision) = identity;
+    if (call.method == 'coldWorkerReleased') {
+      if (!releaseColdSlot.isCompleted) {
+        releaseColdSlot.complete(AgentRunOutcome.completed);
+      }
+      await coldReservation?.done;
+      await notifyFinished(id, revision);
+      return null;
+    }
     if (call.method == 'cancelScheduled') {
       worker.stop(id, revision);
       return null;
     }
     if (call.method == 'executeScheduled') {
-      return worker.execute(id, revision,
+      final status = await worker.execute(id, revision,
           retried: payload is Map && payload['retried'] == true);
+      await notifyFinished(id, revision);
+      return status;
     }
     throw MissingPluginException();
   });
   try {
-    final cold = await channel.invokeMethod<bool>('registerWorkerHost');
-    if (cold == true && !releaseColdSlot.isCompleted) {
-      runs.startDetached(execute: (_) => releaseColdSlot.future);
+    final cold =
+        await channel.invokeMapMethod<String, Object?>('registerWorkerHost');
+    if (personalTaskWorkIdentity(cold) case (final id, final revision)) {
+      final task = await repository.get(id);
+      if (task?.revision != revision || releaseColdSlot.isCompleted) return;
+      final origin = task?.originGroupId;
+      coldReservation = origin == null
+          ? runs.startDetached(execute: (_) => releaseColdSlot.future)
+          : runs.start(groupId: origin, execute: (_) => releaseColdSlot.future);
+      final reserved = coldReservation;
+      if (origin != null && reserved != null) {
+        unawaited(reserved.cancellationRequested.then((_) async {
+          if (releaseColdSlot.isCompleted) return;
+          try {
+            // The cold engine has its own run. Close its durable claim before
+            // allowing the original conversation to continue in this engine.
+            if (!await repository.cancel(id, revision)) {
+              await repository.fail(id, revision, 'work_interrupted');
+            }
+          } catch (_) {
+            Logger.w('PersonalTask', 'task.cancel_failed');
+          } finally {
+            if (!releaseColdSlot.isCompleted) {
+              releaseColdSlot.complete(AgentRunOutcome.cancelled);
+            }
+          }
+        }));
+      }
     }
   } on MissingPluginException {
     channel.setMethodCallHandler(null);

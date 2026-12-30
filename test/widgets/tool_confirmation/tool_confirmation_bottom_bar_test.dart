@@ -182,54 +182,6 @@ void main() {
       confirmation.complete();
       await tester.pumpAndSettle();
     });
-
-    testWidgets('task review shows the local schedule and supports rejection',
-        (tester) async {
-      const prompt = '  整理读书笔记。\n按章节提炼问题。  ';
-      var declined = 0;
-      await _openProposal(
-        tester,
-        tool: 'create_personal_task',
-        arguments: {
-          'title': '复习准备',
-          'prompt': prompt,
-          'runAt': DateTime(2031, 4, 18, 9, 20, 37).toUtc().toIso8601String(),
-          'modelLabel': '测试供应商 · 测试模型',
-        },
-        deny: () => declined++,
-      );
-      expect(find.text('安排个人任务'), findsOneWidget);
-      expect(find.text('复习准备'), findsOneWidget);
-      expect(find.text('2031-04-18 09:20:37（本机时间）'), findsOneWidget);
-      expect(find.text('可在计划时间后的 30 分钟内启动'), findsOneWidget);
-      expect(find.text('执行模型 测试供应商 · 测试模型'), findsOneWidget);
-      expect(find.textContaining('始终允许'), findsNothing);
-      await tester.tap(find.text('查看完整任务'));
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(SelectableText, prompt), findsOneWidget);
-      expect(declined, 0);
-      await tester.tap(find.byTooltip('关闭'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('拒绝'));
-      await tester.pumpAndSettle();
-      expect(declined, 1);
-    });
-
-    testWidgets('time without a zone cannot be approved', (tester) async {
-      await _openProposal(
-        tester,
-        tool: 'create_personal_task',
-        arguments: const {
-          'title': '无法确定的任务',
-          'prompt': '整理提纲',
-          'runAt': '2031-04-18T09:20:00',
-        },
-      );
-      final approve = find.widgetWithText(FilledButton, '确认安排');
-      expect(tester.widget<FilledButton>(approve).onPressed, isNull);
-      expect(find.text('提案内容不完整。拒绝后可请助手重新生成。'), findsOneWidget);
-      expect(find.text('查看完整任务'), findsNothing);
-    });
   });
 }
 

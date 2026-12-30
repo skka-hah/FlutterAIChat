@@ -46,14 +46,14 @@ internal fun Any?.codecInteger(): Long? = when (this) {
 /** Writes or cancels a unique one-time job and acknowledges WorkManager's result. */
 internal class PersonalTaskScheduling(
     private val context: () -> Context,
-    private val registerWorkerHost: () -> Boolean,
+    private val registerWorkerHost: () -> PersonalTaskWork?,
 ) : MethodChannel.MethodCallHandler {
     private var replies: CoroutineScope? = null
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "supported" -> return result.success(true)
-            "registerWorkerHost" -> return result.success(registerWorkerHost())
+            "registerWorkerHost" -> return result.success(registerWorkerHost()?.arguments)
             "schedule", "cancel" -> Unit
             else -> return result.notImplemented()
         }

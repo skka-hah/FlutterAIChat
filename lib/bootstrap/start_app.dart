@@ -18,6 +18,7 @@ import 'package:ai_chat/models/llm/llm_factory.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
+import 'package:ai_chat/providers/personal_task_chat_delivery_provider.dart';
 import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/repositories/personal_task_repository.dart';
@@ -157,11 +158,29 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     await registerPersonalTaskWorkerHost(
       settings: settingsRepository,
       runs: runManager,
+      onFinished: (groupId, resultTurnId) async {
+        if (!container.read(isBootstrapReadyProvider)) return;
+        try {
+          if (resultTurnId != null) {
+            await container.read(personalTaskChatDeliveryProvider).publish(
+                groupId: groupId, turnId: resultTurnId);
+          }
+        } catch (_) {
+          Logger.w('PersonalTask', 'Could not project a saved task result');
+        } finally {
+          final coordinator = container.read(chatSendCoordinatorProvider);
+          if (coordinator is DefaultChatSendCoordinator) {
+            unawaited(coordinator.resumeQueuedAfterScheduledTask(groupId)
+                .catchError((Object _) {
+              Logger.w('PersonalTask', 'Could not resume queued chat input');
+            }));
+          }
+        }
+      },
     );
     if (storage is DatabaseHelper) {
       personalTaskService = await PersonalTaskService.startIfSupported(
         repository: PersonalTaskRepository(storage),
-        settings: settingsRepository,
       );
     }
   }
@@ -197,6 +216,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     bool ownsExecution() =>
         owner?.phase == AgentRunPhase.running &&
         identical(runManager.mainTurnForGroup(groupId), owner);
+    bool ownsTaskExecution() =>
+        ownsExecution() && owner?.isCancellationRequested == false;
     final tasks = personalTaskService;
     final consumedSkillApprovals = <String>{};
     final deepWikiHandler = kIsWeb || owner == null || groupId <= 0
@@ -276,22 +297,19 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
       createPersonalTaskHandler: tasks == null || owner == null || groupId <= 0
           ? null
           : CreatePersonalTaskToolHandler(
-              modelChoice: tasks.modelChoice,
-              ownsExecution: ownsExecution,
+              ownsExecution: ownsTaskExecution,
               schedule: ({
                 required title,
                 required prompt,
                 required runAt,
-                required model,
                 required requestId,
               }) =>
                   tasks.schedule(
                 title: title,
                 prompt: prompt,
                 runAt: runAt,
-                model: model,
                 requestId: requestId,
-                canCreate: ownsExecution,
+                canCreate: ownsTaskExecution,
               ),
             ),
       createSkillHandler: kIsWeb || owner == null || groupId <= 0
@@ -431,6 +449,7 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
     traceRecorder: traceRecorder,
     chatService: ChatService(llm: createModelServices().llm),
     createTurnHarness: createTurnHarness,
+    personalTaskService: personalTaskService,
   );
 }
 

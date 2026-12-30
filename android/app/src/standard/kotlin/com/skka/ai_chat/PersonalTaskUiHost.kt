@@ -49,8 +49,8 @@ internal class PersonalTaskUiHost(messenger: BinaryMessenger, context: () -> Con
         }
     }
 
-    fun coldWorkerReleased() {
-        channel.invokeMethod("coldWorkerReleased", null)
+    fun coldWorkerReleased(work: PersonalTaskWork) {
+        channel.invokeMethod("coldWorkerReleased", work.arguments)
     }
 
     fun detach() {
@@ -70,9 +70,9 @@ internal class PersonalTaskUiHost(messenger: BinaryMessenger, context: () -> Con
 internal object PersonalTaskWorkerHosts {
     private val workerSlot = Mutex()
     private var host: PersonalTaskUiHost? = null
-    private var coldActive = false
+    private var coldActive: PersonalTaskWork? = null
 
-    fun register(newHost: PersonalTaskUiHost): Boolean {
+    fun register(newHost: PersonalTaskUiHost): PersonalTaskWork? {
         host = newHost
         return coldActive
     }
@@ -85,12 +85,12 @@ internal object PersonalTaskWorkerHosts {
         PersonalTaskWorkOutcome = workerSlot.withLock {
         val current = host
         if (current != null) return@withLock current.execute(work)
-        coldActive = true
+        coldActive = work
         try {
             cold()
         } finally {
-            coldActive = false
-            host?.coldWorkerReleased()
+            coldActive = null
+            host?.coldWorkerReleased(work)
         }
     }
 }

@@ -210,7 +210,10 @@ class ChatTurnRepository {
         }
       } else {
         final invocation = ToolInvocation.fromJson(cardPayload);
+        // A task proposal created by the previous workflow is never an
+        // executable approval or a saved schedule.
         if (invocation.toolName != step.toolName ||
+            invocation.toolName == 'create_personal_task' ||
             invocation.status != ToolInvocationStatus.awaitingConfirmation ||
             !invocation.requiresConfirmation) {
           return null;

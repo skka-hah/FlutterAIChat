@@ -88,7 +88,7 @@ class ChatTimelineRow extends ConsumerWidget {
     final status = item.activeStatus;
     final row = switch (item.type) {
       ChatTimelineItemType.contextBoundary => _buildContextBoundary(),
-      ChatTimelineItemType.userBubble => _buildUserBubble(context),
+      ChatTimelineItemType.userBubble => _buildUserBubble(context, ref),
       ChatTimelineItemType.assistantBlock => _buildAssistantBlock(
           context,
           ref,
@@ -170,11 +170,24 @@ class ChatTimelineRow extends ConsumerWidget {
     );
   }
 
-  Widget _buildUserBubble(BuildContext context) {
+  Widget _buildUserBubble(BuildContext context, WidgetRef ref) {
     final gap = Theme.of(context).extension<AppSpacing>()!;
     final message = item.userMessage!;
+    final taskId = message.payloadJson?['personalTaskId'];
+    final taskTitle = switch (message.payloadJson?['personalTaskTitle']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    final isTask = taskId is int &&
+        taskId > 0 &&
+        ref.watch(currentGroupProvider.select((group) => group?.isLocal)) ==
+            true;
+    final originLabel = isTask
+        ? ['个人任务', if (taskTitle.isNotEmpty) taskTitle].join(' · ')
+        : null;
     final photos = message.attachments
-        .where((a) => a.kind == ChatAttachmentKind.image).toList();
+        .where((a) => a.kind == ChatAttachmentKind.image)
+        .toList();
     return Padding(
       padding: EdgeInsets.only(right: gap.sm, bottom: gap.xxs),
       child: GestureDetector(
@@ -183,13 +196,14 @@ class ChatTimelineRow extends ConsumerWidget {
         child: Column(children: [
           for (final doc in message.attachments)
             if (doc.kind == ChatAttachmentKind.document)
-              Padding(padding: EdgeInsets.only(bottom: gap.xxs),
+              Padding(
+                  padding: EdgeInsets.only(bottom: gap.xxs),
                   child: ChatDocumentAttachment(attachment: doc)),
           if (photos.isNotEmpty)
             ChatMessageImageAttachments(attachments: photos),
           if (message.text.trim().isNotEmpty) ...[
             if (message.attachments.isNotEmpty) SizedBox(height: gap.xs),
-            UserAnchorBubble(text: message.text),
+            UserAnchorBubble(text: message.text, originLabel: originLabel),
           ],
         ]),
       ),

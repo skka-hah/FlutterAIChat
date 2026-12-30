@@ -25,6 +25,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | React 小应用 | [首轮实施](superpowers/plans/2026-12-29-react-application-pilot.md)已在 Android 真机通过本地编译、源码编辑和重开。真实模型与 HTML 的交付成本对照仍待完成。 |
 | Three.js 小应用 | [首轮实施](superpowers/plans/2026-12-29-three-application-pilot.md)已在 Android 真机通过首帧、相机操作、停帧、重开和静态兜底。真实模型首轮交付与静态图的用户任务对照仍待完成。 |
 | Subagent | [首轮实施](superpowers/plans/2026-12-29-read-only-subagents-pilot.md)已在 Android 真机通过并行设置、单槽父子执行、越界拒绝和原轮回执。[固定输入回放](investigations/2026-12-29-agent-cost-replay.md)已完成。真实模型的自然首轮、追问和计费用量对照仍待完成。 |
+| 周期个人任务 | 评估重复规则、时区变更和漏跑策略。当前每个计划触发一次，可在多个会话分别安排多条。 |
 | 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
 | 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
 | Personal Agent | [Android 首轮](superpowers/plans/2026-12-29-personal-task-android-pilot.md)已通过聊天确认创建、一次性文本任务的后台唤起和结果回收，模型使用替身。待验证真实模型、重启和实际执行窗口，并评估改期与提醒。 |

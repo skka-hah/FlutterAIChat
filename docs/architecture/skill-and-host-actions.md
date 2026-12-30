@@ -17,11 +17,15 @@
 | Skill | 适用宿主 | 宿主动作 |
 | --- | --- | --- |
 | `/skill-creator` | 支持本地 Skill 存储的客户端 | `create_skill` 校验并发布用户确认的指令包 |
-| `/create-personal-task` | 提供原生个人任务调度的 Android Standard | `create_personal_task` 提交确认的独立文本、执行时间与模型绑定。每条任务一次，可分别安排多条 |
+| `/create-personal-task` | 提供原生个人任务调度的 Android Standard | `create_personal_task` 将用户明确要求的一次性任务直接持久化并提交系统调度 |
 
-两项宿主动作必须绑定所有者轮次并逐次确认。任务结果以系统调度回执为准。Skill 的激活、读取和浏览不等于确认。
+两项动作都必须绑定活跃的本地所有者轮次。发布本地 Skill 须逐次确认。个人任务的 Skill 仅用于用户明确要求安排后台工作。缺少时间或必要材料时先澄清。多项任务各用一次调用，按所属轮次和步骤独立保存。每项回执以持久化和系统接单状态为依据。
+
+聊天卡展示保存结果。用户打开任务详情时从任务表读取当前计划。保存编辑前必须核对任务 ID、原会话、轮次、步骤和计划版本，仅允许变更未领取任务。保存后，同一任务使用新版本排程。系统唤起时只能领取当前版本。聊天工具记录保留提交时的回执。
+
+执行聊天任务时，宿主必须验证原会话仍由本地 Agent 所有。原会话有进行中或挂起的轮次时，任务保留在执行窗口内等待。取得执行权后读取原会话当前的模型配置，使用保存的任务正文调用无工具的 TurnHarness。完成时在同一事务中将带任务来源的输入、回答、轮次和事件追加到原会话。计划中只保存任务内容和执行时间，实际模型绑定记在执行轮次。
 
 ## 验证
 
 - [启动测试](../../test/bootstrap/runtime_host_services_test.dart)覆盖预装、停用后的重启、旧同名包与宿主能力差异。[安装测试](../../test/services/skills/skill_installer_service_test.dart)验证来源和 ID 保护。
-- [工具策略测试](../../test/services/tool_policy_service_test.dart)与[聊天创建验收](../../integration_test/chat_creation_approval_test.dart)核对按轮暴露、显式调用、拒绝与确认后的回执。自然请求和不需要后台任务的对照放在[调试用例库](../../assets/debug/test_cases.json)。
+- [工具策略测试](../../test/services/tool_policy_service_test.dart)与[聊天创建验收](../../integration_test/chat_creation_approval_test.dart)核对按轮暴露、Skill 单次确认，以及任务直接排程和按会话编辑。自然请求和不需要后台任务的对照放在[调试用例库](../../assets/debug/test_cases.json)。

@@ -1077,17 +1077,35 @@
       "id": "chat-create-text-task",
       "group": "skills",
       "title": "从对话安排一次文本任务",
-      "summary": "核对确认卡的任务正文、执行时间和模型，确认后在今日任务查看排程和结果。",
+      "summary": "核对直接安排和只读回执，打开卡片检查完整正文与执行时间，在原对话核对标出任务来源的输入和回答。",
       "prompt": "请安排一个个人任务，现在在后台执行。用这段资料写三行交接提纲：本周先确定展览清单，拍摄时间等场地确认，联络人还没有指定。",
-      "tags": ["personal-task", "creation", "approval"],
+      "tags": ["personal-task", "creation"],
       "featured": false,
       "enabled": true,
       "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
-      "checkpoints": ["tool:create_personal_task:awaiting_confirmation"],
+      "checkpoints": ["tool:create_personal_task:success", "finalAnswer"],
       "assertions": {
-        "endStatus": ["awaitingToolConfirmation"],
-        "mustContainEvents": ["toolResult", "assistantToolConfirmation"],
-        "mustNotContainEvents": ["toolError", "finalAnswer"],
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError", "assistantToolConfirmation"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "chat-create-multiple-text-tasks",
+      "group": "skills",
+      "title": "同一条消息安排两项后台任务",
+      "summary": "核对两项独立排程和只读卡片。点开第二项修改名称、正文和日期，回到对话核对更新。",
+      "prompt": "帮我分别安排两个一次性的后台任务。五分钟后，按这三点写一份拍摄检查表：查镜头、试录音、备电池。明天本机时间下午三点，用下面这条记录写三行交接提纲：已确定展览清单，拍摄待场地确认，联络人未指定。",
+      "tags": ["personal-task", "creation"],
+      "featured": false,
+      "enabled": true,
+      "setup": {"historyMessages": [], "files": [], "mutationsAfterCheckpoints": []},
+      "checkpoints": ["tool:create_personal_task:success", "finalAnswer"],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError", "assistantToolConfirmation"],
         "mustNotHang": true
       }
     },

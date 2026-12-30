@@ -29,7 +29,6 @@ class PersonalTasksPage extends StatefulWidget {
     required this.schedule,
     required this.cancel,
     required this.openResult,
-    required this.loadModelLabel,
   });
 
   /// Loads the foreground task register and its observed execution states.
@@ -46,9 +45,6 @@ class PersonalTasksPage extends StatefulWidget {
 
   /// Navigates to the saved result conversation.
   final Future<void> Function(int groupId) openResult;
-
-  /// Displays the same model bound by [schedule], without exposing credentials.
-  final Future<String?> Function() loadModelLabel;
 
   @override
   State<PersonalTasksPage> createState() => _PersonalTasksPageState();
@@ -128,7 +124,6 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
         await Navigator.of(context).push<PersonalTask>(MaterialPageRoute(
       builder: (_) => _PersonalTaskSchedulePage(
         schedule: widget.schedule,
-        loadModelLabel: widget.loadModelLabel,
       ),
     ));
     if (!mounted || task == null) return;
@@ -177,7 +172,7 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
     earlier.sort((a, b) => b.runAt.compareTo(a.runAt));
 
     final page = ImmersiveSettingsScaffold(
-      title: '今日任务',
+      title: '个人任务',
       headerStyle: SettingsHeaderStyle.nested,
       trailing: _tasks.isNotEmpty || _loadFailed
           ? AppToolbarButton(
@@ -197,7 +192,7 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
           children: [
             if (_loading && _tasks.isEmpty)
               Semantics(
-                label: '正在读取今日任务',
+                label: '正在读取个人任务',
                 child: const Center(
                     child:
                         ActionMark(glyph: ActionGlyph.calendar, running: true)),
@@ -264,11 +259,9 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
 }
 
 class _PersonalTaskSchedulePage extends StatefulWidget {
-  const _PersonalTaskSchedulePage(
-      {required this.schedule, required this.loadModelLabel});
+  const _PersonalTaskSchedulePage({required this.schedule});
 
   final PersonalTaskSchedule schedule;
-  final Future<String?> Function() loadModelLabel;
 
   @override
   State<_PersonalTaskSchedulePage> createState() =>
@@ -283,7 +276,6 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
   TimeOfDay? _time;
   bool _saving = false;
   String? _problem;
-  late Future<String?> _modelLabel = widget.loadModelLabel();
 
   @override
   void dispose() {
@@ -467,71 +459,32 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
                   ),
                 ),
               ),
-              FutureBuilder<String?>(
-                future: _modelLabel,
-                builder: (context, snapshot) {
-                  final waiting =
-                      snapshot.connectionState != ConnectionState.done;
-                  final label = waiting || snapshot.hasError
-                      ? null
-                      : snapshot.data?.trim();
-                  final ready = label?.isNotEmpty == true;
-                  return Padding(
-                    padding: EdgeInsets.only(top: spacing.sm),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_problem case final problem?) ...[
-                          _TaskNotice(message: problem),
-                          SizedBox(height: spacing.sm),
-                        ],
-                        Wrap(
-                          spacing: spacing.xs,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text('执行模型', style: context.captionStyle),
-                            if (waiting)
-                              const ActionMark(
-                                  glyph: ActionGlyph.process, running: true),
-                            Text(
-                              ready
-                                  ? label!
-                                  : waiting
-                                      ? '正在读取'
-                                      : '暂无可用模型',
-                              key: const ValueKey('personal-task-model'),
-                              style:
-                                  context.uiType(14, weight: FontWeight.w600),
-                            ),
-                            if (!waiting && !ready)
-                              TextButton(
-                                onPressed: () => setState(() =>
-                                    _modelLabel = widget.loadModelLabel()),
-                                child: const Text('重试读取'),
-                              ),
-                          ],
-                        ),
-                        SizedBox(height: spacing.sm),
-                        FilledButton(
-                          key: const ValueKey('personal-task-submit'),
-                          onPressed: ready && !_saving ? _submit : null,
-                          child: _saving
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const ActionMark(
-                                        glyph: ActionGlyph.calendar,
-                                        running: true),
-                                    SizedBox(width: spacing.xs),
-                                    const Text('正在安排'),
-                                  ],
-                                )
-                              : const Text('确认安排'),
-                        ),
-                      ],
+              Padding(
+                padding: EdgeInsets.only(top: spacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_problem case final problem?) ...[
+                      _TaskNotice(message: problem),
+                      SizedBox(height: spacing.sm),
+                    ],
+                    FilledButton(
+                      key: const ValueKey('personal-task-submit'),
+                      onPressed: _saving ? null : _submit,
+                      child: _saving
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: spacing.xs,
+                              children: const [
+                                ActionMark(
+                                    glyph: ActionGlyph.calendar, running: true),
+                                Text('正在安排'),
+                              ],
+                            )
+                          : const Text('安排任务'),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
             ],
           ),
@@ -644,7 +597,8 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final spacing = spec.core.spacing;
-    final result = _task.resultGroupId;
+    final result = _task.resultGroupId ??
+        (_task.resultTurnId == null ? null : _task.originGroupId);
     final canCancel = _task.status == PersonalTaskStatus.planned;
     final page = ImmersiveSettingsScaffold(
       title: _task.title,
@@ -678,12 +632,16 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                   SizedBox(height: spacing.xxs),
                   Text('执行窗口截止 ${_formatDateTime(context, _task.expiresAt)}',
                       style: context.captionStyle),
-                  SizedBox(height: spacing.sm),
-                  Text('执行模型 ${_task.model.modelId}',
-                      style: context.uiType(14, color: spec.secondaryText)),
                   if (_task.status == PersonalTaskStatus.failed) ...[
                     SizedBox(height: spacing.xs),
-                    Text('任务未能完成。', style: context.captionStyle),
+                    Text(
+                        switch (_task.failureCode) {
+                          'session_unavailable' => '原对话已不可用。',
+                          'model_unavailable' => '对话模型不可用。',
+                          'execution_timeout' => '任务执行超时。',
+                          _ => '任务未能完成。',
+                        },
+                        style: context.captionStyle),
                   ],
                   if (_error case final message?) ...[
                     SizedBox(height: spacing.sm),
@@ -724,9 +682,8 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                                   },
                                   '未能打开执行会话，请重试。',
                                 ),
-                        child: Text(_task.status == PersonalTaskStatus.completed
-                            ? '打开结果'
-                            : '查看执行会话'),
+                        child: Text(
+                            _task.originGroupId == result ? '查看原对话' : '打开结果'),
                       ),
                   ],
                 ],
@@ -759,6 +716,8 @@ Object _taskState(PersonalTask task) => (
       task.status,
       task.enqueuedAt,
       task.resultGroupId,
+      task.resultTurnId,
+      task.originGroupId,
       task.failureCode,
     );
 

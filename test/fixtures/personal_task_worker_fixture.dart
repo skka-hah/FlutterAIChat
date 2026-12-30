@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
 import 'package:ai_chat/models/agent/planner_tool_option.dart';
+import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/context/planner_context_carrier.dart';
@@ -9,9 +12,11 @@ import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
+import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const fixturePersonalTaskProvider = LlmProviderConfig(
@@ -25,6 +30,7 @@ const fixturePersonalTaskProvider = LlmProviderConfig(
 
 const fixturePersonalTaskPrompt = '整理这条记录：周五交付，周四前完成核对。';
 const fixturePersonalTaskAnswer = '周四前完成核对，周五交付。';
+const fixturePersonalTaskPriorText = '这句话只保留在原会话。';
 
 /// Builds identical synthetic model settings in foreground and worker engines.
 Future<AppSettingsRepository> createPersonalTaskFixtureSettings() async {
@@ -37,11 +43,49 @@ Future<AppSettingsRepository> createPersonalTaskFixtureSettings() async {
   return settings;
 }
 
-/// Captures the approved model through the same settings path as the app.
+/// Captures a standalone plan's former model binding for upgrade coverage.
 Future<TurnModelBinding> bindPersonalTaskFixtureModel(
   AppSettingsRepository settings,
 ) async =>
     TurnModelBinding.capture(await settings.getLlmConfig(), primary: true)!;
+
+/// Builds a completed scheduling step and the local runtime that owns it.
+Future<({int groupId, int turnId, String requestId})>
+    createPersonalTaskFixtureOrigin(
+  DatabaseHelper database, {
+  bool withRuntime = true,
+}) async {
+  final groupId = await database.insertGroup(ChatGroup(title: '原会话'));
+  if (withRuntime) {
+    await database.insertSessionRuntimeConfig(SessionRuntimeConfig(
+      groupId: groupId,
+      providerId: fixturePersonalTaskProvider.id,
+      modelId: fixturePersonalTaskProvider.models.single.id,
+      providerStyle: ChatTurnProviderStyle.openaiResponses,
+    ));
+  }
+  final turnId = await database.insertTurn(ChatTurn(
+    groupId: groupId,
+    status: ChatTurnStatus.completed,
+    userInput: fixturePersonalTaskPriorText,
+  ));
+  await database.insertMessage(
+    ChatMessage(
+      text: fixturePersonalTaskPriorText,
+      role: MessageRole.user,
+      status: MessageStatus.completed,
+    ),
+    groupId,
+  );
+  final stepId = await database.insertTurnStep(ChatTurnStep(
+    turnId: turnId,
+    stepIndex: 1,
+    toolName: CreatePersonalTaskToolHandler.name,
+    toolArgsJson: const {},
+    status: ChatTurnStepStatus.completed,
+  ));
+  return (groupId: groupId, turnId: turnId, requestId: '$turnId:$stepId');
+}
 
 /// A deterministic planner that records the capabilities exposed by the harness.
 class PersonalTaskFixtureModel extends BaseLLM {
@@ -63,7 +107,8 @@ class PersonalTaskFixtureModel extends BaseLLM {
   Map<String, dynamic> get config => const {};
 
   @override
-  String getModelName(ChatConfig config) => 'fixture-planner';
+  String getModelName(ChatConfig config) =>
+      config.runtimeConfigOverride?.model ?? 'fixture-planner';
 
   @override
   Future<String> summarizeConversation(List<ChatMessage> messages) =>

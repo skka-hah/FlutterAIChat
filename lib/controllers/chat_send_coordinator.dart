@@ -1048,6 +1048,18 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     }
   }
 
+  /// Releases normal chat inputs submitted while a scheduled task owned it.
+  Future<void> resumeQueuedAfterScheduledTask(int groupId) async {
+    final group = await _ref.read(databaseProvider).getGroupById(groupId);
+    if (group?.isLocal != true) return;
+    await _startQueuedNextTurnIfNeeded(
+      groupId: groupId,
+      runtime: null,
+      prompt: null,
+      scheduleAutoSummary: () => _onTurnCompleted?.call(groupId),
+    );
+  }
+
   Future<void> _startQueuedNextTurnIfNeeded({
     required int groupId,
     required SessionRuntimeConfig? runtime,

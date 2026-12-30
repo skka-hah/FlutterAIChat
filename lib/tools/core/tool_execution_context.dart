@@ -58,7 +58,7 @@ class ToolExecutionContext {
   /// Approval carried by the owning turn's explicit confirmation resume.
   final bool explicitlyConfirmed;
 
-  /// Stable identity of the persisted turn and step for an approved action.
+  /// Stable identity of the persisted local turn and tool step.
   final String? callId;
 
   ToolExecutionContext({

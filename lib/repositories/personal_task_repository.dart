@@ -9,29 +9,42 @@ import '../models/chat_message.dart';
 import '../models/chat_turn.dart';
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/personal_task.dart';
+import '../models/session/session_runtime_config.dart';
 import '../models/session/turn_model_binding.dart';
 import '../services/session_runtime_marker_service.dart';
 
-/// Persists approved task plans and their one-time execution outcomes.
+/// Persists task plans and their one-time execution outcomes.
 class PersonalTaskRepository {
   PersonalTaskRepository(this._database);
 
   static const _table = 'personal_tasks';
   static const _matchingState = 'id = ? AND revision = ? AND status = ?';
+  static const _selectTask = '''
+    SELECT task.*, owner.id AS origin_group_id FROM personal_tasks task
+    LEFT JOIN chat_turns origin ON origin.id = CAST(task.request_key AS INTEGER)
+    LEFT JOIN chat_turn_steps source ON source.id = CAST(
+      substr(task.request_key, instr(task.request_key, ':') + 1) AS INTEGER)
+      AND source.turn_id = origin.id AND source.tool_name = 'create_personal_task'
+      AND task.request_key = origin.id || ':' || source.id
+    LEFT JOIN chat_groups owner ON owner.id = origin.group_id
+      AND source.id IS NOT NULL AND owner.backend_id = '$localAgentBackendId'
+      AND owner.backend_session_id IS NULL
+  ''';
   static const _failureCodes = {
     'work_interrupted',
     'model_unavailable',
+    'session_unavailable',
     'execution_failed',
     'execution_timeout',
   };
 
   final DatabaseHelper _database;
 
-  /// Saves the confirmed plan before it is passed to the platform scheduler.
+  /// Saves the plan before it is passed to the platform scheduler.
   Future<PersonalTask> plan({
     required String title,
     required String prompt,
-    required TurnModelBinding model,
+    TurnModelBinding? model,
     required DateTime runAt,
     required DateTime expiresAt,
     String? requestId,
@@ -48,7 +61,7 @@ class PersonalTaskRepository {
       'revision': 1,
       'title': title,
       'prompt': prompt,
-      'model_json': jsonEncode(model.toJson()),
+      'model_json': jsonEncode(model?.toJson()),
       'run_at': runAt.millisecondsSinceEpoch,
       'expires_at': expiresAt.millisecondsSinceEpoch,
       'status': PersonalTaskStatus.planned.name,
@@ -64,12 +77,12 @@ class PersonalTaskRepository {
         final saved = existing.single;
         if (['title', 'prompt', 'model_json', 'run_at', 'expires_at']
             .any((key) => saved[key] != row[key])) {
-          throw StateError('The approved task has already been saved');
+          throw StateError('A plan for this tool step has already been saved');
         }
         return _readTask(saved);
       }
       if (canCreate?.call() == false) {
-        throw StateError('The approving execution is no longer active');
+        throw StateError('The scheduling execution is no longer active');
       }
       final id = await tx.insert(_table, {...row, 'request_key': requestId});
       return _readTask({...row, 'id': id});
@@ -98,20 +111,88 @@ class PersonalTaskRepository {
 
   Future<List<PersonalTask>> _readStatuses(
       DatabaseExecutor database, int now) async {
-    final rows = await database.query(_table, orderBy: 'run_at ASC, id ASC');
-    return rows
-        .map((row) => _readTask(
-              row['status'] == PersonalTaskStatus.planned.name &&
-                      (row['expires_at'] as int) <= now
-                  ? {...row, 'status': PersonalTaskStatus.expired.name}
-                  : row,
-            ))
-        .toList(growable: false);
+    final rows = await database.rawQuery(
+      '$_selectTask ORDER BY task.run_at ASC, task.id ASC',
+    );
+    return rows.map((row) => _readTask(row, now: now)).toList(growable: false);
   }
 
   /// Reads one task without advancing its state.
   Future<PersonalTask?> get(int id) async =>
       _find(await _database.database, id);
+
+  /// Reads a task only through the local conversation step that created it.
+  Future<PersonalTask?> getForChat({
+    required int groupId,
+    required int taskId,
+    required int turnId,
+    required int stepId,
+  }) async {
+    final row = await _findChatRow(
+        await _database.database, groupId, taskId, turnId, stepId);
+    if (row == null) return null;
+    return _readTask(row, now: DateTime.now().millisecondsSinceEpoch);
+  }
+
+  /// Replaces the plan only if its current revision is still unclaimed.
+  Future<PersonalTask> reviseForChat({
+    required int groupId,
+    required int taskId,
+    required int turnId,
+    required int stepId,
+    required int revision,
+    required String title,
+    required String prompt,
+    required DateTime runAt,
+    required DateTime expiresAt,
+    required bool Function() canEdit,
+  }) async {
+    final db = await _database.database;
+    return db.transaction((tx) async {
+      final row = await _findChatRow(tx, groupId, taskId, turnId, stepId);
+      if (row == null || row['revision'] != revision) {
+        throw PersonalTaskEditFailure.stale;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final current = _readTask(row, now: now);
+      if (!current.canEdit || !canEdit()) throw PersonalTaskEditFailure.stale;
+
+      final start = runAt.millisecondsSinceEpoch;
+      final sameStart = row['run_at'] == start;
+      if (sameStart && current.status == PersonalTaskStatus.expired) {
+        throw PersonalTaskEditFailure.expired;
+      }
+      if (!sameStart && start <= now) throw PersonalTaskEditFailure.invalidTime;
+
+      final values = {
+        'title': title,
+        'prompt': prompt,
+        'run_at': start,
+        'expires_at':
+            sameStart ? row['expires_at'] : expiresAt.millisecondsSinceEpoch,
+      };
+      if (values.entries.every((entry) => row[entry.key] == entry.value)) {
+        return current;
+      }
+      final replacement = {
+        ...values,
+        'revision': revision + 1,
+        'status': PersonalTaskStatus.planned.name,
+        'enqueued_at': null,
+      };
+      await tx.update(
+        _table,
+        replacement,
+        where: _matchingState,
+        whereArgs: [taskId, revision, row['status']],
+      );
+      return _readTask({...row, ...replacement});
+    });
+  }
+
+  /// Loads the source conversation's selected model at execution time.
+  Future<SessionRuntimeConfig?> loadOriginRuntime(int groupId) =>
+      _database.getSessionRuntimeConfigByGroup(groupId);
 
   /// Returns only the identities of unacknowledged, unexpired plans.
   /// The caller must recheck each revision before handing it to the host.
@@ -158,21 +239,60 @@ class PersonalTaskRepository {
     final timestamp = now.millisecondsSinceEpoch;
     final matchingPlan = [id, revision, PersonalTaskStatus.planned.name];
     return db.transaction((tx) async {
-      final count = await tx.update(
-        _table,
-        {'status': PersonalTaskStatus.running.name},
-        where: '$_matchingState AND run_at <= ? AND expires_at > ?',
-        whereArgs: [...matchingPlan, timestamp, timestamp],
-      );
-      if (count == 1) return _find(tx, id);
       await tx.update(
         _table,
         {'status': PersonalTaskStatus.expired.name},
         where: '$_matchingState AND expires_at <= ?',
         whereArgs: [...matchingPlan, timestamp],
       );
-      return null;
+      final task = await _find(tx, id);
+      if (task == null ||
+          task.revision != revision ||
+          task.status != PersonalTaskStatus.planned ||
+          task.runAt.isAfter(now)) {
+        return null;
+      }
+      final groupId = task.originGroupId;
+      if (task.fromChat && groupId == null) {
+        await tx.update(
+          _table,
+          {
+            'status': PersonalTaskStatus.failed.name,
+            'failure_code': 'session_unavailable'
+          },
+          where: _matchingState,
+          whereArgs: matchingPlan,
+        );
+        return null;
+      }
+      if (groupId != null && await _isOriginBusy(tx, groupId)) return null;
+      await tx.update(
+        _table,
+        {'status': PersonalTaskStatus.running.name},
+        where: _matchingState,
+        whereArgs: matchingPlan,
+      );
+      return _find(tx, id);
     });
+  }
+
+  Future<bool> _isOriginBusy(DatabaseExecutor db, int groupId) async {
+    final turns = await db.query('chat_turns',
+        columns: ['id'],
+        where: 'group_id = ? AND status IN (?, ?, ?)',
+        whereArgs: [
+          groupId,
+          ChatTurnStatus.running.name,
+          ChatTurnStatus.awaitingToolConfirmation.name,
+          ChatTurnStatus.awaitingUserInteraction.name
+        ],
+        limit: 1);
+    if (turns.isNotEmpty) return true;
+    final tasks = await db.rawQuery('''
+      SELECT id FROM ($_selectTask)
+      WHERE origin_group_id = ? AND status = ? LIMIT 1
+    ''', [groupId, PersonalTaskStatus.running.name]);
+    return tasks.isNotEmpty;
   }
 
   /// Cancels an unclaimed plan without affecting a running attempt.
@@ -192,19 +312,22 @@ class PersonalTaskRepository {
         failureCode: _failureCodes.contains(code) ? code : 'execution_failed',
       );
 
-  /// Publishes a completed attempt as a regular local conversation atomically.
+  /// Publishes the completed turn to its local conversation atomically.
   Future<bool> complete(
     int id,
     int revision, {
     required ChatTurn turn,
     required List<ChatEvent> events,
+    TurnModelBinding? model,
+    bool Function()? canPublish,
   }) async {
     final db = await _database.database;
     return db.transaction((tx) async {
       final task = await _find(tx, id);
       if (task == null ||
           task.revision != revision ||
-          task.status != PersonalTaskStatus.running) {
+          task.status != PersonalTaskStatus.running ||
+          (task.fromChat && task.originGroupId == null)) {
         return false;
       }
 
@@ -221,8 +344,10 @@ class PersonalTaskRepository {
           )
           .singleOrNull;
       final text = turn.finalResponseText;
+      final modelBinding = model ?? task.model;
       if (turn.status != ChatTurnStatus.completed ||
           turn.userInput != task.prompt ||
+          modelBinding == null ||
           input == null ||
           input.content != task.prompt ||
           answer == null ||
@@ -236,14 +361,32 @@ class PersonalTaskRepository {
         return false;
       }
 
-      final groupId = await tx.insert(
-        'chat_groups',
-        ChatGroup(
-          title: task.title,
-          createdAt: turn.createdAt,
-          lastMessageAt: answer.createdAt,
-        ).toMap(),
-      );
+      final origin = task.originGroupId;
+      var publishedAt = answer.createdAt;
+      if (origin != null) {
+        final latest = await tx.query('messages',
+            columns: ['timestamp'],
+            where: 'group_id = ?',
+            whereArgs: [origin],
+            orderBy: 'timestamp DESC, id DESC',
+            limit: 1);
+        final latestTimestamp = latest.firstOrNull?['timestamp'] as int?;
+        publishedAt = DateTime.now();
+        if (latestTimestamp != null &&
+            latestTimestamp > publishedAt.millisecondsSinceEpoch) {
+          publishedAt = DateTime.fromMillisecondsSinceEpoch(latestTimestamp);
+        }
+      }
+      if (canPublish?.call() == false) return false;
+      final groupId = origin ??
+          await tx.insert(
+            'chat_groups',
+            ChatGroup(
+              title: task.title,
+              createdAt: turn.createdAt,
+              lastMessageAt: answer.createdAt,
+            ).toMap(),
+          );
       final turnId = await _database.insertTurn(
         ChatTurn(
           groupId: groupId,
@@ -252,19 +395,19 @@ class PersonalTaskRepository {
           goalSummary: turn.goalSummary,
           iterationCount: turn.iterationCount,
           toolCallCount: turn.toolCallCount,
-          providerStyle: task.model.style.toChatTurnProviderStyle(),
-          modelName: task.model.modelId,
+          providerStyle: modelBinding.style.toChatTurnProviderStyle(),
+          modelName: modelBinding.modelId,
           providerStateJson: {
             ...?turn.providerStateJson,
             SessionRuntimeMarkerService.runtimeContextKey: {
-              TurnModelBinding.key: {'primary': task.model.toJson()},
+              TurnModelBinding.key: {'primary': modelBinding.toJson()},
             },
           },
           finalResponseText: text,
           stopReason: turn.stopReason,
-          createdAt: turn.createdAt,
-          updatedAt: turn.updatedAt,
-          completedAt: turn.completedAt,
+          createdAt: origin == null ? turn.createdAt : publishedAt,
+          updatedAt: origin == null ? turn.updatedAt : publishedAt,
+          completedAt: origin == null ? turn.completedAt : publishedAt,
         ),
         transaction: tx,
       );
@@ -272,8 +415,15 @@ class PersonalTaskRepository {
         ...ChatMessage(
           text: task.prompt,
           role: MessageRole.user,
-          timestamp: input.createdAt,
+          timestamp: origin == null ? input.createdAt : publishedAt,
           status: MessageStatus.completed,
+          payloadJson: origin == null
+              ? null
+              : {
+                  'agentTurnId': turnId,
+                  'personalTaskId': task.id,
+                  'personalTaskTitle': task.title,
+                },
         ).toMap(),
         'group_id': groupId,
       });
@@ -281,7 +431,7 @@ class PersonalTaskRepository {
         ...ChatMessage(
           text: text,
           role: MessageRole.assistant,
-          timestamp: answer.createdAt,
+          timestamp: publishedAt,
           status: MessageStatus.completed,
           payloadJson: {
             'agentTurnId': turnId,
@@ -310,17 +460,28 @@ class PersonalTaskRepository {
             status: event.status,
             content: event.content,
             payloadJson: payload.isEmpty ? null : payload,
-            createdAt: event.createdAt,
+            createdAt: origin == null ? event.createdAt : publishedAt,
           ).toMap(),
         );
       }
       await batch.commit(noResult: true);
 
+      if (origin != null) {
+        await tx.update(
+            'chat_groups',
+            {
+              'last_message_at': publishedAt.millisecondsSinceEpoch,
+            },
+            where: 'id = ?',
+            whereArgs: [groupId]);
+      }
+
       await tx.update(
         _table,
         {
           'status': PersonalTaskStatus.completed.name,
-          'result_group_id': groupId,
+          'result_group_id': origin == null ? groupId : null,
+          'result_turn_id': turnId,
         },
         where: 'id = ?',
         whereArgs: [id],
@@ -347,17 +508,44 @@ class PersonalTaskRepository {
   }
 
   Future<PersonalTask?> _find(DatabaseExecutor db, int id) async {
-    final rows = await db.query(_table, where: 'id = ?', whereArgs: [id]);
+    final rows = await db.rawQuery('$_selectTask WHERE task.id = ?', [id]);
     return rows.isEmpty ? null : _readTask(rows.single);
   }
 
-  PersonalTask _readTask(Map<String, Object?> row) {
-    final model =
-        TurnModelBinding.fromJson(jsonDecode(row['model_json'] as String));
-    if (model == null) {
+  Future<Map<String, Object?>?> _findChatRow(DatabaseExecutor db, int groupId,
+      int taskId, int turnId, int stepId) async {
+    final rows = await db.rawQuery('''
+      SELECT task.*, chat.id AS origin_group_id FROM personal_tasks task
+      JOIN chat_turn_steps step ON step.id = ? AND step.turn_id = ?
+      JOIN chat_turns turn ON turn.id = step.turn_id
+      JOIN chat_groups chat ON chat.id = turn.group_id
+      WHERE task.id = ? AND task.request_key = ?
+        AND step.tool_name = 'create_personal_task'
+        AND chat.id = ? AND chat.backend_id = ? AND chat.backend_session_id IS NULL
+    ''', [
+      stepId,
+      turnId,
+      taskId,
+      '$turnId:$stepId',
+      groupId,
+      localAgentBackendId
+    ]);
+    return rows.singleOrNull;
+  }
+
+  PersonalTask _readTask(Map<String, Object?> row, {int? now}) {
+    final rawModel = jsonDecode(row['model_json'] as String);
+    final model = TurnModelBinding.fromJson(rawModel);
+    if (rawModel != null && model == null) {
       throw const FormatException('Invalid personal task model');
     }
     final enqueuedAt = row['enqueued_at'] as int?;
+    var status = PersonalTaskStatus.values.byName(row['status'] as String);
+    if (now != null &&
+        status == PersonalTaskStatus.planned &&
+        (row['expires_at'] as int) <= now) {
+      status = PersonalTaskStatus.expired;
+    }
     return PersonalTask(
       id: row['id'] as int,
       revision: row['revision'] as int,
@@ -366,11 +554,14 @@ class PersonalTaskRepository {
       model: model,
       runAt: DateTime.fromMillisecondsSinceEpoch(row['run_at'] as int),
       expiresAt: DateTime.fromMillisecondsSinceEpoch(row['expires_at'] as int),
-      status: PersonalTaskStatus.values.byName(row['status'] as String),
+      status: status,
       enqueuedAt: enqueuedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(enqueuedAt),
       resultGroupId: row['result_group_id'] as int?,
+      resultTurnId: row['result_turn_id'] as int?,
+      originGroupId: row['origin_group_id'] as int?,
+      fromChat: row['request_key'] != null,
       failureCode: row['failure_code'] as String?,
     );
   }

@@ -307,27 +307,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _openPersonalTasks() async {
     final service = PersonalTaskService(
       repository: PersonalTaskRepository(DatabaseHelper()),
-      settings: ref.read(appSettingsRepositoryProvider),
     );
-    PersonalTaskModelChoice? modelChoice;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => PersonalTasksPage(
         load: service.load,
         readStatuses: service.readStatuses,
-        loadModelLabel: () async {
-          modelChoice = await service.modelChoice();
-          return modelChoice?.label;
-        },
-        schedule: ({required title, required prompt, required runAt}) {
-          final confirmed = modelChoice;
-          if (confirmed == null) throw StateError('请先配置任务使用的模型');
-          return service.schedule(
-            title: title,
-            prompt: prompt,
-            runAt: runAt,
-            model: confirmed.binding,
-          );
-        },
+        schedule: service.schedule,
         cancel: service.cancel,
         openResult: _openPersonalTaskResult,
       ),

@@ -19,9 +19,7 @@ const _cancel = ValueKey('personal-task-cancel');
 const _openResult = ValueKey('personal-task-open-result');
 
 void main() {
-  testWidgets('needs a confirmed date, time and model before scheduling',
-      (tester) async {
-    final lookup = Completer<String?>();
+  testWidgets('needs a date and time before scheduling', (tester) async {
     final tasks = <PersonalTask>[];
     var attempts = 0;
     DateTime? expectedRunAt;
@@ -29,7 +27,6 @@ void main() {
     await _open(
       tester,
       load: () async => tasks.toList(),
-      loadModelLabel: () => lookup.future,
       schedule: ({required title, required prompt, required runAt}) async {
         attempts++;
         expect(title, '整理资料');
@@ -49,12 +46,7 @@ void main() {
     await tester.tap(find.byKey(_add));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(_submitButton(tester).onPressed, isNull);
-    expect(find.text('正在读取'), findsOneWidget);
-
-    lookup.complete('测试供应商 · 测试模型');
-    await tester.pumpAndSettle();
-    expect(find.text('测试供应商 · 测试模型'), findsOneWidget);
+    expect(find.text('执行模型'), findsNothing);
     await tester.enterText(find.byKey(_title), ' 整理资料 ');
     await tester.enterText(find.byKey(_prompt), '  写三条笔记\n保留原始段落  ');
     await tester.tap(find.byKey(_submit));
@@ -73,7 +65,7 @@ void main() {
     await tester.tap(find.byKey(_submit));
     await tester.pumpAndSettle();
     expect(attempts, 1);
-    expect(find.text('今日任务'), findsOneWidget);
+    expect(find.text('个人任务'), findsOneWidget);
     expect(find.text('之后'), findsOneWidget);
     expect(find.text('整理资料'), findsOneWidget);
   });
@@ -137,7 +129,7 @@ void main() {
     expect(find.text('已取消'), findsOneWidget);
     expect(find.byKey(_cancel), findsNothing);
     await _tapAndSettle(tester, find.byTooltip('返回'));
-    expect(find.text('今日任务'), findsOneWidget);
+    expect(find.text('个人任务'), findsOneWidget);
     expect(find.text('已取消'), findsOneWidget);
   });
 
@@ -245,7 +237,6 @@ Future<void> _open(
   PersonalTaskSchedule? schedule,
   Future<void> Function(PersonalTask)? cancel,
   Future<void> Function(int)? openResult,
-  Future<String?> Function()? loadModelLabel,
 }) async {
   await tester.binding.setSurfaceSize(const Size(390, 844));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -259,7 +250,6 @@ Future<void> _open(
               fail('Unexpected schedule'),
       cancel: cancel ?? (_) async => fail('Unexpected cancel'),
       openResult: openResult ?? (_) async => fail('Unexpected result open'),
-      loadModelLabel: loadModelLabel ?? () async => '测试模型',
     ),
   ));
   await tester.pumpAndSettle();

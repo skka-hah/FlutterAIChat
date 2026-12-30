@@ -64,3 +64,24 @@
 - 桌面端 GPT-6 Luna 的个人任务真实模型对照因上游请求超时停止。实际任务的锁屏、系统唤起、重启后补调度和执行窗口仍需真机验收。
 - 真机验证了首次创建、目录打开和重开持久化。显式替换及归属拒绝由定向工具测试覆盖。[应用工具测试](../../test/tools/handlers/create_application_tools_test.dart)
 - 本轮真机结果限于 Standard 的小米 14。iOS PDF 读取时发送、手机真实后台通知和设置覆盖后返回、系统回收恢复、Labs 和其他 Android 机型仍需设备复验。
+
+## 续验
+
+- 小米平板 23046RP50C 的 Android Standard 使用隔离的生图配置，真机复现新增第二个模型后工具可见性和执行策略失效。显式选回原模型即恢复。编辑返回的隐藏筛选也在真机复现。未调用真实生图接口。[生图解析](../../lib/services/image_generation_config_resolver.dart)
+- 同一平板安装正式 Labs Debug，空载荷冷启动和端内 DSH 未配置边界通过。端内恢复的构建依赖中，锁定的 SQLite、Node 和 OpenSSL 下载地址返回 HTTP 404，因此未运行端内恢复用例。[端内 DSH 验证](../superpowers/plans/2026-11-28-dsh-android-host-plan.md)
+- iPhone Air 可启动已有 AIChat。当前签名团队的 iOS 开发描述文件缺失，Wi-Fi 验收环境也没有可用的触控自动化连接。实际合成 PDF 经 macOS PDFKit 提取后，iOS 通道替身复现读取未完成时发送零附件，晚到的 PDF 进入下一份草稿。[平台输入](../../lib/services/attachments/mobile_input.dart)
+- 小米 14 的 Standard 正式入口用真实 GPT-6 Luna 完成一次计划。系统在计划时间后约 0.04 秒领取，约 3 秒后写回完成，应用当时仍在前台。另一次在系统接单后、计划时间前回收进程。JobScheduler 任务保留且条件满足，MIUI 明确拒绝启动 WorkManager 的 `SystemJobService`。该机的自然冷唤起、系统通知点击和实际阅读位置仍待复测。[个人任务执行边界](../superpowers/plans/2026-12-29-personal-task-android-pilot.md)
+
+## 多项个人任务与本机时间
+
+- 正式 Standard 从聊天发出一条包含两项任务的自然请求。GPT-6 Luna 在收到 `2026-12-30T12:04:48+08:00` 的设备时钟后将五分钟后换算为 `12:09:48`，将明天本机时间下午三点换算为 `2026-12-31 15:00`。本次模型分两次提出计划，使用当时的审批入口。测试计划已取消。[会话运行时上下文](../architecture/session-context-management.md)
+
+## 个人任务直接排程和原对话执行
+
+- 小米 14 的 Standard 正式入口在一次自然请求中收到两条任务。模型在相应规划轮收到本机时间 `12:34:00+08:00`，直接安排当天 `12:39` 和次日 `15:00`，没有中途确认。两张只读卡分别对应系统接单回执。测试中的两项未来计划已取消。
+- 在同一手机用 GPT-6 Luna 安排立即执行的单次交接任务。原对话先结束创建请求，WorkManager 随后领取任务。模型执行约 3 秒。原对话出现带「个人任务」标记的任务正文和两行交接结果，任务卡显示「已完成」。SQLite 核对执行轮次与原请求的会话 ID 一致，模型为原会话的 GPT-6 Luna，计划本身未绑定模型。
+- 小米平板 23046RP50C 的 Standard 集成用例使用隔离数据库和模型替身。应用处于暂停状态，真实 WorkManager 在计划时间后约 2.2 秒领取任务，约 0.4 秒写入原对话。核对原消息、任务输入、回答和输入事件的消息关联。[Android 后台验收](../../integration_test/personal_task_android_runtime_test.dart)
+- 小米 14 的同一后台用例中，JobScheduler 显示作业满足条件但处于冻结状态。重新打开应用后才领取，SQLite 确认原对话追加成功。该机型的自然后台唤起仍受待机策略影响。
+- 界面回归覆盖任务正文优先、编辑与取消、同一和多个会话的任务归属、已领取任务切换为只读，以及两套主题下的文字对比度、键盘和保存按钮。[弹窗与任务卡回归](../../test/widgets/personal_task_result_card_test.dart)
+- 同一真实模型的普通问答对照直接返回两行交接内容，工具调用为零。全量离线回归 2798 项通过、1 项跳过。静态分析无错误和警告，有 131 条既有提示。Standard 导入图覆盖 591 个 Dart 文件。
+- 小米平板的聊天集成用例通过，覆盖两组会话各两项任务、改期使旧版本无法领取、执行时改用原对话的新模型、原对话追加结果和跟进排队。用例将跨会话操作的等待放在模拟回执之后，系统回执超时由调度恢复专项覆盖。[聊天集成验收](../../integration_test/chat_creation_approval_test.dart)
