@@ -2,22 +2,116 @@ import 'dart:async';
 
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_workflow_card.dart';
 import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
+import 'package:ai_chat/widgets/debug/interaction_samples.dart';
+import 'package:ai_chat/widgets/shared/app_choice_group.dart';
 import 'package:ai_chat/widgets/tool_renderers/research_tool_card_shell.dart';
 import 'package:flutter/material.dart';
 
-/// Lightweight debug lab for the running-state components touched in this task.
+/// Local-only component previews. The debug route never dispatches a chat task.
 class ComponentMotionDebugPage extends StatefulWidget {
   const ComponentMotionDebugPage({super.key});
 
   @override
   State<ComponentMotionDebugPage> createState() =>
       _ComponentMotionDebugPageState();
+}
+
+enum _Section { runtime, task, controls }
+
+class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
+  _Section _section = _Section.runtime;
+  bool _reduce = false;
+  int _replay = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = Theme.of(context).extension<AppThemeSpec>()!;
+    final gap = spec.core.spacing;
+    final systemReduce = MediaQuery.disableAnimationsOf(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('组件与动效调试'),
+        actions: [
+          IconButton(
+            tooltip: '重播当前示例',
+            onPressed: () => setState(() => _replay++),
+            icon: const Icon(Icons.replay_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(disableAnimations: systemReduce || _reduce),
+              child: Column(children: [
+                AppChoiceGroup<_Section>(
+                  tabs: true,
+                  value: _section,
+                  options: const {
+                    _Section.runtime: '运行反馈',
+                    _Section.task: '任务交互',
+                    _Section.controls: '基础组件',
+                  },
+                  onChanged: (value) => setState(() => _section = value),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    key: ValueKey((_section, _replay)),
+                    padding:
+                        EdgeInsets.fromLTRB(gap.lg, gap.xs, gap.lg, gap.xl),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(children: [
+                          Expanded(
+                              child: Text('本地示例', style: context.captionStyle)),
+                          FilterChip(
+                            label: Text(systemReduce ? '系统已减动' : '减少动态效果'),
+                            selected: systemReduce || _reduce,
+                            onSelected: systemReduce
+                                ? null
+                                : (value) => setState(() => _reduce = value),
+                          ),
+                        ]),
+                        SizedBox(height: gap.md),
+                        // Unmount inactive examples to stop timers and preview WebViews.
+                        switch (_section) {
+                          _Section.runtime => const _RuntimeSamples(),
+                          _Section.task => const TaskInteractionSample(),
+                          _Section.controls => const ControlSamples(),
+                        },
+                      ],
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RuntimeSamples extends StatefulWidget {
+  const _RuntimeSamples();
+
+  @override
+  State<_RuntimeSamples> createState() => _RuntimeSamplesState();
 }
 
 enum _StatusScene {
@@ -51,7 +145,7 @@ enum _ArtifactScenario {
   final String label;
 }
 
-class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
+class _RuntimeSamplesState extends State<_RuntimeSamples> {
   bool _statusRunning = true;
   bool _useLongStatusText = false;
   _StatusScene _statusScene = _StatusScene.planning;
@@ -82,47 +176,14 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('组件与动效调试'),
-      ),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.all(spacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildIntroCard(colors, spacing, radius),
-            SizedBox(height: spacing.lg),
-            _buildStatusSection(colors, spacing, radius),
-            SizedBox(height: spacing.lg),
-            _buildWorkflowSection(colors, spacing, radius),
-            SizedBox(height: spacing.lg),
-            _buildArtifactSection(colors, spacing, radius),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildIntroCard(
-    AppThemeSpec colors,
-    AppSpacing spacing,
-    AppRadius radius,
-  ) {
-    return Container(
-      padding: EdgeInsets.all(spacing.md),
-      decoration: BoxDecoration(
-        color: colors.assistantSurface,
-        borderRadius: BorderRadius.circular(radius.lg),
-        border: Border.all(color: colors.divider),
-      ),
-      child: Text(
-        '这个页面只展示本轮涉及的运行态组件，方便直接看状态提示、卡片刀光和 artifact loading。',
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colors.secondaryText,
-              height: 1.45,
-            ),
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: spacing.lg,
+      children: [
+        _buildStatusSection(colors, spacing, radius),
+        _buildWorkflowSection(colors, spacing, radius),
+        _buildArtifactSection(colors, spacing, radius),
+      ],
     );
   }
 

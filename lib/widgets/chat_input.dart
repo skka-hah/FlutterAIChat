@@ -33,9 +33,9 @@ import '../utils/logger.dart';
 import 'chat_follow_up_strip.dart';
 import 'chat_input_attachment_strip.dart';
 import 'chat_photo_sheet.dart';
+import 'composer_primary_button.dart';
 import 'composer_voice_button.dart';
 import 'interaction/pending_decisions.dart';
-import 'shared/app_animated_icon.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_chat_icons.dart';
 
@@ -954,7 +954,6 @@ class _ChatInputState extends ConsumerState<ChatInput>
 
     final showPlus = canAttach || moreActions;
     final primaryEnabled = showStop ? readyForStop : canSend;
-    final primary = showStop ? AppChatIcon.stop : AppChatIcon.send;
     final showPrimary = hasDraft || showStop;
     final bar = Row(
       key: const ValueKey('chat-input-bottom-bar'),
@@ -986,50 +985,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
               quiet: expanded || showStop,
               onPressed: toggleDictation),
         if (showPrimary)
-          Tooltip(
-            message: primary.label,
-            child: AppPressFeedback(
-              enabled: primaryEnabled,
-              child: SizedBox.square(
-                dimension: 44,
-                child: FilledButton(
-                  key: const ValueKey('chat-input-send-button'),
-                  style: FilledButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size.square(36),
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                      shape: const CircleBorder(),
-                      backgroundColor: Colors.transparent,
-                      disabledBackgroundColor: Colors.transparent,
-                      elevation: 0,
-                      foregroundColor: colors.semantic.text.inverse),
-                  onPressed: primaryEnabled ? activatePrimary : null,
-                  child: AnimatedContainer(
-                    duration: duration,
-                    curve: motion.easeOut,
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: !primaryEnabled
-                            ? colors.secondaryText.withValues(alpha: .45)
-                            : showStop
-                                ? colors.primaryText
-                                : colors.workflowRunning),
-                    alignment: Alignment.center,
-                    child: AppAnimatedIcon(
-                      value: primary,
-                      size: primary.size,
-                      child: Icon(primary.icon,
-                          key: ValueKey(
-                              showStop ? 'chat-input-stop-icon' : '发送消息'),
-                          color: colors.semantic.text.inverse,
-                          size: primary.size),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          ComposerPrimaryButton(
+            showStop: showStop,
+            onPressed: primaryEnabled ? activatePrimary : null,
           ),
       ],
     );

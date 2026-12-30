@@ -31,6 +31,20 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 - 展示字体适用于新对话问候等少量关键标题。首页用 `AppTypography.welcomeStyle`。保留真实文字、标题语义和系统字号，文字颜色随主题。按钮、设置与长文继续使用各自的常规字体。扩展展示文案时检查字体子集覆盖范围、授权和回退。
 - `lib/widgets/shared/` 的共享控件只收数据和回调。会话、权限、路由、模型和任务调度交给对应页面、provider 或 controller。系统 Liquid Glass 仅用于支持它的 iOS 浮动导航，内容保持可读实底。
 
+## 按交互选共享组件
+
+从用户要完成的动作出发，先查已有组件。沿用 shadcn/ui 的组合方式，按需要提供图形、正文、状态和操作。只有业务页面知道当前对象、草稿和异步结果。状态相同的重建不得重播动效，换对象时不能沿用上一项的回调。
+
+| 场景与参考 | Flutter 实现与使用边界 |
+| --- | --- |
+| [Item](https://ui.shadcn.com/docs/components/base/item) 目录行 | [AppItem](../../../lib/widgets/shared/app_item.dart) 组合名称、摘要、状态和可选图形。可打开时才显示默认箭头，独立操作占用尾部，避免重叠热区。 |
+| [Field](https://ui.shadcn.com/docs/components/base/field) 表单 | [AppField、AppTextInputField、AppTextArea](../../../lib/widgets/shared/app_fields.dart) 共用可见标签，读屏只读一次。多行编辑保留选择、输入法组合和光标，错误就地替换帮助文字，保存时可只读。 |
+| [Collapsible](https://ui.shadcn.com/docs/components/base/collapsible) 行内详情 | [AppCollapsible](../../../lib/widgets/shared/app_collapsible.dart) 由页面按条目控制开合。标题和箭头一起响应，正文支持独立交互。隐藏后还要保留的草稿放在外层。 |
+| [Button](https://ui.shadcn.com/docs/components/button) 提交及状态 | [AppAsyncButton](../../../lib/widgets/shared/app_async_button.dart) 区分可用、禁用与执行中。用 [AppStatusIndicator](../../../lib/widgets/shared/app_status_indicator.dart) 表示阶段，用 [AppAnimatedIcon](../../../lib/widgets/shared/app_animated_icon.dart) 原位切换动作。操作方负责防重和处理结果。 |
+| 加载、空态与失败 | [AppSkeleton](../../../lib/widgets/shared/app_skeleton.dart) 只预留内容位置，另配一个可见进度。[AppEmpty](../../../lib/widgets/shared/app_empty.dart) 区分首次使用和无匹配结果。[AppAlert](../../../lib/widgets/shared/app_alert.dart) 显示安全的错误说明和可选重试。保留搜索条件、草稿与可用内容。 |
+| Tabs、Toggle Group 与 Command | 同级浏览用 [AppChoiceGroup](../../../lib/widgets/shared/app_choice_group.dart) 的 `tabs` 样式，频繁切换的单选筛选用默认样式。输入补全用 [AppCommand](../../../lib/widgets/shared/app_command.dart)，命令与选值遵循[锚定菜单](references/anchored-menus.md)。 |
+| Carousel 与非模态面板 | [AppCarousel](../../../lib/widgets/shared/app_carousel.dart) 负责懒加载分页与方向键。图片放大时把手势交还给图片。使用 [AppDragToCollapse](../../../lib/widgets/shared/app_drag_to_collapse.dart) 包裹面板，只让标题区的手柄发起拖动，正文可滚动，移动中隔离业务按钮。 |
+
 ## 操作与图标
 
 触区至少 44 × 44 逻辑像素，彼此不重叠。视觉尺寸和可点范围分别检查。焦点可见，按下有局部反馈，禁用和等待状态有明确含义。紧凑空间用可识别的单图标，附操作提示和读屏名称。图标不足以表达意图时优先短文字。生成阶段、错误和授权保留必要解释。

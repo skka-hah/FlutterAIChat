@@ -15,6 +15,7 @@
 - 结果回执。确认一条操作只对应一个可辨认的回执，多条结果可分别打开。检查关闭时是否保持原值，保存后是否更新原回执，以及结果已经执行或会话已切换时的编辑限制。使用两套内置主题、常用手机宽度和键盘打开状态核对正文层级、对比度及保存按钮。
 - 审批首屏。打开后先确认主体能直接读到，再核对时间、模型、范围和后果能否扫读。将等权纵列、难以辨认的灰色文案和为查看正文多走一步视为评审问题。用两套内置主题和较大字号复核正文、字段值及说明相对实际背景的对比度，以及编辑后提交是否采用当前值。短正文直接展示，长正文能滚动阅读，不能靠缩小文字或隐藏必要信息换取紧凑。
 - 交互变化。检查正常、按下或拖动、完成或撤销、快速重复操作。对照[动效与加载](motion-design-system.md)检查真实帧、结束后停动与读屏。键盘、焦点、权限、原生材质和媒体行为按平台复核。
+- 可打断动效。用同一对象记录起始、中间与结束帧。在中间帧刷新、反向、改为减动再恢复，检查没有倒退、重播或过期回调。拖动时比较手指和手柄的实际位移，覆盖轻拉回位、快速反向、取消和双指按住确认后下拉。不能出现授权或提交。循环反馈至少对比两个不同时刻的真实帧，终态、等待和减动时确认停动。
 - 先运行与变更相关的格式化、分析和行为测试。尽可能提供真实 Flutter 渲染或操作证据。说明设备、样例数据、模拟状态和未验证路径。不要用静态图证明交互正确。
 - 正式界面从产品入口复核首屏、关键操作和返回。用于注入样例和验证运行时的临时界面可以简化，正式入口的视觉验收使用实际产品构建。
 
@@ -26,6 +27,9 @@
 
 - 图标、面板、确认框与提示见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)、[app_overlay_feedback_test.dart](../../../../test/widgets/shared/app_overlay_feedback_test.dart)。
 - 输入、键盘逐帧位置、队列与决策见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)、[pending_decisions_test.dart](../../../../test/widgets/interaction/pending_decisions_test.dart)。
+- [调试页与重播](../../../../test/pages/component_motion_debug_page_test.dart)、[跟手与接管](../../../../test/widgets/shared/app_drag_to_collapse_test.dart)、[折叠与反向](../../../../test/widgets/shared/app_collapsible_test.dart)、[图标切换](../../../../test/widgets/shared/app_animated_icon_test.dart)、[运行与完成帧](../../../../test/widgets/shared/app_status_indicator_test.dart)。
+- [问候与草稿](../../../../test/widgets/chat_empty_state_test.dart)、[消息入场](../../../../test/widgets/chat_message_list_test.dart)、[助手回执](../../../../test/widgets/assistant_task_navigation_test.dart)、[图片预览](../../../../test/widgets/chat_media_test.dart)。
+- [目录行](../../../../test/widgets/shared/app_item_test.dart)、[多行输入](../../../../test/widgets/shared/app_text_area_test.dart)、[异步操作](../../../../test/widgets/shared/app_async_button_test.dart)、[空态与重试](../../../../test/widgets/shared/app_empty_alert_test.dart)、[骨架占位](../../../../test/widgets/shared/app_skeleton_test.dart)。
 - 动效与设置见 [action_mark_test.dart](../../../../test/widgets/action_mark_test.dart)、[settings_page_test.dart](../../../../test/pages/settings_page_test.dart)。
 - 模型目录与选择见 [provider_form_page_test.dart](../../../../test/pages/provider_form_page_test.dart)、[model_search_field_test.dart](../../../../test/widgets/shared/model_search_field_test.dart)、[chat_top_navigation_test.dart](../../../../test/widgets/chat_top_navigation_test.dart)。
 - 消息删除与分页见 [chat_message_actions_test.dart](../../../../test/widgets/chat_message_actions_test.dart)、[chat_page_test.dart](../../../../test/pages/chat_page_test.dart)。
