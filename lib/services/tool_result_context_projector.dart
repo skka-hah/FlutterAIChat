@@ -163,9 +163,11 @@ class ToolResultContextProjector {
     if (!TurnDelivery.hasDisplayableResult(result)) return null;
     final data = result.data;
     return [
-      'create_application path: ${data['sourcePath']}',
-      'Application ${data['artifactId']} saved for the user to open. '
+      'Application ${data['artifactId']} saved. The user opens the application '
+          'card in this conversation to run it with the host SDK.',
+      'App storage, if used, belongs to the saved instance in this host. '
           'Execution and device actions are unverified.',
+      'Source path for inspection or revision with file tools: ${data['sourcePath']}',
       if (data['runtime'] case final String runtime) 'Saved runtime: $runtime',
       'Declared modules: ${data['uses']}',
     ].join('\n');
