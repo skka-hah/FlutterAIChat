@@ -602,7 +602,6 @@ class _RowEntranceState extends State<_RowEntrance> {
   @override
   Widget build(BuildContext context) {
     final status = widget.inlineStatus;
-    if (!_animate && status == null) return widget.child;
     Widget content = widget.child;
     if (_animate) {
       final motion = Theme.of(context).extension<AppMotion>()!;
@@ -614,10 +613,12 @@ class _RowEntranceState extends State<_RowEntrance> {
         child: content,
       );
     }
-    // The floating-status threshold measures this anchor in screen coordinates.
-    // Keep it outside the translation and keep the tween mounted if it retires.
+    // Keep the same parent when the status retires, including when no entrance
+    // ran. Replacing it would reset code wrapping and horizontal table scroll.
+    // The floating-status anchor must stay outside the translation.
     return SizeChangedLayoutNotifier(
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [content, if (status != null) status],
       ),

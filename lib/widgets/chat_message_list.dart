@@ -994,7 +994,8 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     required Widget child,
   }) {
     final anchorKey = item.rowAnchorKey;
-    if (anchorKey == null && item.process == null) {
+    // Moving the tail anchor must not remount an answer the user is reading.
+    if (anchorKey == null && item.process == null && item.block == null) {
       return child;
     }
 
