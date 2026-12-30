@@ -32,6 +32,12 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
 
   static const _ephemeralCacheControl = {'type': 'ephemeral'};
 
+  /// Returns whether the configured URL is the direct Claude Messages service.
+  static bool isNativeEndpoint(String apiUrl) {
+    final endpoint = Uri.tryParse(apiUrl.trim());
+    return endpoint?.scheme == 'https' && endpoint?.host == 'api.anthropic.com';
+  }
+
   @override
   ApiStyle get style => ApiStyle.anthropicMessages;
 
@@ -422,7 +428,6 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
     required LLMConfig runtimeConfig,
     LlmRequestOptions requestOptions = const LlmRequestOptions(),
   }) {
-    final endpoint = Uri.tryParse(runtimeConfig.apiUrl);
     final payload = buildPlannerPayloadFromCarriers(
       carriers: carriers,
       config: config,
@@ -430,8 +435,7 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       availableTools: availableTools,
       parallelToolCalls: parallelToolCalls,
       requestOptions: requestOptions,
-      cacheTranscript:
-          endpoint?.scheme == 'https' && endpoint?.host == 'api.anthropic.com',
+      cacheTranscript: isNativeEndpoint(runtimeConfig.apiUrl),
     );
     return AnthropicMessagesRequestSpec(
       request: anthropic.MessageCreateRequest.fromJson(payload),

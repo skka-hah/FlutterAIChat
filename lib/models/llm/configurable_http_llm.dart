@@ -888,11 +888,19 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
               purpose: purpose,
             ),
       allowReasoning: true,
-      cache: _defaultCacheOptionsFor(apiStyle),
+      cache: _defaultCacheOptionsFor(
+        apiStyle,
+        purpose: purpose,
+        apiUrl: runtimeConfig.apiUrl,
+      ),
     );
   }
 
-  LlmCacheRequestOptions _defaultCacheOptionsFor(ApiStyle apiStyle) {
+  LlmCacheRequestOptions _defaultCacheOptionsFor(
+    ApiStyle apiStyle, {
+    required LlmRequestPurpose purpose,
+    required String apiUrl,
+  }) {
     switch (apiStyle) {
       case ApiStyle.responses:
         return const LlmCacheRequestOptions(
@@ -906,6 +914,10 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           strategy: LlmCacheStrategy.providerHints,
         );
       case ApiStyle.anthropicMessages:
+        if (purpose == LlmRequestPurpose.planner &&
+            !SdkAnthropicMessagesAdapter.isNativeEndpoint(apiUrl)) {
+          return const LlmCacheRequestOptions();
+        }
         return const LlmCacheRequestOptions(
           strategy: LlmCacheStrategy.providerHints,
           markStableSystemPrefix: true,

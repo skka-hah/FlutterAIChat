@@ -223,6 +223,11 @@ void main() {
 
             expect(requests.map((r) => r.method), everyElement('POST'));
             expect(requests.map((r) => r.path), List.filled(4, expectedPath));
+            if (style == ApiStyle.anthropicMessages) {
+              final summarySystem = requests[1].payload['system'] as List;
+              expect(summarySystem.single,
+                  containsPair('cache_control', {'type': 'ephemeral'}));
+            }
             for (final request in requests) {
               final anthropic = style == ApiStyle.anthropicMessages;
               expect(
@@ -1492,8 +1497,9 @@ void main() {
 
     for (final endpoint in ['api.anthropic.com', 'planner.example']) {
       test(
-          'Anthropic planner caches its prefix and records SSE usage at $endpoint',
+          'Anthropic planner preserves the request format and records SSE usage at $endpoint',
           () async {
+        final isNative = endpoint == 'api.anthropic.com';
         final frames = [
           {
             'type': 'message_start',
@@ -1529,15 +1535,26 @@ void main() {
           },
           {'type': 'message_stop'},
         ];
-        final client = _RecordingHttpClient(
-          handler: (_) => http.StreamedResponse(
+        final client = _RecordingHttpClient(handler: (request) {
+          if (!isNative) {
+            final payload = jsonDecode(request.body) as Map<String, dynamic>;
+            if (payload['system'] is! String ||
+                request.body.contains('"cache_control"')) {
+              return http.Response(
+                '{"error":{"message":"Only a string system is supported"}}',
+                400,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+          }
+          return http.StreamedResponse(
             Stream.fromIterable(frames.map((frame) => utf8.encode(
                   'event: ${frame['type']}\ndata: ${jsonEncode(frame)}\n\n',
                 ))),
             200,
             headers: {'content-type': 'text/event-stream'},
-          ),
-        );
+          );
+        });
         final doneTraces = <Map<String, dynamic>?>[];
         final llm = await _buildLlm(
           baseUrl: 'https://$endpoint/v1/messages',
@@ -1562,15 +1579,19 @@ void main() {
         );
 
         final payload = client.lastRequestBody!;
-        final system = payload['system'] as List;
-        expect(system, [
-          {
-            'type': 'text',
-            'text': 'Stable prefix',
-            'cache_control': {'type': 'ephemeral'},
-          },
-          {'type': 'text', 'text': '\n\nTurn-specific reminder'},
-        ]);
+        expect(
+          payload['system'],
+          isNative
+              ? [
+                  {
+                    'type': 'text',
+                    'text': 'Stable prefix',
+                    'cache_control': {'type': 'ephemeral'},
+                  },
+                  {'type': 'text', 'text': '\n\nTurn-specific reminder'},
+                ]
+              : 'Stable prefix\n\nTurn-specific reminder',
+        );
         final messages = payload['messages'] as List;
         expect(messages, [
           {
@@ -1579,8 +1600,7 @@ void main() {
               {
                 'type': 'text',
                 'text': 'Continue',
-                if (endpoint == 'api.anthropic.com')
-                  'cache_control': {'type': 'ephemeral'},
+                if (isNative) 'cache_control': {'type': 'ephemeral'},
               },
             ],
           },
@@ -1594,6 +1614,10 @@ void main() {
         expect(payload, isNot(contains('cache_control')));
         expect(decision?.assistantMessage, 'done');
         expect(decision!.providerState, isNot(contains('_usage')));
+        expect(
+            doneTraces.single,
+            containsPair(
+                'cacheStrategy', isNative ? 'providerHints' : 'observeOnly'));
         expect(doneTraces.single, containsPair('inputTokens', 20));
         expect(doneTraces.single, containsPair('outputTokens', 2));
         expect(doneTraces.single, containsPair('cacheReadInputTokens', 1900));

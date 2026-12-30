@@ -32,7 +32,7 @@ Chat Completions 的 `finish_reason: length` 属于运行时诊断。该请求�
 
 - 模型输入须把可稳定复用的指令、工具列表和已保存的历史放在变化频繁的提醒之前。工具结果按原协议追加。压缩、工具权限变更和模型切换可改变前缀，缓存命中不得作为保留旧授权或忽略新输入的理由。见[会话上下文](session-context-management.md)。
 - 适配器按协议设置缓存提示，运行时从非流式响应或流式用量帧收集用量。OpenAI 和 DeepSeek 对支持的请求使用相同前缀自动匹配。Chat Completions 对确认支持此选项的 OpenAI 和 MiniMax 官方端点请求 `stream_options.include_usage`，同时读取 DeepSeek 等服务主动发送的流式用量。[OpenAI 缓存](https://developers.openai.com/api/docs/guides/prompt-caching) · [OpenAI 流事件](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events) · [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/) · [MiniMax](https://platform.minimax.cn/docs/api-reference/text-openai-api)。
-- Anthropic Messages 主规划请求标记稳定系统指令的缓存边界。直连 Claude 时也在请求尾部动态提醒之前标记最近的用户内容或完整工具结果批次，供后续规划复用。流式 `message_start` 的读写用量与 `message_delta` 的累计更新须合并。标准 Anthropic 用量的总输入为普通输入加缓存读取与写入。[Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。
+- 直连 Claude 的 Anthropic Messages 主规划请求标记稳定系统指令，并在请求尾部动态提醒之前标记最近的用户内容或完整工具结果批次。兼容网关的主规划使用字符串系统指令，由上游选择缓存策略。流式 `message_start` 的读写用量与 `message_delta` 的累计更新须合并。标准 Anthropic 用量的总输入为普通输入加缓存读取与写入。[Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) · [DeepSeek](https://api-docs.deepseek.com/guides/anthropic_api/)。
 - [统一用量](../../lib/models/llm/llm_cache_usage.dart)同时保留提供方字段与规范化计数。请求未报告缓存读取时须保持未知。各协议的同义读取字段只计一次。将输出 token、缓存写入和缓存读取分别保留，以免误解费用。
 - 原生客户端可在「设置 → 模型与运行时 → 模型缓存」查看最近完成的请求。按用途核对缓存计数，再对照同会话的前缀变化。缓存比例是有缓存用量样本中的读取占比。服务端缓存有效期、最小长度和路由等条件单独影响命中。见[缓存日志](logging.md#缓存用量与前缀)。
 
