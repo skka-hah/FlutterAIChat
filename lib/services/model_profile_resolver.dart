@@ -31,10 +31,8 @@ abstract final class ModelProfileResolver {
       return false;
     }
     final output = features.outputModalities;
-    if (output?.contains('text') == true) return true;
-    return output?.contains('image') != true &&
-        features.image?.generation != true &&
-        !imageGenerationConfigured;
+    if (output != null && output.isNotEmpty) return output.contains('text');
+    return features.image?.generation != true && !imageGenerationConfigured;
   }
 
   /// Returns null when image input has not been established.
@@ -95,6 +93,10 @@ abstract final class ModelProfileResolver {
         if (fallback.maxOutputTokens != null)
           'maxOutputTokens': fallback.maxOutputTokens,
       }, ModelCapabilitySourceKind.builtInFallback);
+    }
+    if (model?.referenceMetadata != null) {
+      add(model!.referenceMetadata!.toJson(),
+          ModelCapabilitySourceKind.modelsDev);
     }
     if (builtin != null) {
       add({...builtin.limits.toJson(), 'features': builtin.features.toJson()},

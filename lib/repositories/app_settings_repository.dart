@@ -16,6 +16,7 @@ import '../models/llm/llm_selection_state.dart';
 import '../models/skill/duplicate_skill_invocation_mode.dart';
 import '../models/speech/speech_input_config.dart';
 import '../services/model_profile_resolver.dart';
+import '../services/models_dev_catalog.dart';
 import 'llm_local_defaults.dart';
 import 'model_recommendation_recovery_repository.dart';
 
@@ -46,6 +47,9 @@ class AppSettingsRepository {
   static const String _defaultModelName = 'default-model';
 
   final SharedPreferences _preferences;
+
+  /// Shared reference catalog for settings and runtime capability resolution.
+  final ModelsDevCatalog modelsDevCatalog;
   static final _writesByPreferences = Expando<SerialOperations>();
   SerialOperations get _writes =>
       _writesByPreferences[_preferences] ??= SerialOperations();
@@ -59,7 +63,10 @@ class AppSettingsRepository {
   AppSettingsRepository(
     this._preferences, {
     Future<LlmLocalDefaults?> Function()? localDefaultsLoader,
-  }) : _localDefaultsLoader =
+    ModelsDevCatalog? modelsDevCatalog,
+  })  : modelsDevCatalog =
+            modelsDevCatalog ?? ModelsDevCatalog(preferences: _preferences),
+        _localDefaultsLoader =
             localDefaultsLoader ?? const AssetLlmLocalDefaultsLoader().load;
 
   /// Opt in to sending bounded topic hints and user text for side-model recall.
@@ -149,7 +156,27 @@ class AppSettingsRepository {
               item.name.isNotEmpty &&
               item.baseUrl.isNotEmpty,
         )
+        .map(withModelReferences)
         .toList(growable: false);
+  }
+
+  /// Attaches current reference facts without writing them into provider data.
+  LlmProviderConfig withModelReferences(LlmProviderConfig provider) {
+    if (Uri.tryParse(provider.baseUrl) == null) return provider;
+    final style = const ApiProtocolResolver()
+        .resolveStyle(provider.baseUrl, configuredStyle: provider.apiStyle);
+    return LlmProviderConfig(
+      id: provider.id,
+      name: provider.name,
+      apiKey: provider.apiKey,
+      baseUrl: provider.baseUrl,
+      apiStyle: provider.apiStyle,
+      sideModelId: provider.sideModelId,
+      models: [
+        for (final model in provider.models)
+          modelsDevCatalog.annotate(provider.baseUrl, style, model),
+      ],
+    );
   }
 
   Future<LlmProviderConfig?> getProviderById(String providerId) async {
@@ -162,9 +189,9 @@ class AppSettingsRepository {
     return null;
   }
 
-  /// Shared eligibility for local chat and text side models, including known
-  /// capabilities of this provider endpoint.
-  bool canUseModelForChat(LlmProviderConfig provider, LlmProviderModel model) {
+  /// Resolves the latest known facts for a model on this exact connection.
+  ResolvedModelCapability resolveModelProfile(
+      LlmProviderConfig provider, LlmProviderModel model) {
     final url = provider.baseUrl.trim();
     final style = provider.apiStyle ??
         (Uri.tryParse(url) == null
@@ -176,12 +203,32 @@ class AppSettingsRepository {
       baseUrlFingerprint: url,
       modelId: model.id,
     );
-    return ModelProfileResolver.canUseForChat(model,
-        providerMetadata:
-            cached?.source == ModelCapabilitySourceKind.providerMetadata
-                ? cached
-                : null);
+    return ModelProfileResolver.resolve(
+      providerId: provider.id,
+      baseUrl: url,
+      style: style,
+      modelId: model.id,
+      model: modelsDevCatalog.annotate(url, style, model),
+      provider: cached?.source == ModelCapabilitySourceKind.providerMetadata
+          ? cached
+          : null,
+    );
   }
+
+  /// Shared eligibility for local chat and text side models.
+  bool canUseModelForChat(LlmProviderConfig provider, LlmProviderModel model) =>
+      ModelProfileResolver.allowsChatOutput(
+          model.id, resolveModelProfile(provider, model).features,
+          imageGenerationConfigured: model.supportsImageGeneration);
+
+  /// Null means the current connection has no image input declaration.
+  bool? supportsModelImageInput(
+          LlmProviderConfig provider, LlmProviderModel model) =>
+      resolveModelProfile(provider, model)
+          .features
+          .inputModalities
+          ?.contains('image') ??
+      (model.supportsImageInput ? true : null);
 
   Future<void> saveProvider(LlmProviderConfig provider) =>
       _writes.run(() async {
@@ -691,7 +738,7 @@ class AppSettingsRepository {
         'llm.selected_api_style': resolvedApiStyle.name,
         'llm.selected_base_url': resolvedProvider.baseUrl,
         'llm.selected_model_supports_image_input':
-            ModelProfileResolver.supportsImageInput(resolvedModel),
+            supportsModelImageInput(resolvedProvider, resolvedModel),
         'llm.runtime_selected_model_supports_image_input':
             await getRuntimeImageInputSupport(
           providerId: resolvedProvider.id,

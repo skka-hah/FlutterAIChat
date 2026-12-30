@@ -14,6 +14,7 @@ class ModelFeatures {
     this.inputModalities,
     this.outputModalities,
     this.tools,
+    this.structuredOutput,
     this.parallelTools,
     this.reasoningLevels,
     this.canDisableThinking,
@@ -27,6 +28,9 @@ class ModelFeatures {
   final List<String>? inputModalities;
   final List<String>? outputModalities;
   final bool? tools;
+
+  /// Whether the model declares support for structured output.
+  final bool? structuredOutput;
   final bool? parallelTools;
 
   /// Native effort values accepted by the model, excluding the automatic setting.
@@ -54,6 +58,7 @@ class ModelFeatures {
         inputModalities: _strings(json['inputModalities']),
         outputModalities: _strings(json['outputModalities']),
         tools: json['tools'] as bool?,
+        structuredOutput: json['structuredOutput'] as bool?,
         parallelTools: json['parallelTools'] as bool?,
         reasoningLevels: _strings(json['reasoningLevels']),
         canDisableThinking: json['canDisableThinking'] as bool?,
@@ -71,6 +76,7 @@ class ModelFeatures {
         if (inputModalities != null) 'inputModalities': inputModalities,
         if (outputModalities != null) 'outputModalities': outputModalities,
         if (tools != null) 'tools': tools,
+        if (structuredOutput != null) 'structuredOutput': structuredOutput,
         if (parallelTools != null) 'parallelTools': parallelTools,
         if (reasoningLevels != null) 'reasoningLevels': reasoningLevels,
         if (canDisableThinking != null)

@@ -104,6 +104,8 @@ Future<AppRuntime> _initializeRuntime(ProviderContainer container) async {
   await Logger.initialize();
   final preferences = await SharedPreferences.getInstance();
   final settingsRepository = AppSettingsRepository(preferences);
+  // Public reference data must never delay startup or include credentials.
+  unawaited(settingsRepository.modelsDevCatalog.refresh());
   final storage = _createChatStorage(preferences);
   await storage.testDatabaseConnection();
   final chatCompletionsAdapterType =

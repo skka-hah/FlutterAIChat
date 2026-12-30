@@ -10,6 +10,7 @@ import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/models_dev_catalog.dart';
 import 'package:ai_chat/services/session_runtime_config_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
@@ -20,6 +21,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _models = LlmLocalDefaults(
@@ -74,6 +77,7 @@ Future<ProviderContainer> _pump(
   bool debug = false,
   bool failOnce = false,
   double width = 390,
+  ModelsDevCatalog? referenceCatalog,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 740);
@@ -84,6 +88,7 @@ Future<ProviderContainer> _pump(
   final repository = failOnce
       ? _RetryRepository(preferences)
       : AppSettingsRepository(preferences,
+          modelsDevCatalog: referenceCatalog,
           localDefaultsLoader: () async => defaults);
   final scope = ProviderContainer(overrides: [
     sharedPreferencesProvider.overrideWithValue(preferences),
@@ -500,6 +505,30 @@ void main() {
     expect(controller.selection.baseOffset, 1);
     controller.value = controller.value.replaced(controller.selection, '2');
     expect(controller.text, '123');
+  });
+
+  testWidgets(
+      'catalog refresh updates image input and reasoning on an open chat',
+      (tester) async {
+    final catalog = ModelsDevCatalog(
+        client: MockClient((_) async => http.Response(
+            '{"openai":{"models":{"sonnet":{"id":"sonnet","modalities":'
+            '{"input":["text","image"],"output":["text"]},"reasoning_options":'
+            '[{"type":"effort","values":["low","high"]}]}}}}',
+            200)));
+    final scope = await _pump(tester,
+        defaults: LlmLocalDefaults(
+          defaultProviderId: 'openai',
+          defaultModelId: 'sonnet',
+          providers: _models.providers,
+        ),
+        referenceCatalog: catalog);
+    expect(scope.read(chatModelImageUnsupportedProvider), isTrue);
+    await tester.runAsync(catalog.refresh);
+    await tester.pumpAndSettle();
+    expect(scope.read(chatModelImageUnsupportedProvider), isFalse);
+    final selection = scope.read(chatModelSelectionProvider).requireValue!;
+    expect(selection.reasoningChoices, ['auto', 'low', 'high']);
   });
 
   testWidgets(

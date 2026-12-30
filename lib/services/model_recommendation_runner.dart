@@ -130,6 +130,7 @@ Future<ModelRecommendationResult> _runModelRecommendation({
       provider: provider,
       catalog: catalog,
       maxRecommendations: budget.maxRecommendations,
+      referenceCatalog: repository.modelsDevCatalog,
     );
     final cancelled = run.isCancellationRequested;
     final result = catalog.models.isEmpty || cancelled
@@ -397,7 +398,9 @@ const _taskInstructions = LocalizedToolText(
       'can stay in the lineup while its app roles are unknown. Use an empty roles '
       'array for these cases. Submit each exact stable model ID once. Skip dated '
       'snapshots and aliases that duplicate a selected public offering. '
-      'Verify only facts that could change the choice and prefer matching official documentation. '
+      'Use the supplied catalog facts, including models.dev reference fields. '
+      'Look up missing or conflicting facts only when they could change the choice, '
+      'and prefer matching official documentation. '
       'For the leading candidates, distinguish multimodal inputs and outputs from '
       'image generation and editing. Reserve room for the latest stable image generation '
       'candidate from the catalog when one is supported by evidence. Mark it with the '
@@ -423,7 +426,8 @@ const _taskInstructions = LocalizedToolText(
       '同系列各版本使用统一名称。覆盖当前系列及其版本后，再考虑能满足当前系列尚未覆盖的'
       '关键用途的旧代或专用型号。'
       '按用途排序并标注角色。主流在服模型的角色还查不清时，保留模型并把 roles 留空。'
-      '每个精确稳定 ID 只提交一次，省去等价的日期快照与重复别名。只查证可能改变选型的事实，优先采用匹配的官方资料。'
+      '每个精确稳定 ID 只提交一次，省去等价的日期快照与重复别名。利用输入目录已提供的事实，包括 models.dev 参考资料。'
+      '只补查可能改变选型的缺失或冲突事实，优先采用匹配的官方资料。'
       '重点候选分别核对多模态输入、输出、生图和图片编辑。目录中有依据的最新稳定生图模型时，为它保留名额，'
       '标记 imageGeneration 角色以便单列。查能力时可将同系列模型合并检索。'
       '示例，假设 OpenAI 目录有 gpt-6.3-astra、gpt-6.2-astra、gpt-6.2-sol、gpt-6.1-sol、gpt-6.1-terra 和 gpt-6-luna。'

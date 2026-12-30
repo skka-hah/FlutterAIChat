@@ -22,6 +22,10 @@ class LlmProviderModel {
   /// Metadata returned by the configured service during discovery.
   final ModelCapabilityOverride? discoveredMetadata;
 
+  /// Ephemeral reference facts for this connection, never persisted as
+  /// provider-discovered metadata.
+  final ModelCapabilityOverride? referenceMetadata;
+
   /// Null leaves reasoning to the provider default.
   final String? reasoningEffort;
 
@@ -34,9 +38,24 @@ class LlmProviderModel {
     this.supportsImageGeneration = false,
     this.capabilityOverride,
     this.discoveredMetadata,
+    this.referenceMetadata,
     this.reasoningEffort,
     this.imagePreferences,
   });
+
+  /// Adds reference facts without changing the saved model configuration.
+  LlmProviderModel withReferenceMetadata(ModelCapabilityOverride? metadata) =>
+      LlmProviderModel(
+        id: id,
+        name: name,
+        supportsImageInput: supportsImageInput,
+        supportsImageGeneration: supportsImageGeneration,
+        capabilityOverride: capabilityOverride,
+        discoveredMetadata: discoveredMetadata,
+        referenceMetadata: metadata,
+        reasoningEffort: reasoningEffort,
+        imagePreferences: imagePreferences,
+      );
 
   factory LlmProviderModel.fromJson(Map<String, dynamic> json) {
     final capabilityOverride = ModelCapabilityOverride.fromJson(json);

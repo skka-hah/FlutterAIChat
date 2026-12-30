@@ -29,6 +29,79 @@ final _providerApiKeyInput = find.byKey(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('provider preset fills the connection and saves with a key',
+      (tester) async {
+    final repository = await _createRepository();
+    final discovery = _FakeDiscoveryService(models: const [
+      LlmProviderModel(id: 'new-model', name: 'New model'),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ProviderFormPage(
+        repository: repository,
+        discoveryService: discovery,
+        testService: _FakeModelTestService(),
+      ),
+    ));
+    final preset = find.byKey(const ValueKey('provider-form-preset'));
+    final presetButton =
+        find.descendant(of: preset, matching: find.byType(InkWell));
+    Future<void> openPreset() async {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(presetButton),
+          alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(presetButton);
+      await tester.pumpAndSettle();
+    }
+
+    await openPreset();
+    await tester.tap(find.text('OpenAI'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(_providerNameInput).controller!.text,
+        'OpenAI');
+    expect(tester.widget<TextFormField>(_providerBaseUrlInput).controller!.text,
+        'https://api.openai.com/v1/responses');
+    await tester.ensureVisible(_providerApiKeyInput);
+    await tester.enterText(_providerApiKeyInput, 'openai-key');
+    final addModel = find.text('手动新增模型');
+    await tester.ensureVisible(addModel);
+    await tester.tap(addModel);
+    await tester.pumpAndSettle();
+    final modelId = find.widgetWithText(TextFormField, '模型 ID');
+    await tester.ensureVisible(modelId);
+    await tester.enterText(modelId, 'old-draft');
+    await openPreset();
+    await tester.tap(find.text('Anthropic'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('old-draft'), findsWidgets);
+    expect(tester.widget<TextFormField>(_providerBaseUrlInput).controller!.text,
+        'https://api.openai.com/v1/responses');
+    await openPreset();
+    await tester.tap(find.text('Anthropic'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('切换'));
+    await tester.pumpAndSettle();
+    expect(find.text('old-draft'), findsNothing);
+    expect(tester.widget<TextFormField>(_providerApiKeyInput).controller!.text,
+        isEmpty);
+    await tester.enterText(_providerApiKeyInput, 'anthropic-key');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final provider = (await repository.getProviders()).single;
+    expect(provider.name, 'Anthropic');
+    expect(provider.baseUrl, 'https://api.anthropic.com/v1/messages');
+    expect(provider.apiKey, 'anthropic-key');
+    expect(provider.models.single.id, 'new-model');
+    expect(discovery.callCount, 1);
+  });
+
   group('model settings drafts on a phone', () {
     Future<AppSettingsRepository> open(
         WidgetTester tester, LlmProviderModel model) async {

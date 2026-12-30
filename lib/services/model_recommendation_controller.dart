@@ -10,7 +10,6 @@ import '../models/llm/llm_provider_model.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/model_recommendation_recovery_repository.dart';
 import 'agent_run_manager.dart';
-import 'model_profile_resolver.dart';
 import 'model_recommendation_draft.dart';
 import 'model_recommendation_runner.dart';
 import 'model_recommendation_service.dart';
@@ -298,6 +297,10 @@ class ModelRecommendationController extends ChangeNotifier {
           model: analystModel.id,
           apiStyle: _style(analystProvider),
           modelSettings: analystModel,
+          additionalConfig: {
+            'llm.selected_provider_id': analystProvider.id,
+            'llm.selected_base_url': analystProvider.baseUrl,
+          },
         ),
         purpose: normalizedPurpose,
         budget: _budget,
@@ -493,13 +496,7 @@ class ModelRecommendationController extends ChangeNotifier {
   }
 
   bool _canAnalyze(LlmProviderConfig provider, LlmProviderModel model) {
-    final features = ModelProfileResolver.resolve(
-      providerId: provider.id,
-      baseUrl: provider.baseUrl,
-      style: _style(provider),
-      modelId: model.id,
-      model: model,
-    ).features;
+    final features = _repository.resolveModelProfile(provider, model).features;
     return model.id.isNotEmpty &&
         _repository.canUseModelForChat(provider, model) &&
         features.tools != false &&

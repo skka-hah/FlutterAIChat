@@ -7,6 +7,7 @@ import '../models/tool/tool_result.dart';
 import '../tools/handlers/submit_model_recommendation_tool_handler.dart';
 import 'llm_model_discovery_service.dart';
 import 'model_profile_resolver.dart';
+import 'models_dev_catalog.dart';
 
 /// Maximum distinct model IDs requested by the standard recommendation flow.
 const modelRecommendationLineupLimit = 12;
@@ -75,8 +76,9 @@ class ModelRecommendationTask {
     required LlmProviderConfig provider,
     required this.catalog,
     required this.maxRecommendations,
+    ModelsDevCatalog? referenceCatalog,
   })  : _providerId = provider.id,
-        _models = _catalogFacts(provider, catalog);
+        _models = _catalogFacts(provider, catalog, referenceCatalog);
 
   final String _providerId;
   final List<Map<String, Object?>> _models;
@@ -186,25 +188,31 @@ class ModelRecommendationTask {
     );
   }
 
-  static List<Map<String, Object?>> _catalogFacts(
-      LlmProviderConfig provider, LlmModelCatalogSnapshot catalog) {
+  static List<Map<String, Object?>> _catalogFacts(LlmProviderConfig provider,
+      LlmModelCatalogSnapshot catalog, ModelsDevCatalog? referenceCatalog) {
     final style = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
     final saved = {for (final model in provider.models) model.id: model};
     return catalog.models.map((model) {
       final current = saved[model.id];
+      final reference =
+          referenceCatalog?.lookup(provider.baseUrl, style, model.id);
+      final referencedModel =
+          model.withReferenceMetadata(reference?.capabilities);
       final profile = ModelProfileResolver.resolve(
         providerId: provider.id,
         baseUrl: provider.baseUrl,
         style: style,
         modelId: model.id,
-        model: model,
+        model: referencedModel,
         override: current?.capabilityOverride,
       );
       return <String, Object?>{
         'modelId': model.id,
         if (model.displayName != model.id) 'name': model.displayName,
         'availability': 'listed',
+        if (reference != null && reference.toRecommendationFacts().isNotEmpty)
+          'modelsDev': reference.toRecommendationFacts(),
         if (!ModelProfileResolver.allowsChatOutput(
           model.id,
           profile.features,

@@ -2,11 +2,9 @@ import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/llm/model_features.dart';
-import '../models/llm/model_capability_source_kind.dart';
 import '../models/session/session_runtime_config.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/session_runtime_config_repository.dart';
-import 'model_profile_resolver.dart';
 
 class SessionRuntimeConfigService {
   static const int draftGroupId = -1;
@@ -103,22 +101,10 @@ class SessionRuntimeConfigService {
     final apiStyle = provider.apiStyle ??
         const ApiProtocolResolver().resolveStyle(provider.baseUrl);
     if (reasoningEffort != null && reasoningEffort != 'auto') {
-      final cached = settingsRepository.getModelCapabilityCacheSync(
-        providerId: provider.id,
-        providerStyle: apiStyle,
-        baseUrlFingerprint: provider.baseUrl.trim(),
-        modelId: model.id,
-      );
-      final levels = ModelProfileResolver.resolve(
-        providerId: provider.id,
-        baseUrl: provider.baseUrl,
-        style: apiStyle,
-        modelId: model.id,
-        model: model,
-        provider: cached?.source == ModelCapabilitySourceKind.providerMetadata
-            ? cached
-            : null,
-      ).features.availableReasoningLevels;
+      final levels = settingsRepository
+          .resolveModelProfile(provider, model)
+          .features
+          .availableReasoningLevels;
       if (!(levels ?? ModelFeatures.standardReasoningLevels)
           .contains(reasoningEffort)) {
         throw ArgumentError.value(reasoningEffort, 'reasoningEffort');

@@ -8,7 +8,8 @@ import '../models/llm/model_capability_override.dart';
 import '../models/llm/model_features.dart';
 import '../models/llm/model_capability_source_kind.dart';
 import '../models/llm/builtin_model_catalog.dart';
-import '../services/model_profile_resolver.dart';
+import '../models/llm/resolved_model_capability.dart';
+import '../services/models_dev_catalog.dart';
 import '../repositories/app_settings_repository.dart';
 import '../services/llm_model_discovery_service.dart';
 import '../services/llm_model_test_service.dart';
@@ -16,6 +17,7 @@ import '../theme/app_spacing.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/settings/model_catalog.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/shared/model_search_field.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/settings_row.dart';
@@ -74,6 +76,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   late String _metadataEndpoint;
   LlmProviderConfig? _imageBaseline;
   String? _savedImageModelId;
+  String? _selectedPreset;
   bool get _busy => _action != null;
 
   bool get _isEdit => widget.initialProvider != null || _imageBaseline != null;
@@ -81,6 +84,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   @override
   void initState() {
     super.initState();
+    widget.repository.modelsDevCatalog.addListener(_refreshReferences);
     final provider = widget.initialProvider;
     _nameController = TextEditingController(text: provider?.name ?? '');
     _baseUrlController = TextEditingController(text: provider?.baseUrl ?? '');
@@ -112,6 +116,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   @override
   void dispose() {
+    widget.repository.modelsDevCatalog.removeListener(_refreshReferences);
     _nameController.dispose();
     _baseUrlController.dispose();
     _apiKeyController.dispose();
@@ -120,6 +125,90 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
       row.dispose();
     }
     super.dispose();
+  }
+
+  void _refreshReferences() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _selectProviderPreset() async {
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    final selected = await showAppBottomSheet<ModelsDevProviderPreset>(
+      context: context,
+      title: '常用供应商',
+      mode: AppBottomSheetMode.adaptive,
+      bodyPadding: EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.md),
+      body: ListView(
+        shrinkWrap: true,
+        children: [
+          for (final preset in ModelsDevCatalog.presets)
+            AppChoiceTile(
+              compact: true,
+              title: preset.name,
+              detail: Uri.parse(preset.baseUrl).host,
+              selected: _selectedPreset == preset.id,
+              onSelect: () => Navigator.of(context).pop(preset),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final previous = _normalizedBaseUrlForSelectedStyle();
+    final next = _protocolResolver
+        .buildRequestUri(selected.baseUrl, selected.style)
+        .toString();
+    final changingConnection = previous != next;
+    final hasModelDraft = _models.any((row) =>
+        row.idController.text.trim().isNotEmpty ||
+        row.nameController.text.trim().isNotEmpty ||
+        row.capabilityOverride != null ||
+        row.imagePreferences != null);
+    if (changingConnection && hasModelDraft) {
+      var confirmed = false;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => ConfirmDialog(
+          title: '切换供应商',
+          content: '切换到 ${selected.name} 将清除这页尚未保存的模型和参数。',
+          confirmText: '切换',
+          onConfirm: () => confirmed = true,
+        ),
+      );
+      if (!mounted || !confirmed) return;
+    }
+    final hadKey = _currentApiKeyValue().isNotEmpty;
+    if (changingConnection) {
+      _apiKeyValue = '';
+      _apiKeyController.clear();
+      if (hadKey) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('连接已更换，请填写该供应商的 API Key')));
+      }
+    }
+    setState(() {
+      if (changingConnection && (!widget.imageModelOnly || hasModelDraft)) {
+        final previousRows = _models;
+        _models = [];
+        _selectedSideModelId = null;
+        if (widget.imageModelOnly) {
+          _models
+              .add(_EditableModelRow.emptySynced(enableImageGeneration: true));
+        }
+        _editing = _models.firstOrNull;
+        _catalogSearchKey = UniqueKey();
+        _modelQuery = '';
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          for (final row in previousRows) {
+            row.dispose();
+          }
+        });
+      }
+      _selectedPreset = selected.id;
+      _nameController.text = selected.name;
+      _selectedApiStyle = selected.style;
+      _baseUrlController.text = next;
+    });
+    _apiKeyFocusNode.requestFocus();
   }
 
   String _maskedApiKey(String rawValue) {
@@ -179,21 +268,24 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
   }
 
   void _syncApiStyleFromBaseUrlInput() {
-    final endpoint = _normalizedBaseUrlForSelectedStyle();
-    if (endpoint != _metadataEndpoint) {
-      _metadataEndpoint = endpoint;
-      for (final row in _models) {
-        row.clearDiscoveredMetadata();
-      }
-    }
-    final detectedStyle = _tryDetectExplicitStyle(_baseUrlController.text);
-    if (detectedStyle == null ||
-        detectedStyle == _selectedApiStyle ||
-        !mounted) {
-      return;
-    }
+    final rawUrl = _baseUrlController.text.trim();
+    final style = _tryDetectExplicitStyle(rawUrl) ?? _selectedApiStyle;
+    final endpoint = _normalizedBaseUrlFor(style) ?? rawUrl;
+    final endpointChanged = endpoint != _metadataEndpoint;
+    if (!mounted || (!endpointChanged && style == _selectedApiStyle)) return;
     setState(() {
-      _selectedApiStyle = detectedStyle;
+      _selectedApiStyle = style;
+      if (endpointChanged) {
+        _metadataEndpoint = endpoint;
+        for (final row in _models) {
+          row.clearDiscoveredMetadata();
+        }
+      }
+      if (_selectedPreset != null &&
+          widget.repository.modelsDevCatalog.presetFor(endpoint, style)?.id !=
+              _selectedPreset) {
+        _selectedPreset = null;
+      }
     });
   }
 
@@ -294,7 +386,8 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   LlmProviderConfig _buildProvider() {
     final models = _models
-        .map((row) => row.model)
+        .map((row) => widget.repository.modelsDevCatalog.annotate(
+            _normalizedBaseUrlForSelectedStyle(), _selectedApiStyle, row.model))
         .where((item) => item.id.isNotEmpty)
         .toList(growable: false);
 
@@ -836,6 +929,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         key: _editorKey,
         index: index,
         row: row,
+        profile: widget.repository.resolveModelProfile(provider, row.model),
         imageOnly: widget.imageModelOnly,
         canEditId: !widget.imageModelOnly || _savedImageModelId == null,
         onUseModelNow: !widget.imageModelOnly &&
@@ -930,6 +1024,20 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (!_isEdit) ...[
+                      AppSelectField(
+                        key: const ValueKey('provider-form-preset'),
+                        label: '常用供应商',
+                        placeholder: '选择供应商或手动填写',
+                        valueText: ModelsDevCatalog.presets
+                            .where((item) => item.id == _selectedPreset)
+                            .firstOrNull
+                            ?.name,
+                        enabled: !_busy,
+                        onTap: _selectProviderPreset,
+                      ),
+                      SizedBox(height: spacing.md),
+                    ],
                     AppTextInputField(
                       key: const ValueKey('provider-form-name-field'),
                       inputKey: const ValueKey('provider-form-name-input'),
@@ -1063,6 +1171,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 class _ModelCapabilitiesEditor extends StatelessWidget {
   const _ModelCapabilitiesEditor({
     required this.row,
+    required this.profile,
     required this.busy,
     required this.onChanged,
     required this.onRefresh,
@@ -1070,6 +1179,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
   });
 
   final _EditableModelRow row;
+  final ResolvedModelCapability profile;
   final bool busy;
   final VoidCallback onChanged;
   final VoidCallback onRefresh;
@@ -1196,14 +1306,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final model = row.model;
-    final resolved = ModelProfileResolver.resolve(
-      providerId: '',
-      baseUrl: '',
-      style: ApiStyle.chatCompletions,
-      modelId: model.id,
-      model: model,
-    );
+    final resolved = profile;
     final features = resolved.features;
     final levels = features.availableReasoningLevels;
     final source = resolved.fieldSources['contextWindowTotal'];
@@ -1212,6 +1315,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
           ModelCapabilitySourceKind.providerMetadata => '供应商接口',
           ModelCapabilitySourceKind.builtinCatalog => '内置资料',
           ModelCapabilitySourceKind.catalog => '第三方目录',
+          ModelCapabilitySourceKind.modelsDev => 'models.dev',
           ModelCapabilitySourceKind.builtInFallback => '保守预算',
           null => '未知',
         };
@@ -1458,6 +1562,8 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
                       ),
             ),
             booleanOverride('工具调用', 'tools', features.tools),
+            booleanOverride(
+                '结构化输出', 'structuredOutput', features.structuredOutput),
             booleanOverride('并行工具调用', 'parallelTools', features.parallelTools),
             SettingsRow(
               title: '推理档位覆盖',
@@ -1484,6 +1590,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
               'maxInputTokens': '输入上限',
               'maxOutputTokens': '输出上限',
               'tools': '工具调用',
+              'structuredOutput': '结构化输出',
               'reasoningLevels': '推理强度',
             }.entries)
               if (resolved.fieldSources[entry.key] != null)
@@ -1493,7 +1600,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
                       '${entry.value} · ${sourceLabel(resolved.fieldSources[entry.key])}',
                       style: context.captionStyle),
                 ),
-            if (BuiltinModelCatalog.lookup(model.id) case final spec?)
+            if (BuiltinModelCatalog.lookup(resolved.modelId) case final spec?)
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text('内置资料核对日期 ${spec.checkedOn}',
@@ -1517,6 +1624,7 @@ class _ModelEditorSection extends StatelessWidget {
     super.key,
     required this.index,
     required this.row,
+    required this.profile,
     required this.imageOnly,
     required this.canEditId,
     required this.onUseModelNow,
@@ -1531,6 +1639,7 @@ class _ModelEditorSection extends StatelessWidget {
 
   final int index;
   final _EditableModelRow row;
+  final ResolvedModelCapability profile;
   final bool imageOnly;
   final bool canEditId;
   final VoidCallback? onUseModelNow;
@@ -1592,6 +1701,7 @@ class _ModelEditorSection extends StatelessWidget {
         SizedBox(height: spacing.sm),
         _ModelCapabilitiesEditor(
           row: row,
+          profile: profile,
           busy: busy,
           onChanged: onSettingsChanged,
           onRefresh: onRefreshCapabilities,

@@ -39,8 +39,10 @@
 
 [ModelCapabilityResolver](../../lib/services/model_capability_resolver.dart) 解析能力事实，[ModelBudgetRegistry](../../lib/services/model_budget_registry.dart) 提供预算策略。请求和上下文压缩对同一运行配置使用 [ResolvedModelBudget](../../lib/models/llm/resolved_model_budget.dart) 的一致口径。
 
-- [ModelProfileResolver](../../lib/services/model_profile_resolver.dart) 按字段合并保守预算、[内置模型资料](../../lib/models/llm/builtin_model_catalog.dart)、已保存的供应商发现资料、运行时供应商资料和本地覆盖。后者优先。未声明的能力保持未知。
-- 内置资料必须使用明确的模型 ID，附官方来源和核对日期。移动别名的行为可能随上游变化。第三方目录不得自动参与运行时解析。
+- [ModelProfileResolver](../../lib/services/model_profile_resolver.dart) 按字段合并保守预算、models.dev 参考资料、[内置模型资料](../../lib/models/llm/builtin_model_catalog.dart)、已保存的供应商发现资料、运行时供应商资料和本地覆盖。后者优先。未声明的能力保持未知。
+- 内置资料必须使用明确的模型 ID，附官方来源和核对日期。移动别名的行为可能随上游变化。
+- [ModelsDevCatalog](../../lib/services/models_dev_catalog.dart) 在启动后异步获取公开目录，使用本地缓存支持离线运行。原生端按公开目录的 ETag 复用未变化的快照。请求不得携带凭据、模型选择或聊天内容。参考资料仅匹配已核对的官方连接地址、协议和精确模型 ID。账号可用目录仍来自供应商接口，缓存中的参考资料须保留来源。获取失败时保留已有缓存。
+- 常用供应商预设使用经核对的官方地址与协议。用户保存连接时通过供应商接口发现可用模型。自定义代理地址不得仅凭模型名称套用官方目录。图片输出声明不得直接启用生图接口。
 - 输入上限、输出上限与总上下文分别记录。只有输入上限时不得将其与输出上限相加推导总窗口。预算策略可以保守估算可用输入量。
 - 供应商发现按所选协议发送认证信息。运行时官方资料按服务与模型缓存，失败时保留已有资料。更改服务地址或模型 ID 后必须清除对应的发现资料。
 - 推理强度必须属于该模型声明的档位。未指定时保留上游默认值。适配器负责将选项映射为对应协议字段。工具不可用时不得向模型发布工具。
@@ -55,6 +57,8 @@
 适配器接收 `LlmRequestOptions.maxOutputTokens` 并转换成协议字段。上下文窗口、预留区与压缩阈值见[会话上下文管理](session-context-management.md)。提供方对流格式、超时和 SDK 路由的差异不得影响工具授权或轮次停止条件。
 
 ## 验证要求
+
+[公开目录测试](../../test/services/models_dev_catalog_test.dart)覆盖无凭据请求、缓存恢复、连接匹配、字段合并与推荐输入。[供应商表单测试](../../test/pages/provider_form_page_test.dart)核对预填地址、切换确认和保存时探测。[聊天导航测试](../../test/widgets/chat_top_navigation_test.dart)覆盖目录更新后推理档位与图片输入提示同步。
 
 修改真实请求、适配器、运行时或协议选择时，应按以下顺序核验。默认离线测试不得依赖凭据或外网。
 

@@ -1,12 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
-import '../models/llm/model_capability_source_kind.dart';
 import '../models/llm/model_features.dart';
 import '../repositories/app_settings_repository.dart';
-import '../services/model_profile_resolver.dart';
 import '../services/session_runtime_config_service.dart';
 import 'chat_collection_providers.dart';
 import 'chat_dependency_providers.dart';
@@ -22,6 +19,7 @@ class ChatModelSelection {
     required this.select,
     required this.reasoningEffort,
     required this.reasoningLevels,
+    required this.supportsImageInput,
     required this.setReasoningEffort,
   });
 
@@ -48,6 +46,9 @@ class ChatModelSelection {
 
   /// Null means the provider has not declared its levels.
   final List<String>? reasoningLevels;
+
+  /// Whether the active model allows image input in this connection.
+  final bool supportsImageInput;
 
   /// The off position when supported, automatic, then the model's levels.
   List<String> get reasoningChoices {
@@ -86,6 +87,10 @@ final chatModelSelectionProvider =
     // The navigation is visible before the bootstrap runtime is installed.
     return null;
   }
+  void refreshReferences() => ref.invalidateSelf();
+  repository.modelsDevCatalog.addListener(refreshReferences);
+  ref.onDispose(
+      () => repository.modelsDevCatalog.removeListener(refreshReferences));
   var active = true;
   ref.onDispose(() => active = false);
   final storedProviders = await repository.getProviders();
@@ -110,30 +115,9 @@ final chatModelSelectionProvider =
   final missing =
       runtime != null && (provider?.id != runtime.providerId || exact == null);
   final model = missing ? null : exact ?? available.firstOrNull;
-  final style = provider == null
+  final features = model == null || provider == null
       ? null
-      : provider.apiStyle ??
-          const ApiProtocolResolver().resolveStyle(provider.baseUrl);
-  final cached = model == null || provider == null || style == null
-      ? null
-      : repository.getModelCapabilityCacheSync(
-          providerId: provider.id,
-          providerStyle: style,
-          baseUrlFingerprint: provider.baseUrl.trim(),
-          modelId: model.id,
-        );
-  final levels = model == null || provider == null || style == null
-      ? null
-      : ModelProfileResolver.resolve(
-          providerId: provider.id,
-          baseUrl: provider.baseUrl,
-          style: style,
-          modelId: model.id,
-          model: model,
-          provider: cached?.source == ModelCapabilitySourceKind.providerMetadata
-              ? cached
-              : null,
-        ).features.availableReasoningLevels;
+      : repository.resolveModelProfile(provider, model).features;
   return ChatModelSelection._(
     providers: providers,
     modelsByProvider: modelsByProvider,
@@ -141,7 +125,10 @@ final chatModelSelectionProvider =
     model: model,
     label: missing ? '${runtime.modelId} · 不可用' : model?.displayName ?? '未配置模型',
     reasoningEffort: runtime?.reasoningEffort,
-    reasoningLevels: levels,
+    reasoningLevels: features?.availableReasoningLevels,
+    supportsImageInput: features?.inputModalities?.contains('image') ??
+        model?.supportsImageInput ??
+        true,
     setReasoningEffort: (effort) async {
       if (!active || provider == null || model == null) return;
       final updated =
@@ -171,12 +158,7 @@ final chatModelSelectionProvider =
   );
 });
 
-/// Warn only when the active model is known to lack image support.
+/// An attachment warning follows the active model's resolved input modalities.
 final chatModelImageUnsupportedProvider = Provider.autoDispose<bool>((ref) =>
-    ref
-        .watch(chatModelSelectionProvider)
-        .asData
-        ?.value
-        ?.model
-        ?.supportsImageInput ==
+    ref.watch(chatModelSelectionProvider).asData?.value?.supportsImageInput ==
     false);
