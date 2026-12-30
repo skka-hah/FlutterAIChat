@@ -42,9 +42,11 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_input.dart';
 import 'package:ai_chat/widgets/shared/app_animated_icon.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_menu.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
-    show MethodCall, MethodChannel, StandardMethodCodec;
+    show LogicalKeyboardKey, MethodCall, MethodChannel, StandardMethodCodec;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart' show PermissionState;
@@ -1623,29 +1625,79 @@ void main() {
     );
     await tester.pump();
 
-    await tester.enterText(
-        find.byKey(const ValueKey('chat-input-field')), '/ver');
-    await tester.pump();
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      await tester.enterText(field, '/ver');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('chat-input-skill-suggestions')),
+          findsOneWidget);
+      expect(find.text('verify'), findsOneWidget);
 
-    expect(find.byKey(const ValueKey('chat-input-skill-suggestions')),
-        findsOneWidget);
-    expect(find.text('verify'), findsOneWidget);
-
-    await tester.tap(find.text('verify'));
-    await tester.pump();
-
-    final textField = tester.widget<TextField>(
-      find.byKey(const ValueKey('chat-input-field')),
-    );
-    expect(textField.controller?.text, '/verify ');
+      await tester.tap(find.text('verify'), kind: kind);
+      await tester.pump();
+      final textField = tester.widget<TextField>(field);
+      expect(textField.controller?.text, '/verify ');
+      expect(textField.focusNode?.hasFocus, isTrue);
+      expect(textField.controller?.selection,
+          const TextSelection.collapsed(offset: 8));
+    }
 
     const draft = '/verify\nReview the changes\nKeep the summary short';
-    await tester.enterText(
-        find.byKey(const ValueKey('chat-input-field')), draft);
+    await tester.enterText(field, draft);
     await tester.pump();
     expect(find.byKey(const ValueKey('chat-input-skill-suggestions')),
         findsNothing);
-    expect(textField.controller?.text, draft);
+    expect(tester.widget<TextField>(field).controller?.text, draft);
+  });
+
+  testWidgets(
+      'escape keeps the command draft focused and a stale selection is inert',
+      (tester) async {
+    final container = ProviderContainer(overrides: [
+      chatControllerProvider.overrideWith(_RecordingCompactChatController.new),
+    ]);
+    addTearDown(container.dispose);
+    final session = container.read(currentGroupProvider.notifier);
+    session.state = ChatGroup(id: 1, title: '原会话');
+    await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+            theme: AppTheme.light(), home: const Scaffold(body: ChatInput()))));
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    await tester.enterText(field, '/co');
+    await tester.pumpAndSettle();
+    expect(find.text('/compact'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('/compact'), findsNothing);
+    expect(container.read(textControllerProvider).text, '/co');
+    expect(container.read(focusNodeProvider).hasFocus, isTrue);
+    await tester.enterText(field, '/com');
+    await tester.pumpAndSettle();
+    final stale = tester.widget<AppMenuRow>(find.byType(AppMenuRow)).onTap!;
+    session.state = ChatGroup(id: 2, title: '新会话');
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '保留这段草稿');
+    stale();
+    await tester.pump();
+    expect(container.read(textControllerProvider).text, '保留这段草稿');
+    expect(
+        container
+            .read(composerDocumentControllerProvider)
+            .nodes
+            .whereType<CommandComposerNode>(),
+        isEmpty);
+    await tester.enterText(field, '/comp');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('/compact'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-input-command-chip-/compact')),
+        findsOneWidget);
+    expect(container.read(focusNodeProvider).hasFocus, isTrue);
+    final controller = container.read(chatControllerProvider)
+        as _RecordingCompactChatController;
+    expect(controller.sentRequests, isEmpty);
+    expect(controller.compactCount, 0);
   });
 
   testWidgets('chat input shows compact slash command suggestions', (
