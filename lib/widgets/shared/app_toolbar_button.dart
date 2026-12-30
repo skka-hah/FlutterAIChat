@@ -14,7 +14,6 @@ class AppToolbarButton extends StatelessWidget {
     this.onLongPress,
     this.icon,
     this.label,
-    this.semanticLabel,
     this.secondary = false,
   }) : assert(icon != null || label != null);
 
@@ -25,9 +24,6 @@ class AppToolbarButton extends StatelessWidget {
   final VoidCallback? onLongPress;
   final IconData? icon;
   final String? label;
-
-  /// Accessible button name when it includes state beyond the icon or text.
-  final String? semanticLabel;
   final bool secondary;
 
   @override
@@ -35,12 +31,11 @@ class AppToolbarButton extends StatelessWidget {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
     final enabled = onPressed != null;
-    final button = SizedBox(
+    return SizedBox(
       height: extent,
       width: label == null ? extent : null,
       child: Tooltip(
         message: tooltip,
-        excludeFromSemantics: semanticLabel != null,
         triggerMode: onLongPress == null ? null : TooltipTriggerMode.manual,
         child: AppPressFeedback(
           enabled: enabled && !MediaQuery.disableAnimationsOf(context),
@@ -77,10 +72,6 @@ class AppToolbarButton extends StatelessWidget {
           ),
         ),
       ),
-    );
-    if (semanticLabel == null) return button;
-    return MergeSemantics(
-      child: Semantics(label: semanticLabel, child: button),
     );
   }
 }

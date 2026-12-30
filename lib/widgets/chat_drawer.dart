@@ -25,6 +25,7 @@ import 'shared/app_chat_icons.dart';
 import 'shared/app_menu.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
+import 'task_notification_entry.dart';
 
 /// Conversation titles and matching local user or final-answer excerpts.
 class ChatDrawer extends ConsumerStatefulWidget {
@@ -410,8 +411,16 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
             padding: EdgeInsets.fromLTRB(
                 spacing.md, spacing.xxs, spacing.md, spacing.xs),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                if (ref.watch(isBootstrapReadyProvider))
+                  const Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TaskNotificationEntry(),
+                    ),
+                  )
+                else
+                  const Spacer(),
                 if (ref.watch(artifactLibraryAvailableProvider))
                   _DrawerShortcut(
                     action: AppChatIcon.library,

@@ -33,8 +33,7 @@ import '../widgets/debug/streaming_trace_overlay_card.dart';
 import '../widgets/debug/debug_turn_inspector_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
-import '../widgets/shared/app_toolbar_button.dart';
-import '../widgets/task_notification_entry.dart';
+import '../widgets/task_notification_banner.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
@@ -80,7 +79,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final route = ModalRoute.of(context);
     _releaseReaderSurface?.call();
     _releaseReaderSurface = ref.read(chatReaderSurfaceProvider).attach(
-          () => mounted &&
+          () =>
+              mounted &&
               (route?.isCurrent ?? true) &&
               _controlsOpacity.value >= .999 &&
               _scaffoldKey.currentState?.isDrawerOpen != true &&
@@ -139,8 +139,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             selectedGroupId != null &&
             selectedGroup?.isLocal == true &&
             ref.watch(conversationFilesProvider(selectedGroupId).select(
-                  (files) => files.valueOrNull?.isNotEmpty ?? false,
-                ))
+              (files) => files.valueOrNull?.isNotEmpty ?? false,
+            ))
         ? selectedGroupId
         : null;
     final unavailable = selectedGroup == null
@@ -472,9 +472,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           },
                           onNewChatPressed:
                               ref.read(chatControllerProvider).createNewGroup,
-                          notificationEntry: isBootstrapReady
-                              ? const TaskNotificationEntry()
-                              : const SizedBox(width: AppToolbarButton.extent),
                           onConversationFilesPressed: groupWithFiles == null
                               ? null
                               : () => showConversationFiles(
@@ -531,6 +528,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     child:
                         PendingDecisionPanel(controlsOpacity: _controlsOpacity),
                   ),
+                  if (isBootstrapReady)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + spacing.xs,
+                      left: spacing.md,
+                      right: spacing.md,
+                      child: TaskNotificationBanner(
+                          controlsOpacity: _controlsOpacity),
+                    ),
                 ],
               )),
         ]),

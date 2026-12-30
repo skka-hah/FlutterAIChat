@@ -32,7 +32,6 @@ class _TaskNotificationEntryState extends ConsumerState<TaskNotificationEntry> {
     if (_opening || origin?.isCurrent == false) return;
     _opening = true;
     final navigation = ref.read(taskNotificationNavigationProvider);
-    final navigator = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     // Conversation selection can change without changing the chat route.
     var selectionChanged = false;
@@ -40,59 +39,100 @@ class _TaskNotificationEntryState extends ConsumerState<TaskNotificationEntry> {
       currentGroupProvider.select((group) => group?.id ?? group),
       (_, __) => selectionChanged = true,
     );
-    bool stillHere() =>
-        mounted && !selectionChanged && (origin?.isCurrent ?? true);
     try {
       final overview = await navigation.loadOverview();
       if (!mounted || selectionChanged || origin?.isCurrent == false) return;
       final selection = await showTaskNotificationCenter(
         context,
-        items: [for (final (index, row) in overview.indexed) _item(index, row)],
+        items: [
+          for (final (index, row) in overview.indexed)
+            taskNotificationItem('$index', row)
+        ],
       );
-      if (selection == null || !stillHere()) return;
-      final destination = await navigation.prepare(
-        overview[int.parse(selection.id)].notice,
-      );
-      if (!stillHere() || !navigator.mounted) return;
-      if (destination == null) {
-        _showUnavailable(messenger);
+      if (!mounted ||
+          selection == null ||
+          selectionChanged ||
+          origin?.isCurrent == false) {
         return;
       }
-      navigator.popUntil((route) =>
-          route.isFirst || route.settings.name == RouteConstant.chatPage);
-      if (!await navigation.open(destination)) _showUnavailable(messenger);
+      await openTaskNotification(
+        context: context,
+        ref: ref,
+        notice: overview[int.parse(selection.id)].notice,
+      );
     } catch (_) {
-      _showUnavailable(messenger);
+      if (mounted && !selectionChanged) _showUnavailable(messenger);
     } finally {
       selectionListener.close();
       _opening = false;
     }
   }
+}
 
-  TaskNotificationItem _item(int index, TaskNoticeSummary row) {
-    final (:notice, :title, :subject) = row;
-    final kind = notice.kind;
-    return TaskNotificationItem(
-      id: '$index',
-      conversationTitle: title,
-      status: switch (kind) {
-        InAppTaskNoticeKind.chatCompleted ||
-        InAppTaskNoticeKind.personalTaskCompleted =>
-          TaskNotificationStatus.completed,
-        InAppTaskNoticeKind.chatFailed => TaskNotificationStatus.failed,
-        InAppTaskNoticeKind.awaitingConfirmation =>
-          TaskNotificationStatus.confirmation,
-        InAppTaskNoticeKind.awaitingAnswer => TaskNotificationStatus.question,
-      },
-      unread: !notice.isRead,
-      preview: kind == InAppTaskNoticeKind.personalTaskCompleted
-          ? (subject == null ? '个人任务' : '个人任务 · $subject')
-          : subject,
-    );
-  }
+/// Maps one local notification preview into the shared banner and list layout.
+TaskNotificationItem taskNotificationItem(String id, TaskNoticeSummary row) {
+  final (:notice, :title, :subject) = row;
+  final kind = notice.kind;
+  return TaskNotificationItem(
+    id: id,
+    conversationTitle: title,
+    status: switch (kind) {
+      InAppTaskNoticeKind.chatCompleted ||
+      InAppTaskNoticeKind.personalTaskCompleted =>
+        TaskNotificationStatus.completed,
+      InAppTaskNoticeKind.chatFailed => TaskNotificationStatus.failed,
+      InAppTaskNoticeKind.awaitingConfirmation =>
+        TaskNotificationStatus.confirmation,
+      InAppTaskNoticeKind.awaitingAnswer => TaskNotificationStatus.question,
+    },
+    unread: !notice.isRead,
+    preview: kind == InAppTaskNoticeKind.personalTaskCompleted
+        ? (subject == null ? '个人任务' : '个人任务 · $subject')
+        : subject,
+  );
+}
 
-  void _showUnavailable(ScaffoldMessengerState? messenger) {
-    if (messenger?.mounted != true) return;
-    messenger!.showSnackBar(const SnackBar(content: Text('这条通知暂时无法打开')));
+/// Performs the same ownership check and explicit navigation for both surfaces.
+Future<void> openTaskNotification({
+  required BuildContext context,
+  required WidgetRef ref,
+  required InAppTaskNotice notice,
+}) async {
+  final origin = ModalRoute.of(context);
+  if (origin?.isCurrent == false) return;
+  final scaffold = Scaffold.maybeOf(context);
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final navigation = ref.read(taskNotificationNavigationProvider);
+  var selectionChanged = false;
+  final subscription = ref.listenManual(
+    currentGroupProvider.select((group) => group?.id ?? group),
+    (_, __) => selectionChanged = true,
+  );
+  try {
+    final destination = await navigation.prepare(notice);
+    if (!context.mounted ||
+        selectionChanged ||
+        origin?.isCurrent == false ||
+        !navigator.mounted) {
+      return;
+    }
+    if (destination == null) {
+      _showUnavailable(messenger);
+      return;
+    }
+    if (scaffold?.isDrawerOpen == true) scaffold!.closeDrawer();
+    navigator.popUntil((route) =>
+        route.isFirst || route.settings.name == RouteConstant.chatPage);
+    if (!await navigation.open(destination)) _showUnavailable(messenger);
+  } catch (_) {
+    if (context.mounted && !selectionChanged) _showUnavailable(messenger);
+  } finally {
+    subscription.close();
   }
+}
+
+void _showUnavailable(ScaffoldMessengerState? messenger) {
+  if (messenger?.mounted != true) return;
+  messenger!.showSnackBar(const SnackBar(content: Text('这条通知暂时无法打开')));
 }

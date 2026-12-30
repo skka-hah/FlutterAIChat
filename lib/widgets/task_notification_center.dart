@@ -1,11 +1,10 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'shared/app_bottom_sheet.dart';
-import 'shared/app_chat_icons.dart';
-import 'shared/app_toolbar_button.dart';
+
+const _allNotificationsLabel = '全部通知';
 
 /// Result shown for a background conversation update.
 enum TaskNotificationStatus { completed, confirmation, question, failed }
@@ -30,6 +29,48 @@ class TaskNotificationItem {
   final String? preview;
 }
 
+/// Shared text layout for a notification list row or a transient banner.
+class TaskNotificationContent extends StatelessWidget {
+  const TaskNotificationContent({super.key, required this.item});
+
+  final TaskNotificationItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appThemeSpec;
+    final status = switch (item.status) {
+      TaskNotificationStatus.completed => '已完成',
+      TaskNotificationStatus.confirmation => '待确认',
+      TaskNotificationStatus.question => '待回复',
+      TaskNotificationStatus.failed => '未完成',
+    };
+    final preview = item.preview?.trim() ?? '';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          item.conversationTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.uiType(
+            15,
+            color: colors.primaryText,
+            weight: item.unread ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+        SizedBox(height: colors.core.spacing.xxs),
+        Text(
+          preview.isEmpty ? status : '$status · $preview',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: context.uiType(14, color: colors.secondaryText),
+        ),
+      ],
+    );
+  }
+}
+
 /// Opens the notification center with an accessible unread count.
 class TaskNotificationButton extends StatelessWidget {
   const TaskNotificationButton({
@@ -43,39 +84,50 @@ class TaskNotificationButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const action = AppChatIcon.notifications;
     final colors = context.appThemeSpec;
+    final gap = colors.core.spacing;
     final unread = unreadCount > 0;
-    final label = unread ? '${action.label}，$unreadCount 条未读' : action.label;
-    return Stack(
-      children: [
-        AppToolbarButton(
-          tooltip: label,
-          semanticLabel: label,
-          icon: action.icon,
-          onPressed: onPressed,
-        ),
-        if (unread)
-          PositionedDirectional(
-            end: 1,
-            top: 0,
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: 1.25,
-                  child: Badge(
-                    label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-                    textStyle: context.uiType(10, weight: FontWeight.w600),
-                    backgroundColor: colors.actionInk,
-                    textColor: colors.semantic.text.inverse,
-                    largeSize: 15,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                  ),
-                ),
+    final label = unread
+        ? '$_allNotificationsLabel，$unreadCount 条未读'
+        : _allNotificationsLabel;
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(44, 44),
+        padding: EdgeInsets.symmetric(horizontal: gap.xxs),
+        foregroundColor: colors.primaryText,
+        animationDuration: context.motionDuration(colors.core.motion.quick),
+      ),
+      child: Semantics(
+        label: label,
+        excludeSemantics: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: gap.xs,
+          children: [
+            Flexible(
+              child: Text(
+                _allNotificationsLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.uiType(15, weight: FontWeight.w500),
               ),
             ),
-          ),
-      ],
+            if (unread)
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.25,
+                child: Badge(
+                  label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
+                  textStyle: context.uiType(11, weight: FontWeight.w600),
+                  backgroundColor: colors.actionInk,
+                  textColor: colors.semantic.text.inverse,
+                  largeSize: 18,
+                  padding: EdgeInsets.symmetric(horizontal: gap.xxs),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -91,7 +143,7 @@ Future<TaskNotificationItem?> showTaskNotificationCenter(
   return showAppBottomSheet<TaskNotificationItem>(
     context: context,
     mode: AppBottomSheetMode.adaptive,
-    title: AppChatIcon.notifications.label,
+    title: _allNotificationsLabel,
     body: entries.isEmpty
         ? Padding(
             padding: EdgeInsets.fromLTRB(gap.lg, gap.lg, gap.lg, gap.xl),
@@ -129,29 +181,6 @@ class _TaskNotificationRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
-    final (status, icon, tone) = switch (item.status) {
-      TaskNotificationStatus.completed => (
-          '已完成',
-          CupertinoIcons.checkmark_circle,
-          colors.workflowSuccess
-        ),
-      TaskNotificationStatus.confirmation => (
-          '待确认',
-          CupertinoIcons.exclamationmark_circle,
-          colors.workflowWarning
-        ),
-      TaskNotificationStatus.question => (
-          '待回复',
-          AppChatIcon.pending.icon,
-          colors.workflowRunning
-        ),
-      TaskNotificationStatus.failed => (
-          '未完成',
-          CupertinoIcons.xmark_circle,
-          colors.semantic.state.error
-        ),
-    };
-    final preview = item.preview?.trim() ?? '';
     return MergeSemantics(
       child: Semantics(
         button: true,
@@ -169,43 +198,7 @@ class _TaskNotificationRow extends StatelessWidget {
                   EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.sm),
               child: Row(
                 children: [
-                  Icon(icon, size: 18, color: tone),
-                  SizedBox(width: gap.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.conversationTitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(15,
-                              weight: item.unread
-                                  ? FontWeight.w600
-                                  : FontWeight.w500),
-                        ),
-                        SizedBox(height: gap.xxs),
-                        Wrap(
-                          spacing: gap.sm,
-                          runSpacing: gap.xxs,
-                          children: [
-                            Text(status,
-                                style: context.uiType(13,
-                                    color: colors.secondaryText,
-                                    weight: FontWeight.w500)),
-                            if (preview.isNotEmpty)
-                              Text(
-                                preview,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.uiType(13,
-                                    color: colors.secondaryText),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
+                  Expanded(child: TaskNotificationContent(item: item)),
                   SizedBox(width: gap.sm),
                   if (item.unread) ...[
                     Semantics(

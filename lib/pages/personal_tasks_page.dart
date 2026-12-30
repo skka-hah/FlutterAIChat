@@ -29,7 +29,6 @@ class PersonalTasksPage extends StatefulWidget {
     required this.schedule,
     required this.cancel,
     required this.openResult,
-    this.notificationEntry,
   });
 
   /// Loads the foreground task register and its observed execution states.
@@ -46,9 +45,6 @@ class PersonalTasksPage extends StatefulWidget {
 
   /// Navigates to the saved result conversation.
   final Future<void> Function(int groupId) openResult;
-
-  /// The app-wide inbox, provided by the host settings route.
-  final Widget? notificationEntry;
 
   @override
   State<PersonalTasksPage> createState() => _PersonalTasksPageState();
@@ -178,16 +174,14 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
     final page = ImmersiveSettingsScaffold(
       title: '个人任务',
       headerStyle: SettingsHeaderStyle.nested,
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (widget.notificationEntry != null) widget.notificationEntry!,
-        if (_tasks.isNotEmpty || _loadFailed)
-          AppToolbarButton(
+      trailing: _tasks.isNotEmpty || _loadFailed
+          ? AppToolbarButton(
               buttonKey: const ValueKey('personal-tasks-add'),
               tooltip: '安排任务',
               icon: Icons.add_rounded,
               onPressed: _openSchedule,
-          ),
-      ]),
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: _reload,
         child: ListView(

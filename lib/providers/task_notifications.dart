@@ -95,6 +95,10 @@ final inAppTaskNoticesProvider =
     NotifierProvider<InAppTaskNotices, List<InAppTaskNotice>>(
         InAppTaskNotices.new);
 
+/// A fresh delivery for a mounted UI. Inbox restoration is intentionally quiet.
+final liveInAppTaskNoticeProvider =
+    StateProvider<InAppTaskNotice?>((ref) => null);
+
 class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
   static const _preferenceKey = 'chat.inAppTaskNotices';
   static const _maxNotices = 50;
@@ -159,7 +163,8 @@ class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
   }
 
   /// Returns whether a committed outcome created a new visible inbox entry.
-  bool record(InAppTaskNotice notice, {bool allowVisibleSuppression = true}) {
+  bool record(InAppTaskNotice notice,
+      {bool allowVisibleSuppression = true, bool announce = true}) {
     if (notice.groupId <= 0 ||
         notice.turnId <= 0 ||
         (notice.kind.requiresInput && (notice.messageId ?? 0) <= 0) ||
@@ -178,7 +183,12 @@ class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
         });
       final retained = next.take(_maxNotices).toList(growable: false);
       added = retained.contains(notice);
-      if (added) state = List.unmodifiable(retained);
+      if (added) {
+        state = List.unmodifiable(retained);
+        if (announce) {
+          ref.read(liveInAppTaskNoticeProvider.notifier).state = notice;
+        }
+      }
     }
     _persist();
     return added;

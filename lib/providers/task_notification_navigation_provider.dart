@@ -30,29 +30,34 @@ class TaskNotificationNavigation {
   /// Freezes one ordered list for display without changing its read state.
   Future<List<TaskNoticeSummary>> loadOverview() async {
     final notices = _ref.read(inAppTaskNoticesProvider);
-    if (notices.isEmpty) return const [];
-    final storage = _ref.read(databaseProvider);
-    final titles = {
-      for (final group in _ref.read(groupsProvider)) group.id: group.title,
-    };
-    return Future.wait(notices.map((notice) async {
-      String? subject;
-      try {
-        final turn = await storage.getTurn(notice.turnId);
-        if (turn?.groupId == notice.groupId) {
-          subject = turn?.userInput.trim().replaceAll(RegExp(r'\s+'), ' ');
-        }
-      } catch (_) {
-        // A temporarily unavailable preview does not hide the notice list.
+    return Future.wait(notices.map(loadSummary));
+  }
+
+  /// Resolves the same compact preview for a live banner or an inbox row.
+  Future<TaskNoticeSummary> loadSummary(InAppTaskNotice notice) async {
+    final cached = _ref
+        .read(groupsProvider)
+        .where((group) => group.id == notice.groupId)
+        .firstOrNull;
+    String? title = cached?.title;
+    String? subject;
+    try {
+      final storage = _ref.read(databaseProvider);
+      title ??= (await storage.getGroupById(notice.groupId))?.title;
+      final turn = await storage.getTurn(notice.turnId);
+      if (turn?.groupId == notice.groupId) {
+        subject = turn?.userInput.trim().replaceAll(RegExp(r'\s+'), ' ');
       }
-      return (
-        notice: notice,
-        title: titles[notice.groupId] ?? '会话',
-        subject: subject == null || subject.isEmpty
-            ? null
-            : String.fromCharCodes(subject.runes.take(88)),
-      );
-    }));
+    } catch (_) {
+      // A temporarily unavailable preview does not hide the notice.
+    }
+    return (
+      notice: notice,
+      title: title ?? '会话',
+      subject: subject == null || subject.isEmpty
+          ? null
+          : String.fromCharCodes(subject.runes.take(88)),
+    );
   }
 
   /// Checks exact ownership and checkpoint state before the UI moves routes.

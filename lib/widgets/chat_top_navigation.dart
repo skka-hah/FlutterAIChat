@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,7 +7,6 @@ import 'chat_top_chrome_motion.dart';
 import 'chat_top_model_picker.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
-import 'shared/app_toolbar_button.dart';
 
 /// Floating controls keep the selected model centered independently of side actions.
 class ChatTopNavigation extends ConsumerStatefulWidget {
@@ -18,7 +15,6 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
     required this.scrollController,
     required this.onMenuPressed,
     required this.onNewChatPressed,
-    this.notificationEntry,
     this.onConversationFilesPressed,
     this.onDebugCasesPressed,
     this.onDebugInspectorPressed,
@@ -28,8 +24,6 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final VoidCallback onMenuPressed;
   final VoidCallback onNewChatPressed;
-
-  final Widget? notificationEntry;
 
   /// Opens files belonging to the selected, persisted local conversation.
   final VoidCallback? onConversationFilesPressed;
@@ -95,9 +89,6 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
     final gap = context.appThemeSpec.core.spacing;
     final files = widget.onConversationFilesPressed;
     final filesWidth = files == null ? 0.0 : ChatTopBarButton.extent + gap.xxs;
-    final notification = widget.notificationEntry;
-    final notificationWidth =
-        notification == null ? 0.0 : AppToolbarButton.extent + gap.xxs;
     const transitionDistance = 40.0;
     Widget? settledHeader;
     return Padding(
@@ -106,9 +97,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         key: const ValueKey('ghost-header'),
         height: 56,
         child: LayoutBuilder(builder: (context, constraints) {
-          final inlineDebug = _hasDebugActions &&
-              constraints.maxWidth - 2 * (filesWidth + notificationWidth) >=
-                  660;
+          final inlineDebug =
+              _hasDebugActions && constraints.maxWidth - 2 * filesWidth >= 660;
           return AnimatedBuilder(
             animation: widget.scrollController,
             child: Center(child: ChatTopModelPicker(nativeGlass: nativeGlass)),
@@ -137,17 +127,11 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                         : null,
                     motion: motion,
                   ),
-                  if (notification != null) ...[
-                    SizedBox(width: gap.xxs),
-                    notification,
-                  ],
                   Expanded(
                     child: Padding(
                       padding: EdgeInsetsDirectional.only(
-                        start: gap.sm +
-                            math.max(0.0, filesWidth - notificationWidth),
-                        end: gap.sm +
-                            math.max(0.0, notificationWidth - filesWidth),
+                        start: gap.sm + filesWidth,
+                        end: gap.sm,
                       ),
                       child: Stack(alignment: Alignment.center, children: [
                         picker!,

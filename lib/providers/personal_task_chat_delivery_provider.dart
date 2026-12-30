@@ -93,6 +93,7 @@ class PersonalTaskChatDelivery {
             final added = inbox.record(
               _notice(result.groupId, result.turnId, published.answer),
               allowVisibleSuppression: latest?.id == published.answer.id,
+              announce: false,
             );
             if (added) {
               _ref.read(chatReadingPositionProvider).noteDeliveredResult(

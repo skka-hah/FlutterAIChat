@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/task_notification_center.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -31,19 +32,22 @@ void main() {
     final selections = <TaskNotificationItem?>[];
     await _pump(tester, [first, second, third], selections);
 
-    final button = find.byTooltip('通知，2 条未读');
+    final button = find.byType(TaskNotificationButton);
     expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
-    expect(find.byIcon(AppChatIcon.notifications.icon), findsOneWidget);
-    expect(find.bySemanticsLabel('通知，2 条未读'), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.bell), findsNothing);
+    expect(find.text('全部通知'), findsOneWidget);
+    expect(find.bySemanticsLabel('全部通知，2 条未读'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('发布复核'), findsNothing);
 
     await tester.tap(button);
     await tester.pumpAndSettle();
-    expect(find.text('已完成'), findsOneWidget);
+    _expectNoticeTypography(tester, '发布复核', '已完成 · 已经检查了变更范围。');
+    expect(find.byIcon(CupertinoIcons.checkmark_circle), findsNothing);
+    expect(find.byIcon(CupertinoIcons.exclamationmark_circle), findsNothing);
+    expect(find.byIcon(AppChatIcon.pending.icon), findsNothing);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('待回复'), findsOneWidget);
-    expect(find.text('已经检查了变更范围。'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp(r'客户会议\s+待确认\s+未读')), findsOneWidget);
     expect(tester.getTopLeft(find.text('发布复核')).dy,
         lessThan(tester.getTopLeft(find.text('客户会议')).dy));
@@ -60,7 +64,7 @@ void main() {
     final selections = <TaskNotificationItem?>[];
     await _pump(tester, [first], selections);
 
-    final button = find.byTooltip('通知，1 条未读');
+    final button = find.bySemanticsLabel('全部通知，1 条未读');
     await tester.tap(button);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭'));
@@ -76,7 +80,7 @@ void main() {
     final selections = <TaskNotificationItem?>[];
     await _pump(tester, [], selections);
 
-    await tester.tap(find.byTooltip('通知'));
+    await tester.tap(find.bySemanticsLabel('全部通知'));
     await tester.pumpAndSettle();
     expect(find.text('暂无通知'), findsOneWidget);
     expect(selections, isEmpty);
@@ -103,8 +107,13 @@ void main() {
       scale: 2,
       theme: AppThemeSpec.builtInThemes().last,
     );
-    await tester.tap(find.byTooltip('通知，17 条未读'));
+    await tester.tap(find.bySemanticsLabel('全部通知，17 条未读'));
     await tester.pumpAndSettle();
+    _expectNoticeTypography(
+      tester,
+      items.first.conversationTitle,
+      '已完成 · ${items.first.preview}',
+    );
 
     final last = find.byKey(ValueKey(items.last.id));
     await tester.scrollUntilVisible(last, 300, maxScrolls: 20);
@@ -113,6 +122,40 @@ void main() {
     expect(selections, [same(items.last)]);
     expect(tester.takeException(), isNull);
   });
+}
+
+void _expectNoticeTypography(
+  WidgetTester tester,
+  String title,
+  String details,
+) {
+  final titleText = find.text(title);
+  final detailsText = find.descendant(
+    of: find.ancestor(
+      of: titleText,
+      matching: find.byType(TaskNotificationContent),
+    ),
+    matching: find.text(details),
+  );
+  expect(titleText, findsOneWidget);
+  expect(detailsText, findsOneWidget);
+
+  final titleWidget = tester.widget<Text>(titleText);
+  final detailsWidget = tester.widget<Text>(detailsText);
+  expect(titleWidget.maxLines, 1);
+  expect(detailsWidget.maxLines, 2);
+  expect(titleWidget.overflow, TextOverflow.ellipsis);
+  expect(detailsWidget.overflow, TextOverflow.ellipsis);
+  final sheetTheme = Theme.of(tester.element(detailsText)).bottomSheetTheme;
+  final background =
+      sheetTheme.modalBackgroundColor ?? sheetTheme.backgroundColor!;
+  for (final widget in [titleWidget, detailsWidget]) {
+    final ink = widget.style!.color!.computeLuminance();
+    final paper = background.computeLuminance();
+    final contrast =
+        ink > paper ? (ink + .05) / (paper + .05) : (paper + .05) / (ink + .05);
+    expect(contrast, greaterThanOrEqualTo(4.5));
+  }
 }
 
 Future<void> _pump(

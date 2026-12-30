@@ -34,20 +34,20 @@ void main() {
     });
     addTearDown(subscription.close);
 
-    await tester.tap(find.byTooltip('通知，2 条未读'));
+    await tester.tap(find.bySemanticsLabel('全部通知，2 条未读'));
     await tester.pumpAndSettle();
-    final newerPreview = find.text('个人任务 · $_newRequest');
+    final newerPreview = find.textContaining('个人任务 · $_newRequest');
     expect(newerPreview, findsOneWidget);
     expect(
       tester.getTopLeft(newerPreview).dy,
-      lessThan(tester.getTopLeft(find.text(_oldRequest)).dy),
+      lessThan(tester.getTopLeft(find.textContaining(_oldRequest)).dy),
     );
     expect(scope.read(currentGroupProvider)?.id, fixture.groupB);
     expect(
         scope.read(inAppTaskNoticesProvider).every((notice) => !notice.isRead),
         isTrue);
 
-    await tester.tap(find.text(_oldRequest));
+    await tester.tap(find.textContaining(_oldRequest));
     await tester.pumpAndSettle();
 
     expect(find.text('设置覆盖层'), findsNothing);
@@ -71,7 +71,7 @@ void main() {
       },
       {fixture.newer.messageId: false, fixture.older.messageId: true},
     );
-    expect(find.byTooltip('通知，1 条未读'), findsOneWidget);
+    expect(find.bySemanticsLabel('全部通知，1 条未读'), findsOneWidget);
   });
 
   testWidgets(
@@ -85,20 +85,20 @@ void main() {
     });
     addTearDown(subscription.close);
 
-    await tester.tap(find.byTooltip('通知，2 条未读'));
+    await tester.tap(find.bySemanticsLabel('全部通知，2 条未读'));
     await tester.pumpAndSettle();
-    expect(find.text(_oldRequest), findsOneWidget);
+    expect(find.textContaining(_oldRequest), findsOneWidget);
     await fixture.storage.deleteMessage(fixture.older.messageId!);
     // The turn still exists; the exact destination disappeared after the
     // notification sheet opened.
     expect((await fixture.storage.getTurn(fixture.older.turnId))?.status,
         ChatTurnStatus.completed);
 
-    await tester.tap(find.text(_oldRequest));
+    await tester.tap(find.textContaining(_oldRequest));
     await tester.pumpAndSettle();
 
     expect(find.text('设置覆盖层'), findsOneWidget);
-    expect(find.text(_oldRequest), findsNothing);
+    expect(find.textContaining(_oldRequest), findsNothing);
     expect(find.text('这条通知暂时无法打开'), findsOneWidget);
     expect(scope.read(currentGroupProvider)?.id, fixture.groupB);
     expect(visitedGroups, isEmpty);
@@ -112,14 +112,14 @@ void main() {
       (tester) async {
     final fixture = await _openFixture(tester, openSettings: false);
     final scope = fixture.scope;
-    await tester.tap(find.byTooltip('通知，2 条未读'));
+    await tester.tap(find.bySemanticsLabel('全部通知，2 条未读'));
     await tester.pumpAndSettle();
 
     final delayedRead = fixture.storage.delayTurnRead(fixture.older.turnId);
-    await tester.tap(find.text(_oldRequest));
+    await tester.tap(find.textContaining(_oldRequest));
     await tester.pumpAndSettle();
     expect(delayedRead.started.isCompleted, isTrue);
-    expect(find.text(_oldRequest), findsNothing);
+    expect(find.textContaining(_oldRequest), findsNothing);
     expect(scope.read(currentGroupProvider)?.id, fixture.groupB);
 
     await tester.tap(find.text('选择第三个会话'));
