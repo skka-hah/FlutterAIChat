@@ -4,7 +4,87 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('StreamingTurnTimelineBuilder', () {
-    test('builds current-turn timeline from turn start through final answer', () {
+    test('keeps earlier text and saved output distinct from waiting and reply',
+        () {
+      final start = DateTime.utc(2026, 5, 31);
+      StreamingTraceEntry entry(
+        StreamingTraceStage stage,
+        int ms, [
+        Map<String, dynamic> details = const {},
+      ]) =>
+          StreamingTraceEntry(
+            eventId: '$ms',
+            traceId: 'combined',
+            stage: stage,
+            timestamp: start.add(Duration(milliseconds: ms)),
+            elapsedMsFromStart: ms,
+            title: stage.name,
+            details: details,
+          );
+
+      final waiting = StreamingTraceSnapshot(
+        traceId: 'combined',
+        turnId: '7',
+        status: StreamingTraceLifecycleStatus.running,
+        currentStage: StreamingTraceStage.waitingForConfirmation,
+        summaryText: '',
+        startedAt: start,
+        entries: [
+          entry(StreamingTraceStage.uiFirstVisible, 100,
+              {'source': 'artifact_runtime_preview'}),
+          entry(StreamingTraceStage.uiFirstVisible, 200,
+              {'source': 'final_response_text'}),
+          entry(StreamingTraceStage.toolCallStarted, 300,
+              {'toolName': 'create_application', 'stepId': 1}),
+          entry(StreamingTraceStage.toolCallCompleted, 400, {
+            'toolName': 'create_application',
+            'stepId': 1,
+            'outputReady': true
+          }),
+          entry(StreamingTraceStage.uiFirstVisible, 500,
+              {'source': 'artifact_final_preview'}),
+          entry(StreamingTraceStage.waitingForConfirmation, 600),
+        ],
+      );
+      final waitingTimeline = const StreamingTurnTimelineBuilder().build(
+        waiting,
+        now: start.add(const Duration(milliseconds: 900)),
+      );
+      expect(waitingTimeline.firstTextVisibleMs, 200);
+      expect(waitingTimeline.firstOutputReadyMs, 400);
+      expect(waitingTimeline.firstVisualVisibleMs, 500);
+      expect(waitingTimeline.finalTextReceivedMs, isNull);
+      expect(waitingTimeline.currentStatusTitle, '等待确认');
+      expect(waitingTimeline.segments.last.isOngoing, isTrue);
+      expect(
+          waitingTimeline.segments.where(
+              (s) => s.type == StreamingTurnTimelineSegmentType.finalAnswer),
+          isEmpty);
+
+      final completed = waiting.copyWith(
+        status: StreamingTraceLifecycleStatus.completed,
+        currentStage: StreamingTraceStage.finalTakeover,
+        takeoverAt: start.add(const Duration(milliseconds: 1200)),
+        entries: [
+          ...waiting.entries,
+          entry(StreamingTraceStage.interactionResumed, 1000),
+          entry(StreamingTraceStage.uiUpdated, 1100,
+              {'source': 'final_response_text', 'previewText': '应用已保存'}),
+          entry(StreamingTraceStage.finalTakeover, 1200,
+              {'answerAvailable': true}),
+        ],
+      );
+      final completeTimeline =
+          const StreamingTurnTimelineBuilder().build(completed);
+      expect(completeTimeline.firstTextVisibleMs, 200);
+      expect(completeTimeline.finalTextReceivedMs, 1200);
+      expect(completeTimeline.segments.last.type,
+          StreamingTurnTimelineSegmentType.finalAnswer);
+      expect(completeTimeline.segments.last.durationMs, 100);
+    });
+
+    test('builds current-turn timeline from turn start through final answer',
+        () {
       final startedAt = DateTime(2026, 5, 31, 12, 0, 0);
       final snapshot = StreamingTraceSnapshot(
         traceId: 'trace_1',
@@ -120,7 +200,7 @@ void main() {
 
       expect(timeline.totalElapsedMs, 6200);
       expect(timeline.currentStatusTitle, '已完成');
-      expect(timeline.currentStatusDetail, '最终回复已完整显示');
+      expect(timeline.currentStatusDetail, '已收到最终回复');
       expect(
         timeline.segments.map((segment) => segment.title).toList(),
         ['等待模型响应', '调用 web_search', '步骤间等待', '回复已生成'],
@@ -178,7 +258,7 @@ void main() {
       final timeline = const StreamingTurnTimelineBuilder().build(snapshot);
 
       expect(timeline.currentStatusTitle, '已完成');
-      expect(timeline.currentStatusDetail, '最终回复已完整显示');
+      expect(timeline.currentStatusDetail, '已收到最终回复');
       expect(timeline.totalElapsedMs, 1400);
       expect(timeline.segments.last.title, '回复已生成');
       expect(timeline.segments.last.detail, '最终回复：最终答案主体');

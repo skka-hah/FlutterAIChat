@@ -65,8 +65,14 @@ class _StreamingTraceOverlayCardState extends State<StreamingTraceOverlayCard> {
         media.size.height - media.padding.vertical - media.viewInsets.vertical;
     final timeline = _timelineBuilder.build(widget.snapshot);
     final metrics = [
-      if (timeline.firstResultMs != null)
-        '首个结果 ${_formatDuration(timeline.firstResultMs!)}',
+      if (timeline.firstTextVisibleMs case final first?)
+        '文字首次可见 ${_formatDuration(first)}',
+      if (timeline.firstOutputReadyMs case final ready?)
+        '成果就绪 ${_formatDuration(ready)}',
+      if (timeline.firstVisualVisibleMs case final visible?)
+        '图解首次可见 ${_formatDuration(visible)}',
+      if (timeline.finalTextReceivedMs case final finalText?)
+        '终稿送达 ${_formatDuration(finalText)}',
       for (final entry in const {
         StreamingTurnTimelineSegmentType.waitingModel: '初始等待',
         StreamingTurnTimelineSegmentType.toolCall: '工具执行',

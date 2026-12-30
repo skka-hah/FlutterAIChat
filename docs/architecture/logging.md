@@ -71,6 +71,7 @@ python3 scripts/query_diagnostics.py --session "$SESSION_ID" --conversation "$GR
 - **执行限制与重试**　`turn.failed` 和 `tool.paused` 使用封闭的 `failureReason` 区分预算耗尽与重复失败拦截。`planner.retry_scheduled` 记录尝试次数和退避时间。查询可按 `--failure-reason` 收窄，工具参数和供应商错误原文不进入远端诊断。
 - **工具与交互**　`tool.start` 可能仅表示提出调用。结合 `tool.awaiting_confirmation`、`tool.done`、`tool.failed` 和步骤结果判断。提问和恢复可检索 `interaction.awaiting_user`、`interaction.resume_confirmation`、`interaction.resumed`。等待时没有终态日志不等于失败。
 - **流式时间线**　[StreamingTraceRecorder](../../lib/services/debug/streaming_trace_recorder.dart) 只将部分阶段写入 `streaming.trace.stage` 和 `streaming.trace.lifecycle`。按 `traceId` 关联请求、等待、首次可见和正式内容接管，不能依靠日志重放每个增量。[时间线分析器](../../lib/services/debug/streaming_trace_log_analyzer.dart)缺少 `uiFirstVisible` 时可用 `finalTakeover` 计算时间窗口。此时首次可见时间未知，不能据此认定画面在最后一秒才出现。
+- **交付时点**　调试时间线分别显示文字首次可见、工具成果就绪、已保存图解首次可见和终稿送达。首次出现的文字可能只包含铺垫，是否已能满足阅读任务由回放验收判断。有后续确认或提问时，早先显示的正文不能覆盖最新等待状态。
 - **HTML 交付**　`create_visualization` 与 `create_application` 都可沿工具调用排查。前者的内联渲染按 `flowId` 查 `artifact.preview.anomaly` 和 `artifact.preview.session_done`。小应用在用户打开前只有创建状态或入口卡片，没有内联代码渲染过程。
 
 ## Android 复现
