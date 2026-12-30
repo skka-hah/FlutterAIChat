@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/presentation/turn_sources.dart';
 import '../chat_document_attachment.dart';
+import 'answer_application_link.dart';
 import 'chat_timeline_item.dart';
 import 'process_group.dart';
 
@@ -275,6 +276,8 @@ class ChatTimelineRow extends ConsumerWidget {
                 block.payload?['isTerminal'] != false &&
                     (isRuntimePreview ||
                         sourceMessage?.status == MessageStatus.interrupted));
+        final applicationGroupId =
+            local && terminal && !isStreaming ? currentGroupId : null;
         final finalResponse = FinalResponseBlock(
           onChooseModel: localFailure
               ? () => ref.read(modelPickerRequestProvider(currentGroupId).notifier)
@@ -285,6 +288,15 @@ class ChatTimelineRow extends ConsumerWidget {
               : null,
           references: references,
           answerMediaByLine: allowAnswerMedia ? block.answerMediaByLine : null,
+          onOpenLocalLink: applicationGroupId == null
+              ? null
+              : answerApplicationLinkAction(
+                  context: context,
+                  ref: ref,
+                  groupId: applicationGroupId,
+                  answer: sourceMessage,
+                  turnResults: item.turnResults ?? const [],
+                ),
           onQuote: terminal ? actions.quote : null,
           onEditPrompt: prompt == null ? null : () => actions.edit(prompt),
           components:

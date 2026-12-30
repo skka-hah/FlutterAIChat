@@ -30,6 +30,10 @@ class FlutterMarkdownImpl extends StatelessWidget {
 
   /// Embedded copy cannot open links or load external media.
   final bool embedded;
+
+  /// Local answer host action for the unmodified Markdown sandbox target.
+  final ValueChanged<String>? onOpenLocalLink;
+
   const FlutterMarkdownImpl({
     super.key,
     required this.data,
@@ -37,6 +41,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
     this.components = false,
     this.answerMedia = false,
     this.embedded = false,
+    this.onOpenLocalLink,
   });
 
   @override
@@ -69,8 +74,17 @@ class FlutterMarkdownImpl extends StatelessWidget {
         shrinkWrap: !_hasAnswerBlockFence(data, components, answerMedia),
         onTapLink: embedded
             ? null
-            : (text, href, _) =>
-                openReaderLink(context, Uri.tryParse(href ?? text)),
+            : (text, href, _) {
+                final uri = Uri.tryParse(href ?? text);
+                final openLocal = onOpenLocalLink;
+                if (href != null &&
+                    uri?.scheme == sandboxLinkScheme &&
+                    openLocal != null) {
+                  openLocal(href);
+                } else {
+                  openReaderLink(context, uri);
+                }
+              },
         imageBuilder: embedded ? (uri, title, alt) => Text(alt ?? '') : null,
         extensionSet: _extensions,
         blockSyntaxes: _blocks(components, answerMedia),

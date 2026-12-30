@@ -61,6 +61,9 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Null means the source is outside the local answer media contract.
   final Map<int, ResolvedAnswerMedia>? answerMediaByLine;
 
+  /// Opens a local application reference verified by the owning timeline row.
+  final ValueChanged<String>? onOpenLocalLink;
+
   /// True while SSE deltas are still arriving. Drives cursor visibility and
   /// reasoning default expansion; never changes which widget renders the body.
   final bool isStreaming;
@@ -85,6 +88,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.onChooseModel,
     this.references,
     this.answerMediaByLine,
+    this.onOpenLocalLink,
     this.isStreaming = false,
     this.components = true,
     this.streamTraceId,
@@ -355,6 +359,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
               data: widget.text,
               components: widget.components,
               answerMedia: widget.answerMediaByLine != null,
+              onOpenLocalLink: widget.onOpenLocalLink,
             ),
           ),
         ),
