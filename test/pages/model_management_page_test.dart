@@ -20,10 +20,26 @@ import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _DeleteRepository extends AppSettingsRepository {
+  _DeleteRepository(super.preferences)
+      : super(localDefaultsLoader: () async => null);
+
+  final pending = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<void> deleteProvider(String providerId) async {
+    calls++;
+    await pending.future;
+    await super.deleteProvider(providerId);
+  }
+}
 
 void main() {
   testWidgets('missing catalog key leads to editing the target connection',
@@ -465,6 +481,64 @@ void main() {
     expect(find.text('2 个模型'), findsOneWidget);
     expect(find.text('当前选中模型'), findsNothing);
     expect(find.text('用于当前会话'), findsNothing);
+  });
+
+  testWidgets(
+      'provider deletion cancels by default and rejects stale or repeated confirmation',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = _DeleteRepository(await SharedPreferences.getInstance());
+    const source = LlmProviderConfig(
+      id: 'test',
+      name: '测试连接',
+      apiKey: 'fake-private',
+      baseUrl: 'https://example.test/v1',
+      models: [LlmProviderModel(id: 'one', name: 'M')],
+    );
+    await repository.saveProvider(source);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark(),
+      home: ModelManagementPage(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> start() async {
+      await tester.tap(find.byTooltip('测试连接 的更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('连接配置和 1 个模型'), findsOneWidget);
+      expect(find.textContaining('https://example.test/v1'), findsNothing);
+      expect(find.textContaining('fake-private'), findsNothing);
+    }
+
+    await start();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(repository.calls, 0);
+    await start();
+    await repository.saveProvider(LlmProviderConfig.fromJson(
+        {...source.toJson(), 'apiKey': 'replacement'}));
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(repository.calls, 0);
+    expect(find.text('配置已变更，请重新核对后再删除。'), findsOneWidget);
+    expect(find.textContaining('replacement'), findsNothing);
+    await start();
+    final confirm = tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, '删除'))
+        .onPressed!;
+    confirm();
+    confirm();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 480));
+    expect(repository.calls, 1);
+    expect(find.bySemanticsLabel(RegExp('正在删除连接配置')), findsOneWidget);
+    repository.pending.complete();
+    await tester.pumpAndSettle();
+    expect(repository.calls, 1);
+    expect(await repository.getProviders(), isEmpty);
+    expect(find.text('模型配置'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('正在删除连接配置')), findsNothing);
   });
 
   testWidgets(

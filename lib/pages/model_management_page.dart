@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
@@ -13,11 +15,14 @@ import '../theme/app_control_style.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
+import '../widgets/animations/action_mark.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_group_section.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/model_recommendation_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
+import '../widgets/shared/app_status_indicator.dart';
 import 'provider_form_page.dart';
 
 class ModelManagementPage extends StatefulWidget {
@@ -46,6 +51,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
 
   bool _isLoading = true;
   bool _isTestingCurrentModel = false;
+  String? _deletingId;
   List<LlmProviderConfig> _providers = const [];
   LlmSelectionState _selection = const LlmSelectionState();
 
@@ -88,32 +94,53 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
   }
 
   Future<void> _deleteProvider(LlmProviderConfig provider) async {
-    final shouldDelete = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            scrollable: true,
-            title: const Text('删除 Provider'),
-            content: Text('确定删除 ${provider.name} 吗？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                style: FilledButton.styleFrom(
-                    backgroundColor: context.appThemeSpec.semantic.state.error),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-    if (!shouldDelete) {
-      return;
+    if (_deletingId != null || ModalRoute.isCurrentOf(context) != true) return;
+    final repository = widget.repository;
+    final messenger = ScaffoldMessenger.of(context);
+    final motion = context.appThemeSpec.core.motion;
+    var confirmed = false;
+    await showDialog<void>(
+      context: context,
+      animationStyle: AnimationStyle(
+        duration: context.motionDuration(motion.standard),
+        reverseDuration: context.motionDuration(motion.quick),
+      ),
+      builder: (_) => ConfirmDialog(
+        title: '确定删除 ${provider.name} 吗？',
+        content:
+            '${_providerOrigin(provider)}\n\n将从本机移除这条连接配置和 ${provider.models.length} 个模型。已保存的对话会保留。',
+        confirmText: '删除',
+        onConfirm: () => confirmed = true,
+      ),
+    );
+    bool active() =>
+        mounted &&
+        ModalRoute.isCurrentOf(context) == true &&
+        identical(repository, widget.repository);
+    if (!confirmed || !active() || _deletingId != null) return;
+    setState(() => _deletingId = provider.id);
+    try {
+      final current = await repository.getProviderById(provider.id);
+      if (!active()) return;
+      // A recommendation or another editor may have changed this connection.
+      if (current == null ||
+          jsonEncode(current.toJson()) != jsonEncode(provider.toJson())) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('配置已变更，请重新核对后再删除。')),
+        );
+      } else {
+        await repository.deleteProvider(provider.id);
+      }
+      if (mounted && identical(repository, widget.repository)) await _load();
+    } catch (_) {
+      if (active()) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('无法确认删除结果，请重新打开模型配置核对。')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingId = null);
     }
-    await widget.repository.deleteProvider(provider.id);
-    await _load();
   }
 
   Future<void> _openRecommendation(LlmProviderConfig provider) async {
@@ -286,7 +313,10 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                                 onRecommend: widget.recommendations == null
                                     ? null
                                     : () => _openRecommendation(provider),
-                                onDelete: () => _deleteProvider(provider),
+                                deleting: _deletingId == provider.id,
+                                onDelete: _deletingId == null
+                                    ? () => _deleteProvider(provider)
+                                    : null,
                               ),
                             ],
                           ]),
@@ -347,6 +377,17 @@ class _EmptyProviderState extends StatelessWidget {
   }
 }
 
+// Keep credentials, deployment paths and query parameters out of summaries.
+String _providerOrigin(LlmProviderConfig provider) {
+  final uri = Uri.tryParse(provider.baseUrl.trim());
+  if (uri == null ||
+      uri.host.isEmpty ||
+      (uri.scheme != 'https' && uri.scheme != 'http')) {
+    return '请检查连接地址';
+  }
+  return uri.origin;
+}
+
 class _ProviderListTile extends StatelessWidget {
   const _ProviderListTile({
     required this.provider,
@@ -354,24 +395,15 @@ class _ProviderListTile extends StatelessWidget {
     required this.onEdit,
     required this.onRecommend,
     required this.onDelete,
+    required this.deleting,
   });
 
   final LlmProviderConfig provider;
   final bool isDefault;
   final VoidCallback onEdit;
   final VoidCallback? onRecommend;
-  final VoidCallback onDelete;
-
-  // Keep credentials, deployment paths and query parameters out of summaries.
-  String get _origin {
-    final uri = Uri.tryParse(provider.baseUrl.trim());
-    if (uri == null ||
-        uri.host.isEmpty ||
-        (uri.scheme != 'https' && uri.scheme != 'http')) {
-      return '请检查连接地址';
-    }
-    return uri.origin;
-  }
+  final VoidCallback? onDelete;
+  final bool deleting;
 
   @override
   Widget build(BuildContext context) {
@@ -380,7 +412,7 @@ class _ProviderListTile extends StatelessWidget {
     final hasKey = provider.apiKey.trim().isNotEmpty;
     final meta = context.uiType(12, color: colors.secondaryText);
     return InkWell(
-      onTap: onEdit,
+      onTap: deleting ? null : onEdit,
       borderRadius: BorderRadius.circular(colors.core.radius.lg),
       child: Padding(
         padding:
@@ -406,7 +438,7 @@ class _ProviderListTile extends StatelessWidget {
                     ],
                   ),
                   SizedBox(height: spacing.xxs),
-                  Text(_origin,
+                  Text(_providerOrigin(provider),
                       style: context.uiType(13, color: colors.secondaryText),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis),
@@ -417,7 +449,15 @@ class _ProviderListTile extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text('${provider.models.length} 个模型', style: meta),
-                      Text(hasKey ? '已填写 API Key' : '未填写 API Key', style: meta),
+                      if (deleting)
+                        const AppStatusIndicator(
+                          phase: AppStatusPhase.running,
+                          label: '正在删除连接配置',
+                          glyph: ActionGlyph.delete,
+                        )
+                      else
+                        Text(hasKey ? '已填写 API Key' : '未填写 API Key',
+                            style: meta),
                     ],
                   ),
                 ],
@@ -427,11 +467,13 @@ class _ProviderListTile extends StatelessWidget {
               tooltip: '${provider.name} 的更多操作',
               icon: Icon(Icons.more_horiz_rounded,
                   size: 18, color: colors.secondaryText),
-              onSelected: (action) => switch (action) {
-                _ProviderAction.edit => onEdit(),
-                _ProviderAction.recommend => onRecommend?.call(),
-                _ProviderAction.delete => onDelete(),
-              },
+              onSelected: deleting
+                  ? null
+                  : (action) => switch (action) {
+                        _ProviderAction.edit => onEdit(),
+                        _ProviderAction.recommend => onRecommend?.call(),
+                        _ProviderAction.delete => onDelete?.call(),
+                      },
               items: [
                 const AppMenuItem(
                     value: _ProviderAction.edit,
@@ -442,7 +484,8 @@ class _ProviderListTile extends StatelessWidget {
                       value: _ProviderAction.recommend,
                       icon: Icons.auto_awesome_outlined,
                       label: 'AI 推荐模型'),
-                const AppMenuItem(
+                AppMenuItem(
+                    enabled: onDelete != null,
                     value: _ProviderAction.delete,
                     icon: Icons.delete_outline_rounded,
                     label: '删除',
