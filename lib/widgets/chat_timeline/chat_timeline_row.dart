@@ -60,6 +60,7 @@ class ChatTimelineRow extends ConsumerWidget {
   /// Show message actions at the long-press location in global coordinates.
   final void Function(ChatMessage, Offset) onLongPressMessage;
   final VoidCallback? onLongPressRunningTail;
+  /// A one-frame request consumed only when a new live row first mounts.
   final bool shouldAnimate;
   final VoidCallback? onActiveStatusLayoutChanged;
 
@@ -119,28 +120,14 @@ class ChatTimelineRow extends ConsumerWidget {
         ),
     };
 
-    // Only animate if explicitly requested (for new messages)
-    final displayRow = shouldAnimate &&
-            item.process == null &&
-            !MediaQuery.disableAnimationsOf(context)
-        ? MessageGrowthAnimation(
-            beginScale: 1,
-            offsetY: 6,
-            duration: Theme.of(context).extension<AppMotion>()!.standard,
-            curve: Theme.of(context).extension<AppMotion>()!.easeOut,
-            child: row,
-          )
-        : row;
-
-    if (item.process != null || _artifactOwnsStatus) {
-      return SizeChangedLayoutNotifier(child: displayRow);
-    }
-    if (status == null) return displayRow;
-    return SizeChangedLayoutNotifier(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [displayRow, _inlineStatus(status)],
-      ),
+    if (item.process != null) return SizeChangedLayoutNotifier(child: row);
+    final artifactStatus = _artifactOwnsStatus;
+    return _RowEntrance(
+      key: ValueKey((currentGroupId, item.stableKey)),
+      animateOnMount: shouldAnimate,
+      inlineStatus:
+          status != null && !artifactStatus ? _inlineStatus(status) : null,
+      child: artifactStatus ? SizeChangedLayoutNotifier(child: row) : row,
     );
   }
 
@@ -570,5 +557,58 @@ class ChatTimelineRow extends ConsumerWidget {
             : const {},
       );
     }).toList();
+  }
+}
+
+/// Keep the original tween alive across token, status and layout updates.
+/// A new group or message gets a fresh decision through the parent key.
+class _RowEntrance extends StatefulWidget {
+  const _RowEntrance({
+    required super.key,
+    required this.animateOnMount,
+    required this.inlineStatus,
+    required this.child,
+  });
+
+  final bool animateOnMount;
+  final Widget? inlineStatus;
+  final Widget child;
+
+  @override
+  State<_RowEntrance> createState() => _RowEntranceState();
+}
+
+class _RowEntranceState extends State<_RowEntrance> {
+  late bool _animate = widget.animateOnMount;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _animate = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = widget.inlineStatus;
+    if (!_animate && status == null) return widget.child;
+    Widget content = widget.child;
+    if (_animate) {
+      final motion = Theme.of(context).extension<AppMotion>()!;
+      content = MessageGrowthAnimation(
+        beginScale: 1,
+        offsetY: 6,
+        duration: motion.standard,
+        curve: motion.easeOut,
+        child: content,
+      );
+    }
+    // The floating-status threshold measures this anchor in screen coordinates.
+    // Keep it outside the translation and keep the tween mounted if it retires.
+    return SizeChangedLayoutNotifier(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [content, if (status != null) status],
+      ),
+    );
   }
 }

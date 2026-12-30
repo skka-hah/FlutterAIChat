@@ -338,6 +338,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       if (key != null && _wasReadingHistory) _showLatest();
     });
     final window = ref.watch(readingWindowProvider);
+    final returningToLatest = _wasReadingHistory && window == null;
     _wasReadingHistory = window != null;
     final messages = ref.watch(visibleMessagesProvider);
     final timelineProjection = ref.watch(visibleTimelineProjectionProvider);
@@ -408,15 +409,23 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       _reveal(target);
     }
 
-    // The first history page and earlier pages contain existing content.
-    // Never remount the old tail in an entrance animation when they arrive.
-    final hasNewItems = _historyLoad == null &&
+    // Only a live append may start an entrance. A restored history window or
+    // an earlier page can change both the length and the last projected key.
+    var hasNewItems = _historyLoad == null &&
         window == null &&
+        !returningToLatest &&
         previousItems.isNotEmpty &&
         _hasPositionedInitialHistory &&
         timelineItems.length > previousItems.length &&
+        timelineItems[previousItems.length - 1].stableKey ==
+            previousItems.last.stableKey &&
         previousItems.last.stableKey != timelineItems.last.stableKey &&
         target == null;
+    if (hasNewItems) {
+      // The sliver delegate can mount a previously offscreen row long after
+      // this frame. A late mount should show the finished message directly.
+      WidgetsBinding.instance.addPostFrameCallback((_) => hasNewItems = false);
+    }
     final isWaitingForGroupMessageBatch =
         _pendingInitialHistoryGroupId == currentGroupId &&
             identical(messages, _groupSwitchStaleMessages);
