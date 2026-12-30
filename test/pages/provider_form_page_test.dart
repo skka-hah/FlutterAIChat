@@ -10,6 +10,7 @@ import 'package:ai_chat/services/image_generation_config_resolver.dart';
 import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/settings/model_catalog.dart';
 import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
@@ -32,7 +33,8 @@ void main() {
 
   group('model settings drafts on a phone', () {
     Future<AppSettingsRepository> open(
-        WidgetTester tester, LlmProviderModel model) async {
+        WidgetTester tester, LlmProviderModel model,
+        {_FakeDiscoveryService? discovery}) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
       addTearDown(tester.view.reset);
@@ -48,7 +50,7 @@ void main() {
             models: [model],
           ),
           repository: repository,
-          discoveryService: _FakeDiscoveryService(),
+          discoveryService: discovery ?? _FakeDiscoveryService(),
           testService: _FakeModelTestService(),
         ),
       ));
@@ -76,6 +78,31 @@ void main() {
       discoveredMetadata: ModelCapabilityOverride(maxOutputTokens: 24000),
       imagePreferences: ImageGenerationPreferences(format: 'webp'),
     );
+
+    testWidgets(
+        'capability refresh shows work on its own button and restores it on failure',
+        (tester) async {
+      final pending = Completer<List<LlmProviderModel>>();
+      final discovery = _FakeDiscoveryService(pending: pending);
+      await open(tester, configuredModel, discovery: discovery);
+      await tap(tester, find.text('模型能力与参数'));
+      final refresh = find.text('刷新供应商资料');
+      await Scrollable.ensureVisible(tester.element(refresh), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(find.text('正在刷新资料'), findsOneWidget);
+      expect(find.text('正在探测模型'), findsNothing);
+      expect(find.byType(ActionMark), findsOneWidget);
+      await tester.tap(find.text('正在刷新资料'));
+      await tester.pump();
+      expect(discovery.callCount, 1);
+      pending.complete([]);
+      await tester.pumpAndSettle();
+      expect(find.text('刷新失败，请检查模型列表和连接配置'), findsOneWidget);
+      expect(refresh.hitTestable(), findsOneWidget);
+      expect(find.byType(ActionMark), findsNothing);
+    });
 
     for (final restore in [true, false]) {
       testWidgets(
@@ -1183,7 +1210,9 @@ Future<AppSettingsRepository> _createRepository() async {
 }
 
 class _FakeDiscoveryService extends LlmModelDiscoveryService {
-  _FakeDiscoveryService({this.models = const []});
+  _FakeDiscoveryService({this.models = const [], this.pending});
+
+  final Completer<List<LlmProviderModel>>? pending;
 
   final List<LlmProviderModel> models;
   int callCount = 0;
@@ -1193,6 +1222,7 @@ class _FakeDiscoveryService extends LlmModelDiscoveryService {
     required LlmProviderConfig provider,
   }) async {
     callCount += 1;
+    if (pending != null) return pending!.future;
     return models;
   }
 }
