@@ -1,4 +1,5 @@
 import '../models/chat_event.dart';
+import '../models/chat_turn.dart';
 import '../models/session/context_usage_category.dart';
 import '../models/session/context_usage_top_item.dart';
 import '../models/session/context_window_segment.dart';
@@ -12,6 +13,7 @@ import 'session_token_budget_service.dart';
 import 'tool_result_context_projector.dart';
 import 'workspace/workspace_display_path.dart';
 
+/// Builds a read-only estimate of the latest saved context for inspection.
 class SessionContextInspectorService {
   SessionContextInspectorService({
     required SessionContextService sessionContextService,
@@ -30,48 +32,63 @@ class SessionContextInspectorService {
   static const ToolResultContextProjector _toolResultContextProjector =
       ToolResultContextProjector();
 
+  /// Loads the newest saved turn and its context without advancing the history.
   Future<ContextWindowSnapshot?> buildLatestWindowSnapshotForGroup({
     required int groupId,
     required ChatConfig config,
   }) async {
     final turns = await _chatTurnRepository.getTurnsByGroup(groupId);
-    if (turns.isEmpty) {
-      return null;
+    int? latestTurnId;
+    for (final turn in turns) {
+      final id = turn.id;
+      if (id != null && (latestTurnId == null || id > latestTurnId)) {
+        latestTurnId = id;
+      }
     }
-    final sortedTurns = [...turns]..sort((left, right) {
-        final leftId = left.id ?? 0;
-        final rightId = right.id ?? 0;
-        return leftId.compareTo(rightId);
-      });
-    final latestTurn = sortedTurns.lastWhere(
-      (turn) => turn.id != null,
-      orElse: () => sortedTurns.last,
-    );
-    final latestTurnId = latestTurn.id;
     if (latestTurnId == null) {
       return null;
     }
     final transcript =
         await _chatEventRepository.listEventsByTurn(latestTurnId);
-    return buildLatestWindowSnapshot(
+    return _buildWindowSnapshot(
       groupId: groupId,
       currentTurnId: latestTurnId,
       currentTurnTranscript: transcript,
       config: config,
+      turns: turns,
     );
   }
 
+  /// Estimates a window around the caller's captured current transcript.
   Future<ContextWindowSnapshot> buildLatestWindowSnapshot({
     required int groupId,
     required int currentTurnId,
     required List<ChatEvent> currentTurnTranscript,
     required ChatConfig config,
   }) async {
-    final state = await _sessionContextService.buildPlannerContextState(
+    final turns = await _chatTurnRepository.getTurnsByGroup(groupId);
+    return _buildWindowSnapshot(
       groupId: groupId,
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
       config: config,
+      turns: turns,
+    );
+  }
+
+  Future<ContextWindowSnapshot> _buildWindowSnapshot({
+    required int groupId,
+    required int currentTurnId,
+    required List<ChatEvent> currentTurnTranscript,
+    required ChatConfig config,
+    required List<ChatTurn> turns,
+  }) async {
+    final state = await _sessionContextService.buildInspectionContextState(
+      groupId: groupId,
+      currentTurnId: currentTurnId,
+      currentTurnTranscript: currentTurnTranscript,
+      config: config,
+      turns: turns,
     );
     final resolvedBudget = state.resolvedBudget;
     final maxContextTokens = resolvedBudget.maxContextTokens;
@@ -107,16 +124,12 @@ class SessionContextInspectorService {
       currentTurnId: currentTurnId,
       transcript: currentTurnTranscript,
     );
-    final recentEventsByTurn = await _loadEventsForTurnIds(
-      groupId: groupId,
-      turnIds: state.recentSegments.map((segment) => segment.turnId).toSet(),
+    final recentEvents = await _chatEventRepository.listEventsForTurns(
+      groupId,
+      state.recentSegments.map((segment) => segment.turnId).toSet(),
     );
-    final toolResultTokens = _sumToolResultTokens(
-      events: [
-        ...recentEventsByTurn.values.expand((events) => events),
-        ...filteredCurrentTurnTranscript,
-      ],
-    );
+    final windowEvents = [...recentEvents, ...filteredCurrentTurnTranscript];
+    final toolResultTokens = _sumToolResultTokens(events: windowEvents);
     final systemSettingsTokens =
         state.systemPromptTokens + state.runtimeUserContextTokens;
     final conversationTokens = (state.budgetEvaluation.totalInputTokens -
@@ -133,10 +146,7 @@ class SessionContextInspectorService {
     );
     final topItems = _buildTopItems(
       maxContextTokens: maxContextTokens,
-      events: [
-        ...recentEventsByTurn.values.expand((events) => events),
-        ...filteredCurrentTurnTranscript,
-      ],
+      events: windowEvents,
     );
 
     return ContextWindowSnapshot(
@@ -152,7 +162,7 @@ class SessionContextInspectorService {
       ),
       effectiveInputUsageRatio: state.budgetEvaluation.effectiveInputUsageRatio,
       plannerReserveTokens: reserveTokens,
-      didCompactHistory: state.didCompactHistory,
+      didCompactHistory: state.activeSnapshot != null,
       snapshotCoveredUntilTurnId: state.activeSnapshot?.coveredUntilTurnId,
       recentCompletedTurnCount: state.recentSegments.length,
       capabilitySource: state.budgetEvaluation.capabilitySource,
@@ -247,24 +257,6 @@ class SessionContextInspectorService {
       categories: categories,
       topItems: topItems,
     );
-  }
-
-  Future<Map<int, List<ChatEvent>>> _loadEventsForTurnIds({
-    required int groupId,
-    required Set<int> turnIds,
-  }) async {
-    if (turnIds.isEmpty) {
-      return const {};
-    }
-    final events = await _chatEventRepository.listEventsByGroup(groupId);
-    final grouped = <int, List<ChatEvent>>{};
-    for (final event in events) {
-      if (!turnIds.contains(event.turnId)) {
-        continue;
-      }
-      grouped.putIfAbsent(event.turnId, () => <ChatEvent>[]).add(event);
-    }
-    return grouped;
   }
 
   List<ChatEvent> _filterTranscriptBySnapshot({

@@ -19,8 +19,6 @@ import 'package:ai_chat/models/llm/model_features.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/skill/skill_catalog_entry.dart';
 import 'package:ai_chat/models/speech/speech_input_config.dart';
-import 'package:ai_chat/models/session/context_window_segment.dart';
-import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/pending_decision_providers.dart';
@@ -252,8 +250,6 @@ void main() {
       appSettingsRepositoryProvider.overrideWithValue(repository),
       chatAttachmentPickerServiceProvider
           .overrideWithValue(_FakeAttachmentPickerService(attachments: [])),
-      contextWindowSnapshotProvider
-          .overrideWith((_) async => _contextSnapshot(.54)),
       speechToTextServiceProvider.overrideWithValue(speech),
       audioCaptureServiceProvider.overrideWithValue(audio),
     ]);
@@ -2680,22 +2676,6 @@ class _RecordingAttachmentStorageService extends ChatAttachmentStorageService {
 class _NoopChatPreferencesController implements ChatPreferencesController {
   @override
   Future<void> setSystemPrompt(String? prompt) async {}
-}
-
-ContextWindowSnapshot _contextSnapshot(double ratio) {
-  return ContextWindowSnapshot(
-    modelName: 'GPT-5.4',
-    maxContextTokens: 128000,
-    effectiveInputBudget: 104000,
-    autoCompactTriggerTokens: 91000,
-    totalEstimatedInputTokens: 70000,
-    plannerInputUsageRatio: 0.0,
-    totalWindowUsageRatio: ratio,
-    effectiveInputUsageRatio: 0.0,
-    didCompactHistory: false,
-    recentCompletedTurnCount: 0,
-    segments: const <ContextWindowSegment>[],
-  );
 }
 
 class _VoiceControllerHarness {

@@ -12,7 +12,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'animations/action_mark.dart';
 import 'chat_top_bar_button.dart';
-import 'context_window/context_window_bottom_sheet.dart';
+import 'context_window/context_window_details_sheet.dart';
 import 'context_window/context_window_usage_indicator.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
@@ -70,6 +70,7 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
         return;
       }
 
+      final group = ref.read(currentGroupProvider);
       final result = await showAppBottomSheet<_Choice>(
         context: context,
         mode: AppBottomSheetMode.adaptive,
@@ -77,6 +78,7 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
           key: const ValueKey('chat-top-model-menu'),
           selection: current,
           isCurrent: isCurrent,
+          usageGroupId: group?.isLocal == true ? group?.id : null,
         ),
       );
       if (result == null || !isCurrent()) return;
@@ -174,9 +176,11 @@ class _ModelSheet extends ConsumerStatefulWidget {
     super.key,
     required this.selection,
     required this.isCurrent,
+    required this.usageGroupId,
   });
   final ChatModelSelection selection;
   final bool Function() isCurrent;
+  final int? usageGroupId;
 
   @override
   ConsumerState<_ModelSheet> createState() => _ModelSheetState();
@@ -305,7 +309,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
     final radius = BorderRadius.circular(colors.core.radius.pill);
-    final usage = ref.watch(contextWindowSnapshotProvider).asData?.value;
     final canSwitch = selection.providers.length > 1;
     final showModels = !_choosingProvider;
     final levels = selection.reasoningChoices;
@@ -368,15 +371,22 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ),
             ),
           ),
-        if (usage != null)
-          ContextWindowUsageIndicator(
-            snapshot: usage,
-            onTap: () => showAppBottomSheet<void>(
-              context: context,
-              mode: AppBottomSheetMode.fixed80,
-              title: '上下文用量',
-              body: ContextWindowBottomSheet(snapshot: usage),
-            ),
+        if (widget.usageGroupId case final groupId?)
+          ContextWindowUsageButton(
+            onTap: () {
+              final group = ref.read(currentGroupProvider);
+              if (group?.id != groupId ||
+                  group?.isLocal != true ||
+                  !widget.isCurrent() ||
+                  ModalRoute.isCurrentOf(context) != true) {
+                return;
+              }
+              unawaited(showContextWindowDetails(
+                context,
+                groupId: groupId,
+                selection: selection,
+              ));
+            },
           ),
       ],
     );

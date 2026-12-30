@@ -8,6 +8,7 @@ import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/session/context_window_snapshot.dart';
 import 'package:ai_chat/models/debug/debug_test_case.dart';
+import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/controllers/voice_input_controller.dart';
@@ -156,26 +157,28 @@ final featuredDebugTestCasesProvider = Provider<List<DebugTestCase>>((ref) {
       );
 });
 
-final contextWindowSnapshotProvider =
-    FutureProvider<ContextWindowSnapshot?>((ref) async {
-  final group = ref.watch(currentGroupProvider);
-  // Recompute the inspector snapshot whenever the visible conversation
-  // timeline changes. Without this dependency, a newly created group can
-  // cache an initial null snapshot forever because the group id stays stable
-  // after later turns/events are persisted.
+/// The saved conversation and its already resolved, credential-free model.
+typedef ContextWindowInspection = ({int groupId, LLMConfig? runtimeConfig});
+
+/// The details route is the only subscriber. Updates stay bound to its owner.
+final contextWindowSnapshotProvider = FutureProvider.autoDispose
+    .family<ContextWindowSnapshot?, ContextWindowInspection>(
+        (ref, inspection) async {
+  final groupId = ref.watch(currentGroupProvider.select(
+    (group) => group?.isLocal == true ? group?.id : null,
+  ));
+  if (groupId != inspection.groupId) return null;
+  // A detail opened before the first saved turn must refresh when it appears.
   ref.watch(messagesProvider);
-  final groupId = group?.id;
-  if (groupId == null) {
-    return null;
-  }
   final config = ChatConfig(
     systemPrompt: '',
     userSystemPrompt: ref.watch(systemPromptProvider) ?? '',
+    runtimeConfigOverride: inspection.runtimeConfig,
   );
   return ref
       .watch(sessionContextInspectorServiceProvider)
       .buildLatestWindowSnapshotForGroup(
-        groupId: groupId,
+        groupId: inspection.groupId,
         config: config,
       );
 });

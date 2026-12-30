@@ -55,11 +55,11 @@
 2. 从有效输入预算减去 `autoCompactBufferTokens`，将结果限制在零到有效输入预算之间，得到 `autoCompactTriggerTokens`。
 3. `totalInputTokens` 汇总系统提示、运行时上下文、摘要、近期历史、当前轮及传入的工具定义预算。达到或超过自动压缩阈值时 `shouldCompact` 为真。
 
-[SessionContextInspectorService](../../lib/services/session_context_inspector_service.dart) 提供只读估算。三个比例的分子均为估算输入量。不能根据页面上的百分比代替压缩判断。
+[SessionContextInspectorService](../../lib/services/session_context_inspector_service.dart) 仅在用户进入上下文用量详情时对其所属的本地会话做只读估算。读取当前已保存的摘要、相关轮次与事件，使用已加载的模型配置和本地能力资料。估算不得发起模型请求、刷新提供方资料、召回记忆、索引 Skill、压缩或写入会话。详情关闭或切换会话后释放订阅，结果只在所属会话的详情中显示。三个比例的分子均为估算输入量，执行时由正式预算评估决定是否压缩。
 
 | 指标 | 分母 | 使用位置 |
 | --- | --- | --- |
-| `totalWindowUsageRatio` | 总上下文窗口 | [用量环](../../lib/widgets/context_window/context_window_usage_indicator.dart)、[颜色分级](../../lib/widgets/context_window/context_window_usage_color.dart)和详情 |
+| `totalWindowUsageRatio` | 总上下文窗口 | [详情中的总占用与图格](../../lib/widgets/context_window/context_window_bottom_sheet.dart) |
 | `effectiveInputUsageRatio` | 有效输入预算 | [详情面板](../../lib/widgets/context_window/context_window_bottom_sheet.dart) |
 | `plannerInputUsageRatio` | 自动压缩阈值 | 详情面板的压缩压力指标 |
 

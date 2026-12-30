@@ -31,7 +31,7 @@ class ContextWindowSnapshot {
   /// Tokens held back outside planner input for output, reasoning, and safety.
   final int plannerReserveTokens;
 
-  /// Whether older history was compacted into snapshot summary during build.
+  /// Whether the current window includes an already-persisted history summary.
   final bool didCompactHistory;
 
   /// Last turn covered by the active snapshot summary, when present.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
@@ -70,6 +72,23 @@ class _RetryRepository extends AppSettingsRepository {
 final _picker = find.byKey(const ValueKey('chat-top-model-chip'));
 final _sheet = find.byKey(const ValueKey('chat-top-model-menu'));
 final _effortSlider = find.byKey(const ValueKey('chat-model-reasoning-slider'));
+final _usageButton =
+    find.byKey(const ValueKey('context-window-usage-indicator'));
+final _usageDetails = find.byKey(const ValueKey('context-window-bottom-sheet'));
+
+const _usage = ContextWindowSnapshot(
+  modelName: 'sonnet',
+  maxContextTokens: 128000,
+  effectiveInputBudget: 104000,
+  autoCompactTriggerTokens: 91000,
+  totalEstimatedInputTokens: 70000,
+  plannerInputUsageRatio: 0.0,
+  totalWindowUsageRatio: .54,
+  effectiveInputUsageRatio: 0.0,
+  didCompactHistory: false,
+  recentCompletedTurnCount: 0,
+  segments: [],
+);
 
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
@@ -84,6 +103,7 @@ Future<ProviderContainer> _pump(
   AssistantProfileStore? profileStore,
   double width = 390,
   ModelsDevCatalog? referenceCatalog,
+  Future<ContextWindowSnapshot?> Function(ContextWindowInspection)? loadUsage,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 740);
@@ -101,20 +121,9 @@ Future<ProviderContainer> _pump(
     appSettingsRepositoryProvider.overrideWithValue(repository),
     if (assistantHomeId != null)
       databaseProvider.overrideWithValue(WebChatStorage(preferences)),
-    contextWindowSnapshotProvider
-        .overrideWith((_) async => const ContextWindowSnapshot(
-              modelName: 'sonnet',
-              maxContextTokens: 128000,
-              effectiveInputBudget: 104000,
-              autoCompactTriggerTokens: 91000,
-              totalEstimatedInputTokens: 70000,
-              plannerInputUsageRatio: 0.0,
-              totalWindowUsageRatio: .54,
-              effectiveInputUsageRatio: 0.0,
-              didCompactHistory: false,
-              recentCompletedTurnCount: 0,
-              segments: [],
-            )),
+    if (loadUsage != null)
+      contextWindowSnapshotProvider
+          .overrideWith((_, inspection) => loadUsage(inspection)),
   ]);
   addTearDown(scope.dispose);
   scope.read(currentGroupProvider.notifier).state = group;
@@ -570,18 +579,78 @@ void main() {
   });
 
   testWidgets(
-      'top navigation keeps the model centered and moves context usage into the picker',
+      'top navigation only loads context usage when explicitly opening details',
       (tester) async {
-    await _pump(tester);
+    final inspections = <ContextWindowInspection>[];
+    await _pump(
+      tester,
+      group: ChatGroup(id: 7, title: '对话'),
+      loadUsage: (inspection) async {
+        inspections.add(inspection);
+        return _usage;
+      },
+    );
     expect(tester.getCenter(_picker).dx, 195);
     expect(find.text('sonnet'), findsOneWidget);
-    expect(find.text('54%'), findsNothing);
+    expect(_usageButton, findsNothing);
     await _tap(tester, _picker);
+    expect(_usageButton, findsOneWidget);
+    expect(inspections, isEmpty);
+    await _tap(tester, find.byTooltip('关闭').hitTestable());
+    await _tap(tester, _picker);
+    expect(inspections, isEmpty);
+    await _tap(tester, _usageButton);
+    expect(_usageDetails, findsOneWidget);
     expect(find.text('54%'), findsOneWidget);
-    await _tap(tester, find.text('54%'));
-    expect(find.text('上下文用量'), findsOneWidget);
-    expect(find.byKey(const ValueKey('context-window-bottom-sheet')),
-        findsOneWidget);
+    final inspection = inspections.single;
+    expect(inspection.groupId, 7);
+    expect(inspection.runtimeConfig?.model, 'sonnet');
+    expect(inspection.runtimeConfig?.apiKey, isEmpty);
+  });
+
+  testWidgets('context details can retry and reopen without using old results',
+      (tester) async {
+    var attempts = 0;
+    await _pump(
+      tester,
+      group: ChatGroup(id: 7, title: '对话'),
+      loadUsage: (_) async {
+        if (attempts++ == 0) throw StateError('offline');
+        return _usage;
+      },
+    );
+    await _tap(tester, _picker);
+    await _tap(tester, _usageButton);
+    expect(find.text('暂时无法读取上下文用量'), findsOneWidget);
+    await _tap(tester, find.text('重试'));
+    expect(_usageDetails, findsOneWidget);
+    await _tap(tester, find.byTooltip('关闭').hitTestable());
+    expect(_sheet, findsOneWidget);
+    expect(attempts, 2);
+    await _tap(tester, _usageButton);
+    expect(_usageDetails, findsOneWidget);
+    expect(attempts, 3);
+  });
+
+  testWidgets('context details do not show a late result after switching chats',
+      (tester) async {
+    final completer = Completer<ContextWindowSnapshot?>();
+    final scope = await _pump(
+      tester,
+      group: ChatGroup(id: 7, title: '原对话'),
+      loadUsage: (_) => completer.future,
+    );
+    await _tap(tester, _picker);
+    await tester.tap(_usageButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('正在计算上下文用量'), findsOneWidget);
+    scope.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 8, title: '新对话');
+    completer.complete(_usage);
+    await tester.pumpAndSettle();
+    expect(_usageDetails, findsNothing);
+    expect(find.text('当前会话已切换'), findsOneWidget);
   });
 
   testWidgets(

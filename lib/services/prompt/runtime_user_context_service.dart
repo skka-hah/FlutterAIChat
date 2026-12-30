@@ -43,13 +43,17 @@ class RuntimeUserContextService {
   final WorkspaceBindingService _workspaceBindingService;
   final SkillContextFormatter _skillContextFormatter;
 
-  /// Samples the device clock for one ephemeral planner context.
+  /// Samples runtime context. An inspection skips the managed Skill scan.
   Future<RuntimeUserContextSnapshot> buildSnapshot({
     int? groupId,
     PromptLocale locale = PromptLocale.english,
+    bool inspection = false,
   }) async {
     final platformSections = _platformContextProvider();
-    final skillCatalog = await _skillCatalogProvider();
+    // Listing installed packages can repair interrupted package swaps.
+    final skillCatalog = inspection
+        ? const <SkillCatalogEntry>[]
+        : await _skillCatalogProvider();
     final workspaceId = await _workspaceIdResolver(groupId);
     final resolvedWorkspace =
         _workspaceBindingService.resolveWorkspaceId(workspaceId);

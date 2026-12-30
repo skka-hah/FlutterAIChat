@@ -729,20 +729,68 @@ class SessionContextService {
     required List<ChatEvent> currentTurnTranscript,
     required ChatConfig config,
     AgentLoopLimits limits = const AgentLoopLimits(),
+  }) =>
+      _buildContextState(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: currentTurnTranscript,
+        config: config,
+        limits: limits,
+      );
+
+  /// Estimates the visible window from persisted context and local model facts.
+  /// Inspection does not compact, recall memory, or refresh provider metadata.
+  Future<SessionContextBuildResult> buildInspectionContextState({
+    required int groupId,
+    required int currentTurnId,
+    required List<ChatEvent> currentTurnTranscript,
+    required ChatConfig config,
+    required List<ChatTurn> turns,
+  }) =>
+      _buildContextState(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: currentTurnTranscript,
+        config: config,
+        limits: const AgentLoopLimits(),
+        inspectionTurns: turns,
+      );
+
+  Future<SessionContextBuildResult> _buildContextState({
+    required int groupId,
+    required int currentTurnId,
+    required List<ChatEvent> currentTurnTranscript,
+    required ChatConfig config,
+    required AgentLoopLimits limits,
+    List<ChatTurn>? inspectionTurns,
   }) async {
+    final inspecting = inspectionTurns != null;
     final snapshot = await _snapshotRepository.getLatestByGroup(groupId);
-    final currentTurn = await _chatTurnRepository.getTurn(currentTurnId);
-    final runtimeConfig = await _resolveRuntimeConfig(groupId);
+    final currentTurn = inspectionTurns == null
+        ? await _chatTurnRepository.getTurn(currentTurnId)
+        : inspectionTurns.where((turn) => turn.id == currentTurnId).firstOrNull;
+    final runtimeConfig = inspecting
+        ? config.runtimeConfigOverride
+        : await _resolveRuntimeConfig(groupId);
+    final persistedModelName =
+        inspecting ? currentTurn?.modelName?.trim() : null;
     final modelName = runtimeConfig?.model.trim().isNotEmpty == true
         ? runtimeConfig!.model.trim()
-        : _chatService.getModelName(config);
-    final resolvedBudget = runtimeConfig == null
-        ? _tokenBudgetService.resolveBudgetForModelName(modelName)
-        : _tokenBudgetService.resolveCachedBudgetForRuntime(runtimeConfig);
+        : persistedModelName != null && persistedModelName.isNotEmpty
+            ? persistedModelName
+            : _chatService.getModelName(config);
+    final resolvedBudget = switch (runtimeConfig) {
+      null => _tokenBudgetService.resolveBudgetForModelName(modelName),
+      final runtime when inspecting =>
+        _tokenBudgetService.readCachedBudgetForRuntime(runtime),
+      final runtime =>
+        _tokenBudgetService.resolveCachedBudgetForRuntime(runtime),
+    };
     final profile = resolvedBudget.policy;
     final compactionConfig = profile.compactionConfig;
 
-    final allTurns = await _chatTurnRepository.getTurnsByGroup(groupId);
+    final allTurns =
+        inspectionTurns ?? await _chatTurnRepository.getTurnsByGroup(groupId);
     final historyTurns = allTurns.where((turn) {
       final turnId = turn.id;
       if (turnId == null || turnId >= currentTurnId) {
@@ -779,13 +827,16 @@ class SessionContextService {
     final runtimeSnapshot = await _runtimeUserContextService.buildSnapshot(
       groupId: groupId,
       locale: config.promptLocale,
+      inspection: inspecting,
     );
     final userContextMessages = _userContextMessageBuilder.buildPrefixMessages(
         snapshot: runtimeSnapshot);
     Future<ChatMessage?> buildLiveReminder() async =>
         _userContextMessageBuilder.buildLiveReminder(
-          memory: await config.memory
-              ?.runtimeContext(filteredCurrentTurnTranscript),
+          memory: inspecting
+              ? null
+              : await config.memory
+                  ?.runtimeContext(filteredCurrentTurnTranscript),
           snapshot: runtimeSnapshot,
         );
     var liveRuntimeReminder = await buildLiveReminder();
@@ -876,7 +927,7 @@ class SessionContextService {
       currentTurnTokens: currentTurnTokens,
     );
 
-    if (budget.shouldCompact) {
+    if (!inspecting && budget.shouldCompact) {
       // Compaction must cover all older completed turns after the snapshot.
       if (start > 0) {
         historySegments.insertAll(
@@ -1399,7 +1450,7 @@ class SessionContextService {
         config?.runtimeConfigOverride != null) {
       return config;
     }
-    // Manual compaction and inspectors can lack an execution configuration.
+    // Manual compaction can lack an execution configuration.
     // A broken binding must not send history to a different provider.
     final runtime = await _runtimeConfigRepository?.getByGroup(groupId);
     if (runtime == null) return config;

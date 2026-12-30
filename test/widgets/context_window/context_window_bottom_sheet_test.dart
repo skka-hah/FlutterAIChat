@@ -147,8 +147,7 @@ void main() {
         ),
         home: Scaffold(
           body: Builder(
-            builder: (context) => ContextWindowUsageIndicator(
-              snapshot: snapshot,
+            builder: (context) => ContextWindowUsageButton(
               onTap: () {
                 showAppBottomSheet<void>(
                   context: context,

@@ -70,6 +70,11 @@ class SessionTokenBudgetService {
     return resolver.resolveCachedOrFallback(runtimeConfig);
   }
 
+  /// Reads an estimate without fetching or saving model capability metadata.
+  ResolvedModelBudget readCachedBudgetForRuntime(LLMConfig runtimeConfig) =>
+      _modelCapabilityResolver?.readCachedOrFallback(runtimeConfig) ??
+      resolveBudgetForModelName(runtimeConfig.model);
+
   Future<ResolvedModelBudget> resolveBudgetForRuntime(LLMConfig runtimeConfig) {
     final resolver = _modelCapabilityResolver;
     if (resolver == null) {

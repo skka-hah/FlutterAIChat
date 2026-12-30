@@ -77,13 +77,17 @@ void main() {
     addTearDown(container.dispose);
     container.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 7, title: 'First request');
-    expect(await container.read(contextWindowSnapshotProvider.future), isNull);
+    final usage =
+        contextWindowSnapshotProvider((groupId: 7, runtimeConfig: null));
+    final subscription = container.listen(usage, (_, __) {});
+    addTearDown(subscription.close);
+    expect(await container.read(usage.future), isNull);
 
     inspector.saved = true;
     container.read(selectedMessagesNotifierProvider).setMessages([
       ChatMessage(id: 1, text: 'Hello', role: MessageRole.user),
     ]);
-    final current = await container.read(contextWindowSnapshotProvider.future);
+    final current = await container.read(usage.future);
     expect(current?.totalEstimatedInputTokens, 120);
   });
 }

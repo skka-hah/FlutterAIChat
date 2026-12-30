@@ -86,12 +86,13 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    container.read(currentGroupProvider.notifier).state = ChatGroup(
-        id: 1,
-        title: 'Context Group');
+    container.read(currentGroupProvider.notifier).state =
+        ChatGroup(id: 1, title: 'Context Group');
     container.read(systemPromptProvider.notifier).state = '你是一个助手';
 
-    final snapshot = await container.read(contextWindowSnapshotProvider.future);
+    final usage =
+        contextWindowSnapshotProvider((groupId: 1, runtimeConfig: null));
+    final snapshot = await container.read(usage.future);
     expect(snapshot, isNotNull);
     expect(snapshot!.segments, isNotEmpty);
   });

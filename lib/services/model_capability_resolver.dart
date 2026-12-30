@@ -31,6 +31,11 @@ class ModelCapabilityResolver {
 
   ResolvedModelBudget resolveCachedOrFallback(LLMConfig config) {
     unawaited(refreshInBackground(config));
+    return readCachedOrFallback(config);
+  }
+
+  /// Resolves the budget from local facts without scheduling a refresh.
+  ResolvedModelBudget readCachedOrFallback(LLMConfig config) {
     final cached = _resolveCachedCapability(config);
     final provider = cached?.source == ModelCapabilitySourceKind.catalog &&
             catalogSource == null
