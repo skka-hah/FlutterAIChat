@@ -359,6 +359,7 @@ class _SequencedPlannerService extends AgentPlannerService {
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
     String? historyReminder,
+    void Function()? onRequestDispatched,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {

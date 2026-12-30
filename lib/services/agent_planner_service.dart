@@ -92,6 +92,8 @@ class AgentPlannerService {
         _onPlannerRuntimeStream = onPlannerRuntimeStream,
         _onPlannerRequestTrace = onPlannerRequestTrace;
 
+  /// Calls [onRequestDispatched] on the first handoff to the model, after
+  /// tool visibility, attachments and cancellation have been resolved.
   Future<ModelTurnDecision?> planNextDecision({
     required ChatTurn turn,
     required List<ChatEvent> transcript,
@@ -100,6 +102,7 @@ class AgentPlannerService {
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
     String? historyReminder,
+    void Function()? onRequestDispatched,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -203,9 +206,12 @@ class AgentPlannerService {
         'planner decision start turnId=${turn.id} iteration=${turn.iterationCount} toolCalls=${turn.toolCallCount} transcriptEvents=${transcript.length} stepCount=${steps.length} userInput=${_preview(turn.userInput)}',
       );
       final onRetry = config.onPlannerRetryScheduled ?? _onPlannerRetryScheduled;
+      var recordDispatch = onRequestDispatched;
       Future<ModelTurnDecision?> request() async {
         final resolved = await _photoResolver?.forRequest(carriers) ?? carriers;
         if (isCancelled()) return null;
+        recordDispatch?.call();
+        recordDispatch = null;
         return _llm.planTurnDecision(
           // Keep the system prefix out of the persisted transcript and replay.
           carriers: [

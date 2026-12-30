@@ -74,10 +74,12 @@ class SessionContextTurnSegment {
 
 /// One decision uses one freshly evaluated context. A compaction replaces the
 /// current turn, so its pre-boundary carriers must never reach the planner.
+/// `onRequestDispatched` records replayable context at the model handoff.
 typedef PlannerIteration = ({
   List<PlannerContextCarrier> carriers,
   ActiveTurnCompactionApplyResult? compaction,
   String? historyReminder,
+  void Function()? onRequestDispatched,
 });
 
 /// Request-only clock sample placed after the input or tool batch it followed.
@@ -418,23 +420,33 @@ class SessionContextService {
         return (
           carriers: const <PlannerContextCarrier>[],
           compaction: result,
-          historyReminder: null
+          historyReminder: null,
+          onRequestDispatched: null,
         );
       }
     }
-    if (state.plannerClockSamples.isNotEmpty) {
-      final key = (groupId, currentTurnId);
-      _plannerClocks.remove(key);
-      _plannerClocks[key] = state.plannerClockSamples;
-      if (_plannerClocks.length > _plannerClockLimit) {
-        _plannerClocks.remove(_plannerClocks.keys.first);
-      }
-    }
+    final clockSamples = state.plannerClockSamples;
     return (
       carriers: _projectCarriers(state, currentTurnId, currentTurnTranscript),
       compaction: null,
       historyReminder: state.historyReminder,
+      onRequestDispatched: clockSamples.isEmpty
+          ? null
+          : () => _recordDispatchedClocks(groupId, currentTurnId, clockSamples),
     );
+  }
+
+  void _recordDispatchedClocks(
+    int groupId,
+    int turnId,
+    List<PlannerClockSample> samples,
+  ) {
+    final key = (groupId, turnId);
+    _plannerClocks.remove(key);
+    _plannerClocks[key] = samples;
+    if (_plannerClocks.length > _plannerClockLimit) {
+      _plannerClocks.remove(_plannerClocks.keys.first);
+    }
   }
 
   List<PlannerContextCarrier> _projectCarriers(

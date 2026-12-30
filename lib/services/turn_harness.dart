@@ -708,6 +708,7 @@ class TurnHarness {
           limits: _limits,
           carriers: carriers,
           historyReminder: prepared?.historyReminder,
+          onRequestDispatched: prepared?.onRequestDispatched,
           activeApiStyle: currentTurn.providerStyle ??
               ChatTurnProviderStyle.openaiChatCompletions,
           currentTurnRunning: true,

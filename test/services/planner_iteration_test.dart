@@ -173,6 +173,7 @@ void main() {
         execute: (run) async {
           run.bindTurn(firstTurnId);
           final initial = await prepare(firstTurnId, run: run);
+          initial.onRequestDispatched!();
           initialPrefix = texts(initial);
           expect(initialPrefix[initialPrefix.length - 2], 'Read the receipt');
           expect(initialPrefix.last, contains('# planningClockSample'));
@@ -195,6 +196,7 @@ void main() {
           );
           now = DateTime.utc(2027, 1, 2, 0, 0, 1);
           final next = await prepare(firstTurnId, run: run);
+          next.onRequestDispatched!();
           toolPrefix = texts(next);
           final continuation = next.carriers;
           expect(
@@ -237,7 +239,9 @@ void main() {
             );
           }
           now = DateTime.utc(2027, 1, 2, 0, 0, 2);
-          final afterBatch = (await prepare(firstTurnId, run: run)).carriers;
+          final nextBatch = await prepare(firstTurnId, run: run);
+          nextBatch.onRequestDispatched!();
+          final afterBatch = nextBatch.carriers;
           final replayedPrefix = afterBatch.take(continuation.length);
           expect(
               replayedPrefix

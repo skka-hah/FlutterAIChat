@@ -47,6 +47,7 @@ import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/follow_up_dispatch_queue.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
+import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -4452,6 +4453,7 @@ void main() {
           List<ToolPreparationResult> results, {
           String? preamble,
           AgentLoopLimits limits = const AgentLoopLimits(),
+          RuntimeNowProvider? clock,
         }) async {
           followUps = FollowUpDispatchQueue();
           snapshot = {
@@ -4527,6 +4529,8 @@ void main() {
                 summaryGenerator: (_) async => 'summary',
               ),
               chatService: ChatService(llm: llm),
+              runtimeUserContextService:
+                  RuntimeUserContextService(nowProvider: clock),
             ),
           );
         }
@@ -4540,6 +4544,65 @@ void main() {
               .where((c) => c.role == SyntheticRole.toolResult)
               .toList();
         }
+
+        test('a steer during preparation only replays dispatched clock samples',
+            () async {
+          var sampleCount = 0;
+          final harness = await setupPlanner(
+            [('save', 'Write')],
+            [written],
+            clock: () {
+              final sampled = DateTime.utc(2027, 1, 1, 0, 0, sampleCount++);
+              if (sampleCount == 2) {
+                followUps.enqueue(
+                  groupId: turn.groupId,
+                  request: const SendMessageRequest(
+                    text: 'Include the filename.',
+                    dispatchMode: SendMessageDispatchMode.steer,
+                  ),
+                );
+              }
+              return sampled;
+            },
+          );
+          final run = AgentRunManager().start(
+            groupId: turn.groupId,
+            execute: (run) async {
+              run.bindTurn(turn.id!);
+              await harness
+                  .runTurn(
+                    turn: turn,
+                    config: ChatConfig(systemPrompt: '', run: run),
+                  )
+                  .drain<void>();
+              return AgentRunOutcome.completed;
+            },
+          )!;
+
+          expect(await run.done, AgentRunOutcome.completed);
+          expect(sampleCount, 3);
+          final carriers = llm.lastCarriers.whereType<SyntheticCarrier>();
+          expect(
+            carriers
+                .where((carrier) =>
+                    carrier.content.contains('# planningClockSample'))
+                .map((carrier) => carrier.content),
+            [
+              contains('2027-01-01T00:00:00+00:00'),
+              contains('2027-01-01T00:00:02+00:00'),
+            ],
+          );
+          final nativeReceipt = replay().single;
+          expect(
+            carriers
+                .skipWhile((carrier) => carrier != nativeReceipt)
+                .skip(1)
+                .map((carrier) => carrier.content),
+            ['Include the filename.', contains('2027-01-01T00:00:02+00:00')],
+          );
+          expect((await turns.getTurn(turn.id!))?.status,
+              ChatTurnStatus.completed);
+        });
 
         test('a steer while planning closes the old batch before replanning',
             () async {
@@ -5642,6 +5705,7 @@ class _FakePlannerService extends AgentPlannerService {
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
     String? historyReminder,
+    void Function()? onRequestDispatched,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -5690,6 +5754,7 @@ class _NativeDecisionPlannerService extends AgentPlannerService {
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
     String? historyReminder,
+    void Function()? onRequestDispatched,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -5724,6 +5789,7 @@ class _RecordingDecisionPlannerService extends AgentPlannerService {
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
     String? historyReminder,
+    void Function()? onRequestDispatched,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -5780,6 +5846,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
     required AgentLoopLimits limits,
     required List<PlannerContextCarrier> carriers,
     String? historyReminder,
+    void Function()? onRequestDispatched,
     required ChatTurnProviderStyle activeApiStyle,
     required bool currentTurnRunning,
   }) async {
@@ -5791,6 +5858,7 @@ class _QueueingDecisionPlannerService extends _RecordingDecisionPlannerService {
       limits: limits,
       carriers: carriers,
       historyReminder: historyReminder,
+      onRequestDispatched: onRequestDispatched,
       activeApiStyle: activeApiStyle,
       currentTurnRunning: currentTurnRunning,
     );
@@ -6913,7 +6981,12 @@ class _StubSessionContextService extends SessionContextService {
               : SyntheticCarrier.user(message.text),
         )
         .toList(growable: false);
-    return (carriers: carriers, compaction: null, historyReminder: null);
+    return (
+      carriers: carriers,
+      compaction: null,
+      historyReminder: null,
+      onRequestDispatched: null,
+    );
   }
 }
 
@@ -6937,6 +7010,7 @@ class _CompactAfterLookup extends _StubSessionContextService {
             SessionContextService.transcriptCarriers(currentTurnTranscript),
         compaction: null,
         historyReminder: null,
+        onRequestDispatched: null,
       );
     }
     compacted = true;
@@ -6957,6 +7031,7 @@ class _CompactAfterLookup extends _StubSessionContextService {
         didWriteBoundary: true,
       ),
       historyReminder: null,
+      onRequestDispatched: null,
     );
   }
 }
