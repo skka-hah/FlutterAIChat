@@ -7,6 +7,7 @@ import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/assistant_tasks_panel.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/tool_renderers/assistant_task_tool_renderer.dart';
@@ -85,6 +86,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'assistant directory marks only active work and retains row navigation',
+      (tester) async {
+    final selected = <int?>[];
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        assistantTasksProvider.overrideWith((ref) async => const [
+              AssistantTaskView(
+                  task: _task, status: AssistantTaskViewStatus.running),
+            ]),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                      onPressed: () async =>
+                          selected.add(await showAssistantTasksPanel(context)),
+                      child: const Text('任务'),
+                    ))),
+      ),
+    ));
+    await tester.tap(find.text('任务'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    final row = find.byType(AssistantTaskRow);
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(44));
+    expect(tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+    expect(
+        tester.getSemantics(row),
+        containsSemantics(
+            isButton: true, label: '${_task.title}\n进行中', hint: '打开任务对话'));
+    expect(selected, isEmpty);
+    await tester.tap(find.text('进行中'));
+    await tester.pumpAndSettle();
+    expect(selected, [_task.id]);
+    expect(find.byType(ActionMark), findsNothing);
+  });
+
   for (final tool in _taskTools) {
     testWidgets('$tool receipt follows current status and opens its own task',
         (tester) async {
@@ -132,11 +173,21 @@ void main() {
             })),
           ),
         ));
-        await tester.pumpAndSettle();
+        // Running receipts intentionally keep painting between service updates.
+        await tester.pump();
+        await tester.pump();
       }
 
       await renderReceipt(savedMessage);
       expect(find.text('进行中'), findsOneWidget);
+      expect(
+          tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
+      container.read(status.notifier).state =
+          AssistantTaskViewStatus.awaitingUser;
+      await tester.pumpAndSettle();
+      expect(find.text('待你处理'), findsOneWidget);
+      expect(find.byType(ActionMark), findsNothing);
+      expect(calls, isEmpty);
       container.read(status.notifier).state = AssistantTaskViewStatus.completed;
       await tester.pumpAndSettle();
       expect(find.text('已完成'), findsOneWidget);

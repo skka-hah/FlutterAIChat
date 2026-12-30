@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +7,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'settings/settings_activity.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_status_indicator.dart';
 
 /// Displays current assistant tasks and returns the chosen saved task ID.
 Future<int?> showAssistantTasksPanel(BuildContext context) =>
@@ -108,38 +108,17 @@ class AssistantTaskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
-    final (label, icon, tone) = switch (status) {
-      AssistantTaskViewStatus.queued => (
-          '已排队',
-          CupertinoIcons.clock,
-          spec.secondaryText,
-        ),
-      AssistantTaskViewStatus.running => (
-          '进行中',
-          CupertinoIcons.timelapse,
-          spec.workflowRunning,
-        ),
-      AssistantTaskViewStatus.awaitingUser => (
-          '待你处理',
-          CupertinoIcons.question_circle,
-          spec.workflowWarning,
-        ),
-      AssistantTaskViewStatus.completed => (
-          '已完成',
-          CupertinoIcons.checkmark_circle,
-          spec.workflowSuccess,
-        ),
-      AssistantTaskViewStatus.failed => (
-          '未完成',
-          CupertinoIcons.exclamationmark_circle,
-          spec.semantic.state.error,
-        ),
+    final (label, phase) = switch (status) {
+      AssistantTaskViewStatus.queued => ('已排队', AppStatusPhase.queued),
+      AssistantTaskViewStatus.running => ('进行中', AppStatusPhase.running),
+      AssistantTaskViewStatus.awaitingUser => ('待你处理', AppStatusPhase.waiting),
+      AssistantTaskViewStatus.completed => ('已完成', AppStatusPhase.success),
+      AssistantTaskViewStatus.failed => ('未完成', AppStatusPhase.error),
       AssistantTaskViewStatus.interrupted => (
           '已中断',
-          CupertinoIcons.pause_circle,
-          spec.secondaryText,
+          AppStatusPhase.interrupted
         ),
-      null => (receiptStatus, CupertinoIcons.list_bullet, spec.secondaryText),
+      null => (receiptStatus, AppStatusPhase.idle),
     };
     return MergeSemantics(
       child: Semantics(
@@ -154,7 +133,6 @@ class AssistantTaskRow extends StatelessWidget {
               padding:
                   EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.sm),
               child: Row(spacing: gap.sm, children: [
-                Icon(icon, size: 18, color: tone),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -165,7 +143,7 @@ class AssistantTaskRow extends StatelessWidget {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: context.uiType(15, weight: FontWeight.w600)),
-                      Text(label, style: context.captionStyle),
+                      AppStatusIndicator(phase: phase, label: label),
                     ],
                   ),
                 ),
