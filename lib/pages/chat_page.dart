@@ -19,6 +19,7 @@ import '../providers/pending_decision_providers.dart'
 import '../providers/personal_task_chat_delivery_provider.dart';
 import '../providers/task_notifications.dart';
 import '../widgets/animations/action_mark.dart';
+import '../widgets/assistant_avatar.dart';
 import '../widgets/assistant_settings_sheet.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
@@ -69,6 +70,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   @override
   void initState() {
     super.initState();
+    _controlsOpacity.addListener(_refreshAssistantAvatarVisibility);
     _noticeLifecycle = AppLifecycleListener(onResume: () {
       if (ref.read(isBootstrapReadyProvider)) {
         unawaited(_restoreTaskNotices());
@@ -100,6 +102,42 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   void _openHistory() => _scaffoldKey.currentState?.openDrawer();
+
+  void _refreshAssistantAvatarVisibility() {
+    // The drawer changes opacity while mounting or unmounting its own subtree.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final homeId = ref.read(assistantHomeGroupIdProvider);
+      if (homeId != null && ref.read(currentGroupProvider)?.id == homeId) {
+        setState(() {});
+      }
+    });
+  }
+
+  AssistantAvatarActivity _assistantActivity(int groupId) {
+    final needsInput = ref.watch(activeAskUserQuestionMessageProvider
+        .select((question) => question != null));
+    if (needsInput) return AssistantAvatarActivity.needsInput;
+    return ref.watch(chatSendStateForGroupProvider(groupId).select((state) {
+      return switch ((state.phase, state.completedTurnId)) {
+        (ChatSendPhase.idle, int()) => AssistantAvatarActivity.completed,
+        (
+          ChatSendPhase.preparing ||
+              ChatSendPhase.executingTool ||
+              ChatSendPhase.streamingResponse,
+          _
+        ) =>
+          AssistantAvatarActivity.working,
+        (
+          ChatSendPhase.idle ||
+              ChatSendPhase.queued ||
+              ChatSendPhase.awaitingConfirmation,
+          _
+        ) =>
+          AssistantAvatarActivity.idle,
+      };
+    }));
+  }
 
   Future<void> _openAssistantSettings(int groupId) async {
     final store = ref.read(assistantProfileStoreProvider);
@@ -150,7 +188,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
     if (sameSurface() && messenger.mounted) {
       messenger.showSnackBar(const SnackBar(
-        content: Text('暂时无法打开助手任务'),
+        content: Text('暂时无法打开任务'),
         behavior: SnackBarBehavior.floating,
       ));
     }
@@ -196,6 +234,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final isAssistantHome = selectedGroupId != null &&
         selectedGroup?.isLocal == true &&
         selectedGroupId == ref.watch(assistantHomeGroupIdProvider);
+    final assistantActivity = isAssistantHome
+        ? _assistantActivity(selectedGroupId)
+        : AssistantAvatarActivity.idle;
+    final reactToAssistantActivity = isAssistantHome &&
+        isBootstrapReady &&
+        !isInitializing &&
+        ref.watch(chatReaderForegroundProvider) &&
+        ModalRoute.isCurrentOf(context) != false &&
+        _controlsOpacity.value >= .999;
     if (isAssistantHome) {
       ref.listen(modelPickerRequestProvider(selectedGroupId), (_, __) {
         unawaited(_openAssistantSettings(selectedGroupId));
@@ -543,6 +590,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           onAssistantSettingsPressed: isAssistantHome
                               ? () => _openAssistantSettings(selectedGroupId)
                               : null,
+                          assistantActivity: assistantActivity,
+                          reactToAssistantActivity: reactToAssistantActivity,
                           onConversationFilesPressed: groupWithFiles == null
                               ? null
                               : () => showConversationFiles(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../providers/assistant_task_providers.dart';
 import '../theme/app_theme_context.dart';
 import 'assistant_avatar.dart';
 import 'chat_top_bar_button.dart';
@@ -17,6 +18,8 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
     required this.onMenuPressed,
     required this.onNewChatPressed,
     this.onAssistantSettingsPressed,
+    this.assistantActivity = AssistantAvatarActivity.idle,
+    this.reactToAssistantActivity = true,
     this.onConversationFilesPressed,
     this.onDebugCasesPressed,
     this.onDebugInspectorPressed,
@@ -29,6 +32,12 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
 
   /// Replaces the new-chat action in the personal assistant conversation.
   final VoidCallback? onAssistantSettingsPressed;
+
+  /// Live work status owned by the selected personal assistant conversation.
+  final AssistantAvatarActivity assistantActivity;
+
+  /// Whether to play automatic reactions on the exposed chat surface.
+  final bool reactToAssistantActivity;
 
   /// Opens files belonging to the selected, persisted local conversation.
   final VoidCallback? onConversationFilesPressed;
@@ -94,6 +103,9 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
     final gap = context.appThemeSpec.core.spacing;
     final files = widget.onConversationFilesPressed;
     final assistantSettings = widget.onAssistantSettingsPressed;
+    final assistantName = assistantSettings == null
+        ? null
+        : ref.watch(assistantDisplayNameProvider);
     final trailingAction = assistantSettings == null
         ? AppChatIcon.newChat
         : AppChatIcon.assistantSettings;
@@ -111,10 +123,15 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
           return AnimatedBuilder(
             animation: widget.scrollController,
             child: Center(
-              child: assistantSettings == null
+              child: assistantName == null
                   ? ChatTopModelPicker(nativeGlass: nativeGlass)
-                  : const AssistantAvatarButton(
-                      key: ValueKey('header-assistant-avatar'), size: 46),
+                  : AssistantAvatarButton(
+                      key: const ValueKey('header-assistant-avatar'),
+                      size: 46,
+                      assistantName: assistantName,
+                      activity: widget.assistantActivity,
+                      reactToActivity: widget.reactToAssistantActivity,
+                    ),
             ),
             builder: (context, picker) {
               final controller = widget.scrollController;
@@ -180,7 +197,9 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                           : const ValueKey('header-assistant-settings-button'),
                       action: trailingAction,
                       nativeGlass: nativeGlass,
-                      tooltip: trailingAction.label,
+                      tooltip: assistantName == null
+                          ? trailingAction.label
+                          : '$assistantName的设置',
                       onPressed: assistantSettings ?? widget.onNewChatPressed,
                       motion: motion,
                     ),

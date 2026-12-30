@@ -29,7 +29,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
         title: 'Update assistant personality',
         localizedTitle: LocalizedToolText(
           english: 'Update assistant personality',
-          chinese: '更新助手人格',
+          chinese: '更新性格',
         ),
         descriptionForModel: _english,
         localizedDescriptionForModel:
@@ -65,7 +65,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
     if (rawArguments.length != 1 || !_isValidText(text)) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_assistant_personality',
-        errorSummary: '助手人格正文无效',
+        errorSummary: '性格描述正文无效',
         errorContextText: 'Provide only the complete replacement Markdown.',
       );
     }
@@ -79,7 +79,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
     } catch (_) {
       return ToolArgumentResolution.invalid(
         errorCode: 'assistant_personality_unavailable',
-        errorSummary: '暂时无法读取助手人格',
+        errorSummary: '暂时无法读取性格描述',
       );
     }
   }
@@ -93,7 +93,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
     bool canWrite() => context.explicitlyConfirmed && _ownsCall(context);
     if (!canWrite()) {
       return _failure(
-          'assistant_personality_confirmation_required', '更新助手人格需要当前对话确认');
+          'assistant_personality_confirmation_required', '更新性格需要当前对话确认');
     }
     final arguments = context.arguments;
     final text = arguments['text'];
@@ -103,25 +103,25 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
         !_isValidText(text) ||
         revision is! String ||
         revision.isEmpty) {
-      return _failure('invalid_assistant_personality', '助手人格提案无效');
+      return _failure('invalid_assistant_personality', '性格描述提案无效');
     }
     try {
       await _store.save(text, expectedRevision: revision, canWrite: canWrite);
       return const ToolResult(
         toolName: name,
         status: ToolExecutionStatus.success,
-        summary: '已保存助手人格',
+        summary: '已保存性格描述',
         data: {'profileUpdated': true},
       );
     } on AssistantProfileConflict {
-      return _failure('assistant_personality_conflict', '助手人格已改动，请重新审阅');
+      return _failure('assistant_personality_conflict', '性格描述已改动，请重新审阅');
     } on AssistantProfileOwnerUnavailable {
       return _failure(
-          'assistant_personality_confirmation_required', '助手人格更新确认已失效');
+          'assistant_personality_confirmation_required', '性格描述更新确认已失效');
     } on ArgumentError {
-      return _failure('invalid_assistant_personality', '助手人格提案无效');
+      return _failure('invalid_assistant_personality', '性格描述提案无效');
     } catch (_) {
-      return _failure('assistant_personality_save_failed', '未能保存助手人格');
+      return _failure('assistant_personality_save_failed', '未能保存性格描述');
     }
   }
 
@@ -148,7 +148,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
   static ToolArgumentResolution _unavailable() =>
       ToolArgumentResolution.invalid(
         errorCode: 'assistant_personality_owner_unavailable',
-        errorSummary: '当前对话已无法更新助手人格',
+        errorSummary: '当前对话已无法更新性格',
       );
 
   static ToolResult _failure(String code, String summary) => ToolResult(
@@ -161,12 +161,13 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
 
 const _english =
     'Propose a saved change only when the user explicitly asks to change the '
-    'assistant’s persistent identity, tone, or work preferences. Work from the '
+    'assistant’s persistent tone or work preferences. Display name changes '
+    'belong in assistant settings. Work from the '
     'current profile, preserve unrelated preferences, and supply the complete '
     'replacement Markdown. Use empty text only if the user explicitly asks to '
     'clear the profile. A style requested for the current answer applies to '
     'that answer. The user must confirm the exact proposal. The profile does '
     'not grant tool access or change approval requirements.';
-const _chinese = '仅在用户明确要求长期修改助手身份、语气或工作偏好时提出保存提案。'
-    '基于当前人格文本保留无关偏好，并提交完整替换的 Markdown。只有用户明确要求清空人格时才提交空文本。'
-    '本次回答的风格要求只用于本次回答。用户须确认具体提案。人格文件不授予工具访问权，也不修改审批要求。';
+const _chinese = '仅在用户明确要求长期修改助手语气或工作偏好时提出保存提案。显示名称在助手设置中更改。'
+    '基于当前性格描述保留无关偏好，并提交完整替换的 Markdown。只有用户明确要求清空性格描述时才提交空文本。'
+    '本次回答的风格要求只用于本次回答。用户须确认具体提案。性格文件不授予工具访问权，也不修改审批要求。';

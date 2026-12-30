@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/assistant_display_name.dart';
 import '../models/chat/turn_presentation.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_override.dart';
@@ -33,6 +34,7 @@ class AppSettingsRepository {
   static const String _chatCompletionsAdapterKey =
       'llm.chat_completions_adapter';
   static const _turnPresentationKey = 'appearance.turn_presentation';
+  static const _assistantDisplayNameKey = 'assistant.display_name';
   static const String _themeIdKey = 'appearance.theme_id';
   static const String _additionalConfigJsonKey = 'llm.additional_config_json';
   static const String _runtimeImageInputSupportKey =
@@ -523,6 +525,39 @@ class AppSettingsRepository {
   Future<void> saveTurnPresentationMode(TurnPresentationMode mode) async {
     await _preferences.setString(_turnPresentationKey, mode.name);
   }
+
+  /// The installation-wide name of the dedicated personal assistant.
+  String get assistantDisplayName {
+    final saved = _preferences.get(_assistantDisplayNameKey);
+    if (saved is! String) return defaultAssistantDisplayName;
+    try {
+      return normalizeAssistantDisplayName(saved);
+    } on ArgumentError {
+      return defaultAssistantDisplayName;
+    }
+  }
+
+  /// Persists a display name without changing the owning assistant conversation.
+  Future<String> saveAssistantDisplayName(
+    String raw, {
+    bool Function()? canWrite,
+  }) =>
+      _writes.run(() async {
+        final name = normalizeAssistantDisplayName(raw);
+        if (canWrite?.call() == false) {
+          throw StateError('Assistant display name editor is no longer active');
+        }
+        try {
+          final saved = name == defaultAssistantDisplayName
+              ? await _preferences.remove(_assistantDisplayNameKey)
+              : await _preferences.setString(_assistantDisplayNameKey, name);
+          if (!saved) throw StateError('Could not save assistant display name');
+        } catch (_) {
+          await _preferences.reload();
+          rethrow;
+        }
+        return name;
+      });
 
   String? getThemeIdSync() {
     final value = _preferences.getString(_themeIdKey)?.trim();

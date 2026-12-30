@@ -251,7 +251,7 @@ class _PersonalityReviewPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     if (text.isEmpty) {
-      return Text('保存后将清空助手人格。',
+      return Text('保存后将清空性格描述。',
           style: context.uiType(15, color: spec.secondaryText));
     }
     return Container(

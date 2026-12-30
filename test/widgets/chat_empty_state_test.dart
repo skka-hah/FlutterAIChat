@@ -44,7 +44,7 @@ void main() {
               child: ChatEmptyState(
                 key: ValueKey(conversation),
                 showModelSetupCallout: setup,
-                isAssistantHome: assistant,
+                assistantName: assistant ? '小伴' : null,
                 onSuggestionSelected: draft ? null : (_) {},
               )),
         ),
@@ -180,13 +180,13 @@ void main() {
       theme: AppTheme.light(),
       home: Scaffold(
         body: ChatEmptyState(
-          isAssistantHome: true,
+          assistantName: '栗子',
           onSuggestionSelected: drafts.add,
         ),
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('有什么事可以交给我？'), findsOneWidget);
+    expect(find.text('我是栗子'), findsOneWidget);
     expect(find.text('今天想聊点什么？'), findsNothing);
     await tester.tap(find.text('交办任务'));
     expect(drafts, ['帮我安排一项任务：']);

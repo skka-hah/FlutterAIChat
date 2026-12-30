@@ -1,9 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/assistant_display_name.dart';
 import '../models/chat_group.dart';
 import '../services/assistant_profile_store.dart';
 import '../services/assistant_task_service.dart';
 import 'chat_providers.dart';
+
+export '../models/assistant_display_name.dart';
 
 /// Present only on hosts that can run the local assistant.
 final assistantTaskServiceProvider =
@@ -15,6 +18,29 @@ final assistantTaskServiceProvider =
 final assistantProfileStoreProvider = Provider<AssistantProfileStore?>(
   (ref) => ref.watch(appBootstrapRuntimeProvider)?.assistantProfileStore,
 );
+
+/// Installation-wide display name shared by assistant-only entry points.
+final assistantDisplayNameProvider =
+    NotifierProvider<AssistantDisplayNameController, String>(
+        AssistantDisplayNameController.new);
+
+class AssistantDisplayNameController extends Notifier<String> {
+  @override
+  String build() {
+    try {
+      return ref.watch(appSettingsRepositoryProvider).assistantDisplayName;
+    } on UnimplementedError {
+      return defaultAssistantDisplayName;
+    }
+  }
+
+  /// Publishes the normalized name after the owning editor has saved it.
+  Future<void> save(String raw, {bool Function()? canWrite}) async {
+    state = await ref
+        .read(appSettingsRepositoryProvider)
+        .saveAssistantDisplayName(raw, canWrite: canWrite);
+  }
+}
 
 final assistantHomeGroupIdProvider = Provider<int?>(
   (ref) => ref.watch(assistantTaskServiceProvider)?.homeGroupId,

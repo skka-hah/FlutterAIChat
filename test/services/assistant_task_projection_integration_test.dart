@@ -64,6 +64,7 @@ const _workerAsk = '先问用户要哪种说明格式';
 const _followUpWhileWaiting = '接着那项，再记上来源';
 const _discardedInput = '在确认格式后，续办时补充来源';
 const _assistantReceipt = '已接收交办。';
+const _renamedAssistant = '星澜';
 const _profileMarker = 'assistant-home-only-profile-marker';
 const _profileMarkdown = '# Preferences\n\n- $_profileMarker';
 const _providerId = 'assistant-test-provider';
@@ -244,6 +245,10 @@ void main() {
     expect(initialTurnId, isNotNull);
     expect(container.read(currentGroupProvider)?.id, homeId);
 
+    await container
+        .read(assistantDisplayNameProvider.notifier)
+        .save(_renamedAssistant);
+    planner.homeDisplayName = _renamedAssistant;
     await chat.sendMessage(_quick).timeout(_waitLimit);
     expect(
         (await storage.getTurnsByGroup(homeId)).last.finalResponseText, '四。');
@@ -363,6 +368,7 @@ class _ScriptedPlanner extends BaseLLM {
   final releaseWorker = Completer<void>();
   final _plannedTurns = <int>{};
   late int homeGroupId;
+  String homeDisplayName = defaultAssistantDisplayName;
   int? taskId;
 
   @override
@@ -386,14 +392,19 @@ class _ScriptedPlanner extends BaseLLM {
     final run = config.run!;
     if (run.groupId == homeGroupId) {
       expect(config.systemPrompt, contains(_profileMarkdown));
+      expect(config.systemPrompt,
+          contains('Your configured display name is "$homeDisplayName"'));
     } else {
       expect(config.systemPrompt, isNot(contains(_profileMarker)));
+      expect(
+          config.systemPrompt, isNot(contains('Your configured display name')));
       for (final carrier in carriers) {
         final text = switch (carrier) {
           SyntheticCarrier(:final content) => content,
           RawAssistantCarrier(:final rawJson) => jsonEncode(rawJson),
         };
         expect(text, isNot(contains(_profileMarker)));
+        expect(text, isNot(contains(_renamedAssistant)));
       }
     }
     final turn = (await storage.getTurn(run.turnId!))!;

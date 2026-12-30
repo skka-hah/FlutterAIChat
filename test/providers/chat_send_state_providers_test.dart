@@ -47,5 +47,26 @@ void main() {
       expect(state.isGenerating, isTrue);
       expect(state.statusText, isNull);
     });
+
+    test('完成信号按会话保留，并在下次排队或准备时清除', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final owner = chatSendStateForGroupProvider(1);
+      final notifier = container.read(owner.notifier);
+      expect(container.read(owner).completedTurnId, isNull);
+
+      notifier.recordCompletedTurn(17);
+      notifier.update(phase: ChatSendPhase.idle, isGenerating: false);
+      expect(container.read(owner).completedTurnId, 17);
+      expect(container.read(chatSendStateForGroupProvider(2)).completedTurnId,
+          isNull);
+
+      notifier.setPhase(ChatSendPhase.queued);
+      expect(container.read(owner).completedTurnId, isNull);
+      notifier.recordCompletedTurn(18);
+      notifier.update(phase: ChatSendPhase.preparing);
+      expect(container.read(owner).completedTurnId, isNull);
+    });
   });
 }

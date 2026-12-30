@@ -423,6 +423,13 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     final turnId = run.turnId;
     if (turnId == null) return AgentRunOutcome.completed;
     final stored = await _ref.read(chatTurnRepositoryProvider).getTurn(turnId);
+    if (stored?.status == ChatTurnStatus.completed &&
+        stored?.id == turnId &&
+        stored?.groupId == run.groupId &&
+        identical(_runs.mainTurnForGroup(run.groupId), run) &&
+        !run.isCancellationRequested) {
+      _sendState(run.groupId).recordCompletedTurn(turnId);
+    }
     if (stored != null && !run.isCancellationRequested) {
       unawaited(_ref
           .read(taskNotificationsProvider.notifier)
@@ -1147,8 +1154,11 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       } catch (_) {
         Logger.w('AssistantProfile', 'profile.read_failed');
       }
-      userPrompt
-          .add(buildAssistantProfilePrompt(PromptLocale.english, personality));
+      userPrompt.add(buildAssistantProfilePrompt(
+        PromptLocale.english,
+        personality,
+        displayName: _ref.read(assistantDisplayNameProvider),
+      ));
     }
     return ChatConfig(
       systemPrompt: '',

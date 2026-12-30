@@ -15,7 +15,7 @@ Future<int?> showAssistantTasksPanel(BuildContext context) =>
     showAppBottomSheet<int>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
-      title: '助手任务',
+      title: '交办任务',
       body: const _AssistantTasksPanel(),
     );
 
@@ -36,8 +36,8 @@ class _AssistantTasksPanel extends ConsumerWidget {
         if (entries.isEmpty) {
           return const _PanelMessage(AppEmpty(
             icon: Icons.assignment_outlined,
-            title: '暂无助手任务',
-            description: '交给助手的任务会显示在这里。',
+            title: '暂无交办任务',
+            description: '交办的任务会显示在这里。',
           ));
         }
         return ListView.separated(
@@ -63,14 +63,14 @@ class _AssistantTasksPanel extends ConsumerWidget {
         );
       },
       error: (_, __) => _PanelMessage(AppAlert(
-        message: '暂时无法读取助手任务',
+        message: '暂时无法读取任务',
         action: TextButton(
           onPressed: () => ref.invalidate(assistantTasksProvider),
           child: const Text('重试'),
         ),
       )),
       loading: () => const _PanelMessage(
-        AppStatusIndicator(phase: AppStatusPhase.running, label: '正在读取助手任务'),
+        AppStatusIndicator(phase: AppStatusPhase.running, label: '正在读取任务'),
       ),
     );
   }

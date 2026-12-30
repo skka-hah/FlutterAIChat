@@ -30,7 +30,7 @@ String resolveToolDisplayName(String toolName) {
     case 'list_assistant_tasks':
       return '查看交办任务';
     case 'update_assistant_personality':
-      return '更新助手人格';
+      return '更新性格';
     case 'Write':
       return '写入文件';
     case 'Edit':

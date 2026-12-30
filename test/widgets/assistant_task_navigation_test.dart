@@ -7,15 +7,19 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
+import 'package:ai_chat/widgets/assistant_avatar.dart';
 import 'package:ai_chat/widgets/assistant_tasks_panel.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/tool_renderers/assistant_task_tool_renderer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _task = AssistantTask(
   id: 12,
@@ -38,7 +42,12 @@ void main() {
     final ordinary = ChatGroup(id: 1, title: '工作讨论');
     final home = ChatGroup(id: 2, title: '个人助手');
     final task = ChatGroup(id: 3, title: _task.title);
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
     final container = ProviderContainer(overrides: [
+      sharedPreferencesProvider.overrideWithValue(preferences),
+      appSettingsRepositoryProvider
+          .overrideWithValue(AppSettingsRepository(preferences)),
       assistantTaskServiceProvider.overrideWith((ref) => _ServiceStub()),
       assistantHomeGroupIdProvider.overrideWith((ref) => home.id),
       assistantTaskNavigatorProvider.overrideWith(
@@ -68,12 +77,15 @@ void main() {
 
     scaffold.currentState!.openDrawer();
     await tester.pumpAndSettle();
-    expect(find.text('个人助手'), findsOneWidget);
+    expect(find.text('小伴'), findsOneWidget);
     expect(find.byKey(const ValueKey('drawer-chat-2')), findsNothing);
     expect(find.byKey(const ValueKey('drawer-chat-3')), findsOneWidget);
     final homeButton = find.byKey(const ValueKey('drawer-assistant-home'));
+    expect(
+        find.descendant(of: homeButton, matching: find.byType(AssistantAvatar)),
+        findsOneWidget);
     expect(tester.getSize(homeButton).height, greaterThanOrEqualTo(44));
-    expect(tester.getSemantics(find.text('个人助手')),
+    expect(tester.getSemantics(find.text('小伴')),
         containsSemantics(isSelected: false));
     await tester.tap(homeButton);
     await tester.pumpAndSettle();
@@ -82,7 +94,9 @@ void main() {
 
     scaffold.currentState!.openDrawer();
     await tester.pumpAndSettle();
-    expect(tester.getSemantics(find.text('个人助手')),
+    await container.read(assistantDisplayNameProvider.notifier).save('栗子');
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(find.text('栗子')),
         containsSemantics(isSelected: true));
     expect(find.byKey(const ValueKey('drawer-assistant-tasks')), findsNothing);
     expect(tester.takeException(), isNull);
@@ -133,7 +147,7 @@ void main() {
         .state = true;
     await tester.pump();
     expect(tester.element(row), same(original));
-    expect(find.text('正在读取助手任务'), findsNothing);
+    expect(find.text('正在读取任务'), findsNothing);
     result.complete(const [
       AssistantTaskView(task: _task, status: AssistantTaskViewStatus.completed)
     ]);
@@ -170,17 +184,17 @@ void main() {
     ));
     await tester.tap(find.text('任务'));
     await tester.pumpAndSettle();
-    expect(find.text('暂时无法读取助手任务'), findsOneWidget);
+    expect(find.text('暂时无法读取任务'), findsOneWidget);
     expect(find.textContaining('internal failure'), findsNothing);
     expect(reads, 1);
     await tester.tap(find.text('重试'));
     await tester.pump();
-    expect(find.text('正在读取助手任务'), findsOneWidget);
+    expect(find.text('正在读取任务'), findsOneWidget);
     expect(find.byType(ActionMark), findsOneWidget);
     pending.complete([]);
     await tester.pumpAndSettle();
     expect(reads, 2);
-    expect(find.text('暂无助手任务'), findsOneWidget);
+    expect(find.text('暂无交办任务'), findsOneWidget);
     expect(find.byType(ActionMark), findsNothing);
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();

@@ -234,6 +234,7 @@ void main() {
       expect(assistant.status, MessageStatus.completed);
       expect(container.read(chatSendStateProvider).phase, ChatSendPhase.idle);
       expect(container.read(chatSendStateProvider).isGenerating, isFalse);
+      expect(container.read(chatSendStateProvider).completedTurnId, isNull);
 
       final persisted = await databaseHelper.getMessagesByGroup(groupId);
       final persistedAssistant = persisted
@@ -241,6 +242,62 @@ void main() {
       expect(persistedAssistant.text, '你好，世界');
       expect(persistedAssistant.status, MessageStatus.completed);
     });
+
+    for (final cancelBeforePublication in [false, true]) {
+      test(
+          cancelBeforePublication
+              ? 'cancelling during the persisted outcome read suppresses live completion'
+              : 'publishes persisted live completion for the original conversation',
+          () async {
+        final database = _createTestDatabaseHelper();
+        final owner = await database.insertGroup(ChatGroup(title: 'owner'));
+        final other = await database.insertGroup(ChatGroup(title: 'other'));
+        final turns = _GatedCompletedTurnRepository(database);
+        final container = await _createContainer(
+          databaseHelper: database,
+          turnRepository: turns,
+          harness: _FakeTurnHarness(
+            databaseHelper: database,
+            runTurnCompletes: true,
+            events: [
+              ChatEvent(
+                turnId: 1,
+                groupId: owner,
+                sequence: 1,
+                eventType: ChatEventType.finalAnswer,
+                role: MessageRole.assistant,
+                content: '完成',
+              ),
+            ],
+          ),
+        );
+        addTearDown(container.dispose);
+        container.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: owner, title: 'owner');
+        final selectedCompletion = chatSendStateForGroupProvider(owner)
+            .select((s) => s.completedTurnId);
+        final completions = <int?>[];
+        final listener = container.listen(
+            selectedCompletion, (_, next) => completions.add(next));
+
+        final controller = container.read(chatControllerProvider);
+        final send = controller.sendMessage('请完成任务');
+        final stored = await turns.completedRead.future
+            .timeout(const Duration(seconds: 5));
+        expect(stored.groupId, owner);
+        expect(stored.status, ChatTurnStatus.completed);
+        expect(completions, isEmpty);
+        if (cancelBeforePublication) controller.cancelStreamSubscription();
+        container.read(currentGroupProvider.notifier).state =
+            ChatGroup(id: other, title: 'other');
+        turns.release.complete();
+        await send.timeout(const Duration(seconds: 5));
+
+        expect(completions, cancelBeforePublication ? isEmpty : [stored.id]);
+        expect(container.read(chatSendStateProvider).completedTurnId, isNull);
+        listener.close();
+      });
+    }
 
     test('persists image attachments on the user message before agent loop',
         () async {
@@ -2465,6 +2522,7 @@ Future<ProviderContainer> _createContainer({
   SkillRuntimeService? skillRuntimeService,
   BaseLLM? llm,
   AppSettingsRepository? settingsRepository,
+  ChatTurnRepository? turnRepository,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final preferences = await SharedPreferences.getInstance();
@@ -2477,6 +2535,8 @@ Future<ProviderContainer> _createContainer({
   return ProviderContainer(
     overrides: [
       databaseProvider.overrideWith((ref) => databaseHelper),
+      if (turnRepository != null)
+        chatTurnRepositoryProvider.overrideWith((ref) => turnRepository),
       sharedPreferencesProvider.overrideWith((ref) => preferences),
       appSettingsRepositoryProvider
           .overrideWith((ref) => resolvedSettingsRepository),
@@ -2558,6 +2618,25 @@ Future<void> _waitForSendPhase(
   }
 }
 
+class _GatedCompletedTurnRepository extends ChatTurnRepository {
+  _GatedCompletedTurnRepository(super.storage);
+
+  final completedRead = Completer<ChatTurn>();
+  final release = Completer<void>();
+
+  @override
+  Future<ChatTurn?> getTurn(int id) async {
+    final turn = await super.getTurn(id);
+    if (turn != null &&
+        turn.status == ChatTurnStatus.completed &&
+        !completedRead.isCompleted) {
+      completedRead.complete(turn);
+      await release.future;
+    }
+    return turn;
+  }
+}
+
 class _FakeTurnHarness extends TurnHarness {
   final DatabaseHelper databaseHelper;
   final List<ChatEvent> events;
@@ -2566,6 +2645,7 @@ class _FakeTurnHarness extends TurnHarness {
   final List<ChatConfig> resumeConfigs = [];
   final Completer<void>? afterEventsGate;
   final String? runTurnFailureCode;
+  final bool runTurnCompletes;
   final List<ChatEvent> resumeAfterConfirmationEvents;
   final ChatTurnStatus? resumeAfterConfirmationFinalStatus;
   final List<ChatEvent> resumeAfterQuestionAnsweredEvents;
@@ -2578,6 +2658,7 @@ class _FakeTurnHarness extends TurnHarness {
     required this.events,
     this.afterEventsGate,
     this.runTurnFailureCode,
+    this.runTurnCompletes = false,
     this.resumeAfterConfirmationEvents = const [],
     this.resumeAfterConfirmationFinalStatus,
     this.resumeAfterQuestionAnsweredEvents = const [],
@@ -2627,6 +2708,11 @@ class _FakeTurnHarness extends TurnHarness {
       await ChatTurnRepository(databaseHelper).markFailed(
         turn.id!,
         errorMessage: failureCode,
+      );
+    } else if (runTurnCompletes && turn.id != null) {
+      await ChatTurnRepository(databaseHelper).markCompleted(
+        turn.id!,
+        finalResponseText: events.lastOrNull?.content,
       );
     }
   }

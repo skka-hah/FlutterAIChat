@@ -5,7 +5,6 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -22,6 +21,7 @@ import '../providers/chat_reading_position_providers.dart';
 import '../providers/memory_providers.dart';
 import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
+import 'assistant_avatar.dart';
 import 'conversation_actions_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_menu.dart';
@@ -77,6 +77,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     if (_openingAssistant) return;
     _openingAssistant = true;
     final messenger = ScaffoldMessenger.of(context);
+    final name = ref.read(assistantDisplayNameProvider);
     try {
       final navigator = ref.read(assistantTaskNavigatorProvider);
       _close();
@@ -87,8 +88,8 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
       _openingAssistant = false;
     }
     if (messenger.mounted) {
-      messenger.showSnackBar(const SnackBar(
-        content: Text('暂时无法打开个人助手'),
+      messenger.showSnackBar(SnackBar(
+        content: Text('暂时无法打开$name'),
         behavior: SnackBarBehavior.floating,
       ));
     }
@@ -192,6 +193,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
               padding:
                   EdgeInsets.fromLTRB(spacing.md, 0, spacing.md, spacing.sm),
               child: _AssistantDrawerEntry(
+                name: ref.watch(assistantDisplayNameProvider),
                 selected: assistantHomeId != null &&
                     currentGroup?.id == assistantHomeId,
                 onOpen: _openAssistant,
@@ -537,10 +539,12 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
 
 class _AssistantDrawerEntry extends StatelessWidget {
   const _AssistantDrawerEntry({
+    required this.name,
     required this.selected,
     required this.onOpen,
   });
 
+  final String name;
   final bool selected;
   final VoidCallback onOpen;
 
@@ -566,14 +570,14 @@ class _AssistantDrawerEntry extends StatelessWidget {
               padding:
                   EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
               child: Row(spacing: gap.sm, children: [
-                Icon(CupertinoIcons.person_crop_circle,
-                    color: selected
-                        ? spec.semantic.interaction.focus
-                        : spec.secondaryText,
-                    size: 18),
+                const AssistantAvatar(size: 28),
                 Expanded(
-                  child: Text('个人助手',
-                      style: context.uiType(15, weight: FontWeight.w600)),
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiType(15, weight: FontWeight.w600),
+                  ),
                 ),
               ]),
             ),

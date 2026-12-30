@@ -26,8 +26,8 @@ class ChatEmptyState extends StatefulWidget {
   /// Inserts a starter into an empty draft. Null hides the whole welcome group.
   final ValueChanged<String>? onSuggestionSelected;
 
-  /// Whether this conversation belongs to the personal assistant.
-  final bool isAssistantHome;
+  /// The display name when this conversation belongs to the assistant.
+  final String? assistantName;
 
   /// Whether a local model must be configured before chatting.
   final bool showModelSetupCallout;
@@ -39,7 +39,7 @@ class ChatEmptyState extends StatefulWidget {
     super.key,
     this.insets = EdgeInsets.zero,
     this.onSuggestionSelected,
-    this.isAssistantHome = false,
+    this.assistantName,
     this.showModelSetupCallout = false,
     this.onConfigureModel,
   });
@@ -131,16 +131,16 @@ class _ChatEmptyStateState extends State<ChatEmptyState>
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
     final onSelect = widget.onSuggestionSelected;
+    final assistantName = widget.assistantName;
     final starters =
-        widget.isAssistantHome ? const [_assistantStarter] : _starters;
+        assistantName == null ? _starters : const [_assistantStarter];
     final titleStyle = AppTypography.welcomeStyle(
       context,
       color: colors.primaryText,
     );
     // Give the greeting and shortcuts priority when the keyboard takes space.
-    final artHeight = widget.isAssistantHome
-        ? _assistantAvatarSize
-        : WelcomeArt.extent.height;
+    final artHeight =
+        assistantName == null ? WelcomeArt.extent.height : _assistantAvatarSize;
     final room = available.maxHeight >=
         artHeight +
             spacing.xs +
@@ -212,7 +212,7 @@ class _ChatEmptyStateState extends State<ChatEmptyState>
                 Semantics(
                   header: true,
                   child: Text(
-                    widget.isAssistantHome ? '有什么事可以交给我？' : '今天想聊点什么？',
+                    assistantName == null ? '今天想聊点什么？' : '我是$assistantName',
                     textAlign: TextAlign.center,
                     style: titleStyle,
                   ),
@@ -239,19 +239,24 @@ class _ChatEmptyStateState extends State<ChatEmptyState>
   }
 
   Widget _illustration(BuildContext context, AppThemeSpec colors) {
-    final assistant = widget.isAssistantHome;
+    final assistantName = widget.assistantName;
+    final avatar = assistantName == null
+        ? null
+        : AssistantAvatarButton(
+            size: _assistantAvatarSize, assistantName: assistantName);
     final duration = context.motionDuration(
-      assistant ? const Duration(milliseconds: 560) : colors.core.motion.sweep,
+      avatar == null
+          ? colors.core.motion.sweep
+          : const Duration(milliseconds: 560),
     );
-    const avatar = AssistantAvatarButton(size: _assistantAvatarSize);
     if (_skipEntrance || duration == Duration.zero) {
-      return assistant ? avatar : WelcomeArt(scene: _scene, progress: 1);
+      return avatar ?? WelcomeArt(scene: _scene, progress: 1);
     }
     return TweenAnimationBuilder<double>(
       duration: duration,
       tween: Tween(begin: 0, end: 1),
       onEnd: () => _skipEntrance = true,
-      child: assistant ? avatar : null,
+      child: avatar,
       builder: (_, progress, child) {
         if (child == null) return WelcomeArt(scene: _scene, progress: progress);
         final eased = colors.core.motion.easeOut.transform(progress);

@@ -198,7 +198,7 @@ void main() {
         confirm: () => approved++,
       );
 
-      expect(find.text('更新助手人格'), findsOneWidget);
+      expect(find.text('更新性格'), findsOneWidget);
       expect(find.widgetWithText(SelectableText, text), findsOneWidget);
       final review = find.byKey(const ValueKey('assistant-personality-review'));
       final scrollables =
@@ -227,7 +227,7 @@ void main() {
         deny: () => denied = true,
       );
 
-      expect(find.text('保存后将清空助手人格。'), findsOneWidget);
+      expect(find.text('保存后将清空性格描述。'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '确认清空'), findsOneWidget);
       expect(find.textContaining('始终允许'), findsNothing);
       await tester.tap(find.text('拒绝'));

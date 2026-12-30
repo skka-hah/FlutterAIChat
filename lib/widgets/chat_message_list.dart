@@ -11,6 +11,7 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
+import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/model_recommendation_provider.dart';
@@ -487,6 +488,9 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       final document = ref.watch(composerDocumentControllerProvider);
       ref.watch(composerAttachmentsProvider.select((photos) => photos.isEmpty));
       final draft = MessageDraftActions(context, ref);
+      final assistantName = widget.isAssistantHome
+          ? ref.watch(assistantDisplayNameProvider)
+          : null;
       final welcomeInsets = EdgeInsets.only(
         top: topPinnedTargetInset,
         bottom: minBottomInset,
@@ -496,7 +500,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         builder: (context, _) => ChatEmptyState(
           key: ObjectKey(textController),
           insets: welcomeInsets,
-          isAssistantHome: widget.isAssistantHome,
+          assistantName: assistantName,
           // Sending clears the editor before the first row reaches the list.
           onSuggestionSelected: sendPhase != ChatSendPhase.idle ||
                   draft.hasDraft
