@@ -11,6 +11,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_attachment_image_preview_dialog.dart';
 import 'package:ai_chat/widgets/chat_message_image_attachments.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -76,6 +77,43 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  testWidgets('zooming a photo holds both key navigation and swipe dismissal',
+      (tester) async {
+    await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+                body: ChatMessageImageAttachments(
+                    attachments: List.generate(2, _photo))))));
+    await tester.tap(
+        find.byKey(const ValueKey('chat-message-attachment-preview-item-0')));
+    await tester.pumpAndSettle();
+    final image = find.byType(InteractiveViewer);
+    Future<void> doubleTap() async {
+      await tester.tap(image);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(image);
+      await tester.pumpAndSettle();
+    }
+
+    await doubleTap();
+    expect(
+        tester
+            .widget<InteractiveViewer>(image)
+            .transformationController!
+            .value
+            .getMaxScaleOnAxis(),
+        greaterThan(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.drag(image, const Offset(0, 160));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await doubleTap();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
   testWidgets('fourth tile opens its original, can page to last and swipe down',
       (tester) async {
     await tester.pumpWidget(ProviderScope(
