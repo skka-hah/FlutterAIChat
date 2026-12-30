@@ -2,6 +2,7 @@ import '../models/agent/model_turn_decision.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
 import '../models/tool/tool_result.dart';
+import '../utils/logger.dart';
 import 'session_runtime_marker_service.dart';
 import 'turn_delivery.dart';
 
@@ -107,6 +108,13 @@ class ToolFailureGuard {
   ModelTurnDecision enforce(ModelTurnDecision decision) {
     if (!decision.toolCalls.any((call) => pauses(call.toolName))) {
       return decision;
+    }
+    final paused = decision.toolCalls.map((call) => call.toolName).where(pauses);
+    for (final name in paused.toSet()) {
+      Logger.trace('ToolFailureGuard', 'tool.paused', data: {
+        'toolName': name,
+        'reason': skipReason,
+      });
     }
     final skipped = [
       ...decision.skippedToolCalls,

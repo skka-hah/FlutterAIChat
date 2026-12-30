@@ -113,6 +113,43 @@ void main() {
     }
   });
 
+  test('agent failure and retry telemetry keeps only safe diagnostics', () {
+    Map<String, Object> capture(String message, Map<String, dynamic> data) =>
+        DiagnosticEvent.capture(
+          timestamp: DateTime.utc(2026, 12, 29),
+          startup: 1,
+          sequence: 1,
+          labs: false,
+          kind: 'trace',
+          level: 'info',
+          tag: 'ToolFailureGuard',
+          message: message,
+          data: data,
+          synthetic: true,
+        ).fields;
+
+    final paused = capture('tool.paused', {
+      'toolName': 'create_skill',
+      'reason': 'tool_failure_limit_reached',
+      'rawArguments': {'secret': 'private'},
+    });
+    expect(paused['failureReason'], 'tool_failure_limit_reached');
+    expect(paused['toolName'], 'create_skill');
+    expect(jsonEncode(paused), isNot(contains('private')));
+
+    final failed = capture('tool.failed', {'error': 'private failure text'});
+    expect(failed.containsKey('failureReason'), isFalse);
+    expect(jsonEncode(failed), isNot(contains('private')));
+
+    final retry = capture('planner.retry_scheduled', {
+      'attempt': 2,
+      'retryDelayMs': 800,
+    });
+    expect(retry['event'], 'planner.retry_scheduled');
+    expect(retry['attempt'], 2);
+    expect(retry['retryDelayMs'], 800);
+  });
+
   test(
       'concurrent asynchronous planner events retain their owning run and request',
       () async {

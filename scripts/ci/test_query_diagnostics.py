@@ -101,6 +101,23 @@ class QueryDiagnosticsTests(unittest.TestCase):
                 "tables": [{"fields": [{"name": "a"}, {"name": "b"}], "columns": [[1], []]}],
             })
 
+    def test_agent_failure_and_retry_fields_are_closed(self):
+        args = query.arguments(["--failure-reason", "tool_failure_limit_reached"])
+        self.assertIn(
+            "column_ifexists('failureReason', '') == \"tool_failure_limit_reached\"",
+            query.query_payload(args, NOW)["apl"],
+        )
+        self.assertEqual(list(query.safe_rows([
+            {"event": "tool.paused", "toolName": "create_personal_task",
+             "failureReason": "tool_failure_limit_reached", "message": "private"},
+            {"event": "planner.retry_scheduled", "attempt": 2,
+             "retryDelayMs": 800, "failureReason": "private"},
+        ])), [
+            {"event": "tool.paused", "toolName": "create_personal_task",
+             "failureReason": "tool_failure_limit_reached"},
+            {"event": "planner.retry_scheduled", "attempt": 2, "retryDelayMs": 800},
+        ])
+
     def test_reads_only_the_fixed_credentials_file(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)

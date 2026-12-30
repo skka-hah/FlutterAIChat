@@ -26,7 +26,7 @@ MODULES = frozenset("""
     MessagesNotifier FollowUpMode TaskNotifications MemorySession MemoryPause
     SessionContextService SessionContextProjector ModelContextItemEncoder
     SpeechInput SpeechOutput TurnHarness AgentPlannerService DecisionToolCallExecutor
-    DefaultToolAdapters ToolPolicyService ToolOrchestratorService LocalAgentSessionBackend
+    DefaultToolAdapters ToolPolicyService ToolFailureGuard ToolOrchestratorService LocalAgentSessionBackend
     ApplicationPage ArtifactPreviewSurface ArtifactWebViewLease StableArtifactBlock
     StreamingTraceRecorder StreamingDecisionAccumulator ConfigurableHttpLLM
     SdkResponsesAdapter OpenAiResponsesRuntime OpenAiChatCompletionsRuntime
@@ -38,7 +38,8 @@ EVENTS = frozenset("""
     app_run.start bootstrap.start bootstrap.first_frame bootstrap.composer_editable
     bootstrap.ready bootstrap.failed turn.start turn.done turn.failed
     turn.terminal_response_ready turn.verifier_retry planner.start planner.done
-    planner.sanitized planner.steered tools.steered tool.start tool.done tool.failed
+    planner.sanitized planner.steered planner.retry_scheduled tools.steered
+    tool.start tool.done tool.failed tool.paused
     tool.awaiting_confirmation interaction.awaiting_user interaction.resume_confirmation
     interaction.resumed llm.request.start llm.first_chunk llm.request.done llm.request.failed
     streaming.trace.stage streaming.trace.lifecycle responses.replay_item_skipped
@@ -75,6 +76,11 @@ CHOICES = {
     "errorType": frozenset("timeout format state argument stack other".split()),
     "apiStyle": frozenset("chatCompletions responses anthropicMessages".split()),
     "purpose": frozenset("planner summary webpageProcessing sideTask".split()),
+    "failureReason": frozenset("""
+        invalid_arguments tool_blocked tool_cancelled tool_execution_failed
+        tool_failure_limit_reached max_duration_reached max_iterations_reached
+        max_tool_calls_reached
+    """.split()),
     "stage": frozenset("""
         turnStarted modelRequestStarted modelFirstChunk modelRequestCompleted
         toolCallStreamStarted toolCallStreamCompleted waitingForConfirmation
@@ -84,6 +90,7 @@ CHOICES = {
     "toolName": frozenset("""
         Read Write Edit Delete LS Glob Grep ask_user_question search_chat_history
         generate_image web_search image_search fetch_webpage delegate_readonly skill
+        create_skill create_personal_task deepwiki_read_structure
         create_visualization__guideline create_visualization
         create_application__guideline create_application create_reminder
         create_calendar_event share_result
@@ -96,7 +103,7 @@ MEASUREMENTS = frozenset("""
     payloadBytes chunkCount attachmentCount inputTokens estimatedInputTokens
     outputTokens cachedInputTokens cacheReadInputTokens cacheWriteInputTokens
     cacheMissInputTokens statusCode assistantChars reasoningChars webRoundsUsed
-    webRoundsRemaining
+    webRoundsRemaining attempt retryDelayMs
 """.split())
 NUMERIC_IDS = frozenset(("conversationId", "turnId", "runId"))
 STRING_IDS = {
@@ -182,6 +189,7 @@ def arguments(argv=None):
     parser.add_argument("--session", type=string_id("sessionId"), help="App startup session ID")
     for name in ("product", "platform", "kind", "level", "event", "module"):
         parser.add_argument(f"--{name}", type=enum_filter(name))
+    parser.add_argument("--failure-reason", type=enum_filter("failureReason"))
     parser.add_argument("--limit", type=integer_id, default=100, help="Maximum rows (default: 100)")
     parser.add_argument("--include-synthetic", action="store_true", help="Include diagnostic probes")
     parser.add_argument("--include-duplicates", action="store_true", help="Keep duplicate event IDs")
@@ -213,6 +221,11 @@ def query_payload(args, now):
     for field, value in filters.items():
         if value is not None:
             stages.append(f"where {field} == {json.dumps(value)}")
+    if args.failure_reason is not None:
+        stages.append(
+            "where column_ifexists('failureReason', '') == "
+            + json.dumps(args.failure_reason)
+        )
     if not args.include_synthetic:
         stages.append("where coalesce(column_ifexists('synthetic', false), false) != true")
     stages.extend(("order by _time asc", f"take {args.limit}"))

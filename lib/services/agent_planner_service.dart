@@ -223,11 +223,15 @@ class AgentPlannerService {
           currentTurnRunning: currentTurnRunning,
           config: plannerConfig,
           availableTools: plannerToolOptions,
-          onRetryScheduled: onRetry == null
-              ? null
-              : (progress) {
-                  if (!isCancelled()) onRetry(progress);
-                },
+          onRetryScheduled: (progress) {
+            if (isCancelled()) return;
+            Logger.trace(_tag, 'planner.retry_scheduled', data: {
+              'turnId': turn.id,
+              'attempt': progress.attempt,
+              'retryDelayMs': progress.delay.inMilliseconds,
+            });
+            onRetry?.call(progress);
+          },
         );
       }
 
