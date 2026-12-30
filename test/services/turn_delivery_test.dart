@@ -1,4 +1,5 @@
 import 'package:ai_chat/models/agent/model_tool_call.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
@@ -52,6 +53,21 @@ void main() {
     bool accepts(List<ChatEvent> results) =>
         TurnDelivery.verified(calls: calls, results: results, steps: const []);
     expect(accepts([artifact, image]), isTrue);
+    expect(
+        TurnDelivery.verified(
+          calls: calls,
+          results: [artifact, image],
+          steps: [
+            ChatTurnStep(
+              turnId: 3,
+              stepIndex: 1,
+              toolName: 'create_application',
+              toolArgsJson: const {},
+              status: ChatTurnStepStatus.completed,
+            ),
+          ],
+        ),
+        isFalse);
     expect(accepts([image]), isFalse);
     expect(
         TurnDelivery.verified(

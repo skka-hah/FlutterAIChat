@@ -1140,6 +1140,92 @@ void main() {
       });
     }
 
+    test('a saved application is followed by the requested chat answer',
+        () async {
+      final events = _InMemoryChatEventRepository();
+      final turns = _InMemoryChatTurnRepository();
+      final id = await turns.createTurn(ChatTurn(
+        id: 301,
+        groupId: 1,
+        status: ChatTurnStatus.running,
+        userInput: '先解释分摊方法，再给我一个可保存的小工具。',
+        providerStyle: ChatTurnProviderStyle.openaiResponses,
+        modelName: 'test',
+      ));
+      final planner = _NativeDecisionPlannerService([
+        const ModelTurnDecision(
+          toolCalls: [
+            ModelToolCall(
+              providerCallId: 'app',
+              toolName: 'create_application',
+              arguments: {'id': 'splitter', 'final_delivery': true},
+              sequence: 1,
+            ),
+          ],
+          assistantMessage: null,
+          providerState: {},
+          isTerminal: false,
+        ),
+        const ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: '把账单乘以每人的天数占比。可从应用卡打开分摊工具。',
+          providerState: {},
+          isTerminal: true,
+        ),
+      ]);
+      final harness = TurnHarness(
+        plannerService: planner,
+        turnRepository: turns,
+        turnStepRepository: _InMemoryChatTurnStepRepository(),
+        eventRepository: events,
+        transcriptBuilderService:
+            TranscriptBuilderService(eventRepository: events),
+        turnVerifier: TurnVerifier(),
+        toolCallService: _FakeToolCallService(
+          executeResult: const ToolPreparationResult(
+            toolInvocation: ToolInvocation(
+              toolName: 'create_application',
+              arguments: {'id': 'splitter'},
+              status: ToolInvocationStatus.running,
+              summary: '保存分摊工具',
+              requiresConfirmation: false,
+            ),
+            toolResult: ToolResult(
+              toolName: 'create_application',
+              status: ToolExecutionStatus.success,
+              data: {
+                'artifactId': 'splitter',
+                'title': '分摊工具',
+                'type': 'html',
+                'instanceId': '0123456789abcdef0123456789abcdef',
+                'sourcePath': '/workspaces/w/artifacts/splitter.html',
+                'bytes': 900,
+                'uses': <String>[],
+              },
+            ),
+          ),
+        ),
+        limits: const AgentLoopLimits(),
+        chatStorage: _NoopChatStorage(),
+      );
+      final emitted = await harness
+          .runTurn(
+            turn: (await turns.getTurn(id))!,
+            config: ChatConfig(systemPrompt: ''),
+          )
+          .toList();
+      expect(planner.nativeDecisionCalls, 2);
+      final saved = emitted.singleWhere(
+          (event) => event.eventType == ChatEventType.toolResult);
+      final answer = emitted.singleWhere(
+          (event) => event.eventType == ChatEventType.finalAnswer);
+      expect(saved.payloadJson?['providerCallId'], 'app');
+      expect(saved.sequence, lessThan(answer.sequence));
+      expect(answer.content, '把账单乘以每人的天数占比。可从应用卡打开分摊工具。');
+      expect(answer.isDeliveryOnlyAnswer, isFalse);
+      expect((await turns.getTurn(id))?.status, ChatTurnStatus.completed);
+    });
+
     test(
         'continues loop after file tool failure and returns failure result to planner',
         () async {

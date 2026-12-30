@@ -55,7 +55,7 @@ Android Standard 的[个人助手交办](../superpowers/specs/2026-12-30-persona
 3. [模型适配层](provider-adapter-runtime-and-live-matrix.md) 通过 `BaseLLM.planTurnDecision` 返回 `ModelTurnDecision`。模型协议、原始流事件、请求超时和传输重试停留在适配层。预览只消费规范化流事件。
 4. `TurnHarness` 先保存助手快照和必要的中间文本。[DecisionToolCallExecutor](../../lib/services/decision_tool_call_executor.dart) 按依赖、工具权限与并发条件处理批次。每个调用都要有独立结果，过滤、取消、未执行与执行失败必须可区分。详见[事件与步骤约束](append-only-transcript.md)。
 5. `AskUserQuestion` 通过 [QuestionCheckpoint](../../lib/services/question_checkpoint.dart) 合并同批连续问题，保留每个原调用与步骤。挂起前只允许已获准且独立的本地读取，不能跨越写入、外部调用、授权或其他依赖。用户提交或明确跳过后逐项记录结果。
-6. 工具结果通常进入下一轮规划。[TurnVerifier](../../lib/services/turn_verifier.dart) 检查正文结束条件，包括是否有待决动作、未完成步骤和可交付的正文。仅交付成果的批次只允许 `create_visualization`、`create_application` 和 `generate_image`。只有最后的调用明确请求 `final_delivery`、整批符合 [TurnDelivery](../../lib/services/turn_delivery.dart) 校验且没有待接收引导，才可以写入 `deliveryOnly` 终态并省去额外的文字回合。
+6. 工具结果通常进入下一轮规划。[TurnVerifier](../../lib/services/turn_verifier.dart) 检查正文结束条件，包括是否有待决动作、未完成步骤和可交付的正文。含独立应用创建的执行段通过正文结束路径收尾，已保存的应用入口可立即展示。允许仅交付成果的批次只含 `create_visualization` 和 `generate_image`。只有最后的调用明确请求 `final_delivery`、整批符合 [TurnDelivery](../../lib/services/turn_delivery.dart) 校验且没有待接收引导，才可以写入 `deliveryOnly` 终态并省去额外的文字回合。
 
 [网页查询预算](../../lib/services/web_lookup_budget.dart)按实际运行 `web_search` 或 `fetch_webpage` 的决策批次计数。同批并行调用只占一轮，审批恢复和压缩接续保留计数，接收新的用户补充后重置。超出[配置上限](../../lib/models/agent/agent_loop_limits.dart)的查询按未执行结算，不得阻断其他工具或冒充检索结果。见[预算测试](../../test/services/web_lookup_budget_test.dart)。
 

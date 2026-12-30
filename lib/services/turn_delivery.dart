@@ -23,16 +23,15 @@ const _deliveryRule =
 
 /// Verify actual, displayable outputs before accepting an output-only ending.
 class TurnDelivery {
-  /// Tools that can publish the entire answer directly in the timeline.
+  /// Tools whose visible result can complete a turn without a text answer.
   static bool supportsTool(String name) =>
-      name == 'create_visualization' ||
-      name == 'create_application' ||
-      name == 'generate_image';
+      name == 'create_visualization' || name == 'generate_image';
 
   /// Delivery is a planner choice, not an input to the underlying operation.
   /// Keep the provider's original call intact for transcript replay.
   static ModelToolCall withoutDeliveryFlag(ModelToolCall call) {
-    if (!supportsTool(call.toolName.trim()) ||
+    final name = call.toolName.trim();
+    if ((!supportsTool(name) && name != 'create_application') ||
         !call.arguments.containsKey('final_delivery')) {
       return call;
     }
@@ -56,7 +55,9 @@ class TurnDelivery {
   }) {
     if (!requested(calls) ||
         results.length != calls.length ||
-        steps.any((s) => s.status != ChatTurnStepStatus.completed)) {
+        steps.any((s) =>
+            s.status != ChatTurnStepStatus.completed ||
+            s.toolName == 'create_application')) {
       return false;
     }
     // Each event must account for exactly one call, even for parallel results.
@@ -76,8 +77,7 @@ class TurnDelivery {
       if (index < 0) return false;
       final call = unmatched.removeAt(index);
       if (!hasDisplayableResult(result)) return false;
-      if ((call.toolName == 'create_visualization' ||
-              call.toolName == 'create_application') &&
+      if (call.toolName == 'create_visualization' &&
           result.data['artifactId'] != call.arguments['id']) {
         return false;
       }

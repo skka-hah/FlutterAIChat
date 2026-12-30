@@ -49,9 +49,9 @@
 
 `final_delivery` 表示模型显式请求以工具成果结束本轮。保留提供方原始调用用于回放，执行工具前移除该控制字段。满足以下条件时，[TurnDelivery](../../lib/services/turn_delivery.dart) 与 [TurnHarness](../../lib/services/turn_harness.dart) 才允许省去额外正文轮次。
 
-1. 本批最后一次调用显式设置 `final_delivery: true`，且整批只含 `create_visualization`、`create_application` 或 `generate_image`。
-2. 每个调用都有唯一对应的成功结果，步骤全部完成。作品标识与路径、应用元数据或生成图引用通过相应校验，且当前没有待接收的本轮引导。
-3. 执行仍有效。通过校验只表示本地具备可展示的结果，不证明用户已打开应用或作品已在设备上成功绘制。
+1. 本批最后一次调用显式设置 `final_delivery: true`，且整批只含 `create_visualization` 或 `generate_image`。
+2. 每个调用都有唯一对应的成功结果，作品标识与路径或生成图引用通过相应校验。当前没有待接收的本轮引导。
+3. 执行仍有效，步骤全部完成且不含独立应用创建。应用保存回执进入正常收尾规划，应用卡可在正文就绪前打开。仅成果校验验证本地具备可展示的结果，设备绘制另由宿主验证。
 
 满足条件时，空正文的终止事件携带 `deliveryOnly` 和 `resultSequences`。事件处理器完成交接，不插入空白回答。其他情况按主循环继续计划、等待交互或处理失败。展示层不得从正文措辞或卡片数量推断执行已经结束。
 

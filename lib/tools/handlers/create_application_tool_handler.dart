@@ -9,7 +9,6 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
 import '../../services/application/capabilities.dart';
-import '../../services/turn_delivery.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
@@ -88,7 +87,6 @@ class CreateApplicationToolHandler extends ToolHandler {
                 chinese: '可选，明确由新实例替代的本对话应用的完整 sourcePath。独立应用省略。保留数据时编辑原源码。',
               ),
             ),
-            'final_delivery': finalDeliveryProperty,
             'runtime': ToolArgumentProperty.string(
               enumValues: _runtimes,
               description: _runtimeDescription,

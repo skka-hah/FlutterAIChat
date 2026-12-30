@@ -226,7 +226,6 @@ void main() {
           unorderedEquals([
             ..._args.keys,
             'description',
-            'final_delivery',
             'replaces_source_path',
             'runtime',
           ]));
@@ -234,7 +233,6 @@ void main() {
       expect(fields['uses']['items']['type'], 'string');
       expect(fields['uses']['items']['enum'],
           unorderedEquals(ApplicationCapabilities.modules));
-      expect(fields['final_delivery']['type'], 'boolean');
       expect(fields['runtime']['enum'], ['html', 'react', 'three']);
       expect(fields['source']['description'], contains('#artifact-root'));
       for (final property in fields.values) {
@@ -598,31 +596,27 @@ void main() {
     expect(log, isNot(contains(_args['title'])));
   });
 
-  test('only explicitly requested, matching and openable results finish a turn',
+  test('a saved application stays displayable and leaves room for a reply',
       () async {
     final saved = await execute(_app, _args);
-    bool accepts(Map<String, dynamic> data, {bool optIn = true}) {
-      return TurnDelivery.verified(
-        calls: [
-          ModelToolCall(
-            toolName: _app,
-            providerCallId: 'call-1',
-            sequence: 1,
-            arguments: {..._args, if (optIn) 'final_delivery': true},
-          ),
-        ],
-        results: [
-          _event(ToolResult(
-              toolName: _app, status: ToolExecutionStatus.success, data: data)),
-        ],
-        steps: const [],
-      );
-    }
+    expect(saved.data['artifactId'], _args['id']);
+    expect(TurnDelivery.hasDisplayableResult(saved), isTrue);
+    expect(
+      TurnDelivery.verified(calls: const [
+        ModelToolCall(
+          toolName: _app,
+          providerCallId: 'call-1',
+          sequence: 1,
+          arguments: {..._args, 'final_delivery': true},
+        ),
+      ], results: [
+        _event(saved)
+      ], steps: const []),
+      isFalse,
+    );
 
-    expect(accepts(saved.data), isTrue);
-    expect(accepts(saved.data, optIn: false), isFalse);
     for (final changes in [
-      {'artifactId': 'other'},
+      {'artifactId': ''},
       {'instanceId': 'journal'},
       {'type': 'svg'},
       {'title': ''},
@@ -632,7 +626,13 @@ void main() {
         'uses': ['unknown']
       },
     ]) {
-      expect(accepts({...saved.data, ...changes}), isFalse,
+      expect(
+          TurnDelivery.hasDisplayableResult(ToolResult(
+            toolName: _app,
+            status: ToolExecutionStatus.success,
+            data: {...saved.data, ...changes},
+          )),
+          isFalse,
           reason: changes.toString());
     }
     expect(TurnDelivery.supportsTool(_guide), isFalse);

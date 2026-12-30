@@ -1510,6 +1510,7 @@ void main() {
           availableTools: const [
             ToolDefinition(name: 'generate_image'),
             ToolDefinition(name: 'create_visualization'),
+            ToolDefinition(name: 'create_application'),
             ToolDefinition(name: 'other'),
           ],
         );
@@ -1555,6 +1556,26 @@ void main() {
         expect(decision.skippedToolCalls.single,
             (call: lastImage, reason: 'duplicate_tool_call'));
         expect(TurnDelivery.requested(decision.toolCalls), isFalse);
+      });
+
+      test('unexpected delivery metadata cannot duplicate application creation',
+          () async {
+        const original = ModelToolCall(
+          toolName: 'create_application',
+          providerCallId: 'app',
+          arguments: {'id': 'counter', 'source': '<p>0</p>'},
+          sequence: 0,
+        );
+        final duplicate = ModelToolCall(
+          toolName: original.toolName,
+          providerCallId: 'app-duplicate',
+          arguments: {...original.arguments, 'final_delivery': true},
+          sequence: 1,
+        );
+        final decision = await plan([original, duplicate]);
+        expect(decision.toolCalls.single, same(original));
+        expect(decision.skippedToolCalls.single,
+            (call: duplicate, reason: 'duplicate_tool_call'));
       });
 
       test('skipped results are unique and never shadow retained IDs',
