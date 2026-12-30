@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
+import '../shared/app_item.dart';
+import '../shared/app_status_indicator.dart';
 import '../shared/app_surface.dart';
 import 'immersive_settings_scaffold.dart';
 
@@ -71,59 +73,21 @@ class _DeepWikiCatalogPanelState extends State<DeepWikiCatalogPanel> {
       padding:
           EdgeInsets.fromLTRB(spacing.lg, spacing.xxs, spacing.lg, spacing.lg),
       children: [
-        Material(
-          color: spec.paper,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(spec.core.radius.lg),
-            side: BorderSide(color: spec.divider),
-          ),
+        AppSurface(
           child: ListenableBuilder(
             listenable: _connection,
-            builder: (context, _) => InkWell(
+            builder: (context, _) => AppItem(
               key: const ValueKey('deep-wiki-entry'),
               onTap: _openDetail,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 64),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: spacing.lg, vertical: spacing.sm),
-                  child: Row(
-                    children: [
-                      const _DeepWikiEmblem(),
-                      SizedBox(width: spacing.sm),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: spacing.sm,
-                              runSpacing: spacing.xxs,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text('DeepWiki',
-                                    style: context.uiType(15,
-                                        weight: FontWeight.w600)),
-                                Text(_connection.status,
-                                    style: context.uiType(12,
-                                        color:
-                                            _connection.statusColor(context))),
-                              ],
-                            ),
-                            SizedBox(height: spacing.xxs),
-                            Text(_purpose,
-                                style: context.uiType(13,
-                                    color: spec.secondaryText)),
-                          ],
-                        ),
-                      ),
-                      SizedBox(width: spacing.xs),
-                      Icon(Icons.chevron_right_rounded,
-                          size: 18, color: spec.secondaryText),
-                    ],
-                  ),
-                ),
-              ),
+              leading: const _DeepWikiEmblem(),
+              title: 'DeepWiki',
+              status: _connection.busy
+                  ? AppStatusIndicator(
+                      phase: AppStatusPhase.running, label: _connection.status)
+                  : Text(_connection.status,
+                      style: context.uiType(12,
+                          color: _connection.statusColor(context))),
+              description: _purpose,
             ),
           ),
         ),

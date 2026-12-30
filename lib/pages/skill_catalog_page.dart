@@ -8,6 +8,9 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/skill_catalog_emblem.dart';
+import '../widgets/shared/app_item.dart';
+import '../widgets/shared/app_surface.dart';
+import '../widgets/shared/model_search_field.dart';
 import 'skill_catalog_detail_page.dart';
 
 typedef _InstalledState = ({BundledSkillInstallState install, bool enabled});
@@ -129,7 +132,10 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
                     child: IndexedStack(
                       index: _showMcp ? 1 : 0,
                       sizing: StackFit.expand,
-                      children: [skills, mcp],
+                      children: [
+                        skills,
+                        TickerMode(enabled: _showMcp, child: mcp)
+                      ],
                     ),
                   ),
                 ],
@@ -191,7 +197,17 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
         Padding(
           padding: EdgeInsets.fromLTRB(
               spacing.lg, spacing.xs, spacing.lg, spacing.md),
-          child: _searchField(context),
+          child: Semantics(
+            label: '搜索 Skills',
+            child: AppSearchField(
+              inputKey: const ValueKey('skill-catalog-search'),
+              clearKey: const ValueKey('skill-catalog-clear-search'),
+              controller: _search,
+              focusNode: _searchFocus,
+              hintText: '搜索名称、ID 或用途',
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
         ),
         Expanded(
           child: ListView(
@@ -206,14 +222,8 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
                       child: Text('没有匹配的 Skill', style: context.captionStyle)),
                 )
               else
-                Material(
+                AppSurface(
                   key: const ValueKey('skill-catalog-group'),
-                  color: spec.paper,
-                  clipBehavior: Clip.antiAlias,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(spec.core.radius.lg),
-                    side: BorderSide(color: spec.divider),
-                  ),
                   child: Column(
                     children: [
                       for (final (index, skill) in matches.indexed) ...[
@@ -234,55 +244,8 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
     );
   }
 
-  Widget _searchField(BuildContext context) {
-    final spec = context.appThemeSpec;
-    final border = OutlineInputBorder(
-      borderSide: BorderSide.none,
-      borderRadius: BorderRadius.circular(spec.core.radius.md),
-    );
-    return Semantics(
-      label: '搜索 Skills',
-      child: TextField(
-        key: const ValueKey('skill-catalog-search'),
-        controller: _search,
-        focusNode: _searchFocus,
-        onChanged: (_) => setState(() {}),
-        autocorrect: false,
-        enableSuggestions: false,
-        textInputAction: TextInputAction.search,
-        style: context.uiType(14),
-        decoration: InputDecoration(
-          hintText: '搜索名称、ID 或用途',
-          isDense: true,
-          filled: true,
-          fillColor: spec.structuredSurface,
-          enabledBorder: border,
-          focusedBorder: border.copyWith(
-            borderSide: BorderSide(color: spec.semantic.interaction.focus),
-          ),
-          contentPadding: EdgeInsets.symmetric(vertical: spec.core.spacing.sm),
-          prefixIconConstraints:
-              const BoxConstraints.tightFor(width: 44, height: 44),
-          prefixIcon:
-              Icon(Icons.search_rounded, size: 18, color: spec.secondaryText),
-          suffixIconConstraints:
-              const BoxConstraints.tightFor(width: 44, height: 44),
-          suffixIcon: _search.text.isEmpty
-              ? null
-              : IconButton(
-                  key: const ValueKey('skill-catalog-clear-search'),
-                  tooltip: '清除搜索',
-                  onPressed: () => setState(_search.clear),
-                  icon: const Icon(Icons.close_rounded, size: 17),
-                ),
-        ),
-      ),
-    );
-  }
-
   Widget _row(BuildContext context, BundledSkill skill) {
     final spec = context.appThemeSpec;
-    final spacing = spec.core.spacing;
     final state = _states[skill.id];
     final (status, color) = switch (state?.install) {
       BundledSkillInstallState.available => (null, spec.secondaryText),
@@ -301,51 +264,15 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
           spec.secondaryText
         ),
     };
-    return Semantics(
-      button: true,
-      child: InkWell(
-        key: ValueKey('skill-catalog-entry-${skill.id}'),
-        onTap: () => _openDetail(skill),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 64),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-                horizontal: spacing.lg, vertical: spacing.sm),
-            child: Row(
-              children: [
-                SkillCatalogEmblem(skill: skill, size: 44),
-                SizedBox(width: spacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: spacing.sm,
-                        runSpacing: spacing.xxs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(skill.title,
-                              style:
-                                  context.uiType(15, weight: FontWeight.w600)),
-                          if (status != null)
-                            Text(status,
-                                style: context.uiType(12, color: color)),
-                        ],
-                      ),
-                      SizedBox(height: spacing.xxs),
-                      Text(skill.description,
-                          style: context.uiType(13, color: spec.secondaryText)),
-                    ],
-                  ),
-                ),
-                SizedBox(width: spacing.xs),
-                Icon(Icons.chevron_right_rounded,
-                    size: 18, color: spec.secondaryText),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return AppItem(
+      key: ValueKey('skill-catalog-entry-${skill.id}'),
+      onTap: () => _openDetail(skill),
+      leading: SkillCatalogEmblem(skill: skill, size: 44),
+      title: skill.title,
+      status: status == null
+          ? null
+          : Text(status, style: context.uiType(12, color: color)),
+      description: skill.description,
     );
   }
 }

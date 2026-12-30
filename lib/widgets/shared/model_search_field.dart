@@ -29,7 +29,15 @@ class AppSearchField extends StatefulWidget {
       required this.hintText,
       required this.onChanged,
       this.controller,
-      this.focusNode});
+      this.focusNode,
+      this.inputKey,
+      this.clearKey});
+
+  /// Optional key for targeting the underlying editor.
+  final Key? inputKey;
+
+  /// Optional key for the clear action when text is present.
+  final Key? clearKey;
 
   /// Describes the fields matched by the catalog.
   final String hintText;
@@ -66,6 +74,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
       borderRadius: BorderRadius.circular(spec.core.radius.md),
     );
     return TextField(
+      key: widget.inputKey,
       controller: controller,
       focusNode: widget.focusNode,
       onChanged: widget.onChanged,
@@ -94,6 +103,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
           builder: (context, value, _) => value.text.isEmpty
               ? const SizedBox.shrink()
               : IconButton(
+                  key: widget.clearKey,
                   tooltip: '清除搜索',
                   icon: const Icon(Icons.close_rounded, size: 17),
                   onPressed: () {
