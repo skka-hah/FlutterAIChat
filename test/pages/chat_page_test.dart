@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/assistant_task.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
@@ -16,6 +18,7 @@ import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/services/assistant_profile_store.dart';
 import 'package:ai_chat/services/assistant_task_service.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
+import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
@@ -32,6 +35,56 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+      'sending the first draft keeps starters hidden until storage settles',
+      (tester) async {
+    final storage = _PendingGroupStorage();
+    final scope = _createChatPageTestContainer(
+      stubSend: false,
+      additionalOverrides: [databaseProvider.overrideWithValue(storage)],
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+    });
+    scope.read(currentGroupProvider.notifier).state = ChatGroup(title: '新对话');
+    scope.read(isInitializingProvider.notifier).state = false;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('chat-input-field'));
+    expect(find.text('解释').hitTestable(), findsOneWidget);
+    await tester.enterText(field, '我的问题');
+    await tester.pumpAndSettle();
+    expect(find.text('解释'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('chat-input-send-button')));
+    await tester.pump();
+    expect(scope.read(sendPhaseProvider), ChatSendPhase.preparing);
+    expect(scope.read(textControllerProvider).text, isEmpty);
+    expect(find.text('解释').hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('今天想聊点什么？'), findsNothing);
+    expect(find.text('解释'), findsNothing);
+
+    storage.group.completeError(StateError('save failed'), StackTrace.empty);
+    await tester.pumpAndSettle();
+    expect(scope.read(sendPhaseProvider), ChatSendPhase.idle);
+    await tester.tap(find.byTooltip('放回输入框'));
+    await tester.pumpAndSettle();
+    expect(scope.read(textControllerProvider).text, '我的问题');
+    expect(find.text('解释'), findsNothing);
+    await tester.enterText(field, '');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('解释').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('assistant settings retain a conflicted draft and open a task',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -1889,6 +1942,7 @@ const _debugCaseAwaitingInteractionAssertions = DebugTestCaseAssertions(
 );
 
 ProviderContainer _createChatPageTestContainer({
+  bool stubSend = true,
   ScrollController? scrollController,
   ActiveTurnStatusPresentation? activeStatus,
   bool showFloatingStatus = false,
@@ -1899,7 +1953,9 @@ ProviderContainer _createChatPageTestContainer({
     overrides: [
       chatSessionCoordinatorProvider
           .overrideWith((ref) => _StubSessionCoordinator()),
-      chatSendCoordinatorProvider.overrideWith((ref) => _StubSendCoordinator()),
+      if (stubSend)
+        chatSendCoordinatorProvider
+            .overrideWith((ref) => _StubSendCoordinator()),
       chatSummaryControllerProvider.overrideWith(
         (ref) => _StubSummaryController(),
       ),
@@ -1983,6 +2039,13 @@ void _seedShortChatHistory(ProviderContainer container,
       timestamp: baseTime.add(const Duration(minutes: 1)),
     ),
   ]);
+}
+
+class _PendingGroupStorage extends Fake implements ChatStorage {
+  final group = Completer<int>();
+
+  @override
+  Future<int> insertGroup(ChatGroup group) => this.group.future;
 }
 
 class _StubSendCoordinator implements ChatSendCoordinator {

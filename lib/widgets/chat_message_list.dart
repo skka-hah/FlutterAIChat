@@ -490,12 +490,15 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
           key: ObjectKey(textController),
           insets: welcomeInsets,
           isAssistantHome: widget.isAssistantHome,
-          onSuggestionSelected: draft.hasDraft
+          // Sending clears the editor before the first row reaches the list.
+          onSuggestionSelected: sendPhase != ChatSendPhase.idle ||
+                  draft.hasDraft
               ? null
               : (prompt) {
-                  // A session switch can win the race with a tap.
-                  if (identical(
-                      textController, ref.read(textControllerProvider))) {
+                  // A send or session switch can win the race with a tap.
+                  if (ref.read(sendPhaseProvider) == ChatSendPhase.idle &&
+                      identical(
+                          textController, ref.read(textControllerProvider))) {
                     draft.start(prompt);
                   }
                 },
