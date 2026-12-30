@@ -17,6 +17,7 @@ import 'context_window/context_window_usage_indicator.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_choice_tile.dart';
+import 'shared/app_settings_row.dart';
 import 'shared/model_search_field.dart';
 
 /// The same selector serves both direct navigation and model recovery actions.
@@ -129,18 +130,10 @@ class _ChatTopModelPickerState extends ConsumerState<ChatTopModelPicker> {
             ? null
             : _open;
     if (widget.inAssistantSettings) {
-      final spec = context.appThemeSpec;
-      return ListTile(
+      return AppSettingsRow(
         key: const ValueKey('assistant-settings-model'),
-        minTileHeight: 44,
-        contentPadding: EdgeInsets.symmetric(horizontal: spec.core.spacing.xs),
-        title: Text('模型', style: context.uiType(15)),
-        subtitle: Text(title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.captionStyle),
-        trailing: Icon(Icons.chevron_right_rounded,
-            size: 18, color: spec.secondaryText),
+        title: '模型',
+        value: title,
         onTap: onPressed,
       );
     }

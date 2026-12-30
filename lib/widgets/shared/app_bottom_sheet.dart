@@ -13,6 +13,9 @@ enum AppBottomSheetMode {
 }
 
 /// Opens a modal bottom sheet with the app's shared shell and interactions.
+///
+/// Set [enableDrag] to false when a [PopScope] must guard unsaved edits.
+/// Drag dismissal pops the route directly, bypassing that guard.
 Future<T?> showAppBottomSheet<T>({
   required BuildContext context,
   required AppBottomSheetMode mode,
@@ -20,6 +23,7 @@ Future<T?> showAppBottomSheet<T>({
   String? title,
   String? subtitle,
   EdgeInsetsGeometry? bodyPadding,
+  bool enableDrag = true,
   bool useSafeArea = true,
   bool useRootNavigator = false,
 }) {
@@ -29,7 +33,7 @@ Future<T?> showAppBottomSheet<T>({
     isScrollControlled: true,
     useRootNavigator: useRootNavigator,
     isDismissible: true,
-    enableDrag: true,
+    enableDrag: enableDrag,
     useSafeArea: useSafeArea,
     sheetAnimationStyle: AnimationStyle(
       duration: context.motionDuration(motion.standard),
@@ -40,6 +44,7 @@ Future<T?> showAppBottomSheet<T>({
       title: title,
       subtitle: subtitle,
       bodyPadding: bodyPadding,
+      enableDrag: enableDrag,
       useSafeArea: useSafeArea,
       body: body,
     ),
@@ -90,6 +95,7 @@ class AppBottomSheetScaffold extends StatelessWidget {
     this.title,
     this.subtitle,
     this.bodyPadding,
+    this.enableDrag = true,
     this.useSafeArea = true,
   });
 
@@ -98,6 +104,9 @@ class AppBottomSheetScaffold extends StatelessWidget {
   final String? title;
   final String? subtitle;
   final EdgeInsetsGeometry? bodyPadding;
+
+  /// Show the handle only when the enclosing route supports dragging.
+  final bool enableDrag;
   final bool useSafeArea;
 
   @override
@@ -137,17 +146,21 @@ class AppBottomSheetScaffold extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(height: spacing.sm),
-            Center(
-              child: Container(
-                key: const ValueKey('app-bottom-sheet-drag-handle'),
-                width: spacing.xl + spacing.lg,
-                height: spacing.xxs,
-                decoration: BoxDecoration(
-                  color: colors.semantic.interaction.border,
-                  borderRadius: BorderRadius.circular(colors.core.radius.pill),
+            if (enableDrag)
+              Center(
+                child: Container(
+                  key: const ValueKey('app-bottom-sheet-drag-handle'),
+                  width: spacing.xl + spacing.lg,
+                  height: spacing.xxs,
+                  decoration: BoxDecoration(
+                    color: colors.semantic.interaction.border,
+                    borderRadius:
+                        BorderRadius.circular(colors.core.radius.pill),
+                  ),
                 ),
-              ),
-            ),
+              )
+            else
+              SizedBox(width: double.infinity, height: spacing.xxs),
             if (hasHeader)
               Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(

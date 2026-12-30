@@ -339,9 +339,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final nameRow = find.byKey(const ValueKey('assistant-settings-name'));
-    expect(find.descendant(of: nameRow, matching: find.text('小伴')),
-        findsOneWidget);
-    await tester.tap(nameRow);
+    final name = find.descendant(of: nameRow, matching: find.text('小伴'));
+    expect(name, findsOneWidget);
+    await tester.tap(name);
     await tester.pumpAndSettle();
     final nameEditor = find.byKey(const ValueKey('assistant-name-editor'));
     final saveName = find.byKey(const ValueKey('assistant-name-save'));
@@ -364,38 +364,98 @@ void main() {
     expect(find.descendant(of: nameRow, matching: find.text('栗子')),
         findsOneWidget);
 
+    final personality =
+        find.byKey(const ValueKey('assistant-settings-personality'));
     final editor = find.byKey(const ValueKey('assistant-personality-editor'));
     final save = find.byKey(const ValueKey('assistant-personality-save'));
-    expect(
-        find.byKey(const ValueKey('assistant-settings-model')), findsOneWidget);
-    expect(tester.widget<TextField>(editor).controller?.text, '先回答重点。');
+    final close = find.byTooltip('关闭').hitTestable();
+    final discard = find.text('放弃修改？');
+    String? draft() => tester.widget<TextField>(editor).controller?.text;
+
+    void expectOverview(String summary) {
+      expect(find.byKey(const ValueKey('assistant-settings-model')),
+          findsOneWidget);
+      expect(find.descendant(of: personality, matching: find.text(summary)),
+          findsOneWidget);
+      expect(editor, findsNothing);
+      expect(save, findsNothing);
+      expect(find.text('取消'), findsNothing);
+      expect(find.text('保存'), findsNothing);
+      expect(close, findsOneWidget);
+    }
+
+    Future<void> tapAndSettle(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> editPersonality() async {
+      await tester.ensureVisible(personality);
+      await tapAndSettle(personality);
+      expect(find.descendant(of: save, matching: find.text('保存性格')),
+          findsOneWidget);
+      expect(draft(), '先回答重点。');
+    }
+
+    expectOverview('先回答重点。');
+    await editPersonality();
+    await tapAndSettle(close);
+    expect(discard, findsNothing);
+    expectOverview('先回答重点。');
+    expect(store.profile.revision, 'base');
+
+    await editPersonality();
+    await tester.enterText(editor, '尚未保存的修改。');
+    await tester.pump();
+    await tapAndSettle(close);
+    expect(discard, findsOneWidget);
+    await tapAndSettle(find.text('继续编辑'));
+    expect(draft(), '尚未保存的修改。');
+    await tapAndSettle(close);
+    expect(discard, findsOneWidget);
+    await tapAndSettle(find.text('放弃修改'));
+    expectOverview('先回答重点。');
+    expect(store.profile.revision, 'base');
+
+    await editPersonality();
     await tester.enterText(editor, '这是我输入的草稿。');
     await tester.pump();
     store.profile = const AssistantProfile(text: '外部更改', revision: 'external');
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(find.text('设定已在别处更新，当前草稿已保留。'), findsOneWidget);
-    expect(tester.widget<TextField>(editor).controller?.text, '这是我输入的草稿。');
+    expect(draft(), '这是我输入的草稿。');
     expect(store.profile.text, '外部更改');
     final reload = find.text('载入最新');
     await tester.ensureVisible(reload);
-    await tester.tap(reload);
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(editor).controller?.text, '外部更改');
+    await tapAndSettle(reload);
+    expect(discard, findsOneWidget);
+    await tapAndSettle(find.text('继续编辑'));
+    expect(draft(), '这是我输入的草稿。');
+    await tapAndSettle(reload.hitTestable());
+    expect(discard, findsOneWidget);
+    await tapAndSettle(reload.hitTestable());
+    expect(draft(), '外部更改');
     await tester.enterText(editor, '先问清问题，再给建议。');
     await tester.pump();
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(editor, findsNothing);
+    expectOverview('先问清问题，再给建议。');
     expect(store.profile.text, '先问清问题，再给建议。');
+    await tapAndSettle(close);
+    expect(personality, findsNothing);
     expect(find.byTooltip('栗子的设置'), findsOneWidget);
 
     scope.read(modelPickerRequestProvider(2).notifier).state++;
     await tester.pumpAndSettle();
+    expectOverview('先问清问题，再给建议。');
     final tasks = find.byKey(const ValueKey('assistant-settings-tasks'));
+    expect(find.descendant(of: tasks, matching: find.text('已交办的任务')),
+        findsOneWidget);
     await tester.ensureVisible(tasks);
     await tester.tap(tasks);
     await tester.pumpAndSettle();
+    expect(find.text('已交办的任务').hitTestable(), findsOneWidget);
     await tester.tap(find.text('出差计划'));
     await tester.pumpAndSettle();
     expect(scope.read(currentGroupProvider)?.id, taskGroup.id);

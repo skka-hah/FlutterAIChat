@@ -15,7 +15,7 @@ Future<int?> showAssistantTasksPanel(BuildContext context) =>
     showAppBottomSheet<int>(
       context: context,
       mode: AppBottomSheetMode.adaptive,
-      title: '交办任务',
+      title: '已交办的任务',
       body: const _AssistantTasksPanel(),
     );
 

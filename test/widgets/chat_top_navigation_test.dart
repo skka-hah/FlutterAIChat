@@ -78,6 +78,7 @@ Future<ProviderContainer> _pump(
   bool failOnce = false,
   bool showFiles = false,
   int? assistantHomeId,
+  AssistantProfileStore? profileStore,
   double width = 390,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -128,7 +129,7 @@ Future<ProviderContainer> _pump(
             onAssistantSettingsPressed: isAssistant
                 ? () => showAssistantSettingsSheet(
                       context,
-                      store: _AssistantProfileFixture(),
+                      store: profileStore ?? _AssistantProfileFixture(),
                       canWrite: () => true,
                     )
                 : null,
@@ -160,6 +161,50 @@ Future<void> _tapEffortEnd(WidgetTester tester, {required bool high}) async {
 }
 
 void main() {
+  testWidgets(
+      'assistant personality retries reads and saves above the keyboard',
+      (tester) async {
+    final store = _AssistantProfileFixture()..failRead = true;
+    await _pump(tester,
+        group: ChatGroup(id: 7, title: '个人助手'),
+        assistantHomeId: 7,
+        profileStore: store);
+    await _tap(
+        tester, find.byKey(const ValueKey('header-assistant-settings-button')));
+    final personality =
+        find.byKey(const ValueKey('assistant-settings-personality'));
+    expect(find.text('暂时无法读取性格。'), findsOneWidget);
+    expect(personality, findsNothing);
+    store.failRead = false;
+    await _tap(tester, find.text('重试'));
+    expect(find.descendant(of: personality, matching: find.text('先回答重点。')),
+        findsOneWidget);
+    await _tap(tester, personality);
+
+    final editor = find.byKey(const ValueKey('assistant-personality-editor'));
+    final save = find.byKey(const ValueKey('assistant-personality-save'));
+    const draft = '先给建议，再解释原因。';
+    await tester.enterText(editor, draft);
+    addTearDown(tester.view.resetViewInsets);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 360);
+    await tester.pumpAndSettle();
+    final keyboardTop =
+        tester.view.physicalSize.height - tester.view.viewInsets.bottom;
+    expect(tester.getRect(save).bottom, lessThanOrEqualTo(keyboardTop));
+    store.failSave = true;
+    await _tap(tester, save.hitTestable());
+    expect(find.text('暂时无法保存，请重试。').hitTestable(), findsOneWidget);
+    expect(tester.widget<TextField>(editor).controller?.text, draft);
+    expect(store.profile.text, '先回答重点。');
+    expect(tester.getRect(save).bottom, lessThanOrEqualTo(keyboardTop));
+    store.failSave = false;
+    await _tap(tester, save.hitTestable());
+    expect(editor, findsNothing);
+    expect(store.profile.text, draft);
+    expect(find.descendant(of: personality, matching: find.text(draft)),
+        findsOneWidget);
+  });
+
   testWidgets('assistant model changes only its persisted session runtime',
       (tester) async {
     final scope = await _pump(tester,
@@ -179,8 +224,18 @@ void main() {
     expect(avatar, findsOneWidget);
     expect(_picker, findsNothing);
     await _tap(tester, settings);
-    await _tap(tester, find.byKey(const ValueKey('assistant-settings-model')));
+    final modelRow = find.byKey(const ValueKey('assistant-settings-model'));
+    Finder inRow(String text) =>
+        find.descendant(of: modelRow, matching: find.text(text));
+    final label = tester.getRect(inRow('模型'));
+    final value = tester.getRect(inRow('sonnet'));
+    expect(value.left, greaterThan(label.right));
+    expect(value.center.dy, closeTo(label.center.dy, 1));
+    await _tap(tester, modelRow);
     await _tap(tester, find.text('pro'));
+    expect(inRow('pro'), findsOneWidget);
+    await _tap(tester, find.byTooltip('关闭'));
+    expect(modelRow, findsNothing);
 
     final after = await repository.getSelectionState();
     expect(after.selectedProviderId, previous.selectedProviderId);
@@ -193,7 +248,9 @@ void main() {
     expect(await scope.read(databaseProvider).getSessionRuntimeConfigByGroup(8),
         isNull);
 
-    await _tap(tester, find.text('取消'));
+    await _tap(tester, settings);
+    expect(inRow('pro'), findsOneWidget);
+    await _tap(tester, find.byTooltip('关闭'));
     scope.read(currentGroupProvider.notifier).state =
         ChatGroup(id: 8, title: '普通聊天');
     scope.read(currentSessionRuntimeConfigProvider.notifier).state = null;
@@ -703,7 +760,30 @@ void main() {
 }
 
 class _AssistantProfileFixture extends AssistantProfileStore {
-  @override
-  Future<AssistantProfile> read() async =>
+  bool failRead = false;
+  bool failSave = false;
+  AssistantProfile profile =
       const AssistantProfile(text: '先回答重点。', revision: 'base');
+
+  @override
+  Future<AssistantProfile> read() async {
+    if (failRead) throw StateError('read failed');
+    return profile;
+  }
+
+  @override
+  Future<AssistantProfile> save(
+    String text, {
+    required String expectedRevision,
+    bool Function()? canWrite,
+  }) async {
+    if (canWrite?.call() != true) {
+      throw const AssistantProfileOwnerUnavailable();
+    }
+    if (expectedRevision != profile.revision) {
+      throw const AssistantProfileConflict();
+    }
+    if (failSave) throw StateError('save failed');
+    return profile = AssistantProfile(text: text, revision: 'saved');
+  }
 }

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,12 +8,15 @@ import '../theme/app_theme_context.dart';
 import 'assistant_avatar.dart';
 import 'assistant_tasks_panel.dart';
 import 'chat_top_model_picker.dart';
+import 'confirm_dialog.dart';
 import 'settings/settings_activity.dart';
+import 'shared/app_alert.dart';
 import 'shared/app_async_button.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_fields.dart';
+import 'shared/app_settings_row.dart';
 
-/// Edits the local personality file and returns a task ID if one was selected.
+/// Opens the assistant overview and returns the selected task, if any.
 Future<int?> showAssistantSettingsSheet(
   BuildContext context, {
   required AssistantProfileStore store,
@@ -23,12 +24,10 @@ Future<int?> showAssistantSettingsSheet(
 }) =>
     showAppBottomSheet<int>(
       context: context,
-      mode: AppBottomSheetMode.fixed80,
+      mode: AppBottomSheetMode.adaptive,
       title: '设置',
       body: _AssistantSettingsSheet(store: store, canWrite: canWrite),
     );
-
-enum _ProfileStatus { loading, ready, saving, conflict, readFailed, saveFailed }
 
 class _AssistantSettingsSheet extends ConsumerStatefulWidget {
   const _AssistantSettingsSheet({required this.store, required this.canWrite});
@@ -43,19 +42,207 @@ class _AssistantSettingsSheet extends ConsumerStatefulWidget {
 
 class _AssistantSettingsSheetState
     extends ConsumerState<_AssistantSettingsSheet> {
-  final _editor = TextEditingController();
-  AssistantProfile? _profile;
-  _ProfileStatus _status = _ProfileStatus.loading;
-  bool _choosingTask = false;
+  late Future<AssistantProfile> _profile = widget.store.read();
 
-  bool get _busy =>
-      _status == _ProfileStatus.loading || _status == _ProfileStatus.saving;
+  bool get _current => mounted && ModalRoute.isCurrentOf(context) == true;
+
+  Future<void> _chooseTask() async {
+    if (!_current) return;
+    final id = await showAssistantTasksPanel(context);
+    if (mounted && _current && id != null) Navigator.pop(context, id);
+  }
+
+  void _editName(String name) {
+    if (!_current) return;
+    showAppBottomSheet<void>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      enableDrag: false,
+      title: '改名字',
+      body: _AssistantNameEditor(name: name, canWrite: widget.canWrite),
+    );
+  }
+
+  Future<void> _editPersonality(AssistantProfile profile) async {
+    if (!_current) return;
+    final saved = await showAppBottomSheet<AssistantProfile>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      enableDrag: false,
+      title: '编辑性格',
+      body: _PersonalityEditor(
+        initial: profile,
+        store: widget.store,
+        canWrite: widget.canWrite,
+      ),
+    );
+    if (!mounted) return;
+    // A dismissed draft may have conflicted with a newer external revision.
+    _refresh(saved);
+  }
+
+  void _refresh([AssistantProfile? saved]) {
+    final updated = saved == null ? widget.store.read() : Future.value(saved);
+    setState(() {
+      _profile = updated;
+    });
+  }
+
+  Widget _personalityRow(
+      BuildContext context, AsyncSnapshot<AssistantProfile> snapshot) {
+    if (snapshot.hasError && snapshot.connectionState == ConnectionState.done) {
+      return AppAlert(
+        message: '暂时无法读取性格。',
+        action: TextButton(
+          onPressed: _refresh,
+          child: const Text('重试'),
+        ),
+      );
+    }
+    final profile = snapshot.data;
+    if (profile == null) {
+      return const SizedBox(
+        height: 74,
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: SettingsActivity(label: '正在读取性格'),
+        ),
+      );
+    }
+    return AppSettingsRow(
+      key: const ValueKey('assistant-settings-personality'),
+      title: '性格',
+      description: profile.text.trim().isEmpty ? '未设置' : profile.text,
+      onTap: () => _editPersonality(profile),
+    );
+  }
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_read());
+  Widget build(BuildContext context) {
+    final colors = context.appThemeSpec;
+    final gap = colors.core.spacing;
+    final name = ref.watch(assistantDisplayNameProvider);
+    final divider = Divider(height: 1, color: colors.divider);
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(gap.xl, 2, gap.xl, gap.md),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            key: const ValueKey('assistant-settings-name'),
+            button: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(colors.core.radius.md),
+              onTap: () => _editName(name),
+              child: Row(
+                spacing: gap.md,
+                children: [
+                  const AssistantAvatar(size: 56),
+                  Expanded(
+                    child: Text(name,
+                        style: context.uiType(19, weight: FontWeight.w600)),
+                  ),
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(end: gap.sm),
+                    child: Text('改名字',
+                        style: context.uiType(14, weight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(height: gap.lg),
+          divider,
+          const ChatTopModelPicker(inAssistantSettings: true),
+          FutureBuilder<AssistantProfile>(
+              future: _profile, builder: _personalityRow),
+          divider,
+          AppSettingsRow(
+            key: const ValueKey('assistant-settings-tasks'),
+            title: '已交办的任务',
+            onTap: _chooseTask,
+          ),
+        ],
+      ),
+    );
   }
+}
+
+Future<bool> _confirmDiscard(BuildContext context,
+    {bool reload = false}) async {
+  if (ModalRoute.isCurrentOf(context) != true) return false;
+  var confirmed = false;
+  await showDialog<void>(
+    context: context,
+    builder: (_) => ConfirmDialog(
+      title: '放弃修改？',
+      content: reload ? '载入最新性格会替换当前草稿。' : '离开后，未保存的修改将丢失。',
+      cancelText: '继续编辑',
+      confirmText: reload ? '载入最新' : '放弃修改',
+      onConfirm: () => confirmed = true,
+    ),
+  );
+  return confirmed &&
+      context.mounted &&
+      ModalRoute.isCurrentOf(context) == true;
+}
+
+/// The close button, barrier and system back all use the same draft check.
+/// Native sheet drags bypass maybePop, so only these editors disable dragging.
+class _DraftGuard extends StatelessWidget {
+  const _DraftGuard(
+      {required this.busy, required this.dirty, required this.child});
+
+  final bool busy;
+  final bool dirty;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PopScope<Object?>(
+        canPop: !busy && !dirty,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop || busy || !dirty) return;
+          if (await _confirmDiscard(context) && context.mounted) {
+            Navigator.pop(context);
+          }
+        },
+        child: child,
+      );
+}
+
+enum _EditStatus { ready, saving, conflict, loading, readFailed, saveFailed }
+
+class _PersonalityEditor extends StatefulWidget {
+  const _PersonalityEditor({
+    required this.initial,
+    required this.store,
+    required this.canWrite,
+  });
+
+  final AssistantProfile initial;
+  final AssistantProfileStore store;
+  final bool Function() canWrite;
+
+  @override
+  State<_PersonalityEditor> createState() => _PersonalityEditorState();
+}
+
+class _PersonalityEditorState extends State<_PersonalityEditor> {
+  late AssistantProfile _profile = widget.initial;
+  late final _editor = TextEditingController(text: _profile.text);
+  _EditStatus _status = _EditStatus.ready;
+  final _feedbackKey = GlobalKey();
+
+  bool get _dirty => _editor.text != _profile.text;
+  bool get _tooLong =>
+      _editor.text.length > AssistantProfileStore.maxTextLength;
+  bool get _busy =>
+      _status == _EditStatus.saving || _status == _EditStatus.loading;
+  bool get _canSave =>
+      _dirty &&
+      !_tooLong &&
+      (_status == _EditStatus.ready || _status == _EditStatus.saveFailed);
 
   @override
   void dispose() {
@@ -63,183 +250,126 @@ class _AssistantSettingsSheetState
     super.dispose();
   }
 
-  Future<void> _read() async {
+  void _showFailure(_EditStatus status) {
+    if (!mounted) return;
+    setState(() => _status = status);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _feedbackKey.currentContext;
+      if (target != null) Scrollable.ensureVisible(target, alignment: 1);
+    });
+  }
+
+  Future<void> _reload() async {
+    if (_busy || (_dirty && !await _confirmDiscard(context, reload: true))) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _status = _EditStatus.loading);
     try {
       final profile = await widget.store.read();
       if (!mounted) return;
       setState(() {
         _profile = profile;
         _editor.text = profile.text;
-        _status = _ProfileStatus.ready;
+        _status = _EditStatus.ready;
       });
     } catch (_) {
-      if (mounted) setState(() => _status = _ProfileStatus.readFailed);
+      _showFailure(_EditStatus.readFailed);
     }
   }
 
-  void _reload() {
-    if (_busy) return;
-    setState(() => _status = _ProfileStatus.loading);
-    unawaited(_read());
-  }
-
   Future<void> _save() async {
-    final profile = _profile;
-    if (_busy || profile == null || _status == _ProfileStatus.conflict) return;
-    setState(() => _status = _ProfileStatus.saving);
+    if (!_canSave || ModalRoute.isCurrentOf(context) != true) return;
+    setState(() => _status = _EditStatus.saving);
     try {
       final saved = await widget.store.save(
         _editor.text,
-        expectedRevision: profile.revision,
+        expectedRevision: _profile.revision,
         canWrite: () => mounted && widget.canWrite(),
       );
       if (!mounted) return;
       if (ModalRoute.isCurrentOf(context) == true) {
-        Navigator.pop(context);
+        Navigator.pop(context, saved);
       } else {
         setState(() {
           _profile = saved;
-          _status = _ProfileStatus.ready;
+          _status = _EditStatus.ready;
         });
       }
     } on AssistantProfileConflict {
-      if (mounted) setState(() => _status = _ProfileStatus.conflict);
+      _showFailure(_EditStatus.conflict);
     } catch (_) {
-      if (mounted) setState(() => _status = _ProfileStatus.saveFailed);
+      _showFailure(_EditStatus.saveFailed);
     }
   }
 
-  Future<void> _chooseTask() async {
-    if (_choosingTask || _status == _ProfileStatus.saving) return;
-    _choosingTask = true;
-    try {
-      final id = await showAssistantTasksPanel(context);
-      if (mounted && id != null && ModalRoute.isCurrentOf(context) == true) {
-        Navigator.pop(context, id);
-      }
-    } finally {
-      _choosingTask = false;
-    }
-  }
-
-  void _editName(String name) {
-    if (ModalRoute.isCurrentOf(context) != true) return;
-    showAppBottomSheet<void>(
-      context: context,
-      mode: AppBottomSheetMode.adaptive,
-      title: '改名字',
-      body: _AssistantNameEditor(name: name, canWrite: widget.canWrite),
-    );
-  }
-
-  Widget _feedback() => switch (_status) {
-        _ProfileStatus.loading => const SettingsActivity(label: '正在读取性格'),
-        _ProfileStatus.saving => const SettingsActivity(label: '正在保存'),
-        _ProfileStatus.conflict => _reloadMessage('设定已在别处更新，当前草稿已保留。'),
-        _ProfileStatus.readFailed => _reloadMessage('暂时无法读取性格。'),
-        _ProfileStatus.saveFailed => Semantics(
-            liveRegion: true,
-            child: const Text('暂时无法保存，请重试。'),
+  Widget? _feedback() => switch (_status) {
+        _EditStatus.loading => const SettingsActivity(label: '正在读取性格'),
+        _EditStatus.conflict || _EditStatus.readFailed => AppAlert(
+            message: _status == _EditStatus.conflict
+                ? '设定已在别处更新，当前草稿已保留。'
+                : '暂时无法读取性格，当前草稿已保留。',
+            action: TextButton(onPressed: _reload, child: const Text('载入最新')),
           ),
-        _ProfileStatus.ready => const SizedBox.shrink(),
+        _EditStatus.saveFailed => const AppAlert(message: '暂时无法保存，请重试。'),
+        _EditStatus.ready || _EditStatus.saving => null,
       };
-
-  Widget _reloadMessage(String message) => Wrap(
-        alignment: WrapAlignment.start,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: context.appThemeSpec.core.spacing.xs,
-        children: [
-          Semantics(liveRegion: true, child: Text(message)),
-          TextButton(
-            onPressed: _reload,
-            child: Text(_profile == null ? '重试' : '载入最新'),
-          ),
-        ],
-      );
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.appThemeSpec;
-    final gap = colors.core.spacing;
-    final saving = _status == _ProfileStatus.saving;
-    final profile = _profile;
-    final name = ref.watch(assistantDisplayNameProvider);
-    final tooLong = _editor.text.length > AssistantProfileStore.maxTextLength;
-    final canSave = !_busy &&
-        profile != null &&
-        !tooLong &&
-        _status != _ProfileStatus.conflict &&
-        _status != _ProfileStatus.readFailed &&
-        _editor.text != profile.text;
-    return Column(children: [
-      Expanded(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(gap.lg, 0, gap.lg, gap.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: gap.sm,
-            children: [
-              const Center(child: AssistantAvatar(size: 72)),
-              ListTile(
-                key: const ValueKey('assistant-settings-name'),
-                minTileHeight: 44,
-                contentPadding: EdgeInsets.symmetric(horizontal: gap.xs),
-                title: Text('名字', style: context.uiType(15)),
-                subtitle: Text(name, style: context.captionStyle),
-                trailing: Icon(Icons.chevron_right_rounded,
-                    size: 18, color: colors.secondaryText),
-                onTap: saving ? null : () => _editName(name),
+    final gap = context.appThemeSpec.core.spacing;
+    return _DraftGuard(
+      busy: _busy,
+      dirty: _dirty,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(gap.xl, gap.sm, gap.xl, gap.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: gap.xs,
+                children: [
+                  AppTextArea(
+                    inputKey: const ValueKey('assistant-personality-editor'),
+                    label: '希望我怎么和你交流？',
+                    controller: _editor,
+                    readOnly: _busy,
+                    minLines: 5,
+                    maxLines: 10,
+                    maxLength: AssistantProfileStore.maxTextLength,
+                    hintText: '例如：直接给结论，有疑问时先问我。',
+                    errorText: _tooLong ? '请缩短设定后再保存。' : null,
+                    onChanged: (_) => setState(() {
+                      if (_status == _EditStatus.saveFailed) {
+                        _status = _EditStatus.ready;
+                      }
+                    }),
+                  ),
+                  if (_feedback() case final feedback?)
+                    KeyedSubtree(key: _feedbackKey, child: feedback),
+                ],
               ),
-              const ChatTopModelPicker(inAssistantSettings: true),
-              if (profile != null)
-                AppTextArea(
-                  inputKey: const ValueKey('assistant-personality-editor'),
-                  label: '性格',
-                  controller: _editor,
-                  readOnly: _busy,
-                  minLines: 5,
-                  maxLines: 10,
-                  maxLength: AssistantProfileStore.maxTextLength,
-                  hintText: '例如：直接给结论，有疑问时先问我。',
-                  errorText: tooLong ? '请缩短设定后再保存。' : null,
-                  onChanged: (_) => setState(() {}),
-                ),
-              if (_status != _ProfileStatus.ready) _feedback(),
-              Divider(height: 1, color: colors.divider),
-              ListTile(
-                key: const ValueKey('assistant-settings-tasks'),
-                minTileHeight: 44,
-                contentPadding: EdgeInsets.symmetric(horizontal: gap.xs),
-                title: Text('交办任务', style: context.uiType(15)),
-                trailing: Icon(Icons.chevron_right_rounded,
-                    size: 18, color: colors.secondaryText),
-                onTap: saving ? null : _chooseTask,
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.fromLTRB(gap.lg, gap.xs, gap.lg, gap.md),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          spacing: gap.sm,
-          children: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(context),
-              style: TextButton.styleFrom(minimumSize: const Size(64, 44)),
-              child: const Text('取消'),
+          Padding(
+            padding: EdgeInsets.fromLTRB(gap.xl, gap.sm, gap.xl, gap.lg),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: AppAsyncButton(
+                key: const ValueKey('assistant-personality-save'),
+                label: '保存性格',
+                busyLabel: '正在保存',
+                busy: _status == _EditStatus.saving,
+                onPressed: _canSave ? _save : null,
+              ),
             ),
-            FilledButton(
-              key: const ValueKey('assistant-personality-save'),
-              onPressed: canSave ? _save : null,
-              style: FilledButton.styleFrom(minimumSize: const Size(64, 44)),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
-    ]);
+    );
   }
 }
 
@@ -262,10 +392,9 @@ class _AssistantNameEditorState extends ConsumerState<_AssistantNameEditor> {
   String get _name => _editor.text.trim();
   bool get _validLength =>
       _name.characters.length <= maxAssistantDisplayNameLength;
-  bool get _canSave =>
-      !_saving &&
-      _validLength &&
+  bool get _dirty =>
       (_name.isEmpty ? defaultAssistantDisplayName : _name) != widget.name;
+  bool get _canSave => !_saving && _validLength && _dirty;
 
   @override
   void dispose() {
@@ -303,49 +432,54 @@ class _AssistantNameEditorState extends ConsumerState<_AssistantNameEditor> {
   @override
   Widget build(BuildContext context) {
     final gap = context.appThemeSpec.core.spacing;
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(gap.lg, 0, gap.lg, gap.lg),
-      child: Column(
-        spacing: gap.md,
-        children: [
-          AppTextInputField(
-            inputKey: const ValueKey('assistant-name-editor'),
-            label: '名字',
-            hintText: defaultAssistantDisplayName,
-            controller: _editor,
-            enabled: !_saving,
-            textInputAction: TextInputAction.done,
-            errorText: _validLength
-                ? _error
-                : '名字最多 $maxAssistantDisplayNameLength 个字。',
-            onFieldSubmitted: (_) => _save(),
-            onChanged: (_) => setState(() => _error = null),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text('留空时使用「$defaultAssistantDisplayName」。',
-                style: context.captionStyle),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: Wrap(
-              spacing: gap.sm,
-              children: [
-                TextButton(
-                  onPressed: _saving ? null : () => Navigator.pop(context),
-                  child: const Text('取消'),
-                ),
-                AppAsyncButton(
-                  key: const ValueKey('assistant-name-save'),
-                  label: '保存名字',
-                  busyLabel: '正在保存',
-                  busy: _saving,
-                  onPressed: _canSave ? _save : null,
-                ),
-              ],
+    return _DraftGuard(
+      busy: _saving,
+      dirty: _dirty,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(gap.xl, gap.sm, gap.xl, gap.lg),
+        child: Column(
+          spacing: gap.md,
+          children: [
+            AppTextInputField(
+              inputKey: const ValueKey('assistant-name-editor'),
+              label: '名字',
+              hintText: defaultAssistantDisplayName,
+              controller: _editor,
+              enabled: !_saving,
+              textInputAction: TextInputAction.done,
+              errorText: _validLength
+                  ? _error
+                  : '名字最多 $maxAssistantDisplayNameLength 个字。',
+              onFieldSubmitted: (_) => _save(),
+              onChanged: (_) => setState(() => _error = null),
             ),
-          ),
-        ],
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text('留空时使用「$defaultAssistantDisplayName」。',
+                  style: context.captionStyle),
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Wrap(
+                spacing: gap.sm,
+                children: [
+                  TextButton(
+                    onPressed:
+                        _saving ? null : () => Navigator.maybePop(context),
+                    child: const Text('取消'),
+                  ),
+                  AppAsyncButton(
+                    key: const ValueKey('assistant-name-save'),
+                    label: '保存名字',
+                    busyLabel: '正在保存',
+                    busy: _saving,
+                    onPressed: _canSave ? _save : null,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

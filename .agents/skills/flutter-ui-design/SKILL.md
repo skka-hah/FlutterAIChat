@@ -39,7 +39,7 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 
 | 场景与参考 | Flutter 实现与使用边界 |
 | --- | --- |
-| [Item](https://ui.shadcn.com/docs/components/base/item) 目录行 | [AppItem](../../../lib/widgets/shared/app_item.dart) 组合名称、摘要、状态和可选图形。可打开时才显示默认箭头，独立操作占用尾部，避免重叠热区。 |
+| [Item](https://ui.shadcn.com/docs/components/base/item) 目录行 | [AppItem](../../../lib/widgets/shared/app_item.dart) 组合名称、摘要、状态和可选图形。设置总览用 [AppSettingsRow](../../../lib/widgets/shared/app_settings_row.dart)，短值在右，长摘要在标题下，横向边距由分组统一提供。可打开时才显示默认箭头，独立操作占用尾部，避免重叠热区。 |
 | [Field](https://ui.shadcn.com/docs/components/base/field) 表单 | [AppField、AppTextInputField、AppTextArea](../../../lib/widgets/shared/app_fields.dart) 共用可见标签，读屏只读一次。多行编辑保留选择、输入法组合和光标，错误就地替换帮助文字，保存时可只读。 |
 | [Collapsible](https://ui.shadcn.com/docs/components/base/collapsible) 行内详情 | [AppCollapsible](../../../lib/widgets/shared/app_collapsible.dart) 由页面按条目控制开合。标题和箭头一起响应，正文支持独立交互。隐藏后还要保留的草稿放在外层。 |
 | [Button](https://ui.shadcn.com/docs/components/button) 提交及状态 | [AppAsyncButton](../../../lib/widgets/shared/app_async_button.dart) 区分可用、禁用与执行中。用 [AppStatusIndicator](../../../lib/widgets/shared/app_status_indicator.dart) 表示阶段，用 [AppAnimatedIcon](../../../lib/widgets/shared/app_animated_icon.dart) 原位切换动作。操作方负责防重和处理结果。 |
@@ -71,6 +71,7 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 - 面板内的直接动作按用途用 `AppActionTile` 分组，互斥选项用 `AppChoiceTile`。紧靠触发控件的短菜单用 `AppMenuButton` 或 `showAppMenu`。详情展示标题、摘要和状态。危险操作分开，写清对象与后果。
 - 最终删除或移除用 `ConfirmDialog`，按 [Alert Dialog](https://ui.shadcn.com/docs/components/alert-dialog) 组织标题、后果和操作。初始焦点给取消，确认键用具体动词。长说明可滚动，两项操作保持可见。返回、点遮罩或关闭中的重复操作均不触发确认。
 - 模态底部面板默认通过 `showAppBottomSheet` 和共享外壳处理手柄、关闭、圆角、安全区与键盘。由路由处理遮罩和拖动，短面板按实际高度收起。滚动长列表时固定手柄和标题，过长的说明可单独滚动。收起后保留原阅读位置或编辑意图。对话待办使用可收起的非模态面板。
+- 原生下拉关闭会绕过 `PopScope`。有未保存草稿且离开前需要确认时，编辑面板用 `enableDrag: false` 隐藏手柄并关闭拖动，由 `PopScope` 统一处理关闭、返回和点遮罩。无需确认的总览保留下拉收起。
 - 用户已明确要求执行且产品允许直接完成的操作，在结果位置给出简明回执。回执显示可区分的名称、状态及必要时间，整项可点开详情。查看和退出不写入变更。支持编辑时先展示完整主体，再紧凑排列配置，保存时应用当前值；只读状态提供可阅读的文本，避免使用禁用表单来展示详情。
 - 审批面板首屏优先呈现用户将批准的主体，例如要执行的任务正文。时间、模型和生效范围等配置按用途紧凑分组，宽度足够时可并排，窄屏和大字号下自然换行。避免把主体、字段名、字段值和辅助说明排成一串同字号、同字重、同灰度的等权条目。用位置、字重和留白建立可扫读的层级，各层正常文字与实际背景的对比度均至少为 4.5∶1。支持调整的字段直接提供编辑入口，确认时以用户正在审阅的值为准。
 - 短暂结果提示用 `ScaffoldMessenger` 的浮动 `SnackBar`，允许换行和下滑关闭，避开键盘与当前操作。图标说明用 `Tooltip`，保留可访问名称。已有长按命令时用手动触发模式。两者共用主题的深色实底和反色文字，均不承载授权或必须阅读的说明。
