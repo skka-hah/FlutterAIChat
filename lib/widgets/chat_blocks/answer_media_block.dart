@@ -109,58 +109,70 @@ class _AnswerPhotoState extends State<_AnswerPhoto> {
       children: [
         LayoutBuilder(builder: (context, constraints) {
           final width = constraints.maxWidth;
-          final height = (width * .6).clamp(80.0, 300.0).toDouble();
+          final placeholderHeight = (width * .6).clamp(80.0, 300.0).toDouble();
+          final maximumHeight = (width * 1.25).clamp(120.0, 440.0).toDouble();
+          Widget roundedFrame(Widget child, {bool placeholder = false}) =>
+              ClipRRect(
+                borderRadius: BorderRadius.circular(spec.core.radius.md),
+                child: placeholder
+                    ? ColoredBox(color: spec.structuredSurface, child: child)
+                    : child,
+              );
           final image = Image.network(
             widget.url,
-            width: width,
-            height: height,
             fit: BoxFit.contain,
             semanticLabel: widget.description,
             cacheWidth: (width * MediaQuery.devicePixelRatioOf(context))
                 .ceil()
                 .clamp(1, 1600),
             webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-            frameBuilder: (_, child, frame, synchronous) =>
-                frame != null || synchronous
-                    ? _LivePhotoEntrance(animate: animateArrival, child: child)
-                    : SizedBox(
-                        width: width,
-                        height: height,
-                        child: Center(
-                          child: Semantics(
-                            label: '正在加载图片',
-                            child: const ActionMark(
-                              glyph: ActionGlyph.imageSearch,
-                              running: true,
-                              size: 24,
-                            ),
+            frameBuilder: (_, child, frame, synchronous) => frame != null ||
+                    synchronous
+                // Let the decoded image choose its own aspect ratio.
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maximumHeight),
+                    child: roundedFrame(
+                      _LivePhotoEntrance(animate: animateArrival, child: child),
+                    ),
+                  )
+                : roundedFrame(
+                    SizedBox(
+                      width: width,
+                      height: placeholderHeight,
+                      child: Center(
+                        child: Semantics(
+                          label: '正在加载图片',
+                          child: const ActionMark(
+                            glyph: ActionGlyph.imageSearch,
+                            running: true,
+                            size: 24,
                           ),
                         ),
                       ),
-            // The failed image has no remaining footprint to reserve.
-            errorBuilder: (_, __, ___) => SizedBox(
-              width: width,
-              child: Padding(
-                padding:
-                    EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xs),
-                child: const _Caption('图片暂不可用'),
-              ),
-            ),
-          );
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(spec.core.radius.md),
-            child: ColoredBox(
-              color: spec.structuredSurface,
-              child: MediaQuery.disableAnimationsOf(context)
-                  ? image
-                  : AnimatedSize(
-                      duration: spec.core.motion.quick,
-                      curve: spec.core.motion.easeOut,
-                      alignment: Alignment.topCenter,
-                      child: image,
                     ),
+                    placeholder: true,
+                  ),
+            // The failed image has no remaining footprint to reserve.
+            errorBuilder: (_, __, ___) => roundedFrame(
+              SizedBox(
+                width: width,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: gap.sm, vertical: gap.xs),
+                  child: const _Caption('图片暂不可用'),
+                ),
+              ),
+              placeholder: true,
             ),
           );
+          return MediaQuery.disableAnimationsOf(context)
+              ? image
+              : AnimatedSize(
+                  duration: spec.core.motion.standard,
+                  curve: spec.core.motion.easeInOut,
+                  alignment: AlignmentDirectional.topStart,
+                  child: image,
+                );
         }),
         SizedBox(height: gap.xs),
         _Caption(widget.caption),

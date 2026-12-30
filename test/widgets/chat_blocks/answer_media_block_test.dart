@@ -76,11 +76,14 @@ Future<Completer<ImageInfo>> _preparePhoto() async {
   return frame;
 }
 
-ImageInfo _imageFrame() {
+ImageInfo _imageFrame({int width = 640, int height = 384}) {
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder);
+  ui.Canvas(recorder).drawRect(
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..color = const ui.Color(0xff406d73),
+  );
   final picture = recorder.endRecording();
-  final image = picture.toImageSync(2, 2);
+  final image = picture.toImageSync(width, height);
   picture.dispose();
   return ImageInfo(image: image);
 }
@@ -152,6 +155,53 @@ void main() {
     await tester.pump();
     expect(tester.widget<FadeTransition>(photoFade.first).opacity.value, 1);
   });
+
+  for (final (name, fixtureWidth, fixtureHeight) in [
+    ('wide', 960, 320),
+    ('portrait', 450, 900),
+  ]) {
+    testWidgets('$name photo fits its own canvas with no colored well',
+        (tester) async {
+      final frame = await _preparePhoto();
+      await tester
+          .pumpWidget(_answer(source, streaming: true, media: {2: _photo}));
+      final reserved = tester.getRect(photoSize);
+      frame.complete(_imageFrame(width: fixtureWidth, height: fixtureHeight));
+      await tester.pump();
+
+      final raw = find.byType(RawImage);
+      final clip =
+          find.ancestor(of: raw, matching: find.byType(ClipRRect)).first;
+      final ready = tester.getRect(raw);
+      expect(ready.topLeft, reserved.topLeft);
+      expect(tester.getRect(clip), ready);
+      expect(tester.widget<RawImage>(raw).fit, BoxFit.contain);
+      expect(
+          ready.size.aspectRatio, closeTo(fixtureWidth / fixtureHeight, .001));
+      expect(find.descendant(of: clip, matching: find.byType(ColoredBox)),
+          findsNothing);
+      if (name == 'wide') {
+        expect(ready.width, reserved.width);
+        expect(ready.height, lessThan(reserved.height));
+      } else {
+        expect(ready.width, lessThan(reserved.width));
+        expect(ready.height, inInclusiveRange(360, 440));
+      }
+      expect(tester.getRect(photoSize).height, reserved.height);
+      await tester.pump(const Duration(milliseconds: 130));
+      final mid = tester.getRect(photoSize);
+      expect(mid.topLeft, reserved.topLeft);
+      expect(
+          mid.height,
+          inExclusiveRange(
+              ready.height < reserved.height ? ready.height : reserved.height,
+              ready.height > reserved.height ? ready.height : reserved.height));
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(tester.getRect(photoSize), ready);
+      expect(tester.getTopLeft(find.text('桥的入口在左岸')).dy,
+          greaterThan(ready.bottom));
+    });
+  }
 
   testWidgets('a live photo can finish loading after terminal handoff',
       (tester) async {

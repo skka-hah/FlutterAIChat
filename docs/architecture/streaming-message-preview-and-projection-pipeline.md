@@ -43,7 +43,7 @@ flowchart LR
 
 正文进入可绘制视口后才记录首次可见时间，离屏预建不计入。该记录描述展示时点，不证明用户已阅读。流式 Markdown 仅在解析器确认的顶层块边界复用已完成部分。交互组件、正文媒体引用、跨段引用定义和块级公式需要完整文档。复制、摘录与朗读由完整正文生成可读文本，保留图注。
 
-本地 Agent 的最终正文可使用顶层 [answer-media 围栏](../../lib/models/chat/answer_media.dart)，把本轮成功工具回执中的照片或图解放到相关段落旁。[投影服务](../../lib/services/presentation/answer_media_projector.dart)按执行轮次和结果标识解析引用，一项成果由首个有效位置接管。照片加载失败时保留紧凑提示、图注和来源，取不到结果时保留图注。独立交付和未引用的图解沿用成果栏。正文引用的解析与展示属于界面投影，消息原文、工具回执与执行记录分别保存。
+本地 Agent 的最终正文可使用顶层 [answer-media 围栏](../../lib/models/chat/answer_media.dart)，把本轮成功工具回执中的照片或图解放到相关段落旁。[投影服务](../../lib/services/presentation/answer_media_projector.dart)按执行轮次和结果标识解析引用，一项成果由首个有效位置接管。照片在阅读区域内按原始宽高比完整展示，过高的照片按可用高度等比缩小。加载失败时保留紧凑提示、图注和来源，取不到结果时保留图注。独立交付和未引用的图解沿用成果栏。正文引用的解析与展示属于界面投影，消息原文、工具回执与执行记录分别保存。
 
 [RuntimeArtifactPreviewParser](../../lib/services/artifact/runtime_artifact_preview_parser.dart) 只为 `create_visualization` 解析内联作品预览。HTML 预览提取可绘制片段，排除脚本。预览与保存结果复用本轮成功工具返回的[受限照片引用](../../lib/services/artifact/artifact_search_photos.dart)。`create_application` 参数流只更新创建状态，禁止把应用代码作为内联预览执行。两类工具的最终展示见[工具展示边界](tool-presentation-event-boundary.md)。
 
