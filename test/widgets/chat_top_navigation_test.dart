@@ -602,6 +602,7 @@ void main() {
     await _tap(tester, _usageButton);
     expect(_usageDetails, findsOneWidget);
     expect(find.text('54%'), findsOneWidget);
+    expect(find.text('缓存命中率'), findsOneWidget);
     final inspection = inspections.single;
     expect(inspection.groupId, 7);
     expect(inspection.runtimeConfig?.model, 'sonnet');

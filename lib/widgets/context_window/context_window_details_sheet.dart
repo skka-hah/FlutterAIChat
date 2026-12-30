@@ -11,6 +11,7 @@ import '../shared/app_bottom_sheet.dart';
 import '../shared/app_empty.dart';
 import '../shared/app_status_indicator.dart';
 import 'context_window_bottom_sheet.dart';
+import 'context_window_cache_usage.dart';
 
 /// Opens the read-only breakdown for the saved conversation that was tapped.
 Future<void> showContextWindowDetails(
@@ -69,12 +70,22 @@ class _ContextWindowDetails extends ConsumerWidget {
         );
     if (!isOwner) return notice(const AppEmpty(title: '当前会话已切换'));
     final provider = contextWindowSnapshotProvider(inspection);
+    final cacheUsage = ContextWindowCacheUsage(groupId: inspection.groupId);
     return ref.watch(provider).when(
           skipLoadingOnReload: true,
           skipLoadingOnRefresh: false,
           data: (snapshot) => snapshot == null
-              ? notice(const AppEmpty(title: '暂无上下文用量'))
-              : ContextWindowBottomSheet(snapshot: snapshot),
+              ? notice(Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const AppEmpty(title: '暂无上下文用量'),
+                    cacheUsage,
+                  ],
+                ))
+              : ContextWindowBottomSheet(
+                  snapshot: snapshot,
+                  cacheUsage: cacheUsage,
+                ),
           error: (_, __) => notice(AppAlert(
             message: '暂时无法读取上下文用量',
             action: TextButton(

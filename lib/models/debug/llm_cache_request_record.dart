@@ -19,6 +19,7 @@ class LlmCacheRequestRecord {
     this.totalMs,
     this.firstChunkMs,
     this.requestId,
+    this.groupId,
     this.turnId,
     this.prefixChange,
     this.prefixScope,
@@ -48,8 +49,13 @@ class LlmCacheRequestRecord {
   final int? totalMs;
   final int? firstChunkMs;
 
-  /// Local model transport request ID and its owning turn, when available.
+  /// Local model transport request ID, when available.
   final String? requestId;
+
+  /// Owning local conversation recorded by the planner request scope.
+  final int? groupId;
+
+  /// Owning local turn recorded when the planner request started.
   final int? turnId;
 
   /// Result and scope of comparing the request with the previous app request.

@@ -20,11 +20,29 @@ class LlmCacheStatsService {
   static final _requestDone = RegExp(
     r'^(\S+) \w+ \[trace\] \[ConfigurableHttpLLM\] llm\.request\.done(?: |$)',
   );
+  // The logger writes the owner before model names and other free-form fields.
+  static final _ownerField = RegExp(
+    r'^(?:sessionId=\S+ )?(?:requestId=\S+ )?groupId=([1-9]\d*)(?: |$)',
+  );
+  static final _opaqueUsageField = RegExp(r' (?:usageKeys|rawUsage)=');
   static final _field = RegExp(r'(?:^| )([A-Za-z0-9_.-]+)=');
 
   /// Reads completed requests across conversations from the current native log.
   Future<DebugCachePanelProjection> readRecentStats({
     int sampleSize = 100,
+  }) =>
+      _readRecentStats(sampleSize: sampleSize);
+
+  /// Reads recent completed planner requests belonging to one conversation.
+  Future<DebugCachePanelProjection> readRecentPlannerStatsForGroup(
+    int groupId, {
+    int sampleSize = 100,
+  }) =>
+      _readRecentStats(sampleSize: sampleSize, plannerGroupId: groupId);
+
+  Future<DebugCachePanelProjection> _readRecentStats({
+    required int sampleSize,
+    int? plannerGroupId,
   }) async {
     final logFilePath = _logFilePathProvider();
     if (logFilePath == null || logFilePath.trim().isEmpty) {
@@ -36,19 +54,20 @@ class LlmCacheStatsService {
       );
     }
     // Native logs can be several MiB. Decode and parse off the UI isolate.
-    return compute(_readLogFile, (logFilePath, sampleSize));
+    return compute(_readLogFile, (logFilePath, sampleSize, plannerGroupId));
   }
 
   static Future<DebugCachePanelProjection> _readLogFile(
-    (String, int) sample,
+    (String, int, int?) sample,
   ) async {
-    final (logFilePath, sampleSize) = sample;
+    final (logFilePath, sampleSize, plannerGroupId) = sample;
     try {
       final lines = await File(logFilePath).readAsLines();
       return _projectLines(
         lines,
         sampleSize: sampleSize,
         sourceLogPath: logFilePath,
+        plannerGroupId: plannerGroupId,
       );
     } on FileSystemException {
       return _buildProjection(
@@ -76,17 +95,25 @@ class LlmCacheStatsService {
     List<String> lines, {
     required int sampleSize,
     required String? sourceLogPath,
+    int? plannerGroupId,
   }) {
     final records = <LlmCacheRequestRecord>[];
     for (final line in lines.reversed) {
       if (records.length >= sampleSize) break;
       final record = _parseLine(line);
-      if (record != null) records.add(record);
+      if (record == null) continue;
+      if (plannerGroupId != null &&
+          (record.groupId != plannerGroupId || record.purpose != 'planner')) {
+        continue;
+      }
+      records.add(record);
     }
     return _buildProjection(
       records,
       sampleSize: sampleSize,
       sourceLogPath: sourceLogPath,
+      warningMessage:
+          plannerGroupId != null && records.isEmpty ? '本对话暂无已完成的规划记录' : null,
     );
   }
 
@@ -169,10 +196,9 @@ class LlmCacheStatsService {
     final timestamp = DateTime.tryParse(requestDone.group(1)!);
     if (timestamp == null) return null;
 
-    final opaqueUsage = line.indexOf(' rawUsage=', requestDone.end);
-    final values = _parseKeyValues(
-      line.substring(requestDone.end, opaqueUsage < 0 ? null : opaqueUsage),
-    );
+    final payload = line.substring(requestDone.end);
+    final opaqueUsage = _opaqueUsageField.firstMatch(payload);
+    final values = _parseKeyValues(payload.substring(0, opaqueUsage?.start));
     return LlmCacheRequestRecord(
       timestamp: timestamp,
       apiStyle: values['apiStyle'],
@@ -193,6 +219,7 @@ class LlmCacheStatsService {
       totalMs: _tryParseInt(values['totalMs']),
       firstChunkMs: _tryParseInt(values['firstChunkMs']),
       requestId: values['requestId'],
+      groupId: _tryParseInt(_ownerField.firstMatch(payload)?.group(1)),
       turnId: _tryParseInt(values['turnId']),
       prefixChange: values['prefixChange'],
       prefixScope: values['prefixScope'],

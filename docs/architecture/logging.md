@@ -78,6 +78,8 @@ python3 scripts/query_diagnostics.py --session "$SESSION_ID" --conversation "$GR
 
 以 `llm.request.done` 的 `purpose` 区分主规划和辅助请求。`totalInputTokens`、`cacheHitInputTokens`、`cacheWriteInputTokens` 与 `cacheUncachedInputTokens` 分别记录总输入、读取、写入和未读取量。未读取量包含该次写入。显式的零可作为零命中证据，缺少读取字段表示供应商未报告缓存用量。原生客户端从本机日志读取近期样本，Web 可在控制台按事件名检索。
 
+打开保存的本地对话的「上下文用量」时，读取本机当前日志中该会话最近最多 100 次完成的规划请求。缓存命中率是其中已报告的缓存读取量之和占对应输入量之和的比例。会话归属缺失的请求不计入该面板。无本地日志时显示数据不可用。
+
 [前缀比较](../../lib/models/llm/planner_cache_prefix_tracker.dart)在同会话、同协议和同模型路由中关联前一次完成的规划。`prefixChange` 报告工具、指令或上下文发生变化，也可标记首次样本、相同输入、纯追加或比较达到上限。`sharedContextItems` 统计相同的前导协议消息或输入项，与 `previousContextItems` 一起展示。整项匹配计数不包含项内共同文本，也不对应供应商分词和实际缓存边界。指令或工具改变时，后续上下文即使相同也可能无法复用。内存比较只留限量摘要，不写入日志。
 
 判断反常的零命中时，核对同轮工具回合的共享前缀、供应商缓存条件和真实计数。每次请求末尾的新时间提醒可使整份请求发生变化，同时仍复用此前的历史。短请求、旧缓存过期和更换模型后的首个请求可以没有读量。若需在已开启的个人诊断中定位，按会话和轮次查询 `llm.request.done` 的已允许用量与归属字段。

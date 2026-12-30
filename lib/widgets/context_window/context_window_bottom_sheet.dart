@@ -11,10 +11,17 @@ import '../../theme/app_theme_spec.dart';
 
 /// A single scrollable breakdown of the selected model's estimated usage.
 class ContextWindowBottomSheet extends StatelessWidget {
-  const ContextWindowBottomSheet({super.key, required this.snapshot});
+  const ContextWindowBottomSheet({
+    super.key,
+    required this.snapshot,
+    this.cacheUsage,
+  });
 
   /// Captured when opening the sheet. Categories and totals share this snapshot.
   final ContextWindowSnapshot snapshot;
+
+  /// Recent observed usage, displayed separately from the estimated window.
+  final Widget? cacheUsage;
 
   @override
   Widget build(BuildContext context) {
@@ -26,6 +33,7 @@ class ContextWindowBottomSheet extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(gap.xl, gap.xxs, gap.xl, gap.xl),
       children: [
         _Overview(snapshot: snapshot),
+        if (cacheUsage case final usage?) usage,
         if (snapshot.categories.isNotEmpty) ...[
           const _SectionTitle('分类占用'),
           for (final category in snapshot.categories)

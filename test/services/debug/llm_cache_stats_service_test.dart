@@ -26,6 +26,30 @@ void main() {
     expect(projection.summary.tokenHitRate, 0);
   });
 
+  test('filters planner requests by their logged owner before the sample limit',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('cache_stats_');
+    addTearDown(() => directory.delete(recursive: true));
+    final log = File.fromUri(directory.uri.resolve('app.log'));
+    await log.writeAsString([
+      '$_earlier sessionId=run_5 requestId=planner_42_8_1 groupId=42 runId=3 '
+          'turnId=8 label=native_planner purpose=planner inputTokens=100 cachedInputTokens=60',
+      '$_later groupId=42 label=native_planner purpose=planner inputTokens=100 cachedInputTokens=0',
+      '$_latest groupId=42 purpose=summary inputTokens=100 cachedInputTokens=80',
+      '$_latest groupId=19 model=alias groupId=42 purpose=planner inputTokens=100 cachedInputTokens=80',
+      '$_latest model=unbound groupId=42 purpose=planner inputTokens=100 cachedInputTokens=80',
+    ].join('\n'));
+    final projection = await LlmCacheStatsService(
+      logFilePathProvider: () => log.path,
+    ).readRecentPlannerStatsForGroup(42, sampleSize: 2);
+
+    expect(projection.recentRequests.map((record) => record.groupId), [42, 42]);
+    expect(projection.recentRequests.map((record) => record.hitInputTokens),
+        [0, 60]);
+    expect(projection.summary.totalRequests, 2);
+    expect(projection.summary.tokenHitRate, 0.3);
+  });
+
   test(
       'excludes unreported requests from both rates and includes explicit zero',
       () async {
@@ -79,6 +103,7 @@ void main() {
       '$_earlier apiStyle=anthropicMessages inputTokens=15 cacheReadInputTokens=75 cacheWriteInputTokens=10 '
           'totalInputTokens=100 cacheHitInputTokens=75 cacheUncachedInputTokens=25 outputTokens=12 '
           'requestId=llm_1 turnId=9 prefixChange=appendOnly prefixScope=sameTurn sharedContextItems=4 previousContextItems=4 '
+          'usageKeys=[unexpectedText prefixChange=system totalInputTokens=3] '
           'rawUsage={unexpectedText:input prefixChange=tools totalInputTokens=0}',
     ]);
 
