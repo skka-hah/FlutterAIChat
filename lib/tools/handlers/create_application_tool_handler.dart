@@ -155,14 +155,16 @@ class CreateApplicationToolHandler extends ToolHandler {
     }
 
     final replaces = rawArguments['replaces_source_path'];
-    if (replaces != null && (replaces is! String || replaces.trim().isEmpty)) {
+    if (replaces != null && replaces is! String) {
       return invalid('replaces_source_path',
           'Provide an exact existing sourcePath or omit it.');
     }
+    final replacementPath = (replaces as String?)?.trim();
 
     return ToolArgumentResolution.valid({
       'id': id.trim(),
-      if (replaces is String) 'replaces_source_path': replaces.trim(),
+      if (replacementPath != null && replacementPath.isNotEmpty)
+        'replaces_source_path': replacementPath,
       'title': title.trim(),
       if (description is String && description.trim().isNotEmpty)
         'description': description.trim(),

@@ -439,6 +439,30 @@ void main() {
     expect(latest!.sourcePath, secondPath);
   });
 
+  test('empty replacement placeholders create independent applications',
+      () async {
+    final original = await execute(_app, _args);
+    expect(original.status, ToolExecutionStatus.success);
+    await storage.insertMessage(
+        ChatMessage(
+          text: '',
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.toolResult,
+          payloadJson: original.toJson(),
+        ),
+        groupId);
+
+    final ids = {original.data['instanceId']};
+    for (final placeholder in [null, '', ' \t\n ']) {
+      final result =
+          await execute(_app, {..._args, 'replaces_source_path': placeholder});
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.data, isNot(contains('replacesInstanceId')));
+      expect(ids.add(result.data['instanceId']), isTrue);
+    }
+  });
+
   test('replacement must name a current application in this conversation',
       () async {
     Future<void> persist(ToolResult result, int owner) async {
@@ -462,8 +486,13 @@ void main() {
     expect(denied.errorMessage, 'invalid_application_replacement');
 
     await persist(first, groupId);
+    final badType = await execute(_app, {..._args, 'replaces_source_path': 42});
+    expect(badType.errorMessage, 'invalid_application_replaces_source_path');
+    final outside = await execute(
+        _app, {..._args, 'replaces_source_path': '../other.html'});
+    expect(outside.errorMessage, 'invalid_application_replacement');
     final replacement =
-        await execute(_app, {..._args, 'replaces_source_path': path});
+        await execute(_app, {..._args, 'replaces_source_path': ' $path '});
     expect(replacement.status, ToolExecutionStatus.success);
     expect(replacement.data['replacesInstanceId'], first.data['instanceId']);
     expect(replacement.data['instanceId'], isNot(first.data['instanceId']));
