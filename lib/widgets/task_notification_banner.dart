@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,15 +28,17 @@ class TaskNotificationBanner extends ConsumerStatefulWidget {
 
 class _TaskNotificationBannerState
     extends ConsumerState<TaskNotificationBanner> {
-  static const _displayTime = Duration(seconds: 5);
+  static const _displayTime = Duration(seconds: 4);
   static const _maxWaiting = 3;
 
   final _waiting = Queue<InAppTaskNotice>();
+  final _touches = <int>{};
   late final AppLifecycleListener _lifecycle;
   ModalRoute<dynamic>? _route;
   Object? _load;
   TaskNoticeSummary? _shown;
   Timer? _timer;
+  bool _cancelledTouch = false;
   bool _opening = false;
 
   bool get _exposed {
@@ -84,6 +88,7 @@ class _TaskNotificationBannerState
   void _hideIfCovered() {
     if (_exposed) return;
     _waiting.clear();
+    _touches.clear();
     _load = null;
     _timer?.cancel();
     if (_shown != null) setState(() => _shown = null);
@@ -106,16 +111,27 @@ class _TaskNotificationBannerState
       if (!_exposed) return;
       if (!_stillUnread(notice)) continue;
       setState(() => _shown = summary);
-      if (!MediaQuery.accessibleNavigationOf(context)) {
-        _timer = Timer(_displayTime, () => _dismiss(summary));
-      }
+      _scheduleDismiss(summary);
       return;
     }
+  }
+
+  void _scheduleDismiss(TaskNoticeSummary summary) {
+    _timer?.cancel();
+    _timer = Timer(_displayTime, () => _dismiss(summary));
+  }
+
+  void _finishTouch(TaskNoticeSummary summary, int pointer,
+      {bool cancelled = false}) {
+    if (!_touches.remove(pointer)) return;
+    _cancelledTouch = _cancelledTouch || cancelled;
+    if (_touches.isEmpty) _scheduleDismiss(summary);
   }
 
   void _dismiss(TaskNoticeSummary summary) {
     if (_shown?.notice.key != summary.notice.key) return;
     _timer?.cancel();
+    _touches.clear();
     setState(() => _shown = null);
     unawaited(_showNext());
   }
@@ -135,10 +151,96 @@ class _TaskNotificationBannerState
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _banner(TaskNoticeSummary summary, Duration duration) {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
+    final radius = BorderRadius.circular(colors.core.radius.lg);
+    final tint = Color.lerp(colors.chatBackground, colors.primaryText, .12)!
+        .withValues(alpha: .94);
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: colors.core.elevation.shadowColor,
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          blendMode: BlendMode.src,
+          child: Material(
+            key: const ValueKey('task-notification-banner'),
+            color: tint,
+            shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side:
+                  BorderSide(color: colors.primaryText.withValues(alpha: .12)),
+            ),
+            child: InkWell(
+              onTap: () => _open(summary),
+              child: SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: gap.lg, vertical: gap.sm),
+                  child: TaskNotificationContent(
+                    item: taskNotificationItem('banner', summary),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Each axis gets Flutter's directional drag, threshold and fling handling.
+    Widget dismissible(DismissDirection direction, Widget child) => Dismissible(
+          key: ValueKey(direction),
+          direction: direction,
+          dragStartBehavior: DragStartBehavior.down,
+          dismissThresholds: const {
+            DismissDirection.startToEnd: .3,
+            DismissDirection.endToStart: .3,
+          },
+          movementDuration: duration,
+          resizeDuration: null,
+          confirmDismiss: (_) async => !_cancelledTouch,
+          onDismissed: (_) => _dismiss(summary),
+          child: child,
+        );
+
+    return Semantics(
+      key: ObjectKey(summary.notice),
+      container: true,
+      liveRegion: true,
+      onDismiss: () => _dismiss(summary),
+      child: Listener(
+        onPointerDown: (event) {
+          if (_touches.isEmpty) _cancelledTouch = false;
+          _touches.add(event.pointer);
+          _timer?.cancel();
+        },
+        onPointerUp: (event) => _finishTouch(summary, event.pointer),
+        onPointerCancel: (event) =>
+            _finishTouch(summary, event.pointer, cancelled: true),
+        child: dismissible(
+          DismissDirection.up,
+          dismissible(DismissDirection.horizontal, surface),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration =
+        context.motionDuration(context.appThemeSpec.core.motion.quick);
     final summary = _shown;
     final visible = _exposed && summary != null;
     return Align(
@@ -146,7 +248,7 @@ class _TaskNotificationBannerState
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: AnimatedSwitcher(
-          duration: context.motionDuration(colors.core.motion.quick),
+          duration: duration,
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
           layoutBuilder: (current, outgoing) => Stack(
@@ -162,49 +264,7 @@ class _TaskNotificationBannerState
                 .animate(animation),
             child: FadeTransition(opacity: animation, child: child),
           ),
-          child: visible
-              ? Semantics(
-                  key: ObjectKey(summary.notice),
-                  container: true,
-                  liveRegion: true,
-                  child: Material(
-                    key: const ValueKey('task-notification-banner'),
-                    color: colors.chatBackground,
-                    elevation: 5,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius:
-                          BorderRadius.circular(colors.core.radius.lg),
-                      side: BorderSide(color: colors.divider),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: () => _open(summary),
-                            child: Padding(
-                              padding: EdgeInsetsDirectional.fromSTEB(
-                                  gap.lg, gap.sm, gap.xs, gap.sm),
-                              child: TaskNotificationContent(
-                                item: taskNotificationItem('banner', summary),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: EdgeInsetsDirectional.only(end: gap.xs),
-                          child: IconButton(
-                            tooltip: '关闭通知横幅',
-                            onPressed: () => _dismiss(summary),
-                            icon: Icon(Icons.close_rounded,
-                                color: colors.secondaryText, size: 18),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : null,
+          child: visible ? _banner(summary, duration) : null,
         ),
       ),
     );
