@@ -5,8 +5,9 @@ import '../providers/assistant_task_providers.dart';
 import '../services/assistant_task_service.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
-import 'settings/settings_activity.dart';
+import 'shared/app_alert.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_empty.dart';
 import 'shared/app_status_indicator.dart';
 
 /// Displays current assistant tasks and returns the chosen saved task ID.
@@ -27,9 +28,17 @@ class _AssistantTasksPanel extends ConsumerWidget {
     final gap = spec.core.spacing;
     final tasks = ref.watch(assistantTasksProvider);
     return tasks.when(
+      // Retain mounted rows across service updates so a running operation can
+      // settle in place. Only an explicit retry replaces the error with work.
+      skipLoadingOnReload: true,
+      skipLoadingOnRefresh: false,
       data: (entries) {
         if (entries.isEmpty) {
-          return _PanelMessage(Text('暂无助手任务', style: context.captionStyle));
+          return const _PanelMessage(AppEmpty(
+            icon: Icons.assignment_outlined,
+            title: '暂无助手任务',
+            description: '交给助手的任务会显示在这里。',
+          ));
         }
         return ListView.separated(
           key: const ValueKey('assistant-task-list'),
@@ -53,20 +62,15 @@ class _AssistantTasksPanel extends ConsumerWidget {
           },
         );
       },
-      error: (_, __) => _PanelMessage(Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: gap.xs,
-        children: [
-          Text('暂时无法读取助手任务', style: context.captionStyle),
-          TextButton(
-            onPressed: () => ref.invalidate(assistantTasksProvider),
-            child: const Text('重试'),
-          ),
-        ],
+      error: (_, __) => _PanelMessage(AppAlert(
+        message: '暂时无法读取助手任务',
+        action: TextButton(
+          onPressed: () => ref.invalidate(assistantTasksProvider),
+          child: const Text('重试'),
+        ),
       )),
       loading: () => const _PanelMessage(
-        SettingsActivity(label: '正在读取助手任务'),
+        AppStatusIndicator(phase: AppStatusPhase.running, label: '正在读取助手任务'),
       ),
     );
   }
@@ -80,7 +84,7 @@ class _PanelMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gap = context.appThemeSpec.core.spacing;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(gap.lg, gap.lg, gap.lg, gap.xl),
       child: Center(heightFactor: 1, child: child),
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_chat/models/chat_group.dart';
@@ -27,6 +28,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _EmptySkills extends Fake implements SkillRuntimeService {
   @override
   Future<List<SkillCatalogEntry>> listInstalledSkills() async => const [];
+}
+
+class _RetryHistory extends Fake implements WebChatStorage {
+  final next = Completer<List<ChatGroup>>();
+  var reads = 0;
+
+  @override
+  Future<List<ChatGroup>> getAllGroups() async {
+    if (++reads == 1) throw StateError('private storage error');
+    return next.future;
+  }
 }
 
 void main() {
@@ -198,6 +210,40 @@ void main() {
     }
     expect(cleared, findsOneWidget);
   }
+
+  testWidgets(
+      'retry preserves the library query and keeps a single loading mark',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = _RetryHistory();
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        databaseProvider.overrideWithValue(storage),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+      ],
+      child: MaterialApp(
+          theme: AppTheme.dark(), home: const ArtifactLibraryPage()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('目录读取失败'), findsOneWidget);
+    expect(find.textContaining('private storage error'), findsNothing);
+    final search = find.byType(TextField);
+    await tester.enterText(search, '日程');
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    expect(find.byType(ActionMark), findsOneWidget);
+    expect(find.text('正在读取目录'), findsOneWidget);
+    expect(storage.reads, 2);
+    storage.next.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionMark), findsNothing);
+    expect(find.text('没有符合条件的结果'), findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, '日程');
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('本地对话中还没有作品或小应用'), findsOneWidget);
+  });
 
   testWidgets('same-name apps stay distinct in the list and before clearing',
       (tester) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/assistant_task.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -90,12 +92,17 @@ void main() {
       'assistant directory marks only active work and retains row navigation',
       (tester) async {
     final selected = <int?>[];
+    final completed = StateProvider<bool>((ref) => false);
+    final result = Completer<List<AssistantTaskView>>();
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        assistantTasksProvider.overrideWith((ref) async => const [
-              AssistantTaskView(
-                  task: _task, status: AssistantTaskViewStatus.running),
-            ]),
+        assistantTasksProvider.overrideWith((ref) async {
+          if (ref.watch(completed)) return result.future;
+          return const [
+            AssistantTaskView(
+                task: _task, status: AssistantTaskViewStatus.running)
+          ];
+        }),
       ],
       child: MaterialApp(
         theme: AppTheme.light(),
@@ -120,10 +127,64 @@ void main() {
         containsSemantics(
             isButton: true, label: '${_task.title}\n进行中', hint: '打开任务对话'));
     expect(selected, isEmpty);
-    await tester.tap(find.text('进行中'));
+    final original = tester.element(row);
+    ProviderScope.containerOf(original, listen: false)
+        .read(completed.notifier)
+        .state = true;
+    await tester.pump();
+    expect(tester.element(row), same(original));
+    expect(find.text('正在读取助手任务'), findsNothing);
+    result.complete(const [
+      AssistantTaskView(task: _task, status: AssistantTaskViewStatus.completed)
+    ]);
+    await tester.pumpAndSettle();
+    expect(tester.element(row), same(original));
+    expect(find.byType(ActionMark), findsNothing);
+    await tester.tap(find.text('已完成'));
     await tester.pumpAndSettle();
     expect(selected, [_task.id]);
     expect(find.byType(ActionMark), findsNothing);
+  });
+
+  testWidgets(
+      'retrying the task directory stays in the sheet until explicitly closed',
+      (tester) async {
+    final pending = Completer<List<AssistantTaskView>>();
+    var reads = 0;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        assistantTasksProvider.overrideWith((ref) async {
+          if (++reads == 1) throw StateError('internal failure');
+          return pending.future;
+        }),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                      onPressed: () => showAssistantTasksPanel(context),
+                      child: const Text('任务'),
+                    ))),
+      ),
+    ));
+    await tester.tap(find.text('任务'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂时无法读取助手任务'), findsOneWidget);
+    expect(find.textContaining('internal failure'), findsNothing);
+    expect(reads, 1);
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    expect(find.text('正在读取助手任务'), findsOneWidget);
+    expect(find.byType(ActionMark), findsOneWidget);
+    pending.complete([]);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.text('暂无助手任务'), findsOneWidget);
+    expect(find.byType(ActionMark), findsNothing);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('任务'), findsOneWidget);
   });
 
   for (final tool in _taskTools) {

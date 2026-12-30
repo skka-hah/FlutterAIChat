@@ -13,9 +13,11 @@ import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_activity.dart';
+import '../widgets/shared/app_alert.dart';
 import '../widgets/shared/app_chat_icons.dart';
+import '../widgets/shared/app_empty.dart';
 import '../widgets/shared/app_menu.dart';
+import '../widgets/shared/app_status_indicator.dart';
 import '../widgets/shared/app_toolbar_button.dart';
 import '../widgets/shared/model_search_field.dart';
 import 'application_page.dart';
@@ -285,13 +287,21 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
           Expanded(
               child: entries.when(
             skipLoadingOnRefresh: false,
-            loading: () =>
-                const Center(child: SettingsActivity(label: '正在读取目录')),
+            loading: () => const Center(
+              child: AppStatusIndicator(
+                  phase: AppStatusPhase.running, label: '正在读取目录'),
+            ),
             error: (_, __) => Center(
-                child: TextButton(
-              onPressed: () => ref.invalidate(_entries),
-              child: const Text('目录读取失败，点此重试'),
-            )),
+              child: SingleChildScrollView(
+                child: AppAlert(
+                  message: '目录读取失败',
+                  action: TextButton(
+                    onPressed: () => ref.invalidate(_entries),
+                    child: const Text('重试'),
+                  ),
+                ),
+              ),
+            ),
             data: _list,
           )),
         ]),
@@ -312,17 +322,26 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
             })
         .toList();
     if (visible.isEmpty) {
+      final searching = _query.trim().isNotEmpty;
       return Center(
-          child: Text(
-        _query.trim().isNotEmpty
-            ? '没有符合条件的结果'
-            : _filter == _Filter.favorites
-                ? '还没有收藏'
-                : _filter == _Filter.recent
-                    ? '本地对话中还没有作品或小应用'
-                    : '还没有${_filter.label}',
-        style: context.captionStyle,
-      ));
+        child: SingleChildScrollView(
+          child: AppEmpty(
+            icon: searching ? Icons.search_rounded : _filter.icon,
+            title: searching
+                ? '没有符合条件的结果'
+                : _filter == _Filter.favorites
+                    ? '还没有收藏'
+                    : _filter == _Filter.recent
+                        ? '本地对话中还没有作品或小应用'
+                        : '还没有${_filter.label}',
+            description: searching
+                ? '试试其他名称或对话标题。'
+                : _filter == _Filter.favorites
+                    ? '从作品或小应用的更多菜单中选择「收藏」。'
+                    : null,
+          ),
+        ),
+      );
     }
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
