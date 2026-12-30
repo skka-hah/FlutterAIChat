@@ -80,6 +80,9 @@ typedef PlannerIteration = ({
   String? historyReminder,
 });
 
+/// Request-only clock sample placed after its original input event.
+typedef PlannerClockSample = ({int inputSequence, String text});
+
 class SessionContextBuildResult {
   final String modelName;
   final ResolvedModelBudget resolvedBudget;
@@ -89,6 +92,9 @@ class SessionContextBuildResult {
 
   /// Live clock and recalled memory, rendered at the end of the request.
   final ChatMessage? liveRuntimeReminder;
+
+  /// Initial clock sample kept at its original position during planning.
+  final PlannerClockSample? plannerClockSample;
   final int runtimeUserContextTokens;
   final SessionContextSnapshot? activeSnapshot;
 
@@ -116,6 +122,7 @@ class SessionContextBuildResult {
     required this.systemPromptTokens,
     required this.runtimeUserContextMessages,
     this.liveRuntimeReminder,
+    this.plannerClockSample,
     required this.runtimeUserContextTokens,
     required this.activeSnapshot,
     this.continuationReminder,
@@ -253,6 +260,8 @@ class SessionContextService {
   final AppSettingsRepository? _settingsRepository;
   final SessionRuntimeConfigRepository? _runtimeConfigRepository;
   final SessionLlmConfigResolver? _runtimeConfigResolver;
+  static const _plannerClockLimit = 128;
+  final _plannerClocks = <(int, int), PlannerClockSample>{};
 
   Future<ManualSessionCompactionResult> compactCompletedHistoryForGroup({
     required int groupId,
@@ -376,12 +385,15 @@ class SessionContextService {
     required ChatConfig config,
     AgentLoopLimits limits = const AgentLoopLimits(),
   }) async {
-    final state = await buildPlannerContextState(
+    final state = await _buildContextState(
       groupId: groupId,
       currentTurnId: currentTurnId,
       currentTurnTranscript: currentTurnTranscript,
       limits: limits,
       config: config,
+      includePlannerClocks: groupId > 0 &&
+          config.run?.groupId == groupId &&
+          config.run?.turnId == currentTurnId,
     );
     if (currentTurnTranscript.isNotEmpty &&
         state.budgetEvaluation.shouldCompact) {
@@ -407,6 +419,14 @@ class SessionContextService {
           compaction: result,
           historyReminder: null
         );
+      }
+    }
+    if (state.plannerClockSample case final sample?) {
+      final key = (groupId, currentTurnId);
+      _plannerClocks.remove(key);
+      _plannerClocks[key] = sample;
+      if (_plannerClocks.length > _plannerClockLimit) {
+        _plannerClocks.remove(_plannerClocks.keys.first);
       }
     }
     return (
@@ -455,7 +475,11 @@ class SessionContextService {
     if (state.continuationReminder case final reminder?) {
       carriers.add(_chatMessageToSyntheticCarrier(reminder));
     }
-    carriers.addAll(_eventsToCarriers(filteredCurrentTurnTranscript));
+    carriers.addAll(transcriptCarriers(
+      filteredCurrentTurnTranscript,
+      toolResultContextProjector: _toolResultContextProjector,
+      clockSample: state.plannerClockSample,
+    ));
     if (state.toolReminder case final guidance?) {
       carriers.add(SyntheticCarrier.runtimeReminder(guidance.text));
     }
@@ -763,6 +787,7 @@ class SessionContextService {
     required ChatConfig config,
     required AgentLoopLimits limits,
     List<ChatTurn>? inspectionTurns,
+    bool includePlannerClocks = false,
   }) async {
     final inspecting = inspectionTurns != null;
     final snapshot = await _snapshotRepository.getLatestByGroup(groupId);
@@ -817,6 +842,7 @@ class SessionContextService {
             groupId,
             historyTurns.sublist(start, end),
             config.promptLocale,
+            includePlannerClocks: includePlannerClocks,
           ));
     }
     final filteredCurrentTurnTranscript = _filterCurrentTurnTranscript(
@@ -831,6 +857,14 @@ class SessionContextService {
     );
     final userContextMessages = _userContextMessageBuilder.buildPrefixMessages(
         snapshot: runtimeSnapshot);
+    final currentClock = includePlannerClocks
+        ? _userContextMessageBuilder.buildClockReminder(
+            snapshot: runtimeSnapshot, locale: config.promptLocale)
+        : null;
+    final clockSample = currentClock == null
+        ? null
+        : _clockSampleForPrompt(groupId, currentTurnId,
+            filteredCurrentTurnTranscript, currentClock);
     Future<ChatMessage?> buildLiveReminder() async =>
         _userContextMessageBuilder.buildLiveReminder(
           memory: inspecting
@@ -838,6 +872,7 @@ class SessionContextService {
               : await config.memory
                   ?.runtimeContext(filteredCurrentTurnTranscript),
           snapshot: runtimeSnapshot,
+          includeClock: clockSample == null || clockSample.text != currentClock,
         );
     var liveRuntimeReminder = await buildLiveReminder();
     final currentItems = <ModelContextItem>[
@@ -896,7 +931,8 @@ class SessionContextService {
         _tokenBudgetService.estimateMessagesTokens([
           ...userContextMessages,
           if (liveRuntimeReminder case final reminder?) reminder,
-        ]);
+        ]) +
+        _tokenBudgetService.estimateTextTokens(clockSample?.text ?? '');
     var runtimeUserContextTokens = estimateRuntimeUserContextTokens();
     int fixedPrefixTokens() => systemPromptTokens + runtimeUserContextTokens;
     final currentTurnTokens =
@@ -933,7 +969,11 @@ class SessionContextService {
         historySegments.insertAll(
           0,
           await _loadSegments(
-              groupId, historyTurns.sublist(0, start), config.promptLocale),
+            groupId,
+            historyTurns.sublist(0, start),
+            config.promptLocale,
+            includePlannerClocks: includePlannerClocks,
+          ),
         );
       }
       final compactionResult = await _compactHistory(
@@ -999,6 +1039,7 @@ class SessionContextService {
       systemPromptTokens: systemPromptTokens,
       runtimeUserContextMessages: userContextMessages,
       liveRuntimeReminder: liveRuntimeReminder,
+      plannerClockSample: clockSample,
       runtimeUserContextTokens: runtimeUserContextTokens,
       activeSnapshot: activeSummary,
       continuationReminder: reminder,
@@ -1010,6 +1051,38 @@ class SessionContextService {
       deferActiveCompaction: deferActiveCompaction,
       historyReminder: historyReminder,
     );
+  }
+
+  PlannerClockSample? _clockSampleForPrompt(
+    int groupId,
+    int turnId,
+    List<ChatEvent> transcript,
+    String currentClock,
+  ) {
+    final firstDecision = transcript.indexWhere(
+      (event) => event.eventType == ChatEventType.assistantTurnSnapshot,
+    );
+    if (firstDecision >= 0) {
+      final previous = _plannerClocks[(groupId, turnId)];
+      // Compaction or a restored turn may no longer expose the original input.
+      if (previous == null ||
+          !transcript.take(firstDecision).any((event) =>
+              event.eventType == ChatEventType.userMessage &&
+              event.sequence == previous.inputSequence)) {
+        return null;
+      }
+      return previous;
+    }
+    final input = transcript.reversed
+        .where((event) =>
+            event.eventType == ChatEventType.userMessage &&
+            event.userMessageKind != ChatEventUserMessageKind.systemReminder &&
+            ((event.content ?? '').trim().isNotEmpty ||
+                _attachmentsFromEvent(event).isNotEmpty))
+        .firstOrNull;
+    return input == null
+        ? null
+        : (inputSequence: input.sequence, text: currentClock);
   }
 
   String _continuationText(String input, PromptLocale locale) {
@@ -1042,14 +1115,19 @@ class SessionContextService {
   Future<List<SessionContextTurnSegment>> _loadSegments(
     int groupId,
     List<ChatTurn> turns,
-    PromptLocale locale,
-  ) async {
+    PromptLocale locale, {
+    bool includePlannerClocks = false,
+  }) async {
     final events = await _loadHistoryEventsByTurn(
       groupId: groupId,
       allowedTurnIds: turns.map((turn) => turn.id!).toSet(),
     );
     return _buildHistorySegments(
-        historyTurns: turns, groupedEvents: events, locale: locale);
+      historyTurns: turns,
+      groupedEvents: events,
+      locale: locale,
+      includePlannerClocks: includePlannerClocks,
+    );
   }
 
   Future<Map<int, List<ChatEvent>>> _loadHistoryEventsByTurn({
@@ -1075,6 +1153,7 @@ class SessionContextService {
     required List<ChatTurn> historyTurns,
     required Map<int, List<ChatEvent>> groupedEvents,
     PromptLocale locale = PromptLocale.english,
+    bool includePlannerClocks = false,
   }) {
     final projected = <SessionContextTurnSegment>[];
     for (final turn in historyTurns) {
@@ -1107,6 +1186,9 @@ class SessionContextService {
         events,
         toolResultContextProjector: _toolResultContextProjector,
         pastTaskSkillReceipts: true,
+        clockSample: includePlannerClocks
+            ? _plannerClocks[(turn.groupId, turnId)]
+            : null,
       );
       if (messages.isEmpty && carriers.isEmpty) {
         continue;
@@ -1131,10 +1213,6 @@ class SessionContextService {
     return projected;
   }
 
-  List<PlannerContextCarrier> _eventsToCarriers(List<ChatEvent> events) =>
-      transcriptCarriers(events,
-          toolResultContextProjector: _toolResultContextProjector);
-
   /// Project one transcript for both normal planning and history-free runs.
   ///   • `userMessage`            → SyntheticCarrier(user)
   ///   • `assistantTurnSnapshot`  → RawAssistantCarrier
@@ -1146,6 +1224,7 @@ class SessionContextService {
     ToolResultContextProjector toolResultContextProjector =
         const ToolResultContextProjector(),
     bool pastTaskSkillReceipts = false,
+    PlannerClockSample? clockSample,
   }) {
     final carriers = <PlannerContextCarrier>[];
     for (final event in events) {
@@ -1164,6 +1243,10 @@ class SessionContextService {
                     .toList(growable: false),
               ),
             );
+            if (clockSample != null &&
+                event.sequence == clockSample.inputSequence) {
+              carriers.add(SyntheticCarrier.user(clockSample.text));
+            }
           }
 
         case ChatEventType.assistantTurnSnapshot:

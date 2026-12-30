@@ -57,17 +57,31 @@ class UserContextMessageBuilder {
     return messages;
   }
 
-  /// Put the clock and recalled memory after replay to preserve a stable
-  /// request prefix when either value changes.
+  /// A standalone clock sample can follow its original user input in replay.
+  String? buildClockReminder({
+    required RuntimeUserContextSnapshot snapshot,
+    required PromptLocale locale,
+  }) {
+    final time = snapshot.currentDateText.trim();
+    if (time.isEmpty) return null;
+    final guidance = switch (locale) {
+      PromptLocale.english => 'Use the latest clock sample for current time.',
+      PromptLocale.chinese => '当前时间以最近一次采样为准。',
+    };
+    return '<system-reminder>\n# planningClockSample\n$time\n$guidance\n</system-reminder>';
+  }
+
+  /// Recalled memory and any fresh clock sample follow transcript replay.
   ChatMessage? buildLiveReminder({
     required RuntimeUserContextSnapshot snapshot,
     String? memory,
+    bool includeClock = true,
   }) {
-    final date = snapshot.currentDateText.trim();
+    final time = includeClock ? snapshot.currentDateText.trim() : '';
     final recalled = memory?.trim() ?? '';
-    if (date.isEmpty && recalled.isEmpty) return null;
+    if (time.isEmpty && recalled.isEmpty) return null;
     final sections = [
-      if (date.isNotEmpty) '# currentDate\n$date',
+      if (time.isNotEmpty) '# currentDate\n$time',
       if (recalled.isNotEmpty) recalled,
     ];
     return ChatMessage(

@@ -87,6 +87,16 @@ HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai \
 
 探测通过正常聊天入口执行文件读取和同会话追问。逐次输出供应商报告的 token 数，以及与前次请求相同的连续请求区段数和序列化 JSON 字节数。后者用于定位应用侧的前缀变化，供应商使用自己的分词和缓存规则。首次调用、工具回放和追问分别标记。零命中是有效的供应商计数，缺少计数会让探测失败。去掉名称筛选可同时运行独立的辅助摘要缓存对照。
 
+对其他模型沿用首轮、原生工具回放、同会话追问和精确重复的对照步骤，按接口调整用量字段、最小可缓存输入、缓存有效期及断点。OpenAI 的自动缓存通过相同起始前缀和读取量核对。Claude 的显式断点还需核对写入及下一次的读量。兼容协议的实际行为以接入的服务商为准。[OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) · [Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+
+复现 DeepSeek 的时钟布局对照时，用同一任务测试尾部时钟、同轮保留时钟和跨轮保留时钟。探针只改写合成测试请求的时钟位置，并用每组独立的合成 `user_id` 隔离冷缓存。 [DeepSeek 缓存规则](https://api-docs.deepseek.com/guides/kv_cache/)
+
+```bash
+HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai RUN_LIVE_PLANNER_CACHE_PREFIX_AB=1 \
+  flutter test --no-pub --tags live-headless-agent --plain-name 'DeepSeek native planner cache prefix A/B' \
+  test/integration/chat_send_live/chat_send_live_cache_probe_test.dart
+```
+
 本地 [Skill 实测](../../test/integration/chat_send_live/chat_send_live_skills_test.dart) 使用独立的测试目录。可指定 `HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS=deepseek-openai`，验证自然请求选择 Skill、长指令用 `Read` 续读、无关请求直接回答，以及多行显式调用能说明缺少脚本执行能力。
 
 ### 模型推荐预算对照

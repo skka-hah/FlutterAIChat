@@ -12,6 +12,7 @@ import 'package:ai_chat/models/session/session_context_snapshot.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/repositories/session_context_snapshot_repository.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_budget_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_discovery_service.dart';
@@ -25,6 +26,7 @@ import 'package:ai_chat/services/memory/memory_session.dart';
 import 'package:ai_chat/services/memory/memory_store.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
+import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -48,7 +50,10 @@ void main() {
 
   late DatabaseHelper storage;
   SessionContextService withWindow(
-      DatabaseHelper storage, ContextCompactionConfig policy) {
+    DatabaseHelper storage,
+    ContextCompactionConfig policy, {
+    RuntimeNowProvider? clock,
+  }) {
     return SessionContextService(
       chatTurnRepository: turns,
       chatEventRepository: events,
@@ -75,6 +80,7 @@ void main() {
         },
       ),
       chatService: ChatService(llm: _Model()),
+      runtimeUserContextService: RuntimeUserContextService(nowProvider: clock),
     );
   }
 
@@ -117,12 +123,16 @@ void main() {
     return id;
   }
 
-  Future<PlannerIteration> prepare(int current, {MemorySession? memory}) async {
+  Future<PlannerIteration> prepare(
+    int current, {
+    MemorySession? memory,
+    AgentRun? run,
+  }) async {
     return service.preparePlannerIteration(
       groupId: groupId,
       currentTurnId: current,
       currentTurnTranscript: await events.listEventsByTurn(current),
-      config: ChatConfig(systemPrompt: '', memory: memory),
+      config: ChatConfig(systemPrompt: '', memory: memory, run: run),
     );
   }
 
@@ -130,6 +140,93 @@ void main() {
       .whereType<SyntheticCarrier>()
       .map((c) => c.content)
       .toList();
+
+  test('retains the first clock prefix across a tool batch and next turn',
+      () async {
+    var now = DateTime.utc(2027, 1, 1, 23, 59, 59);
+    service = withWindow(
+      storage,
+      const ContextCompactionConfig(
+        defaultRecentCompletedTurns: 2,
+        recentTurnsMaxRatio: 1,
+        autoCompactBufferTokens: 2000,
+      ),
+      clock: () => now,
+    );
+    final runManager = AgentRunManager();
+    final firstTurnId =
+        await add('Read the receipt', status: ChatTurnStatus.running);
+    const raw = {
+      'role': 'assistant',
+      'tool_calls': [
+        {
+          'id': 'receipt_call',
+          'type': 'function',
+          'function': {'name': 'Read', 'arguments': '{"path":"receipt"}'},
+        },
+      ],
+    };
+    late List<String> initialPrefix;
+    final firstRun = runManager.start(
+        groupId: groupId,
+        execute: (run) async {
+          run.bindTurn(firstTurnId);
+          final initial = await prepare(firstTurnId, run: run);
+          initialPrefix = texts(initial);
+          expect(initialPrefix[initialPrefix.length - 2], 'Read the receipt');
+          expect(initialPrefix.last, contains('# planningClockSample'));
+          expect(initialPrefix.last, contains('2027-01-01T23:59:59+00:00'));
+
+          await events.appendAssistantTurnSnapshot(
+            groupId: groupId,
+            turnId: firstTurnId,
+            apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            rawAssistantMessageJson: raw,
+          );
+          await events.appendToolResult(
+            turnId: firstTurnId,
+            groupId: groupId,
+            content: 'Receipt contents',
+            payloadJson: const {
+              'providerCallId': 'receipt_call',
+              'toolName': 'Read'
+            },
+          );
+          now = DateTime.utc(2027, 1, 2, 0, 0, 1);
+          final continuation = (await prepare(firstTurnId, run: run)).carriers;
+          expect(
+              continuation.take(initialPrefix.length).map(
+                    (carrier) => (carrier as SyntheticCarrier).content,
+                  ),
+              initialPrefix);
+          final suffix = continuation.skip(initialPrefix.length).toList();
+          expect((suffix[0] as RawAssistantCarrier).rawJson, raw);
+          expect((suffix[1] as SyntheticCarrier).toolCallId, 'receipt_call');
+          expect((suffix.last as SyntheticCarrier).content,
+              contains('2027-01-02T00:00:01+00:00'));
+          await turns.markCompleted(firstTurnId,
+              finalResponseText: 'Receipt read');
+          return AgentRunOutcome.completed;
+        });
+    await firstRun!.done;
+
+    final followUpId =
+        await add('Which warehouse?', status: ChatTurnStatus.running);
+    now = DateTime.utc(2027, 1, 2, 0, 0, 2);
+    final followUpRun = runManager.start(
+        groupId: groupId,
+        execute: (run) async {
+          run.bindTurn(followUpId);
+          final followUp = await prepare(followUpId, run: run);
+          expect(texts(followUp).take(initialPrefix.length), initialPrefix);
+          expect(texts(followUp).last, contains('2027-01-02T00:00:02+00:00'));
+          return AgentRunOutcome.completed;
+        });
+    await followUpRun!.done;
+    final recorded = await events.listEventsByTurn(firstTurnId);
+    expect(recorded.map((event) => event.content).join(),
+        isNot(contains('planningClockSample')));
+  });
 
   test(
       'repeat advice is temporary, follows the receipts and works outside search',
@@ -354,7 +451,8 @@ void main() {
     expect(hint.isRuntimeReminder, isTrue);
     expect(hint.content, startsWith('<system-reminder>'));
     expect(hint.content, isNot(contains('Open on Sundays')));
-    expect((appended.last as SyntheticCarrier).content, contains('# currentDate'));
+    expect(
+        (appended.last as SyntheticCarrier).content, contains('# currentDate'));
     expect(summaries, isEmpty);
 
     // The temporary hint is budgeted for this decision only. The stored

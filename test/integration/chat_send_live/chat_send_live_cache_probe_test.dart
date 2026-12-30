@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -25,6 +26,32 @@ void main() {
       () => _probePlannerCache(style: style, apiStyle: apiStyle),
       tags: const ['live-headless-agent'],
       skip: !isHeadlessLiveEnabled(style),
+    );
+  }
+
+  const chatCompletions = ChatTurnProviderStyle.openaiChatCompletions;
+  final runPrefixComparison = isHeadlessLiveEnabled(chatCompletions) &&
+      Platform.environment['RUN_LIVE_PLANNER_CACHE_PREFIX_AB'] == '1';
+  final comparisonNonce = DateTime.now().microsecondsSinceEpoch.toString();
+  for (final (group, layout) in const [
+    (1, _ClockLayout.clockAtTail),
+    (1, _ClockLayout.retainedClock),
+    (1, _ClockLayout.preserveInitialClock),
+    (2, _ClockLayout.preserveInitialClock),
+    (2, _ClockLayout.retainedClock),
+    (2, _ClockLayout.clockAtTail),
+  ]) {
+    test(
+      'DeepSeek native planner cache prefix A/B ${layout.name} sample $group',
+      () => _probePlannerCache(
+        style: chatCompletions,
+        apiStyle: 'chatCompletions',
+        comparisonLayout: layout,
+        comparisonSample: group,
+        comparisonNonce: comparisonNonce,
+      ),
+      tags: const ['live-headless-agent'],
+      skip: !runPrefixComparison,
     );
   }
 
@@ -122,8 +149,16 @@ void main() {
 Future<void> _probePlannerCache({
   required ChatTurnProviderStyle style,
   required String apiStyle,
+  _ClockLayout? comparisonLayout,
+  int? comparisonSample,
+  String? comparisonNonce,
 }) async {
-  final client = _PlannerProbeClient();
+  final client = _PlannerProbeClient(
+    clockLayout: comparisonLayout,
+    syntheticCacheScope: comparisonLayout == null
+        ? null
+        : 'planner_cache_${comparisonNonce}_${comparisonSample}_${comparisonLayout.name}',
+  );
   addTearDown(client.close);
   final harness = await ChatSendLiveTestHarness.bootstrap(
     providerStyle: style,
@@ -139,7 +174,7 @@ Future<void> _probePlannerCache({
     files: {receiptPath: 'Receipt: $receiptId\nWarehouse: $warehouse\n'},
   );
   final probeHeader =
-      'Synthetic cache probe ${DateTime.now().microsecondsSinceEpoch}';
+      'Synthetic cache probe ${comparisonNonce ?? DateTime.now().microsecondsSinceEpoch}';
   // Dense synthetic data gives the provider enough tokens to cache while
   // keeping the fixture below the app's conservative context estimate.
   final context = List.generate(
@@ -173,7 +208,16 @@ Future<void> _probePlannerCache({
   final firstTurnRequestCount = plannerUsage().length;
   expect(firstTurnRequestCount, greaterThanOrEqualTo(2));
   expect(client.requests, hasLength(firstTurnRequestCount));
+  if (comparisonLayout != null &&
+      comparisonLayout != _ClockLayout.clockAtTail) {
+    final initial = client.requests.first;
+    for (final replay in client.requests.skip(1)) {
+      expect(_sharedPrefix(initial, replay).length, initial.length,
+          reason: 'The control should preserve the complete initial prefix.');
+    }
+  }
 
+  client.followUpStarted = true;
   await harness.sendUserMessage(
     'What was the warehouse in the receipt you just read? Give its exact '
     'value using the existing read result.',
@@ -191,21 +235,42 @@ Future<void> _probePlannerCache({
   );
   expect(usage, hasLength(client.requests.length));
   expect(usage.length, greaterThan(firstTurnRequestCount));
+  if (comparisonLayout == _ClockLayout.retainedClock) {
+    final initial = client.requests.first;
+    for (final replay in client.requests.skip(firstTurnRequestCount)) {
+      expect(_sharedPrefix(initial, replay).length, initial.length,
+          reason: 'Retaining the anchor must preserve the first-turn prefix.');
+    }
+  }
   for (var i = 0; i < usage.length; i += 1) {
     final previous = i == 0 ? const <String>[] : client.requests[i - 1];
     final prefix = _sharedPrefix(previous, client.requests[i]);
+    final initialPrefix =
+        _sharedPrefix(client.requests.first, client.requests[i]);
     final phase = switch (i) {
       0 => 'initial',
       _ when i < firstTurnRequestCount => 'tool_replay',
       _ => 'follow_up',
     };
     final stats = usage[i];
+    final input = stats['totalInputTokens'] as int?;
+    final previousInput =
+        i == 0 ? null : usage[i - 1]['totalInputTokens'] as int?;
+    final inputDelta =
+        input != null && previousInput != null ? input - previousInput : null;
     debugPrintSynchronously(
       'Planner cache probe apiStyle=$apiStyle phase=$phase '
+      'layout=${comparisonLayout?.name ?? 'production'} '
+      'sample=${comparisonSample ?? '-'} '
       'request=${i + 1} sharedSections=${prefix.length} '
+      'previousSections=${previous.length} '
+      'firstDifference=${_sectionAt(previous, prefix.length)}:'
+      '${_sectionAt(client.requests[i], prefix.length)} '
       'sharedJsonBytes=${utf8.encode(prefix.join()).length} '
+      'initialPrefixSections=${initialPrefix.length}/${client.requests.first.length} '
+      'inputDelta=$inputDelta '
       'inputTokens=${stats['inputTokens']} '
-      'totalInputTokens=${stats['totalInputTokens']} '
+      'totalInputTokens=$input '
       'outputTokens=${stats['outputTokens']} '
       'cachedInputTokens=${stats['cachedInputTokens']} '
       'cacheReadInputTokens=${stats['cacheReadInputTokens']} '
@@ -234,6 +299,63 @@ Future<void> _probePlannerCache({
           'A reported zero is valid.',
     );
   }
+  if (comparisonLayout != null) {
+    var laterInput = 0;
+    var laterRead = 0;
+    for (final stats in usage.skip(1)) {
+      laterInput += stats['totalInputTokens'] as int;
+      laterRead +=
+          (stats['cacheReadInputTokens'] ?? stats['cachedInputTokens']) as int;
+    }
+    debugPrintSynchronously(
+      'Planner cache probe comparison layout=${comparisonLayout.name} '
+      'sample=$comparisonSample postInitialInput=$laterInput '
+      'postInitialRead=$laterRead postInitialMiss=${laterInput - laterRead}',
+    );
+  }
+}
+
+enum _ClockLayout { clockAtTail, preserveInitialClock, retainedClock }
+
+String _sectionAt(List<String> sections, int index) {
+  if (index >= sections.length) return 'end';
+  final section = jsonDecode(sections[index]);
+  if (_isClockReminder(section)) return 'clock';
+  if (_isClockSample(section)) return 'clock_sample';
+  if (section is! Map) return 'other';
+  return switch (section['role']) {
+    'user' => 'user',
+    'assistant' => 'assistant',
+    'tool' => 'tool',
+    'system' => 'system',
+    _ => switch (section['type']) {
+        'function_call' => 'function_call',
+        'function_call_output' => 'function_call_output',
+        _ => 'other',
+      },
+  };
+}
+
+const _systemReminder = '<system-reminder>\n';
+const _clockHeading = '# currentDate\n';
+const _clockSampleHeading = '# planningClockSample\n';
+
+bool _isClockReminder(Object? message) =>
+    _userText(message)?.startsWith('$_systemReminder$_clockHeading') ?? false;
+
+bool _isClockSample(Object? message) =>
+    _userText(message)?.startsWith('$_systemReminder$_clockSampleHeading') ??
+    false;
+
+String? _userText(Object? message) {
+  if (message is! Map || message['role'] != 'user') return null;
+  final content = message['content'];
+  final text = switch (content) {
+    final String value => value,
+    [final Map block] => block['text'],
+    _ => null,
+  };
+  return text is String ? text : null;
 }
 
 String? _finalAnswer(ChatSendLiveStateSnapshot state) => state.events
@@ -252,11 +374,41 @@ List<String> _sharedPrefix(List<String> left, List<String> right) {
 /// Compares serialized prompt sections in this synthetic fixture. This exposes
 /// application changes without claiming to measure provider-side tokenization.
 class _PlannerProbeClient extends http.BaseClient {
+  _PlannerProbeClient({this.clockLayout, this.syntheticCacheScope});
+
   final _delegate = http.Client();
+  final _ClockLayout? clockLayout;
+  final String? syntheticCacheScope;
   final requests = <List<String>>[];
+  bool followUpStarted = false;
+  (int, Object?)? _initialClock;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Map<String, dynamic>? payload;
+    if (request is http.Request && request.body.isNotEmpty) {
+      payload = jsonDecode(request.body) as Map<String, dynamic>;
+      if (payload['stream'] == true && clockLayout != null) {
+        expect(payload['model'], 'deepseek-v4-pro',
+            reason: 'The controlled comparison must use the same model.');
+        expect(request.url.host, 'api.deepseek.com',
+            reason: 'The controlled comparison must use the same endpoint.');
+        // Use the provider's documented per-user cache isolation so the
+        // comparison lanes can send the same prompt before measuring replay.
+        payload['user_id'] = syntheticCacheScope;
+        final messages = payload['messages'] as List;
+        _restoreTailClockForComparison(messages);
+        if (clockLayout == _ClockLayout.retainedClock ||
+            (clockLayout == _ClockLayout.preserveInitialClock &&
+                !followUpStarted)) {
+          _anchorInitialClock(
+            messages,
+            keepFreshClock: clockLayout == _ClockLayout.retainedClock,
+          );
+        }
+        request.body = jsonEncode(payload);
+      }
+    }
     final response = await _delegate.send(request);
     if (response.statusCode >= 400) {
       debugPrintSynchronously(
@@ -264,18 +416,55 @@ class _PlannerProbeClient extends http.BaseClient {
       );
       return response;
     }
-    if (request is http.Request) {
-      final payload = jsonDecode(request.body) as Map<String, dynamic>;
-      if (payload['stream'] == true) {
-        final items = (payload['input'] ?? payload['messages']) as List;
-        requests.add([
-          for (final key in ['tools', 'tool_choice', 'system', 'instructions'])
-            if (payload.containsKey(key)) jsonEncode(payload[key]),
-          ...items.map(jsonEncode),
-        ]);
-      }
+    if (payload != null && payload['stream'] == true) {
+      final items = (payload['input'] ?? payload['messages']) as List;
+      requests.add([
+        for (final key in ['tools', 'tool_choice', 'system', 'instructions'])
+          if (payload.containsKey(key)) jsonEncode(payload[key]),
+        ...items.map(jsonEncode),
+      ]);
     }
     return response;
+  }
+
+  // Rebuild the original tail-only layout before applying the experiment. The
+  // unmodified planner probe above still observes the app's actual wire layout.
+  void _restoreTailClockForComparison(List<dynamic> messages) {
+    String? latestSample;
+    messages.removeWhere((message) {
+      if (!_isClockSample(message)) return false;
+      latestSample = _userText(message);
+      return true;
+    });
+    if (latestSample != null && !messages.any(_isClockReminder)) {
+      messages.add({
+        'role': 'user',
+        'content':
+            latestSample!.replaceFirst(_clockSampleHeading, _clockHeading),
+      });
+    }
+  }
+
+  // Rewrite only synthetic clock hints. The real Harness builds and executes
+  // the same native tool calls and replays the same tool results in each lane.
+  void _anchorInitialClock(
+    List<dynamic> messages, {
+    required bool keepFreshClock,
+  }) {
+    final clockIndexes = [
+      for (var i = 0; i < messages.length; i += 1)
+        if (_isClockReminder(messages[i])) i,
+    ];
+    expect(clockIndexes, hasLength(1),
+        reason: 'The synthetic task has one current clock and no memory.');
+    final clockIndex = clockIndexes.single;
+    final initialClock = _initialClock;
+    if (initialClock == null) {
+      _initialClock = (clockIndex, messages[clockIndex]);
+      return;
+    }
+    if (!keepFreshClock) messages.removeAt(clockIndex);
+    messages.insert(initialClock.$1, initialClock.$2);
   }
 
   @override
