@@ -9,6 +9,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../chat_blocks/answer_media_block.dart';
 import '../inline_components/component_markdown.dart';
 import 'callout_block_syntax.dart';
+import 'cjk_strong_syntax.dart';
 import 'reader_link.dart';
 import 'code_block_builder.dart';
 import 'flutter_markdown_reader_tokens.dart';
@@ -90,6 +91,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
         blockSyntaxes: _blocks(components, answerMedia),
         inlineSyntaxes: [
           MathInlineSyntax(),
+          CjkStrongSyntax(),
         ],
         styleSheet: MarkdownStyleSheet(
           p: reader.body,
