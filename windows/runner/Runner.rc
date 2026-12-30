@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.skka" "\0"
-            VALUE "FileDescription", "ai_chat" "\0"
+            VALUE "FileDescription", "AI Chat" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "ai_chat" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2025 com.skka. All rights reserved." "\0"
             VALUE "OriginalFilename", "ai_chat.exe" "\0"
-            VALUE "ProductName", "ai_chat" "\0"
+            VALUE "ProductName", "AI Chat" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -1,13 +1,13 @@
 {
   "buildTools": "36.0.0",
   "channels": {
-    "standardDebug": {"variant": "standardDebug", "label": "ai_chat", "signing": "debug"},
+    "standardDebug": {"variant": "standardDebug", "label": "AI Chat", "signing": "debug"},
     "labsDebug": {"variant": "labsDebug", "label": "AI Chat Labs", "signing": "debug", "optionalPayload": true},
     "labsRelease": {"variant": "labsRelease", "label": "AI Chat Labs", "signing": "unsigned"},
-    "standardRelease": {"variant": "standardRelease", "label": "ai_chat", "signing": "unsigned"},
-    "standardBundle": {"variant": "standardRelease", "label": "ai_chat", "signing": "unsigned", "bundle": true},
+    "standardRelease": {"variant": "standardRelease", "label": "AI Chat", "signing": "unsigned"},
+    "standardBundle": {"variant": "standardRelease", "label": "AI Chat", "signing": "unsigned", "bundle": true},
     "preview": {"variant": "standardRelease", "label": "Flutter AI Chat (CI)", "suffix": ".ci", "signing": "debug"},
-    "release": {"variant": "standardRelease", "label": "ai_chat", "signing": "pinned"}
+    "release": {"variant": "standardRelease", "label": "AI Chat", "signing": "pinned"}
   },
   "permissions": [
     "RECORD_AUDIO", "POST_NOTIFICATIONS", "INTERNET", "ACCESS_NETWORK_STATE",
