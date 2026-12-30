@@ -25,6 +25,19 @@ APPLICATION_ASSETS = (
     'assets/application/three/three.production.min.js',
     'assets/application/three/LICENSE.three.txt',
 )
+ASSISTANT_ASSETS = (
+    'assets/images/assistant/avatar.webp',
+    'assets/images/assistant/celebration-animation.webp',
+    'assets/images/assistant/celebration-animation-compact.webp',
+    'assets/images/assistant/curious-animation.webp',
+    'assets/images/assistant/curious-animation-compact.webp',
+    'assets/images/assistant/greeting-animation.webp',
+    'assets/images/assistant/greeting-animation-compact.webp',
+    'assets/images/assistant/puzzled-animation.webp',
+    'assets/images/assistant/puzzled-animation-compact.webp',
+    'assets/images/assistant/working-animation.webp',
+    'assets/images/assistant/working-animation-compact.webp',
+)
 INPUTS = ('pubspec.yaml', 'pubspec.lock', 'ios/Podfile.lock')
 PLUGINS = {
     'flutter_tts': 'FlutterTtsPlugin',
@@ -54,7 +67,7 @@ def stage_sources(source, stage):
     paths = subprocess.check_output([
         'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
         '.fvmrc', *INPUTS, EXAMPLE, 'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', FONT_LICENSE,
-        *APPLICATION_ASSETS,
+        *APPLICATION_ASSETS, *ASSISTANT_ASSETS,
         'scripts/apple_debug_assets.sh', 'ios/Podfile', 'ios/Flutter/AppFrameworkInfo.plist',
         'ios/Flutter/Debug.xcconfig', 'ios/Flutter/Release.xcconfig',
         'ios/Runner.xcodeproj/project.pbxproj',
@@ -177,17 +190,21 @@ def verify_resources(stage, app):
     require((assets / FONT_LICENSE).is_file()
             and (assets / FONT_LICENSE).read_bytes() == (stage / FONT_LICENSE).read_bytes(),
             'Missing or changed iOS font license')
-    for name in APPLICATION_ASSETS:
-        packaged = assets / name
-        original = stage / name
-        require(packaged.is_file() and original.is_file()
-                and packaged.read_bytes() == original.read_bytes(),
-                f'Missing or changed iOS application asset {name}')
-    require({item.relative_to(assets).as_posix()
-             for item in (assets / 'assets/application').rglob('*') if item.is_file()}
-            == set(APPLICATION_ASSETS), 'Unexpected iOS application assets')
+    for label, directory, expected_files in (
+        ('application', 'assets/application', APPLICATION_ASSETS),
+        ('assistant', 'assets/images/assistant', ASSISTANT_ASSETS),
+    ):
+        for name in expected_files:
+            packaged = assets / name
+            original = stage / name
+            require(packaged.is_file() and original.is_file()
+                    and packaged.read_bytes() == original.read_bytes(),
+                    f'Missing or changed iOS {label} asset {name}')
+        require({item.relative_to(assets).as_posix()
+                 for item in (assets / directory).rglob('*') if item.is_file()}
+                == set(expected_files), f'Unexpected iOS {label} assets')
     manifest = json.loads((assets / 'AssetManifest.json').read_text())
-    expected_assets = {EXAMPLE, *APPLICATION_ASSETS}
+    expected_assets = {EXAMPLE, *APPLICATION_ASSETS, *ASSISTANT_ASSETS}
     require(all(manifest.get(key) == [key] for key in expected_assets) and all(
         key in expected_assets or key.startswith(('fonts/', 'packages/')) for key in manifest
     ), 'Unexpected Flutter assets')

@@ -49,6 +49,15 @@ class DevelopmentAssetTests(unittest.TestCase):
             (self.root / item).write_text('fixture')
         original_manifest = (SCRIPTS.parent / 'pubspec.yaml').read_text()
         (self.root / 'pubspec.yaml').write_text(original_manifest)
+        assistant_assets = [line.removeprefix('    - ') for line in original_manifest.splitlines()
+                            if line.startswith('    - assets/images/assistant/')]
+        self.assertIn('assets/images/assistant/avatar.webp', assistant_assets)
+        unlisted_assistant = 'assets/images/assistant/unlisted.webp'
+        for name in (*assistant_assets, unlisted_assistant,
+                     'assets/images/assistant/untracked.webp'):
+            item = self.root / name
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_text('assistant asset')
         mobile_assets = [line.removeprefix('    - ') for line in original_manifest.splitlines()
                          if line.startswith('    - assets/application/')]
         for name in ('assets/application/react/react.production.min.js',
@@ -60,6 +69,8 @@ class DevelopmentAssetTests(unittest.TestCase):
             item.parent.mkdir(parents=True, exist_ok=True)
             item.write_text('mobile runtime')
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        subprocess.run(['git', 'add', '--', *assistant_assets, unlisted_assistant],
+                       cwd=self.root, check=True)
         flutter = self.root / 'flutter'
         flutter.write_text("""#!/bin/sh
 set -eu
@@ -72,6 +83,11 @@ case "$1" in
       test ! -e "$private"
     done
     test -f lib/main.dart
+    test ! -e assets/images/assistant/unlisted.webp
+    test ! -e assets/images/assistant/untracked.webp
+    for asset in $(awk '$2 ~ "^assets/images/assistant/" { print $2 }' pubspec.yaml); do
+      test -f "$asset"
+    done
     if grep -q '^    - assets/application/' pubspec.yaml; then
       exit 1
     fi

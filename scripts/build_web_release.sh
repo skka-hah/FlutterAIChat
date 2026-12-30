@@ -14,16 +14,28 @@ import subprocess
 import sys
 
 stage = Path(sys.argv[1])
+assistant_dir = Path('assets/images/assistant')
+manifest_lines = Path('pubspec.yaml').read_bytes().splitlines(keepends=True)
+assistant_assets = [
+    Path(os.fsdecode(line.removeprefix(b'    - ').strip()))
+    for line in manifest_lines
+    if line.startswith(b'    - assets/images/assistant/')
+]
+tracked_assistant = subprocess.check_output([
+    'git', 'ls-files', '-z', '--cached', '--', 'assets/images/assistant/*.webp',
+]).split(b'\0')
+if any(item.parent != assistant_dir or os.fsencode(item) not in tracked_assistant
+       for item in assistant_assets):
+    raise SystemExit('Web assistant assets must be tracked WebP files')
+
 sources = subprocess.check_output([
     'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
     '.fvmrc', 'pubspec.yaml', 'pubspec.lock', 'config/local_defaults.example.json',
     'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', 'fonts/AIChatWelcomeSerif-OFL.txt',
     'web/index.html', 'web/manifest.json', 'web/favicon.png', 'web/icons/*.png',
 ])
-for raw in sources.split(b'\0'):
-    if not raw:
-        continue
-    item = Path(os.fsdecode(raw))
+staged_paths = [Path(os.fsdecode(raw)) for raw in sources.split(b'\0') if raw]
+for item in (*staged_paths, *assistant_assets):
     if item.is_relative_to('lib/labs') or item == Path('lib/main_labs.dart'):
         continue
     if item.resolve() != item.absolute():
@@ -41,7 +53,7 @@ mobile_declarations = {b'    - assets/application/' + name for name in (
 )}
 manifest = stage / 'pubspec.yaml'
 manifest.write_bytes(b''.join(
-    line for line in manifest.read_bytes().splitlines(keepends=True)
+    line for line in manifest_lines
     if line.rstrip(b'\r\n') not in mobile_declarations
 ))
 PY
