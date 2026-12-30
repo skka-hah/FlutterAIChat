@@ -290,6 +290,15 @@ class AgentPlannerService {
         ),
       );
       if (isCancelled()) return null;
+      if (error is PlannerOutputTruncatedException) {
+        return const ModelTurnDecision(
+          toolCalls: [],
+          assistantMessage: '模型输出达到长度上限，本次生成提前结束。',
+          diagnosticCode: PlannerOutputTruncatedException.diagnosticCode,
+          providerState: {},
+          isTerminal: true,
+        );
+      }
       final detail = _preview(error.toString());
       Logger.w(
         _tag,

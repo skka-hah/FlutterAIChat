@@ -43,6 +43,7 @@ import 'streaming_message_event.dart';
 import 'runtime/anthropic_messages_runtime.dart';
 import 'runtime/openai_chat_completions_runtime.dart';
 import 'runtime/openai_responses_runtime.dart';
+import 'runtime/protocol_execution_runtime.dart';
 import 'runtime/protocol_request_spec.dart';
 import 'runtime/protocol_runtime_registry.dart';
 
@@ -504,6 +505,8 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           if (runtimeConfig != null) 'model': runtimeConfig.model,
           'purpose': LlmRequestPurpose.planner.name,
           'error': e.toString(),
+          if (e is PlannerOutputTruncatedException)
+            'diagnosticCode': PlannerOutputTruncatedException.diagnosticCode,
         },
       );
       Logger.e(_tag, 'native planner stack trace', stackTrace);
@@ -653,6 +656,15 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     );
 
     if (isCancelled()) throw const _PlannerRequestCancelled();
+    final snapshot = accumulator.currentSnapshot();
+    // A tool batch stopped by the output limit is incomplete, even if an
+    // earlier tool's JSON happens to parse. Keep existing prose-only behavior.
+    if (execution.termination == ProtocolStreamTermination.outputLength &&
+        ((snapshot.text ?? '').trim().isEmpty ||
+            snapshot.blocks.any(
+                (block) => block.type == StreamingContentBlockType.toolUse))) {
+      throw const PlannerOutputTruncatedException();
+    }
     _emitRequestDone(
       traceContext,
       totalMs: _elapsedMilliseconds(traceContext.startedAt),
@@ -669,7 +681,6 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     final adapter = _adapterFor(apiStyle);
     final builtDecision = accumulator.buildDecision();
     // Capture provider raw assistant message for round-trip replay.
-    final snapshot = accumulator.currentSnapshot();
     final rawAssistantMessage = builtDecision == null
         ? null
         : adapter.assembleRawFromStreamingSnapshot(snapshot);

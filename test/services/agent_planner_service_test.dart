@@ -489,6 +489,32 @@ void main() {
       expect(result.diagnosticCode, 'planner_request_failed');
     });
 
+    test('planner reports output truncation without proposing a tool',
+        () async {
+      final llm = _ThrowingNativePlannerLLM(
+        const PlannerOutputTruncatedException(),
+      );
+      final decision = await AgentPlannerService(llm: llm).planNextDecision(
+        turn: _turn(),
+        transcript: [_userEvent()],
+        steps: const [],
+        config: ChatConfig(systemPrompt: ''),
+        limits: const AgentLoopLimits(),
+        carriers: const [SyntheticCarrier.user('查历史记录')],
+        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        currentTurnRunning: false,
+      );
+
+      expect(decision, isNotNull);
+      expect(decision!.diagnosticCode,
+          PlannerOutputTruncatedException.diagnosticCode);
+      expect(decision.assistantMessage, contains('长度上限'));
+      expect(decision.toolCalls, isEmpty);
+      expect(decision.providerState, isEmpty);
+      expect(decision.isTerminal, isTrue);
+      expect(llm.nativeAttempts, 1);
+    });
+
     test(
         'planner messages keep minimal instructions separate from turn summary',
         () async {
@@ -2753,6 +2779,10 @@ class _NativeNullPlannerLLM implements BaseLLM {
 }
 
 class _ThrowingNativePlannerLLM implements BaseLLM {
+  _ThrowingNativePlannerLLM([Object? error])
+      : _error = error ?? Exception('native planner unavailable');
+
+  final Object _error;
   int nativeAttempts = 0;
 
   @override
@@ -2771,7 +2801,7 @@ class _ThrowingNativePlannerLLM implements BaseLLM {
     void Function(LlmRetryProgress progress)? onRetryScheduled,
   }) async {
     nativeAttempts += 1;
-    throw Exception('native planner unavailable');
+    throw _error;
   }
 
   @override

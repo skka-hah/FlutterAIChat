@@ -122,15 +122,19 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       }
 
       LlmCacheUsage? usage;
+      ProtocolStreamTermination? termination;
       final events = _createAdaptedEventStream(
         streamedResponse: streamedResponse,
         onUsageExtracted: (value) => usage = value,
+        onOutputLength: () =>
+            termination = ProtocolStreamTermination.outputLength,
         ownedClient: owned ? client : null,
       ).timeout(idleTimeout);
       transferred = true;
       return ProtocolStreamExecutionResult(
         events: events,
         readStreamUsage: () => usage,
+        readStreamTermination: () => termination,
       );
     } finally {
       // Only the SSE path hands the connection to the stream subscription.
@@ -141,6 +145,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
     required void Function(LlmCacheUsage) onUsageExtracted,
+    required void Function() onOutputLength,
     required http.Client? ownedClient,
   }) async* {
     String? messageId;
@@ -148,7 +153,11 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
     try {
       // Consume each frame as it arrives. Waiting for EOF here would delay
       // preview and make a healthy long generation look idle to the planner.
-      final chunks = _decodeChunks(streamedResponse.stream, onUsageExtracted);
+      final chunks = _decodeChunks(
+        streamedResponse.stream,
+        onUsageExtracted,
+        onOutputLength,
+      );
       await for (final event in _streamEventAdapter.adapt(chunks)) {
         messageId ??= event.messageId;
         // A local preview ID is not necessarily a provider response ID.
@@ -169,6 +178,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
   Stream<Map<String, dynamic>> _decodeChunks(
     http.ByteStream bytes,
     void Function(LlmCacheUsage) onUsageExtracted,
+    void Function() onOutputLength,
   ) async* {
     await for (final line
         in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
@@ -191,7 +201,9 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       final choices = data['choices'];
       if (choices is! List || choices.isEmpty) continue;
       final choice = choices.first;
-      if (choice is Map && choice['delta'] is Map) yield data;
+      if (choice is! Map) continue;
+      if (choice['finish_reason'] == 'length') onOutputLength();
+      if (choice['delta'] is Map) yield data;
     }
   }
 

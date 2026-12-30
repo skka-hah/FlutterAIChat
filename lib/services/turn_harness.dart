@@ -21,6 +21,7 @@ import '../models/session/turn_model_binding.dart';
 import '../models/interaction/ask_user_question_request.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/interaction/ask_user_question_response.dart';
+import '../models/llm/base_llm.dart';
 import '../models/skill/invoked_skill_context.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../models/skill/skill_read_receipt.dart';
@@ -1403,6 +1404,8 @@ class TurnHarness {
 
   bool _isPlannerFailure(ModelTurnDecision decision) =>
       decision.diagnosticCode == 'planner_request_failed' ||
+      decision.diagnosticCode ==
+          PlannerOutputTruncatedException.diagnosticCode ||
       decision.diagnosticCode == 'planner_unsupported_tool' ||
       decision.diagnosticCode == ToolFailureGuard.terminalCode;
 
