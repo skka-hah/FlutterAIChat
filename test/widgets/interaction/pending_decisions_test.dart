@@ -149,6 +149,113 @@ void main() {
     expect(recorder.actions, isEmpty);
   });
 
+  testWidgets('dragging the header locks approval until the spring settles',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester);
+    final top = tester.getTopLeft(panel).dy;
+    final header = tester.getCenter(find.byTooltip('收起待处理事项'));
+    final gesture = await tester.startGesture(header - const Offset(80, 0));
+    await gesture.moveBy(const Offset(0, 26));
+    await tester.pump();
+    expect(tester.getTopLeft(panel).dy, closeTo(top + 26, .1));
+    final approve = find.text('仅本次允许');
+    await tester.tapAt(tester.getCenter(approve));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.getTopLeft(panel).dy, inExclusiveRange(top, top + 26));
+    await tester.tapAt(tester.getCenter(approve));
+    await tester.pumpAndSettle();
+    expect(recorder.actions, isEmpty);
+    expect(tester.getTopLeft(panel).dy, top);
+    await tester.tap(approve);
+    expect(recorder.actions, ['allow-once']);
+  });
+
+  testWidgets('system back dismisses without submitting an approval',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 25));
+    expect(panel, findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('仅本次允许')));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(open, findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('an approval press held before dragging cannot commit on release',
+      (tester) async {
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await mount(tester);
+    final press =
+        await tester.startGesture(tester.getCenter(find.text('仅本次允许')));
+    final header = tester.getCenter(find.byTooltip('收起待处理事项'));
+    final gesture = await tester.startGesture(header - const Offset(80, 0));
+    await gesture.moveBy(const Offset(0, 24));
+    await tester.pump();
+    await press.up();
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('an old exit cannot hide the next request or conversation',
+      (tester) async {
+    await mount(tester);
+    await tester.tap(find.byTooltip('收起待处理事项'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(panel, findsOneWidget);
+    container
+        .read(chatBackendPendingInteractionsForSessionProvider(1).notifier)
+        .state = const [_approval];
+    await tester.pumpAndSettle();
+    expect(find.text('仅本次允许').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('收起待处理事项'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    final group = container.read(currentGroupProvider.notifier);
+    group.state = ChatGroup(id: 2, title: '另一会话');
+    await tester.pump();
+    expect(panel, findsNothing);
+    group.state = ChatGroup(id: 1, backendId: 'dsh', title: '路线');
+    await tester.pumpAndSettle();
+    expect(find.text('仅本次允许').hitTestable(), findsOneWidget);
+    expect(recorder.actions, isEmpty);
+  });
+
+  testWidgets('browsing shows only the new page from its own direction',
+      (tester) async {
+    await mount(tester);
+    await tester.tap(find.byTooltip('查看下一项'));
+    await tester.pump();
+    final next = find.text('什么时候出发？');
+    final fromRight = tester.getTopLeft(next).dx;
+    expect(find.text('更想沿着哪种街道走？'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(fromRight, greaterThan(tester.getTopLeft(next).dx));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    final previous = find.text('更想沿着哪种街道走？');
+    final fromLeft = tester.getTopLeft(previous).dx;
+    expect(next, findsNothing);
+    await tester.pumpAndSettle();
+    expect(fromLeft, lessThan(tester.getTopLeft(previous).dx));
+    expect(recorder.actions, isEmpty);
+  });
+
   testWidgets('a new approval opens after the user finishes editing a draft', (
     tester,
   ) async {

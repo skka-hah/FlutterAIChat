@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/chat_backend_interaction_bottom_bar.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
@@ -180,7 +181,8 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
   }
 
   double _horizontalTravel = 0;
-  double _verticalTravel = 0;
+  int? _lastPage;
+  int _direction = 0;
 
   void _collapse() {
     _focusNode.unfocus();
@@ -220,7 +222,10 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final visible = ref.watch(pendingDecisionExpandedProvider);
     final batches = ref.watch(pendingDecisionBatchesProvider);
     _offered.retainAll(batches.map((batch) => batch.key));
-    if (!visible) _automaticOpen = false;
+    if (!visible) {
+      _automaticOpen = false;
+      _lastPage = null;
+    }
     if (batches.isEmpty) return const SizedBox.expand();
     if (!visible) {
       if (ModalRoute.isCurrentOf(context) == false ||
@@ -253,6 +258,10 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final page = batches
         .takeWhile((b) => b != batch)
         .fold<int>(withinBatch, (sum, b) => sum + b.count);
+    if (page != _lastPage) {
+      _direction = _lastPage == null ? 0 : page.compareTo(_lastPage!);
+      _lastPage = page;
+    }
     final previous = page > 0 ? () => _browse(batches, page - 1) : null;
     final next = page < total - 1 ? () => _browse(batches, page + 1) : null;
     final spec = context.appThemeSpec;
@@ -263,202 +272,215 @@ class _PendingDecisionPanelState extends ConsumerState<PendingDecisionPanel> {
     final primaryFocus = FocusManager.instance.primaryFocus;
     // Reconnecting may reuse the same display key. The controller accepts
     // only the live reference, so never carry a busy state to a replacement.
-    final request = (
-      groupId,
-      batch.key,
-      batch.backend?.reference,
-      batch.confirmation?.invocation.stepId
-    );
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onVerticalDragStart: (_) => _verticalTravel = 0,
-          onVerticalDragUpdate: (details) =>
-              _verticalTravel += details.delta.dy,
-          onVerticalDragEnd: (details) {
-            if (_verticalTravel > 36 || (details.primaryVelocity ?? 0) > 300) {
-              _collapse();
-            }
-          },
-          child: _DecisionNavigation(
+    Object identity(PendingDecisionBatch item) => (
+          groupId,
+          item.key,
+          item.backend?.reference,
+          item.confirmation?.invocation.stepId
+        );
+    final request = identity(batch);
+    final body = _body(batch, _submissionFor(request));
+    Widget buildPanel(BuildContext context, Widget Function(Widget) handle,
+        VoidCallback collapse, bool moving) {
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          handle(_DecisionNavigation(
             page: page,
             total: total,
             previous: previous,
             next: next,
-            collapse: _collapse,
-          ),
-        ),
-        Flexible(
-          child: SingleChildScrollView(
-            primary: false,
-            key: ValueKey((request, withinBatch)),
-            padding: EdgeInsets.only(
-              left: gap.lg,
-              right: gap.lg,
-              top: gap.xs,
-              bottom: total > 1 ? 0 : gap.xs,
-            ),
-            child: TweenAnimationBuilder<double>(
-              duration: duration,
-              curve: motion.easeOut,
-              tween: Tween(begin: 0, end: 1),
-              builder: (context, value, child) => Transform.translate(
-                offset: Offset(0, gap.xs * (1 - value)),
-                // A second tap on the previous item must never confirm a
-                // permission that is still fading into view.
-                child: IgnorePointer(
-                  ignoring: value < 1,
-                  child: ExcludeFocus(
-                    excluding: value < 1,
-                    child: Opacity(opacity: value, child: child),
-                  ),
-                ),
+            collapse: collapse,
+          )),
+          Flexible(
+            child: SingleChildScrollView(
+              primary: false,
+              key: ValueKey((request, withinBatch)),
+              padding: EdgeInsets.only(
+                left: gap.lg,
+                right: gap.lg,
+                top: gap.xs,
+                bottom: total > 1 ? 0 : gap.xs,
               ),
-              child: _body(batch, _submissionFor(request)),
-            ),
-          ),
-        ),
-        if (total > 1) ...[
-          SizedBox(height: gap.xs),
-          SizedBox(
-            width: 76,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                shape: const StadiumBorder(),
-                color: spec.structuredSurface,
-              ),
-              child: AnimatedAlign(
-                alignment: Alignment(page * 2 / (total - 1) - 1, 0),
+              child: TweenAnimationBuilder<double>(
                 duration: duration,
                 curve: motion.easeOut,
-                child: Container(
-                  width: (76 / total).clamp(6, 38),
-                  height: 3,
-                  decoration: ShapeDecoration(
-                    shape: const StadiumBorder(),
-                    color: spec.workflowWarning,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-        SizedBox(height: gap.lg),
-      ],
-    );
-
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: corners,
-        boxShadow: [
-          BoxShadow(
-            color: spec.primaryText.withValues(alpha: .12),
-            blurRadius: gap.xl,
-            offset: Offset(0, gap.xxs),
-          ),
-        ],
-      ),
-      child: Material(
-        key: const ValueKey('pending-decision-panel'),
-        color: spec.paper,
-        shape: RoundedRectangleBorder(
-          borderRadius: corners,
-          side: BorderSide(color: spec.divider),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Focus(
-          autofocus: !_automaticOpen ||
-              primaryFocus == null ||
-              primaryFocus is FocusScopeNode,
-          focusNode: _focusNode,
-          onKeyEvent: (node, event) {
-            if (event is! KeyDownEvent) return KeyEventResult.ignored;
-            if (event.logicalKey == LogicalKeyboardKey.escape) {
-              _collapse();
-              return KeyEventResult.handled;
-            }
-            // Editing a free response owns keyboard caret movement.
-            if (!node.hasPrimaryFocus &&
-                FocusManager.instance.primaryFocus?.context
-                        ?.findAncestorWidgetOfExactType<EditableText>() !=
-                    null) {
-              return KeyEventResult.ignored;
-            }
-            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-              previous?.call();
-            } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-              next?.call();
-            } else {
-              return KeyEventResult.ignored;
-            }
-            return KeyEventResult.handled;
-          },
-          child: content,
-        ),
-      ),
-    );
-
-    _measure();
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped) _collapse();
-      },
-      child: SafeArea(
-        minimum: EdgeInsets.all(gap.sm),
-        child: LayoutBuilder(builder: (context, constraints) {
-          final maxHeight = constraints.maxHeight;
-          return Align(
-            alignment: Alignment.bottomCenter,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 550,
-                maxHeight: maxHeight > 450 ? maxHeight * .78 : maxHeight,
-              ),
-              child: NotificationListener<SizeChangedLayoutNotification>(
-                onNotification: (notification) {
-                  _measure();
-                  return false;
-                },
-                child: SizeChangedLayoutNotifier(
-                  key: _panel,
-                  child: TweenAnimationBuilder<double>(
-                    duration: duration,
-                    curve: motion.easeOut,
-                    tween: Tween(begin: 0, end: 1),
-                    builder: (context, value, child) => Opacity(
-                      opacity: value,
-                      child: Transform.translate(
-                        offset: Offset(0, gap.xl * (1 - value)),
-                        child: child,
+                tween: Tween(begin: 0, end: 1),
+                builder: (context, value, child) => Transform.translate(
+                  offset: Offset(_direction * gap.md * (1 - value), 0),
+                  // A second tap on the previous item must never confirm a
+                  // permission that is still fading into view.
+                  child: AbsorbPointer(
+                    absorbing: moving || value < 1,
+                    child: ExcludeFocus(
+                      excluding: moving || value < 1,
+                      child: ExcludeSemantics(
+                        excluding: moving || value < 1,
+                        child: Opacity(opacity: value, child: child),
                       ),
                     ),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onHorizontalDragStart: (_) => _horizontalTravel = 0,
-                      onHorizontalDragUpdate: (event) =>
-                          _horizontalTravel += event.delta.dx,
-                      onHorizontalDragEnd: (event) {
-                        final dx = _horizontalTravel;
-                        final velocity = event.primaryVelocity ?? 0;
-                        if (dx.abs() < 40 && velocity.abs() < 320) return;
-                        if ((dx.abs() >= 40 ? dx : velocity) < 0) {
-                          next?.call();
-                        } else {
-                          previous?.call();
-                        }
-                      },
-                      child: surface,
+                  ),
+                ),
+                child: body,
+              ),
+            ),
+          ),
+          if (total > 1) ...[
+            SizedBox(height: gap.xs),
+            SizedBox(
+              width: 76,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  shape: const StadiumBorder(),
+                  color: spec.structuredSurface,
+                ),
+                child: AnimatedAlign(
+                  alignment: Alignment(page * 2 / (total - 1) - 1, 0),
+                  duration: duration,
+                  curve: motion.easeOut,
+                  child: Container(
+                    width: (76 / total).clamp(6, 38),
+                    height: 3,
+                    decoration: ShapeDecoration(
+                      shape: const StadiumBorder(),
+                      color: spec.workflowWarning,
                     ),
                   ),
                 ),
               ),
             ),
-          );
-        }),
-      ),
+          ],
+          SizedBox(height: gap.lg),
+        ],
+      );
+
+      final surface = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: corners,
+          boxShadow: [
+            BoxShadow(
+              color: spec.primaryText.withValues(alpha: .12),
+              blurRadius: gap.xl,
+              offset: Offset(0, gap.xxs),
+            ),
+          ],
+        ),
+        child: Material(
+          key: const ValueKey('pending-decision-panel'),
+          color: spec.paper,
+          shape: RoundedRectangleBorder(
+            borderRadius: corners,
+            side: BorderSide(color: spec.divider),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Focus(
+            autofocus: !_automaticOpen ||
+                primaryFocus == null ||
+                primaryFocus is FocusScopeNode,
+            focusNode: _focusNode,
+            onKeyEvent: (node, event) {
+              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              if (moving) return KeyEventResult.handled;
+              if (event.logicalKey == LogicalKeyboardKey.escape) {
+                collapse();
+                return KeyEventResult.handled;
+              }
+              // Editing a free response owns keyboard caret movement.
+              if (!node.hasPrimaryFocus &&
+                  FocusManager.instance.primaryFocus?.context
+                          ?.findAncestorWidgetOfExactType<EditableText>() !=
+                      null) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                previous?.call();
+              } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                next?.call();
+              } else {
+                return KeyEventResult.ignored;
+              }
+              return KeyEventResult.handled;
+            },
+            child: content,
+          ),
+        ),
+      );
+
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) collapse();
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => _horizontalTravel = 0,
+          onHorizontalDragUpdate: (event) =>
+              _horizontalTravel += event.delta.dx,
+          onHorizontalDragEnd: (event) {
+            if (moving) return;
+            final dx = _horizontalTravel;
+            final velocity = event.primaryVelocity ?? 0;
+            if (dx.abs() < 40 && velocity.abs() < 320) return;
+            if ((dx.abs() >= 40 ? dx : velocity) < 0) {
+              next?.call();
+            } else {
+              previous?.call();
+            }
+          },
+          child: surface,
+        ),
+      );
+    }
+
+    _measure();
+    return SafeArea(
+      minimum: EdgeInsets.all(gap.sm),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final maxHeight = constraints.maxHeight;
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 550,
+              maxHeight: maxHeight > 450 ? maxHeight * .78 : maxHeight,
+            ),
+            child: NotificationListener<SizeChangedLayoutNotification>(
+              onNotification: (notification) {
+                _measure();
+                return false;
+              },
+              child: SizeChangedLayoutNotifier(
+                key: _panel,
+                child: TweenAnimationBuilder<double>(
+                  duration: duration,
+                  curve: motion.easeOut,
+                  tween: Tween(begin: 0, end: 1),
+                  builder: (context, value, child) => Opacity(
+                    opacity: value,
+                    child: Transform.translate(
+                      offset: Offset(0, gap.xl * (1 - value)),
+                      child: child,
+                    ),
+                  ),
+                  child: AppDragToCollapse(
+                    key: ValueKey(request),
+                    builder: buildPanel,
+                    onCollapsed: () {
+                      if (ref.read(currentGroupProvider)?.id == groupId &&
+                          ref.read(pendingDecisionExpandedProvider) &&
+                          ref
+                              .read(pendingDecisionBatchesProvider)
+                              .any((item) => identity(item) == request)) {
+                        _collapse();
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
 
