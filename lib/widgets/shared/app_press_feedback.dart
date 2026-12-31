@@ -25,6 +25,7 @@ class AppPressFeedback extends StatefulWidget {
     this.shape,
     this.tintColor,
     this.tintSize,
+    this.tintInsets,
     this.longPressOnly = false,
   });
 
@@ -61,6 +62,10 @@ class AppPressFeedback extends StatefulWidget {
   /// Centered visible extent of the control when it is smaller than its
   /// touch target, such as a 36px disc inside a 44px button.
   final Size? tintSize;
+
+  /// Space between the touch target and the visible control, such as the
+  /// vertical padding Material adds to reach a 48px target.
+  final EdgeInsets? tintInsets;
 
   /// For targets whose only action is a long press, such as a message
   /// bubble. The tint waits for the press timeout so scrolling past the
@@ -209,6 +214,7 @@ class _AppPressFeedbackState extends State<AppPressFeedback>
                 .withValues(alpha: AppPressFeedback.tintOpacity),
             textDirection: Directionality.maybeOf(context),
             size: widget.tintSize,
+            insets: widget.tintInsets,
           ),
           child: widget.child,
         ),
@@ -224,6 +230,7 @@ class _TintPainter extends CustomPainter {
     required this.color,
     required this.textDirection,
     this.size,
+    this.insets,
   }) : super(repaint: progress);
 
   final Animation<double> progress;
@@ -231,13 +238,14 @@ class _TintPainter extends CustomPainter {
   final Color color;
   final TextDirection? textDirection;
   final Size? size;
+  final EdgeInsets? insets;
 
   @override
   void paint(Canvas canvas, Size bounds) {
     final t = progress.value;
     if (t <= 0) return;
     final rect = size == null
-        ? Offset.zero & bounds
+        ? insets?.deflateRect(Offset.zero & bounds) ?? Offset.zero & bounds
         : Rect.fromCenter(
             center: bounds.center(Offset.zero),
             width: size!.width,
@@ -254,5 +262,6 @@ class _TintPainter extends CustomPainter {
       oldDelegate.color != color ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.size != size ||
+      oldDelegate.insets != insets ||
       oldDelegate.progress != progress;
 }

@@ -287,6 +287,8 @@ class _SuggestionChip extends StatelessWidget {
     final spec = Theme.of(context).extension<AppThemeSpec>()!;
     return AppPressFeedback(
       shape: const StadiumBorder(),
+      // The padded tap target adds 6 above and below the 36px chip.
+      tintInsets: const EdgeInsets.symmetric(vertical: 6),
       child: TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(
