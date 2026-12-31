@@ -1,4 +1,3 @@
-import '../artifact/artifact_guideline_contract_builder.dart';
 import '../artifact/artifact_host_style_builder.dart';
 
 /// Application design decisions and optional patterns exposed only on request.
@@ -9,11 +8,10 @@ abstract final class ApplicationUiGuide {
 
   /// Judge the design by what a person can see and do in real use.
   static const layout = [
-    ArtifactGuidelineContractBuilder.compositionGuide,
-    'Follow the user’s language, style and circumstances. In utility mode treat the native title bar as part of the design; in immersive mode let the canvas or stage fill 100dvh, respect var(--app-safe-top/right/bottom/left), and leave the top-right floating capsule zone unobstructed. Begin with the useful content or action.',
-    'Let the task shape the composition. Emphasize an outcome with expressive type or a precise drawing. Align peers for comparison. For direct manipulation or gameplay, make the subject itself the working surface. Use custom layouts where they communicate better.',
-    'Group by proximity. Keep labels and units near their values. Use quieter type for context and align changing numbers. Use a surface boundary only where it separates distinct work.',
-    'Keep the frequent path direct. Where a row of actions would crowd out the content, reveal occasional actions on selection or in an editor. Make required actions discoverable by touch without hover.',
+    'Design the first view around what the user came to see or do. Make that content distinctive with scale, precise detail and aligned whitespace. Skip repeated titles, explanatory filler and stacks of equal cards.',
+    'Style boundary: in utility mode, default to the host surface, typography and --app-artifact-* theme tokens so tools blend with light/dark mode; custom domain styling is welcome when the task or user calls for it. In immersive mode (games, 3D worlds, creative canvases, simulations), choose any visual art direction, palette, atmosphere, lighting and custom HUD that best serves the experience instead of forcing a form look.',
+    'Follow the user’s language and circumstances. In utility mode treat the native title bar as part of the design; in immersive mode let the canvas or stage fill 100dvh, respect var(--app-safe-top/right/bottom/left), and keep interactive HUD controls clear of the top-right floating capsule zone.',
+    'Let the task shape the composition. For direct manipulation or gameplay, make the subject itself the working surface. Keep required actions discoverable by touch without hover, and reveal secondary actions on demand.',
   ];
 
   /// Small independent examples use the same classes as the actual WebView.
@@ -31,13 +29,12 @@ Zero-specificity offline utility classes are also available (flex, grid, grid-co
 
   /// Host features that matter on a touch screen.
   static const rendering = [
-    ArtifactGuidelineContractBuilder.controlGuide,
-    'Use theme colors via var(--app-artifact-text-primary), --app-artifact-text-secondary, --app-artifact-surface, --app-artifact-border-subtle and --app-artifact-chart-1 through -5. Pair --app-artifact-action with --app-artifact-on-action. Check contrast on the actual background.',
-    'Label fields, preserve focus and keep targets at least ${_target}px across. Allow for the keyboard. Keep labels, controls and feedback in sync with the current state. For transitions window.artifactMotion(ms, paint, done) passes eased progress to paint and honors reduced motion.',
+    'Built-in controls (button data-variant="primary"|"quiet"|"icon", native inputs, sliders) and host tokens (var(--app-artifact-text-primary), --app-artifact-text-secondary, --app-artifact-surface, --app-artifact-border-subtle, --app-artifact-action, --app-artifact-on-action, --app-artifact-chart-1..-5) are ready defaults for utility apps. In immersive or custom-themed apps, feel free to define your own palette, materials and custom controls while keeping text readable against its actual background.',
+    'Label fields, preserve focus and keep touch targets at least ${_target}px across. Allow for the keyboard in input screens and keep controls responsive in both portrait and landscape. Honor data-artifact-reduced-motion (or use window.artifactMotion(ms, paint, done)).',
     'For games and simulations, synthesize tactile sound effects offline with Web Audio API (unlock AudioContext inside a user gesture), offload heavy AI/physics to offline Blob Web Workers (worker-src blob:), and pair actions with artifact.haptics.impact/selection/notification.',
   ];
 
   /// Close the projected guide with a concrete check at the point of use.
   static const review =
-      'Before writing, picture a typical phone (about 390px wide, ${390 - 2 * _inset}px of content). Trace the first render with the user’s actual inputs, a repeated action and a return visit. Check the same data fields drive display, interaction and saved state. Simplify anything competing with the work.';
+      'Before writing, picture the real phone viewport (about 390px wide in portrait, or full landscape stage when locked) with real inputs. Trace the first render, a repeated action and a return visit. Check the same data fields drive display, interaction and saved state, and keep the primary canvas or task front and center.';
 }
