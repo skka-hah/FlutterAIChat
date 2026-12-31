@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
+import '../shared/app_pressable.dart';
 
 enum ReasoningSectionVariant {
   toolUseInline,
@@ -79,7 +80,7 @@ class _ReasoningSectionState extends State<ReasoningSection> {
           Semantics(
               button: true,
               expanded: expanded,
-              child: InkWell(
+              child: AppPressable(
                 borderRadius: BorderRadius.circular(colors.core.radius.sm),
                 onTap: () {
                   setState(() => _isExpanded = !_isExpanded);

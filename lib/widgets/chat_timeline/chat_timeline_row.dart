@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/presentation/turn_sources.dart';
 import '../chat_document_attachment.dart';
+import '../shared/app_press_feedback.dart';
 import 'answer_application_link.dart';
 import 'chat_timeline_item.dart';
 import 'process_group.dart';
@@ -191,7 +192,10 @@ class ChatTimelineRow extends ConsumerWidget {
             ChatMessageImageAttachments(attachments: photos),
           if (message.text.trim().isNotEmpty) ...[
             if (message.attachments.isNotEmpty) SizedBox(height: gap.xs),
-            UserAnchorBubble(text: message.text, originLabel: originLabel),
+            UserAnchorBubble(
+                text: message.text,
+                originLabel: originLabel,
+                longPressFeedback: true),
           ],
         ]),
       ),
@@ -328,14 +332,19 @@ class ChatTimelineRow extends ConsumerWidget {
           blockWidget = AskUserQuestionResultCard(message: sourceMessage!);
           break;
         }
-        blockWidget = GestureDetector(
-          onLongPressStart: sourceMessage == null
-              ? null
-              : (event) =>
-                  onLongPressMessage(sourceMessage, event.globalPosition),
-          child: StructuredOutputBlock(
-            title: block.title ?? 'Structured Output',
-            fields: _extractStructuredFields(block),
+        blockWidget = AppPressFeedback(
+          enabled: sourceMessage != null,
+          pressedScale: 1,
+          longPressOnly: true,
+          child: GestureDetector(
+            onLongPressStart: sourceMessage == null
+                ? null
+                : (event) =>
+                    onLongPressMessage(sourceMessage, event.globalPosition),
+            child: StructuredOutputBlock(
+              title: block.title ?? 'Structured Output',
+              fields: _extractStructuredFields(block),
+            ),
           ),
         );
         break;

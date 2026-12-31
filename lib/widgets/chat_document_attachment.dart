@@ -8,6 +8,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../theme/app_typography.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_press_feedback.dart';
 
 /// Present the same selectable text in the composer, history and file list.
 Future<void> showConversationTextPreview(BuildContext context,
@@ -93,41 +94,48 @@ class ChatDocumentAttachment extends StatelessWidget {
       color: theme.userBubbleSurface,
       borderRadius: BorderRadius.circular(theme.core.radius.md),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => showDocumentExcerpt(context, attachment, draft: compact),
-        child: Padding(
-          padding: EdgeInsetsDirectional.fromSTEB(
-              inset, inset, compact ? _removeSlot : inset, inset),
-          child: Row(
-            mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
-            children: [
-              Icon(CupertinoIcons.doc_text,
-                  size: compact ? _iconSize : 20, color: theme.secondaryText),
-              SizedBox(width: gap.xs),
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(attachment.fileName,
-                        style: context.uiType(compact ? _titleSize : 14,
-                            weight: FontWeight.w500),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1),
-                    Text(subtitle,
-                        style: context.uiType(compact ? _detailSize : 12,
-                            color: attachment.documentTruncated
-                                ? theme.workflowWarning
-                                : theme.secondaryText),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                  ],
-                ),
+      child: AppPressFeedback(
+          pressedScale: 1,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(theme.core.radius.md)),
+          child: InkWell(
+            highlightColor: Colors.transparent,
+            onTap: () =>
+                showDocumentExcerpt(context, attachment, draft: compact),
+            child: Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                  inset, inset, compact ? _removeSlot : inset, inset),
+              child: Row(
+                mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
+                children: [
+                  Icon(CupertinoIcons.doc_text,
+                      size: compact ? _iconSize : 20,
+                      color: theme.secondaryText),
+                  SizedBox(width: gap.xs),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(attachment.fileName,
+                            style: context.uiType(compact ? _titleSize : 14,
+                                weight: FontWeight.w500),
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1),
+                        Text(subtitle,
+                            style: context.uiType(compact ? _detailSize : 12,
+                                color: attachment.documentTruncated
+                                    ? theme.workflowWarning
+                                    : theme.secondaryText),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
-      ),
+            ),
+          )),
     );
     if (compact) {
       return SizedBox.fromSize(size: composerSize(context), child: tile);

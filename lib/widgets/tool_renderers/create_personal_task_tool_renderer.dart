@@ -14,6 +14,7 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../personal_task/personal_task_edit_sheet.dart';
 import '../shared/app_bottom_sheet.dart';
+import '../shared/app_press_feedback.dart';
 
 /// Delivers a scheduled task as a standalone receipt in the chat timeline.
 class CreatePersonalTaskToolUiRenderer extends ToolUiRenderer
@@ -187,44 +188,51 @@ class _TaskReceiptCardState extends ConsumerState<_TaskReceiptCard> {
       child: Semantics(
         button: canOpen,
         hint: canOpen ? '查看个人任务详情' : null,
-        child: InkWell(
-          onTap: canOpen ? () => _showDetails(origin) : null,
-          customBorder: shape,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Padding(
-              padding:
-                  EdgeInsets.symmetric(vertical: gap.sm, horizontal: gap.md),
-              child: Row(
-                spacing: gap.sm,
-                children: [
-                  Icon(Icons.event_available_outlined,
-                      size: 20, color: spec.secondaryText),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: gap.xxs,
-                      children: [
-                        Text(task?.title ?? widget.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.uiType(15, weight: FontWeight.w600)),
-                        Text(
-                          '$status · ${personalTaskDayLabel(date)} ${personalTaskClockLabel(date)}',
-                          style: context.uiType(13, color: spec.secondaryText),
+        child: AppPressFeedback(
+            pressedScale: 1,
+            enabled: canOpen,
+            shape: shape,
+            child: InkWell(
+              highlightColor: Colors.transparent,
+              onTap: canOpen ? () => _showDetails(origin) : null,
+              customBorder: shape,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      vertical: gap.sm, horizontal: gap.md),
+                  child: Row(
+                    spacing: gap.sm,
+                    children: [
+                      Icon(Icons.event_available_outlined,
+                          size: 20, color: spec.secondaryText),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: gap.xxs,
+                          children: [
+                            Text(task?.title ?? widget.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiType(15,
+                                    weight: FontWeight.w600)),
+                            Text(
+                              '$status · ${personalTaskDayLabel(date)} ${personalTaskClockLabel(date)}',
+                              style:
+                                  context.uiType(13, color: spec.secondaryText),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                      if (canOpen)
+                        Icon(Icons.chevron_right_rounded,
+                            size: 18, color: spec.secondaryText),
+                    ],
                   ),
-                  if (canOpen)
-                    Icon(Icons.chevron_right_rounded,
-                        size: 18, color: spec.secondaryText),
-                ],
+                ),
               ),
-            ),
-          ),
-        ),
+            )),
       ),
     );
   }

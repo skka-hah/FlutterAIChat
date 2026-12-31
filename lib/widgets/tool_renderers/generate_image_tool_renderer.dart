@@ -12,6 +12,7 @@ import '../../theme/app_control_style.dart';
 import '../animations/action_mark.dart';
 import '../chat_message_image_attachments.dart';
 import 'research_tool_card_shell.dart';
+import '../shared/app_press_feedback.dart';
 
 class GenerateImageToolWorkflowCard extends StatelessWidget {
   const GenerateImageToolWorkflowCard({
@@ -156,54 +157,60 @@ class _GenerationCanvas extends StatelessWidget {
             color: spec.userBubbleSurface,
             borderRadius: BorderRadius.circular(spec.core.radius.lg),
             clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onTap,
-              child: Stack(alignment: Alignment.center, children: [
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        colors: [
-                          spec.workflowRunning.withValues(alpha: .12),
-                          spec.paper.withValues(alpha: .12),
-                        ],
-                      ),
-                    ),
-                    child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: gap.xl),
-                        child: ActionMark(
-                          glyph: loading
-                              ? ActionGlyph.imageSearch
-                              : ActionGlyph.imageGeneration,
-                          running: true,
-                          size: 40,
+            child: AppPressFeedback(
+                pressedScale: 1,
+                enabled: onTap != null,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(spec.core.radius.lg)),
+                child: InkWell(
+                  highlightColor: Colors.transparent,
+                  onTap: onTap,
+                  child: Stack(alignment: Alignment.center, children: [
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            colors: [
+                              spec.workflowRunning.withValues(alpha: .12),
+                              spec.paper.withValues(alpha: .12),
+                            ],
+                          ),
+                        ),
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: gap.xl),
+                            child: ActionMark(
+                              glyph: loading
+                                  ? ActionGlyph.imageSearch
+                                  : ActionGlyph.imageGeneration,
+                              running: true,
+                              size: 40,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(top: gap.xl * 2),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Flexible(
-                        child: Text(loading ? '正在载入' : '正在绘制',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style:
-                                context.uiType(13, color: spec.secondaryText))),
-                    if (onTap != null)
-                      AnimatedRotation(
-                        turns: expanded ? .5 : 0,
-                        duration: context.motionDuration(motion.quick),
-                        curve: motion.easeOut,
-                        child: Icon(Icons.keyboard_arrow_down_rounded,
-                            size: 16, color: spec.secondaryText),
-                      ),
+                    Padding(
+                      padding: EdgeInsets.only(top: gap.xl * 2),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(
+                            child: Text(loading ? '正在载入' : '正在绘制',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiType(13,
+                                    color: spec.secondaryText))),
+                        if (onTap != null)
+                          AnimatedRotation(
+                            turns: expanded ? .5 : 0,
+                            duration: context.motionDuration(motion.quick),
+                            curve: motion.easeOut,
+                            child: Icon(Icons.keyboard_arrow_down_rounded,
+                                size: 16, color: spec.secondaryText),
+                          ),
+                      ]),
+                    ),
                   ]),
-                ),
-              ]),
-            ),
+                )),
           ),
         ),
       ),

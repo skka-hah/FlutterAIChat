@@ -56,6 +56,7 @@ class _AnswerSourcesMenuState extends State<AnswerSourcesMenu> {
     // Leave room for copy, read aloud and quote on compact phones.
     final hosts = sites.keys.take(screen.width < 360 ? 2 : 3).toList();
     return AppPressFeedback(
+      shape: const StadiumBorder(),
       child: IconButton(
         focusNode: _trigger,
         tooltip: '查看来源（${sources.length} 个）',
@@ -64,7 +65,8 @@ class _AnswerSourcesMenuState extends State<AnswerSourcesMenu> {
           minimumSize: const Size.square(44),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           shape: const StadiumBorder(),
-        ),
+        ).copyWith(
+            overlayColor: AppPressFeedback.inklessOverlay(spec.primaryText)),
         icon: Row(mainAxisSize: MainAxisSize.min, children: [
           SizedBox(
             width: 22 + (hosts.length - 1) * 17,

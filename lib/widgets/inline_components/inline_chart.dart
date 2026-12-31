@@ -5,6 +5,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
+import '../shared/app_pressable.dart';
 
 /// A bounded series with shared labels, readouts and gesture behavior.
 class InlineChart extends StatelessWidget {
@@ -138,9 +139,9 @@ class InlineChart extends StatelessWidget {
     Widget selectable(int i, Widget child) => Semantics(
         button: true,
         selected: i == index,
-        child: InkWell(
+        child: AppPressable(
             borderRadius: radius,
-            highlightColor: colors.series1.withValues(alpha: .1),
+            tintColor: colors.series1,
             onTap: () => onSelect(i),
             child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 44),

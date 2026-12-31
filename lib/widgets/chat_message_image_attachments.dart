@@ -6,6 +6,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_spec.dart';
 import 'chat_attachment_image_content.dart';
 import 'chat_attachment_image_preview_dialog.dart';
+import 'shared/app_press_feedback.dart';
 
 /// One reading unit for an ordered set of photos, without nested scrolling.
 class ChatMessageImageAttachments extends StatelessWidget {
@@ -67,28 +68,34 @@ class ChatMessageImageAttachments extends StatelessWidget {
                 children: [
                   Hero(tag: '$origin-${item.localId}', child: image),
                   Positioned.fill(
-                    child: Material(
-                      color: more ? Colors.black54 : Colors.transparent,
-                      child: InkWell(
-                        focusColor: spec.workflowRunning.withValues(alpha: .28),
-                        onTap: () => showChatAttachmentImagePreview(
-                            context, attachments,
-                            index: i,
-                            origin: origin,
-                            generationDetails: generationDetails),
-                        child: more
-                            ? Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: ExcludeSemantics(
-                                    child: Text('+${total - 4}',
-                                        style: context.uiType(20,
-                                            color: Colors.white,
-                                            weight: FontWeight.w600)),
+                    child: AppPressFeedback(
+                      pressedScale: 1,
+                      shape: const RoundedRectangleBorder(),
+                      child: Material(
+                        color: more ? Colors.black54 : Colors.transparent,
+                        child: InkWell(
+                          highlightColor: Colors.transparent,
+                          focusColor:
+                              spec.workflowRunning.withValues(alpha: .28),
+                          onTap: () => showChatAttachmentImagePreview(
+                              context, attachments,
+                              index: i,
+                              origin: origin,
+                              generationDetails: generationDetails),
+                          child: more
+                              ? Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: ExcludeSemantics(
+                                      child: Text('+${total - 4}',
+                                          style: context.uiType(20,
+                                              color: Colors.white,
+                                              weight: FontWeight.w600)),
+                                    ),
                                   ),
-                                ),
-                              )
-                            : null,
+                                )
+                              : null,
+                        ),
                       ),
                     ),
                   ),

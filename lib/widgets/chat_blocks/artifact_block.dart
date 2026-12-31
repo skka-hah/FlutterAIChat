@@ -13,6 +13,7 @@ import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../shared/app_press_feedback.dart';
 
 final Map<String, GlobalKey> _artifactPreviewSurfaceKeys =
     <String, GlobalKey>{};
@@ -92,18 +93,23 @@ class ArtifactBlock extends StatelessWidget {
                 ),
                 SizedBox(width: spacing.xs),
                 Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onLongPress: onLongPressTitle,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Text(
-                          artifact.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.sectionTitle,
+                  child: AppPressFeedback(
+                    enabled: onLongPressTitle != null,
+                    pressedScale: 1,
+                    longPressOnly: true,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onLongPress: onLongPressTitle,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(
+                            artifact.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.sectionTitle,
+                          ),
                         ),
                       ),
                     ),
@@ -254,66 +260,74 @@ class _ApplicationCard extends ConsumerWidget {
           color: compact ? Colors.transparent : spec.toolWorkflowSurface,
           borderRadius: BorderRadius.circular(spec.core.radius.md),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onLongPress: onLongPress,
-            onTap: onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Padding(
-                padding: EdgeInsets.all(compact ? gap.xs : gap.md),
-                child: Row(
-                  children: [
-                    if (checking)
-                      const ActionMark(
-                          glyph: ActionGlyph.history, running: true, size: 24)
-                    else
-                      Icon(Icons.widgets_outlined,
-                          size: 24,
-                          color: compact
-                              ? spec.secondaryText
-                              : spec.workflowRunning),
-                    SizedBox(width: gap.md),
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(application.title,
-                              maxLines: compact ? 1 : 2,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  context.uiType(16, weight: FontWeight.w600)),
-                          if (status != null) ...[
-                            SizedBox(height: gap.xxs),
-                            Text(status,
-                                style: context.uiType(13,
-                                    color: spec.secondaryText)),
-                          ],
-                          if (!compact &&
-                              description != null &&
-                              description.isNotEmpty) ...[
-                            SizedBox(height: gap.xxs),
-                            Text(description,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.uiType(13,
-                                    color: spec.secondaryText)),
-                          ],
+          child: AppPressFeedback(
+              pressedScale: 1,
+              enabled: onTap != null || onLongPress != null,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(spec.core.radius.md)),
+              child: InkWell(
+                highlightColor: Colors.transparent,
+                onLongPress: onLongPress,
+                onTap: onTap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Padding(
+                    padding: EdgeInsets.all(compact ? gap.xs : gap.md),
+                    child: Row(
+                      children: [
+                        if (checking)
+                          const ActionMark(
+                              glyph: ActionGlyph.history,
+                              running: true,
+                              size: 24)
+                        else
+                          Icon(Icons.widgets_outlined,
+                              size: 24,
+                              color: compact
+                                  ? spec.secondaryText
+                                  : spec.workflowRunning),
+                        SizedBox(width: gap.md),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(application.title,
+                                  maxLines: compact ? 1 : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.uiType(16,
+                                      weight: FontWeight.w600)),
+                              if (status != null) ...[
+                                SizedBox(height: gap.xxs),
+                                Text(status,
+                                    style: context.uiType(13,
+                                        color: spec.secondaryText)),
+                              ],
+                              if (!compact &&
+                                  description != null &&
+                                  description.isNotEmpty) ...[
+                                SizedBox(height: gap.xxs),
+                                Text(description,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.uiType(13,
+                                        color: spec.secondaryText)),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (target != null) ...[
+                          SizedBox(width: gap.xs),
+                          Icon(Icons.chevron_right_rounded,
+                              color: checking
+                                  ? Colors.transparent
+                                  : spec.secondaryText),
                         ],
-                      ),
+                      ],
                     ),
-                    if (target != null) ...[
-                      SizedBox(width: gap.xs),
-                      Icon(Icons.chevron_right_rounded,
-                          color: checking
-                              ? Colors.transparent
-                              : spec.secondaryText),
-                    ],
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ),
+              )),
         ),
       ),
     );

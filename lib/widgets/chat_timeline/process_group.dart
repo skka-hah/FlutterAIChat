@@ -15,6 +15,7 @@ import '../animations/action_mark.dart';
 import '../animations/tool_action_glyph.dart';
 import 'turn_presentation_sheet.dart';
 import 'viewport_geometry.dart';
+import '../shared/app_pressable.dart';
 
 /// One disclosure target for contiguous reasoning, plans and tool activity.
 class ProcessGroup extends ConsumerWidget {
@@ -86,8 +87,8 @@ class ProcessGroup extends ConsumerWidget {
         button: true,
         expanded: expanded,
         onLongPressHint: '切换对话过程显示模式',
-        child: InkWell(
-          key: ValueKey('process-header-$identity'),
+        child: AppPressable(
+          inkKey: ValueKey('process-header-$identity'),
           onTap: toggle,
           onLongPress: () => showTurnPresentationSheet(context, ref),
           borderRadius: BorderRadius.circular(spec.core.radius.sm),

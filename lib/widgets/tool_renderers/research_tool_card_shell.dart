@@ -9,6 +9,7 @@ import '../animations/action_mark.dart';
 import 'tool_status_badge.dart';
 import 'tool_activity_line.dart';
 import '../../theme/app_control_style.dart';
+import '../shared/app_pressable.dart';
 
 class ResearchToolCardShell extends StatelessWidget {
   const ResearchToolCardShell({
@@ -55,7 +56,7 @@ class ResearchToolCardShell extends StatelessWidget {
     final hasExpandedChild = expandedChild != null;
 
     final motion = colors.core.motion;
-    final row = InkWell(
+    final row = AppPressable(
       borderRadius: BorderRadius.circular(radius.md),
       onTap: onTap,
       child: Container(

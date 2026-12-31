@@ -45,12 +45,14 @@ class WebSourceTile extends StatelessWidget {
       link: uri != null,
       child: AppPressFeedback(
         enabled: uri != null,
-        pressedScale: .985,
+        pressedScale: 1,
+        shape: RoundedRectangleBorder(borderRadius: radius),
         child: Material(
           color: Color.lerp(spec.userBubbleSurface, spec.paper, .30)!,
           borderRadius: radius,
           child: InkWell(
             borderRadius: radius,
+            highlightColor: Colors.transparent,
             onTap: uri == null ? null : () => onOpen(uri),
             child: Padding(
               padding: EdgeInsets.all(gap.md),

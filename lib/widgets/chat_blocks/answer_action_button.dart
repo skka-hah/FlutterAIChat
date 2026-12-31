@@ -51,20 +51,23 @@ class AnswerActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.appThemeSpec;
+    final foreground = copied
+        ? colors.markdown.copySuccessAccent
+        : selected
+            ? colors.workflowRunning
+            : colors.secondaryText;
     return AppPressFeedback(
       enabled: onPressed != null,
+      shape: const CircleBorder(),
+      tintColor: foreground,
       child: IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
         style: IconButton.styleFrom(
           minimumSize: const Size.square(44),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          foregroundColor: copied
-              ? colors.markdown.copySuccessAccent
-              : selected
-                  ? colors.workflowRunning
-                  : colors.secondaryText,
-        ),
+          foregroundColor: foreground,
+        ).copyWith(overlayColor: AppPressFeedback.inklessOverlay(foreground)),
         icon: AppAnimatedIcon(
           value: activeGlyph ?? icon,
           size: iconSize,
