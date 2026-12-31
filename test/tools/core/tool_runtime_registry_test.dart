@@ -3,6 +3,7 @@ import 'package:ai_chat/models/tool/tool_argument_property.dart';
 import 'package:ai_chat/models/tool/tool_argument_schema.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/tool_executor.dart' show WebSearchOptions;
 import 'package:ai_chat/tools/handlers/create_calendar_event_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_reminder_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/fetch_webpage_tool_handler.dart';
@@ -273,6 +274,7 @@ Future<ToolResult> _noopWebSearch({
   required String query,
   int? maxResults,
   bool includeImages = false,
+  WebSearchOptions? options,
 }) async {
   return const ToolResult(
     toolName: 'web_search',

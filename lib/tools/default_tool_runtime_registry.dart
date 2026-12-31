@@ -71,11 +71,13 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     required String query,
     int? maxResults,
     bool includeImages = false,
+    WebSearchOptions? options,
   }) =>
       searchSlots.run(() => toolExecutor.executeWebSearch(
             query: query,
             maxResults: maxResults,
             includeImages: includeImages,
+            options: options,
           ));
 
   return ToolRuntimeRegistry(

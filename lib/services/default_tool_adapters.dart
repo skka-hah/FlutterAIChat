@@ -99,6 +99,7 @@ typedef ProviderWebSearcher = Future<ToolResult> Function({
   String? baseUrl,
   int? maxResults,
   bool includeImages,
+  WebSearchOptions? options,
 });
 
 /// Builds an OpenAI-compatible image generation adapter.
@@ -313,6 +314,7 @@ ProviderWebSearcher buildTavilyWebSearcher({
     String? baseUrl,
     int? maxResults,
     bool includeImages = false,
+    WebSearchOptions? options,
   }) async {
     if (canStartRequest?.call() == false) {
       return ToolResult(
@@ -357,6 +359,13 @@ ProviderWebSearcher buildTavilyWebSearcher({
           'query': query,
           'api_key': normalizedApiKey,
           'max_results': maxResults ?? 5,
+          if (options?.topic == WebSearchTopic.news) 'topic': 'news',
+          if (options?.timeRange != null)
+            'time_range': options!.timeRange!.wireValue,
+          if (options != null && options.includeDomains.isNotEmpty)
+            'include_domains': options.includeDomains,
+          if (options != null && options.excludeDomains.isNotEmpty)
+            'exclude_domains': options.excludeDomains,
           if (includeImages) 'include_images': true,
           if (includeImages) 'include_image_descriptions': true,
           if (includeImages) 'safe_search': true,

@@ -41,6 +41,10 @@ class WebSearchToolHandler extends ToolHandler {
           'query': 'string?',
           'queries': 'string[]?',
           'maxResults': 'int?',
+          'topic': 'string?',
+          'timeRange': 'string?',
+          'includeDomains': 'string[]?',
+          'excludeDomains': 'string[]?',
           'extendedResearch': 'bool?',
         },
         argumentSchema: const ToolArgumentSchema(
@@ -80,6 +84,64 @@ class WebSearchToolHandler extends ToolHandler {
                 english:
                     'Total results shared across all queries (1–10, default 5).',
                 chinese: '整批查询共享的结果条数上限，1 至 10 条，默认 5 条。',
+              ),
+            ),
+            'topic': ToolArgumentProperty.string(
+              enumValues: ['general', 'news', 'academic', 'code'],
+              description:
+                  'Optional search focus: general (default), news (recent reporting), academic (research papers and scholarly sources), or code (software documentation and developer sources).',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional search focus: general (default), news (recent reporting), academic (research papers and scholarly sources), or code (software documentation and developer sources).',
+                chinese:
+                    '可选检索主题：general（默认通用）、news（近期新闻）、academic（学术论文与科研资料）或 code（开发文档与技术资料）。',
+              ),
+            ),
+            'timeRange': ToolArgumentProperty.string(
+              enumValues: ['day', 'week', 'month', 'year'],
+              description:
+                  'Optional publication recency window: day, week, month, or year.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional publication recency window: day, week, month, or year.',
+                chinese: '可选时间范围限定：day、week、month 或 year。',
+              ),
+            ),
+            'includeDomains': ToolArgumentProperty(
+              type: 'array',
+              maxItems: WebSearchOptions.maxDomains,
+              description:
+                  'Optional list of up to ${WebSearchOptions.maxDomains} domains to restrict results to (for example, ["docs.flutter.dev"]).',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional list of up to ${WebSearchOptions.maxDomains} domains to restrict results to (for example, ["docs.flutter.dev"]).',
+                chinese:
+                    '可选限定域名列表，最多 ${WebSearchOptions.maxDomains} 个（例如 ["docs.flutter.dev"]）。',
+              ),
+              items: ToolArgumentProperty.string(
+                description: 'Domain hostname without scheme.',
+                localizedDescription: LocalizedToolText(
+                  english: 'Domain hostname without scheme.',
+                  chinese: '不含协议头的域名。',
+                ),
+              ),
+            ),
+            'excludeDomains': ToolArgumentProperty(
+              type: 'array',
+              maxItems: WebSearchOptions.maxDomains,
+              description:
+                  'Optional list of up to ${WebSearchOptions.maxDomains} domains to exclude from results.',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional list of up to ${WebSearchOptions.maxDomains} domains to exclude from results.',
+                chinese: '可选排除域名列表，最多 ${WebSearchOptions.maxDomains} 个。',
+              ),
+              items: ToolArgumentProperty.string(
+                description: 'Domain hostname without scheme.',
+                localizedDescription: LocalizedToolText(
+                  english: 'Domain hostname without scheme.',
+                  chinese: '不含协议头的域名。',
+                ),
               ),
             ),
             'extendedResearch': extendedResearchArgument,
@@ -138,6 +200,53 @@ class WebSearchToolHandler extends ToolHandler {
       );
     }
 
+    WebSearchTopic? topic;
+    if (rawArguments.containsKey('topic') && rawArguments['topic'] != null) {
+      topic = WebSearchTopic.tryParse(rawArguments['topic']);
+      if (topic == null) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_topic',
+          errorSummary: '联网搜索失败：topic 必须为 general、news、academic 或 code',
+          errorContextText:
+              'topic must be one of general, news, academic, or code.',
+        );
+      }
+    }
+
+    WebSearchTimeRange? timeRange;
+    if (rawArguments.containsKey('timeRange') &&
+        rawArguments['timeRange'] != null) {
+      timeRange = WebSearchTimeRange.tryParse(rawArguments['timeRange']);
+      if (timeRange == null) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_time_range',
+          errorSummary: '联网搜索失败：timeRange 必须为 day、week、month 或 year',
+          errorContextText: 'timeRange must be one of day, week, month, or year.',
+        );
+      }
+    }
+
+    final includeDomains = _parseDomainList(rawArguments['includeDomains']);
+    if (includeDomains == null) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_include_domains',
+        errorSummary:
+            '联网搜索失败：includeDomains 需为不超过 ${WebSearchOptions.maxDomains} 个有效域名',
+        errorContextText:
+            'includeDomains must be a list of up to ${WebSearchOptions.maxDomains} valid domain names.',
+      );
+    }
+    final excludeDomains = _parseDomainList(rawArguments['excludeDomains']);
+    if (excludeDomains == null) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_exclude_domains',
+        errorSummary:
+            '联网搜索失败：excludeDomains 需为不超过 ${WebSearchOptions.maxDomains} 个有效域名',
+        errorContextText:
+            'excludeDomains must be a list of up to ${WebSearchOptions.maxDomains} valid domain names.',
+      );
+    }
+
     final maxResults =
         rawArguments['maxResults'] ?? rawArguments['num_results'];
     final normalizedMaxResults =
@@ -148,24 +257,97 @@ class WebSearchToolHandler extends ToolHandler {
       else
         'query': terms.single,
       'maxResults': normalizedMaxResults,
+      if (topic != null && topic != WebSearchTopic.general)
+        'topic': topic.wireValue,
+      if (timeRange != null) 'timeRange': timeRange.wireValue,
+      if (includeDomains.isNotEmpty) 'includeDomains': includeDomains,
+      if (excludeDomains.isNotEmpty) 'excludeDomains': excludeDomains,
       if (rawArguments['extendedResearch'] == true) 'extendedResearch': true,
     });
   }
 
   @override
   Future<ToolResult> execute(ToolExecutionContext context) {
+    final options = _optionsFromArguments(context.arguments);
     final queries = context.arguments['queries'];
     if (queries is List) {
       return _batch.run(
         queries.cast<String>(),
         maxResults: context.arguments['maxResults'] as int,
+        options: options,
       );
     }
     return _webSearcher(
       query: context.arguments['query'] as String,
       maxResults: context.arguments['maxResults'] as int?,
       includeImages: false,
+      options: options,
     );
+  }
+
+  static WebSearchOptions? _optionsFromArguments(
+    Map<String, dynamic> arguments,
+  ) {
+    final topic = WebSearchTopic.tryParse(arguments['topic']);
+    final timeRange = WebSearchTimeRange.tryParse(arguments['timeRange']);
+    final includeDomains = arguments['includeDomains'] is List
+        ? (arguments['includeDomains'] as List).cast<String>()
+        : const <String>[];
+    final excludeDomains = arguments['excludeDomains'] is List
+        ? (arguments['excludeDomains'] as List).cast<String>()
+        : const <String>[];
+    final options = WebSearchOptions(
+      topic: topic,
+      timeRange: timeRange,
+      includeDomains: includeDomains,
+      excludeDomains: excludeDomains,
+    );
+    return options.isEmpty ? null : options;
+  }
+
+  static List<String>? _parseDomainList(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is! List) return null;
+    if (raw.length > WebSearchOptions.maxDomains) return null;
+    final domains = <String>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      if (item is! String) return null;
+      final normalized = _normalizeDomain(item);
+      if (normalized == null) return null;
+      if (seen.add(normalized)) {
+        domains.add(normalized);
+      }
+    }
+    return domains;
+  }
+
+  static String? _normalizeDomain(String raw) {
+    var candidate = raw.trim().toLowerCase();
+    if (candidate.isEmpty) return null;
+    if (candidate.contains('://')) {
+      final parsed = Uri.tryParse(candidate);
+      if (parsed == null || parsed.host.isEmpty) return null;
+      candidate = parsed.host.toLowerCase();
+    } else {
+      final slashIndex = candidate.indexOf('/');
+      if (slashIndex >= 0) {
+        candidate = candidate.substring(0, slashIndex);
+      }
+    }
+    if (candidate.startsWith('*.')) {
+      candidate = candidate.substring(2);
+    }
+    if (candidate.isEmpty ||
+        candidate.length > 253 ||
+        !candidate.contains('.') ||
+        RegExp(r'[^a-z0-9.-]').hasMatch(candidate) ||
+        candidate.startsWith('.') ||
+        candidate.endsWith('.') ||
+        candidate.contains('..')) {
+      return null;
+    }
+    return candidate;
   }
 
   String _buildEnglishDescription() {

@@ -14,10 +14,18 @@ class WebSearchBatch {
   // Admit at most one batch's worth of queries to the shared search queue.
   final _batchSlots = RequestLimiter(maxQueries);
 
-  Future<ToolResult> _request(String query, int maxResults) async {
+  Future<ToolResult> _request(
+    String query,
+    int maxResults,
+    WebSearchOptions? options,
+  ) async {
     try {
-      return await _batchSlots.run(() =>
-          _search(query: query, maxResults: maxResults, includeImages: false));
+      return await _batchSlots.run(() => _search(
+            query: query,
+            maxResults: maxResults,
+            includeImages: false,
+            options: options,
+          ));
     } catch (error) {
       // A throwing adapter must not discard successful sibling responses.
       return ToolResult(
@@ -32,10 +40,13 @@ class WebSearchBatch {
   /// [queries] are validated and unique. `queryOutcomes` preserves their
   /// order, status and pre-merge hit count or failure reason. Each retained
   /// source's `queryIndices` points to all its zero-based outcome positions.
-  Future<ToolResult> run(List<String> queries,
-      {required int maxResults}) async {
+  Future<ToolResult> run(
+    List<String> queries, {
+    required int maxResults,
+    WebSearchOptions? options,
+  }) async {
     final replies = await Future.wait(
-      queries.map((query) => _request(query, maxResults)),
+      queries.map((query) => _request(query, maxResults, options)),
     );
     final outcomes = <Map<String, dynamic>>[];
     final rows = <List<Map<String, dynamic>>>[];

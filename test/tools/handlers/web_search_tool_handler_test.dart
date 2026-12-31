@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
+import 'package:ai_chat/services/tool_executor.dart'
+    show WebSearchOptions, WebSearchTimeRange, WebSearchTopic;
 import 'package:ai_chat/tools/core/tool_argument_resolution.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/web_search_tool_handler.dart';
@@ -50,7 +52,8 @@ void main() {
     test('accepts one or both query fields and validates search inputs',
         () async {
       final handler = WebSearchToolHandler(
-        webSearcher: ({required query, maxResults, includeImages = false}) =>
+        webSearcher: (
+                {required query, maxResults, includeImages = false, options}) =>
             throw UnimplementedError(),
       );
       for (final invalid in <Map<String, dynamic>>[
@@ -137,7 +140,8 @@ void main() {
         () async {
       final pending = <String, Completer<ToolResult>>{};
       final handler = WebSearchToolHandler(
-        webSearcher: ({required query, maxResults, includeImages = false}) {
+        webSearcher: (
+            {required query, maxResults, includeImages = false, options}) {
           expect(includeImages, isFalse);
           expect(maxResults, 3);
           expect(pending, isNot(contains(query)));
@@ -175,8 +179,12 @@ void main() {
     test('preserves partial evidence, empty responses and independent errors',
         () async {
       final handler = WebSearchToolHandler(
-        webSearcher: (
-                {required query, maxResults, includeImages = false}) async =>
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) async =>
             switch (query) {
           'timeout' => throw TimeoutException('sensitive details'),
           'invalid' => const ToolResult(
@@ -252,8 +260,12 @@ void main() {
       final gate = Completer<void>();
       final started = <String>[];
       final handler = WebSearchToolHandler(
-        webSearcher: (
-            {required query, maxResults, includeImages = false}) async {
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) async {
           started.add(query);
           if (query != 'single') await gate.future;
           return hits([query]);
@@ -275,8 +287,12 @@ void main() {
 
     test('normalizes maxResults and executes search adapter', () async {
       final handler = WebSearchToolHandler(
-        webSearcher: (
-                {required query, maxResults, includeImages = false}) async =>
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) async =>
             ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
@@ -322,8 +338,12 @@ void main() {
     test('accepts planner num_results alias and clamps it into maxResults',
         () async {
       final handler = WebSearchToolHandler(
-        webSearcher: (
-                {required query, maxResults, includeImages = false}) async =>
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) async =>
             ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
@@ -366,8 +386,12 @@ void main() {
         () {
       var reference = 'December 2026';
       final handler = WebSearchToolHandler(
-        webSearcher: (
-                {required query, maxResults, includeImages = false}) async =>
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) async =>
             throw UnimplementedError(),
         currentMonthYearProvider: () => reference,
       );
@@ -388,7 +412,57 @@ void main() {
         expect(schema['properties']['queries']['items']['type'], 'string');
         expect(schema['properties']['extendedResearch']['type'], 'boolean');
         expect(schema['properties']['maxResults']['type'], 'integer');
+        expect(schema['properties']['topic']['enum'],
+            ['general', 'news', 'academic', 'code']);
+        expect(schema['properties']['timeRange']['enum'],
+            ['day', 'week', 'month', 'year']);
       }
+    });
+
+    test('validates and forwards topic, timeRange and domain filters',
+        () async {
+      WebSearchOptions? captured;
+      final handler = WebSearchToolHandler(
+        webSearcher: ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) async {
+          captured = options;
+          return hits(['https://docs.flutter.dev/release']);
+        },
+      );
+
+      for (final invalid in <Map<String, dynamic>>[
+        {'query': 'a', 'topic': 'finance'},
+        {'query': 'a', 'timeRange': 'decade'},
+        {'query': 'a', 'includeDomains': 'flutter.dev'},
+        {
+          'query': 'a',
+          'includeDomains': ['localhost']
+        },
+        {
+          'query': 'a',
+          'excludeDomains': List.filled(6, 'example.com')
+        },
+      ]) {
+        expect((await normalize(handler, invalid)).isValid, isFalse,
+            reason: invalid.toString());
+      }
+
+      final result = await run(handler, {
+        'query': 'Flutter Impeller',
+        'topic': 'code',
+        'timeRange': 'month',
+        'includeDomains': ['https://docs.flutter.dev/ui', 'dart.dev'],
+        'excludeDomains': ['example.com'],
+      });
+      expect(result.status, ToolExecutionStatus.success);
+      expect(captured?.topic, WebSearchTopic.code);
+      expect(captured?.timeRange, WebSearchTimeRange.month);
+      expect(captured?.includeDomains, ['docs.flutter.dev', 'dart.dev']);
+      expect(captured?.excludeDomains, ['example.com']);
     });
   });
 }

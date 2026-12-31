@@ -705,8 +705,12 @@ void main() {
             toolPolicyService: policy,
             toolExecutor: ToolExecutor(
               chatStorage: storage,
-              webSearcher: (
-                  {required query, maxResults, includeImages = false}) async {
+              webSearcher: ({
+                required query,
+                maxResults,
+                includeImages = false,
+                options,
+              }) async {
                 executed.add(query);
                 return ToolResult(
                   toolName: 'web_search',

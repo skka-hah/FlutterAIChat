@@ -34,7 +34,12 @@ void main() {
     final started = <String>[];
     final executor = ToolExecutor(
       chatStorage: FakeChatStorage(),
-      webSearcher: ({required query, maxResults, includeImages = false}) async {
+      webSearcher: ({
+        required query,
+        maxResults,
+        includeImages = false,
+        options,
+      }) async {
         started.add(query);
         await (query == 'a' ? fail.future : release.future);
         return ToolResult(

@@ -14,8 +14,12 @@ void main() {
   };
   ImageSearchToolHandler handler(
           ToolExecutionStatus status, List<Object> images) =>
-      ImageSearchToolHandler(webSearcher: (
-          {required query, maxResults, includeImages = false}) async {
+      ImageSearchToolHandler(webSearcher: ({
+        required query,
+        maxResults,
+        includeImages = false,
+        options,
+      }) async {
         expect(includeImages, isTrue);
         return ToolResult(
             toolName: 'web_search',

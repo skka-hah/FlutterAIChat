@@ -172,5 +172,42 @@ void main() {
       expect(defaults.speechInput!.languageHints, const ['zh']);
       expect(defaults.speechInput!.isValid, isFalse);
     });
+
+    test('parses multi-provider web search defaults and specialized toggles',
+        () {
+      final defaults = LlmLocalDefaults.fromJson({
+        'web_search': {
+          'provider': 'exa',
+          'fallback_providers': ['tavily', 'searxng'],
+          'auto_fallback': true,
+          'exa_api_key': 'exa-local',
+          'tavily_api_key': 'tvly-local',
+          'searxng_base_url': 'https://search.example.com/search',
+          'openalex_enabled': true,
+          'wikimedia_images_enabled': false,
+        },
+      });
+
+      expect(defaults.additionalConfig['web_search.provider'], 'exa');
+      expect(
+        defaults.additionalConfig['web_search.fallback_providers'],
+        'tavily,searxng',
+      );
+      expect(defaults.additionalConfig['web_search.auto_fallback'], 'true');
+      expect(defaults.additionalConfig['web_search.exa_api_key'], 'exa-local');
+      expect(
+        defaults.additionalConfig['web_search.tavily_api_key'],
+        'tvly-local',
+      );
+      expect(
+        defaults.additionalConfig['web_search.searxng_base_url'],
+        'https://search.example.com/search',
+      );
+      expect(defaults.additionalConfig['web_search.openalex_enabled'], 'true');
+      expect(
+        defaults.additionalConfig['web_search.wikimedia_images_enabled'],
+        'false',
+      );
+    });
   });
 }

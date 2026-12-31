@@ -6,6 +6,7 @@ import '../repositories/app_settings_repository.dart';
 import '../tools/handlers/deep_wiki_structure_tool_handler.dart';
 import 'image_generation_config_resolver.dart';
 import 'skills/skill_invocation_guard.dart';
+import 'web_search/web_search_config_resolver.dart';
 import '../utils/logger.dart';
 
 class ToolPolicyService {
@@ -89,14 +90,12 @@ class ToolPolicyService {
       return _buildToolAccess(tool, ToolPolicyDecision.blocked);
     }
 
-    // Image discovery uses the configured search provider, independently
-    // of whether an image generation model is available.
+    // Image discovery requires a configured image-capable search provider
+    // (such as Tavily or Wikimedia Commons), independent of image generation.
     if (tool.name == 'image_search') {
       final config = await _repository.getAdditionalConfig();
-      final provider =
-          (config['web_search.provider'] as String?)?.trim() ?? 'tavily';
-      final key = config['web_search.tavily_api_key'];
-      if (provider != 'tavily' || key is! String || key.trim().isEmpty) {
+      final resolved = const WebSearchConfigResolver().resolve(config);
+      if (!resolved.hasConfiguredImageSearch) {
         Logger.i(_tag,
             'resolveToolAccess tool=image_search decision=blocked source=search_not_configured');
         return _buildToolAccess(tool, ToolPolicyDecision.blocked);

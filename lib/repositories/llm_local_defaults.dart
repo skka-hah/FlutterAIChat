@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/speech/speech_input_config.dart';
 import '../services/debug_assets.dart';
+import '../services/web_search/web_search_config_resolver.dart';
+import '../services/web_search/web_search_types.dart';
 
 class LlmLocalDefaults {
   /// Default provider selected during the first local seed.
@@ -83,11 +85,62 @@ class LlmLocalDefaults {
       return trimmed.isEmpty ? null : trimmed;
     }
 
-    final provider = webSearch is Map ? normalize(webSearch['provider']) : null;
-    final tavilyApiKey =
-        webSearch is Map ? normalize(webSearch['tavily_api_key']) : null;
-    final tavilyBaseUrl =
-        webSearch is Map ? normalize(webSearch['tavily_base_url']) : null;
+    String? normalizeBool(dynamic value) {
+      if (value is bool) return value ? 'true' : 'false';
+      return normalize(value);
+    }
+
+    String? normalizeList(dynamic value) {
+      if (value is String) return normalize(value);
+      if (value is List) {
+        final items = value
+            .whereType<String>()
+            .map((item) => item.trim())
+            .where((item) => item.isNotEmpty)
+            .toList(growable: false);
+        return items.isEmpty ? null : items.join(',');
+      }
+      return null;
+    }
+
+    final webSearchConfig = <String, dynamic>{};
+    if (webSearch is Map) {
+      final provider = normalize(webSearch['provider']);
+      final fallbackProviders = normalizeList(webSearch['fallback_providers']);
+      final autoFallback = normalizeBool(webSearch['auto_fallback']);
+      final openAlexEnabled = normalizeBool(webSearch['openalex_enabled']);
+      final wikimediaEnabled =
+          normalizeBool(webSearch['wikimedia_images_enabled']);
+      if (provider != null) {
+        webSearchConfig[WebSearchConfigKeys.provider] = provider;
+      }
+      if (fallbackProviders != null) {
+        webSearchConfig[WebSearchConfigKeys.fallbackProviders] =
+            fallbackProviders;
+      }
+      if (autoFallback != null) {
+        webSearchConfig[WebSearchConfigKeys.autoFallback] = autoFallback;
+      }
+      if (openAlexEnabled != null) {
+        webSearchConfig[WebSearchConfigKeys.openAlexEnabled] = openAlexEnabled;
+      }
+      if (wikimediaEnabled != null) {
+        webSearchConfig[WebSearchConfigKeys.wikimediaImagesEnabled] =
+            wikimediaEnabled;
+      }
+      for (final id in WebSearchProviderId.values) {
+        if (id.apiKeyConfigKey.isNotEmpty) {
+          final jsonKey = '${id.id}_api_key';
+          final value = normalize(webSearch[jsonKey]);
+          if (value != null) webSearchConfig[id.apiKeyConfigKey] = value;
+        }
+        if (id.baseUrlConfigKey.isNotEmpty) {
+          final jsonKey = '${id.id}_base_url';
+          final value = normalize(webSearch[jsonKey]);
+          if (value != null) webSearchConfig[id.baseUrlConfigKey] = value;
+        }
+      }
+    }
     final imageDefaultProviderId = imageGeneration is Map
         ? normalize(imageGeneration['default_provider_id'])
         : null;
@@ -99,9 +152,7 @@ class LlmLocalDefaults {
         : null;
 
     return {
-      if (provider != null) 'web_search.provider': provider,
-      if (tavilyApiKey != null) 'web_search.tavily_api_key': tavilyApiKey,
-      if (tavilyBaseUrl != null) 'web_search.tavily_base_url': tavilyBaseUrl,
+      ...webSearchConfig,
       if (imageDefaultProviderId != null)
         'image_generation.default_provider_id': imageDefaultProviderId,
       if (imageDefaultModelId != null)

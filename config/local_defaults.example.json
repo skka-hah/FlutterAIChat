@@ -27,7 +27,10 @@
     }
   ],
   "web_search": {
-    "provider": "tavily",
+    "provider": "exa",
+    "fallback_providers": ["tavily"],
+    "auto_fallback": true,
+    "exa_api_key": "exa-XXX",
     "tavily_api_key": "tvly-XXX"
   },
   "image_generation": {

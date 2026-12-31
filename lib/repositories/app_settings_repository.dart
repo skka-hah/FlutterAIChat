@@ -710,14 +710,21 @@ class AppSettingsRepository {
     required String key,
     required String? value,
   }) =>
+      saveAdditionalConfigValues({key: value});
+
+  /// Atomically updates or removes multiple keys inside `additionalConfig`.
+  Future<void> saveAdditionalConfigValues(Map<String, String?> updates) =>
       _writes.run(() async {
         final config = _readStoredAdditionalConfig();
-        final trimmedKey = key.trim();
-        final trimmedValue = value?.trim();
-        if (trimmedValue == null || trimmedValue.isEmpty) {
-          config.remove(trimmedKey);
-        } else {
-          config[trimmedKey] = trimmedValue;
+        for (final entry in updates.entries) {
+          final trimmedKey = entry.key.trim();
+          if (trimmedKey.isEmpty) continue;
+          final trimmedValue = entry.value?.trim();
+          if (trimmedValue == null || trimmedValue.isEmpty) {
+            config.remove(trimmedKey);
+          } else {
+            config[trimmedKey] = trimmedValue;
+          }
         }
         await _writeStoredAdditionalConfig(config);
       });

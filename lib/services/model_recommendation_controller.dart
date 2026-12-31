@@ -13,6 +13,7 @@ import 'agent_run_manager.dart';
 import 'model_recommendation_draft.dart';
 import 'model_recommendation_runner.dart';
 import 'model_recommendation_service.dart';
+import 'web_search/web_search_config_resolver.dart';
 import 'prompt/prompt_locale.dart';
 
 /// A configurable analyst choice that keeps connection credentials in settings.
@@ -456,13 +457,8 @@ class ModelRecommendationController extends ChangeNotifier {
         _repository.getAdditionalConfig(),
         _repository.getBlockedToolNames(),
       ).wait.timeout(_budget.requestTimeout);
-      final provider = config['web_search.provider'];
-      final apiKey = config['web_search.tavily_api_key'];
-      return (provider is! String ||
-              provider.trim().isEmpty ||
-              provider.trim() == 'tavily') &&
-          apiKey is String &&
-          apiKey.trim().isNotEmpty &&
+      final resolved = const WebSearchConfigResolver().resolve(config);
+      return resolved.hasConfiguredGeneralSearch &&
           !blocked.contains('web_search') &&
           !blocked.contains('fetch_webpage');
     } on Object {

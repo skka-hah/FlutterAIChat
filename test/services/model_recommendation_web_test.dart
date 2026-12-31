@@ -316,6 +316,42 @@ void main() {
     await abort!.timeout(timeout);
     expect(client.isClosed, isFalse);
   });
+
+  test('supports non-Tavily search providers such as Exa', () async {
+    await repository.saveAdditionalConfigValues({
+      'web_search.provider': 'exa',
+      'web_search.tavily_api_key': null,
+      'web_search.tavily_base_url': null,
+      'web_search.exa_api_key': 'exa-secret',
+    });
+    final client = FakeHttpClient(streamedHandler: (request) async {
+      expect(request.url.toString(), 'https://api.exa.ai/search');
+      expect(request.headers['x-api-key'], 'exa-secret');
+      return _response(
+        request,
+        200,
+        body: jsonEncode({
+          'results': [
+            {
+              'url': source,
+              'title': 'Model Specs',
+              'highlights': ['Supports vision and tool calls.'],
+            },
+          ],
+        }),
+      );
+    });
+    final tools = ModelRecommendationWebTools(
+      repository: repository,
+      client: client,
+      requestTimeout: timeout,
+    );
+    final registry = ToolRuntimeRegistry(handlers: tools.handlers);
+    final search = await _search(registry, 'model specs');
+    expect(search.status, ToolExecutionStatus.success);
+    expect(search.data['provider'], 'exa');
+    expect(_urls(search), [source]);
+  });
 }
 
 Future<ToolResult> _search(ToolRuntimeRegistry registry, String query) =>

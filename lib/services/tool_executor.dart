@@ -3,8 +3,11 @@ import '../models/tool/tool_result.dart';
 import '../storage/chat_storage.dart';
 import '../storage/local_chat_history.dart';
 import 'chat_history_sources.dart';
+import 'web_search/web_search_types.dart';
 
 export '../models/tool/tool_result.dart';
+export 'web_search/web_search_types.dart'
+    show WebSearchOptions, WebSearchTimeRange, WebSearchTopic;
 
 /// Fetches webpage content and returns a normalized tool result payload.
 typedef WebpageFetcher = Future<ToolResult> Function({
@@ -19,6 +22,7 @@ typedef WebSearcher = Future<ToolResult> Function({
   required String query,
   int? maxResults,
   bool includeImages,
+  WebSearchOptions? options,
 });
 
 /// Creates a reminder entry in the host platform and returns a tool result.
@@ -265,6 +269,7 @@ class ToolExecutor {
     required String query,
     int? maxResults,
     bool includeImages = false,
+    WebSearchOptions? options,
   }) async {
     final searcher = _webSearcher;
     if (searcher == null) {
@@ -274,6 +279,7 @@ class ToolExecutor {
       query: query,
       maxResults: maxResults,
       includeImages: includeImages,
+      options: options,
     );
   }
 

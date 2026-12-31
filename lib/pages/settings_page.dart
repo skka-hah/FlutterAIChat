@@ -30,6 +30,7 @@ import '../widgets/settings/settings_theme_selector.dart';
 import '../services/llm_model_test_service.dart';
 import '../services/personal_task_service.dart';
 import '../services/skills/skill_installer_service.dart';
+import '../services/web_search/web_search_config_resolver.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
@@ -47,6 +48,7 @@ import 'image_model_management_page.dart';
 import 'model_management_page.dart';
 import 'personal_tasks_page.dart';
 import 'skill_catalog_page.dart';
+import 'web_search_settings_page.dart';
 
 final _personalTaskSupportProvider =
     FutureProvider<bool>((ref) => PersonalTaskService.supported());
@@ -71,6 +73,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   String? _chatCompletionsAdapterType;
   LlmProviderConfig? _currentProvider;
   LlmProviderModel? _currentModel;
+  WebSearchRuntimeConfig? _webSearchConfig;
 
   Future<void> _loadSettings() async {
     final repository = ref.read(appSettingsRepositoryProvider);
@@ -82,6 +85,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final latestSkillInstallUrl = await repository.getLatestSkillInstallUrl();
     final chatCompletionsAdapterType =
         await repository.getChatCompletionsAdapterType();
+    final additionalConfig = await repository.getAdditionalConfig();
+    final webSearchConfig =
+        const WebSearchConfigResolver().resolve(additionalConfig);
 
     LlmProviderConfig? currentProvider;
     LlmProviderModel? currentModel;
@@ -121,6 +127,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _blockedToolNames = blockedToolNames.toList()..sort();
       _latestSkillInstallUrl = latestSkillInstallUrl;
       _chatCompletionsAdapterType = chatCompletionsAdapterType;
+      _webSearchConfig = webSearchConfig;
       _isLoading = false;
     });
   }
@@ -216,6 +223,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted) return;
     ref.invalidate(chatModelSelectionProvider);
     await _loadSettings();
+  }
+
+  Future<void> _openWebSearchSettings() async {
+    final repository = ref.read(appSettingsRepositoryProvider);
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => WebSearchSettingsPage(repository: repository),
+    ));
+    if (!mounted) return;
+    await _loadSettings();
+  }
+
+  String _webSearchSummaryLabel(WebSearchRuntimeConfig? config) {
+    if (config == null) return '未配置';
+    final count = config.configuredGeneralProviders.length;
+    if (config.hasConfiguredGeneralSearch) {
+      final primary = config.primaryProvider.displayName;
+      return count > 1 ? '$primary · $count 个' : primary;
+    }
+    if (config.openAlexEnabled || config.wikimediaImagesEnabled) {
+      return '仅免密钥增强';
+    }
+    return '未配置';
   }
 
   Future<void> _openSkillManagement() async {
@@ -530,6 +559,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   SettingsSummaryGroup(
                     title: '工具与安全',
                     children: [
+                      SettingsRow(
+                        key: const ValueKey('settings-web-search-row'),
+                        title: '联网搜索',
+                        leading: const Icon(Icons.travel_explore_outlined),
+                        onTap: _openWebSearchSettings,
+                        trailing: _StaticValue(
+                          label: _webSearchSummaryLabel(_webSearchConfig),
+                          emphasize: _webSearchConfig == null ||
+                              (!_webSearchConfig!.hasConfiguredGeneralSearch &&
+                                  !_webSearchConfig!.openAlexEnabled &&
+                                  !_webSearchConfig!.wikimediaImagesEnabled),
+                        ),
+                      ),
                       if (ref.watch(memoryStoreProvider) != null)
                         const MemorySettingsRow(),
                       if (supportsTaskNotifications)

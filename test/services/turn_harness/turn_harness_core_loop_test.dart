@@ -52,6 +52,7 @@ void main() {
         required String query,
         int? maxResults,
         bool includeImages = false,
+        WebSearchOptions? options,
       }) async {
         return const ToolResult(
           toolName: 'web_search',

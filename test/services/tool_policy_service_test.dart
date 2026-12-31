@@ -357,6 +357,39 @@ void main() {
             isFalse);
         await configured.unblockTool(name);
       }
+
+      // Text-only Exa config alone must not expose image_search.
+      final exaOnly = ToolPolicyService(
+        repository: AppSettingsRepository(
+          await SharedPreferences.getInstance(),
+          localDefaultsLoader: () async => const LlmLocalDefaults(
+            additionalConfig: {
+              'web_search.provider': 'exa',
+              'web_search.exa_api_key': 'exa-test',
+            },
+          ),
+        ),
+      );
+      expect(
+          (await exaOnly.resolveToolAccess(tool)).isVisibleToPlanner, isFalse);
+
+      // Enabling Wikimedia Commons exposes image_search without Tavily.
+      final wikimediaEnabled = ToolPolicyService(
+        repository: AppSettingsRepository(
+          await SharedPreferences.getInstance(),
+          localDefaultsLoader: () async => const LlmLocalDefaults(
+            additionalConfig: {
+              'web_search.provider': 'exa',
+              'web_search.exa_api_key': 'exa-test',
+              'web_search.wikimedia_images_enabled': 'true',
+            },
+          ),
+        ),
+      );
+      expect(
+        (await wikimediaEnabled.resolveToolAccess(tool)).isVisibleToPlanner,
+        isTrue,
+      );
     });
 
     test('generate_image is hidden from planner without image capable model',

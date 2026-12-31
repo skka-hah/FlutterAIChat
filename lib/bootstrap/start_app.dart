@@ -59,6 +59,8 @@ import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
+import 'package:ai_chat/services/web_search/web_search_cache.dart';
+import 'package:ai_chat/services/web_search/web_search_router.dart';
 import 'package:ai_chat/services/workspace/workspace_runtime_service.dart';
 import 'package:ai_chat/services/workspace/workspace_tool_host_adapters.dart';
 import 'package:ai_chat/services/attachments/image_picker_chat_attachment_picker_service.dart';
@@ -241,6 +243,7 @@ Future<AppRuntime> _initializeRuntime(
   }
   final turnStepRepository = ChatTurnStepRepository(storage);
   final eventRepository = ChatEventRepository(storage);
+  final webSearchCache = WebSearchCache();
 
   TurnHarness createTurnHarness(int groupId) {
     final (:llm, :budget) = createModelServices();
@@ -310,8 +313,10 @@ Future<AppRuntime> _initializeRuntime(
             fileStorageService: hostServices.artifactFileStorageService!,
             active: ownsExecution,
           );
-    final tavilyWebSearcher = buildTavilyWebSearcher(
+    final webSearchRouter = WebSearchRouter(
+      loadAdditionalConfig: settingsRepository.getAdditionalConfig,
       canStartRequest: ownsExecution,
+      cache: webSearchCache,
     );
     final toolExecutor = ToolExecutor(
       chatStorage: storage,
@@ -319,35 +324,14 @@ Future<AppRuntime> _initializeRuntime(
         required query,
         maxResults,
         includeImages = false,
-      }) async {
-        final config = await settingsRepository.getLlmConfig();
-        final provider =
-            (config.additionalConfig['web_search.provider'] as String?)
-                    ?.trim() ??
-                'tavily';
-        if (provider != 'tavily') {
-          return ToolResult(
-            toolName: 'web_search',
-            status: ToolExecutionStatus.failure,
-            summary: '联网搜索失败',
-            data: {
-              'query': query,
-              'provider': provider,
-              'reason': 'unsupported_provider',
-            },
-            errorMessage: 'unsupported_provider',
-          );
-        }
-        return tavilyWebSearcher(
-          query: query,
-          maxResults: maxResults,
-          includeImages: includeImages,
-          apiKey:
-              config.additionalConfig['web_search.tavily_api_key'] as String?,
-          baseUrl:
-              config.additionalConfig['web_search.tavily_base_url'] as String?,
-        );
-      },
+        options,
+      }) =>
+          webSearchRouter.search(
+            query: query,
+            maxResults: maxResults,
+            includeImages: includeImages,
+            options: options,
+          ),
       webpageFetcher: buildDefaultWebpageFetcher(sideModelLlm: llm),
       reminderCreator: buildDefaultReminderCreator(),
       calendarEventCreator: buildDefaultCalendarEventCreator(),

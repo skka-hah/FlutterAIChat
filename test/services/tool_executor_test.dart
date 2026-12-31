@@ -105,6 +105,7 @@ void main() {
           required query,
           maxResults,
           includeImages = false,
+          options,
         }) async =>
             const ToolResult(
           toolName: 'web_search',
@@ -145,6 +146,7 @@ void main() {
           required query,
           maxResults,
           includeImages = false,
+          options,
         }) async {
           requests.add(includeImages);
           return const ToolResult(

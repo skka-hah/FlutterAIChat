@@ -85,8 +85,18 @@ void main() {
               canStartRequest: () => run.phase == AgentRunPhase.running,
             );
             final batch = WebSearchBatch(
-              ({required query, maxResults, includeImages = false}) =>
-                  stale(query: query, apiKey: 'key', maxResults: maxResults),
+              ({
+                required query,
+                maxResults,
+                includeImages = false,
+                options,
+              }) =>
+                  stale(
+                    query: query,
+                    apiKey: 'key',
+                    maxResults: maxResults,
+                    options: options,
+                  ),
             );
             final queries =
                 List.generate(WebSearchBatch.maxQueries, (i) => 'q$i');

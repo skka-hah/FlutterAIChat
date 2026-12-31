@@ -49,6 +49,7 @@ import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
+import 'package:ai_chat/services/web_search/web_search_router.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
@@ -176,42 +177,23 @@ class ChatSendLiveTestHarness {
           'skills/installed/${entry.key}': entry.value,
       });
     }
+    final webSearchRouter = WebSearchRouter(
+      loadAdditionalConfig: settingsRepository.getAdditionalConfig,
+    );
     final toolExecutor = ToolExecutor(
       chatStorage: databaseHelper,
       webSearcher: ({
         required query,
         maxResults,
         includeImages = false,
-      }) async {
-        final config = await settingsRepository.getLlmConfig();
-        final provider =
-            (config.additionalConfig['web_search.provider'] as String?)
-                    ?.trim() ??
-                'tavily';
-        if (provider != 'tavily') {
-          return ToolResult(
-            toolName: 'web_search',
-            status: ToolExecutionStatus.failure,
-            summary: '联网搜索失败',
-            data: {
-              'query': query,
-              'provider': provider,
-              'reason': 'unsupported_provider',
-            },
-            errorMessage: 'unsupported_provider',
-          );
-        }
-        final tavilyWebSearcher = buildTavilyWebSearcher();
-        return tavilyWebSearcher(
-          query: query,
-          maxResults: maxResults,
-          includeImages: includeImages,
-          apiKey:
-              config.additionalConfig['web_search.tavily_api_key'] as String?,
-          baseUrl:
-              config.additionalConfig['web_search.tavily_base_url'] as String?,
-        );
-      },
+        options,
+      }) =>
+          webSearchRouter.search(
+            query: query,
+            maxResults: maxResults,
+            includeImages: includeImages,
+            options: options,
+          ),
       webpageFetcher: buildDefaultWebpageFetcher(sideModelLlm: llm),
       reminderCreator: buildDefaultReminderCreator(),
       calendarEventCreator: buildDefaultCalendarEventCreator(),

@@ -14,6 +14,9 @@ import '../tools/handlers/web_search_tool_handler.dart';
 import 'default_tool_adapters.dart';
 import 'tool_policy_service.dart';
 import 'tool_result_context_projector.dart';
+import 'web_search/web_search_config_resolver.dart';
+import 'web_search/web_search_router.dart';
+import 'web_search/web_search_types.dart';
 import 'web_search_images.dart';
 
 /// Read-only search and page tools scoped to one recommendation attempt.
@@ -86,29 +89,34 @@ class ModelRecommendationWebTools {
   Map<String, Map<String, Object?>> get evidenceById =>
       Map.unmodifiable(_evidence);
 
-  Future<ToolResult> _search(String query, {int? maxResults}) =>
+  Future<ToolResult> _search(
+    String query, {
+    int? maxResults,
+    WebSearchOptions? options,
+  }) =>
       _run('searchFailed', (window) async {
         if (query.trim().isEmpty || query.length > 300) {
           throw const _WebUnavailable('invalidSearchQuery');
         }
         final config = await _repository.getAdditionalConfig();
         window.requireRemaining();
-        final provider = _text(config['web_search.provider']) ?? 'tavily';
-        final apiKey = _text(config['web_search.tavily_api_key']);
-        if (provider != 'tavily' || apiKey == null) {
+        final resolved = const WebSearchConfigResolver().resolve(config);
+        if (!resolved.hasConfiguredGeneralSearch) {
           throw const _WebUnavailable('searchNotConfigured');
         }
 
         await _requireAutoRun(_searchHandler.definition, window);
         final transport = _SearchTransport(_client, window, _countSearch);
-        final result = await buildTavilyWebSearcher(
+        final router = WebSearchRouter(
+          loadAdditionalConfig: () async => config,
           client: transport,
           searchTimeout: window.requireRemaining(),
-        )(
+        );
+        final result = await router.search(
           query: query,
-          apiKey: apiKey,
-          baseUrl: _text(config['web_search.tavily_base_url']),
           maxResults: maxResults,
+          options: options,
+          bypassCache: true,
         );
         window.requireRemaining();
         if (transport.admissionFailure case final error?) throw error;
@@ -129,10 +137,12 @@ class ModelRecommendationWebTools {
             if (hits.length >= (maxResults ?? 5)) break;
           }
         }
+        final providerId =
+            _text(result.data['provider']) ?? resolved.primaryProvider.id;
         return ToolResult(
           toolName: 'web_search',
           status: ToolExecutionStatus.success,
-          data: {'query': query, 'provider': 'tavily', 'results': hits},
+          data: {'query': query, 'provider': providerId, 'results': hits},
         );
       });
 
@@ -151,8 +161,12 @@ class ModelRecommendationWebTools {
     required String query,
     int? maxResults,
     bool includeImages = false,
+    WebSearchOptions? options,
   }) =>
-      _asTool('web_search', () => _search(query, maxResults: maxResults));
+      _asTool(
+        'web_search',
+        () => _search(query, maxResults: maxResults, options: options),
+      );
 
   Future<({Uri url, String title, String content})?> _read(
     Uri url, {
