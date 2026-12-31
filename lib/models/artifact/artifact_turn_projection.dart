@@ -1,3 +1,4 @@
+import 'application_display.dart';
 import 'application_runtime.dart';
 import 'artifact_type.dart';
 
@@ -16,6 +17,12 @@ class ArtifactTurnProjection {
 
   /// Versioned runtime required by the saved application source.
   final ApplicationRuntime applicationRuntime;
+
+  /// Presentation mode for the standalone application container.
+  final ApplicationDisplayMode applicationDisplayMode;
+
+  /// Preferred screen orientation while the application is in the foreground.
+  final ApplicationOrientation applicationOrientation;
 
   /// Whether this entry describes a source modification.
   final bool isApplicationUpdate;
@@ -64,6 +71,8 @@ class ArtifactTurnProjection {
     required this.type,
     this.instanceId,
     this.applicationRuntime = ApplicationRuntime.html,
+    this.applicationDisplayMode = ApplicationDisplayMode.utility,
+    this.applicationOrientation = ApplicationOrientation.auto,
     this.isApplicationUpdate = false,
     this.applicationState = ApplicationEntryState.current,
     this.replacement,
@@ -96,6 +105,8 @@ class ArtifactTurnProjection {
         type: type,
         instanceId: instanceId,
         applicationRuntime: applicationRuntime,
+        applicationDisplayMode: applicationDisplayMode,
+        applicationOrientation: applicationOrientation,
         groupId: groupId,
         description: description,
         uses: uses,

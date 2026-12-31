@@ -1,9 +1,9 @@
 # Three.js 小应用离线运行时
 
-宿主在打开全屏 3D 小应用时加载 [运行时脚本](../../assets/application/three/three.production.min.js)。该脚本包含小应用可用的 Three.js 类型、同版本的 `OrbitControls` 和负责绘制及资源释放的宿主代码。代码和许可证随 App 交付。
+宿主在打开全屏 3D 小应用（`three` 或 `react-three`）时加载 [运行时脚本](../../assets/application/three/three.production.min.js)。该脚本通过 `window.artifact3d` 暴露小应用可用的 Three.js 核心类型（`THREE`）、同版本的 `OrbitControls`，以及负责按需绘制（`mount`）、连续帧循环（`mountLoop`）与 GPU 资源释放的宿主代码。代码和许可证随 App 交付。
 
 - `three@0.180.0` 来自 npm，固定版本和包校验值保存在 `package-lock.json`。对应上游提交为 `0af9729d0c143a86a1d725d6e2c3ad83301f3f34`。 [npm 包](https://registry.npmjs.org/three/-/three-0.180.0.tgz) · [MIT 许可证](../../assets/application/three/LICENSE.three.txt)
-- 构建工具为 `esbuild@0.25.10`。输出采用单个内联可安全加载的 IIFE。产物为 525,213 字节，SHA-256 为 `49dbf705d960729e06f4197fdeb23655f3dbafff6e707f5f91bf89c5c566b594`。
+- 构建工具为 `esbuild@0.25.10`。输出采用单个内联可安全加载的 IIFE。产物为 594,493 字节，SHA-256 为 `8e76dc8538ce7d46f0336bd90c85c14d2656b667bd0f7f69607f73b73b05cbfd`。
 
 在仓库根目录运行以下命令可重建脚本和许可证。构建依赖仅安装到临时目录。
 
@@ -28,4 +28,12 @@ with TemporaryDirectory(prefix='application-three-') as folder:
 PY
 ```
 
-`mount` 接管场景中的几何体、材质和纹理，退出时释放。传入尺寸明确的 canvas，以及具备可读描述的备用视图和原生 `button`。更新场景后调用返回的 `invalidate()`。视图关闭前可调用 `dispose()`，宿主也会在页面退出时清理。
+## 导出接口（`window.artifact3d`）
+
+- `THREE`：冻结的 Three.js 核心对象，包含常用几何体、材质（含 `ShaderMaterial`）、`BufferGeometry`、`InstancedMesh`、光照与阴影常量、粒子、纹理（含 `CanvasTexture` / `DataTexture` / `CubeTexture`）、曲线、雾效、`Raycaster` 与 `Clock`。
+- `OrbitControls`：与 `three@0.180.0` 同版本的轨道控制器构造函数，可供高级场景直接实例化，或通过 `mount` / `mountLoop` 自动托管。
+- `mount({canvas, scene, camera, resetButton, fallback, target})`：按需静态查看接口。接管场景中的几何体、材质和纹理，退出时释放。传入尺寸明确的 canvas，以及具备可读描述的备用视图和原生 `button`。更新场景后调用返回的 `invalidate()`。视图关闭前可调用 `dispose()`，宿主也会在页面退出时清理。
+- `mountLoop({canvas, scene, camera, onFrame, onResize, resetButton, fallback, target, orbit, shadows, toneMapping, maxPixelRatio})`：宿主托管的连续帧循环接口，适用于 3D 游戏和实时动画：
+  - `onFrame(dt, elapsed)` 每帧调用，其中 `dt` 限幅至 `0.05` 秒以防切回前台或卡顿导致物理跳变；页面隐藏或宿主发送 `artifact-visibility: false` 时自动暂停并在恢复时重置时间戳（零 `dt` 尖峰）。
+  - `resetButton` 与 `fallback` 为可选项；`orbit` 默认关闭，可传 `true` 或配置对象开启阻尼 `OrbitControls`；`shadows` 开启 `PCFSoftShadowMap`；`toneMapping` 支持 `true`（`ACESFilmicToneMapping`）或枚举值；`maxPixelRatio` 默认 `2`（范围 `[1, 2]` 且受 2048px 缓冲区上限保护）。
+  - 返回冻结控制句柄 `{invalidate, pause, resume, setPaused, isPaused, controls, renderer, dispose}`，在退出或 `dispose()` 时释放控制器、场景 GPU 资源（含材质与着色器 uniform 纹理）及 WebGL 上下文。
