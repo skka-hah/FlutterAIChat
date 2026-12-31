@@ -5,12 +5,8 @@ void main() {
   test('startup probe buffers early events and flushes them once', () {
     final emitted = <_LoggedEvent>[];
     final probe = BootstrapStartupProbe(
-      createNow: _FakeNow.sequence(
-        const [
-          Duration.zero,
-          Duration(milliseconds: 12),
-          Duration(milliseconds: 28),
-        ],
+      readElapsedMs: _FakeMonotonicClock.sequence(
+        const [100, 112, 128],
       ).call,
       emit: ({required name, required elapsedMsSinceStart, Object? error}) {
         emitted.add(
@@ -60,12 +56,8 @@ void main() {
   test('startup probe can record failed bootstrap exactly once', () {
     final emitted = <_LoggedEvent>[];
     final probe = BootstrapStartupProbe(
-      createNow: _FakeNow.sequence(
-        const [
-          Duration.zero,
-          Duration(milliseconds: 41),
-          Duration(milliseconds: 65),
-        ],
+      readElapsedMs: _FakeMonotonicClock.sequence(
+        const [50, 91, 115],
       ).call,
       emit: ({required name, required elapsedMsSinceStart, Object? error}) {
         emitted.add(
@@ -97,21 +89,42 @@ void main() {
       ],
     );
   });
+
+  test('startup probe uses a monotonic default clock that starts at zero', () {
+    final emitted = <_LoggedEvent>[];
+    final probe = BootstrapStartupProbe(
+      emit: ({required name, required elapsedMsSinceStart, Object? error}) {
+        emitted.add(
+          _LoggedEvent(
+            name: name,
+            elapsedMsSinceStart: elapsedMsSinceStart,
+            error: error,
+          ),
+        );
+      },
+    );
+
+    probe.mark('bootstrap.start');
+    probe.mark('bootstrap.ready');
+    probe.attachLogger();
+
+    expect(emitted, hasLength(2));
+    expect(emitted.first.elapsedMsSinceStart, 0);
+    expect(emitted.last.elapsedMsSinceStart, greaterThanOrEqualTo(0));
+  });
 }
 
-class _FakeNow {
-  _FakeNow.sequence(List<Duration> offsets)
-      : _offsets = offsets,
-        _base = DateTime(2026, 6, 17, 12);
+class _FakeMonotonicClock {
+  _FakeMonotonicClock.sequence(List<int> readings) : _readings = readings;
 
-  final List<Duration> _offsets;
-  final DateTime _base;
+  final List<int> _readings;
   var _index = 0;
 
-  DateTime call() {
-    final safeIndex = _index >= _offsets.length ? _offsets.length - 1 : _index;
+  int call() {
+    final safeIndex =
+        _index >= _readings.length ? _readings.length - 1 : _index;
     _index += 1;
-    return _base.add(_offsets[safeIndex]);
+    return _readings[safeIndex];
   }
 }
 

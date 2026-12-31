@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Stable runtime trace id for one whole chat turn.
 String streamingTraceIdForTurn(Object turnId) => 'turn_${turnId}_stream';
 
+typedef StreamingTraceElapsedMsReader = int Function();
+
 /// Aggregates one runtime-only streaming trace snapshot for the active reply.
 class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
   StreamingTraceRecorder({
@@ -12,13 +14,18 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
       String message,
       Map<String, dynamic> data,
     )? persistentLogger,
+    StreamingTraceElapsedMsReader? readElapsedMs,
   })  : _persistentLogger = persistentLogger,
+        _readElapsedMs = readElapsedMs,
         super(null);
 
   final void Function(
     String message,
     Map<String, dynamic> data,
   )? _persistentLogger;
+  final StreamingTraceElapsedMsReader? _readElapsedMs;
+  final Stopwatch _traceStopwatch = Stopwatch();
+  int? _traceAnchorElapsedMs;
 
   /// Returns the active in-memory trace snapshot, if any.
   StreamingTraceSnapshot? get activeSnapshot => state;
@@ -51,13 +58,14 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
     )) {
       return;
     }
+    final elapsedMsFromStart = _elapsedMsForTrace(isNewTrace: current == null);
     entries.add(
       StreamingTraceEntry(
         eventId: '$traceId:${entries.length}',
         traceId: traceId,
         stage: stage,
         timestamp: timestamp,
-        elapsedMsFromStart: timestamp.difference(startedAt).inMilliseconds,
+        elapsedMsFromStart: elapsedMsFromStart,
         title: stage.name,
         details: details,
       ),
@@ -69,7 +77,7 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
           'traceId': traceId,
           'turnId': turnId,
           'stage': stage.name,
-          'elapsedMsFromStart': timestamp.difference(startedAt).inMilliseconds,
+          'elapsedMsFromStart': elapsedMsFromStart,
           ...details,
         },
       );
@@ -143,7 +151,32 @@ class StreamingTraceRecorder extends StateNotifier<StreamingTraceSnapshot?> {
 
   /// Clears any active runtime-only trace snapshot.
   void clear() {
+    _traceStopwatch
+      ..stop()
+      ..reset();
+    _traceAnchorElapsedMs = null;
     state = null;
+  }
+
+  int _elapsedMsForTrace({required bool isNewTrace}) {
+    final reader = _readElapsedMs;
+    if (reader != null) {
+      final reading = reader();
+      if (isNewTrace || _traceAnchorElapsedMs == null) {
+        _traceAnchorElapsedMs = reading;
+        return 0;
+      }
+      final delta = reading - _traceAnchorElapsedMs!;
+      return delta < 0 ? 0 : delta;
+    }
+    if (isNewTrace || !_traceStopwatch.isRunning) {
+      _traceStopwatch
+        ..stop()
+        ..reset()
+        ..start();
+      return 0;
+    }
+    return _traceStopwatch.elapsedMilliseconds;
   }
 
   bool _shouldSkipDuplicateStage({

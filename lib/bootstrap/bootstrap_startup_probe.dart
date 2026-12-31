@@ -1,27 +1,28 @@
 import 'package:ai_chat/utils/logger.dart';
 
-typedef BootstrapStartupLogEmitter =
-    void Function({
-      required String name,
-      required int elapsedMsSinceStart,
-      Object? error,
-    });
+typedef BootstrapStartupLogEmitter = void Function({
+  required String name,
+  required int elapsedMsSinceStart,
+  Object? error,
+});
 
-typedef BootstrapStartupNowFactory = DateTime Function();
+typedef BootstrapStartupElapsedMsReader = int Function();
 
 /// Buffers cold-start timing anchors until the logger is ready, then emits
-/// each milestone exactly once with a shared elapsed clock.
+/// each milestone exactly once with a shared monotonic elapsed clock.
 class BootstrapStartupProbe {
   BootstrapStartupProbe({
-    BootstrapStartupNowFactory? createNow,
+    BootstrapStartupElapsedMsReader? readElapsedMs,
     BootstrapStartupLogEmitter? emit,
-  })  : _createNow = createNow ?? DateTime.now,
+  })  : _readElapsedMs = readElapsedMs,
         _emit = emit ?? _defaultEmit;
 
-  final BootstrapStartupNowFactory _createNow;
+  final BootstrapStartupElapsedMsReader? _readElapsedMs;
   final BootstrapStartupLogEmitter _emit;
-  DateTime? _startedAt;
-  final List<_PendingBootstrapEvent> _pendingEvents = <_PendingBootstrapEvent>[];
+  final Stopwatch _stopwatch = Stopwatch();
+  int? _startedElapsedMs;
+  final List<_PendingBootstrapEvent> _pendingEvents =
+      <_PendingBootstrapEvent>[];
   final Set<String> _emittedNames = <String>{};
   bool _loggerAttached = false;
 
@@ -54,13 +55,22 @@ class BootstrapStartupProbe {
   }
 
   int _elapsedMsSinceStart() {
-    final now = _createNow();
-    final startedAt = _startedAt;
-    if (startedAt == null) {
-      _startedAt = now;
+    final reader = _readElapsedMs;
+    if (reader != null) {
+      final reading = reader();
+      final started = _startedElapsedMs;
+      if (started == null) {
+        _startedElapsedMs = reading;
+        return 0;
+      }
+      final delta = reading - started;
+      return delta < 0 ? 0 : delta;
+    }
+    if (!_stopwatch.isRunning) {
+      _stopwatch.start();
       return 0;
     }
-    return now.difference(startedAt).inMilliseconds;
+    return _stopwatch.elapsedMilliseconds;
   }
 
   void _record(_PendingBootstrapEvent event) {

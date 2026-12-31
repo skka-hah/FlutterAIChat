@@ -29,7 +29,10 @@ void main() {
     });
 
     test('records ordered streaming stages into one active snapshot', () {
-      final recorder = StreamingTraceRecorder();
+      var elapsed = 1000;
+      final recorder = StreamingTraceRecorder(
+        readElapsedMs: () => elapsed,
+      );
 
       recorder.recordStage(
         traceId: 'trace_1',
@@ -38,12 +41,14 @@ void main() {
         details: const {'blockType': 'text'},
         timestamp: DateTime(2026, 5, 31, 10, 0, 0),
       );
+      elapsed += 50;
       recorder.recordStage(
         traceId: 'trace_1',
         turnId: 'turn_1',
         stage: StreamingTraceStage.previewStateCommitted,
         details: const {'textLength': 12},
-        timestamp: DateTime(2026, 5, 31, 10, 0, 0, 50),
+        // Even if the wall clock jumps backward, elapsedMsFromStart stays monotonic.
+        timestamp: DateTime(2026, 5, 31, 9, 59, 50),
       );
 
       final snapshot = recorder.activeSnapshot;
@@ -53,6 +58,7 @@ void main() {
         snapshot?.currentStage,
         StreamingTraceStage.previewStateCommitted,
       );
+      expect(snapshot?.entries.first.elapsedMsFromStart, 0);
       expect(snapshot?.entries.last.elapsedMsFromStart, 50);
     });
 
@@ -98,7 +104,8 @@ void main() {
       expect(snapshot?.entries.length, 3);
       expect(snapshot?.entries.first.details['requestId'], 'planner_42_1');
       expect(snapshot?.entries.first.details['phase'], 'tool_call');
-      expect(snapshot?.entries.first.details['toolName'], 'create_visualization');
+      expect(
+          snapshot?.entries.first.details['toolName'], 'create_visualization');
       expect(
         snapshot?.entries.last.stage,
         StreamingTraceStage.modelRequestCompleted,
