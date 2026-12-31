@@ -37,6 +37,7 @@ class AppSettingsRepository {
   static const _turnPresentationKey = 'appearance.turn_presentation';
   static const _assistantDisplayNameKey = 'assistant.display_name';
   static const String _themeIdKey = 'appearance.theme_id';
+  static const String _uiFontIdKey = 'appearance.ui_font_id';
   static const String _additionalConfigJsonKey = 'llm.additional_config_json';
   static const String _runtimeImageInputSupportKey =
       'llm.runtime_image_input_support_json';
@@ -616,6 +617,22 @@ class AppSettingsRepository {
 
   Future<void> saveThemeId(String themeId) async {
     await _preferences.setString(_themeIdKey, themeId.trim());
+  }
+
+  Future<String?> getUiFontId() async {
+    return getUiFontIdSync();
+  }
+
+  String? getUiFontIdSync() {
+    final value = _preferences.getString(_uiFontIdKey)?.trim();
+    if (value == null || value.isEmpty) {
+      return null;
+    }
+    return value;
+  }
+
+  Future<void> saveUiFontId(String fontId) async {
+    await _preferences.setString(_uiFontIdKey, fontId.trim());
   }
 
   String _runtimeImageInputSupportEntryKey({

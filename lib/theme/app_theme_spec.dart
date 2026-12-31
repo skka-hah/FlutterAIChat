@@ -254,6 +254,26 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
     );
   }
 
+  AppThemeSpec withUiFontFamily(String uiFontFamily) {
+    if (core.typography.uiFontFamily == uiFontFamily &&
+        core.typography.documentFontFamily == uiFontFamily) {
+      return this;
+    }
+    return AppThemeSpec(
+      id: id,
+      displayName: displayName,
+      brightness: brightness,
+      core: core.copyWith(
+        typography: core.typography.copyWith(
+          uiFontFamily: uiFontFamily,
+          documentFontFamily: uiFontFamily,
+        ),
+      ),
+      semantic: semantic,
+      markdown: markdown,
+    );
+  }
+
   @override
   ThemeExtension<AppThemeSpec> lerp(
     covariant ThemeExtension<AppThemeSpec>? other,
@@ -266,7 +286,7 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
       id: t < 0.5 ? id : other.id,
       displayName: t < 0.5 ? displayName : other.displayName,
       brightness: t < 0.5 ? brightness : other.brightness,
-      core: core,
+      core: t < 0.5 ? core : other.core,
       semantic: semantic.lerp(other.semantic, t),
       markdown: markdown,
     );
@@ -290,6 +310,24 @@ class AppCoreTokens {
     required this.elevation,
     required this.stroke,
   });
+
+  AppCoreTokens copyWith({
+    AppTypographyTokens? typography,
+    AppSpacing? spacing,
+    AppRadius? radius,
+    AppMotion? motion,
+    AppElevationTokens? elevation,
+    AppStrokeTokens? stroke,
+  }) {
+    return AppCoreTokens(
+      typography: typography ?? this.typography,
+      spacing: spacing ?? this.spacing,
+      radius: radius ?? this.radius,
+      motion: motion ?? this.motion,
+      elevation: elevation ?? this.elevation,
+      stroke: stroke ?? this.stroke,
+    );
+  }
 }
 
 @immutable
@@ -307,6 +345,23 @@ class AppTypographyTokens {
     required this.documentPackagedCjkFamily,
     required this.documentFontFallback,
   });
+
+  AppTypographyTokens copyWith({
+    String? uiFontFamily,
+    String? documentFontFamily,
+    String? codeFontFamily,
+    String? documentPackagedCjkFamily,
+    List<String>? documentFontFallback,
+  }) {
+    return AppTypographyTokens(
+      uiFontFamily: uiFontFamily ?? this.uiFontFamily,
+      documentFontFamily: documentFontFamily ?? this.documentFontFamily,
+      codeFontFamily: codeFontFamily ?? this.codeFontFamily,
+      documentPackagedCjkFamily:
+          documentPackagedCjkFamily ?? this.documentPackagedCjkFamily,
+      documentFontFallback: documentFontFallback ?? this.documentFontFallback,
+    );
+  }
 }
 
 @immutable

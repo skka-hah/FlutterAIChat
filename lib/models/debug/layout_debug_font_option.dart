@@ -31,6 +31,36 @@ const List<LayoutDebugFontOption> kLayoutDebugFontOptions =
     ),
   ),
   LayoutDebugFontOption(
+    id: 'aichat-sans-hybrid',
+    label: '混编高定 (Host×Manrope)',
+    note: 'Host Grotesk 字母搭配 Manrope 雕塑数字与百分号（SIL OFL 1.1）。',
+    previewConfig: DocumentFontPreviewConfig(
+      uiFontFamily: 'AIChatSansHybrid',
+      documentFontFamily: 'AIChatSansHybrid',
+      documentFontFallback: AppTypography.documentFontFallback,
+    ),
+  ),
+  LayoutDebugFontOption(
+    id: 'aichat-sans-manrope',
+    label: '温润雕塑 (Manrope)',
+    note: 'Manrope 加权人文弧线与开放字怀，小写 x 高贴合中文（SIL OFL 1.1）。',
+    previewConfig: DocumentFontPreviewConfig(
+      uiFontFamily: 'AIChatSansManrope',
+      documentFontFamily: 'AIChatSansManrope',
+      documentFontFallback: AppTypography.documentFontFallback,
+    ),
+  ),
+  LayoutDebugFontOption(
+    id: 'aichat-sans-bricolage',
+    label: '书卷人文 (Bricolage)',
+    note: 'Bricolage 出版编辑气质，与暖纸主题和衬线问候呼应（SIL OFL 1.1）。',
+    previewConfig: DocumentFontPreviewConfig(
+      uiFontFamily: 'AIChatSansBricolage',
+      documentFontFamily: 'AIChatSansBricolage',
+      documentFontFallback: AppTypography.documentFontFallback,
+    ),
+  ),
+  LayoutDebugFontOption(
     id: 'noto-sans-cjk',
     label: 'Noto Sans CJK SC',
     note: '直接使用随包内置的开源 Noto Sans CJK SC，便于对比中西文混排节奏。',

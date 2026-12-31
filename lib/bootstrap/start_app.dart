@@ -35,6 +35,7 @@ import 'package:ai_chat/storage/chat_storage_factory.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_controller.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:ai_chat/theme/app_ui_font_option.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
@@ -255,8 +256,15 @@ Future<AppRuntime> _initializeRuntime(
     final createArtifactGuidelineHandler = CreateArtifactGuidelineToolHandler(
       activeThemeSpecProvider: () {
         final storedThemeId = settingsRepository.getThemeIdSync();
-        return AppThemeSpec.resolveById(storedThemeId ?? '') ??
+        final baseTheme = AppThemeSpec.resolveById(storedThemeId ?? '') ??
             AppThemeSpec.claude();
+        final storedFontId = settingsRepository.getUiFontIdSync();
+        final resolvedFont = storedFontId == null
+            ? null
+            : AppUiFontOption.resolveById(storedFontId);
+        return resolvedFont == null
+            ? baseTheme
+            : baseTheme.withUiFontFamily(resolvedFont.fontFamily);
       },
     );
     // Bind once. A queued operation cannot inherit a later run in this group.

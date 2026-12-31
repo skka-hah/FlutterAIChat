@@ -37,7 +37,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | 附件 | Android 纯扫描 PDF 已通过[真机 OCR 验收](investigations/2026-12-29-android-scanned-pdf.md)，覆盖中英识别、页数截断与受保护文件。iOS 已支持系统文件打开，独立分享扩展仍待评估。 |
 | 跨任务证据复用 | 同一会话默认复用已完成任务最近 30 天的网页节选（`scope: current`），显式指定 `scope: all_local` 可跨本地已完成会话复用并附来源会话与原读取时间，排除外部会话、未交付和已删除记录。小米 14 真机 [三轮验收](../integration_test/history_source_reuse_test.dart)已确认同会话复用与跨会话 `scope: all_local` 复用均只读历史、底层 HTTP 总次数保持为 1；真实模型跨会话自发复用对照仍待补测。 |
 | 小应用控件（低优先级） | 已评估现有共享 HTML 样式，当前控件继续使用宿主样式。Android [WebView 真机回归](../integration_test/artifact_controls_test.dart)覆盖按钮、互斥选项、数字框、下拉框、文本域及滑条，检查触区、边缘留白和窄屏换行。 |
-| 字体资产与按需加载 | 已移除 4 套未使用的调试字体（`HarmonyOSSansSC`、`OPPOSans`、`MiSans`、`AlibabaPuHuiTi`，约 116 MB）。当前阶段暂保留 `AnthropicSans`，后续公开发布或商用前替换为同源 SIL OFL 字体（如 `Geist`）并同步刷新 [视觉基线](../test/golden/goldens/)。`NotoSansCJKSC`（32 MB，SIL OFL）后续评估改为默认回退系统原生中文字体，并支持按需下载与动态加载，同时补齐 `test/golden/` 的测试字形加载策略。 |
+| 字体资产与按需加载 | 已移除 4 套未使用的调试字体（`HarmonyOSSansSC`、`OPPOSans`、`MiSans`、`AlibabaPuHuiTi`，约 116 MB）。已在设置页「外观与兼容 -> 字体」内置 3 套 SIL OFL 1.1 定制西文字体（混编高定 `AIChatSansHybrid`、温润雕塑 `AIChatSansManrope`、书卷人文 `AIChatSansBricolage`，共约 640 KB）供长期实机试用；后续按实机反馈定型后替换默认的 `AnthropicSans` 并刷新 [视觉基线](../test/golden/goldens/)。`NotoSansCJKSC`（32 MB，SIL OFL）后续评估改为默认回退系统原生中文字体，并支持按需下载与动态加载，同时补齐 `test/golden/` 的测试字形加载策略。 |
 
 ## 已实现的能力
 

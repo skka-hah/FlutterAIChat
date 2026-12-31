@@ -37,6 +37,9 @@ import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme_controller.dart';
 import '../theme/app_theme_spec.dart';
+import '../theme/app_typography.dart';
+import '../theme/app_ui_font_option.dart';
+import '../theme/document_font_preview_scope.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
@@ -408,6 +411,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  Future<void> _openUiFontPicker(AppUiFontOption activeFont) async {
+    final selectedId = await showAppBottomSheet<String>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      title: '字体',
+      bodyPadding: const EdgeInsets.fromLTRB(0, 8, 0, 16),
+      body: _UiFontSelectionSheet(
+        selectedId: activeFont.id,
+      ),
+    );
+    if (selectedId == null || selectedId == activeFont.id) {
+      return;
+    }
+    await ref.read(appThemeControllerProvider.notifier).setUiFont(selectedId);
+  }
+
   Future<void> _openToolExecutionModePicker() async {
     final selected = await showAppBottomSheet<ToolExecutionMode>(
       context: context,
@@ -451,6 +470,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final isBootstrapReady = bootstrapState.isReady;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final activeTheme = ref.watch(appThemeControllerProvider);
+    final activeFont = AppUiFontOption.resolveByFontFamily(
+      activeTheme.core.typography.uiFontFamily,
+    );
     final provider = _currentProvider;
     final model = _currentModel;
     final enabledSkillCount = _skills.where((skill) => skill.isEnabled).length;
@@ -542,6 +564,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         onThemeSelected: (themeId) => ref
                             .read(appThemeControllerProvider.notifier)
                             .setTheme(themeId),
+                      ),
+                      AppSettingsRow(
+                        key: const ValueKey('settings-ui-font-row'),
+                        title: '字体',
+                        disclosureIcon: LucideIcons.chevronDown,
+                        onTap: () => _openUiFontPicker(activeFont),
+                        trailing: _TrailingTextValue(
+                          label: activeFont.label,
+                        ),
                       ),
                       if (showCompatibilityAdapter)
                         AppSettingsRow(
@@ -960,6 +991,48 @@ class _SelectionListSheet<T> extends StatelessWidget {
         );
       },
       separatorBuilder: (_, __) => SizedBox(height: spacing.xs),
+    );
+  }
+}
+
+class _UiFontSelectionSheet extends StatelessWidget {
+  const _UiFontSelectionSheet({
+    required this.selectedId,
+  });
+
+  final String selectedId;
+
+  @override
+  Widget build(BuildContext context) {
+    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    const options = AppUiFontOption.builtInOptions;
+
+    return SingleChildScrollView(
+      key: const ValueKey('ui-font-picker-sheet'),
+      padding: EdgeInsets.symmetric(horizontal: spacing.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < options.length; i++) ...[
+            if (i > 0) SizedBox(height: spacing.xs),
+            DocumentFontPreviewScope(
+              config: DocumentFontPreviewConfig(
+                uiFontFamily: options[i].fontFamily,
+                documentFontFamily: options[i].fontFamily,
+                documentFontFallback: AppTypography.documentFontFallback,
+              ),
+              child: AppChoiceTile(
+                key: ValueKey('ui-font-option-${options[i].id}'),
+                selected: options[i].id == selectedId,
+                title: options[i].label,
+                detail:
+                    '${options[i].description}\n789% · 98.7% · Architecture · v1.0.0',
+                onSelect: () => Navigator.of(context).pop(options[i].id),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

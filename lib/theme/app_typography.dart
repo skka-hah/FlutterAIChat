@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme_spec.dart';
 import 'document_font_preview_scope.dart';
 
 /// Centralized typography roles for the chat experience.
@@ -27,11 +28,21 @@ class AppTypography {
 
   static String resolveUiFontFamily(BuildContext context) {
     return DocumentFontPreviewScope.maybeOf(context)?.uiFontFamily ??
+        Theme.of(context)
+            .extension<AppThemeSpec>()
+            ?.core
+            .typography
+            .uiFontFamily ??
         uiFontFamily;
   }
 
   static String resolveDocumentFontFamily(BuildContext context) {
     return DocumentFontPreviewScope.maybeOf(context)?.documentFontFamily ??
+        Theme.of(context)
+            .extension<AppThemeSpec>()
+            ?.core
+            .typography
+            .documentFontFamily ??
         uiFontFamily;
   }
 
