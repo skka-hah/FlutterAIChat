@@ -18,3 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tolerate negligible subpixel antialiasing differences (`<= 0.2%`) in macOS Golden visual regression tests.
 - Prevent Gradle from falsely caching `prepareLabsDebugPayload` as `UP-TO-DATE` when `DSH_ANDROID_BUNDLE_DIR` switches from unset to an empty directory.
 - Ignore nested package `build/` and `.dart_tool/` directories in `.gitignore`.
+
+### Removed
+- Removed 4 unused debug-only CJK font families (`HarmonyOSSansSC`, `OPPOSans`, `MiSans`, `AlibabaPuHuiTi`, 13 files / ~116 MB) from production bundles.

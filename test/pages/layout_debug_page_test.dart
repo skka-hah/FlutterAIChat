@@ -28,7 +28,7 @@ void main() {
     await tester.tap(font);
     await tester.pump();
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    final option = find.text('OPPO Sans').last;
+    final option = find.text('系统无衬线').last;
     final animation = ModalRoute.of(tester.element(option))!.animation!;
     expect(animation.status, AnimationStatus.completed);
     await tester.ensureVisible(option);
@@ -36,8 +36,8 @@ void main() {
     await tester.tap(option);
     await tester.pump();
     expect(animation.status, AnimationStatus.dismissed);
-    expect(find.text('MiSans'), findsNothing);
-    expect(find.text('OPPO Sans'), findsOneWidget);
+    expect(find.text('Noto Sans CJK SC'), findsNothing);
+    expect(find.text('系统无衬线'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -143,12 +143,12 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('layout-debug-font-picker')));
     await tester.pumpAndSettle();
-    expect(find.text('MiSans').last, findsOneWidget);
-    expect(find.text('阿里巴巴普惠体').last, findsOneWidget);
-    await tester.tap(find.text('OPPO Sans').last);
+    expect(find.text('Noto Sans CJK SC').last, findsOneWidget);
+    expect(find.text('系统无衬线').last, findsOneWidget);
+    await tester.tap(find.text('系统无衬线').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('OPPO Sans'), findsOneWidget);
-    expect(find.textContaining('设计感更强一点'), findsOneWidget);
+    expect(find.text('系统无衬线'), findsOneWidget);
+    expect(find.textContaining('仅使用当前设备系统默认无衬线回退链路'), findsOneWidget);
   });
 }
