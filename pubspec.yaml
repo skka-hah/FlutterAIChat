@@ -43,7 +43,7 @@ dependencies:
   html: ^0.15.6
   chinese_codec: ^0.1.4
   archive: ^4.0.9
-  xml: ^6.6.1
+  xml: ^7.0.1
   openai_dart: ^5.0.0
   anthropic_sdk_dart: ^2.2.0
   flutter_markdown_plus: ^1.0.6
