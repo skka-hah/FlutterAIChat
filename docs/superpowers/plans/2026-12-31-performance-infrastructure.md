@@ -55,8 +55,8 @@
 
 ## P3：资源治理（在 P1 稳定后逐项执行）
 
-- [ ] 长时内存、CPU、耗电、存储与包体；覆盖 WebView 子进程和后台取消。
-- [ ] 同机对照日志与上传开关，量测队列/I/O；有证据后才优化 flush 或采样。
+- [x] 已实现包体趋势采集与对比工具（`scripts/perf_bundle_size.py`、`scripts/ci/test_perf_bundle_size.py`），支持 Android APK/AAB、Web 与 iOS `.app` 分类统计；长时内存、WebView 子进程、CPU、耗电与存储增长待物理真机实测。
+- [x] 已在同机固定 500 行高频流式日志样本下实测 `NativeLogFileSink` 与 `DiagnosticEvent.capture` 成本（`test/perf/logging_overhead_benchmark_test.dart`）：改造前 500 次逐行 `flush` 的 3 轮中位 drain 耗时 123.14ms，改为无延迟突发合并写批（保留 `flush: true` 与轮转语义）后降至 7.57ms（约 16x 提速、写批降至 ≤5 次）；真机云诊断上传对照待物理机补测。
 
 ## 验证命令与当前状态
 
