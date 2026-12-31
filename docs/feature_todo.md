@@ -15,7 +15,7 @@
 | 可视化与小应用 | Android Standard 真机通过 5 项作品流式展示和 1 项小应用运行时用例。仍需复查加载闪烁、WebView 底部留白和 iOS 表现。见[真机验收入口](ci/README.md#手机小应用与交互图解验收)。 |
 | 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |
 | 聊天工具与待办展示 | 在真机复核写入和编辑结果默认收起，以及当前会话待办自动打开、编辑与收音时延后、手动收起和跨会话恢复。见[聊天交互规范](../.agents/skills/flutter-ui-design/references/chat-interaction-standard.md)。 |
-| 性能基建 | P0（构建维度采集、查询过滤与[离线性能摘要](../scripts/summarize_performance.py)）、P1 离线基准基建与[iPhone 15 Pro Max 五场景 Release 真机实测](investigations/2026-12-31-iphone15pm-p1-benchmark.md)（含 `Runner.app` 包体分类，因共享工作区为 `dirty` 暂作参考）、P2-A [环境可比性与比较器](../scripts/compare_performance.py)及 P3 离线项（`NativeLogFileSink` 突发合并写优化与[包体趋势工具](../scripts/perf_bundle_size.py)）已完成。待干净检出复跑 `clean` iOS 基线、补物理 Android Profile 基线、标定 P2 阈值并推进 P3 真机内存/耗电对照，见[分阶段计划](superpowers/plans/2026-12-31-performance-infrastructure.md)。 |
+| 性能基建 | P0（构建维度采集、查询过滤与[离线性能摘要](../scripts/summarize_performance.py)）、P1 离线与真机五场景基建（已在干净 worktree `30d15c6` 沉淀 [iPhone 15 Pro Max Release 正式 `clean` 基线](investigations/2026-12-31-iphone15pm-p1-benchmark.md)及 `Runner.app` 包体分类）、P2 [环境可比性比较器](../scripts/compare_performance.py)与首版 `v1` 阈值、以及 P3 离线项（`NativeLogFileSink` 突发合并写优化与[包体趋势工具](../scripts/perf_bundle_size.py)）已完成。后续按需补物理 Android Profile 基线、持续观察阈值稳定性及 P3 真机内存/耗电对照，见[分阶段计划](superpowers/plans/2026-12-31-performance-infrastructure.md)。 |
 
 ## 后续设计与评估
 

@@ -49,9 +49,9 @@
 ## P2：比较与门禁（依赖 P1 重复采样）
 
 - [x] 先实现环境/样本有效性校验与比较器（`scripts/compare_performance.py`、`scripts/ci/test_compare_performance.py`），反例覆盖缺维度、dirty、debug、失败轮和不同 fixture/设备/OS/SDK/刷新率。
-- [ ] 根据实测波动制定每指标阈值；先只报告退化，稳定后接入固定设备门禁。
-- [ ] 保存基线/候选 revision 与阈值版本；用户确认后才更新基线。
-- [ ] 同步 CI 指南及 AGENTS.md 的正式验收约束。
+- [x] 已基于干净临时 worktree（`30d15c6`，`buildSource=clean`）在 iPhone 15 Pro Max（iOS 27.4，120 Hz，Release）沉淀首版正式 `clean` 五场景基线（`docs/perf/baselines/iphone15pm-ios27-release/`），并结合两批 6 轮实测波动制定首版阈值 `scripts/perf_thresholds/iphone15pm-ios27-release-v1/`；现处于“只报退化、人工确认更新基线”阶段，待持续运行稳定后评估接入固定设备门禁。
+- [x] 基线/候选 revision 与阈值版本已随报告与阈值文件留存，CI 单测强制校验已提交基线与阈值一致性，禁止自动覆写基线。
+- [ ] 待持续多版本稳定后同步 `AGENTS.md` 的正式门禁约束。
 
 ## P3：资源治理（在 P1 稳定后逐项执行）
 

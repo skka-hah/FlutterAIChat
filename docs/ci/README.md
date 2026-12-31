@@ -150,7 +150,10 @@ python3 scripts/perf_benchmark.py extract build/perf/run.log --out-dir build/per
   --flutter-version 3.35.7 --product standard --device-model "$DEVICE_MODEL" \
   --os-version "$OS_VERSION" --refresh-rate-hz 60 --thermal-condition nominal --power-condition battery
 python3 scripts/perf_benchmark.py validate build/perf/reports/long_streaming.json
-python3 scripts/compare_performance.py build/perf/baseline.json build/perf/candidate.json
+python3 scripts/compare_performance.py \
+  docs/perf/baselines/iphone15pm-ios27-release/long_streaming.json \
+  build/perf/reports/long_streaming.json \
+  --thresholds scripts/perf_thresholds/iphone15pm-ios27-release-v1/long_streaming.json
 ```
 
 Android 基准使用 Profile/Release 构建前必须先获得明确授权；不同设备、OS、Flutter 版本、刷新率、fixture 版本，或 `dirty`/`debug`/含失败轮的报告均输出 `incomparable`（退出码 `2`），不得作为通过。包体分类采集与趋势对比可使用 [perf_bundle_size.py](../../scripts/perf_bundle_size.py)（支持 `android_apk`、`android_aab`、`web_dir`、`ios_app`），高频本地日志写入回归断言位于 [logging_overhead_benchmark_test.dart](../../test/perf/logging_overhead_benchmark_test.dart)。

@@ -1,0 +1,19 @@
+{
+  "thresholdVersion": "iphone15pm-ios27-release-v1",
+  "scenario": "cold_start",
+  "calibrationNote": "Calibrated from 6 iPhone 15 Pro Max Release runs (3 clean at 30d15c6 + 3 reference runs); firstFrame 8-9ms, editable/ready 16-17ms.",
+  "metrics": {
+    "bootstrapFirstFrameMs": {
+      "maxAbsoluteDelta": 10,
+      "maxRelativeDeltaPct": 25.0
+    },
+    "bootstrapComposerEditableMs": {
+      "maxAbsoluteDelta": 10,
+      "maxRelativeDeltaPct": 25.0
+    },
+    "bootstrapReadyMs": {
+      "maxAbsoluteDelta": 10,
+      "maxRelativeDeltaPct": 25.0
+    }
+  }
+}

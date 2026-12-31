@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "scenario": "long_history_scroll",
+  "fixtureVersion": "perf-fixture-v1",
+  "buildRevision": "30d15c6dff85864c4d9624e59dca5ea45bf0191e",
+  "buildSource": "clean",
+  "buildMode": "release",
+  "platform": "iOS",
+  "refreshRateHz": 120.0,
+  "warmupRuns": 1,
+  "collectedAtUtc": "2026-12-31T15:59:52.658472Z",
+  "runs": [
+    {
+      "runIndex": 1,
+      "status": "passed",
+      "traceFile": "long_history_scroll_run1.timeline.json",
+      "metrics": {
+        "scrollDurationMs": 1083,
+        "totalFrames": 29,
+        "overBudgetBuildFrames": 0
+      },
+      "frameSummary": {
+        "budgetMs": 8.33,
+        "totalFrames": 29,
+        "overBudgetBuildFrames": 0,
+        "buildMedianMs": 0.201,
+        "buildP95Ms": 2.1,
+        "rasterMedianMs": 0.551,
+        "rasterP95Ms": 1.031
+      }
+    },
+    {
+      "runIndex": 2,
+      "status": "passed",
+      "traceFile": "long_history_scroll_run2.timeline.json",
+      "metrics": {
+        "scrollDurationMs": 1066,
+        "totalFrames": 7,
+        "overBudgetBuildFrames": 0
+      },
+      "frameSummary": {
+        "budgetMs": 8.33,
+        "totalFrames": 7,
+        "overBudgetBuildFrames": 0,
+        "buildMedianMs": 0.922,
+        "rasterMedianMs": 0.889
+      }
+    },
+    {
+      "runIndex": 3,
+      "status": "passed",
+      "traceFile": "long_history_scroll_run3.timeline.json",
+      "metrics": {
+        "scrollDurationMs": 1083,
+        "totalFrames": 29,
+        "overBudgetBuildFrames": 0
+      },
+      "frameSummary": {
+        "budgetMs": 8.33,
+        "totalFrames": 29,
+        "overBudgetBuildFrames": 0,
+        "buildMedianMs": 0.201,
+        "buildP95Ms": 2.234,
+        "rasterMedianMs": 0.582,
+        "rasterP95Ms": 1.02
+      }
+    }
+  ],
+  "flutterVersion": "3.35.7",
+  "product": "standard",
+  "deviceModel": "iPhone 15 Pro Max (iPhone16,2)",
+  "osVersion": "iOS 27.4",
+  "thermalCondition": "nominal",
+  "powerCondition": "battery",
+  "failureCount": 0
+}

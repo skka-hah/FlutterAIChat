@@ -1,0 +1,15 @@
+{
+  "thresholdVersion": "iphone15pm-ios27-release-v1",
+  "scenario": "webview_toggle",
+  "calibrationNote": "Calibrated from 6 iPhone 15 Pro Max Release runs; cycleMedianMs 266.6-266.8ms, lingeringMountsAfterClose strictly 0.",
+  "metrics": {
+    "cycleMedianMs": {
+      "maxAbsoluteDelta": 40,
+      "maxRelativeDeltaPct": 15.0
+    },
+    "lingeringMountsAfterClose": {
+      "maxAbsoluteDelta": 0,
+      "maxRelativeDeltaPct": 0.0
+    }
+  }
+}

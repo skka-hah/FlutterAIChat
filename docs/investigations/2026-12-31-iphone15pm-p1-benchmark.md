@@ -2,7 +2,25 @@
 
 本记录为 [性能基建方案](../superpowers/specs/2026-12-31-performance-infrastructure.md) P1 五场景在物理 iPhone 15 Pro Max 上的首次 Release 实跑结果，用于建立真机首轮观察与波动参考。
 
-> **基准有效性说明**：本次构建源自共享工作区的 `dirty` 状态（工作区含其他并行任务未提交改动），`perf_benchmark.py validate` 已按规则将其标记为 `eligible: false`（`reasons: ["dirty_build_source"]`）。因此本报告记录为**物理真机参考实测**，正式 P2 门禁基线须在干净检出（`clean`）上复跑一次。
+> **正式 `clean` 基线（2026-12-31 更新）**：已在基于 `HEAD`（`30d15c6dff85864c4d9624e59dca5ea45bf0191e`）的干净临时 worktree（构建前后 `git status --porcelain` 均为空）上完成 iPhone 15 Pro Max Release 复跑，全部 5 个场景均通过 `perf_benchmark.py validate` 且 `baselineEligibility.eligible == true`（`reasons: []`）。正式基线 JSON 已归档至 [docs/perf/baselines/iphone15pm-ios27-release/](../perf/baselines/iphone15pm-ios27-release/)，首版标定阈值见 [scripts/perf_thresholds/iphone15pm-ios27-release-v1/](../../scripts/perf_thresholds/iphone15pm-ios27-release-v1/)。
+
+## 正式 `clean` 基线摘要（`30d15c6`，`buildSource = clean`）
+
+| 场景 | Run 1 | Run 2 | Run 3 | 中位数 | `v1` 阈值（绝对 / 相对） |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `cold_start` `bootstrapReadyMs` | 17 ms | 16 ms | 16 ms | **16 ms** | +10 ms 且 +25% |
+| `long_streaming` `projectionP95Ms` | 0.184 ms | 0.178 ms | 0.203 ms | **0.184 ms** | +0.15 ms 且 +25% |
+| `long_streaming` 超 8.33 ms 构建帧 | 28 / 124 | 28 / 124 | 36 / 122 | **28** | +12 帧 且 +25% |
+| `long_history_scroll` `scrollDurationMs` | 1083 ms | 1066 ms | 1083 ms | **1083 ms** | +120 ms 且 +10% |
+| `long_history_scroll` 超 8.33 ms 构建帧 | 0 / 29 | 0 / 7 | 0 / 29 | **0** | +3 帧 且 +25% |
+| `webview_toggle` `cycleMedianMs` | 266.603 ms | 266.744 ms | 266.683 ms | **266.683 ms** | +40 ms 且 +15% |
+| `webview_toggle` 关闭后残留 | 0 | 0 | 0 | **0** | 严格 0 |
+| `concurrent_switch` `switchMedianMs` | 0.002 ms | 0.004 ms | 0.002 ms | **0.002 ms** | +0.5 ms 且 +50% |
+| `concurrent_switch` 跨会话串话 | 0 | 0 | 0 | **0** | 严格 0 |
+
+说明：`long_streaming` 3 轮 UI 构建中位数分别为 `7.142 / 7.112 / 7.558 ms`、UI 构建 P95 为 `11.169 / 11.322 / 11.747 ms`、栅格化 P95 为 `0.949 / 1.000 / 0.972 ms`；`webview_toggle` 主进程 RSS 增量为 `0 / 4288 / 4432 KiB`。下文保留首次 `dirty` 参照记录以便对照跨启动一致性。
+
+> **首次参照记录说明（`ae421a8`，`dirty`）**：首次构建源自共享工作区的 `dirty` 状态，`perf_benchmark.py validate` 已按规则标记为 `eligible: false`（`reasons: ["dirty_build_source"]`），仅作对照参考。
 
 ## 采集环境与条件
 

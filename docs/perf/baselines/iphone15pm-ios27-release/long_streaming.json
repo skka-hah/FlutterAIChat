@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "scenario": "long_streaming",
+  "fixtureVersion": "perf-fixture-v1",
+  "buildRevision": "30d15c6dff85864c4d9624e59dca5ea45bf0191e",
+  "buildSource": "clean",
+  "buildMode": "release",
+  "platform": "iOS",
+  "refreshRateHz": 120.0,
+  "warmupRuns": 1,
+  "collectedAtUtc": "2026-12-31T15:59:45.368792Z",
+  "runs": [
+    {
+      "runIndex": 1,
+      "status": "passed",
+      "traceFile": "long_streaming_run1.timeline.json",
+      "metrics": {
+        "projectionP95Ms": 0.184,
+        "projectionMaxMs": 0.239,
+        "totalFrames": 124,
+        "overBudgetBuildFrames": 28
+      },
+      "frameSummary": {
+        "budgetMs": 8.33,
+        "totalFrames": 124,
+        "overBudgetBuildFrames": 28,
+        "buildMedianMs": 7.142,
+        "buildP95Ms": 11.169,
+        "rasterMedianMs": 0.37,
+        "rasterP95Ms": 0.949
+      }
+    },
+    {
+      "runIndex": 2,
+      "status": "passed",
+      "traceFile": "long_streaming_run2.timeline.json",
+      "metrics": {
+        "projectionP95Ms": 0.178,
+        "projectionMaxMs": 0.229,
+        "totalFrames": 124,
+        "overBudgetBuildFrames": 28
+      },
+      "frameSummary": {
+        "budgetMs": 8.33,
+        "totalFrames": 124,
+        "overBudgetBuildFrames": 28,
+        "buildMedianMs": 7.112,
+        "buildP95Ms": 11.322,
+        "rasterMedianMs": 0.37,
+        "rasterP95Ms": 1.0
+      }
+    },
+    {
+      "runIndex": 3,
+      "status": "passed",
+      "traceFile": "long_streaming_run3.timeline.json",
+      "metrics": {
+        "projectionP95Ms": 0.203,
+        "projectionMaxMs": 0.266,
+        "totalFrames": 122,
+        "overBudgetBuildFrames": 36
+      },
+      "frameSummary": {
+        "budgetMs": 8.33,
+        "totalFrames": 122,
+        "overBudgetBuildFrames": 36,
+        "buildMedianMs": 7.558,
+        "buildP95Ms": 11.747,
+        "rasterMedianMs": 0.348,
+        "rasterP95Ms": 0.972
+      }
+    }
+  ],
+  "flutterVersion": "3.35.7",
+  "product": "standard",
+  "deviceModel": "iPhone 15 Pro Max (iPhone16,2)",
+  "osVersion": "iOS 27.4",
+  "thermalCondition": "nominal",
+  "powerCondition": "battery",
+  "failureCount": 0
+}

@@ -230,6 +230,28 @@ class ComparePerformanceTests(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertEqual(json.loads(out)["status"], "incomparable")
 
+    def test_committed_clean_iphone15pm_baselines_and_v1_thresholds_are_valid(self):
+        baseline_dir = ROOT / "docs/perf/baselines/iphone15pm-ios27-release"
+        threshold_dir = ROOT / "scripts/perf_thresholds/iphone15pm-ios27-release-v1"
+        scenarios = (
+            "cold_start",
+            "long_streaming",
+            "long_history_scroll",
+            "webview_toggle",
+            "concurrent_switch",
+        )
+        for scenario in scenarios:
+            baseline = json.loads((baseline_dir / f"{scenario}.json").read_text(encoding="utf-8"))
+            thresholds = json.loads((threshold_dir / f"{scenario}.json").read_text(encoding="utf-8"))
+            result = self.cmp.compare_benchmarks(baseline, baseline, thresholds=thresholds)
+            self.assertEqual(
+                result["status"],
+                "passed",
+                f"committed baseline failed validation for {scenario}: {result}",
+            )
+            self.assertEqual(result["thresholdVersion"], "iphone15pm-ios27-release-v1")
+            self.assertEqual(result["baseline"]["buildSource"], "clean")
+
 
 if __name__ == "__main__":
     unittest.main()

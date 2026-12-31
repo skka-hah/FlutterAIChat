@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "scenario": "webview_toggle",
+  "fixtureVersion": "perf-fixture-v1",
+  "buildRevision": "30d15c6dff85864c4d9624e59dca5ea45bf0191e",
+  "buildSource": "clean",
+  "buildMode": "release",
+  "platform": "iOS",
+  "warmupRuns": 1,
+  "collectedAtUtc": "2026-12-31T16:00:00.302640Z",
+  "runs": [
+    {
+      "runIndex": 1,
+      "status": "passed",
+      "traceFile": "webview_toggle_run1.timeline.json",
+      "metrics": {
+        "toggleCycles": 4,
+        "cycleMedianMs": 266.603,
+        "lingeringMountsAfterClose": 0,
+        "cancelledCycles": 2,
+        "rssDeltaKiB": 0
+      }
+    },
+    {
+      "runIndex": 2,
+      "status": "passed",
+      "traceFile": "webview_toggle_run2.timeline.json",
+      "metrics": {
+        "toggleCycles": 4,
+        "cycleMedianMs": 266.744,
+        "lingeringMountsAfterClose": 0,
+        "cancelledCycles": 2,
+        "rssDeltaKiB": 4288
+      }
+    },
+    {
+      "runIndex": 3,
+      "status": "passed",
+      "traceFile": "webview_toggle_run3.timeline.json",
+      "metrics": {
+        "toggleCycles": 4,
+        "cycleMedianMs": 266.683,
+        "lingeringMountsAfterClose": 0,
+        "cancelledCycles": 2,
+        "rssDeltaKiB": 4432
+      }
+    }
+  ],
+  "flutterVersion": "3.35.7",
+  "product": "standard",
+  "deviceModel": "iPhone 15 Pro Max (iPhone16,2)",
+  "osVersion": "iOS 27.4",
+  "refreshRateHz": 120.0,
+  "thermalCondition": "nominal",
+  "powerCondition": "battery",
+  "failureCount": 0
+}

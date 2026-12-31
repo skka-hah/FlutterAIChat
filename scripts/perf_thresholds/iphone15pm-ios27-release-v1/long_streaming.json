@@ -1,0 +1,15 @@
+{
+  "thresholdVersion": "iphone15pm-ios27-release-v1",
+  "scenario": "long_streaming",
+  "calibrationNote": "Calibrated from 6 iPhone 15 Pro Max 120Hz Release runs; projectionP95 0.161-0.203ms, overBudgetBuildFrames 24-36.",
+  "metrics": {
+    "projectionP95Ms": {
+      "maxAbsoluteDelta": 0.15,
+      "maxRelativeDeltaPct": 25.0
+    },
+    "overBudgetBuildFrames": {
+      "maxAbsoluteDelta": 12,
+      "maxRelativeDeltaPct": 25.0
+    }
+  }
+}

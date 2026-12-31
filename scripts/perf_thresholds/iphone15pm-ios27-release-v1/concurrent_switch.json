@@ -1,0 +1,15 @@
+{
+  "thresholdVersion": "iphone15pm-ios27-release-v1",
+  "scenario": "concurrent_switch",
+  "calibrationNote": "Calibrated from 6 iPhone 15 Pro Max Release runs; switchMedianMs 0.002-0.005ms, crossConversationLeaks strictly 0.",
+  "metrics": {
+    "switchMedianMs": {
+      "maxAbsoluteDelta": 0.5,
+      "maxRelativeDeltaPct": 50.0
+    },
+    "crossConversationLeaks": {
+      "maxAbsoluteDelta": 0,
+      "maxRelativeDeltaPct": 0.0
+    }
+  }
+}
