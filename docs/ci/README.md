@@ -142,6 +142,16 @@ python3 scripts/summarize_performance.py build/ci/diagnostics-export.jsonl
 
 该摘要仅反映导出时间窗口内的观察值，不等同于全量用户分布、成功率或真机性能门禁结论。样本数至少为 20 时才输出最近秩 P95，不输出 P99；缺失或非法数值单独计数，不补零，也不以 `finalTakeover` 补齐缺失的 `uiFirstVisible`。未知版本、`dirty` 或 `debug` 样本不得作为发布基准。完整路线与真机基准边界见[性能基建方案](../superpowers/specs/2026-12-31-performance-infrastructure.md)。
 
+固定五场景（冷启动、长回答流式、长历史滚动、WebView 开关、并发切换）的离线工作量断言位于 [perf_benchmark_scenarios_test.dart](../../test/perf/perf_benchmark_scenarios_test.dart)，真机回放入口为 [perf_benchmark_test.dart](../../integration_test/perf_benchmark_test.dart)，场景清单与构建参数/报告校验见 [perf_scenarios.json](../../scripts/perf_scenarios.json)、[perf_benchmark.py](../../scripts/perf_benchmark.py) 与 [compare_performance.py](../../scripts/compare_performance.py)。
+
+```bash
+python3 scripts/perf_benchmark.py dart-defines --scenario long_streaming
+python3 scripts/perf_benchmark.py validate build/perf/report.json
+python3 scripts/compare_performance.py build/perf/baseline.json build/perf/candidate.json
+```
+
+Android 基准使用 Profile/Release 构建前必须先获得明确授权；不同设备、OS、Flutter 版本、刷新率、fixture 版本，或 `dirty`/`debug`/含失败轮的报告均输出 `incomparable`（退出码 `2`），不得作为通过。
+
 ## 功能演进时如何更新检查
 
 先说明原故障让用户失去了什么，再选择能观察到这个结果的边界。默认值和措辞可以变化。用户指定的交付形式、访问权限、协议字段和调用配对等约定仍要精确检查。

@@ -40,15 +40,15 @@
 
 ## P1：真机基准（依赖 P0）
 
-- [ ] 固化回放 fixture 与 manifest，将构建 revision/dirty 标记接入专用构建入口。
-- [ ] 逐个增加启动、流式、历史、WebView 开关、并发切换场景；先跑本地功能断言。
-- [ ] 选择符合安装规则的设备与构建模式；Android Profile/Release 运行前取得明确授权。
-- [ ] 每场景保存分轮报告与原始轨迹；补迁移阶段计时到单调时钟，不改变业务超时。
+- [x] 固化回放 fixture 与 manifest（`test/support/perf_benchmark_fixture.dart`、`scripts/perf_scenarios.json`），将构建 revision/dirty 标记接入专用构建入口（`scripts/perf_benchmark.py`）。
+- [x] 逐个增加启动、流式、历史、WebView 开关、并发切换场景（`test/perf/perf_benchmark_scenarios_test.dart`、`integration_test/perf_benchmark_test.dart`，并在 `scripts/android_targets.json` 登记）；已通过本地功能与工作量断言。
+- [ ] 选择符合安装规则的设备与构建模式；Android Profile/Release 运行前取得明确授权（当前主机未连接物理 Android/iPhone 设备）。
+- [x] 已将启动探针（`BootstrapStartupProbe`）与流式追踪（`StreamingTraceRecorder`）阶段计时迁移到单调时钟，不改变业务超时；真机每场景分轮报告与原始轨迹采集待连接目标真机后执行（`ConfigurableHttpLLM` 正在由其他任务修改，本轮未触碰）。
 - [ ] 完成至少一个平台的五场景后提交该平台基准，再补另一个平台，分别记录限制。
 
 ## P2：比较与门禁（依赖 P1 重复采样）
 
-- [ ] 先实现环境/样本有效性校验，反例包含缺维度、dirty、失败轮和不同 fixture。
+- [x] 先实现环境/样本有效性校验与比较器（`scripts/compare_performance.py`、`scripts/ci/test_compare_performance.py`），反例覆盖缺维度、dirty、debug、失败轮和不同 fixture/设备/OS/SDK/刷新率。
 - [ ] 根据实测波动制定每指标阈值；先只报告退化，稳定后接入固定设备门禁。
 - [ ] 保存基线/候选 revision 与阈值版本；用户确认后才更新基线。
 - [ ] 同步 CI 指南及 AGENTS.md 的正式验收约束。
@@ -61,11 +61,12 @@
 ## 验证命令与当前状态
 
 ```bash
-fvm flutter test --no-pub test/utils/diagnostic_upload_test.dart test/scripts/documentation_test.dart
+fvm flutter test --no-pub test/utils/diagnostic_upload_test.dart test/bootstrap/bootstrap_startup_probe_test.dart test/services/debug/streaming_trace_recorder_test.dart test/perf/perf_benchmark_scenarios_test.dart test/scripts/documentation_test.dart
 python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
-fvm dart analyze lib/utils/diagnostics/diagnostic_event.dart
+fvm dart analyze lib/utils/diagnostics/diagnostic_event.dart lib/bootstrap/bootstrap_startup_probe.dart lib/services/debug/streaming_trace_recorder.dart test/support/perf_benchmark_fixture.dart test/perf/perf_benchmark_scenarios_test.dart integration_test/perf_benchmark_test.dart
+fvm dart run tool/check_product_imports.dart
 git diff --cached --check
 python3 scripts/lint_private_paths.py
 ```
 
-P0-A 与 P0-B 均已实现并本地提交：诊断与文档测试 15 项、离线性能摘要测试 8 项及 Python CI 套件 78 项全部通过，并使用合成 JSONL 完成了 CLI 实际输出核验。P1—P3 尚未实施。没有查询或上传真实诊断，没有新的真机性能结论。
+P0（P0-A、P0-B）、P1 离线基础设施（单调时钟迁移、五场景固定 fixture/manifest/构建参数注入/集成测试入口与离线断言）及 P2-A（环境可比性校验与比较器）均已实现并完成本地提交。P1 真机多轮实测、P2 阈值标定与门禁、P3 资源与日志成本对照待连接固定物理设备并取得授权后推进。没有查询或上传真实诊断，没有新的真机性能结论。
