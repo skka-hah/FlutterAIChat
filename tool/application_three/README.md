@@ -36,4 +36,4 @@ PY
 - `mountLoop({canvas, scene, camera, onFrame, onResize, resetButton, fallback, target, orbit, shadows, toneMapping, maxPixelRatio})`：宿主托管的连续帧循环接口，适用于 3D 游戏和实时动画：
   - `onFrame(dt, elapsed)` 每帧调用，其中 `dt` 限幅至 `0.05` 秒以防切回前台或卡顿导致物理跳变；页面隐藏或宿主发送 `artifact-visibility: false` 时自动暂停并在恢复时重置时间戳（零 `dt` 尖峰）。
   - `resetButton` 与 `fallback` 为可选项；`orbit` 默认关闭，可传 `true` 或配置对象开启阻尼 `OrbitControls`；`shadows` 开启 `PCFSoftShadowMap`；`toneMapping` 支持 `true`（`ACESFilmicToneMapping`）或枚举值；`maxPixelRatio` 默认 `2`（范围 `[1, 2]` 且受 2048px 缓冲区上限保护）。
-  - 返回冻结控制句柄 `{invalidate, pause, resume, setPaused, isPaused, controls, renderer, dispose}`，在退出或 `dispose()` 时释放控制器、场景 GPU 资源（含材质与着色器 uniform 纹理）及 WebGL 上下文。
+  - 返回冻结控制句柄 `{invalidate, pause, resume, setPaused, isPaused, controls, renderer, dispose}`：`dispose()` 释放控制器与场景 GPU 资源（含材质、`InstancedMesh` 与着色器 uniform 纹理）且保留 `<canvas>` 供组件重挂，页面退出、宿主销毁或 WebGL 回退时额外释放 WebGL 上下文。

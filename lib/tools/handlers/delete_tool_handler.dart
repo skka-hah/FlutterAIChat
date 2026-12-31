@@ -175,7 +175,7 @@ class DeleteToolHandler extends ToolHandler {
         );
       }
 
-      if (parseManagedReactModulePath(agentPath) != null) {
+      if (isManagedReactModuleTarget(agentPath)) {
         return const ToolResult(
           toolName: 'Delete',
           status: ToolExecutionStatus.failure,
@@ -183,7 +183,7 @@ class DeleteToolHandler extends ToolHandler {
           errorMessage: 'cannot_delete_application_module',
           data: {
             'message':
-                'Cannot delete a managed companion module directly because it is part of a compiled React application bundle. Edit the module or entry file, or delete/replace the application instead.',
+                'Cannot delete a managed companion module or its directory directly because it is part of a compiled React application bundle. Edit the module or entry file, or delete/replace the application instead.',
           },
         );
       }

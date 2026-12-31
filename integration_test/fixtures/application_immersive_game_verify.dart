@@ -21,42 +21,12 @@ import 'package:ai_chat/tools/handlers/create_application_tool_handler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-
-Future<void> recordApplicationVerifyLog(String line,
-    {bool reset = false}) async {
-  // ignore: avoid_print
-  print(line);
-  try {
-    final dir = await getApplicationSupportDirectory();
-    await dir.create(recursive: true);
-    final file = File(p.join(dir.path, 'application_runtime_verify.log'));
-    await file.writeAsString(
-      '$line\n',
-      mode: reset ? FileMode.write : FileMode.append,
-      flush: true,
-    );
-  } catch (_) {}
-}
 
 /// Verifies composable React + Three.js multi-file immersive games, companion
 /// module edits, and runtime error self-healing in a real mobile WebView.
 Future<void> verifyImmersiveReactThreeGame(WidgetTester tester) async {
-  await recordApplicationVerifyLog('START immersive_react_three_game');
-  try {
-    await _runImmersiveReactThreeGame(tester);
-    await recordApplicationVerifyLog('PASS immersive_react_three_game');
-  } catch (error, stack) {
-    await recordApplicationVerifyLog(
-        'FAIL immersive_react_three_game: $error\n$stack');
-    rethrow;
-  }
-}
-
-Future<void> _runImmersiveReactThreeGame(WidgetTester tester) async {
   final temp = await Directory.systemTemp.createTemp('react-three-runtime-');
   addTearDown(() => temp.delete(recursive: true));
   final root =
@@ -93,8 +63,8 @@ Future<void> _runImmersiveReactThreeGame(WidgetTester tester) async {
     history: const [],
     now: DateTime.now(),
   ));
-  await recordApplicationVerifyLog(
-      'COMPILE_MS=${compileWatch.elapsedMilliseconds} runtime=${result.data['runtime']} display=${result.data['display']} modules=${(result.data['modulePaths'] as List?)?.length}');
+  debugPrint(
+      'React-Three multi-file compile: ${compileWatch.elapsedMilliseconds} ms');
   expect(result.errorMessage, isNull, reason: result.data.toString());
   expect(result.data['runtime'], 'react-18.3.1+three-0.180.0');
   expect(result.data['display'], 'immersive');
@@ -162,7 +132,7 @@ Future<void> _runImmersiveReactThreeGame(WidgetTester tester) async {
     expect(exitBtn, findsOneWidget);
     expect(find.byTooltip('更多操作'), findsOneWidget);
     await tester.pumpAndSettle();
-    await recordApplicationVerifyLog('OPEN_READY_MS=${watch.elapsedMilliseconds}');
+    debugPrint('Immersive React-Three ready: ${watch.elapsedMilliseconds} ms');
     final view = find.byType(WebViewWidget);
     final controller =
         tester.widget<WebViewWidget>(view).platform.params.controller;
@@ -195,7 +165,6 @@ Future<void> _runImmersiveReactThreeGame(WidgetTester tester) async {
   final live = await openGame();
   await tester.pump(const Duration(milliseconds: 300));
   final status = await queryGame(live);
-  await recordApplicationVerifyLog('INITIAL_STATUS=${jsonEncode(status)}');
   expect(status['frames'], greaterThanOrEqualTo(2));
   expect(status['iconRendered'], isTrue);
   expect(status['label'], 'STAGE 1');
@@ -226,7 +195,6 @@ Future<void> _runImmersiveReactThreeGame(WidgetTester tester) async {
   final revised = await openGame();
   await tester.pump(const Duration(milliseconds: 300));
   final revisedStatus = await queryGame(revised);
-  await recordApplicationVerifyLog('REVISED_STATUS=${jsonEncode(revisedStatus)}');
   expect(revisedStatus['bonus'], 25);
   expect(revisedStatus['savedScore'], 10);
 
@@ -243,7 +211,7 @@ Future<void> _runImmersiveReactThreeGame(WidgetTester tester) async {
   expect(find.text('打开 3D 游戏'), findsOneWidget);
   expect(draft.text.text, contains('星环突围'));
   expect(draft.text.text, contains('physics overflow'));
-  await recordApplicationVerifyLog('FIX_DRAFT_VERIFIED=true');
+  debugPrint('Immersive React-Three multi-file + fix loop passed');
 }
 
 const _reactThreeEngineSource = r'''

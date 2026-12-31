@@ -79,6 +79,32 @@ bool isManagedReactEntryPath(Object? path) =>
 bool isManagedReactApplicationSource(String path) =>
     isManagedReactEntryPath(path) || parseManagedReactModulePath(path) != null;
 
+/// True for a managed companion `.app.modules` directory, any nested
+/// subdirectory, or any file inside it. Used to prevent partial deletion from
+/// invalidating the compiled build cache while the entry remains current.
+bool isManagedReactModuleTarget(Object? path) {
+  if (path is! String || path.contains('\\') || path.contains('\x00')) {
+    return false;
+  }
+  final normalized = path.endsWith('/') && path.length > 1
+      ? path.substring(0, path.length - 1)
+      : path;
+  final parts = normalized.split('/');
+  if (parts.length < 5 ||
+      parts.first.isNotEmpty ||
+      parts[1] != 'workspaces' ||
+      parts[2].isEmpty ||
+      parts[2] == '.' ||
+      parts[2] == '..' ||
+      parts[3] != 'artifacts') {
+    return false;
+  }
+  final dir = parts[4];
+  if (!dir.endsWith('.modules')) return false;
+  final entryName = '${dir.substring(0, dir.length - '.modules'.length)}.jsx';
+  return _managedReactName.hasMatch(entryName);
+}
+
 /// Normalizes a relative companion module path (e.g. `./engine.js` -> `engine.js`).
 /// Rejects path traversal, hidden segments, and unsupported extensions.
 String? normalizeApplicationModulePath(String raw) {

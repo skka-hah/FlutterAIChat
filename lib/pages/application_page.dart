@@ -115,7 +115,8 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     final controller = _controller;
     final session = _session;
     if (controller == null || session == null) return;
-    final padding = MediaQuery.paddingOf(context);
+    final padding =
+        _isImmersive ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
     if (!force && padding == _lastSafeArea) return;
     _lastSafeArea = padding;
     final payload = jsonEncode({
@@ -391,6 +392,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       _failure = null;
       _runtimeError = null;
       _runtimeBannerDismissed = false;
+      _dismissedErrorKey = null;
       _ready = false;
       _showSource = false;
       _source = null;
@@ -543,7 +545,10 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
           }
         },
       );
-      final padding = MediaQuery.paddingOf(context);
+      final padding =
+          saved.applicationDisplayMode == ApplicationDisplayMode.immersive
+              ? MediaQuery.paddingOf(context)
+              : EdgeInsets.zero;
       _lastSafeArea = padding;
       final document = buildApplicationDocument(
         source: source,

@@ -248,5 +248,30 @@ void main() {
       expect(result.errorMessage, 'cannot_delete_memory_index');
       expect(indexFile.existsSync(), isTrue);
     });
+
+    test(
+        'execute rejects deleting managed React companion module files and directories',
+        () async {
+      const modulesDir =
+          '/workspaces/ws_current/artifacts/game.ABCDEFGHIJKLMNOP.app.modules';
+      final moduleFile = File(
+        '${rootService.rootPath}$modulesDir/components/Hud.jsx',
+      );
+      await moduleFile.create(recursive: true);
+      await moduleFile.writeAsString('export function Hud() { return null; }');
+
+      for (final target in [
+        '$modulesDir/components/Hud.jsx',
+        '$modulesDir/components',
+        modulesDir,
+        '$modulesDir/',
+      ]) {
+        final result = await handler.execute(contextForDelete(target));
+        expect(result.status, ToolExecutionStatus.failure, reason: target);
+        expect(result.errorMessage, 'cannot_delete_application_module',
+            reason: target);
+        expect(moduleFile.existsSync(), isTrue, reason: target);
+      }
+    });
   });
 }
