@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var taskNotifications: TaskNotifications? = null
     private var applicationVision: ApplicationVision? = null
+    private var applicationSnapshot: ApplicationSnapshot? = null
     private var mobileInput: MobileInput? = null
     private var conversationFileSave: ConversationFileSave? = null
     private var calendarReader: CalendarReader? = null
@@ -60,6 +61,7 @@ class MainActivity : FlutterActivity() {
         taskNotifications = TaskNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
         taskNotifications?.capture(intent)
         applicationVision = ApplicationVision(flutterEngine.dartExecutor.binaryMessenger)
+        applicationSnapshot = ApplicationSnapshot(this, flutterEngine)
         mobileInput = MobileInput(this, flutterEngine.dartExecutor.binaryMessenger)
         mobileInput?.capture(intent)
         conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -114,6 +116,8 @@ class MainActivity : FlutterActivity() {
         productChannels.detach()
         applicationVision?.dispose()
         applicationVision = null
+        applicationSnapshot?.dispose()
+        applicationSnapshot = null
         mobileInput?.dispose()
         mobileInput = null
         conversationFileSave?.dispose()

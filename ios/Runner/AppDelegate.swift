@@ -451,10 +451,10 @@ private final class CalendarReader {
 /// exposing system chrome or stacking concurrent GPU readbacks.
 private final class ApplicationSnapshot {
   private static let maxPixelDimension: CGFloat = 1080
-  private static let maxPointWidth: CGFloat = 720
-  private static let maxByteCount = 1_572_864
+  private static let maxPhysicalWidth: CGFloat = 960
+  private static let maxByteCount = 1_048_576
   private static let primaryJpegQuality: CGFloat = 0.82
-  private static let fallbackJpegQuality: CGFloat = 0.62
+  private static let fallbackJpegQuality: CGFloat = 0.65
 
   private let channel: FlutterMethodChannel
   private weak var controller: FlutterViewController?
@@ -501,12 +501,12 @@ private final class ApplicationSnapshot {
 
     inFlight = true
     let bounds = webView.bounds
-    let scale = max(webView.window?.screen.scale ?? UIScreen.main.scale, 1.0)
+    let scale = max(1.0, webView.traitCollection.displayScale)
+    let maxWidthPt = Self.maxPhysicalWidth / scale
     let longestPt = max(bounds.width, bounds.height)
     let maxLongestPt = Self.maxPixelDimension / scale
-    let targetLongestPt = min(longestPt, maxLongestPt)
-    let scaledWidthPt = bounds.width * (targetLongestPt / longestPt)
-    let snapshotWidthPt = max(1.0, min(bounds.width, min(Self.maxPointWidth, scaledWidthPt)))
+    let widthForMaxLongestPt = bounds.width * min(1.0, maxLongestPt / longestPt)
+    let snapshotWidthPt = max(1.0, min(bounds.width, min(maxWidthPt, widthForMaxLongestPt)))
 
     let config = WKSnapshotConfiguration()
     config.rect = bounds
@@ -541,7 +541,9 @@ private final class ApplicationSnapshot {
   }
 
   private func findTopmostVisibleWebView(in view: UIView) -> WKWebView? {
-    if view.isHidden || view.alpha <= 0.01 || view.bounds.width < 1 || view.bounds.height < 1 {
+    // Reject hidden views and near-transparent offscreen overlays (e.g. 0.001
+    // headless inspection hosts) across the entire ancestor chain.
+    if view.isHidden || view.alpha < 0.5 || view.bounds.width < 1 || view.bounds.height < 1 {
       return nil
     }
     for subview in view.subviews.reversed() {
@@ -550,11 +552,14 @@ private final class ApplicationSnapshot {
       }
     }
     if let webView = view as? WKWebView {
-      if let window = webView.window {
-        let frameInWindow = webView.convert(webView.bounds, to: window)
-        if !frameInWindow.intersects(window.bounds) {
-          return nil
-        }
+      guard let window = webView.window else { return nil }
+      let frameInWindow = webView.convert(webView.bounds, to: window)
+      let visible = frameInWindow.intersection(window.bounds)
+      // Standalone application WebViews occupy the active full-screen page,
+      // excluding offscreen hosts and compact inline chat cards behind the route.
+      if visible.isNull || visible.width < window.bounds.width * 0.85 ||
+          visible.height < window.bounds.height * 0.5 {
+        return nil
       }
       return webView
     }

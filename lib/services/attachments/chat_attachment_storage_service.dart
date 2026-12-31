@@ -124,6 +124,36 @@ class ChatAttachmentStorageService {
     );
   }
 
+  /// Persist locally captured image bytes into `/workspaces/.../attachments/persisted/`
+  /// so they satisfy host-file resolution, draft recovery, and cold-start cleanup.
+  Future<ChatAttachment> persistImageBytes({
+    required String localId,
+    required String fileName,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    if (bytes.isEmpty) {
+      throw ArgumentError('image bytes must not be empty');
+    }
+    final stored = await _persist(
+      folder: 'persisted',
+      localId: localId,
+      fileName: fileName,
+      write: (file) => file.writeAsBytes(bytes, flush: true),
+    );
+    return ChatAttachment(
+      localId: stored.id,
+      kind: ChatAttachmentKind.image,
+      source: ChatAttachmentSource.localFile,
+      fileName: fileName,
+      mimeType: mimeType,
+      byteSize: bytes.length,
+      localPath: stored.path,
+      status: ChatAttachmentStatus.ready,
+      updatedAt: DateTime.now(),
+    );
+  }
+
   Future<({String id, String path})> _persist({
     required String folder,
     required String localId,

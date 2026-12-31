@@ -1,20 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../models/artifact/application_display.dart';
 import '../models/artifact/artifact_turn_projection.dart';
+import '../models/chat/chat_attachment.dart';
 import '../models/composer/composer_node.dart';
 import '../providers/chat_collection_providers.dart';
 import '../providers/chat_dependency_providers.dart';
 import '../providers/composer_draft_providers.dart';
 import '../services/application/application_document.dart';
+import '../services/application/application_inspection.dart';
 import '../services/application/application_session.dart';
+import '../services/application/application_snapshot_service.dart';
 import '../services/application/application_source_path.dart';
 import '../services/application/application_store.dart';
 import '../services/application/capabilities.dart';
@@ -29,6 +34,7 @@ import '../theme/app_theme_context.dart';
 import '../theme/app_typography.dart';
 import '../utils/logger.dart';
 import '../widgets/animations/action_mark.dart';
+import '../widgets/application/draggable_immersive_capsule.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
@@ -46,8 +52,12 @@ enum _AppPageAction {
 
 /// Full-screen host. Only an explicit open reads or executes the saved file.
 class ApplicationPage extends ConsumerStatefulWidget {
-  const ApplicationPage(
-      {super.key, required this.projection, this.onDraftAttached});
+  const ApplicationPage({
+    super.key,
+    required this.projection,
+    this.onDraftAttached,
+    this.snapshotService,
+  });
 
   /// Reference from the launch card. Revalidated against saved tool results.
   final ArtifactTurnProjection projection;
@@ -55,6 +65,9 @@ class ApplicationPage extends ConsumerStatefulWidget {
   /// Returns to the owning chat after the user confirms adding a draft.
   /// Regular back navigation stays with the entry point that opened the app.
   final VoidCallback? onDraftAttached;
+
+  /// Optional native WebView snapshot bridge override for testing.
+  final ApplicationSnapshotService? snapshotService;
 
   @override
   ConsumerState<ApplicationPage> createState() => _ApplicationPageState();
@@ -79,8 +92,15 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
   bool _usesThree = false;
   bool? _threeVisible;
   EdgeInsets? _lastSafeArea;
+  ({double width, double height})? _lastCapsuleClearance;
+  Rect? _capsuleRect;
+  bool _capsuleIsTopRight = true;
   bool _orientationLocked = false;
   bool _busyAction = false;
+  String? _pendingInspectId;
+  Completer<ApplicationInspectionReport?>? _pendingInspect;
+  late final ApplicationSnapshotService _snapshotService =
+      widget.snapshotService ?? ApplicationSnapshotService();
 
   ArtifactTurnProjection get _activeApp => _loadedApp ?? widget.projection;
 
@@ -118,18 +138,39 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     if (controller == null || session == null) return;
     final padding =
         _isImmersive ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
-    if (!force && padding == _lastSafeArea) return;
+    final capsule = _isImmersive && _capsuleIsTopRight
+        ? (
+            width: _capsuleRect != null && _capsuleRect!.width > 0
+                ? (_capsuleRect!.width * 10).round() / 10
+                : 108.0,
+            height: _capsuleRect != null && _capsuleRect!.height > 0
+                ? (_capsuleRect!.height * 10).round() / 10
+                : 48.0,
+          )
+        : (width: 0.0, height: 0.0);
+    if (!force && padding == _lastSafeArea && capsule == _lastCapsuleClearance) {
+      return;
+    }
     _lastSafeArea = padding;
+    _lastCapsuleClearance = capsule;
     final payload = jsonEncode({
       'top': padding.top,
       'right': padding.right,
       'bottom': padding.bottom,
       'left': padding.left,
+      'capsuleWidth': capsule.width,
+      'capsuleHeight': capsule.height,
     });
     unawaited(controller
         .runJavaScript(
             'window.__setArtifactSafeArea?.(${jsonEncode(session.token)},$payload);')
         .catchError((Object _) {}));
+  }
+
+  void _handleCapsuleDockChanged(Rect capsuleRect, bool isTopRight) {
+    _capsuleRect = capsuleRect;
+    _capsuleIsTopRight = isTopRight;
+    _syncSafeArea();
   }
 
   void _syncOrientation() {
@@ -207,6 +248,11 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     _threeVisible = null;
     _finishReturn();
     _deadline?.cancel();
+    _pendingInspectId = null;
+    if (_pendingInspect != null && !_pendingInspect!.isCompleted) {
+      _pendingInspect!.complete(null);
+    }
+    _pendingInspect = null;
     _session?.dispose();
     _actions?.dispose();
     _session = null;
@@ -222,7 +268,11 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     super.dispose();
   }
 
-  bool _attachDraftToComposer(String text, {bool throwOnBusy = false}) {
+  bool _attachDraftToComposer(
+    String text, {
+    bool throwOnBusy = false,
+    ChatAttachment? attachment,
+  }) {
     final draft = ref.read(activeComposerDraftProvider);
     if (draft.document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
       if (throwOnBusy) throw PlatformException(code: 'busy');
@@ -232,6 +282,13 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
           const SnackBar(content: Text('当前输入框正在语音输入，请完成后重试')),
         );
       return false;
+    }
+    if (attachment != null) {
+      final notifier = ref.read(composerAttachmentsProvider.notifier);
+      final existing = notifier.state;
+      if (existing.length < 4) {
+        notifier.state = [...existing, attachment];
+      }
     }
     final current = draft.text.text;
     final content = current.isEmpty ? text : '$current\n$text';
@@ -250,9 +307,139 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     return true;
   }
 
-  void _editWithAssistant() {
+  static String _generateInspectNonce() {
+    final random = Random.secure();
+    return base64Url.encode(List<int>.generate(16, (_) => random.nextInt(256)));
+  }
+
+  Future<ApplicationInspectionReport?> _inspectCurrentView() async {
+    final controller = _controller;
+    final session = _session;
+    if (controller == null ||
+        session == null ||
+        !_ready ||
+        _showSource ||
+        _failure != null) {
+      return null;
+    }
+    if (_pendingInspect != null && !_pendingInspect!.isCompleted) {
+      _pendingInspect!.complete(null);
+    }
+    final requestId = _generateInspectNonce();
+    final completer = Completer<ApplicationInspectionReport?>();
+    _pendingInspectId = requestId;
+    _pendingInspect = completer;
+
+    final capsule = _isImmersive ? _capsuleRect : null;
+    final capsuleArg = capsule == null
+        ? 'null'
+        : jsonEncode({
+            'x': (capsule.left * 10).round() / 10,
+            'y': (capsule.top * 10).round() / 10,
+            'w': (capsule.width * 10).round() / 10,
+            'h': (capsule.height * 10).round() / 10,
+          });
+    try {
+      await controller.runJavaScript(
+        'window.__inspectArtifact?.(${jsonEncode(session.token)},${jsonEncode(requestId)},$capsuleArg);',
+      );
+      return await completer.future
+          .timeout(const Duration(milliseconds: 1200), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    } finally {
+      if (_pendingInspectId == requestId) {
+        _pendingInspectId = null;
+        _pendingInspect = null;
+      }
+    }
+  }
+
+  Future<void> _editWithAssistant() async {
+    if (_busyAction) return;
+    final draft = ref.read(activeComposerDraftProvider);
+    if (draft.document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('当前输入框正在语音输入，请完成后重试')),
+        );
+      return;
+    }
     final app = _activeApp;
-    _attachDraftToComposer('请帮我优化应用「${app.title}」（${app.sourcePath}）：');
+    final owner = app.groupId ?? widget.projection.groupId;
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    final isForeground =
+        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
+    final canCaptureVisuals = mounted &&
+        _controller != null &&
+        _ready &&
+        !_showSource &&
+        _failure == null &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        isForeground &&
+        owner != null &&
+        ref.read(currentGroupProvider)?.id == owner;
+
+    ChatAttachment? snapshotAttachment;
+    ApplicationInspectionReport? report;
+
+    if (canCaptureVisuals) {
+      setState(() => _busyAction = true);
+      try {
+        final storage = ref.read(chatAttachmentStorageServiceProvider);
+        final activeGroup = ref.read(currentGroupProvider);
+        final hasAttachmentRoom =
+            ref.read(composerAttachmentsProvider).length < 4;
+        final scopedStorage = hasAttachmentRoom
+            ? storage?.forWorkspace(() async => activeGroup?.workspaceId)
+            : null;
+        final platformController = _controller?.platform;
+        final int? webViewIdentifier =
+            platformController is AndroidWebViewController
+                ? platformController.webViewIdentifier
+                : null;
+
+        final results = await Future.wait<Object?>([
+          _inspectCurrentView(),
+          if (scopedStorage != null)
+            _snapshotService.captureAsAttachment(
+              storage: scopedStorage,
+              artifactId: app.artifactId,
+              webViewIdentifier: webViewIdentifier,
+            )
+          else
+            Future<ChatAttachment?>.value(null),
+        ]);
+        report = results[0] as ApplicationInspectionReport?;
+        snapshotAttachment = results[1] as ChatAttachment?;
+      } catch (_) {
+        // Fallback gracefully to the plain text prompt when snapshot/inspection fails.
+      } finally {
+        if (mounted) setState(() => _busyAction = false);
+      }
+    }
+    if (!mounted) return;
+    if (owner != null && ref.read(currentGroupProvider)?.id != owner) {
+      // Never attach an application's snapshot into an unrelated conversation.
+      snapshotAttachment = null;
+    }
+    final canAttachSnapshot = snapshotAttachment != null &&
+        ref.read(composerAttachmentsProvider).length < 4;
+
+    final prompt = report != null
+        ? report.formatForAssistant(
+            title: app.title,
+            sourcePath: app.sourcePath,
+            includeScreenshotHint: canAttachSnapshot,
+          )
+        : canAttachSnapshot
+            ? '请结合我附带的应用截图，帮我优化应用「${app.title}」（${app.sourcePath}）：'
+            : '请帮我优化应用「${app.title}」（${app.sourcePath}）：';
+    _attachDraftToComposer(
+      prompt,
+      attachment: canAttachSnapshot ? snapshotAttachment : null,
+    );
   }
 
   void _fixWithAssistant() {
@@ -343,7 +530,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       case _AppPageAction.reload:
         unawaited(_open());
       case _AppPageAction.editWithAssistant:
-        _editWithAssistant();
+        unawaited(_editWithAssistant());
       case _AppPageAction.toggleSource:
         _toggleSource();
       case _AppPageAction.clearData:
@@ -491,6 +678,19 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
           }
           _attachDraftToComposer(args['text'] as String, throwOnBusy: true);
           return null;
+        },
+        onInspectResult: (requestId, rawReport) {
+          if (!mounted ||
+              _controller != controller ||
+              _pendingInspectId != requestId) {
+            return;
+          }
+          final completer = _pendingInspect;
+          _pendingInspectId = null;
+          _pendingInspect = null;
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(ApplicationInspectionReport.fromJson(rawReport));
+          }
         },
         onError: (error) {
           if (!mounted || _openEpoch != epoch) return;
@@ -672,65 +872,11 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
   }
 
   Widget _buildImmersiveCapsule(BuildContext context) {
-    final spec = context.appThemeSpec;
-    final spacing = spec.core.spacing;
-    return Align(
-      alignment: AlignmentDirectional.topEnd,
-      child: SafeArea(
-        bottom: false,
-        left: false,
-        minimum: EdgeInsets.fromLTRB(spacing.sm, spacing.xs, spacing.sm, 0),
-        child: Material(
-          key: const Key('application-immersive-capsule'),
-          color: spec.paper.withValues(alpha: 0.86),
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: spec.divider,
-              width: spec.core.stroke.thin,
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppMenuButton<_AppPageAction>(
-                tooltip: '更多操作',
-                icon: Icon(
-                  AppChatIcon.more.icon,
-                  size: AppChatIcon.more.size,
-                  color: spec.primaryText,
-                ),
-                items: _menuItems(includeSource: true),
-                onSelected: _handleMenuAction,
-              ),
-              Container(
-                width: 1,
-                height: 18,
-                color: spec.divider,
-              ),
-              AppPressFeedback(
-                shape: const CircleBorder(),
-                tintColor: spec.primaryText,
-                child: IconButton(
-                  tooltip: '退出应用',
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size.square(44),
-                  ).copyWith(
-                    overlayColor:
-                        AppPressFeedback.inklessOverlay(spec.primaryText),
-                  ),
-                  icon: Icon(
-                    LucideIcons.x,
-                    size: 19,
-                    color: spec.primaryText,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return DraggableImmersiveCapsule<_AppPageAction>(
+      menuItems: _menuItems(includeSource: true),
+      onMenuSelected: _handleMenuAction,
+      onClose: () => Navigator.of(context).maybePop(),
+      onDockChanged: _handleCapsuleDockChanged,
     );
   }
 

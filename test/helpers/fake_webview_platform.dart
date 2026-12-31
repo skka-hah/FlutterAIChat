@@ -57,6 +57,7 @@ class FakePlatformWebViewController extends PlatformWebViewController {
 
   final FakeWebViewPlatform platform;
   final List<String> loadedHtmlStrings = <String>[];
+  final List<String> runJavaScriptCalls = <String>[];
   final List<String> runJavaScriptReturningResultCalls = <String>[];
   final Map<String, JavaScriptChannelParams> javaScriptChannels =
       <String, JavaScriptChannelParams>{};
@@ -111,7 +112,9 @@ class FakePlatformWebViewController extends PlatformWebViewController {
   }
 
   @override
-  Future<void> runJavaScript(String javaScript) async {}
+  Future<void> runJavaScript(String javaScript) async {
+    runJavaScriptCalls.add(javaScript);
+  }
 
   void firePageFinished([String url = 'about:blank']) {
     navigationDelegate?.onPageFinished?.call(url);

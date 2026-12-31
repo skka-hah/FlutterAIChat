@@ -14,6 +14,8 @@ import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/application/application_snapshot_service.dart';
+import 'package:ai_chat/services/attachments/chat_attachment_storage_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -44,6 +46,7 @@ void main() {
     String title = '离线小游戏',
     String htmlSource = '<div>Hello App</div>',
     double textScale = 1,
+    ApplicationSnapshotService? snapshotService,
   }) async {
     final platform = FakeWebViewPlatform();
     WebViewPlatform.instance = platform;
@@ -120,10 +123,14 @@ void main() {
       updatedAt: DateTime(2026, 5, 1),
     );
 
+    final attachmentStorage = ChatAttachmentStorageService(
+      resolveRootDirectory: () async => rootDir,
+    );
     final container = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(history),
       sharedPreferencesProvider.overrideWithValue(prefs),
       appSettingsRepositoryProvider.overrideWithValue(settings),
+      chatAttachmentStorageServiceProvider.overrideWithValue(attachmentStorage),
       fileToolRootServiceProvider
           .overrideWithValue(FileToolRootService(rootDirectory: rootDir)),
     ]);
@@ -147,7 +154,10 @@ void main() {
               builder: (context) => TextButton(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => ApplicationPage(projection: projection),
+                    builder: (_) => ApplicationPage(
+                      projection: projection,
+                      snapshotService: snapshotService,
+                    ),
                   ),
                 ),
                 child: const Text('打开'),
@@ -380,6 +390,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('让助手修改'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
 
     expect(find.text('打开'), findsOneWidget);
     expect(
@@ -419,6 +431,92 @@ void main() {
     expect(find.text('打开'), findsOneWidget);
     expect(draft.text.text, contains('ReferenceError: foo is not defined'));
     expect(draft.text.text, contains('第 9 行第 3 列'));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+      'dragging capsule clears top-right inset and edit attaches persisted snapshot',
+      (tester) async {
+    final fakeJpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+    final env = await pumpLiveApplication(
+      tester,
+      displayMode: ApplicationDisplayMode.immersive,
+      snapshotService: ApplicationSnapshotService(
+        captureBytes: ({int? webViewIdentifier}) async => fakeJpeg,
+      ),
+    );
+    final controller = env.platform.controllers.single;
+    final draft = env.container.read(activeComposerDraftProvider);
+
+    sendBridgeEvent(controller, {'event': 'ready'});
+    await tester.pumpAndSettle();
+
+    final capsule = find.byKey(const Key('application-immersive-capsule'));
+    expect(capsule, findsOneWidget);
+    await tester.drag(capsule, const Offset(-520, 80));
+    await tester.pumpAndSettle();
+    expect(
+      controller.runJavaScriptCalls.any(
+        (s) =>
+            s.contains('__setArtifactSafeArea') &&
+            s.contains('"capsuleWidth":0.0') &&
+            s.contains('"capsuleHeight":0.0'),
+      ),
+      isTrue,
+    );
+
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('让助手修改'));
+    await tester.pump();
+
+    final inspectCall = controller.runJavaScriptCalls.lastWhere(
+      (s) => s.contains('__inspectArtifact'),
+    );
+    final match = RegExp(r'__inspectArtifact\?\.\("[^"]+","([^"]+)",')
+        .firstMatch(inspectCall);
+    expect(match, isNotNull);
+    sendBridgeEvent(controller, {
+      'event': 'inspectResult',
+      'requestId': match!.group(1),
+      'report': {
+        'viewportWidth': 390,
+        'viewportHeight': 844,
+        'isBlank': false,
+        'canvasCount': 1,
+        'webglActive': true,
+        'interactiveCount': 2,
+        'issues': [
+          {
+            'kind': 'capsule_overlap',
+            'label': '音量',
+            'tag': 'button',
+            'rect': {'x': 290, 'y': 50, 'w': 44, 'h': 44},
+            'detail': 'Overlaps host floating capsule',
+          },
+        ],
+        'controls': [],
+        'consoleErrors': [],
+        'textExcerpt': 'Neon Orbit',
+      },
+    });
+    for (var i = 0; i < 40 && draft.text.text.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+
+    final attachments = env.container.read(composerAttachmentsProvider);
+    expect(attachments, hasLength(1));
+    expect(
+      attachments.single.localPath,
+      matches(r'^/workspaces/\.default/attachments/persisted/[^/]+\.jpg$'),
+    );
+    expect(draft.text.text, contains('screenshot'));
+    expect(draft.text.text, contains('音量'));
+    expect(draft.text.text, contains(sourcePath));
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
