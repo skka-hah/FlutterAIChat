@@ -6,7 +6,7 @@
 
 | 想解决的问题 | 当前约束和实现 | 怎么验证 |
 | --- | --- | --- |
-| 本地 Agent 为何继续、挂起或结束 | [本地执行边界](architecture/agent-loop-boundaries-and-decoupling.md) · [TurnHarness](../lib/services/turn_harness.dart) · [调度](../lib/services/agent_run_manager.dart) | [循环单测](../test/services/turn_harness_test.dart) · [模拟执行与展示](../test/services/simulated_turn_projection_integration_test.dart) |
+| 本地 Agent 为何继续、挂起或结束 | [本地执行边界](architecture/agent-loop-boundaries-and-decoupling.md) · [TurnHarness](../lib/services/turn_harness.dart) · [调度](../lib/services/agent_run_manager.dart) | [循环单测](../test/services/turn_harness/) · [模拟执行与展示](../test/services/simulated_turn_projection_integration_test.dart) |
 | 哪些工具能在同一轮执行、是否需要授权 | [工具批量调用与并发边界](architecture/tool-batching.md) · [批次执行器](../lib/services/decision_tool_call_executor.dart) | [执行器测试](../test/services/decision_tool_call_executor_test.dart) · [工具策略测试](../test/services/tool_policy_service_test.dart) |
 | 如何选择 Skill 或工具，预装 Skill 如何调用宿主 | [Skill 和宿主动作边界](architecture/skill-and-host-actions.md) | [启动与可用性](../test/bootstrap/runtime_host_services_test.dart) · [聊天创建 Skill 与安排个人任务](../integration_test/chat_creation_approval_test.dart) |
 | 个人助手如何交办、接续和收取结果 | [个人助手设计](superpowers/specs/2026-12-30-personal-assistant-delegation.md) · [本地执行边界](architecture/agent-loop-boundaries-and-decoupling.md) | [交办与接续集成](../test/services/assistant_task_projection_integration_test.dart) · [任务导航](../test/widgets/assistant_task_navigation_test.dart) |
@@ -15,7 +15,7 @@
 | 更换模型、协议或服务商 | [协议适配与验证范围](architecture/provider-adapter-runtime-and-live-matrix.md) · [模型入口](../lib/models/llm/configurable_http_llm.dart) | [本地契约](../test/models/llm/configurable_http_llm_test.dart) · [显式启用真实请求](ci/README.md#真实请求的测试入口) |
 | 消息显示、工具卡片、预览与日志 | [流式投影](architecture/streaming-message-preview-and-projection-pipeline.md) · [工具展示](architecture/tool-presentation-event-boundary.md) · [日志](architecture/logging.md) | [界面检查](../.agents/skills/flutter-ui-design/references/review.md) · [可视化排查](../.agents/skills/create-artifact-render-analysis/SKILL.md) |
 | 附件、作品、记忆和小应用数据 | [文件边界](architecture/file-sandbox-architecture.md) · [小应用设计](superpowers/specs/2026-12-27-html-applications.md) | [小应用 WebView](../integration_test/application_runtime_test.dart) · [删除策略](../test/tools/handlers/delete_tool_handler_test.dart) |
-| 构建、安装、签名或 CI 失败 | [本地复核与交付](ci/README.md) · [产品入口清单](../scripts/android_targets.json) · [Android 成品检查](../scripts/ci/android_policy.json) | [回归工作流](../.github/workflows/regression.yml) · [历史故障断言](ci/history/) |
+| 构建、安装、签名或 CI 失败 | [本地复核与交付](ci/README.md) · [测试架构与工程规范](testing/README.md) · [产品入口清单](../scripts/android_targets.json) · [Android 成品检查](../scripts/ci/android_policy.json) | [回归工作流](../.github/workflows/regression.yml) · [历史故障断言](ci/history/) |
 | 在仓库内使用编码助手 | [开发规则](../AGENTS.md) · [界面设计](../.agents/skills/flutter-ui-design/SKILL.md) · [聊天行为改进](../.agents/skills/improve-ai-chat/SKILL.md) | 根据改动范围选择模拟回归、真实服务或设备验证 |
 
 ## 双产品与实验
