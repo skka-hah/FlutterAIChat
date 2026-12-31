@@ -3,7 +3,7 @@
 宿主在打开全屏 3D 小应用（`three` 或 `react-three`）时加载 [运行时脚本](../../assets/application/three/three.production.min.js)。该脚本通过 `window.artifact3d` 暴露小应用可用的 Three.js 核心类型（`THREE`）、同版本的 `OrbitControls`，以及负责按需绘制（`mount`）、连续帧循环（`mountLoop`）与 GPU 资源释放的宿主代码。代码和许可证随 App 交付。
 
 - `three@0.180.0` 来自 npm，固定版本和包校验值保存在 `package-lock.json`。对应上游提交为 `0af9729d0c143a86a1d725d6e2c3ad83301f3f34`。 [npm 包](https://registry.npmjs.org/three/-/three-0.180.0.tgz) · [MIT 许可证](../../assets/application/three/LICENSE.three.txt)
-- 构建工具为 `esbuild@0.25.10`。输出采用单个内联可安全加载的 IIFE。产物为 594,493 字节，SHA-256 为 `8e76dc8538ce7d46f0336bd90c85c14d2656b667bd0f7f69607f73b73b05cbfd`。
+- 构建工具为 `esbuild@0.25.10`。输出采用单个内联可安全加载的 IIFE。产物为 594,278 字节，SHA-256 为 `d4d120ad2b237e5b2b7dfb85249ca55140f00b85dc46ca8c24e3a683f1942f0f`。
 
 在仓库根目录运行以下命令可重建脚本和许可证。构建依赖仅安装到临时目录。
 

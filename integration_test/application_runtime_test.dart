@@ -26,6 +26,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'fixtures/application_immersive_game_verify.dart';
+
 /// Runs in the actual mobile WebView with synthetic conversation and file data.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +35,9 @@ void main() {
   testWidgets(
       'sandbox, SDK round trip, reopening, cancellation and draft return',
       (tester) async {
+    await recordApplicationVerifyLog('START html_application_runtime',
+        reset: true);
+    try {
     final temp = await Directory.systemTemp.createTemp('application-runtime-');
     addTearDown(() => temp.delete(recursive: true));
     final root =
@@ -156,12 +161,36 @@ void main() {
     expect(draft.text.text, '原草稿\n第2次打开');
     expect(draft.document.nodes, isNotEmpty);
     expect((await loadConversationFiles(storage, id)), hasLength(1));
-    debugPrint('HTML application runtime passed');
+    await recordApplicationVerifyLog('PASS html_application_runtime');
 
     // Flutter resets lifecycle state between test cases, while the device
     // stays in the foreground. Continue on this same actual app launch.
-    await _verifyReactApplication(tester);
-    await _verifyThreeApplication(tester);
+    final failures = <String>[];
+    for (final (name, fn) in [
+      ('react_application_runtime', () => _verifyReactApplication(tester)),
+      ('three_application_runtime', () => _verifyThreeApplication(tester)),
+      (
+        'immersive_react_three_game',
+        () => verifyImmersiveReactThreeGame(tester)
+      ),
+    ]) {
+      await recordApplicationVerifyLog('START $name');
+      try {
+        await fn();
+        await recordApplicationVerifyLog('PASS $name');
+      } catch (error, stack) {
+        failures.add('$name: $error');
+        await recordApplicationVerifyLog('FAIL $name: $error\n$stack');
+      }
+    }
+    if (failures.isNotEmpty) {
+      fail(failures.join('\n'));
+    }
+    await recordApplicationVerifyLog('ALL_APPLICATION_RUNTIME_PASSED');
+    } catch (error, stack) {
+      await recordApplicationVerifyLog('FAIL suite: $error\n$stack');
+      rethrow;
+    }
   });
 }
 
@@ -223,6 +252,7 @@ Future<void> _verifyReactApplication(WidgetTester tester) async {
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
     child: MaterialApp(
+        key: const ValueKey('react-app-host'),
         theme: AppTheme.light(),
         home: Builder(
           builder: (context) => Scaffold(
@@ -254,6 +284,7 @@ Future<void> _verifyReactApplication(WidgetTester tester) async {
     expect(ready, findsOneWidget, reason: visibleText);
     final view = find.byType(WebViewWidget);
     expect(view, findsOneWidget, reason: visibleText);
+    await tester.pumpAndSettle();
     debugPrint(
         'React application first paint: ${openWatch.elapsedMilliseconds} ms');
     await tester.tap(view, warnIfMissed: false);
@@ -384,6 +415,7 @@ Future<void> _verifyThreeApplication(WidgetTester tester) async {
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
     child: MaterialApp(
+        key: const ValueKey('three-app-host'),
         theme: AppTheme.light(),
         home: Builder(
           builder: (context) => Scaffold(

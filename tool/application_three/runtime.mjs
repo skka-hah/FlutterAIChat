@@ -255,10 +255,6 @@ function mount({canvas, scene, camera, resetButton, fallback, target}) {
 
   const visible = () => hostVisible && document.visibilityState !== 'hidden';
   const announce = event => parent.postMessage({event}, '*');
-  const reportLoopError = err => {
-    const message = String(err?.message || err || '3D loop error').slice(0, 400);
-    parent.postMessage({event: 'error', kind: 'error', message, line: null, column: null}, '*');
-  };
 
   function cancelFrame() {
     if (pendingFrame === null) return;
@@ -377,19 +373,14 @@ function mount({canvas, scene, camera, resetButton, fallback, target}) {
       canvas.addEventListener('webglcontextlost', showFallback);
       window.addEventListener('resize', invalidate);
       window.addEventListener('message', receiveHostMessage);
-      window.addEventListener('pagehide', handlePageHide, {once: true});
+      window.addEventListener('pagehide', dispose, {once: true});
       document.addEventListener('visibilitychange', updateVisibility);
       resize = new ResizeObserver(invalidate);
       resize.observe(canvas);
       updateVisibility();
     }
-  } catch (err) {
-    if (!context || context.isContextLost()) {
-      showFallback();
-    } else {
-      disposeInternal(false);
-      reportLoopError(err);
-    }
+  } catch (_) {
+    showFallback();
   }
 
   return Object.freeze({invalidate, dispose});
