@@ -13,7 +13,7 @@ dba23e8	完成的流式回复在缺少接管时间时仍显示运行中	test/ser
 873b026	在输入区切换模型后草稿协议未同步	test/widgets/chat_top_navigation_test.dart	top navigation syncs draft session provider style after switching model provider	切换模型后核对会话协议
 a66b483,fd8bab3,7fe9a55,6f1ede8	从设置页切换提供方时空草稿被锁定或协议未更新	-	-	原设置页已重构，输入区用例未操作该入口
 0e9db58	打开模型菜单时默认选中错误提供方	test/widgets/chat_top_navigation_test.dart	top navigation model menu opens on selected provider when it differs from default	当前选择与系统默认不同时按实际选择定位
-5b6618c	创建请求时没有持久化当前会话的协议	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator persists current session provider style onto created turn	核对实际写入的轮次记录
+5b6618c	创建请求时没有持久化当前会话的协议	test/controllers/chat_send_coordinator/tool_workflow_and_config_test.dart	DefaultChatSendCoordinator persists current session provider style onto created turn	核对实际写入的轮次记录
 0288093	流式预览控制器测试替身调用遗漏必需的 Ref	@analyze	-	包含测试文件的静态分析检查必填实参
 c7d4441,48bb377,56e1c07	动效插值时将 Duration 传入 Curve 参数	@analyze	-	参数类型不兼容必须阻断检查
 6065519,64578a8	合并后事件仓库替身遗漏接口成员	@analyze	-	检查测试替身的接口实现和覆盖签名

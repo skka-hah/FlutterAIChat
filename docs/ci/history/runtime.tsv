@@ -53,7 +53,7 @@ b53fc6f	不兼容的 Responses 完成包使已接收预览消失	test/models/llm
 1ebeed9,88e693c	工具处理器缺失上下文契约成员导致编译失败	@analyze	-	静态分析阻止缺失接口成员和访问未定义字段
 c771e9a,dbbdda1,ffe26da	流式工具参数不完整会使整次规划失败	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision anthropic streaming planner keeps decision on incomplete tool args	无效参数不丢弃其余决策
 c771e9a,dbbdda1,ffe26da	Anthropic 保活事件中断规划解析	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision anthropic streaming planner should tolerate ping keepalive chunks	夹有 ping 事件的流能生成有效规划
-91c1d60,aec606b	用户自定义提示被同时写入静态规则和动态约束	test/controllers/chat_send_coordinator_test.dart	DefaultChatSendCoordinator user prompt stays separate from base rules in the turn config	发送请求时只有用户约束字段携带自定义提示
+91c1d60,aec606b	用户自定义提示被同时写入静态规则和动态约束	test/controllers/chat_send_coordinator/tool_workflow_and_config_test.dart	DefaultChatSendCoordinator user prompt stays separate from base rules in the turn config	发送请求时只有用户约束字段携带自定义提示
 b54013a,1adae9c,1ca97f8,8d51b83	并发流式工具调用按片段位置而非服务方索引拼接	test/models/llm/runtime/provider_history_regression_test.dart	interleaved argument fragments follow provider indices across chunks	交错且倒序完成的两次调用仍各自保留正确 ID 和参数
 1ca97f8,8d51b83,41ffe75,d6b076c	无索引参数增量被分配给错误的工具调用	test/models/llm/streaming_decision_accumulator_test.dart	StreamingDecisionAccumulator keeps anonymous argument deltas attached to latest unfinished indexed tool call	匿名增量追加到最近未完成的索引调用
 0675b71,a734434	续接时重复发送独立的工具历史和对话记录	test/models/llm/configurable_http_llm_test.dart	ConfigurableHttpLLM.planTurnDecision chat completions decision relies on transcript replay only	Chat Completions 仅重放追加式对话记录
