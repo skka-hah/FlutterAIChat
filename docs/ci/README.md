@@ -208,23 +208,25 @@ python3 -B scripts/ci/audit_android.py labsDebug --payload
 
 ## Android 交付
 
-只有 Standard Release 可进入预览和正式签名。交付入口固定选取 `app-standard-release.apk`，预览和候选分开保存。Labs Release 仅作未签名检查。源码树只保留构建配置。APK 和签名材料都不提交到 Git。两条交付路径都依赖 `verify` 中的静态检查、离线测试、Debug 编译和历史覆盖校验。
+[Regression checks](../../.github/workflows/regression.yml) 采用并行验证加受控交付结构：`verify-dart`、`verify-android`、`verify-web` 并行执行，`verify-history` 汇总验证历史回归覆盖，全部通过后才进入交付阶段。三端公共 Flutter 资产清单统一由 [release_assets.json](../../scripts/ci/release_assets.json) 维护，与 `pubspec.yaml` 一致性在 CI 单测阶段即时校验。
+
+只有 Standard Release 可进入预览和正式签名。Labs Release 仅作未签名检查，源码树只保留构建配置，APK、AAB、压缩包和签名材料均不提交到 Git。
 
 | 用途 | 触发条件 | 交付方式 |
 | --- | --- | --- |
-| 分支验收 | 推送分支或在分支上手动运行 | [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+event%3Apush+is%3Asuccess) 中选择目标提交，下载 Artifacts 下的 `*-preview` 压缩包，保留 14 天 |
-| 版本发布 | 推送与 `pubspec.yaml` 一致的 `vX.Y.Z` 标签 | 生成 [GitHub Release](https://github.com/skka-hah/FlutterAIChat/releases) 草稿，人工核对后发布 |
+| 主线 / 手动验收 | 推送 `main` 或在任意分支手动触发 `workflow_dispatch`（可选 `arm64-v8a` 或 `universal`） | 在 [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+is%3Asuccess) 下载 `FlutterAIChat-<版本>+<构建号>-android-preview-<架构>-<提交前12位>`、同名 Web 压缩包及 `android-audit-and-mapping-<提交>`，保留 14 天 |
+| 版本发布 | 推送与 `pubspec.yaml` 一致的 `vX.Y.Z` 标签 | 生成 [GitHub Release](https://github.com/skka-hah/FlutterAIChat/releases) 草稿，内含已签名的 Android `arm64-v8a` APK、通用 APK、Google Play AAB、已校验的 Web `.tar.gz`、`SHA256SUMS.txt` 与 `build-manifest.json`，人工核对后发布 |
 
-验收包以 Release 模式编译，使用运行器的调试签名。应用名带 `(CI)`，包名为 `com.skka.ai_chat.ci`，与本地应用的数据分开。不同运行器生成的签名可能不同，验收包不保证可覆盖升级。历史示例包和本地默认构建使用调试签名，与正式签名不兼容。保留需要的数据，遇到签名冲突时不要直接卸载。
+验收包以 Release 模式编译，使用运行器的调试签名，默认构建 `arm64-v8a`（手动触发可切为 `universal`）。应用名带 `(CI)`，包名为 `com.skka.ai_chat.ci`，与本地应用的数据分开。不同运行器生成的签名可能不同，验收包不保证可覆盖升级。历史示例包和本地默认构建使用调试签名，与正式签名不兼容。保留需要的数据，遇到签名冲突时不要直接卸载。
 
-每份下载包含 `FlutterAIChat-版本+构建号-提交前12位-渠道.apk` 和同名 `.apk.sha256`。在解压目录运行 `shasum -a 256 -c *.apk.sha256`，Linux 也可使用 `sha256sum -c *.apk.sha256`。核对提交号和摘要后再安装。校验文件用于确认下载完整性。
+每份标准化交付目录均包含统一命名的产物、`SHA256SUMS.txt` 和结构化 `build-manifest.json`（记录版本、构建号、提交号、文件摘要与脱敏审计摘要）。在解压目录运行 `shasum -a 256 -c SHA256SUMS.txt`（Linux 也可使用 `sha256sum -c SHA256SUMS.txt`）即可一次核对全部文件完整性。
 
 ### 准备正式版本
 
 1. 为仓库配置受保护的 `android-release` 环境，限制为受信任的版本标签并启用审批。只从已审阅的提交创建标签。将正式签名库独立备份，后续升级沿用同一密钥。
 2. 在该环境设置 Secrets `ANDROID_KEYSTORE_BASE64`（签名库的单行 Base64）、`ANDROID_KEY_ALIAS`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_PASSWORD`。在同一环境的 Variables 中设置正式证书的 SHA-256 指纹 `ANDROID_CERT_SHA256`。可用 `keytool -list -v -keystore "$KEYSTORE" -alias "$KEY_ALIAS"` 核对，支持带冒号的指纹。
 3. 提升 `pubspec.yaml` 中的版本和 Android 构建号。例子为 `1.2.0+12` 对应 `v1.2.0`。推送标签前确认该提交的分支检查通过。正式包使用 `com.skka.ai_chat`。
-4. CI 使用 `ORG_GRADLE_PROJECT_androidDelivery=unsigned` 构建，经检查的未签名中间包在 Actions 保留 1 天，仅用于交接。独立的签名任务再次核对标签指向并调用 `apksigner` 签名并校验证书。版本不一致、包可调试、混入本地配置、密钥缺失、证书不符或使用调试证书均会阻止创建草稿。核对草稿中的版本说明、签名、校验文件和真机安装结果后再发布。普通分支和拉取请求没有发布权限。
+4. CI 使用 `ORG_GRADLE_PROJECT_androidDelivery=unsigned` 构建并审计通用 APK、`arm64-v8a` APK 与 AAB，经检查的未签名中间包在 Actions 保留 1 天，仅用于交接。独立的签名任务再次核对标签指向，分别调用 `apksigner` 签名校验 APK、`jarsigner` + `keytool` 签名校验 AAB，并核验 `verify-web` 产出的 Web 压缩包摘要，汇总生成 `SHA256SUMS.txt` 与 `build-manifest.json`。版本不一致、包可调试、混入本地配置、密钥缺失、证书不符或使用调试证书均会阻止创建草稿。核对草稿中的版本说明、签名、校验文件和真机安装结果后再发布。普通分支和拉取请求没有发布权限。
 
 本地可在仅含公开示例配置的干净检出中复核验收包。设置好 `ANDROID_HOME`，使用与 CI 相同的 SDK。Flutter 切换到 Release 模式时需要重新生成插件注册文件，构建后检查锁文件保持不变。
 
@@ -232,7 +234,7 @@ python3 -B scripts/ci/audit_android.py labsDebug --payload
 set -e
 flutter pub get --enforce-lockfile
 export ORG_GRADLE_PROJECT_androidDelivery=preview
-flutter build apk --release --flavor standard -t lib/main.dart
+flutter build apk --release --flavor standard --target-platform android-arm64 -t lib/main.dart
 git diff --exit-code -- pubspec.lock
-GITHUB_SHA="$(git rev-parse HEAD)" python3 scripts/ci/package_android.py preview
+GITHUB_SHA="$(git rev-parse HEAD)" python3 scripts/ci/package_android.py preview --arch arm64-v8a
 ```

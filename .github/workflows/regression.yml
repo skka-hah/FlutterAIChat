@@ -3,23 +3,38 @@ name: Regression checks
 'on':
   pull_request:
   push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
   merge_group:
   workflow_dispatch:
+    inputs:
+      android_preview_arch:
+        description: 'Android preview ABI layout'
+        required: false
+        default: 'arm64-v8a'
+        type: choice
+        options:
+          - arm64-v8a
+          - universal
 
 permissions:
   contents: read
 
 concurrency:
   group: regression-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  verify:
+  verify-dart:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 30
     outputs:
-      candidate: ${{ steps.candidate.outputs.artifact-id }}
-      sha256: ${{ steps.unsigned.outputs.sha256 }}
+      paths: ${{ steps.paths.outcome }}
+      lockfile: ${{ steps.lockfile.outcome }}
+      analyze: ${{ steps.analyze.outcome }}
+      report_artifact: ${{ steps.report.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -32,11 +47,7 @@ jobs:
           flutter-version: ${{ steps.sdk.outputs.version }}
           channel: stable
           cache: true
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Check repository and regression accounting
+      - name: Check repository, asset policy and CI scripts
         id: paths
         run: |
           python3 scripts/lint_private_paths.py --all
@@ -54,19 +65,51 @@ jobs:
           mkdir -p build/ci
           flutter test --no-pub --exclude-tags live-headless-agent \
             --file-reporter json:build/ci/tests.json -r expanded
+      - name: Upload test report for historical regression audit
+        id: report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-report-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/ci/tests.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      android: ${{ steps.android.outcome }}
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
+      sha256: ${{ steps.unsigned.outputs.sha256 }}
+      arm64_sha256: ${{ steps.unsigned.outputs.arm64_sha256 }}
+      aab_sha256: ${{ steps.unsigned.outputs.aab_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read repository Flutter version
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
       - name: Compile and inspect Standard Debug with an invalid Labs path
         id: android
         env:
           DSH_ANDROID_BUNDLE_DIR: build/absent-labs-payload
         run: |
+          mkdir -p build/ci
           flutter build apk --debug --no-pub --flavor standard -t lib/main.dart
           python3 -B scripts/ci/audit_android.py standardDebug
           android/gradlew -p android :app:testStandardDebugUnitTest -Ptarget=lib/main.dart
-      - name: Verify historical regression coverage
-        run: |
-          python3 scripts/ci/check_history.py build/ci/tests.json --checks \
-            paths=${{ steps.paths.outcome }} lockfile=${{ steps.lockfile.outcome }} \
-            analyze=${{ steps.analyze.outcome }} android=${{ steps.android.outcome }}
       - name: Compile and inspect Labs without a payload in the same checkout
         run: |
           flutter build apk --debug --no-pub --flavor labs -t lib/main_labs.dart
@@ -121,59 +164,183 @@ jobs:
           flutter build apk --release --flavor standard -t lib/main.dart
           git diff --exit-code -- pubspec.lock
           python3 -B scripts/ci/audit_android.py standardRelease
-      - name: Build isolated Android preview
-        id: preview
-        if: github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        env:
-          ORG_GRADLE_PROJECT_androidDelivery: preview
-        run: |
-          mv build/app/outputs/flutter-apk/app-standard-release.apk build/ci/unsigned-standard.apk
-          flutter build apk --release --flavor standard -t lib/main.dart
-          git diff --exit-code -- pubspec.lock
-          python3 -B scripts/ci/package_android.py preview
-      - name: Upload APK and checksum
-        id: upload
-        if: steps.preview.outcome == 'success'
+      - name: Archive Android R8 mapping and audit metadata
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.preview.outputs.name }}
+          name: android-audit-and-mapping-${{ github.sha }}
           path: |
-            ${{ steps.preview.outputs.apk }}
-            ${{ steps.preview.outputs.apk }}.sha256
-          compression-level: 0
+            build/app/outputs/mapping/standardRelease/mapping.txt
+            build/ci/android-standardRelease.json
+            build/ci/android-standardBundle.json
           if-no-files-found: error
           retention-days: 14
-      - name: Link the verified preview
-        if: steps.upload.outcome == 'success'
-        env:
-          LINK: ${{ steps.upload.outputs.artifact-url }}
-          DIGEST: ${{ steps.preview.outputs.sha256 }}
-        run: |
-          echo "### [Android preview · $GITHUB_SHA]($LINK)" >> "$GITHUB_STEP_SUMMARY"
-          echo "APK SHA-256 \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Check unsigned Standard APK against the release tag
+      - name: Build arm64-v8a candidate and verify all unsigned release candidates
         id: unsigned
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           ORG_GRADLE_PROJECT_androidDelivery: unsigned
-        run: python3 -B scripts/ci/package_android.py unsigned
-      - name: Transfer checked APK to the signing job
+        run: |
+          cp build/app/outputs/flutter-apk/app-standard-release.apk build/ci/unsigned-universal.apk
+          flutter build apk --release --flavor standard --target-platform android-arm64 -t lib/main.dart
+          git diff --exit-code -- pubspec.lock
+          python3 -B scripts/ci/package_android.py unsigned \
+            --apk build/ci/unsigned-universal.apk \
+            --arm64-apk build/app/outputs/flutter-apk/app-standard-release.apk \
+            --aab build/app/outputs/bundle/standardRelease/app-standard-release.aab
+      - name: Transfer checked Android candidates to the signing job
         if: steps.unsigned.outcome == 'success'
         id: candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ steps.unsigned.outputs.apk }}
+          path: ${{ steps.unsigned.outputs.dir }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
+  verify-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      archive_name: ${{ steps.web.outputs.name }}.tar.gz
+      sha256: ${{ steps.web.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read repository Flutter version
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - name: Build and verify isolated Web release
+        id: web
+        run: bash scripts/build_web_release.sh
+      - name: Upload standardized Web release archive
+        id: upload
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.web.outputs.name }}
+          path: |
+            ${{ steps.web.outputs.archive }}
+            ${{ steps.web.outputs.archive }}.sha256
+            ${{ steps.web.outputs.checksums }}
+            ${{ steps.web.outputs.manifest }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summarize verified Web artifact
+        if: steps.upload.outcome == 'success'
+        env:
+          LINK: ${{ steps.upload.outputs.artifact-url }}
+          NAME: ${{ steps.web.outputs.name }}.tar.gz
+          DIGEST: ${{ steps.web.outputs.sha256 }}
+        run: |
+          {
+            echo "### [Web release · ${GITHUB_SHA:0:12}]($LINK)"
+            echo ""
+            echo "| File | SHA-256 |"
+            echo "| --- | --- |"
+            echo "| \`$NAME\` | \`$DIGEST\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify-history:
+    needs: [verify-dart, verify-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /docs/ci/
+            /scripts/ci/
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.verify-dart.outputs.report_artifact }}
+          path: build/ci
+          merge-multiple: true
+      - name: Verify historical regression coverage
+        run: |
+          python3 scripts/ci/check_history.py build/ci/tests.json --checks \
+            paths=${{ needs.verify-dart.outputs.paths }} \
+            lockfile=${{ needs.verify-dart.outputs.lockfile }} \
+            analyze=${{ needs.verify-dart.outputs.analyze }} \
+            android=${{ needs.verify-android.outputs.android }}
+
+  deliver-preview:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    needs: [verify-dart, verify-android, verify-web, verify-history]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read repository Flutter version
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Build isolated Android preview
+        id: preview
+        env:
+          ORG_GRADLE_PROJECT_androidDelivery: preview
+          PREVIEW_ARCH: ${{ inputs.android_preview_arch || 'arm64-v8a' }}
+        run: |
+          if [ "$PREVIEW_ARCH" = "arm64-v8a" ]; then
+            flutter build apk --release --flavor standard --target-platform android-arm64 -t lib/main.dart
+          else
+            flutter build apk --release --flavor standard -t lib/main.dart
+          fi
+          git diff --exit-code -- pubspec.lock
+          python3 -B scripts/ci/package_android.py preview --arch "$PREVIEW_ARCH"
+      - name: Upload standardized Android preview bundle
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.preview.outputs.name }}
+          path: ${{ steps.preview.outputs.dir }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summarize verified Android preview
+        if: steps.upload.outcome == 'success'
+        env:
+          LINK: ${{ steps.upload.outputs.artifact-url }}
+          NAME: ${{ steps.preview.outputs.name }}.apk
+          ARCH: ${{ inputs.android_preview_arch || 'arm64-v8a' }}
+          DIGEST: ${{ steps.preview.outputs.sha256 }}
+        run: |
+          {
+            echo "### [Android preview · ${GITHUB_SHA:0:12}]($LINK)"
+            echo ""
+            echo "| File | ABI | SHA-256 |"
+            echo "| --- | --- | --- |"
+            echo "| \`$NAME\` | \`$ARCH\` | \`$DIGEST\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: verify
+    needs: [verify-dart, verify-android, verify-web, verify-history]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: android-release
     permissions:
       actions: read
@@ -187,30 +354,56 @@ jobs:
             /scripts/ci/
             /scripts/android_targets.json
             /config/local_defaults.example.json
+            /fonts/AIChatWelcomeSerif-OFL.txt
+            /assets/images/assistant/
+            /assets/application/
             /pubspec.yaml
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          artifact-ids: ${{ needs.verify.outputs.candidate }}
-          path: build/app/outputs/flutter-apk
+          artifact-ids: ${{ needs.verify-android.outputs.candidate }}
+          path: build/ci/unsigned-candidates
+          merge-multiple: true
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.verify-web.outputs.artifact_id }}
+          path: build/ci/web-candidate
           merge-multiple: true
       - name: Verify the tag still refers to this build
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
-      - name: Sign and verify the tagged APK
+      - name: Sign Android artifacts and assemble standardized release bundle
         id: package
         env:
-          CANDIDATE_SHA256: ${{ needs.verify.outputs.sha256 }}
+          CANDIDATE_SHA256: ${{ needs.verify-android.outputs.sha256 }}
+          CANDIDATE_ARM64_SHA256: ${{ needs.verify-android.outputs.arm64_sha256 }}
+          CANDIDATE_AAB_SHA256: ${{ needs.verify-android.outputs.aab_sha256 }}
+          CANDIDATE_WEB_SHA256: ${{ needs.verify-web.outputs.sha256 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
-        run: python3 scripts/ci/package_android.py release
-      - name: Prepare a draft for human review
+        run: |
+          python3 scripts/ci/package_android.py release \
+            --apk build/ci/unsigned-candidates/app-standard-release-universal.apk \
+            --arm64-apk build/ci/unsigned-candidates/app-standard-release-arm64-v8a.apk \
+            --aab build/ci/unsigned-candidates/app-standard-release.aab \
+            --web-archive "build/ci/web-candidate/${{ needs.verify-web.outputs.archive_name }}"
+      - name: Prepare a draft release for human review
         env:
           GH_TOKEN: ${{ github.token }}
           APK: ${{ steps.package.outputs.apk }}
+          ARM64_APK: ${{ steps.package.outputs.arm64_apk }}
+          AAB: ${{ steps.package.outputs.aab }}
+          WEB_ARCHIVE: ${{ steps.package.outputs.web_archive }}
+          CHECKSUMS: ${{ steps.package.outputs.checksums }}
+          MANIFEST: ${{ steps.package.outputs.manifest }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
+          gh release create "$GITHUB_REF_NAME" \
+            "$ARM64_APK" "$APK" "$AAB" "$WEB_ARCHIVE" "$CHECKSUMS" "$MANIFEST" \
             --verify-tag --draft --generate-notes --title "Flutter AI Chat $GITHUB_REF_NAME"

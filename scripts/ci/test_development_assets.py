@@ -42,6 +42,10 @@ class DevelopmentAssetTests(unittest.TestCase):
         # Run an offline stand-in for Flutter in an unrelated, temporary Git repository.
         script = self.root / 'scripts/build_web_release.sh'
         shutil.copyfile(SCRIPTS / script.name, script)
+        ci_dir = self.root / 'scripts/ci'
+        ci_dir.mkdir(parents=True, exist_ok=True)
+        for helper in ('release_assets.json', 'artifact_manifest.py'):
+            shutil.copyfile(SCRIPTS / 'ci' / helper, ci_dir / helper)
         for item in ('fonts/AIChatWelcomeSerif-OFL.txt', 'fonts/unlisted.txt',
                      'pubspec.lock', 'config/local_defaults.example.json',
                      'web/config/local_defaults.json', 'web/index.html', 'lib/main.dart',
@@ -85,14 +89,18 @@ case "$1" in
     test -f lib/main.dart
     test ! -e assets/images/assistant/unlisted.webp
     test ! -e assets/images/assistant/untracked.webp
+    mkdir -p build/web/assets/config build/web/assets/fonts build/web/assets/assets/images/assistant
     for asset in $(awk '$2 ~ "^assets/images/assistant/" { print $2 }' pubspec.yaml); do
       test -f "$asset"
+      cp "$asset" "build/web/assets/$asset"
     done
+    if test "$WEB_MARKER" = 'changed-assistant'; then
+      echo changed > build/web/assets/assets/images/assistant/avatar.webp
+    fi
     if grep -q '^    - assets/application/' pubspec.yaml; then
       exit 1
     fi
     grep -q '^    - fonts/AIChatWelcomeSerif-OFL.txt$' pubspec.yaml
-    mkdir -p build/web/assets/config build/web/assets/fonts
     cp fonts/AIChatWelcomeSerif-OFL.txt build/web/assets/fonts/
     if test "$WEB_MARKER" = 'changed-license'; then
       echo changed > build/web/assets/fonts/AIChatWelcomeSerif-OFL.txt
@@ -115,12 +123,22 @@ case "$1" in
 esac
 """)
         flutter.chmod(0o755)
-        for marker in ('public', 'changed-license', 'mobile-runtime', 'three-runtime', 'three-license',
+        for marker in ('public', 'changed-license', 'changed-assistant', 'mobile-runtime',
+                       'three-runtime', 'three-license',
                        'config/local_defaults.json', 'assets/debug/test_cases.json'):
-            env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'], WEB_MARKER=marker)
+            env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
+                       WEB_MARKER=marker, GITHUB_SHA='d' * 40)
             result = subprocess.run(['bash', script], env=env, cwd=self.root, capture_output=True)
-            self.assertEqual(result.returncode == 0, marker == 'public')
-        self.assertEqual(len(list((self.build / 'distribution').glob('web-release-*'))), 1)
+            self.assertEqual(result.returncode == 0, marker == 'public',
+                             msg=f'marker={marker} stderr={result.stderr.decode()}')
+        releases = list((self.build / 'distribution').glob('web-release-*'))
+        self.assertEqual(len(releases), 1)
+        out_dir = releases[0]
+        self.assertTrue((out_dir / 'site/index.html').is_file())
+        self.assertTrue((out_dir / 'SHA256SUMS.txt').is_file())
+        self.assertTrue((out_dir / 'build-manifest.json').is_file())
+        archives = list(out_dir.glob('FlutterAIChat-*-web-release-dddddddddddd.tar.gz'))
+        self.assertEqual(len(archives), 1)
         self.assertFalse(list(self.build.glob('.web-stage.*')))
         self.assertEqual((self.root / 'web/config/local_defaults.json').read_text(), 'fixture')
         self.assertEqual((self.root / 'pubspec.yaml').read_text(), original_manifest)

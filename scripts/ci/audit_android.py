@@ -45,6 +45,18 @@ def check_certificate(report, fingerprint):
         raise ValueError('Refusing an Android debug certificate for release')
 
 
+def check_jar_certificate(report, fingerprint):
+    """Require exactly one pinned non-debug certificate from keytool -printcert -jarfile."""
+    expected = fingerprint.lower().replace(':', '').strip()
+    matches = re.findall(r'SHA256:\s*([0-9A-Fa-f:]+)', report)
+    actual = [m.lower().replace(':', '') for m in matches]
+    if not re.fullmatch(r'[a-f0-9]{64}', expected) or actual != [expected]:
+        raise ValueError('Unexpected Android bundle signing certificate')
+    if 'cn=android debug' in report.lower():
+        raise ValueError('Refusing an Android debug certificate for release bundle')
+    return actual[0]
+
+
 def require_unsigned(path):
     """Reject both JAR signatures and the Android APK signing block."""
     with ZipFile(path) as archive, path.open('rb') as data:
@@ -190,14 +202,19 @@ def check_bundle(path, product, tools, classpath):
     return counts
 
 
-def audit(product, path=None, *, source=True):
+def audit(product, path=None, *, source=True, expected_abis=None, report_out=None):
     """Signing workers recheck bytes and product policy without running Gradle."""
     path = path or product.path
     tools = build_tools()
     sha = digest(path)
     signer = check_signature(path, product, tools)
     with ZipFile(path) as archive:
-        report = check_contents(archive, product, bundle=bool(product.rules.get('bundle')))
+        report = check_contents(
+            archive,
+            product,
+            bundle=bool(product.rules.get('bundle')),
+            expected_abis=expected_abis,
+        )
     if source:
         facts = build_evidence(product)
         report['dependencies'] = facts['dependencies']
@@ -212,7 +229,9 @@ def audit(product, path=None, *, source=True):
                   sha256=sha, certificate=signer, payload=product.payload, buildTools=tools.name,
                   commit=os.environ.get('GITHUB_SHA') or subprocess.check_output(
                       ['git', 'rev-parse', 'HEAD'], text=True).strip())
-    target = Path('build/ci') / f'android-{product.channel}{"-payload" if product.payload else ""}.json'
+    target = Path(report_out) if report_out else (
+        Path('build/ci') / f'android-{product.channel}{"-payload" if product.payload else ""}.json'
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, indent=2) + '\n')
     print(f'Checked {product.channel} {product.package} {sha} ({target})')
@@ -223,5 +242,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('channel', choices=sorted(set(POLICY['channels']) - {'release'}))
     parser.add_argument('--payload', action='store_true', help='Require the complete Labs debug runtime')
+    parser.add_argument('--arch', choices=('universal', 'arm64-v8a'), default=None,
+                        help='Optional ABI expectation for APK inspection')
     args = parser.parse_args()
-    audit(Product(args.channel, args.payload))
+    expected_abis = {'arm64-v8a'} if args.arch == 'arm64-v8a' else None
+    audit(Product(args.channel, args.payload), expected_abis=expected_abis)

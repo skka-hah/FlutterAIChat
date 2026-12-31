@@ -10,34 +10,15 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = 'config/local_defaults.example.json'
-FONT_LICENSE = 'fonts/AIChatWelcomeSerif-OFL.txt'
-APPLICATION_ASSETS = (
-    'assets/application/react/compiler.html',
-    'assets/application/react/compiler.js',
-    'assets/application/react/babel.min.js',
-    'assets/application/react/react.production.min.js',
-    'assets/application/react/react-dom.production.min.js',
-    'assets/application/react/LICENSE.babel.txt',
-    'assets/application/react/LICENSE.react.txt',
-    'assets/application/react/LICENSE.react-dom.txt',
-    'assets/application/three/three.production.min.js',
-    'assets/application/three/LICENSE.three.txt',
-)
-ASSISTANT_ASSETS = (
-    'assets/images/assistant/avatar.webp',
-    'assets/images/assistant/celebration-animation.webp',
-    'assets/images/assistant/celebration-animation-compact.webp',
-    'assets/images/assistant/curious-animation.webp',
-    'assets/images/assistant/curious-animation-compact.webp',
-    'assets/images/assistant/greeting-animation.webp',
-    'assets/images/assistant/greeting-animation-compact.webp',
-    'assets/images/assistant/puzzled-animation.webp',
-    'assets/images/assistant/puzzled-animation-compact.webp',
-    'assets/images/assistant/working-animation.webp',
-    'assets/images/assistant/working-animation-compact.webp',
-)
+from artifact_manifest import app_version, resolve_commit, write_manifest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+RELEASE_ASSETS = json.loads((HERE / 'release_assets.json').read_text())
+EXAMPLE = RELEASE_ASSETS['exampleDefaults']
+FONT_LICENSE = RELEASE_ASSETS['fontLicense']
+APPLICATION_ASSETS = tuple(RELEASE_ASSETS['mobileApplicationAssets'])
+ASSISTANT_ASSETS = tuple(RELEASE_ASSETS['assistantAssets'])
 INPUTS = ('pubspec.yaml', 'pubspec.lock', 'ios/Podfile.lock')
 PLUGINS = {
     'flutter_tts': 'FlutterTtsPlugin',
@@ -253,9 +234,34 @@ def build(sdk):
                         '-t', 'lib/main.dart'], cwd=stage, check=True)
         app = stage / 'build/ios/iphoneos/Runner.app'
         verify_build(stage, app, expected)
-        destination = distribution / ('ios-release-' + stage.name.removeprefix('.ios-stage-'))
-        destination.mkdir()
+        ver_name, ver_code = app_version(ROOT)
+        commit_sha = resolve_commit(ROOT)
+        destination = distribution / f'ios-unsigned-{ver_name}+{ver_code}-{commit_sha[:12]}'
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.mkdir(parents=True)
         app.rename(destination / 'Runner.app')
+        write_manifest(
+            destination,
+            product='standard',
+            platform='ios',
+            channel='unsigned',
+            version_name=ver_name,
+            build_code=ver_code,
+            commit_sha=commit_sha,
+            artifacts=[{
+                'name': 'Runner.app',
+                'kind': 'app-bundle',
+                'signed': False,
+            }],
+            audit={
+                'bundleId': 'com.skka.aichat.personaldebug',
+                'entry': 'lib/main.dart',
+                'plugins': sorted(PLUGINS.keys()),
+                'assistantAssetCount': len(ASSISTANT_ASSETS),
+                'applicationAssetCount': len(APPLICATION_ASSETS),
+            },
+        )
         print('Verified unsigned iOS Runner:', (destination / 'Runner.app').relative_to(ROOT))
 
 

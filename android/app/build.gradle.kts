@@ -16,6 +16,18 @@ val delivery = providers.gradleProperty("androidDelivery").orNull
 val targets = JsonSlurper().parse(repository.resolve("scripts/android_targets.json")) as Map<*, *>
 require(delivery == null || delivery in setOf("preview", "unsigned")) { "Unknown androidDelivery" }
 
+val requestedAbis = providers.gradleProperty("target-platform").orNull
+    ?.split(",")
+    ?.mapNotNull {
+        when (it.trim()) {
+            "android-arm64" -> "arm64-v8a"
+            "android-arm" -> "armeabi-v7a"
+            "android-x64" -> "x86_64"
+            else -> null
+        }
+    }
+    .orEmpty()
+
 android {
     namespace = "com.skka.ai_chat"
     compileSdk = flutter.compileSdkVersion
@@ -40,8 +52,12 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         ndk {
-            abiFilters.add("arm64-v8a")
-            abiFilters.add("armeabi-v7a")
+            if (requestedAbis.isNotEmpty()) {
+                abiFilters.addAll(requestedAbis)
+            } else {
+                abiFilters.add("arm64-v8a")
+                abiFilters.add("armeabi-v7a")
+            }
         }
     }
 
@@ -64,6 +80,11 @@ android {
             proguardFile("proguard-rules.pro")
             // No shared release signing, in particular no debug signer for Labs Release.
             signingConfig = null
+            if (requestedAbis.isNotEmpty()) {
+                // Override FlutterPlugin's default buildType ABI list for single-ABI builds.
+                ndk.abiFilters.clear()
+                ndk.abiFilters.addAll(requestedAbis)
+            }
             if (delivery == "preview") {
                 applicationIdSuffix = ".ci"
                 manifestPlaceholders["appLabel"] = "Flutter AI Chat (CI)"

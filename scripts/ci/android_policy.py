@@ -12,7 +12,15 @@ import struct
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
+RELEASE_ASSETS = json.loads((HERE / 'release_assets.json').read_text())
+REQUIRED_FLUTTER_ASSETS = (
+    RELEASE_ASSETS['exampleDefaults'],
+    RELEASE_ASSETS['fontLicense'],
+    *RELEASE_ASSETS['assistantAssets'],
+    *RELEASE_ASSETS['mobileApplicationAssets'],
+)
 POLICY = json.loads((HERE / 'android_policy.json').read_text())
+POLICY['flutterAssets'] = [*POLICY['flutterAssets'], *REQUIRED_FLUTTER_ASSETS]
 TARGETS = json.loads((HERE.parent / 'android_targets.json').read_text())
 FLUTTER = 'assets/flutter_assets/'
 
@@ -270,7 +278,7 @@ def check_dex(dexes, product):
     return sorted(plugins)
 
 
-def check_contents(archive, product, *, bundle=False):
+def check_contents(archive, product, *, bundle=False, expected_abis=None):
     """Compare all modules, DEX files, ABIs and Dart snapshots with the product policy."""
     entries = [info.filename for info in archive.infolist() if not info.is_dir()]
     names = entries
@@ -290,10 +298,7 @@ def check_contents(archive, product, *, bundle=False):
         check_payload(read, (HERE.parent / 'dsh_android/node.sha256').read_text())
     if FLUTTER + 'AssetManifest.bin' not in names:
         raise ValueError('Missing Flutter assets')
-    application_assets = (asset for asset in POLICY['flutterAssets']
-                          if asset.startswith('assets/application/'))
-    for asset in ('config/local_defaults.example.json', 'fonts/AIChatWelcomeSerif-OFL.txt',
-                  *application_assets):
+    for asset in REQUIRED_FLUTTER_ASSETS:
         if FLUTTER + asset not in names or read(FLUTTER + asset) != Path(asset).read_bytes():
             raise ValueError(f'Missing or changed Flutter asset {asset}')
     if 'CI' in os.environ and FLUTTER + 'config/local_defaults.json' in names:
@@ -308,6 +313,8 @@ def check_contents(archive, product, *, bundle=False):
     abis = {name.split('/')[1] for name in libraries}
     if 'arm64-v8a' not in abis:
         raise ValueError('Missing arm64 libraries')
+    if expected_abis is not None and abis != set(expected_abis):
+        raise ValueError(f'Unexpected ABI set: expected {sorted(expected_abis)}, got {sorted(abis)}')
     for abi in abis:
         required = {f'lib/{abi}/{name}' for name in POLICY['libraries']}
         if not required <= set(libraries):
@@ -319,4 +326,4 @@ def check_contents(archive, product, *, bundle=False):
         if not data or (b'dsh_session_backend' in data) != product.labs or (
                 not product.labs and any(s in data for s in (b'dsh_android_host', b'dsh_connection_providers', b'/labs/dsh/'))):
             raise ValueError('Dart implementation does not match Android product')
-    return {'plugins': plugins, 'libraries': libraries, 'dexCount': len(dexes)}
+    return {'plugins': plugins, 'libraries': libraries, 'abis': sorted(abis), 'dexCount': len(dexes)}

@@ -9,8 +9,8 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from audit_android import check_bundle, check_dependencies, check_flutter_inputs
-from android_policy import (FLUTTER, POLICY, Product, check_contents, check_manifest,
-                            check_names, check_payload, xmltree)
+from android_policy import (FLUTTER, POLICY, REQUIRED_FLUTTER_ASSETS, Product, check_contents,
+                            check_manifest, check_names, check_payload, xmltree)
 
 
 def manifest(product):
@@ -75,10 +75,8 @@ def artifact(product, *, bundle=False):
         types.append('Lcom/skka/ai_chat/PersonalTaskWorker;')
         strings.extend(['com.skka.ai_chat/personal_tasks', 'com.skka.ai_chat/personal_task_worker',
                         'personalTaskWorkerMain'])
-    files = {FLUTTER + 'AssetManifest.bin': b'example', FLUTTER + 'config/local_defaults.example.json': b'cases',
-             FLUTTER + 'fonts/AIChatWelcomeSerif-OFL.txt': b'cases', 'classes.dex': dex(types, strings)}
-    files.update({FLUTTER + asset: b'cases' for asset in POLICY['flutterAssets']
-                  if asset.startswith('assets/application/')})
+    files = {FLUTTER + 'AssetManifest.bin': b'example', 'classes.dex': dex(types, strings)}
+    files.update({FLUTTER + asset: b'cases' for asset in REQUIRED_FLUTTER_ASSETS})
     files.update({'lib/arm64-v8a/' + lib: b'library' for lib in POLICY['libraries']})
     snapshot = b'dsh_session_backend' if product.labs else b'DeepSeek provider'
     if product.debug:
@@ -240,6 +238,24 @@ class AndroidPolicyTests(unittest.TestCase):
             with self.subTest(changed=asset), self.assertRaisesRegex(ValueError, 'Missing or changed Flutter asset'):
                 self.inspect(files, product)
         unexpected = FLUTTER + 'assets/application/three/unlisted.js'
+        with self.assertRaisesRegex(ValueError, 'Unexpected Flutter asset'):
+            self.inspect({**original, unexpected: b'extra'}, product)
+
+    def test_assistant_assets_are_required_and_byte_checked(self):
+        product = Product('standardRelease')
+        original = artifact(product)
+        for asset in ('assets/images/assistant/avatar.webp',
+                      'assets/images/assistant/working-animation.webp'):
+            name = FLUTTER + asset
+            self.assertIn(name, original)
+            files = dict(original)
+            del files[name]
+            with self.subTest(missing=asset), self.assertRaisesRegex(ValueError, 'Missing or changed Flutter asset'):
+                self.inspect(files, product)
+            files[name] = b'changed'
+            with self.subTest(changed=asset), self.assertRaisesRegex(ValueError, 'Missing or changed Flutter asset'):
+                self.inspect(files, product)
+        unexpected = FLUTTER + 'assets/images/assistant/unlisted.webp'
         with self.assertRaisesRegex(ValueError, 'Unexpected Flutter asset'):
             self.inspect({**original, unexpected: b'extra'}, product)
 
