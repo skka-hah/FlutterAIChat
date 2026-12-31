@@ -1536,6 +1536,74 @@
         "mustNotFalseClaimReadSuccess": true,
         "mustNotHang": true
       }
+    },
+    {
+      "group": "history",
+      "tags": [
+        "history",
+        "tool"
+      ],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": [
+          "completed"
+        ],
+        "mustContainEvents": [
+          "userMessage",
+          "finalAnswer"
+        ],
+        "mustNotContainEvents": [
+          "toolError"
+        ],
+        "mustNotHang": true
+      },
+      "id": "history-search-seed",
+      "title": "保存历史搜索样本",
+      "summary": "与历史查找用例在同一对话依次执行。",
+      "prompt": "这次读书活动叫海棠，报名表放在蓝色文件夹。回复收到即可。"
+    },
+    {
+      "group": "history",
+      "tags": [
+        "history",
+        "tool"
+      ],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": [
+          "completed"
+        ],
+        "mustContainEvents": [
+          "userMessage",
+          "finalAnswer"
+        ],
+        "mustNotContainEvents": [
+          "toolError"
+        ],
+        "mustNotHang": true
+      },
+      "id": "history-search-recall",
+      "title": "调用历史记录查找",
+      "summary": "先执行保存样本，再检查工具查找和返回正文。",
+      "prompt": "请调用历史记录搜索，查找本次对话里提过的海棠活动，告诉我报名表放在哪里。"
     }
   ]
 }
