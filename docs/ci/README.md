@@ -132,6 +132,16 @@ bash scripts/android_install_debug.sh "$ANDROID_SERIAL"
 
 需要区分 DOM 提交、画面实际可见与最终接管时，参阅[可视化渲染诊断](../../.agents/skills/create-artifact-render-analysis/SKILL.md)。文档排版可用 [Markdown 调试案例](../../lib/debug/layout_debug_cases.dart)单独复核。
 
+## 离线性能诊断摘要
+
+将 [query_diagnostics.py](../../scripts/query_diagnostics.py) 导出的 JSONL 交给 [summarize_performance.py](../../scripts/summarize_performance.py)，可在本地离线生成按平台、产品、构建模式、Git revision、源码状态、协议、用途和终态分组的描述性性能摘要。脚本不联网、不读取凭据或 `app.log`，输出剥离所有事件/会话/请求 ID、自由文本与路径。
+
+```bash
+python3 scripts/summarize_performance.py build/ci/diagnostics-export.jsonl
+```
+
+该摘要仅反映导出时间窗口内的观察值，不等同于全量用户分布、成功率或真机性能门禁结论。样本数至少为 20 时才输出最近秩 P95，不输出 P99；缺失或非法数值单独计数，不补零，也不以 `finalTakeover` 补齐缺失的 `uiFirstVisible`。未知版本、`dirty` 或 `debug` 样本不得作为发布基准。完整路线与真机基准边界见[性能基建方案](../superpowers/specs/2026-12-31-performance-infrastructure.md)。
+
 ## 功能演进时如何更新检查
 
 先说明原故障让用户失去了什么，再选择能观察到这个结果的边界。默认值和措辞可以变化。用户指定的交付形式、访问权限、协议字段和调用配对等约定仍要精确检查。

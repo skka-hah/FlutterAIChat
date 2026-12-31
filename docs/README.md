@@ -20,7 +20,7 @@
 
 ## 双产品与实验
 
-- [性能基建方案](superpowers/specs/2026-12-31-performance-infrastructure.md)定义指标口径、真机基准与比较边界；按[分阶段计划](superpowers/plans/2026-12-31-performance-infrastructure.md)推进，区分离线摘要、设备实测和退化门禁。
+- [性能基建方案](superpowers/specs/2026-12-31-performance-infrastructure.md)定义指标口径、真机基准与比较边界；按[分阶段计划](superpowers/plans/2026-12-31-performance-infrastructure.md)推进，已提供[离线性能摘要](../scripts/summarize_performance.py)，区分离线摘要、设备实测和退化门禁。
 - [架构与体验评审清单](superpowers/plans/2026-12-29-architecture-and-diagnostics.md)汇总复现依据、优化顺序、诊断方案与未验收项。
 - Android 的 Standard 与 Labs 入口、专属能力与授权规则见[双产品设计](superpowers/specs/2026-12-27-standard-labs-architecture.md)。[分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)记录尚未完成的 OS Agent 工作。[验收记录](superpowers/plans/2026-12-27-standard-labs-verification.md)区分包名切换前后的结果。
 - Labs 的 [DSH 端内宿主](superpowers/plans/2026-11-28-dsh-android-host-plan.md)有单独的准备和验证步骤。远端 DSH、端内运行时和普通 DeepSeek 模型配置是不同入口。

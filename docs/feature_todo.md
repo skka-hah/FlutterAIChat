@@ -15,6 +15,7 @@
 | 可视化与小应用 | Android Standard 真机通过 5 项作品流式展示和 1 项小应用运行时用例。仍需复查加载闪烁、WebView 底部留白和 iOS 表现。见[真机验收入口](ci/README.md#手机小应用与交互图解验收)。 |
 | 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |
 | 聊天工具与待办展示 | 在真机复核写入和编辑结果默认收起，以及当前会话待办自动打开、编辑与收音时延后、手动收起和跨会话恢复。见[聊天交互规范](../.agents/skills/flutter-ui-design/references/chat-interaction-standard.md)。 |
+| 性能基建 | P0 已完成宿主构建维度采集、查询过滤与[离线性能摘要](../scripts/summarize_performance.py)（仅描述导出窗口观察值）。P1 固定真机五场景回放、P2 版本比较与退化门禁、P3 资源与日志成本实测待按[分阶段计划](superpowers/plans/2026-12-31-performance-infrastructure.md)推进。 |
 
 ## 后续设计与评估
 
