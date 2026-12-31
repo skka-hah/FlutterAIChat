@@ -1,0 +1,250 @@
+name: Nightly deep checks
+
+'on':
+  schedule:
+    # 03:00 CST (UTC+8)
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      run_android_e2e:
+        description: 'Run offline Android emulator integration smoke tests'
+        required: false
+        default: true
+        type: boolean
+      run_ios_e2e:
+        description: 'Run offline iOS Simulator integration smoke tests and RunnerTests'
+        required: false
+        default: true
+        type: boolean
+      run_live_contracts:
+        description: 'Run live LLM provider contract tests (requires secret)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-deep-checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-integration-smoke:
+    if: github.event_name == 'schedule' || inputs.run_android_e2e == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read repository Flutter version
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Enable KVM permissions for Android emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+      - name: Run offline deterministic Android integration smoke suite
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -euo pipefail
+            EMULATOR_ID="$(adb devices | awk '/^emulator-/{print $1; exit}')"
+            if [ -z "$EMULATOR_ID" ]; then
+              echo "No running Android emulator detected." >&2
+              exit 1
+            fi
+            for target in \
+              integration_test/application_runtime_test.dart \
+              integration_test/skill_catalog_runtime_test.dart \
+              integration_test/chat_creation_approval_test.dart \
+              integration_test/history_artifact_viewport_test.dart; do
+              echo "Running Android integration test: $target"
+              flutter test --no-pub --flavor standard -d "$EMULATOR_ID" "$target"
+            done
+
+  ios-integration-smoke:
+    if: github.event_name == 'schedule' || inputs.run_ios_e2e == true
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read repository Flutter version
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Boot available iOS Simulator
+        id: sim
+        run: |
+          SIM_ID="$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(
+              ['xcrun', 'simctl', 'list', 'devices', 'available', '-j'], text=True))
+          runtimes = sorted(
+              (k for k in data.get('devices', {}) if 'iOS' in k),
+              reverse=True,
+          )
+          for runtime in runtimes:
+              devices = [d for d in data['devices'][runtime] if d.get('isAvailable', True)]
+              iphones = [d for d in devices if 'iPhone' in d.get('name', '')]
+              chosen = iphones or devices
+              if chosen:
+                  print(chosen[0]['udid'])
+                  sys.exit(0)
+          sys.exit('No available iOS Simulator found')
+          PY
+          )"
+          xcrun simctl boot "$SIM_ID" || true
+          xcrun simctl bootstatus "$SIM_ID" -b
+          echo "id=$SIM_ID" >> "$GITHUB_OUTPUT"
+          echo "Booted iOS Simulator: $SIM_ID"
+      - name: Run offline deterministic iOS integration smoke suite
+        run: |
+          flutter test --no-pub -d "${{ steps.sim.outputs.id }}" integration_test/application_runtime_test.dart
+          flutter test --no-pub -d "${{ steps.sim.outputs.id }}" integration_test/skill_catalog_runtime_test.dart
+      - name: Run iOS native unit tests (RunnerTests)
+        run: |
+          flutter build ios --debug --simulator --no-pub --config-only
+          xcodebuild test \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.id }}" \
+            -only-testing:RunnerTests \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Shut down iOS Simulator
+        if: always() && steps.sim.outputs.id != ''
+        run: xcrun simctl shutdown "${{ steps.sim.outputs.id }}" || true
+
+  live-llm-contracts:
+    if: github.event_name == 'schedule' || inputs.run_live_contracts == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check live LLM contract credentials
+        id: secret_check
+        env:
+          LIVE_LLM_LOCAL_DEFAULTS_JSON: ${{ secrets.LIVE_LLM_LOCAL_DEFAULTS_JSON }}
+        run: |
+          if [ -z "${LIVE_LLM_LOCAL_DEFAULTS_JSON//[[:space:]]/}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Live LLM contract checks skipped"
+              echo ""
+              echo "Repository secret \`LIVE_LLM_LOCAL_DEFAULTS_JSON\` is not configured; skipping live provider contract tests."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - name: Read repository Flutter version
+        if: steps.secret_check.outputs.configured == 'true'
+        id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - if: steps.secret_check.outputs.configured == 'true'
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+          channel: stable
+          cache: true
+      - name: Resolve locked dependencies
+        if: steps.secret_check.outputs.configured == 'true'
+        run: flutter pub get --enforce-lockfile
+      - name: Run live LLM provider contract tests
+        if: steps.secret_check.outputs.configured == 'true'
+        env:
+          LIVE_LLM_LOCAL_DEFAULTS_JSON: ${{ secrets.LIVE_LLM_LOCAL_DEFAULTS_JSON }}
+          LIVE_LLM_CONTRACT_PROVIDERS: ${{ vars.LIVE_LLM_CONTRACT_PROVIDERS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          defaults_file="$(mktemp)"
+          chmod 600 "$defaults_file"
+          trap 'rm -f "$defaults_file"' EXIT
+
+          DEFAULTS_FILE="$defaults_file" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          Path(os.environ['DEFAULTS_FILE']).write_text(
+              os.environ['LIVE_LLM_LOCAL_DEFAULTS_JSON'],
+              encoding='utf-8',
+          )
+          PY
+
+          mapfile -t provider_args < <(DEFAULTS_FILE="$defaults_file" python3 - <<'PY'
+          import json, os, shlex, sys
+          from pathlib import Path
+
+          override = os.environ.get('LIVE_LLM_CONTRACT_PROVIDERS', '').strip()
+          if override:
+              for token in shlex.split(override):
+                  print(token)
+              sys.exit(0)
+
+          data = json.loads(Path(os.environ['DEFAULTS_FILE']).read_text(encoding='utf-8'))
+          style_map = {
+              'chat-completions': 'chat-completions',
+              'chat_completions': 'chat-completions',
+              'openai': 'chat-completions',
+              'anthropic': 'anthropic',
+              'responses': 'responses',
+          }
+          selected = {}
+          for provider in data.get('providers', []):
+              if not isinstance(provider, dict):
+                  continue
+              pid = str(provider.get('id', '')).strip()
+              api_key = str(provider.get('api_key', '')).strip()
+              if not pid or not api_key or api_key == 'your-api-key':
+                  continue
+              raw_style = str(provider.get('api_style', 'chat-completions')).strip().lower()
+              style = style_map.get(raw_style)
+              if style and style not in selected:
+                  selected[style] = pid
+
+          for style in ('chat-completions', 'anthropic', 'responses'):
+              if style in selected:
+                  print('--api-style')
+                  print(style)
+                  print(selected[style])
+          PY
+          )
+
+          if [ "${#provider_args[@]}" -eq 0 ]; then
+            echo "No runnable live LLM providers found in configured defaults." >&2
+            exit 1
+          fi
+
+          export LIVE_LLM_LOCAL_DEFAULTS_PATH="$defaults_file"
+          bash scripts/run_live_llm_contract_tests.sh "${provider_args[@]}"

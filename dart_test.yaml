@@ -1,3 +1,8 @@
 tags:
+  unit: {}
+  contract: {}
+  widget: {}
+  golden: {}
+  perf: {}
   live-headless-agent:
     timeout: 5x
