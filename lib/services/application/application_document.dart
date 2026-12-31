@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../../models/artifact/application_display.dart';
 import '../artifact/artifact_control_script.dart';
 import '../artifact/artifact_host_style_builder.dart';
 import '../artifact/artifact_icons.dart';
@@ -23,6 +24,14 @@ Future<String> loadApplicationReactRuntime() async {
 Future<String> loadApplicationThreeRuntime() =>
     rootBundle.loadString('assets/application/three/three.production.min.js');
 
+String _safeAreaPx(double? value) {
+  if (value == null || !value.isFinite || value <= 0) return '0px';
+  final rounded = (value * 10).round() / 10;
+  return rounded == rounded.truncateToDouble()
+      ? '${rounded.toInt()}px'
+      : '${rounded}px';
+}
+
 /// Only the outer, trusted document gets the channel credential. The generated
 /// fragment executes in an opaque-origin sandbox with no navigation privileges.
 /// This also separates its browser storage from all other application instances.
@@ -34,9 +43,10 @@ String buildApplicationDocument({
   required bool reducedMotion,
   ({String runtime, String script})? react,
   String? three,
+  ApplicationDisplayMode displayMode = ApplicationDisplayMode.utility,
+  ({double top, double right, double bottom, double left})? safeArea,
 }) {
-  if (three != null &&
-      (react != null || three.isEmpty || _unsafeScript.hasMatch(three))) {
+  if (three != null && (three.isEmpty || _unsafeScript.hasMatch(three))) {
     throw const FormatException('Invalid Three.js runtime');
   }
   final checked =
@@ -51,12 +61,11 @@ String buildApplicationDocument({
           _unsafeScript.hasMatch(react.runtime))) {
     throw const FormatException('Invalid React script');
   }
-  final readyScript = switch ((react, three)) {
-    (null, null) =>
-      "window.addEventListener('DOMContentLoaded', () => send({event:'ready'}));",
-    (_, null) => _reactReadyScript,
-    _ => '',
-  };
+  final readyScript = react != null
+      ? _reactReadyScript
+      : three == null
+          ? "window.addEventListener('DOMContentLoaded', () => send({event:'ready'}));"
+          : '';
   final runtime = three == null ? '' : '<script>$three</script>';
   final body = react == null
       ? '<main id="artifact-root">${checked!.sanitizedSource}</main>'
@@ -64,19 +73,33 @@ String buildApplicationDocument({
           '<script>${react.script}</script>';
   modules = ApplicationCapabilities.declared(modules);
   final methods = jsonEncode(ApplicationCapabilities.methods(modules).toList());
-  final style = const ArtifactHostStyleBuilder().buildStyleBlock(theme);
+  final hostTheme = <String, String>{
+    ...theme,
+    '--app-safe-top': _safeAreaPx(safeArea?.top),
+    '--app-safe-right': _safeAreaPx(safeArea?.right),
+    '--app-safe-bottom': _safeAreaPx(safeArea?.bottom),
+    '--app-safe-left': _safeAreaPx(safeArea?.left),
+  };
+  final style = const ArtifactHostStyleBuilder().buildStyleBlock(hostTheme);
+  final displayStyle = displayMode == ApplicationDisplayMode.immersive
+      ? ArtifactHostStyleBuilder.immersiveApplicationStyle
+      : ArtifactHostStyleBuilder.applicationStyle;
+  final viewport = displayMode == ApplicationDisplayMode.immersive
+      ? 'width=device-width, initial-scale=1, viewport-fit=cover'
+      : 'width=device-width, initial-scale=1';
   const policy = "default-src 'none'; script-src 'unsafe-inline'; "
       "style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; "
       "font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'; "
-      "object-src 'none'; worker-src 'none';";
+      "object-src 'none'; worker-src blob:;";
   final inner = '''
 <!doctype html><html data-artifact-reduced-motion="$reducedMotion"><head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="$policy frame-src 'none';">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="$viewport">
 $style
-${ArtifactHostStyleBuilder.applicationStyle}
+$displayStyle
+${ArtifactHostStyleBuilder.applicationUtilityClasses}
 ${ArtifactHostStyleBuilder.controlPaint}
 ${ArtifactIcons.style}
 <script>
@@ -95,6 +118,15 @@ $artifactControlScript
   window.addEventListener('message', event => {
     if (event.source !== parent) return;
     const data = event.data;
+    if (data?.type === 'artifact-safe-area' && data.insets) {
+      const rootStyle = document.documentElement.style;
+      const px = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v * 10) / 10 + 'px' : '0px');
+      rootStyle.setProperty('--app-safe-top', px(data.insets.top));
+      rootStyle.setProperty('--app-safe-right', px(data.insets.right));
+      rootStyle.setProperty('--app-safe-bottom', px(data.insets.bottom));
+      rootStyle.setProperty('--app-safe-left', px(data.insets.left));
+      return;
+    }
     const call = pending.get(data?.id);
     if (!call) return;
     pending.delete(data.id);
@@ -122,8 +154,18 @@ $artifactControlScript
     });
   }
   Object.defineProperty(window,'artifact',{value:sdk});
-  window.addEventListener('error', () => send({event:'error'}));
-  window.addEventListener('unhandledrejection', () => send({event:'error'}));
+  const reportError = (kind, err, line, col) => {
+    const msg = String(err?.message || err || 'Script error').slice(0, 400);
+    send({
+      event: 'error',
+      kind,
+      message: msg,
+      line: Number.isInteger(line) ? line : null,
+      column: Number.isInteger(col) ? col : null,
+    });
+  };
+  window.addEventListener('error', e => reportError('error', e.error || e.message, e.lineno, e.colno));
+  window.addEventListener('unhandledrejection', e => reportError('unhandledrejection', e.reason, null, null));
   $readyScript
 })();
 </script></head><body>$runtime$body</body></html>''';
@@ -131,7 +173,7 @@ $artifactControlScript
   return '''
 <!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="$policy frame-src 'self' about:;">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="$viewport">
 <style>body{margin:0}iframe{display:block;width:100%;height:100%;border:0;position:fixed;inset:0}</style>
 <script>
 (() => {
@@ -142,7 +184,7 @@ $artifactControlScript
     if (!frame() || e.source !== frame().contentWindow || e.origin !== 'null') return;
     try {
       const payload = JSON.stringify({session, request:e.data});
-      if (payload.length > 300000) {
+      if (payload.length > 4500000) {
         frame().contentWindow.postMessage({id:e.data.id,error:'quota_exceeded'}, '*');
         return;
       }
@@ -153,6 +195,9 @@ $artifactControlScript
   });
   window.__deliver = (key, json) => {
     if (session === key) frame()?.contentWindow.postMessage(JSON.parse(json),'*');
+  };
+  window.__setArtifactSafeArea = (key, insets) => {
+    if (session === key) frame()?.contentWindow.postMessage({type:'artifact-safe-area', insets},'*');
   };
   ${three == null ? '' : _threeHostScript}
 })();

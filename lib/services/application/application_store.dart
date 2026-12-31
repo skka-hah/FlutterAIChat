@@ -11,17 +11,29 @@ import 'capabilities.dart';
 /// Private state is a sibling of the agent sandbox. A key is always a JSON
 /// property, never a filename. Writes, deletes and reads share one queue.
 class ApplicationStore {
-  ApplicationStore(this._directory);
+  ApplicationStore(this._directory, {int maxBytes = defaultMaxBytes})
+      : _maxBytes = maxBytes;
 
-  factory ApplicationStore.forHost(FileToolRootService root) =>
-      ApplicationStore.forSandbox(root.rootDirectory);
+  factory ApplicationStore.forHost(
+    FileToolRootService root, {
+    int maxBytes = defaultMaxBytes,
+  }) =>
+      ApplicationStore.forSandbox(root.rootDirectory, maxBytes: maxBytes);
 
   /// The compiler cache and app data live outside the agent's file root.
-  factory ApplicationStore.forSandbox(Directory root) =>
-      ApplicationStore(Directory(p.join(root.parent.path, 'application-data')));
+  factory ApplicationStore.forSandbox(
+    Directory root, {
+    int maxBytes = defaultMaxBytes,
+  }) =>
+      ApplicationStore(
+        Directory(p.join(root.parent.path, 'application-data')),
+        maxBytes: maxBytes,
+      );
 
   final Directory _directory;
-  static const maxBytes = 256 * 1024;
+  final int _maxBytes;
+  static const defaultMaxBytes = 4 * 1024 * 1024;
+  static const maxBytes = defaultMaxBytes;
   static final _operations = SerialOperations();
 
   Directory _group(int groupId) =>
@@ -110,7 +122,7 @@ class ApplicationStore {
             throw PlatformException(code: 'unavailable');
         }
         final bytes = utf8.encode(jsonEncode(state));
-        if (bytes.length > maxBytes) {
+        if (bytes.length > _maxBytes) {
           throw PlatformException(code: 'quota_exceeded');
         }
         await file.parent.create(recursive: true);

@@ -1,3 +1,4 @@
+import '../../models/artifact/application_display.dart';
 import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_turn_projection.dart';
 import '../../models/artifact/artifact_type.dart';
@@ -48,6 +49,10 @@ abstract final class ApplicationCreationProjection {
       groupId: groupId,
       instanceId: instance as String,
       applicationRuntime: runtime,
+      applicationDisplayMode:
+          ApplicationDisplayMode.fromSaved(data['display']),
+      applicationOrientation:
+          ApplicationOrientation.fromSaved(data['orientation']),
       title: title.trim(),
       description: description is String ? description.trim() : null,
       uses: uses is List

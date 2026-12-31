@@ -266,6 +266,71 @@ void main() {
     expect(calls.single.method, 'HapticFeedback.vibrate');
     expect(calls.single.arguments, 'HapticFeedbackType.lightImpact');
   });
+
+  test('dispatches impact, selection and notification haptics with validation',
+      () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      calls.add(call);
+      return null;
+    });
+
+    await device.invoke('haptics.impact', {});
+    await device.invoke('haptics.impact', {'style': 'light'});
+    await device.invoke('haptics.impact', {'style': 'medium'});
+    await device.invoke('haptics.impact', {'style': 'heavy'});
+    await device.invoke('haptics.selection', {});
+    await device.invoke('haptics.notification', {'type': 'success'});
+    await device.invoke('haptics.notification', {'type': 'warning'});
+    await device.invoke('haptics.notification', {'type': 'error'});
+
+    expect(
+      calls.map((c) => c.arguments).toList(),
+      [
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.mediumImpact',
+        'HapticFeedbackType.heavyImpact',
+        'HapticFeedbackType.selectionClick',
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.mediumImpact',
+        'HapticFeedbackType.heavyImpact',
+      ],
+    );
+
+    for (final (method, args) in [
+      ('haptics.impact', {'style': 'extreme'}),
+      ('haptics.impact', {'style': 'light', 'extra': true}),
+      ('haptics.selection', {'extra': true}),
+      ('haptics.notification', <String, dynamic>{}),
+      ('haptics.notification', {'type': 'info'}),
+    ]) {
+      await expectLater(
+        device.invoke(method, args),
+        failure('invalid_argument'),
+        reason: '$method $args',
+      );
+    }
+  });
+
+  test('rich haptics stay non-exclusive during an active picker', () async {
+    final selection = Completer<XFile?>();
+    picker.pick = () => selection.future;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      calls.add(call);
+      return null;
+    });
+
+    final pending = device.invoke('photo.pick', {});
+    await device.invoke('haptics.impact', {'style': 'medium'});
+    await device.invoke('haptics.selection', {});
+    await device.invoke('haptics.notification', {'type': 'success'});
+    expect(calls, hasLength(3));
+    await expectLater(device.invoke('photo.capture', {}), failure('busy'));
+    selection.complete(null);
+    expect(await pending, isNull);
+  });
 }
 
 class _Picker extends ImagePicker {

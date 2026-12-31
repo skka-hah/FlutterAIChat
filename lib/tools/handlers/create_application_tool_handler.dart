@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:math';
 
+import '../../models/artifact/application_display.dart';
 import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_type.dart';
 import '../../models/chat_message.dart';
@@ -8,6 +10,7 @@ import '../../models/tool/tool_argument_property.dart';
 import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/application/application_source_path.dart';
 import '../../services/application/capabilities.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
@@ -93,7 +96,34 @@ class CreateApplicationToolHandler extends ToolHandler {
               localizedDescription: LocalizedToolText(
                 english: _runtimeDescription,
                 chinese:
-                    '可选创作运行时，默认 html。单文件 JSX 用 react，全屏 Three.js 场景用 three。',
+                    '可选创作运行时，默认 html。React 交互界面与 2D 游戏用 react，纯 HTML 3D 场景用 three，Three.js 画面搭配 React HUD/菜单用 react-three。',
+              ),
+            ),
+            'display': ToolArgumentProperty.string(
+              enumValues: _displays,
+              description: _displayDescription,
+              localizedDescription: LocalizedToolText(
+                english: _displayDescription,
+                chinese:
+                    '可选展示形态，默认 utility（带原生标题栏和边距）。游戏、3D 场景、画布模拟和全屏富交互应用请选 immersive。',
+              ),
+            ),
+            'orientation': ToolArgumentProperty.string(
+              enumValues: _orientations,
+              description: _orientationDescription,
+              localizedDescription: LocalizedToolText(
+                english: _orientationDescription,
+                chinese: '可选首选屏幕方向，默认 auto。可按需设为 portrait 或 landscape。',
+              ),
+            ),
+            'files': ToolArgumentProperty(
+              type: 'object',
+              additionalProperties: true,
+              description: _filesDescription,
+              localizedDescription: LocalizedToolText(
+                english: _filesDescription,
+                chinese:
+                    '可选伴随模块映射（仅限 react 或 react-three），键为相对路径（如 engine.js、components/Hud.jsx、levels.json），值为源码字符串；最多 16 个文件且总计不超过 384 KiB。',
               ),
             ),
             'source': ToolArgumentProperty.string(
@@ -101,7 +131,7 @@ class CreateApplicationToolHandler extends ToolHandler {
               localizedDescription: LocalizedToolText(
                 english: _source,
                 chinese:
-                    'html 或 three 填写 #artifact-root 内的 HTML，react 填写单文件 JSX。沿用指南的主题和控件。',
+                    'html 或 three 填写 #artifact-root 内的 HTML，react 或 react-three 填写入口 JSX（可导入 files 中的相对模块）。沿用指南的主题和控件。',
               ),
             ),
           },
@@ -130,6 +160,10 @@ class CreateApplicationToolHandler extends ToolHandler {
     final uses = rawArguments['uses'];
     final source = rawArguments['source'];
     final runtime = rawArguments['runtime'];
+    final display = rawArguments['display'];
+    final orientation = rawArguments['orientation'];
+    final rawFiles = rawArguments['files'];
+
     if (id is! String || !ArtifactSourcePublisher.validId(id)) {
       return invalid('id', ArtifactSourcePublisher.idRule);
     }
@@ -146,10 +180,57 @@ class CreateApplicationToolHandler extends ToolHandler {
     }
     if (source is! String || source.trim().isEmpty) {
       return invalid('source',
-          'Provide HTML or a single JSX file for the selected runtime.');
+          'Provide HTML or a JSX entry file for the selected runtime.');
     }
     if (runtime != null && !_runtimes.contains(runtime)) {
-      return invalid('runtime', 'Choose html, react, or three.');
+      return invalid('runtime', 'Choose html, react, three, or react-three.');
+    }
+    if (display != null && ApplicationDisplayMode.tryParse(display) == null) {
+      return invalid('display', 'Choose utility or immersive.');
+    }
+    if (orientation != null &&
+        ApplicationOrientation.tryParse(orientation) == null) {
+      return invalid('orientation', 'Choose auto, portrait, or landscape.');
+    }
+
+    final normalizedFiles = <String, String>{};
+    if (rawFiles != null) {
+      if (rawFiles is! Map) {
+        return invalid('files',
+            'Provide a JSON object mapping relative .js/.jsx/.json paths to source strings.');
+      }
+      if (rawFiles.isNotEmpty) {
+        final effectiveRuntime = runtime ?? 'html';
+        if (effectiveRuntime != 'react' && effectiveRuntime != 'react-three') {
+          return invalid('files',
+              'Companion files are only supported for react or react-three runtimes.');
+        }
+        if (rawFiles.length > ArtifactSourcePublisher.maxCompanionFiles) {
+          return invalid('files',
+              'Provide at most ${ArtifactSourcePublisher.maxCompanionFiles} companion module files.');
+        }
+        var totalBytes = 0;
+        final seenLower = <String>{};
+        for (final entry in rawFiles.entries) {
+          final key = entry.key;
+          final value = entry.value;
+          if (key is! String || value is! String) {
+            return invalid('files',
+                'Every companion file entry must map a relative path string to a source string.');
+          }
+          final normalized = normalizeApplicationModulePath(key);
+          if (normalized == null || !seenLower.add(normalized.toLowerCase())) {
+            return invalid('files',
+                'Invalid or duplicate companion module path "$key". Use clean relative .js, .jsx, or .json paths.');
+          }
+          totalBytes += utf8.encode(value).length;
+          if (totalBytes > ArtifactSourcePublisher.maxCompanionTotalBytes) {
+            return invalid(
+                'files', 'Companion module files exceed 384 KiB total.');
+          }
+          normalizedFiles[normalized] = value;
+        }
+      }
     }
 
     final replaces = rawArguments['replaces_source_path'];
@@ -168,6 +249,10 @@ class CreateApplicationToolHandler extends ToolHandler {
         'description': description.trim(),
       'uses': uses.cast<String>().toSet().toList(growable: false),
       if (runtime != null && runtime != 'html') 'runtime': runtime,
+      if (display != null && display != 'utility') 'display': display,
+      if (orientation != null && orientation != 'auto')
+        'orientation': orientation,
+      if (normalizedFiles.isNotEmpty) 'files': normalizedFiles,
       'source': source,
     });
   }
@@ -216,6 +301,9 @@ class CreateApplicationToolHandler extends ToolHandler {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
+    final files = (context.arguments['files'] as Map?)
+            ?.cast<String, String>() ??
+        const <String, String>{};
     return _publisher.publish(
       context,
       type: ArtifactType.html,
@@ -228,28 +316,46 @@ class CreateApplicationToolHandler extends ToolHandler {
         runtime: switch (context.arguments['runtime']) {
           'react' => ApplicationRuntime.react18,
           'three' => ApplicationRuntime.three180,
+          'react-three' => ApplicationRuntime.reactThree180,
           _ => ApplicationRuntime.html,
         },
+        displayMode:
+            ApplicationDisplayMode.fromSaved(context.arguments['display']),
+        orientation:
+            ApplicationOrientation.fromSaved(context.arguments['orientation']),
+        files: files,
       ),
     );
   }
 }
 
-const _runtimes = ['html', 'react', 'three'];
+const _runtimes = ['html', 'react', 'three', 'react-three'];
+const _displays = ['utility', 'immersive'];
+const _orientations = ['auto', 'portrait', 'landscape'];
 
 const _runtimeDescription =
-    'Optional authoring runtime. Defaults to html. Use react for single-file JSX or three for a full-screen Three.js scene.';
+    'Optional authoring runtime. Defaults to html. Use react for JSX UI or 2D games, three for standalone HTML Three.js scenes, or react-three for 3D games and apps combining Three.js with React HUD/menus.';
+
+const _displayDescription =
+    'Optional presentation mode. Defaults to utility (native title bar and outer padding). Use immersive for games, 3D scenes, canvas simulations, and full-bleed interactive apps.';
+
+const _orientationDescription =
+    'Optional preferred screen orientation while open. Defaults to auto. Choose portrait or landscape when gameplay or layout needs it.';
+
+const _filesDescription =
+    'Optional companion module map for react or react-three runtimes only. Keys are relative paths (e.g. engine.js, components/Hud.jsx, levels.json) and values are source strings; max 16 files and 384 KiB total.';
 
 const _source =
-    'Inner HTML of #artifact-root for html or three, or single-file JSX for react. Use the guide’s theme and controls.';
+    'Inner HTML of #artifact-root for html or three, or entry JSX for react or react-three (which may import relative modules from files). Use the guide’s theme and controls.';
 
 const _english = '''
 Create a standalone application the user can open full screen and return to, even when it needs no device access. Keep explanations and interactive illustrations in the reply.
 
 <authoring_protocol>
-- Read create_application__guideline before the first version. Apply its mobile design and SDK contract to the initial screen and subsequent states. Declare only needed modules.
-- HTML is the default. Use the React runtime for a single JSX entry when the user asks for React.
-- Use three for a standalone 3D scene when rotating or zooming helps the user understand spatial relationships. Provide a readable fallback with the same key information.
+- Read create_application__guideline before the first version. Apply its mobile design, runtime, and SDK contract to the initial screen and subsequent states. Declare only needed modules.
+- Choose the fitting runtime: html is the default for lightweight tools; react fits stateful interactive apps and 2D games (with offline lucide-react icons); three fits standalone HTML 3D scenes; react-three fits 3D games and apps combining Three.js (mountLoop/OrbitControls) with React HUD and menus.
+- Choose display: "immersive" (plus orientation when appropriate) for games, 3D scenes, canvas simulations, and full-bleed stages. Respect --app-safe-* insets and keep the top-right floating capsule zone clear. Use default display: "utility" for forms, trackers, and structured tools.
+- For complex react or react-three apps/games, split logic, levels, and HUD cleanly into companion files (e.g. engine.js, levels.json, components/Hud.jsx) so each file stays focused and easy to Read and Edit incrementally.
 - When the user wants to bring results back to this conversation, offer an explicit action to place text in the chat draft. The user decides whether to send it.
 </authoring_protocol>
 
@@ -258,16 +364,17 @@ Create a standalone application the user can open full screen and return to, eve
 - Walk through the requested starting state, an interaction and reopening. Keep the working area clear of repeated chrome and management controls. Preserve input when interrupted.
 </preflight_checklist>
 
-For changes to an existing app, Read and Edit its sourcePath to retain its data. Use replaces_source_path only when the user explicitly wants a new independent instance to replace an existing one. The old data remains separate. Creation saves an entry. It runs only when opened. Each creation starts with independent data, even with the same id. Edit the existing sourcePath to keep data.
+For changes to an existing app, Read and Edit its sourcePath (or companion module paths under .app.modules/) to retain its data. Use replaces_source_path only when the user explicitly wants a new independent instance to replace an existing one. The old data remains separate. Creation saves an entry. It runs only when opened. Each creation starts with independent data, even with the same id. Edit the existing sourcePath to keep data.
 ''';
 
 const _chinese = '''
 创建用户可以全屏打开、反复使用的独立应用。应用也可以完全不需要设备能力。讲解和交互图示留在回复中。
 
 <authoring_protocol>
-- 首次创建前先读取 create_application__guideline。首屏和后续状态都遵循其中的手机设计规范和 SDK 约定。仅声明所需模块。
-- 默认使用 HTML。用户要求 React 时，使用单入口 JSX。
-- 旋转或缩放能帮助理解空间关系时，可用 three 创建独立 3D 场景，并提供包含同等关键信息的可读备选内容。
+- 首次创建前先读取 create_application__guideline。首屏和后续状态都遵循其中的手机设计规范、运行时能力与 SDK 约定。仅声明所需模块。
+- 按形态选择运行时：轻量工具默认使用 html；复杂交互应用与 2D 游戏适合用 react（支持离线 lucide-react 图标）；纯 HTML 3D 场景用 three；需要 Three.js（mountLoop/OrbitControls）搭配 React HUD 与菜单的 3D 游戏或应用请用 react-three。
+- 游戏、3D 场景、画布模拟和全屏交互舞台请使用 display: "immersive"（按需配合 orientation），遵循 --app-safe-* 安全区变量并避开右上角悬浮胶囊区域；表单、记录器等常规工具使用默认 display: "utility"。
+- 复杂的 react 或 react-three 应用/游戏可通过 files 拆分为清晰的伴随模块（如 engine.js、levels.json、components/Hud.jsx），便于后续增量 Read 与 Edit。
 - 用户希望把结果带回本对话时，提供明确操作将文字放入对话草稿，由用户决定是否发送。
 </authoring_protocol>
 
@@ -276,5 +383,5 @@ const _chinese = '''
 - 核对用户要求的初始内容、一次操作及重新打开后的状态。避免重复的外框和管理操作挤占工作区。操作中断时保留输入。
 </preflight_checklist>
 
-修改已有应用时先 Read 再 Edit 原 sourcePath 以保留数据。用户明确要求用独立新实例替代旧应用时才填写 replaces_source_path，旧数据仍独立保留。创建只保存入口，用户打开才运行。同一 id 再次创建也会拥有独立数据。保留原数据时请编辑已有 sourcePath。
+修改已有应用时先 Read 再 Edit 原 sourcePath（或 .app.modules/ 下的伴随模块路径）以保留数据。用户明确要求用独立新实例替代旧应用时才填写 replaces_source_path，旧数据仍独立保留。创建只保存入口，用户打开才运行。同一 id 再次创建也会拥有独立数据。保留原数据时请编辑已有 sourcePath。
 ''';

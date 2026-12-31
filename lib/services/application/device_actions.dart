@@ -34,7 +34,7 @@ class DeviceActions {
     }
     // The platform can acknowledge a tap while a picker is opening. A late
     // feedback reply must never release another operation's exclusive slot.
-    final exclusive = method != 'haptics.tap';
+    final exclusive = !method.startsWith('haptics.');
     if (exclusive && _busy) throw PlatformException(code: 'busy');
     if (exclusive) _busy = true;
     try {
@@ -114,6 +114,38 @@ class DeviceActions {
       case 'haptics.tap':
         if (args.isNotEmpty) throw PlatformException(code: 'invalid_argument');
         await HapticFeedback.lightImpact();
+        return null;
+      case 'haptics.impact':
+        final style = args['style'];
+        if (args.isEmpty || (args.length == 1 && style == 'light')) {
+          await HapticFeedback.lightImpact();
+        } else if (args.length == 1 && style == 'medium') {
+          await HapticFeedback.mediumImpact();
+        } else if (args.length == 1 && style == 'heavy') {
+          await HapticFeedback.heavyImpact();
+        } else {
+          throw PlatformException(code: 'invalid_argument');
+        }
+        return null;
+      case 'haptics.selection':
+        if (args.isNotEmpty) throw PlatformException(code: 'invalid_argument');
+        await HapticFeedback.selectionClick();
+        return null;
+      case 'haptics.notification':
+        final type = args['type'];
+        if (args.length != 1) {
+          throw PlatformException(code: 'invalid_argument');
+        }
+        switch (type) {
+          case 'success':
+            await HapticFeedback.lightImpact();
+          case 'warning':
+            await HapticFeedback.mediumImpact();
+          case 'error':
+            await HapticFeedback.heavyImpact();
+          default:
+            throw PlatformException(code: 'invalid_argument');
+        }
         return null;
       case 'clipboard.writeText':
       case 'share.text':

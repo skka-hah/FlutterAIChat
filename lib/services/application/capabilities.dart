@@ -21,7 +21,7 @@ abstract final class ApplicationCapabilities {
 
   static const _signatures = {
     'storage.get': '(key) → JSON|null',
-    'storage.set': '(key,value) → void (JSON, 256 KiB total)',
+    'storage.set': '(key,value) → void (JSON, 4 MiB total)',
     'storage.remove': '(key) → void',
     'photo.capture': '() → ImageRef|null',
     'photo.pick': '() → ImageRef|null',
@@ -29,6 +29,9 @@ abstract final class ApplicationCapabilities {
     'scan.code':
         '({source:"gallery"}?) → {value,format}|null (camera by default, not_found if unreadable)',
     'haptics.tap': '() → void',
+    'haptics.impact': '("light"|"medium"|"heavy"?) → void',
+    'haptics.selection': '() → void',
+    'haptics.notification': '("success"|"warning"|"error") → void',
     'clipboard.writeText':
         '(text) → true|null (write only, show copy success only on true)',
     'share.text':

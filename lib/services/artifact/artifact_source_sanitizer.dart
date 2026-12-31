@@ -48,7 +48,7 @@ class ArtifactSanitizationResult {
 
 /// Validates document structure without interpreting JavaScript.
 class ArtifactSourceSanitizer {
-  static const int defaultMaxBytes = 200 * 1024;
+  static const int defaultMaxBytes = 400 * 1024;
 
   const ArtifactSourceSanitizer({
     this.maxBytes = defaultMaxBytes,

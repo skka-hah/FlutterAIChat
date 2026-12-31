@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
+import '../../models/artifact/application_display.dart';
 import 'application_store.dart';
 import 'capabilities.dart';
 
@@ -19,6 +20,7 @@ class ApplicationSession {
     required this.confirm,
     required this.perform,
     required this.onStatus,
+    this.onError,
   }) : modules = ApplicationCapabilities.declared(modules);
 
   final int groupId;
@@ -31,6 +33,7 @@ class ApplicationSession {
   final Future<Object?> Function(String method, Map<String, dynamic> args)
       perform;
   final void Function(String status) onStatus;
+  final void Function(ApplicationRuntimeError error)? onError;
 
   /// Per-load secret shared only with the outer host and its reply function.
   final String token = base64Url.encode(_randomBytes());
@@ -57,7 +60,7 @@ class ApplicationSession {
   /// Reject malformed envelopes before dispatch. Replies contain only JSON
   /// values or stable error codes, never native paths or platform diagnostics.
   Future<Map<String, Object?>?> receive(String raw) async {
-    if (_disposed || raw.length > 300000) return null;
+    if (_disposed || raw.length > 4500000) return null;
     final Object? envelope;
     try {
       envelope = jsonDecode(raw);
@@ -66,12 +69,15 @@ class ApplicationSession {
     }
     if (envelope is! Map || envelope['session'] != token) return null;
     final request = envelope['request'];
-    if (request is! Map) return null;
+    if (request is! Map<Object?, Object?>) return null;
     final event = request['event'];
     if (event == 'ready' ||
         event == 'error' ||
         event == 'threeReady' ||
         event == 'threeFallback') {
+      if (event == 'error') {
+        onError?.call(ApplicationRuntimeError.fromWire(request));
+      }
       onStatus(event as String);
       return null;
     }
@@ -132,10 +138,22 @@ class ApplicationSession {
       case ('ocr.read', [final String image]) when image.length < 128:
         return {'image': image};
       case (
-          'photo.capture' || 'photo.pick' || 'haptics.tap' || 'scan.code',
+          'photo.capture' ||
+              'photo.pick' ||
+              'haptics.tap' ||
+              'haptics.selection' ||
+              'scan.code',
           []
         ):
         return {};
+      case ('haptics.impact', []):
+        return {'style': 'light'};
+      case ('haptics.impact', [final String style])
+          when const ['light', 'medium', 'heavy'].contains(style):
+        return {'style': style};
+      case ('haptics.notification', [final String type])
+          when const ['success', 'warning', 'error'].contains(type):
+        return {'type': type};
       case ('scan.code', [final Map options]) when options.isEmpty:
         return {};
       case ('scan.code', [final Map options])
@@ -165,13 +183,17 @@ class ApplicationSession {
     }
     // Feedback can accompany the same tap as a picker or confirmation.
     // It neither claims the device prompt slot nor consumes the gesture.
-    if (method == 'haptics.tap') {
+    if (method.startsWith('haptics.')) {
       final now = DateTime.now();
+      final cooldownMs =
+          (method == 'haptics.impact' || method == 'haptics.selection')
+              ? 80
+              : 250;
       if (_deviceBusy ||
           _lastGesture == null ||
           now.difference(_lastGesture!) > const Duration(seconds: 5) ||
           (_lastTap != null &&
-              now.difference(_lastTap!).inMilliseconds < 250)) {
+              now.difference(_lastTap!).inMilliseconds < cooldownMs)) {
         return null;
       }
       _lastTap = now;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_chat/models/artifact/application_display.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
@@ -9,6 +10,7 @@ import 'package:ai_chat/services/application/application_document.dart';
 import 'package:ai_chat/services/application/application_session.dart';
 import 'package:ai_chat/services/application/application_store.dart';
 import 'package:ai_chat/services/application/capabilities.dart';
+import 'package:ai_chat/services/artifact/artifact_host_style_builder.dart';
 import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:flutter/services.dart';
@@ -27,16 +29,21 @@ void main() {
   final previews = <String>[];
   final actions = <String>[];
   final status = <String>[];
+  final errors = <ApplicationRuntimeError>[];
   Future<bool> Function()? onPrompt;
   Future<Object?> Function()? onDevice;
 
-  ApplicationSession open(
-          {int group = 1, String id = instance, Set<String>? modules}) =>
+  ApplicationSession open({
+    int group = 1,
+    String id = instance,
+    Set<String>? modules,
+    ApplicationStore? customStore,
+  }) =>
       ApplicationSession(
         groupId: group,
         instanceId: id,
         modules: modules ?? ApplicationCapabilities.modules,
-        store: store,
+        store: customStore ?? store,
         active: () => active,
         blocked: () async => denied,
         confirm: (method, args) async {
@@ -49,6 +56,7 @@ void main() {
           return onDevice == null ? args : await onDevice!();
         },
         onStatus: status.add,
+        onError: errors.add,
       );
 
   String rpc(String method, List<Object?> args) => jsonEncode({
@@ -72,6 +80,7 @@ void main() {
     prompts.clear();
     previews.clear();
     status.clear();
+    errors.clear();
     onPrompt = null;
     onDevice = null;
     session = open();
@@ -141,11 +150,24 @@ void main() {
 
   test('quota counts UTF-8 bytes and unsuccessful writes leave state intact',
       () async {
+    expect(ApplicationStore.defaultMaxBytes, 4 * 1024 * 1024);
+    expect(ApplicationStore.maxBytes, 4 * 1024 * 1024);
+    // Default 4 MiB store comfortably holds > 256 KiB saves.
+    final medium = '字' * 100000;
+    expect(await call('storage.set', ['save', medium]), isNull);
+    expect(await call('storage.get', ['save']), medium);
+
+    // Custom small quota deterministically tests UTF-8 byte enforcement.
+    final limitedStore = ApplicationStore(
+      Directory('${temp.path}/limited-data'),
+      maxBytes: 1024,
+    );
+    session = open(customStore: limitedStore);
     await call('storage.set', ['draft', 'initial']);
-    expect(await call('storage.set', ['draft', '字' * 90000]), 'quota_exceeded');
+    expect(await call('storage.set', ['draft', '字' * 400]), 'quota_exceeded');
     expect(await call('storage.get', ['draft']), 'initial');
     expect(await call('storage.set', ['', 1]), 'invalid_argument');
-    session = open(id: '../bad');
+    session = open(id: '../bad', customStore: limitedStore);
     expect(await call('storage.set', ['x', 1]), 'invalid_argument');
   });
 
@@ -318,6 +340,9 @@ void main() {
           'ocr.read',
           'scan.code',
           'haptics.tap',
+          'haptics.impact',
+          'haptics.selection',
+          'haptics.notification',
           'clipboard.writeText',
           'share.text',
           'chat.attach',
@@ -453,7 +478,146 @@ void main() {
     expect(source, contains('chat.attach'));
     expect(source, isNot(contains('clipboard.writeText')));
     expect(source, isNot(contains('share.text')));
+    expect(source, contains('worker-src blob:'));
+    expect(source, contains('--app-safe-top: 0px'));
+    expect(source, contains('window.__artifactLucideReact'));
+    expect(source, contains(ArtifactHostStyleBuilder.applicationStyle));
+    expect(
+        source, contains(ArtifactHostStyleBuilder.applicationUtilityClasses));
     expect(parse(source).querySelector('#artifact-root p')!.attributes['title'],
         'a & b');
+  });
+
+  test('structured runtime errors are sanitized, bounded and forwarded',
+      () async {
+    final hostUri = ['fi', 'le:///Us', 'ers/alice/app.js'].join();
+    final hostPath = ['', 'private', 'var', 'mobile', 'secret.js'].join('/');
+    final wireError = jsonEncode({
+      'session': session.token,
+      'request': {
+        'event': 'error',
+        'kind': 'error',
+        'message': 'ReferenceError at $hostUri and $hostPath',
+        'line': 14,
+        'column': 7,
+      },
+    });
+    expect(await session.receive(wireError), isNull);
+    expect(status, ['error']);
+    expect(errors, hasLength(1));
+    final first = errors.single;
+    expect(first.kind, 'error');
+    expect(first.line, 14);
+    expect(first.column, 7);
+    expect(first.message, isNot(contains('alice/app.js')));
+    expect(first.message, isNot(contains('mobile/secret.js')));
+    expect(first.message, contains('<sandbox>'));
+    expect(first.formatForUser(), endsWith(' (L14:7)'));
+    expect(
+      first.formatForAssistant(
+          title: '俄罗斯方块', sourcePath: '/workspaces/w/artifacts/t.app.jsx'),
+      contains('第 14 行第 7 列'),
+    );
+
+    final rejection = jsonEncode({
+      'session': session.token,
+      'request': {
+        'event': 'error',
+        'kind': 'unhandledrejection',
+        'message': 'x' * 500,
+        'line': 0,
+        'column': -1,
+      },
+    });
+    expect(await session.receive(rejection), isNull);
+    expect(errors, hasLength(2));
+    expect(errors.last.kind, 'unhandledrejection');
+    expect(errors.last.line, isNull);
+    expect(errors.last.column, isNull);
+    expect(
+      errors.last.message.length,
+      lessThanOrEqualTo(ApplicationRuntimeError.maxMessageLength),
+    );
+  });
+
+  test('rich haptics validate arguments, require gestures and throttle',
+      () async {
+    expect(await call('haptics.impact', ['ultra']), 'invalid_argument');
+    expect(
+        await call('haptics.impact', ['light', 'extra']), 'invalid_argument');
+    expect(await call('haptics.selection', ['x']), 'invalid_argument');
+    expect(await call('haptics.notification', []), 'invalid_argument');
+    expect(await call('haptics.notification', ['info']), 'invalid_argument');
+
+    // Without a gesture, valid haptics no-op silently without calling perform.
+    expect(await call('haptics.impact', ['medium']), isNull);
+    expect(await call('haptics.selection'), isNull);
+    expect(await call('haptics.notification', ['success']), isNull);
+    expect(actions, isEmpty);
+
+    // Default impact style is 'light' and immediate duplicate is throttled.
+    session.userGesture();
+    expect(await call('haptics.impact'), {'style': 'light'});
+    expect(await call('haptics.impact', ['heavy']), isNull);
+    expect(actions, ['haptics.impact']);
+
+    // Distinct sessions exercise selection and notification cleanly.
+    session = open();
+    session.userGesture();
+    expect(await call('haptics.selection'), isEmpty);
+    expect(actions.last, 'haptics.selection');
+
+    session = open();
+    session.userGesture();
+    expect(
+        await call('haptics.notification', ['warning']), {'type': 'warning'});
+    expect(actions.last, 'haptics.notification');
+  });
+
+  test('immersive display mode, safeArea, blob workers and react+three', () {
+    final html = buildApplicationDocument(
+      source: '',
+      session: session.token,
+      modules: const {'storage'},
+      theme: const {'--app-artifact-action': '#123456'},
+      reducedMotion: false,
+      react: (runtime: '/*react*/', script: '/*app*/'),
+      three: '/*three*/',
+      displayMode: ApplicationDisplayMode.immersive,
+      safeArea: (top: 44, right: 0, bottom: 34.5, left: 0),
+    );
+    expect(html, contains('worker-src blob:'));
+    expect(html, contains("connect-src 'none'"));
+    expect(html, contains('__setArtifactVisibility'));
+    final frame = parse(html).querySelector('iframe')!;
+    final inner = frame.attributes['srcdoc']!;
+    expect(inner, contains('worker-src blob:'));
+    expect(inner, contains('viewport-fit=cover'));
+    expect(inner, contains('--app-safe-top: 44px;'));
+    expect(inner, contains('--app-safe-bottom: 34.5px;'));
+    expect(inner, contains('--app-safe-left: 0px;'));
+    expect(inner, contains(ArtifactHostStyleBuilder.immersiveApplicationStyle));
+    expect(inner, isNot(contains(ArtifactHostStyleBuilder.applicationStyle)));
+    expect(inner, contains(ArtifactHostStyleBuilder.applicationUtilityClasses));
+    expect(inner, contains('MutationObserver(ready)'));
+    // Three.js loads before React runtime and compiled app script.
+    final threeIdx = inner.indexOf('<script>/*three*/</script>');
+    final reactIdx = inner.indexOf('<script>/*react*/</script>');
+    final appIdx = inner.indexOf('<script>/*app*/</script>');
+    expect(threeIdx, greaterThan(0));
+    expect(reactIdx, greaterThan(threeIdx));
+    expect(appIdx, greaterThan(reactIdx));
+
+    expect(
+      () => buildApplicationDocument(
+        source: '',
+        session: session.token,
+        modules: const {},
+        theme: const {},
+        reducedMotion: false,
+        three: '</script><script>evil()</script>',
+      ),
+      throwsFormatException,
+    );
   });
 }

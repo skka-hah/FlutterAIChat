@@ -40,7 +40,9 @@ class ApplicationLifecycle {
       'Delete' => data is Map && _canRemoveApplicationSource(data['filePath']),
       'Edit' ||
       'Write' =>
-        data is Map && isApplicationSourcePath(data['filePath']),
+        data is Map &&
+            (isApplicationSourcePath(data['filePath']) ||
+                parseManagedReactModulePath(data['filePath']) != null),
       _ => false,
     };
   }
@@ -123,7 +125,10 @@ class ApplicationLifecycle {
         paths[app.sourcePath] = id;
         events[id] = {turn: message};
       } else if (result.toolName == 'Edit' || result.toolName == 'Write') {
-        final id = paths[result.data['filePath']];
+        final filePath = result.data['filePath'];
+        final targetPath =
+            parseManagedReactModulePath(filePath)?.entryPath ?? filePath;
+        final id = paths[targetPath];
         if (id != null &&
             !removed.contains(id) &&
             !replacements.containsKey(id)) {

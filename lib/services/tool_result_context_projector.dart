@@ -176,6 +176,11 @@ class ToolResultContextProjector {
           'Execution and device actions are unverified.',
       'Source path for inspection or revision with file tools: ${data['sourcePath']}',
       if (data['runtime'] case final String runtime) 'Saved runtime: $runtime',
+      if (data['display'] case final String display) 'Display mode: $display',
+      if (data['orientation'] case final String orientation)
+        'Orientation: $orientation',
+      if (data['modulePaths'] case final List paths when paths.isNotEmpty)
+        'Companion module paths: ${paths.whereType<String>().join(', ')}',
       'Declared modules: ${data['uses']}',
     ].join('\n');
   }

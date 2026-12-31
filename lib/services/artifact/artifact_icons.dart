@@ -90,6 +90,82 @@ $lucideLicense*/
   }
   // Authored scripts can refresh a subtree synchronously before measuring it.
   window.lucide = {createIcons};
+  const reactIcons = new Map();
+  function toKebab(raw) {
+    return raw
+      .replace(/([a-z0-9])([A-Z])/g, '\$1-\$2')
+      .replace(/([A-Z])([A-Z][a-z])/g, '\$1-\$2')
+      .replace(/([a-zA-Z])(\\d)/g, (m, a, b, off, str) =>
+        (a === 'x' || a === 'X') && off > 0 && /\\d/.test(str[off - 1])
+          ? a + b
+          : a + '-' + b)
+      .replace(/(\\d)([A-Z])/g, '\$1-\$2')
+      .toLowerCase();
+  }
+  function resolveReactIconName(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    if (!icons) loadCatalog();
+    const trimmed = raw.trim();
+    const base = toKebab(trimmed);
+    const candidates = [base];
+    if (/\\d\\d/.test(base)) {
+      candidates.push(base.replace(/(\\d)(?=\\d)/g, '\$1-'));
+    }
+    if (trimmed.length > 4 && trimmed.endsWith('Icon')) {
+      candidates.push(toKebab(trimmed.slice(0, -4)));
+    }
+    if (trimmed.length > 6 && trimmed.startsWith('Lucide')) {
+      candidates.push(toKebab(trimmed.slice(6)));
+    }
+    for (const key of candidates) {
+      const resolved = aliases.get(key) || key;
+      if (icons.has(resolved)) return resolved;
+    }
+    return null;
+  }
+  function getReactIcon(name) {
+    const cacheKey = typeof name === 'string' ? name.trim() : '';
+    if (reactIcons.has(cacheKey)) return reactIcons.get(cacheKey);
+    const resolved = resolveReactIconName(cacheKey);
+    const shapes = resolved ? icons.get(resolved) : null;
+    function LucideIcon({
+      size = 24,
+      color = 'currentColor',
+      strokeWidth = 2,
+      className,
+      style,
+      ...rest
+    } = {}) {
+      const React = globalThis.React;
+      if (!React || typeof React.createElement !== 'function') return null;
+      const children = shapes
+        ? shapes.map(([tag, attrs], idx) =>
+            React.createElement(tag, { ...attrs, key: idx }))
+        : [];
+      return React.createElement(
+        'svg',
+        {
+          viewBox: '0 0 24 24',
+          width: size,
+          height: size,
+          fill: 'none',
+          stroke: color,
+          strokeWidth,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': rest['aria-label'] ? undefined : true,
+          className,
+          style,
+          ...rest,
+        },
+        ...children
+      );
+    }
+    LucideIcon.displayName = cacheKey || 'LucideIcon';
+    reactIcons.set(cacheKey, LucideIcon);
+    return LucideIcon;
+  }
+  window.__artifactLucideReact = Object.freeze({ get: getReactIcon });
   function start() {
     createIcons();
     new MutationObserver(records => {

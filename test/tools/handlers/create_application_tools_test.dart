@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
+import 'package:ai_chat/models/artifact/application_display.dart';
+import 'package:ai_chat/models/artifact/application_runtime.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -11,7 +13,10 @@ import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/artifact_repository.dart';
+import 'package:ai_chat/services/application/application_creation_projection.dart';
+import 'package:ai_chat/services/application/application_lifecycle.dart';
 import 'package:ai_chat/services/application/application_react_compiler.dart';
+import 'package:ai_chat/services/application/application_source_path.dart';
 import 'package:ai_chat/services/application/application_store.dart';
 import 'package:ai_chat/services/application/capabilities.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
@@ -80,6 +85,8 @@ void main() {
   late ToolExecutor executor;
   late ToolCallService tools;
   void Function()? beforeResolvingArtifactWorkspace;
+  bool? lastAllowThree;
+  Map<String, String>? lastCompiledFiles;
 
   ToolRuntimeRegistry buildRegistry({
     bool supported = true,
@@ -112,6 +119,8 @@ void main() {
 
   setUp(() async {
     beforeResolvingArtifactWorkspace = null;
+    lastAllowThree = null;
+    lastCompiledFiles = null;
     final root = await Directory.systemTemp.createTemp('app-tools-');
     storage = DatabaseHelper(databaseName: '${root.path}/chat.db');
     final db = await storage.database;
@@ -129,13 +138,20 @@ void main() {
           return null;
         },
       ),
-      compileReact: (source) async {
-        if (source == 'invalid JSX') {
+      compileReact: (
+        source, {
+        bool allowThree = false,
+        Map<String, String> files = const {},
+      }) async {
+        lastAllowThree = allowThree;
+        lastCompiledFiles = Map<String, String>.from(files);
+        if (source == 'invalid JSX' ||
+            files.values.any((v) => v == 'invalid JSX')) {
           throw const ApplicationReactCompileException(
               'react_syntax_error', 'Unexpected token',
               line: 2, column: 3);
         }
-        return '/* compiled $source */';
+        return '/* compiled $source | three=$allowThree | files=${files.keys.toList()..sort()} */';
       },
     );
     SharedPreferences.setMockInitialValues({});
@@ -228,12 +244,20 @@ void main() {
             'description',
             'replaces_source_path',
             'runtime',
+            'display',
+            'orientation',
+            'files',
           ]));
       expect(fields['uses']['type'], 'array');
       expect(fields['uses']['items']['type'], 'string');
       expect(fields['uses']['items']['enum'],
           unorderedEquals(ApplicationCapabilities.modules));
-      expect(fields['runtime']['enum'], ['html', 'react', 'three']);
+      expect(
+          fields['runtime']['enum'], ['html', 'react', 'three', 'react-three']);
+      expect(fields['display']['enum'], ['utility', 'immersive']);
+      expect(
+          fields['orientation']['enum'], ['auto', 'portrait', 'landscape']);
+      expect(fields['files']['type'], 'object');
       expect(fields['source']['description'], contains('#artifact-root'));
       for (final property in fields.values) {
         expect(property['description'], isNotEmpty);
@@ -290,7 +314,7 @@ void main() {
         ApplicationStore.forSandbox(publisher.fileStorageService.rootDirectory);
     const source = '<p>Original</p>';
     expect(await store.readBuild(groupId, instance, 'react-18.3.1', source),
-        '/* compiled <p>Original</p> */');
+        '/* compiled <p>Original</p> | three=false | files=[] */');
     await expectLater(
         publisher.prepareApplicationWrite(groupId, path, source, 'invalid JSX'),
         throwsA(isA<ApplicationReactCompileException>()));
@@ -304,7 +328,7 @@ void main() {
     expect(await store.readBuild(groupId, instance, 'react-18.3.1', source),
         isNotNull);
     expect(await store.readBuild(groupId, instance, 'react-18.3.1', second),
-        '/* compiled <p>Revised</p> */');
+        '/* compiled <p>Revised</p> | three=false | files=[] */');
     final otherGroup = await storage.insertGroup(ChatGroup(title: 'Other'));
     await expectLater(
       publisher.prepareApplicationWrite(otherGroup, path, source, second),
@@ -368,9 +392,17 @@ void main() {
       'artifact.ocr.read',
       'artifact.scan.code',
       'artifact.haptics.tap',
+      'artifact.haptics.impact',
+      'artifact.haptics.selection',
+      'artifact.haptics.notification',
       'artifact.clipboard.writeText',
       'artifact.share.text',
       'artifact.chat.attach',
+      'react-three',
+      'immersive',
+      'lucide-react',
+      'mountLoop',
+      '4 MiB',
     ]) {
       expect(replay, contains(identifier));
     }
@@ -636,5 +668,128 @@ void main() {
           reason: changes.toString());
     }
     expect(TurnDelivery.supportsTool(_guide), isFalse);
+  });
+
+  test(
+      'react-three, display, orientation and companion modules compile and edit safely',
+      () async {
+    const entry = 'import { step } from "./engine.js";\nexport default () => 1;';
+    final result = await execute(_app, {
+      ..._args,
+      'id': 'cube-runner',
+      'title': '方块跑酷',
+      'runtime': 'react-three',
+      'display': 'immersive',
+      'orientation': 'landscape',
+      'files': {
+        './engine.js': 'export const step = () => 1;',
+        'components/Hud.jsx': 'export const Hud = () => null;',
+      },
+      'source': entry,
+    });
+    expect(result.status, ToolExecutionStatus.success);
+    expect(lastAllowThree, isTrue);
+    expect(lastCompiledFiles, {
+      'engine.js': 'export const step = () => 1;',
+      'components/Hud.jsx': 'export const Hud = () => null;',
+    });
+    expect(result.data['runtime'], ApplicationRuntime.reactThree180.wireValue);
+    expect(result.data['display'], 'immersive');
+    expect(result.data['orientation'], 'landscape');
+    final entryPath = result.data['sourcePath'] as String;
+    final modulesDir = applicationModulesDirPath(entryPath)!;
+    final enginePath = '$modulesDir/engine.js';
+    expect(entryPath, endsWith('.app.jsx'));
+    expect(result.data['modulePaths'], ['$modulesDir/components/Hud.jsx', enginePath]);
+    expect(await publisher.fileStorageService.readArtifactSource(enginePath),
+        'export const step = () => 1;');
+
+    final creationMsg = ChatMessage(
+      id: 10,
+      text: '',
+      role: MessageRole.assistant,
+      status: MessageStatus.completed,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(10),
+      contentType: MessageContentType.toolResult,
+      payloadJson: result.toJson(),
+    );
+    await storage.insertMessage(creationMsg, groupId);
+    final projected = ApplicationCreationProjection.savedApplication(
+      message: creationMsg,
+      result: result,
+      groupId: groupId,
+      turnId: 't1',
+    )!;
+    expect(projected.applicationRuntime, ApplicationRuntime.reactThree180);
+    expect(projected.applicationDisplayMode, ApplicationDisplayMode.immersive);
+    expect(projected.applicationOrientation, ApplicationOrientation.landscape);
+
+    final store =
+        ApplicationStore.forSandbox(publisher.fileStorageService.rootDirectory);
+    final instance = result.data['instanceId'] as String;
+    final initialFiles = {
+      'engine.js': 'export const step = () => 1;',
+      'components/Hud.jsx': 'export const Hud = () => null;',
+    };
+    final initialKey = applicationBuildSourceKey(entry, initialFiles);
+    final wire = ApplicationRuntime.reactThree180.wireValue;
+    expect(await store.readBuild(groupId, instance, wire, initialKey), isNotNull);
+
+    await expectLater(
+      publisher.prepareApplicationWrite(
+          groupId, enginePath, 'export const step = () => 1;', 'invalid JSX'),
+      throwsA(isA<ApplicationReactCompileException>()),
+    );
+    expect(await store.readBuild(groupId, instance, wire, initialKey), isNotNull);
+
+    const nextEngine = 'export const step = () => 2;';
+    expect(
+      await publisher.prepareApplicationWrite(
+          groupId, enginePath, 'export const step = () => 1;', nextEngine),
+      isNotNull,
+    );
+    expect(lastAllowThree, isTrue);
+    expect(lastCompiledFiles!['engine.js'], nextEngine);
+    final nextKey =
+        applicationBuildSourceKey(entry, {...initialFiles, 'engine.js': nextEngine});
+    expect(await store.readBuild(groupId, instance, wire, initialKey), isNotNull);
+    expect(await store.readBuild(groupId, instance, wire, nextKey), isNotNull);
+
+    final editMsg = ChatMessage(
+      id: 20,
+      role: MessageRole.assistant,
+      text: '',
+      timestamp: DateTime.fromMillisecondsSinceEpoch(20),
+      contentType: MessageContentType.toolResult,
+      payloadJson: {'toolName': 'Edit', 'status': 'success', 'data': {'filePath': enginePath}},
+    );
+    expect(ApplicationLifecycle.affectsApplications(editMsg), isTrue);
+    final lifecycle = ApplicationLifecycle.resolve([
+      ChatMessage(id: 1, role: MessageRole.user, text: 'create', timestamp: DateTime.fromMillisecondsSinceEpoch(1)),
+      creationMsg,
+      ChatMessage(id: 15, role: MessageRole.user, text: 'edit', timestamp: DateTime.fromMillisecondsSinceEpoch(15)),
+      editMsg,
+    ], groupId);
+    expect(lifecycle.entries[20]?.instanceId, instance);
+    expect(lifecycle.entries[20]?.isApplicationUpdate, isTrue);
+    expect(lifecycle.entries[20]?.applicationRuntime, ApplicationRuntime.reactThree180);
+  });
+
+  test('validates display, orientation and companion files strictly', () async {
+    final tooMany = {for (var i = 0; i < 17; i++) 'm$i.js': 'export const v=$i;'};
+    for (final (field, changes) in [
+      ('display', {'display': 'fullscreen'}),
+      ('orientation', {'orientation': 'upside-down'}),
+      ('files', {'runtime': 'html', 'files': {'a.js': 'export const x=1;'}}),
+      ('files', {'runtime': 'three', 'files': {'a.js': 'export const x=1;'}}),
+      ('files', {'runtime': 'react', 'files': {'../a.js': 'export const x=1;'}}),
+      ('files', {'runtime': 'react', 'files': {'notes.txt': 'plain'}}),
+      ('files', {'runtime': 'react', 'files': {'./a.js': '1', 'a.js': '2'}}),
+      ('files', {'runtime': 'react', 'files': tooMany}),
+      ('files', {'runtime': 'react', 'files': {'big.js': 'a' * (384 * 1024 + 1)}}),
+    ]) {
+      final result = await execute(_app, {..._args, ...changes});
+      expect(result.errorMessage, 'invalid_application_$field', reason: '$changes');
+    }
   });
 }

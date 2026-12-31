@@ -7,6 +7,7 @@ import 'package:path/path.dart' as path;
 import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_create_result.dart';
 import '../../models/artifact/artifact_type.dart';
+import '../application/application_source_path.dart';
 import '../workspace/workspace_binding_service.dart';
 
 typedef ArtifactWorkspaceIdResolver = Future<String?> Function(int groupId);
@@ -85,7 +86,7 @@ class ArtifactFileStorageService {
           base64Url.encode(List.generate(12, (_) => random.nextInt(256)));
       // A dot cannot occur in the ID of a regular visualization.
       stem = '$artifactId.$suffix';
-      if (applicationRuntime == ApplicationRuntime.react18) stem += '.app';
+      if (applicationRuntime?.usesReact == true) stem += '.app';
     }
     for (var version = 1;; version++) {
       final relativePath = relativePathFor(
@@ -124,6 +125,73 @@ class ArtifactFileStorageService {
         rethrow;
       }
     }
+  }
+
+  /// Writes normalized companion module files under the entry's `.modules` dir.
+  /// Rolls back the created directory on any validation, cancellation or I/O error.
+  Future<List<String>> saveApplicationCompanionFiles({
+    required String entrySourcePath,
+    required Map<String, String> files,
+    void Function()? commitGuard,
+  }) async {
+    if (files.isEmpty) return const [];
+    final dirRelative = applicationModulesDirPath(entrySourcePath);
+    if (dirRelative == null) {
+      throw const FormatException('Invalid managed React entry path');
+    }
+    final normalizedEntries = <String, String>{};
+    final seenLower = <String>{};
+    for (final entry in files.entries) {
+      final normalized = normalizeApplicationModulePath(entry.key);
+      if (normalized == null || !seenLower.add(normalized.toLowerCase())) {
+        throw FormatException('Invalid companion module path: ${entry.key}');
+      }
+      normalizedEntries[normalized] = entry.value;
+    }
+    final dir =
+        Directory(path.join(rootDirectory.path, dirRelative.substring(1)));
+    final createdDir = !await dir.exists();
+    final writtenPaths = <String>[];
+    final sortedKeys = normalizedEntries.keys.toList()..sort();
+    try {
+      commitGuard?.call();
+      await dir.create(recursive: true);
+      for (final rel in sortedKeys) {
+        commitGuard?.call();
+        final targetRelative = '$dirRelative/$rel';
+        final targetFile = _sourceFile(targetRelative);
+        await targetFile.parent.create(recursive: true);
+        final tempFile = File('${targetFile.path}.tmp');
+        try {
+          await tempFile.writeAsBytes(
+            utf8.encode(normalizedEntries[rel]!),
+            flush: true,
+          );
+          commitGuard?.call();
+          await tempFile.rename(targetFile.path);
+        } finally {
+          if (await tempFile.exists()) await tempFile.delete();
+        }
+        writtenPaths.add(targetRelative);
+      }
+      commitGuard?.call();
+      return List.unmodifiable(writtenPaths);
+    } catch (_) {
+      if (createdDir) {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } else {
+        for (final written in writtenPaths) {
+          final file = _sourceFile(written);
+          if (await file.exists()) await file.delete();
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> deleteArtifactSourceIfExists(String relativePath) async {
+    final file = _sourceFile(relativePath);
+    if (await file.exists()) await file.delete();
   }
 
   File _sourceFile(String relativePath) {

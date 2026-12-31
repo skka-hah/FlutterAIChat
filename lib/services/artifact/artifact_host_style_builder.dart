@@ -362,6 +362,181 @@ body {
 </style>
 ''';
 
+  /// Full-bleed viewport defaults for immersive applications, games, and 3D stages.
+  static const immersiveApplicationStyle = '''
+<style>
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+  margin: 0;
+  touch-action: manipulation;
+}
+#artifact-root {
+  width: 100%;
+  height: 100%;
+  min-height: 100dvh;
+  position: relative;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#artifact-root :where(input, textarea, [contenteditable]) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+canvas {
+  display: block;
+  touch-action: none;
+}
+:where(#artifact-root :is(h1,h2,h3)) {
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0;
+  text-wrap: balance;
+}
+:where(#artifact-root dialog) {
+  width: min(26rem, 100% - 2 * var(--app-artifact-space-5));
+  max-height: 85vh;
+  margin: auto;
+  overflow: auto;
+  padding: var(--app-artifact-space-6);
+  color: var(--app-artifact-text-primary);
+  background: var(--app-artifact-panel);
+  border: 0;
+  border-radius: var(--app-artifact-radius-lg);
+  box-shadow: var(--app-artifact-shadow-soft);
+}
+:where(#artifact-root dialog)::backdrop {
+  background: color-mix(in srgb, var(--app-artifact-text-primary) 24%, transparent);
+}
+</style>
+''';
+
+  /// Zero-specificity offline utility classes mapped to --app-artifact-* tokens.
+  static const applicationUtilityClasses = '''
+<style>
+:where(.flex) { display: flex; }
+:where(.inline-flex) { display: inline-flex; }
+:where(.flex-col) { flex-direction: column; }
+:where(.flex-row) { flex-direction: row; }
+:where(.flex-wrap) { flex-wrap: wrap; }
+:where(.flex-1) { flex: 1 1 0%; min-width: 0; }
+:where(.shrink-0) { flex-shrink: 0; }
+:where(.grid) { display: grid; }
+:where(.grid-cols-2) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:where(.grid-cols-3) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:where(.items-center) { align-items: center; }
+:where(.items-start) { align-items: flex-start; }
+:where(.items-end) { align-items: flex-end; }
+:where(.justify-center) { justify-content: center; }
+:where(.justify-between) { justify-content: space-between; }
+:where(.justify-end) { justify-content: flex-end; }
+:where(.gap-1) { gap: var(--app-artifact-space-1, 4px); }
+:where(.gap-2) { gap: var(--app-artifact-space-2, 8px); }
+:where(.gap-3) { gap: var(--app-artifact-space-3, 12px); }
+:where(.gap-4) { gap: var(--app-artifact-space-4, 16px); }
+:where(.p-2) { padding: var(--app-artifact-space-2, 8px); }
+:where(.p-3) { padding: var(--app-artifact-space-3, 12px); }
+:where(.p-4) { padding: var(--app-artifact-space-4, 16px); }
+:where(.p-6) { padding: var(--app-artifact-space-6, 24px); }
+:where(.px-2) { padding-inline: var(--app-artifact-space-2, 8px); }
+:where(.px-3) { padding-inline: var(--app-artifact-space-3, 12px); }
+:where(.px-4) { padding-inline: var(--app-artifact-space-4, 16px); }
+:where(.py-1) { padding-block: var(--app-artifact-space-1, 4px); }
+:where(.py-2) { padding-block: var(--app-artifact-space-2, 8px); }
+:where(.py-3) { padding-block: var(--app-artifact-space-3, 12px); }
+:where(.m-0) { margin: 0; }
+:where(.mx-auto) { margin-inline: auto; }
+:where(.w-full) { width: 100%; }
+:where(.h-full) { height: 100%; }
+:where(.min-w-0) { min-width: 0; }
+:where(.relative) { position: relative; }
+:where(.absolute) { position: absolute; }
+:where(.fixed) { position: fixed; }
+:where(.inset-0) { inset: 0; }
+:where(.z-10) { z-index: 10; }
+:where(.z-20) { z-index: 20; }
+:where(.overflow-hidden) { overflow: hidden; }
+:where(.overflow-auto) { overflow: auto; }
+:where(.pointer-events-none) { pointer-events: none; }
+:where(.pointer-events-auto) { pointer-events: auto; }
+:where(.rounded-sm) { border-radius: var(--app-artifact-radius-sm, 6px); }
+:where(.rounded-md) { border-radius: var(--app-artifact-radius-md, 10px); }
+:where(.rounded-lg) { border-radius: var(--app-artifact-radius-lg, 16px); }
+:where(.rounded-full) { border-radius: 9999px; }
+:where(.text-xs) { font-size: 0.75rem; line-height: 1.4; }
+:where(.text-sm) { font-size: 0.875rem; line-height: 1.45; }
+:where(.text-base) { font-size: 1rem; line-height: 1.5; }
+:where(.text-lg) { font-size: 1.125rem; line-height: 1.35; }
+:where(.text-xl) { font-size: 1.375rem; line-height: 1.25; }
+:where(.text-2xl) { font-size: 1.75rem; line-height: 1.2; }
+:where(.font-medium) { font-weight: 500; }
+:where(.font-semibold) { font-weight: 600; }
+:where(.font-bold) { font-weight: 700; }
+:where(.text-center) { text-align: center; }
+:where(.text-muted) { color: var(--app-artifact-text-secondary); }
+:where(.tabular-nums) { font-variant-numeric: tabular-nums; }
+:where(.truncate) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.border) { border: 1px solid var(--app-artifact-border-subtle); }
+:where(.shadow-soft) { box-shadow: var(--app-artifact-shadow-soft); }
+:where(.surface) {
+  background: var(--app-artifact-surface);
+  border: 1px solid var(--app-artifact-border-subtle);
+  border-radius: var(--app-artifact-radius-lg, 16px);
+}
+:where(.panel) {
+  background: var(--app-artifact-panel);
+  border: 1px solid var(--app-artifact-border-subtle);
+  border-radius: var(--app-artifact-radius-lg, 16px);
+  box-shadow: var(--app-artifact-shadow-soft);
+}
+:where(.glass) {
+  background: color-mix(in srgb, var(--app-artifact-panel) 78%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--app-artifact-border-subtle);
+  border-radius: var(--app-artifact-radius-lg, 16px);
+}
+:where(.badge) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--app-artifact-space-1, 4px);
+  padding: 2px var(--app-artifact-space-2, 8px);
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: var(--app-artifact-radius-sm, 6px);
+  background: var(--app-artifact-control);
+  color: var(--app-artifact-text-primary);
+}
+:where(.pill) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--app-artifact-space-1, 4px);
+  padding: var(--app-artifact-space-1, 4px) var(--app-artifact-space-3, 12px);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border-radius: 9999px;
+  background: var(--app-artifact-control);
+  color: var(--app-artifact-text-primary);
+}
+:where(.sr-only) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+</style>
+''';
+
   /// Paint-only WebView details. Keep vendor selectors out of the model prompt.
   static const controlPaint = '''
 <style>

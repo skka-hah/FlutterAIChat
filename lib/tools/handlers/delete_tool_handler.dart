@@ -5,6 +5,7 @@ import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
 import '../../models/workspace/resolved_workspace.dart';
+import '../../services/application/application_source_path.dart';
 import '../../services/file_tools/file_tool_write_service.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
@@ -171,6 +172,19 @@ class DeleteToolHandler extends ToolHandler {
           status: ToolExecutionStatus.failure,
           summary: 'Delete failed: cannot delete current workspace root',
           errorMessage: 'cannot_delete_workspace_root',
+        );
+      }
+
+      if (parseManagedReactModulePath(agentPath) != null) {
+        return const ToolResult(
+          toolName: 'Delete',
+          status: ToolExecutionStatus.failure,
+          summary: '无法单独删除小应用的伴随模块文件',
+          errorMessage: 'cannot_delete_application_module',
+          data: {
+            'message':
+                'Cannot delete a managed companion module directly because it is part of a compiled React application bundle. Edit the module or entry file, or delete/replace the application instead.',
+          },
         );
       }
     }

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import '../../models/artifact/application_display.dart';
 import '../../models/artifact/application_runtime.dart';
 import '../../models/artifact/artifact_create_result.dart';
 import '../../models/artifact/artifact_record.dart';
@@ -14,6 +17,12 @@ import '../../services/artifact/artifact_source_sanitizer.dart';
 import '../../services/file_tools/file_tool_write_service.dart';
 import '../core/tool_execution_context.dart';
 
+typedef ApplicationReactCompiler = Future<String> Function(
+  String source, {
+  bool allowThree,
+  Map<String, String> files,
+});
+
 /// Saves an editable source file and updates the latest index for its group.
 /// Earlier deliveries always refer to the distinct path returned by storage.
 class ArtifactSourcePublisher {
@@ -25,6 +34,9 @@ class ArtifactSourcePublisher {
     this.active = _active,
   });
 
+  static const int maxCompanionFiles = 16;
+  static const int maxCompanionTotalBytes = 384 * 1024;
+
   /// Index of the newest creation under each model-supplied ID.
   final ArtifactRepository artifactRepository;
 
@@ -35,7 +47,7 @@ class ArtifactSourcePublisher {
   final ArtifactSourceSanitizer sanitizer;
 
   /// Compile JSX in the isolated host, with a fake available to contract tests.
-  final Future<String> Function(String source) compileReact;
+  final ApplicationReactCompiler compileReact;
 
   /// Owning execution must still be current after asynchronous compilation.
   final bool Function() active;
@@ -73,6 +85,9 @@ class ArtifactSourcePublisher {
       String description,
       List<String> uses,
       ApplicationRuntime runtime,
+      ApplicationDisplayMode displayMode,
+      ApplicationOrientation orientation,
+      Map<String, String> files,
     })? application,
   }) async {
     final toolName = context.toolName;
@@ -83,9 +98,10 @@ class ArtifactSourcePublisher {
     final label = application == null ? '可视化' : '应用';
     final artifactId = context.arguments['id'] as String;
     final title = context.arguments['title'] as String;
-    final react = application?.runtime == ApplicationRuntime.react18;
+    final usesReact = application?.runtime.usesReact == true;
+    final files = application?.files ?? const <String, String>{};
     final sanitized =
-        react ? null : sanitizer.sanitize(source, toolName: toolName);
+        usesReact ? null : sanitizer.sanitize(source, toolName: toolName);
     if (sanitized != null && !sanitized.isValid) {
       return ToolResult(
         toolName: toolName,
@@ -100,14 +116,24 @@ class ArtifactSourcePublisher {
       );
     }
 
-    if (react) {
+    if (usesReact) {
       try {
         _checkActive();
-        final script = await compileReact(source);
+        final script = await compileReact(
+          source,
+          allowThree: application!.runtime.usesThree,
+          files: files,
+        );
         _checkActive();
-        await _applications.saveBuild(context.groupId, application!.instanceId,
-            application.runtime.wireValue, source, script,
-            active: active);
+        final buildKey = applicationBuildSourceKey(source, files);
+        await _applications.saveBuild(
+          context.groupId,
+          application.instanceId,
+          application.runtime.wireValue,
+          buildKey,
+          script,
+          active: active,
+        );
         _checkActive();
       } on ApplicationReactCompileException catch (error) {
         if (error.code == 'cancelled' && cancellation?.call() == true) {
@@ -126,7 +152,15 @@ class ArtifactSourcePublisher {
             context.groupId,
           )
         : null;
+    void commitGuard() {
+      if (cancellation?.call() == true) {
+        throw const FileToolWriteCancelled();
+      }
+      if (usesReact) _checkActive();
+    }
+
     final ArtifactCreateResult created;
+    var modulePaths = const <String>[];
     try {
       created = await fileStorageService.saveArtifactSource(
         groupId: context.groupId,
@@ -137,13 +171,21 @@ class ArtifactSourcePublisher {
         warnings: sanitized?.warnings ?? const [],
         independentPath: application != null,
         applicationRuntime: application?.runtime,
-        commitGuard: () {
-          if (cancellation?.call() == true) {
-            throw const FileToolWriteCancelled();
-          }
-          if (react) _checkActive();
-        },
+        commitGuard: commitGuard,
       );
+      if (usesReact && files.isNotEmpty) {
+        try {
+          modulePaths = await fileStorageService.saveApplicationCompanionFiles(
+            entrySourcePath: created.sourcePath,
+            files: files,
+            commitGuard: commitGuard,
+          );
+        } catch (_) {
+          await fileStorageService
+              .deleteArtifactSourceIfExists(created.sourcePath);
+          rethrow;
+        }
+      }
     } on FileToolWriteCancelled {
       return ToolResult.notExecutedAfterStop(toolName: toolName);
     } on ApplicationReactCompileException catch (error) {
@@ -179,13 +221,22 @@ class ArtifactSourcePublisher {
           'uses': application.uses,
           if (application.runtime != ApplicationRuntime.html)
             'runtime': application.runtime.wireValue,
+          if (application.displayMode != ApplicationDisplayMode.utility)
+            'display': application.displayMode.wireValue,
+          if (application.orientation != ApplicationOrientation.auto)
+            'orientation': application.orientation.wireValue,
+          if (modulePaths.isNotEmpty) 'modulePaths': modulePaths,
           if (replacesInstanceId != null)
             'replacesInstanceId': replacesInstanceId,
         },
         if (transition != null) 'workspaceId': transition.workspace.workspaceId,
         if ((transition?.reminderMessage ?? '').isNotEmpty)
           'workspaceChangeReminder': transition!.reminderMessage,
-        'message': '已创建$label：$artifactId\nsourcePath：${created.sourcePath}',
+        'message': [
+          '已创建$label：$artifactId',
+          'sourcePath：${created.sourcePath}',
+          if (modulePaths.isNotEmpty) 'modulePaths：${modulePaths.join(', ')}',
+        ].join('\n'),
       },
     );
   }
@@ -194,19 +245,93 @@ class ArtifactSourcePublisher {
   Future<void Function()?> prepareApplicationWrite(
       int groupId, String path, String? previousSource, String source) async {
     if (!isManagedReactApplicationSource(path)) return null;
+    final moduleRef = parseManagedReactModulePath(path);
+    final entryPath = moduleRef?.entryPath ?? path;
     final lifecycle = await artifactRepository.applicationLifecycle(groupId);
-    final application = lifecycle.currentAtPath(path);
-    if (previousSource == null ||
-        application?.applicationRuntime != ApplicationRuntime.react18) {
+    final application = lifecycle.currentAtPath(entryPath);
+    if (application == null ||
+        !application.applicationRuntime.usesReact ||
+        (moduleRef == null && previousSource == null)) {
       throw const ApplicationReactCompileException('react_edit_unavailable',
           'Open the conversation that owns this active React application to edit it.');
     }
+
+    final Map<String, String> existingFiles;
+    try {
+      existingFiles = await readApplicationCompanionFiles(
+        fileStorageService.rootDirectory,
+        entryPath,
+        maxTotalBytes: maxCompanionTotalBytes,
+      );
+    } on FormatException catch (error) {
+      throw ApplicationReactCompileException(
+          'react_source_too_large', error.message);
+    }
+
+    final String prevEntrySource;
+    final String nextEntrySource;
+    final Map<String, String> prevFiles;
+    final Map<String, String> nextFiles;
+
+    if (moduleRef == null) {
+      prevEntrySource = previousSource!;
+      nextEntrySource = source;
+      prevFiles = existingFiles;
+      nextFiles = existingFiles;
+    } else {
+      final String entrySource;
+      try {
+        entrySource = await fileStorageService.readArtifactSource(entryPath);
+      } catch (_) {
+        throw const ApplicationReactCompileException('react_edit_unavailable',
+            'The entry source file for this React application could not be read.');
+      }
+      prevEntrySource = entrySource;
+      nextEntrySource = entrySource;
+      prevFiles = Map<String, String>.from(existingFiles);
+      if (previousSource != null) {
+        prevFiles[moduleRef.relativeModule] = previousSource;
+      } else {
+        prevFiles.remove(moduleRef.relativeModule);
+      }
+      nextFiles = Map<String, String>.from(existingFiles)
+        ..[moduleRef.relativeModule] = source;
+      if (nextFiles.length > maxCompanionFiles) {
+        throw const ApplicationReactCompileException(
+          'react_source_too_large',
+          'Companion module count exceeds limit ($maxCompanionFiles files).',
+        );
+      }
+      var totalBytes = 0;
+      for (final value in nextFiles.values) {
+        totalBytes += utf8.encode(value).length;
+      }
+      if (totalBytes > maxCompanionTotalBytes) {
+        throw const ApplicationReactCompileException(
+          'react_source_too_large',
+          'Companion module files exceed 384 KiB total.',
+        );
+      }
+    }
+
     _checkActive();
-    final script = await compileReact(source);
+    final script = await compileReact(
+      nextEntrySource,
+      allowThree: application.applicationRuntime.usesThree,
+      files: nextFiles,
+    );
     _checkActive();
-    await _applications.saveBuild(groupId, application!.instanceId!,
-        application.applicationRuntime.wireValue, source, script,
-        previousSource: previousSource, active: active);
+    final nextKey = applicationBuildSourceKey(nextEntrySource, nextFiles);
+    final prevKey = applicationBuildSourceKey(prevEntrySource, prevFiles);
+    await _applications.saveBuild(
+      groupId,
+      application.instanceId!,
+      application.applicationRuntime.wireValue,
+      nextKey,
+      script,
+      previousSource: prevKey,
+      active: active,
+    );
     _checkActive();
     return _checkActive;
   }
