@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "fixtureVersion": "perf-fixture-v1",
+  "defaultWarmupRuns": 1,
+  "minMeasuredRuns": 3,
+  "scenarios": {
+    "cold_start": {
+      "description": "Cold start milestone timings from bootstrap.start to composer_editable and ready.",
+      "integrationTarget": "integration_test/perf_benchmark_test.dart",
+      "fixtureVersion": "perf-fixture-v1",
+      "warmupRuns": 1,
+      "minMeasuredRuns": 3,
+      "runLevelMetrics": [
+        "bootstrapFirstFrameMs",
+        "bootstrapComposerEditableMs",
+        "bootstrapReadyMs"
+      ],
+      "frameMetrics": false
+    },
+    "long_streaming": {
+      "description": "200-turn fixed history with 120 cumulative Markdown preview updates on FinalResponseBlock.",
+      "integrationTarget": "integration_test/perf_benchmark_test.dart",
+      "fixtureVersion": "perf-fixture-v1",
+      "warmupRuns": 1,
+      "minMeasuredRuns": 3,
+      "runLevelMetrics": [
+        "projectionP95Ms",
+        "projectionMaxMs",
+        "uiBuildMedianMs",
+        "uiBuildP95Ms",
+        "rasterP95Ms",
+        "overBudgetBuildFrames",
+        "totalFrames",
+        "historyRebuilds"
+      ],
+      "frameMetrics": true
+    },
+    "long_history_scroll": {
+      "description": "120-turn / 270-message history with 30 HTML artifact cards under bidirectional scroll.",
+      "integrationTarget": "integration_test/perf_benchmark_test.dart",
+      "fixtureVersion": "perf-fixture-v1",
+      "warmupRuns": 1,
+      "minMeasuredRuns": 3,
+      "runLevelMetrics": [
+        "scrollDurationMs",
+        "uiBuildP95Ms",
+        "rasterP95Ms",
+        "overBudgetBuildFrames",
+        "totalFrames",
+        "maxWindowMessages",
+        "maxMountedArtifacts"
+      ],
+      "frameMetrics": true
+    },
+    "webview_toggle": {
+      "description": "Repeated open/close cycles of HTML preview surfaces plus cancel and background cleanup.",
+      "integrationTarget": "integration_test/perf_benchmark_test.dart",
+      "fixtureVersion": "perf-fixture-v1",
+      "warmupRuns": 1,
+      "minMeasuredRuns": 3,
+      "runLevelMetrics": [
+        "toggleCycles",
+        "cycleMedianMs",
+        "lingeringMountsAfterClose",
+        "cancelledCycles",
+        "rssDeltaKiB"
+      ],
+      "frameMetrics": false
+    },
+    "concurrent_switch": {
+      "description": "Parallel AgentRunManager turns with fake planner/tool, mid-flight conversation switch, and cancel recovery.",
+      "integrationTarget": "integration_test/perf_benchmark_test.dart",
+      "fixtureVersion": "perf-fixture-v1",
+      "warmupRuns": 1,
+      "minMeasuredRuns": 3,
+      "runLevelMetrics": [
+        "switchMedianMs",
+        "runQueueWaitMaxMs",
+        "runCompletedMaxMs",
+        "crossConversationLeaks",
+        "cancelledRuns"
+      ],
+      "frameMetrics": false
+    }
+  }
+}
