@@ -48,7 +48,7 @@ void main() {
           photoUrls: photoUrls,
           isRuntimePreview: streaming,
           createdAt: DateTime(2026, 4, 30, 10),
-          updatedAt: DateTime(2026, 4, 30, 10),
+          updatedAt: DateTime.now(),
         ),
       ),
     );
@@ -92,6 +92,19 @@ void main() {
         isNot(contains(url)));
   });
 
+  testWidgets('raw script progress leaves the platform widget cached',
+      (tester) async {
+    await tester.pumpWidget(buildExample(streaming: true));
+    final before = tester
+        .widget<ArtifactPreviewSurface>(find.byType(ArtifactPreviewSurface));
+    await tester.pumpWidget(buildExample(streaming: true));
+    expect(
+        tester.widget<ArtifactPreviewSurface>(
+            find.byType(ArtifactPreviewSurface)),
+        same(before));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'the first paintable HTML mounts immediately and progress '
       'continues until the visual is complete', (tester) async {
@@ -106,20 +119,20 @@ void main() {
         );
     await tester.pumpWidget(scene('<style>p{margin:0}</style>'));
     expect(platform.controllers, isEmpty);
-    expect(find.text('正在编排页面'), findsOneWidget);
+    expect(find.text('正在编写图解'), findsOneWidget);
     final timer = tester.element(find.byType(OperationElapsed));
 
     const first = '<p>First paragraph</p>';
     await tester.pumpWidget(scene(first));
     expect(platform.controllers, hasLength(1));
-    expect(find.text('正在编排页面'), findsOneWidget);
+    expect(find.text('正在编写图解'), findsOneWidget);
     final controller = platform.controllers.single;
     controller.javaScriptChannels['ArtifactRenderState']!.onMessageReceived(
       const JavaScriptMessage(
           message: '{"event":"dom_commit","sourceLength":22}'),
     );
     await tester.pump();
-    expect(find.text('正在编排页面'), findsNothing);
+    expect(find.text('正在编写图解'), findsNothing);
     expect(tester.element(find.byType(OperationElapsed)), same(timer));
     await tester.pumpWidget(scene('$first<p>More</p>'));
     expect(platform.controllers.single, same(controller));

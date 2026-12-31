@@ -887,6 +887,9 @@ class ArtifactPreviewSurface extends StatefulWidget {
     required this.source,
     required this.sourcePath,
     this.isRuntimePreview = false,
+    this.lastProgressAt,
+    this.loadingAnimationEnabled = true,
+    this.authoringProgress,
     this.photoUrls = const {},
     this.waitForInteractiveContent = false,
     this.enableInternalScroll = false,
@@ -900,6 +903,15 @@ class ArtifactPreviewSurface extends StatefulWidget {
   final String? source;
   final String sourcePath;
   final bool isRuntimePreview;
+
+  /// Last generated content received by the owning tool call.
+  final DateTime? lastProgressAt;
+
+  /// Leaf-only progress updates preserve the platform view widget.
+  final ValueListenable<DateTime>? authoringProgress;
+
+  /// The visible timeline or floating host owns generation motion exclusively.
+  final bool loadingAnimationEnabled;
 
   /// Approved candidate references from successful tools in this turn.
   final Map<String, String> photoUrls;
@@ -2733,9 +2745,19 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     Key? shellKey,
   }) {
     if (isRunning && widget.waitForInteractiveContent) {
-      return ArtifactPageLoading(
-        height: _previewHeight,
-        generating: widget.isRuntimePreview,
+      return TickerMode(
+        enabled: widget.loadingAnimationEnabled,
+        child: widget.authoringProgress == null
+            ? ArtifactPageLoading(
+                height: _previewHeight,
+                generating: widget.isRuntimePreview,
+                lastProgressAt: widget.lastProgressAt)
+            : ValueListenableBuilder<DateTime>(
+                valueListenable: widget.authoringProgress!,
+                builder: (_, progress, __) => ArtifactPageLoading(
+                    height: _previewHeight,
+                    generating: widget.isRuntimePreview,
+                    lastProgressAt: progress)),
       );
     }
     final theme = Theme.of(context);

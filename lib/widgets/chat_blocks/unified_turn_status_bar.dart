@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'artifact_authoring_loading.dart';
 
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
@@ -33,6 +34,17 @@ class UnifiedTurnStatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!_isFloating &&
+        isRunning &&
+        status.phase == ActiveTurnStatusPhase.streamingResponse &&
+        (status.toolName == 'create_application' ||
+            status.toolName == 'create_visualization')) {
+      return ArtifactAuthoringLoading(
+        key: ValueKey((status.turnId, status.startedAt)),
+        application: status.toolName == 'create_application',
+        lastProgressAt: status.lastProgressAt,
+      );
+    }
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final motion = Theme.of(context).extension<AppMotion>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;

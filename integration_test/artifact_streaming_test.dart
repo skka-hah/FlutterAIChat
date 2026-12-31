@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
-import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
+import 'package:ai_chat/models/chat/assistant_turn_block.dart';
+import 'package:ai_chat/services/chat_block_builder.dart';
+import 'package:ai_chat/widgets/chat_timeline/chat_timeline_item.dart';
+import 'package:ai_chat/widgets/chat_timeline/chat_timeline_row.dart';
 
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
@@ -58,42 +62,65 @@ void main() {
     final started = DateTime.now();
     Future<void> show(String phase, int count, DateTime progress,
         {bool complete = false}) async {
-      await tester.pumpWidget(MaterialApp(
+      await tester.pumpWidget(ProviderScope(
+          child: MaterialApp(
         theme: AppTheme.light(),
         home: Scaffold(
-          appBar: AppBar(title: const Text('生成反馈验证 · 模拟流式输入')),
+          appBar: AppBar(title: const Text('轨道演示')),
           body: Padding(
             padding: const EdgeInsets.all(20),
             child: ListView(children: [
-              const Text('请制作一个可交互的轨道演示。'),
+              const Align(
+                  alignment: Alignment.centerRight,
+                  child: Text('做一个可以移动小球的轨道演示')),
               const SizedBox(height: 24),
-              ArtifactPreviewSurface(
-                artifactId: 'progress-probe',
-                sourcePath: 'runtime://progress-probe',
-                source: complete ? _complete : _partialScript,
-                isRuntimePreview: !complete,
-                waitForInteractiveContent: true,
-              ),
-              UnifiedTurnStatusBar(
-                isRunning: !complete,
-                status: ActiveTurnStatusPresentation(
-                  phase: complete
-                      ? ActiveTurnStatusPhase.idle
-                      : ActiveTurnStatusPhase.streamingResponse,
-                  text: complete ? '已完成，可以操作图解' : '正在创建图解',
-                  turnId: 'progress-probe',
-                  sourceKind: ActiveTurnStatusSourceKind.runtimePreview,
-                  allowFloating: true,
-                  toolName: 'create_visualization',
-                  startedAt: started,
-                  receivedCharacters: count,
-                  lastProgressAt: progress,
+              const Text('我来制作一个交互图解。'),
+              const SizedBox(height: 12),
+              ChatTimelineRow(
+                currentGroupId: 1,
+                blockBuilder: ChatBlockBuilder(),
+                onLongPressMessage: (_, __) {},
+                item: ChatTimelineItem(
+                  stableKey: 'progress-probe',
+                  type: ChatTimelineItemType.assistantBlock,
+                  activeStatus: complete
+                      ? null
+                      : ActiveTurnStatusPresentation(
+                          phase: ActiveTurnStatusPhase.streamingResponse,
+                          text: '正在创建图解',
+                          turnId: 'progress-probe',
+                          toolName: 'create_visualization',
+                          sourceKind: ActiveTurnStatusSourceKind.runtimePreview,
+                          allowFloating: true,
+                          lastProgressAt: progress,
+                          startedAt: started,
+                          receivedCharacters: count,
+                        ),
+                  block: AssistantTurnBlock(
+                    id: 'progress-probe',
+                    turnId: 'progress-probe',
+                    type: AssistantTurnBlockType.artifact,
+                    sequence: 1,
+                    createdAt: started,
+                    updatedAt: progress,
+                    artifactProjection: ArtifactTurnProjection(
+                      artifactId: 'progress-probe',
+                      turnId: 'progress-probe',
+                      title: '轨道演示',
+                      type: ArtifactType.html,
+                      isRuntimePreview: !complete,
+                      sourcePath: 'runtime://progress-probe',
+                      source: complete ? _complete : '<script>unfinished',
+                      createdAt: started,
+                      updatedAt: progress,
+                    ),
+                  ),
                 ),
               ),
             ]),
           ),
         ),
-      ));
+      )));
       await tester.pump(const Duration(seconds: 1));
       // Host capture uses these markers to screenshot the actual native view.
       debugPrint('GENERATION_SCREEN:$phase');
@@ -102,16 +129,16 @@ void main() {
 
     final firstProgress = DateTime.now();
     await show('growing', 1600, firstProgress);
-    expect(find.textContaining('1600 字符'), findsOneWidget);
+    expect(find.text('正在编写图解'), findsOneWidget);
     await tester.pump(const Duration(seconds: 21));
     expect(find.textContaining('暂未收到新内容'), findsOneWidget);
     await show('stalled', 1600, firstProgress);
     expect(find.textContaining('暂未收到新内容'), findsOneWidget);
     await show('resumed', 3200, DateTime.now());
-    expect(find.textContaining('3200 字符'), findsOneWidget);
+    expect(find.text('正在编写图解'), findsOneWidget);
     expect(find.textContaining('暂未收到新内容'), findsNothing);
     await show('complete', 3200, DateTime.now(), complete: true);
-    expect(find.textContaining('3200 字符'), findsNothing);
+    expect(find.text('正在编写图解'), findsNothing);
     final view = find.byType(WebViewWidget);
     expect(view, findsOneWidget);
     final controller =

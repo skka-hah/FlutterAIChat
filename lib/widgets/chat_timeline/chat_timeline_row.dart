@@ -62,6 +62,7 @@ class ChatTimelineRow extends ConsumerWidget {
   /// Show message actions at the long-press location in global coordinates.
   final void Function(ChatMessage, Offset) onLongPressMessage;
   final VoidCallback? onLongPressRunningTail;
+
   /// A one-frame request consumed only when a new live row first mounts.
   final bool shouldAnimate;
   final VoidCallback? onActiveStatusLayoutChanged;
@@ -250,8 +251,7 @@ class ChatTimelineRow extends ConsumerWidget {
         final terminal = !canRevisit && block.payload?['isFinalAnswer'] == true;
         final turnId = block.payload?['agentTurnId'];
         final group = ref.read(currentGroupProvider);
-        final local = group?.isLocal == true &&
-            group?.id == currentGroupId;
+        final local = group?.isLocal == true && group?.id == currentGroupId;
         final references = terminal && !isStreaming
             ? referencesForTurn(
                 answer: block.text ?? '',
@@ -265,8 +265,9 @@ class ChatTimelineRow extends ConsumerWidget {
         final interruptedTurn = sourceMessage?.payloadJson?['agentTurnId'];
         final localFailure =
             local && sourceMessage?.status == MessageStatus.failed;
-        final interrupted = sourceMessage?.status == MessageStatus.interrupted &&
-            sourceMessage?.payloadJson?['processInterrupted'] == true;
+        final interrupted =
+            sourceMessage?.status == MessageStatus.interrupted &&
+                sourceMessage?.payloadJson?['processInterrupted'] == true;
         final task = local &&
                 currentGroupId != null &&
                 interruptedTurn is int &&
@@ -284,8 +285,9 @@ class ChatTimelineRow extends ConsumerWidget {
             local && terminal && !isStreaming ? currentGroupId : null;
         final finalResponse = FinalResponseBlock(
           onChooseModel: localFailure
-              ? () => ref.read(modelPickerRequestProvider(currentGroupId).notifier)
-                    .state++
+              ? () => ref
+                  .read(modelPickerRequestProvider(currentGroupId).notifier)
+                  .state++
               : null,
           onContinueInterrupted: canContinue
               ? () => actions.continueInterrupted(task.turnId)
@@ -385,6 +387,8 @@ class ChatTimelineRow extends ConsumerWidget {
           key: ValueKey(projection?.instanceId ?? projection?.artifactId),
           projection: projection,
           verifyApplicationHistory: true,
+          lastProgressAt:
+              _artifactOwnsStatus ? item.activeStatus?.lastProgressAt : null,
           statusAnchorKey: _artifactOwnsStatus ? item.statusAnchorKey : null,
           hideInlineStatus: _artifactOwnsStatus && item.hideInlineStatus,
           logicalId: block.logicalId,
@@ -465,7 +469,8 @@ class ChatTimelineRow extends ConsumerWidget {
     // A call skipped after an earlier step never produced a preview or
     // actionable result. Keep its outcome visible, even for delivery tools.
     if (result.isSkipped || result.errorMessage == 'tool_cancelled') {
-      return ToolInlineStepRow(model: ToolCardPresentationMapper.mapResult(result));
+      return ToolInlineStepRow(
+          model: ToolCardPresentationMapper.mapResult(result));
     }
     final customResultWidget =
         toolUiRegistry.findResultRenderer(result.toolName)?.buildResult(

@@ -35,6 +35,7 @@ class ArtifactBlock extends StatelessWidget {
     this.statusAnchorKey,
     this.hideInlineStatus = false,
     this.verifyApplicationHistory = false,
+    this.lastProgressAt,
   });
 
   /// Runtime or persisted visual shown in the conversation.
@@ -53,6 +54,9 @@ class ArtifactBlock extends StatelessWidget {
 
   /// Timeline actions require the authoritative application entry across pages.
   final bool verifyApplicationHistory;
+
+  /// Raw argument progress includes script bytes not yet safe to preview.
+  final DateTime? lastProgressAt;
 
   /// Opens the surrounding message actions without intercepting the WebView.
   final VoidCallback? onLongPressTitle;
@@ -143,6 +147,8 @@ class ArtifactBlock extends StatelessWidget {
             key: _artifactPreviewSurfaceKeyFor(
                 _buildArtifactPreviewCacheKey(artifact)),
             artifact: artifact,
+            lastProgressAt: lastProgressAt ?? artifact.updatedAt,
+            loadingAnimationEnabled: !hideInlineStatus,
           ),
         ],
       ),
@@ -337,7 +343,13 @@ class _ApplicationCard extends ConsumerWidget {
 // The global key moves the cache with the preview when the tail anchor moves
 // to the next message. The title and its callbacks are always current.
 class _StableArtifactPreview extends StatefulWidget {
-  const _StableArtifactPreview({required super.key, required this.artifact});
+  const _StableArtifactPreview(
+      {required super.key,
+      required this.artifact,
+      required this.lastProgressAt,
+      required this.loadingAnimationEnabled});
+  final bool loadingAnimationEnabled;
+  final DateTime lastProgressAt;
   final ArtifactTurnProjection artifact;
 
   @override
@@ -346,6 +358,18 @@ class _StableArtifactPreview extends StatefulWidget {
 
 class _StableArtifactPreviewState extends State<_StableArtifactPreview> {
   ArtifactPreviewSurface? _surface;
+  late final _progress = ValueNotifier(widget.lastProgressAt);
+  @override
+  void didUpdateWidget(_StableArtifactPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _progress.value = widget.lastProgressAt;
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
 
   // Text and status updates elsewhere in the conversation must not rebuild
   // an unchanged platform view. Theme dependencies remain on the surface.
@@ -365,11 +389,14 @@ class _StableArtifactPreviewState extends State<_StableArtifactPreview> {
         previous.waitForInteractiveContent == interactive &&
         previous.isRuntimePreview == artifact.isRuntimePreview &&
         mapEquals(previous.photoUrls, artifact.photoUrls) &&
+        previous.loadingAnimationEnabled == widget.loadingAnimationEnabled &&
         previous.source == source) {
       return previous;
     }
     return _surface = ArtifactPreviewSurface(
       artifactId: artifact.artifactId,
+      authoringProgress: _progress,
+      loadingAnimationEnabled: widget.loadingAnimationEnabled,
       source: source,
       photoUrls: artifact.photoUrls,
       waitForInteractiveContent: interactive,
