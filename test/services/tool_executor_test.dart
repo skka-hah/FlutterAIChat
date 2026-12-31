@@ -1,47 +1,41 @@
-import 'package:ai_chat/models/chat_group.dart';
-import 'package:ai_chat/models/agent/chat_turn_step.dart';
-import 'package:ai_chat/models/artifact/artifact_record.dart';
-import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/chat_turn.dart';
-import 'package:ai_chat/models/chat/chat_attachment.dart';
-import 'package:ai_chat/models/session/session_context_snapshot.dart';
-import 'package:ai_chat/models/session/session_runtime_config.dart';
-import 'package:ai_chat/models/session/session_runtime_marker.dart';
 import 'package:ai_chat/services/tool_executor.dart';
-import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   group('ToolExecutor.executeSearchChatHistory', () {
     test('当前分组存在匹配消息时返回稳定结果对象', () async {
       final executor = ToolExecutor(
-        chatStorage: _FakeChatStorage(
-          messages: [
-            ChatMessage(
-              id: 101,
-              text: '数据库版本已经升级到 6',
-              role: MessageRole.assistant,
-              timestamp: DateTime(2026, 3, 27, 10, 0),
-              status: MessageStatus.completed,
-            ),
-            ChatMessage(
-              id: 102,
-              text: '数据库 schema 已经补了 content_type 字段',
-              role: MessageRole.user,
-              timestamp: DateTime(2026, 3, 27, 9, 59),
-              status: MessageStatus.completed,
-            ),
-            ChatMessage(
-              id: 103,
-              text: '这条消息和查询无关',
-              role: MessageRole.user,
-              timestamp: DateTime(2026, 3, 27, 9, 58),
-              status: MessageStatus.completed,
-            ),
-          ],
+        chatStorage: FakeChatStorage(
+          initialMessagesByGroup: {
+            1: [
+              ChatMessage(
+                id: 101,
+                text: '数据库版本已经升级到 6',
+                role: MessageRole.assistant,
+                timestamp: DateTime(2026, 3, 27, 10, 0),
+                status: MessageStatus.completed,
+              ),
+              ChatMessage(
+                id: 102,
+                text: '数据库 schema 已经补了 content_type 字段',
+                role: MessageRole.user,
+                timestamp: DateTime(2026, 3, 27, 9, 59),
+                status: MessageStatus.completed,
+              ),
+              ChatMessage(
+                id: 103,
+                text: '这条消息和查询无关',
+                role: MessageRole.user,
+                timestamp: DateTime(2026, 3, 27, 9, 58),
+                status: MessageStatus.completed,
+              ),
+            ],
+          },
         ),
       );
 
@@ -62,7 +56,7 @@ void main() {
 
     test('查询为空时返回失败结果而不是抛异常', () async {
       final executor =
-          ToolExecutor(chatStorage: const _FakeChatStorage(messages: []));
+          ToolExecutor(chatStorage: FakeChatStorage());
 
       final result = await executor.executeSearchChatHistory(
         groupId: 1,
@@ -76,16 +70,18 @@ void main() {
 
     test('无匹配结果时返回成功且结果列表为空', () async {
       final executor = ToolExecutor(
-        chatStorage: _FakeChatStorage(
-          messages: [
-            ChatMessage(
-              id: 201,
-              text: '这里只有结构化输出相关内容',
-              role: MessageRole.assistant,
-              timestamp: DateTime(2026, 3, 27, 8, 0),
-              status: MessageStatus.completed,
-            ),
-          ],
+        chatStorage: FakeChatStorage(
+          initialMessagesByGroup: {
+            1: [
+              ChatMessage(
+                id: 201,
+                text: '这里只有结构化输出相关内容',
+                role: MessageRole.assistant,
+                timestamp: DateTime(2026, 3, 27, 8, 0),
+                status: MessageStatus.completed,
+              ),
+            ],
+          },
         ),
       );
 
@@ -104,7 +100,7 @@ void main() {
   group('ToolExecutor first-wave tool adapters', () {
     test('web_search returns structured success with stub adapter', () async {
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
         webSearcher: ({
           required query,
           maxResults,
@@ -144,7 +140,7 @@ void main() {
         () async {
       final requests = <bool>[];
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
         webSearcher: ({
           required query,
           maxResults,
@@ -183,7 +179,7 @@ void main() {
     test('fetch_webpage returns structured success with stub fetcher',
         () async {
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
         webpageFetcher: ({
           required groupId,
           required url,
@@ -216,7 +212,7 @@ void main() {
     test('create_reminder returns failure when adapter is unavailable',
         () async {
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
       );
 
       final result = await executor.executeCreateReminder(
@@ -229,7 +225,7 @@ void main() {
 
     test('web_search returns failure when adapter is unavailable', () async {
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
       );
 
       final result = await executor.executeWebSearch(
@@ -242,7 +238,7 @@ void main() {
 
     test('create_calendar_event returns success with stub adapter', () async {
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
         calendarEventCreator: ({
           required title,
           required startAt,
@@ -275,7 +271,7 @@ void main() {
 
     test('share_result returns success with stub adapter', () async {
       final executor = ToolExecutor(
-        chatStorage: const _FakeChatStorage(messages: []),
+        chatStorage: FakeChatStorage(),
         resultSharer: ({required text, subject}) async => ToolResult(
           toolName: 'share_result',
           status: ToolExecutionStatus.success,
@@ -297,214 +293,4 @@ void main() {
       expect(result.data['subject'], '分享标题');
     });
   });
-}
-
-class _FakeChatStorage implements ChatStorage {
-  @override
-  Future<ChatGroup?> getGroupById(int id) async => null;
-  final List<ChatMessage> messages;
-
-  const _FakeChatStorage({required this.messages});
-
-  @override
-  Future<int> insertOrReplaceArtifactRecord(ArtifactRecord record) =>
-      throw UnimplementedError();
-
-  @override
-  Future<int> insertSessionRuntimeConfig(SessionRuntimeConfig config) =>
-      throw UnimplementedError();
-
-  @override
-  Future<SessionRuntimeConfig?> getSessionRuntimeConfigByGroup(int groupId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateSessionRuntimeConfig(SessionRuntimeConfig config) =>
-      throw UnimplementedError();
-
-  @override
-  Future<ArtifactRecord?> getArtifactRecord({
-    required int groupId,
-    required String artifactId,
-  }) =>
-      throw UnimplementedError();
-
-  @override
-  Future<ArtifactRecord?> getArtifactRecordByPath({
-    required int groupId,
-    required String sourcePath,
-  }) =>
-      throw UnimplementedError();
-
-  @override
-  Future<List<ArtifactRecord>> listArtifactRecordsForGroup(int groupId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateArtifactRecord(ArtifactRecord record) =>
-      throw UnimplementedError();
-
-  @override
-  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
-      Stream.fromIterable(messages.where(
-          (row) => beforeMessageId == null || row.id! < beforeMessageId));
-
-  @override
-  Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => messages;
-
-  @override
-  Future<int> insertGroup(ChatGroup group) => throw UnimplementedError();
-
-  @override
-  Future<List<ChatGroup>> getAllGroups() => throw UnimplementedError();
-
-  @override
-  Future<ChatGroup?> getLatestGroup() => throw UnimplementedError();
-
-  @override
-  Future<void> updateGroupLastMessageTime(int groupId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateGroupWorkspaceId(int groupId, String? workspaceId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateGroupSystemPrompt(int groupId, String? systemPrompt) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateGroupTitle(int groupId, String title,
-          {bool isSummarized = true}) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> deleteGroup(int groupId) => throw UnimplementedError();
-
-  @override
-  Future<int> insertTurn(ChatTurn turn) => throw UnimplementedError();
-
-  @override
-  Future<ChatTurn?> getTurn(int id) => throw UnimplementedError();
-
-  @override
-  Future<List<ChatTurn>> getTurnsByGroup(int groupId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<ChatTurnStep?> getTurnStep(int id) => throw UnimplementedError();
-
-  @override
-  Future<List<ChatTurnStep>> getTurnSteps(int turnId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateTurn(ChatTurn turn) => throw UnimplementedError();
-
-  @override
-  Future<int> insertTurnStep(ChatTurnStep step) => throw UnimplementedError();
-
-  @override
-  Future<void> updateTurnStep(ChatTurnStep step) => throw UnimplementedError();
-
-  @override
-  Future<int> insertEvent(ChatEvent event) => throw UnimplementedError();
-
-  @override
-  Future<List<ChatEvent>> getEventsByTurn(int turnId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<int> getNextEventSequence(int turnId) async => 1;
-
-  @override
-  Future<List<ChatEvent>> getEventsByGroup(int groupId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<int> insertMessage(ChatMessage message, int groupId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> insertMessageAttachments(
-    int messageId,
-    List<ChatAttachment> attachments,
-  ) =>
-      throw UnimplementedError();
-
-  @override
-  Future<List<ChatAttachment>> getMessageAttachments(int messageId) =>
-      throw UnimplementedError();
-
-  @override
-  Future<int> insertSessionContextSnapshot(SessionContextSnapshot snapshot) =>
-      throw UnimplementedError();
-
-  @override
-  Future<int> insertSessionRuntimeMarker(SessionRuntimeMarker marker) =>
-      throw UnimplementedError();
-
-  @override
-  Future<SessionContextSnapshot?> getLatestSessionContextSnapshotByGroup(
-    int groupId,
-  ) =>
-      throw UnimplementedError();
-
-  @override
-  Future<List<ChatMessage>> getMessagesByGroupWithPagination({
-    required int groupId,
-    required int limit,
-    required int offset,
-  }) =>
-      throw UnimplementedError();
-
-  @override
-  Future<SessionRuntimeMarker?> getLatestSessionRuntimeMarkerByGroup(
-    int groupId,
-  ) =>
-      throw UnimplementedError();
-
-  @override
-  Future<int> getGroupMessageCount(int groupId) => throw UnimplementedError();
-
-  @override
-  Future<void> deleteGroupMessages(int groupId) => throw UnimplementedError();
-
-  @override
-  Future<void> updateMessage(int id, String newText) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateMessageReasoning(int id, String? reasoningContent) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateMessageStatus(int id, MessageStatus status) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateStructuredMessage(
-    int id, {
-    required String text,
-    required MessageStatus status,
-    required contentType,
-    String? payloadJson,
-  }) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> deleteMessage(int id) => throw UnimplementedError();
-
-  @override
-  Future<bool> testDatabaseConnection() => throw UnimplementedError();
-
-  @override
-  Future<void> updateSessionContextSnapshot(
-    SessionContextSnapshot snapshot,
-  ) =>
-      throw UnimplementedError();
-
-  @override
-  Future<void> updateSessionRuntimeMarker(SessionRuntimeMarker marker) =>
-      throw UnimplementedError();
 }

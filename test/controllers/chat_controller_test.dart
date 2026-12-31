@@ -45,6 +45,21 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
+  test('chat providers expose dedicated controller and coordinator types', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    expect(container.read(chatControllerProvider), isA<ChatController>());
+    expect(
+      container.read(chatSendCoordinatorProvider),
+      isA<ChatSendCoordinator>(),
+    );
+    expect(
+      container.read(chatSessionCoordinatorProvider),
+      isA<ChatSessionCoordinator>(),
+    );
+  });
+
   test('controller initialization does not attach scroll listeners directly',
       () {
     final scrollController = _TrackingScrollController();

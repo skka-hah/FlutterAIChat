@@ -6,11 +6,13 @@ import 'package:ai_chat/services/llm_model_test_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import '../testing/testing.dart';
+
 void main() {
   group('LlmModelTestService', () {
     test('probeModel returns structured pong result with latency', () async {
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             return http.Response(
               jsonEncode({
@@ -57,7 +59,7 @@ void main() {
     test('speedTestModel runs ping and pong probes', () async {
       final requests = <Map<String, dynamic>>[];
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             final payload = jsonDecode((request as http.Request).body)
                 as Map<String, dynamic>;
@@ -107,7 +109,7 @@ void main() {
     test('testImageGenerationModel posts low quality image probe', () async {
       http.Request? capturedRequest;
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             capturedRequest = request as http.Request;
             return http.Response(
@@ -154,7 +156,7 @@ void main() {
     test('testImageGenerationModel rejects responses without b64 image data',
         () async {
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async => http.Response(
             jsonEncode({
               'data': [
@@ -192,7 +194,7 @@ void main() {
 
     test('returns assistant text for a successful responses request', () async {
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             expect(request.url.toString(), 'https://api.example.com/responses');
             expect(request.headers['Authorization'], 'Bearer test-key');
@@ -238,7 +240,7 @@ void main() {
 
     test('throws readable error for failed requests', () async {
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async => http.Response(
             '{"error":{"message":"model not allowed"}}',
             400,
@@ -272,7 +274,7 @@ void main() {
 
     test('validates base url before requesting', () async {
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async => http.Response('{}', 200),
         ),
       );
@@ -302,7 +304,7 @@ void main() {
 
     test('throws when probe response does not match expected word', () async {
       final service = LlmModelTestService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async => http.Response(
             jsonEncode({
               'output': [
@@ -347,21 +349,4 @@ void main() {
       );
     });
   });
-}
-
-class _FakeHttpClient extends http.BaseClient {
-  _FakeHttpClient({required this.handler});
-
-  final Future<http.Response> Function(http.BaseRequest request) handler;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final response = await handler(request);
-    return http.StreamedResponse(
-      Stream.value(response.bodyBytes),
-      response.statusCode,
-      headers: response.headers,
-      reasonPhrase: response.reasonPhrase,
-    );
-  }
 }

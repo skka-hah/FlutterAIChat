@@ -1,12 +1,8 @@
 import 'package:ai_chat/database/database_helper.dart';
-import 'package:ai_chat/models/agent/model_turn_decision.dart';
-import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
-import 'package:ai_chat/models/context/planner_context_carrier.dart';
-import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/model_capability_source_kind.dart';
 import 'package:ai_chat/models/session/context_compaction_config.dart';
 import 'package:ai_chat/models/session/context_usage_category.dart';
@@ -25,6 +21,8 @@ import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   setUpAll(() {
@@ -148,7 +146,7 @@ void main() {
         summaryService: SessionSummaryService(
           summaryGenerator: (_) async => throw UnimplementedError(),
         ),
-        chatService: ChatService(llm: _FakeBaseLlm()),
+        chatService: ChatService(llm: FakeBaseLLM()),
       );
       final inspector = SessionContextInspectorService(
         sessionContextService: sessionContextService,
@@ -286,7 +284,7 @@ void main() {
 风险与下一步：观察 covered turn
 ''',
         ),
-        chatService: ChatService(llm: _FakeBaseLlm()),
+        chatService: ChatService(llm: FakeBaseLLM()),
       );
       final inspector = SessionContextInspectorService(
         sessionContextService: sessionContextService,
@@ -348,34 +346,4 @@ SessionTokenBudgetService _testTokenBudgetService({
       ),
     ),
   );
-}
-
-class _FakeBaseLlm implements BaseLLM {
-  @override
-  Map<String, dynamic> get config => const {};
-
-  @override
-  String getModelName(ChatConfig config) => 'gpt-5.4';
-
-  @override
-  Future<ModelTurnDecision?> planTurnDecision({
-    required List<PlannerContextCarrier> carriers,
-    required ChatTurnProviderStyle activeApiStyle,
-    required bool currentTurnRunning,
-    required ChatConfig config,
-    required List<PlannerToolOption> availableTools,
-    void Function(LlmRetryProgress progress)? onRetryScheduled,
-  }) async {
-    return null;
-  }
-
-  @override
-  Future<String> processWebpageContent({
-    required String webpageContent,
-    required String prompt,
-  }) async =>
-      '';
-
-  @override
-  Future<String> summarizeConversation(List<ChatMessage> messages) async => '';
 }

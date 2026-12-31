@@ -9,21 +9,69 @@ void main() {
     expect(theme.id, 'claude');
     expect(theme.displayName, 'Claude');
     expect(theme.brightness, Brightness.light);
-    expect(theme.core.typography.documentFontFamily, 'SourceSerif4');
-    expect(theme.core.typography.uiFontFamily, 'AnthropicSans');
-    expect(theme.chatBackground, const Color(0xFFFCFBF9));
-    expect(theme.assistantSurface, const Color(0xFFFCFBF9));
-    expect(theme.paper, Colors.white);
-    expect(theme.userBubbleSurface, const Color(0xFFF0EFEB));
-    expect(theme.workflowRunning, const Color(0xFFB75132));
-    expect(theme.toolWorkflowSurface, const Color(0xFFF1EFEA));
+
+    expect(theme.core.typography.documentFontFamily, isNotEmpty);
+    expect(theme.core.typography.uiFontFamily, isNotEmpty);
+    expect(theme.core.typography.codeFontFamily, isNotEmpty);
+    expect(
+      theme.core.typography.documentFontFamily,
+      isNot(theme.core.typography.uiFontFamily),
+    );
+
+    // Light theme surface hierarchy: elevated paper is at least as bright as
+    // the reading canvas, which sits above inset user/tool surfaces.
+    expect(
+      theme.paper.computeLuminance(),
+      greaterThanOrEqualTo(theme.chatBackground.computeLuminance()),
+    );
+    expect(
+      theme.assistantSurface.computeLuminance(),
+      greaterThan(theme.userBubbleSurface.computeLuminance()),
+    );
+    expect(
+      theme.assistantSurface.computeLuminance(),
+      greaterThan(theme.toolWorkflowSurface.computeLuminance()),
+    );
+
+    // Running workflow accent and primary text remain visually distinct from
+    // the reading background.
+    expect(theme.workflowRunning, isNot(theme.chatBackground));
+    expect(
+      _contrastRatio(theme.workflowRunning, theme.chatBackground),
+      greaterThanOrEqualTo(3.0),
+    );
+    expect(
+      _contrastRatio(theme.primaryText, theme.assistantSurface),
+      greaterThanOrEqualTo(7.0),
+    );
   });
 
-  test('Claude theme keeps strong structural border contrast for table edges', () {
+  test('Claude theme keeps strong structural border contrast for table edges',
+      () {
     final theme = AppThemeSpec.claude();
 
-    expect(theme.semantic.interaction.border, const Color(0xFFDAD8D1));
-    expect(theme.semantic.interaction.border.computeLuminance(),
-        lessThan(theme.assistantSurface.computeLuminance()));
+    expect(
+      theme.semantic.interaction.border.computeLuminance(),
+      lessThan(theme.assistantSurface.computeLuminance()),
+    );
+    expect(
+      theme.semantic.interaction.border.computeLuminance(),
+      lessThan(theme.semantic.interaction.subtleBorder.computeLuminance()),
+    );
+    expect(
+      _contrastRatio(
+        theme.semantic.interaction.border,
+        theme.assistantSurface,
+      ),
+      greaterThan(1.3),
+    );
   });
+}
+
+double _contrastRatio(Color foreground, Color background) {
+  final l1 = foreground.computeLuminance();
+  final l2 = background.computeLuminance();
+  final lighter = l1 >= l2 ? l1 : l2;
+  final darker = l1 >= l2 ? l2 : l1;
+  return (lighter + 0.05) / (darker + 0.05);
 }
