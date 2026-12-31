@@ -83,6 +83,28 @@ class PerfBundleSizeTests(unittest.TestCase):
             self.assertEqual(report["categories"]["assets"]["bytes"], 1500)
             self.assertEqual(report["categories"]["other"]["bytes"], 500)
 
+    def test_inspects_ios_app_separating_flutter_assets_inside_frameworks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / "Runner.app"
+            (app / "Frameworks" / "App.framework" / "flutter_assets").mkdir(parents=True)
+            (app / "Frameworks" / "Flutter.framework").mkdir(parents=True)
+            (app / "Runner").write_bytes(b"b" * 1000)
+            (app / "Frameworks" / "Flutter.framework" / "Flutter").write_bytes(b"f" * 4000)
+            (app / "Frameworks" / "App.framework" / "flutter_assets" / "AssetManifest.bin").write_bytes(b"a" * 2000)
+
+            report = self.sizer.inspect_artifact(
+                app,
+                kind="ios_app",
+                product="standard",
+                build_mode="release",
+                build_revision="c" * 40,
+                build_source="clean",
+            )
+            self.assertEqual(report["totalBytes"], 7000)
+            self.assertEqual(report["categories"]["binary"]["bytes"], 1000)
+            self.assertEqual(report["categories"]["frameworks"]["bytes"], 4000)
+            self.assertEqual(report["categories"]["flutterAssets"]["bytes"], 2000)
+
     def test_compare_size_reports_detects_growth_and_rejects_mismatched_kinds(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

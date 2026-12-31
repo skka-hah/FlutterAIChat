@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show ProcessInfo;
+import 'dart:io' show File, FileMode, ProcessInfo;
 
 import 'package:ai_chat/bootstrap/app_bootstrap_scope.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
@@ -21,6 +21,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 
 import '../test/support/perf_benchmark_fixture.dart';
 import '../test/support/streaming_timeline_fixture.dart';
@@ -36,6 +38,31 @@ bool _shouldRun(String scenario) =>
 
 String _buildMode() =>
     kReleaseMode ? 'release' : (kProfileMode ? 'profile' : 'debug');
+
+File? _reportLogFile;
+
+Future<void> _initReportLogFile() async {
+  if (_reportLogFile != null) return;
+  try {
+    final dir = await getApplicationSupportDirectory();
+    final file = File(path.join(dir.path, 'perf_benchmark.log'));
+    await file.writeAsString('', flush: true);
+    _reportLogFile = file;
+  } catch (_) {
+    // Console output remains available if platform path_provider is unavailable.
+  }
+}
+
+void _writeReportLine(String line) {
+  // ignore: avoid_print
+  print(line);
+  final file = _reportLogFile;
+  if (file != null) {
+    try {
+      file.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+    } catch (_) {}
+  }
+}
 
 void _emitScenarioReport({
   required String scenario,
@@ -64,8 +91,7 @@ void _emitScenarioReport({
     final start = i * chunkSize;
     final end =
         start + chunkSize > encoded.length ? encoded.length : start + chunkSize;
-    // ignore: avoid_print
-    print(
+    _writeReportLine(
       'PERF_REPORT_CHUNK:$scenario:${i + 1}/$totalChunks:${encoded.substring(start, end)}',
     );
   }
@@ -88,6 +114,11 @@ Future<void> _pumpBounded(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    await _initReportLogFile();
+    _writeReportLine('PERF_SUITE_START');
+  });
 
   testWidgets('P1 benchmark: cold_start', (tester) async {
     if (!_shouldRun('cold_start')) return;
@@ -437,7 +468,6 @@ void main() {
     }
     _emitScenarioReport(scenario: 'concurrent_switch', runs: runs);
     expect(runs, hasLength(3));
-    // ignore: avoid_print
-    print('PERF_SUITE_DONE');
+    _writeReportLine('PERF_SUITE_DONE');
   });
 }

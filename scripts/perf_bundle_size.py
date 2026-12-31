@@ -58,10 +58,10 @@ def _classify_web_member(rel_posix):
 
 
 def _classify_ios_member(rel_posix):
-    if "Frameworks/" in rel_posix:
-        return "frameworks"
     if "flutter_assets/" in rel_posix:
         return "flutterAssets"
+    if "Frameworks/" in rel_posix:
+        return "frameworks"
     if "/" not in rel_posix and rel_posix == "Runner":
         return "binary"
     return "other"

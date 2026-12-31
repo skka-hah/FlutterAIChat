@@ -44,7 +44,7 @@
 - [x] 逐个增加启动、流式、历史、WebView 开关、并发切换场景（`test/perf/perf_benchmark_scenarios_test.dart`、`integration_test/perf_benchmark_test.dart`，并在 `scripts/android_targets.json` 登记）；已通过本地功能与工作量断言。
 - [ ] 选择符合安装规则的设备与构建模式；Android Profile/Release 运行前取得明确授权（当前主机未连接物理 Android/iPhone 设备）。
 - [x] 已将启动探针（`BootstrapStartupProbe`）与流式追踪（`StreamingTraceRecorder`）阶段计时迁移到单调时钟，不改变业务超时；真机每场景分轮报告与原始轨迹采集待连接目标真机后执行（`ConfigurableHttpLLM` 正在由其他任务修改，本轮未触碰）。
-- [ ] 完成至少一个平台的五场景后提交该平台基准，再补另一个平台，分别记录限制。
+- [x] 已完成物理 iPhone 15 Pro Max（iOS 27.4，120 Hz，签名 Release）五场景真机实跑与 `Runner.app` 包体分类采集，见 [iPhone 15 Pro Max P1 实测记录](../../investigations/2026-12-31-iphone15pm-p1-benchmark.md)（本次因共享工作区含并行未提交改动，标记为 `dirty` 真机参考而非正式 `clean` 门禁基线）；物理 Android 真机（Profile 需明确授权）待接入后补齐。
 
 ## P2：比较与门禁（依赖 P1 重复采样）
 
