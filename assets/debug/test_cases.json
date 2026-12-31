@@ -1604,6 +1604,84 @@
       "title": "调用历史记录查找",
       "summary": "先执行保存样本，再检查工具查找和返回正文。",
       "prompt": "请调用历史记录搜索，查找本次对话里提过的海棠活动，告诉我报名表放在哪里。"
+    },
+    {
+      "id": "app-complex-3d-neon-orbit",
+      "group": "visualization",
+      "title": "3D 太空躲避射击游戏",
+      "summary": "验证 react-three、immersive、多文件拆分、Web Audio 音效、分级震动与高分存档。",
+      "prompt": "给我做一个手机上可反复玩的 3D 霓虹太空躲避射击小游戏《霓虹星轨》。要求全屏沉浸竖屏显示、Three.js 星空与陨石波次动画配 React HUD、支持拖动飞船和连射开火、自带离线合成音效与震动反馈，并把历史最高分持久化保存。请按关卡配置、物理逻辑、3D 场景和 HUD 拆成多文件模块。",
+      "tags": ["application", "react-three", "immersive", "complex"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:create_application__guideline:success",
+        "tool:create_application:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "app-complex-2d-othello-worker",
+      "group": "visualization",
+      "title": "横屏 AI 黑白棋小游戏",
+      "summary": "验证 immersive、landscape、离线 Blob Web Worker AI、棋盘交互、音效与对局存档。",
+      "prompt": "帮我做一个横屏沉浸式的黑白棋小游戏《星弈黑白棋》，左边是 8×8 棋盘，右边是计分、难度选择、悔棋和重开栏。AI 对手用离线 Blob Web Worker 在后台跑 Alpha-Beta 剪枝（不支持 Worker 时自动降级），落子和翻子要有轻音效与触觉反馈，并记住未下完的对局。",
+      "tags": ["application", "react", "immersive", "worker", "complex"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:create_application__guideline:success",
+        "tool:create_application:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
+    },
+    {
+      "id": "app-complex-utility-expense-workbench",
+      "group": "visualization",
+      "title": "多视图个人账单分析台",
+      "summary": "验证 utility 宿主主题一致、多文件 React、SVG 图表、lucide-react、storage 与 chat.attach。",
+      "prompt": "给我做一个手机上能长期用的多视图个人账单分析台《轻账分析台》，沿用应用浅深色主题，分概览、明细、预算三个视图。先预置近 6 个月 240 笔示例账单，带月度柱状趋势图和分类占比环形图、搜索和分类筛选、新增/删除账单并本地保存，还提供一个“带回对话总结”按钮把当期消费摘要放进聊天草稿（不要自动发送）。",
+      "tags": ["application", "react", "utility", "complex"],
+      "featured": false,
+      "enabled": true,
+      "setup": {
+        "historyMessages": [],
+        "files": [],
+        "mutationsAfterCheckpoints": []
+      },
+      "checkpoints": [
+        "tool:create_application__guideline:success",
+        "tool:create_application:success",
+        "finalAnswer"
+      ],
+      "assertions": {
+        "endStatus": ["completed"],
+        "mustContainEvents": ["userMessage", "toolResult", "finalAnswer"],
+        "mustNotContainEvents": ["toolError"],
+        "mustNotHang": true
+      }
     }
   ]
 }
