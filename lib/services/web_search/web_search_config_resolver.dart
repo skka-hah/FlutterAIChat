@@ -182,11 +182,11 @@ class WebSearchConfigResolver {
   WebSearchRuntimeConfig resolve(Map<String, dynamic> additionalConfig) {
     final openAlexEnabled =
         _parseBool(additionalConfig[WebSearchConfigKeys.openAlexEnabled]) ??
-            false;
+            true;
     final wikimediaEnabled = _parseBool(
           additionalConfig[WebSearchConfigKeys.wikimediaImagesEnabled],
         ) ??
-        false;
+        true;
     final autoFallback =
         _parseBool(additionalConfig[WebSearchConfigKeys.autoFallback]) ?? true;
 

@@ -338,11 +338,13 @@ void main() {
       expect(blockedAccess.executionPolicyLabel, 'blocked');
     });
 
-    test('image search requires a configured search provider and honors blocks',
+    test('image search uses default Wikimedia Commons and honors disable/blocks',
         () async {
       const tool = ToolDefinition(name: 'image_search');
+      // Enabled out of the box via zero-key Wikimedia Commons.
       expect(
-          (await service.resolveToolAccess(tool)).isVisibleToPlanner, isFalse);
+          (await service.resolveToolAccess(tool)).isVisibleToPlanner, isTrue);
+
       final configured = ToolPolicyService(
           repository:
               AppSettingsRepository(await SharedPreferences.getInstance(),
@@ -358,7 +360,7 @@ void main() {
         await configured.unblockTool(name);
       }
 
-      // Text-only Exa config alone must not expose image_search.
+      // Disabling Wikimedia Commons with text-only Exa hides image_search.
       final exaOnly = ToolPolicyService(
         repository: AppSettingsRepository(
           await SharedPreferences.getInstance(),
@@ -366,6 +368,7 @@ void main() {
             additionalConfig: {
               'web_search.provider': 'exa',
               'web_search.exa_api_key': 'exa-test',
+              'web_search.wikimedia_images_enabled': 'false',
             },
           ),
         ),
@@ -373,7 +376,7 @@ void main() {
       expect(
           (await exaOnly.resolveToolAccess(tool)).isVisibleToPlanner, isFalse);
 
-      // Enabling Wikimedia Commons exposes image_search without Tavily.
+      // Re-enabling Wikimedia Commons exposes image_search without Tavily.
       final wikimediaEnabled = ToolPolicyService(
         repository: AppSettingsRepository(
           await SharedPreferences.getInstance(),

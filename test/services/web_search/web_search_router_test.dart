@@ -141,14 +141,13 @@ void main() {
       expect(hits, 3);
     });
 
-    test('routes academic topic to OpenAlex first and falls back when empty',
+    test('routes academic topic to OpenAlex first by default and falls back',
         () async {
       final calls = <String>[];
       final router = WebSearchRouter(
         loadAdditionalConfig: () async => const {
           'web_search.provider': 'exa',
           'web_search.exa_api_key': 'exa-k',
-          'web_search.openalex_enabled': 'true',
         },
         customAdapters: {
           WebSearchProviderId.openalex: ({
@@ -202,13 +201,13 @@ void main() {
       ]);
     });
 
-    test('routes image search to Wikimedia Commons when Tavily is absent',
+    test(
+        'routes image search to Wikimedia Commons by default when Tavily is absent',
         () async {
       final router = WebSearchRouter(
         loadAdditionalConfig: () async => const {
           'web_search.provider': 'exa',
           'web_search.exa_api_key': 'exa-k',
-          'web_search.wikimedia_images_enabled': 'true',
         },
         customAdapters: {
           WebSearchProviderId.wikimedia: ({

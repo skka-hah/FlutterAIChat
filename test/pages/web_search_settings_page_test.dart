@@ -83,6 +83,12 @@ void main() {
     await tester.pumpWidget(buildApp());
     await tester.pumpAndSettle();
 
+    // Vertical zero-key enhancers start enabled by default.
+    final initial = const WebSearchConfigResolver()
+        .resolve(await repository.getAdditionalConfig());
+    expect(initial.openAlexEnabled, isTrue);
+    expect(initial.wikimediaImagesEnabled, isTrue);
+
     await tester.tap(
       find.byKey(const ValueKey('web-search-auto-fallback-switch')),
     );
@@ -100,9 +106,9 @@ void main() {
     final config = const WebSearchConfigResolver()
         .resolve(await repository.getAdditionalConfig());
     expect(config.autoFallback, isFalse);
-    expect(config.openAlexEnabled, isTrue);
-    expect(config.wikimediaImagesEnabled, isTrue);
-    expect(config.hasConfiguredImageSearch, isTrue);
+    expect(config.openAlexEnabled, isFalse);
+    expect(config.wikimediaImagesEnabled, isFalse);
+    expect(config.hasConfiguredImageSearch, isFalse);
   });
 
   testWidgets('validates SearXNG URL and shows host preview after saving',

@@ -6,14 +6,20 @@ void main() {
   const resolver = WebSearchConfigResolver();
 
   group('WebSearchConfigResolver', () {
-    test('defaults to unconfigured tavily when additionalConfig is empty', () {
+    test('enables zero-key vertical enhancers by default when config is empty',
+        () {
       final config = resolver.resolve(const {});
       expect(config.primaryProvider, WebSearchProviderId.tavily);
       expect(config.hasConfiguredGeneralSearch, isFalse);
-      expect(config.hasConfiguredImageSearch, isFalse);
+      expect(config.hasConfiguredTextSearch, isTrue);
+      expect(config.hasConfiguredImageSearch, isTrue);
       expect(config.autoFallback, isTrue);
-      expect(config.openAlexEnabled, isFalse);
-      expect(config.wikimediaImagesEnabled, isFalse);
+      expect(config.openAlexEnabled, isTrue);
+      expect(config.wikimediaImagesEnabled, isTrue);
+      expect(
+        config.resolveImageCandidates().map((c) => c.provider),
+        [WebSearchProviderId.wikimedia],
+      );
     });
 
     test('selects first configured general provider when provider key omitted',
@@ -23,9 +29,32 @@ void main() {
       });
       expect(config.primaryProvider, WebSearchProviderId.exa);
       expect(config.hasConfiguredGeneralSearch, isTrue);
-      expect(config.hasConfiguredImageSearch, isFalse);
+      expect(config.hasConfiguredImageSearch, isTrue);
       expect(
         config.resolveTextCandidates().map((c) => c.provider),
+        [WebSearchProviderId.exa],
+      );
+      expect(
+        config.resolveImageCandidates().map((c) => c.provider),
+        [WebSearchProviderId.wikimedia],
+      );
+    });
+
+    test('allows disabling OpenAlex and Wikimedia Commons explicitly', () {
+      final config = resolver.resolve(const {
+        'web_search.exa_api_key': 'exa-secret',
+        'web_search.openalex_enabled': 'false',
+        'web_search.wikimedia_images_enabled': 'false',
+      });
+      expect(config.openAlexEnabled, isFalse);
+      expect(config.wikimediaImagesEnabled, isFalse);
+      expect(config.hasConfiguredImageSearch, isFalse);
+      expect(
+        config
+            .resolveTextCandidates(
+              options: const WebSearchOptions(topic: WebSearchTopic.academic),
+            )
+            .map((c) => c.provider),
         [WebSearchProviderId.exa],
       );
     });
@@ -51,7 +80,7 @@ void main() {
       );
       expect(
         config.resolveImageCandidates().map((c) => c.provider),
-        [WebSearchProviderId.tavily],
+        [WebSearchProviderId.tavily, WebSearchProviderId.wikimedia],
       );
     });
 
@@ -68,11 +97,10 @@ void main() {
       );
     });
 
-    test('places OpenAlex first for academic topic when enabled', () {
+    test('places OpenAlex first for academic topic by default', () {
       final config = resolver.resolve(const {
         'web_search.provider': 'exa',
         'web_search.exa_api_key': 'exa-key',
-        'web_search.openalex_enabled': 'true',
       });
       expect(
         config
@@ -121,7 +149,7 @@ void main() {
       final a = resolver.resolve(const {'web_search.exa_api_key': 'k1'});
       final b = resolver.resolve(const {
         'web_search.exa_api_key': 'k1',
-        'web_search.openalex_enabled': 'true',
+        'web_search.openalex_enabled': 'false',
       });
       expect(a.routingFingerprint, isNot(b.routingFingerprint));
     });
