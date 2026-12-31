@@ -31,6 +31,7 @@
 - 结果回执。确认一条操作只对应一个可辨认的回执，多条结果可分别打开。检查关闭时是否保持原值，保存后是否更新原回执，以及结果已经执行或会话已切换时的编辑限制。使用两套内置主题、常用手机宽度和键盘打开状态核对正文层级、对比度及保存按钮。
 - 审批首屏。打开后先确认主体能直接读到，再核对时间、模型、范围和后果能否扫读。将等权纵列、难以辨认的灰色文案和为查看正文多走一步视为评审问题。用两套内置主题和较大字号复核正文、字段值及说明相对实际背景的对比度，以及编辑后提交是否采用当前值。短正文直接展示，长正文能滚动阅读，不能靠缩小文字或隐藏必要信息换取紧凑。
 - 交互变化。检查正常、按下或拖动、完成或撤销、快速重复操作。对照[动效与加载](motion-design-system.md)检查真实帧、结束后停动与读屏。键盘、焦点、权限、原生材质和媒体行为按平台复核。
+- 原生 Liquid Glass（iOS 26+）。不能只凭静止截图验收，须在真机上对每个原生玻璃按钮执行**按住/长按不松手**检查：确认放大后的圆形/胶囊轮廓与外阴影完整无方形裁切边、背景无方底露馅；点按相邻按钮边缘确认透明溢出区不吞点击；横竖屏及窄屏截断时确认胶囊文字与溢出画布保持对齐。
 - 按钮逐项检查按下时是否立即出现可见的局部反馈，松开、移出或取消后是否恢复。覆盖图标按钮、文字按钮和可点击行，并检查禁用、键盘焦点和减少动态效果时的状态。在滚动列表、抽屉和面板中做 60 毫秒左右的快速点按，确认着色未被延迟吞掉。检查着色是否被控件内的圆底、图片或上层不透明背景遮住，按住较久时不叠加两层。[按压反馈测试助手](../../../../test/support/press_feedback.dart)按这些条件断言实际像素。
 - 可打断动效。用同一对象记录起始、中间与结束帧。在中间帧刷新、反向、改为减动再恢复，检查没有倒退、重播或过期回调。拖动时比较手指和手柄的实际位移，覆盖轻拉回位、快速反向、取消和双指按住确认后下拉。不能出现授权或提交。循环反馈至少对比两个不同时刻的真实帧，终态、等待和减动时确认停动。
 - 先运行与变更相关的格式化、分析和行为测试。尽可能提供真实 Flutter 渲染或操作证据。说明设备、样例数据、模拟状态和未验证路径。不要用静态图证明交互正确。
@@ -42,7 +43,7 @@
 
 ## 可复用的测试入口
 
-- 图标、面板、确认框与提示见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)、[app_overlay_feedback_test.dart](../../../../test/widgets/shared/app_overlay_feedback_test.dart)。
+- 图标、原生玻璃、面板、确认框与提示见 [app_chat_icons_test.dart](../../../../test/widgets/shared/app_chat_icons_test.dart)、[app_native_glass_test.dart](../../../../test/widgets/shared/app_native_glass_test.dart)、[ui_foundations_boundary_test.dart](../../../../test/scripts/ui_foundations_boundary_test.dart)、[app_bottom_sheet_test.dart](../../../../test/widgets/shared/app_bottom_sheet_test.dart)、[app_overlay_feedback_test.dart](../../../../test/widgets/shared/app_overlay_feedback_test.dart)。
 - 输入、键盘逐帧位置与队列见 [chat_input_test.dart](../../../../test/widgets/chat_input_test.dart)、[chat_input_insets_test.dart](../../../../test/widgets/chat_input_insets_test.dart)、[chat_follow_up_strip_test.dart](../../../../test/widgets/chat_follow_up_strip_test.dart)。
 - 待办见[输入与跳过](../../../../test/widgets/interaction/ask_user_question_card_test.dart)、[面板高度、焦点与失败恢复](../../../../test/widgets/interaction/pending_decision_transitions_test.dart)、[浏览和授权防误触](../../../../test/widgets/interaction/pending_decisions_test.dart)。
 - 对话通知见[横幅展示与关闭](../../../../test/widgets/task_notification_banner_test.dart)、[长答阅读与切换会话](../../../../test/widgets/task_notification_banner_scope_test.dart)。

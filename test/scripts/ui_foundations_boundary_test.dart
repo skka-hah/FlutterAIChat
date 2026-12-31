@@ -115,4 +115,28 @@ void main() {
     expect(regularIcon.size, equals(AppIconSize.md));
     expect(narrowIcon.size, greaterThan(regularIcon.size!));
   });
+
+  test('native iOS Liquid Glass controls route exclusively through AppNativeGlassButton',
+      () {
+    const allowedFiles = <String>{
+      'lib/widgets/shared/app_native_glass.dart',
+    };
+    final platformViewPattern =
+        RegExp(r'\bUiKitView\b|ai_chat/navigation/button');
+    final violations = <String>[];
+    for (final file in productionDartFiles()) {
+      final path = file.path.replaceAll('\\', '/');
+      if (allowedFiles.contains(path)) continue;
+      final content = file.readAsStringSync();
+      if (platformViewPattern.hasMatch(content)) {
+        violations.add(path);
+      }
+    }
+    expect(
+      violations,
+      isEmpty,
+      reason:
+          'Route native iOS glass controls through AppNativeGlassButton so bleed clipping and transparent container rules are preserved.',
+    );
+  });
 }

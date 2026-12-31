@@ -58,6 +58,15 @@ void main() {
     expect(glassButtons[1].symbol, 'arrow.clockwise');
     expect(find.byType(UiKitView), findsNWidgets(2));
     expect(find.byTooltip('正文按钮'), findsOneWidget);
+
+    // Floating header Stack must not hard-clip the native glass press bleed.
+    final headerStack = tester.widget<Stack>(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-floating-header')),
+        matching: find.byType(Stack),
+      ),
+    );
+    expect(headerStack.clipBehavior, Clip.none);
   });
 
   testWidgets(

@@ -111,7 +111,10 @@
 在支持 Liquid Glass 的 iOS 26 及以上系统，**优先且尽可能在符合苹果设计定位的悬浮导航与控件层采用原生 Liquid Glass 和 SF Symbols**（通过 `#available(iOS 26, *)` 与运行时能力探测开启，旧系统及其他平台无缝降级为统一 Flutter 控件 + `LucideIcons`）。凡使用 Liquid Glass，必须遵循 Apple [Liquid Glass / Materials](https://developer.apple.com/design/human-interface-guidelines/materials)、[Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)、[Icons](https://developer.apple.com/design/human-interface-guidelines/icons) 与 [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) 开发指南：
 
 - **只用于悬浮控件层，绝不用于内容层：** 适用范围包括顶部浮动导航栏（首页与二级页返回/动作按钮）、悬浮回底按钮、独立悬浮工具栏及符合系统行为的浮层控件；**严禁**对正文阅读面、列表行、设置组、表单、卡片或弹窗正文套用玻璃材质。
-- **禁止玻璃叠玻璃，相邻控件使用容器成组：** 不得在玻璃表面之上再叠一层玻璃控件；同一工具栏内相邻的浮动按钮优先放入同一 `UIGlassContainerEffect` / 原生胶囊组，保持统一折射、间距与交互形变。
+- **禁止玻璃叠玻璃，相邻控件留足间距或成组：** 不得在玻璃表面之上再叠一层玻璃控件；同一工具栏内相邻的独立原生玻璃胶囊之间至少保留 `AppSpacing.xs`（`8pt`）间距，或放入同一 `UIGlassContainerEffect` / 原生胶囊组，避免按压放大碰撞或透明溢出区抢占相邻点击。
+- **三层尺寸分离（布局槽位 / 命中热区 / 渲染画布）：** Flutter 的 iOS `UiKitView` 宿主默认按矩形紧裁原生视图；原生 Liquid Glass 的外阴影、折射边缘和按压/长按放大均会超出 `44×44` 槽位。禁止把 `UIButton` 直接铺满 `44×44` 的 `UiKitView`：Flutter 侧必须用外层 `SizedBox` 锁定布局与点击热区，内部通过 `OverflowBox` 为 `UiKitView` 四周预留透明溢出区（`bleed >= 16–18pt`）；UIKit 侧把按钮内缩回中心槽位，并通过 `point(inside:with:)` 仅响应按钮本体区域点击。
+- **UIKit 透明底板与 Transform-Safe 布局：** 承载原生玻璃或圆角浮层的 `FlutterPlatformView` 容器与按钮必须显式声明 `backgroundColor = .clear`、`isOpaque = false`、`clipsToBounds = false`，按钮使用 `UIButton(type: .system)` 而非裸 `UIButton(frame:)`。在 `layoutSubviews` 中定位带系统缩放动效的子视图时统一使用 `bounds` + `center`（或 AutoLayout 约束），禁止直接覆写 `frame` 以免与按压缩放 `transform` 冲突。
+- **浮动祖先容器显式 `Clip.none`：** 顶栏、悬浮按钮行等高度贴近控件尺寸的容器（如 `56px` 顶栏包 `44px` 按钮），凡包含 `Stack`、`Transform` 或动效壳层必须显式设置 `clipBehavior: Clip.none`，禁止因默认 `Clip.hardEdge` 切平按压放大后的圆弧或阴影。
 - **交由系统处理自适应、按压与无障碍：** 滚动内容经过玻璃下方时的明暗自适应、按压高光与弹性形变、以及系统「降低透明度」「增强对比度」「减弱动态效果」均由 UIKit / SwiftUI 原生接管。禁止在原生玻璃视图外再叠 Flutter 模糊、外阴影、缩放或额外按压蒙层。
 - **SF Symbols 光学对齐：** 原生玻璃按钮使用同义 SF Symbols（`UIImage.SymbolConfiguration`），与相邻文字保持视觉重量平衡；非 iOS 26 降级路径使用同语义 `LucideIcons` + `AppIcon` 光学尺寸对齐。
 - **覆盖即退让：** 抽屉、全屏页面或遮挡型弹层覆盖时，及时收起或隐藏底层原生玻璃浮层，防止穿透、残影或手势争抢。
@@ -137,3 +140,4 @@
 | 底部面板 | `showAppBottomSheet` | 直接调用 `showModalBottomSheet` |
 | 锚定短菜单 | `AppMenuButton` / `showAppMenu` | `PopupMenuButton`、`showMenu` |
 | 页面骨架 | `AppPageScaffold` | 普通业务页手写原生 `AppBar` |
+| iOS 26+ 原生玻璃控件 | `AppNativeGlassButton`（或经 `AppFloatingGlassScope` + `AppToolbarButton` / `AppSheetCloseButton` 自动升级） | 业务页/组件直接手写 `UiKitView` 承载玻璃按钮 |
