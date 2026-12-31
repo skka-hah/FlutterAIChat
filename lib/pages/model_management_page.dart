@@ -23,6 +23,7 @@ import '../widgets/animations/action_mark.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/model_recommendation_sheet.dart';
+import '../widgets/settings/quick_provider_setup_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_status_indicator.dart';
 import 'provider_form_page.dart';
@@ -94,6 +95,30 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
       return;
     }
     await _load();
+  }
+
+  Future<void> _openQuickProviderSetup() async {
+    final result = await openQuickProviderSetupPage(
+      context,
+      repository: widget.repository,
+      discoveryService: _discoveryService,
+      testService: _testService,
+      onOpenAdvancedSetup: () {
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        _openProviderForm();
+      },
+    );
+    if (result == null || !mounted) return;
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '已启用 ${result.provider.name}（${result.selectedPrimaryModelId}）',
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteProvider(LlmProviderConfig provider) async {
@@ -251,7 +276,10 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                 spacing.lg + MediaQuery.paddingOf(context).bottom,
               ),
               child: currentProvider == null
-                  ? _EmptyProviderState(onCreateProvider: _openProviderForm)
+                  ? _EmptyProviderState(
+                      onQuickSetup: _openQuickProviderSetup,
+                      onCreateProvider: _openProviderForm,
+                    )
                   : Column(
                       children: [
                         AppSectionGroup(
@@ -294,9 +322,20 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                                   style:
                                       Theme.of(context).textTheme.titleSmall),
                             ),
-                            TextButton(
-                              onPressed: _openProviderForm,
-                              child: const Text('新增 Provider'),
+                            Wrap(
+                              spacing: spacing.xs,
+                              children: [
+                                TextButton(
+                                  key: const ValueKey(
+                                      'quick-provider-setup-entry'),
+                                  onPressed: _openQuickProviderSetup,
+                                  child: const Text('一键配置'),
+                                ),
+                                TextButton(
+                                  onPressed: _openProviderForm,
+                                  child: const Text('新增 Provider'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -332,8 +371,12 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
 }
 
 class _EmptyProviderState extends StatelessWidget {
-  const _EmptyProviderState({required this.onCreateProvider});
+  const _EmptyProviderState({
+    required this.onQuickSetup,
+    required this.onCreateProvider,
+  });
 
+  final VoidCallback onQuickSetup;
   final VoidCallback onCreateProvider;
 
   @override
@@ -369,9 +412,21 @@ class _EmptyProviderState extends StatelessWidget {
                   ),
             ),
             SizedBox(height: spacing.lg),
-            FilledButton(
-              onPressed: onCreateProvider,
-              child: const Text('新增 Provider'),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: spacing.sm,
+              runSpacing: spacing.xs,
+              children: [
+                FilledButton(
+                  key: const ValueKey('quick-provider-setup-entry'),
+                  onPressed: onQuickSetup,
+                  child: const Text('一键快捷配置'),
+                ),
+                OutlinedButton(
+                  onPressed: onCreateProvider,
+                  child: const Text('新增 Provider'),
+                ),
+              ],
             ),
           ],
         ),
