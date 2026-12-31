@@ -1,8 +1,12 @@
 import 'dart:convert';
 
+import 'package:ai_chat/widgets/shared/app_icon.dart';
 import 'package:ai_chat/widgets/shared/app_menu.dart';
+import 'package:ai_chat/widgets/shared/app_page_scaffold.dart';
+import 'package:ai_chat/widgets/shared/app_section_group.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
@@ -17,8 +21,6 @@ import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/confirm_dialog.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_group_section.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/model_recommendation_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
@@ -232,18 +234,18 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
     final currentProvider = _currentProvider;
     final currentModel = _currentModel;
 
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: '模型配置',
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
           ? const Center(child: SettingsActivity(label: '正在载入模型'))
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
-                ImmersiveSettingsScaffold.contentStartPadding(
+                AppPageScaffold.contentStartPadding(
                   context,
-                  headerStyle: SettingsHeaderStyle.nested,
+                  headerStyle: AppPageHeaderStyle.nested,
                 ),
                 spacing.lg,
                 spacing.lg + MediaQuery.paddingOf(context).bottom,
@@ -252,7 +254,7 @@ class _ModelManagementPageState extends State<ModelManagementPage> {
                   ? _EmptyProviderState(onCreateProvider: _openProviderForm)
                   : Column(
                       children: [
-                        SettingsGroupSection(
+                        AppSectionGroup(
                           title: '当前接入',
                           child: OverflowBar(
                             alignment: MainAxisAlignment.spaceBetween,
@@ -345,9 +347,9 @@ class _EmptyProviderState extends StatelessWidget {
         padding: EdgeInsets.all(spacing.xl),
         child: Column(
           children: [
-            Icon(
-              Icons.settings_ethernet_rounded,
-              size: 28,
+            AppIcon(
+              LucideIcons.network,
+              size: AppIconSize.xl,
               color: colors.secondaryText,
             ),
             SizedBox(height: spacing.md),
@@ -474,8 +476,8 @@ class _ProviderListTile extends StatelessWidget {
                 ),
                 AppMenuButton<_ProviderAction>(
                   tooltip: '${provider.name} 的更多操作',
-                  icon: Icon(Icons.more_horiz_rounded,
-                      size: 18, color: colors.secondaryText),
+                  icon: AppIcon(LucideIcons.ellipsis,
+                      size: AppIconSize.md, color: colors.secondaryText),
                   onSelected: deleting
                       ? null
                       : (action) => switch (action) {
@@ -486,17 +488,17 @@ class _ProviderListTile extends StatelessWidget {
                   items: [
                     const AppMenuItem(
                         value: _ProviderAction.edit,
-                        icon: Icons.edit_outlined,
+                        icon: LucideIcons.pencil,
                         label: '编辑'),
                     if (onRecommend != null)
                       const AppMenuItem(
                           value: _ProviderAction.recommend,
-                          icon: Icons.auto_awesome_outlined,
+                          icon: LucideIcons.sparkles,
                           label: 'AI 推荐模型'),
                     AppMenuItem(
                         enabled: onDelete != null,
                         value: _ProviderAction.delete,
-                        icon: Icons.delete_outline_rounded,
+                        icon: LucideIcons.trash2,
                         label: '删除',
                         destructive: true),
                   ],

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
@@ -118,7 +119,7 @@ class SourceViewToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AppToolbarButton(
         tooltip: showingSource ? returnLabel : '查看源码',
-        icon: showingSource ? Icons.visibility_outlined : Icons.code_rounded,
+        icon: showingSource ? LucideIcons.eye : LucideIcons.code,
         onPressed: onToggle,
       );
 }

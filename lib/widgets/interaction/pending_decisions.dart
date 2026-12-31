@@ -7,13 +7,14 @@ import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/chat_backend_interaction_bottom_bar.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:ai_chat/widgets/shared/app_drag_to_collapse.dart';
+import 'package:ai_chat/widgets/shared/app_icon.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:ai_chat/widgets/tool_confirmation/tool_confirmation_bottom_bar.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ask_user_question_card.dart';
@@ -61,10 +62,12 @@ class PendingDecisionButton extends ConsumerWidget {
                 color: color.withValues(alpha: .11),
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(AppChatIcon.pending.icon, size: AppChatIcon.pending.size),
+                AppIcon(AppChatIcon.pending.icon,
+                    size: AppChatIcon.pending.size,
+                    optical: AppChatIcon.pending.optical),
                 const SizedBox(width: 4),
                 Text(count.toString(),
-                    style: context.uiType(14,
+                    style: context.uiText(AppTextRole.body,
                         color: color, weight: FontWeight.w600)),
               ]),
             ),
@@ -674,7 +677,7 @@ class _DecisionNavigation extends StatelessWidget {
               IconButton(
                 tooltip: '查看上一项',
                 onPressed: previous,
-                icon: const Icon(CupertinoIcons.chevron_left, size: 15),
+                icon: const Icon(LucideIcons.chevronLeft, size: 15),
               ),
               Flexible(
                 child: Semantics(
@@ -688,7 +691,7 @@ class _DecisionNavigation extends StatelessWidget {
               IconButton(
                 tooltip: '查看下一项',
                 onPressed: next,
-                icon: const Icon(CupertinoIcons.chevron_right, size: 15),
+                icon: const Icon(LucideIcons.chevronRight, size: 15),
               ),
             ],
           ])),
@@ -705,7 +708,7 @@ class _DecisionNavigation extends StatelessWidget {
                 radius: 15,
                 backgroundColor: spec.structuredSurface,
                 foregroundColor: spec.primaryText,
-                child: const Icon(CupertinoIcons.chevron_down, size: 15),
+                child: const Icon(LucideIcons.chevronDown, size: 15),
               ),
             ),
           ),

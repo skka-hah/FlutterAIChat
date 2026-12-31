@@ -27,8 +27,8 @@ import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
-import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
@@ -380,7 +380,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('settings-row-display-模型提供方')),
-        matching: find.byType(SettingsValueBadge),
+        matching: find.byType(AppBadge),
       ),
       findsNothing,
     );
@@ -398,7 +398,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('settings-row-display-默认模型')),
-        matching: find.byType(SettingsValueBadge),
+        matching: find.byType(AppBadge),
       ),
       findsNothing,
     );
@@ -514,9 +514,9 @@ void main() {
     }
 
     Future<void> expectRunning(String title) async {
-      final row = find.ancestor(of: mark, matching: find.byType(SettingsRow));
+      final row = find.ancestor(of: mark, matching: find.byType(AppSettingsRow));
       expect(tester.widget<ActionMark>(mark).running, isTrue);
-      expect(tester.widget<SettingsRow>(row).title, title);
+      expect(tester.widget<AppSettingsRow>(row).title, title);
       expect(tester.widget<AppCompactSwitch>(toggle).onChanged, isNull);
       await tester.ensureVisible(mark);
       await tester.pump(const Duration(milliseconds: 320));
@@ -563,7 +563,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('settings-row-action-执行模式')),
-        matching: find.byType(SettingsValueBadge),
+        matching: find.byType(AppBadge),
       ),
       findsNothing,
     );
@@ -604,10 +604,10 @@ void main() {
     final blockedTitle = tester.widget<Text>(find.text('已阻止工具'));
     final countTexts = tester.widgetList<Text>(find.text('0 项')).toList();
 
-    expect(trustedTitle.style?.fontWeight, FontWeight.w400);
-    expect(blockedTitle.style?.fontWeight, FontWeight.w400);
-    expect(trustedTitle.style?.fontSize, 14);
-    expect(blockedTitle.style?.fontSize, 14);
+    expect(trustedTitle.style?.fontWeight, FontWeight.w500);
+    expect(blockedTitle.style?.fontWeight, FontWeight.w500);
+    expect(trustedTitle.style?.fontSize, 15);
+    expect(blockedTitle.style?.fontSize, 15);
     expect(countTexts, isNotEmpty);
     for (final countText in countTexts) {
       expect(countText.style?.fontWeight, FontWeight.w400);
@@ -769,10 +769,10 @@ void main() {
 
     final providerTitle = tester.widget<Text>(find.text('模型提供方'));
     final modelTitle = tester.widget<Text>(find.text('默认模型'));
-    expect(providerTitle.style?.fontWeight, FontWeight.w400);
-    expect(modelTitle.style?.fontWeight, FontWeight.w400);
-    expect(providerTitle.style?.fontSize, 14);
-    expect(modelTitle.style?.fontSize, 14);
+    expect(providerTitle.style?.fontWeight, FontWeight.w500);
+    expect(modelTitle.style?.fontWeight, FontWeight.w500);
+    expect(providerTitle.style?.fontSize, 15);
+    expect(modelTitle.style?.fontSize, 15);
   });
 
   testWidgets('settings page removes redundant trailing copy from action rows',
@@ -828,8 +828,8 @@ void main() {
     expect(await repository.getBlockedToolNames(), hasLength(4));
     expect(
         tester
-            .widget<SettingsRow>(
-                find.ancestor(of: trusted, matching: find.byType(SettingsRow)))
+            .widget<AppSettingsRow>(
+                find.ancestor(of: trusted, matching: find.byType(AppSettingsRow)))
             .onTap,
         isNull);
 

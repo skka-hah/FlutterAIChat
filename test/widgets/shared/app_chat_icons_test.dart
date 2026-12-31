@@ -12,10 +12,11 @@ import 'package:ai_chat/widgets/chat_input.dart';
 import 'package:ai_chat/widgets/chat_top_navigation.dart';
 import 'package:ai_chat/widgets/composer_voice_button.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:ai_chat/widgets/shared/app_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Picker extends Fake implements ChatAttachmentPickerService {}
@@ -27,7 +28,8 @@ void _expectAction(WidgetTester tester, AppChatIcon action,
   expect(target, findsOneWidget, reason: action.name);
   final icon = find.descendant(of: target, matching: find.byIcon(action.icon));
   expect(icon, findsOneWidget, reason: action.name);
-  expect(tester.widget<Icon>(icon).size, action.size, reason: action.name);
+  expect(tester.widget<Icon>(icon).size, closeTo(action.opticalSize, 0.01),
+      reason: action.name);
   if (interactive) {
     expect(tester.getSize(target).shortestSide, greaterThanOrEqualTo(44),
         reason: action.name);
@@ -43,14 +45,15 @@ void main() {
       expect(icons.add(action.icon), isTrue, reason: action.name);
       expect(action.label.trim(), isNotEmpty);
       expect(labels.add(action.label), isTrue, reason: action.name);
-      if (action == AppChatIcon.stop) {
-        expect(action.icon, Icons.stop_rounded);
-      } else {
-        expect(action.icon.fontFamily, CupertinoIcons.plus.fontFamily);
-        expect(action.icon.fontPackage, CupertinoIcons.plus.fontPackage);
-      }
-      expect(action.size,
-          action == AppChatIcon.model ? equals(12) : inInclusiveRange(16, 18));
+      expect(action.icon.fontFamily, LucideIcons.plus.fontFamily,
+          reason: action.name);
+      expect(action.icon.fontPackage, LucideIcons.plus.fontPackage,
+          reason: action.name);
+      expect(
+          action.size,
+          action == AppChatIcon.model
+              ? equals(AppIconSize.xs)
+              : inInclusiveRange(AppIconSize.sm, AppIconSize.md));
     }
     expect({
       for (final action in AppChatIcon.values)

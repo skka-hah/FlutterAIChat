@@ -4,6 +4,7 @@ import 'package:ai_chat/widgets/shared/app_settings_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 Widget _settings(
   List<AppSettingsRow> rows, {
@@ -29,7 +30,7 @@ Widget _settings(
 
 void main() {
   final rows = find.byType(AppSettingsRow);
-  final arrows = find.byIcon(Icons.chevron_right_rounded);
+  final arrows = find.byIcon(LucideIcons.chevronRight);
 
   testWidgets('labels, previews and arrows respect the same panel margins',
       (tester) async {

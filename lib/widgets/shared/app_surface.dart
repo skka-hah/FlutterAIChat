@@ -43,8 +43,10 @@ class AppSurface extends StatelessWidget {
         ),
       );
     }
+    final background =
+        role == AppSurfaceRole.figure ? spec.structuredSurface : spec.paper;
     return Material(
-        color: spec.paper,
+        color: background,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
             borderRadius: radius, side: BorderSide(color: spec.divider)),
@@ -84,6 +86,6 @@ class AppBadge extends StatelessWidget {
         child: Text(label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: context.uiType(12, color: color, weight: FontWeight.w500)));
+            style: context.uiText(AppTextRole.micro, color: color)));
   }
 }

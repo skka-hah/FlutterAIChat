@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
@@ -98,7 +99,7 @@ class WebSourceTile extends StatelessWidget {
                     ),
                     if (uri != null) ...[
                       SizedBox(width: gap.xs),
-                      Icon(Icons.arrow_outward_rounded,
+                      Icon(LucideIcons.arrowUpRight,
                           size: 17, color: spec.secondaryText),
                     ],
                   ]),

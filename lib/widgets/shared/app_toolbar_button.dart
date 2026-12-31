@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 
 /// Flat navigation control with a stable target and optional menu label.
@@ -60,16 +62,16 @@ class AppToolbarButton extends StatelessWidget {
             ).copyWith(
                 overlayColor: AppPressFeedback.inklessOverlay(foreground)),
             child: label == null
-                ? Icon(icon, size: 18)
+                ? AppIcon(icon!, size: AppIconSize.md)
                 : Row(mainAxisSize: MainAxisSize.min, children: [
                     Flexible(
                         child: Text(label!,
                             overflow: TextOverflow.ellipsis,
                             maxLines: 1,
-                            style:
-                                context.uiType(15, weight: FontWeight.w500))),
+                            style: context.uiText(AppTextRole.rowTitle))),
                     SizedBox(width: gap.xxs),
-                    const Icon(Icons.keyboard_arrow_down_rounded, size: 16),
+                    const AppIcon(LucideIcons.chevronDown,
+                        size: AppIconSize.sm),
                   ]),
           ),
         ),

@@ -6,9 +6,9 @@ import '../models/skill/bundled_skill.dart';
 import '../services/skills/skill_installer_service.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/skill_catalog_emblem.dart';
 import '../widgets/shared/app_item.dart';
+import '../widgets/shared/app_page_scaffold.dart';
 import '../widgets/shared/app_surface.dart';
 import '../widgets/shared/model_search_field.dart';
 import 'skill_catalog_detail_page.dart';
@@ -110,12 +110,12 @@ class _SkillCatalogPageState extends State<SkillCatalogPage> {
     final mcp = widget.mcpPanel;
     final skills = _skills(context);
     final spacing = context.appThemeSpec.core.spacing;
-    const headerStyle = SettingsHeaderStyle.nested;
-    return ImmersiveSettingsScaffold(
+    const headerStyle = AppPageHeaderStyle.nested;
+    return AppPageScaffold(
       title: mcp == null ? '精选 Skills' : '精选组件',
       headerStyle: headerStyle,
       bodyPadding: EdgeInsets.only(
-        top: ImmersiveSettingsScaffold.contentStartPadding(
+        top: AppPageScaffold.contentStartPadding(
               context,
               headerStyle: headerStyle,
             ) +

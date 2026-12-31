@@ -51,9 +51,9 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
               else
                 _activeHost(status, actions, active),
               SizedBox(height: gap.xs),
-              SettingsRow.toggle(
+              AppSettingsRow.toggle(
                 title: '新对话使用 DSH',
-                subtitle: status.verified ? '断开连接后自动关闭' : '验证通过后可开启',
+                description: status.verified ? '断开连接后自动关闭' : '验证通过后可开启',
                 trailing: AppCompactSwitch(
                   key: const ValueKey('dsh-new-chat-switch'),
                   value: status.verified &&
@@ -98,13 +98,11 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
         status.action == DshSettingsAction.saveFailed;
     return [
       _Group(
-        color: spec.workflowRunning.withValues(alpha: .07),
+        color: spec.semantic.interaction.focus.withValues(alpha: .07),
         children: [
-          SettingsRow(
+          AppSettingsRow(
             title: 'DSH 调试连接',
-            subtitle: '对话存于远端',
-            leading: const Icon(Icons.link_rounded),
-            trailing: const SizedBox.shrink(),
+            description: '对话存于远端',
             onTap: available ? () => _edit(_Editor.remote) : null,
           ),
         ],
@@ -112,17 +110,20 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
       SizedBox(height: gap.xs),
       _Group(
         children: [
-          SettingsRow(
+          AppSettingsRow(
             title: '端内 DSH',
-            subtitle: status.hostIssue ??
+            description: status.hostIssue ??
                 (keyMessage ? null : status.actionMessage) ??
                 '使用云端模型时，内容会发给服务商',
-            leading: status.host.isLoading ||
-                    status.action == DshSettingsAction.starting
-                ? _working
-                : const Icon(Icons.smartphone_rounded),
-            trailing: status.hostIssue == null
-                ? TextButton(
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: gap.xs,
+              children: [
+                if (status.host.isLoading ||
+                    status.action == DshSettingsAction.starting)
+                  _working,
+                if (status.hostIssue == null)
+                  TextButton(
                     key: const ValueKey('dsh-embedded-start'),
                     onPressed: status.action == DshSettingsAction.starting
                         ? actions.cancelStart
@@ -130,31 +131,37 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
                             ? actions.start
                             : null,
                     style: TextButton.styleFrom(
-                      foregroundColor: spec.workflowRunning,
+                      foregroundColor: spec.semantic.interaction.focus,
                       backgroundColor: spec.paper,
                     ),
                     child: Text(status.action == DshSettingsAction.starting
                         ? '取消'
                         : '启动'),
-                  )
-                : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
           ),
           if (status.hostIssue == null)
-            SettingsRow(
+            AppSettingsRow(
               title: 'DeepSeek API Key',
-              subtitle: keyMessage ? status.actionMessage : null,
-              leading: status.action == DshSettingsAction.saving || readingKey
-                  ? _working
-                  : const Icon(Icons.key_rounded),
-              trailing: Text(
-                  readingKey
-                      ? '读取中'
-                      : keyUnreadable
-                          ? '读取失败'
-                          : (credential?.valueOrNull ?? '').isEmpty
-                              ? '未设置'
-                              : '已设置',
-                  style: context.captionStyle),
+              description: keyMessage ? status.actionMessage : null,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: gap.xs,
+                children: [
+                  if (status.action == DshSettingsAction.saving || readingKey)
+                    _working,
+                  Text(
+                      readingKey
+                          ? '读取中'
+                          : keyUnreadable
+                              ? '读取失败'
+                              : (credential?.valueOrNull ?? '').isEmpty
+                                  ? '未设置'
+                                  : '已设置',
+                      style: context.captionStyle),
+                ],
+              ),
               onTap: !available || readingKey || keyUnreadable
                   ? null
                   : () => _edit(_Editor.apiKey),
@@ -201,27 +208,35 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
       child: _Group(
         color: color.withValues(alpha: .08),
         children: [
-          SettingsRow(
+          AppSettingsRow(
             title: status.verificationLabel,
-            subtitle: status.embedded
+            description: status.embedded
                 ? connection.usedFallback
                     ? '端内 DSH · 已回退版本'
                     : '端内 DSH'
                 : connection.origin.toString(),
-            leading:
-                status.verifying && status.action != DshSettingsAction.stopping
-                    ? _working
-                    : Icon(
-                        status.verified
-                            ? Icons.check_circle_outline_rounded
-                            : Icons.error_outline_rounded,
-                        color: color),
-            trailing: status.verification?.hasError == true && !status.verifying
-                ? TextButton(
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: spec.core.spacing.xs,
+              children: [
+                if (status.verifying &&
+                    status.action != DshSettingsAction.stopping)
+                  _working
+                else
+                  AppIcon(
+                    status.verified
+                        ? LucideIcons.circleCheck
+                        : LucideIcons.circleAlert,
+                    size: AppIconSize.md,
+                    color: color,
+                  ),
+                if (status.verification?.hasError == true && !status.verifying)
+                  TextButton(
                     onPressed: status.action.pending ? null : actions.retry,
                     child: const Text('重试'),
-                  )
-                : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
@@ -232,16 +247,23 @@ class _ManagementSheetState extends ConsumerState<_ManagementSheet> {
     final spec = context.appThemeSpec;
     final busy = ref.watch(dshHostBusyProvider);
     final stopping = status.action == DshSettingsAction.stopping;
-    return SettingsRow(
+    return AppSettingsRow(
       title: status.embedded ? '端内服务' : '远端连接',
-      subtitle:
+      description:
           busy ? '请先结束 DSH 任务并处理待办。' : status.actionMessage ?? '原对话需重连此宿主才能继续。',
-      leading: stopping ? _working : null,
-      trailing: TextButton(
-        key: const ValueKey('dsh-disconnect'),
-        onPressed: busy || status.action.pending ? null : actions.disconnect,
-        style: TextButton.styleFrom(foregroundColor: spec.semantic.state.error),
-        child: Text(status.embedded ? '停止' : '断开'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: spec.core.spacing.xs,
+        children: [
+          if (stopping) _working,
+          TextButton(
+            key: const ValueKey('dsh-disconnect'),
+            onPressed: busy || status.action.pending ? null : actions.disconnect,
+            style:
+                TextButton.styleFrom(foregroundColor: spec.semantic.state.error),
+            child: Text(status.embedded ? '停止' : '断开'),
+          ),
+        ],
       ),
     );
   }
@@ -256,11 +278,12 @@ class _Group extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
     return Material(
       color: color ?? spec.structuredSurface.withValues(alpha: .68),
       borderRadius: BorderRadius.circular(spec.core.radius.lg),
       child: Padding(
-        padding: EdgeInsets.symmetric(vertical: spec.core.spacing.xxs),
+        padding: EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.xs),
         child: Column(children: children),
       ),
     );

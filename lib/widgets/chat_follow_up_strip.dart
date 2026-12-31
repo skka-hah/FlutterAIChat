@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/chat/send_message_request.dart';
 import '../providers/assistant_task_providers.dart';
@@ -15,6 +15,7 @@ import '../theme/app_theme_spec.dart';
 import '../utils/logger.dart';
 import 'animations/action_mark.dart';
 import 'shared/app_chat_icons.dart';
+import 'shared/app_icon.dart';
 import 'shared/app_press_feedback.dart';
 
 /// A stopped local turn still owns its queue until cleanup finishes. Check at
@@ -406,8 +407,10 @@ class _FoldButton extends StatelessWidget {
                   turns: expanded ? .5 : 0,
                   duration: context.motionDuration(motion.quick),
                   curve: motion.easeOut,
-                  child: Icon(AppChatIcon.expand.icon,
-                      size: AppChatIcon.expand.size, color: spec.secondaryText),
+                  child: AppIcon(AppChatIcon.expand.icon,
+                      size: AppChatIcon.expand.size,
+                      optical: AppChatIcon.expand.optical,
+                      color: spec.secondaryText),
                 ),
                 SizedBox(width: gap.xxs),
                 Text(expanded ? '$total' : '+$overflow',
@@ -479,9 +482,9 @@ class _QueueSummary extends StatelessWidget {
                         running: true,
                         size: AppChatIcon.queued.size)
                   else
-                    Icon(
+                    AppIcon(
                         warning
-                            ? CupertinoIcons.exclamationmark_circle
+                            ? LucideIcons.circleAlert
                             : AppChatIcon.queued.icon,
                         size: AppChatIcon.queued.size,
                         color: warning
@@ -489,10 +492,13 @@ class _QueueSummary extends StatelessWidget {
                             : spec.secondaryText),
                   SizedBox(width: gap.xs),
                   Text('${entries.length}',
-                      style: context.uiType(13, weight: FontWeight.w600)),
+                      style: context.uiText(AppTextRole.caption,
+                          weight: FontWeight.w600)),
                   SizedBox(width: gap.xs),
-                  Icon(AppChatIcon.expand.icon,
-                      size: AppChatIcon.expand.size, color: spec.secondaryText),
+                  AppIcon(AppChatIcon.expand.icon,
+                      size: AppChatIcon.expand.size,
+                      optical: AppChatIcon.expand.optical,
+                      color: spec.secondaryText),
                 ]),
               ),
             ),
@@ -542,27 +548,27 @@ class _Receipt extends StatelessWidget {
       FollowUpStage.adding => (null, '正在加入本轮', spec.workflowRunning),
       FollowUpStage.sending => (null, '下一轮待发送', spec.workflowRunning),
       FollowUpStage.included => (
-          CupertinoIcons.checkmark,
+          LucideIcons.check,
           '已加入本轮',
           spec.workflowSuccess
         ),
       FollowUpStage.sent => (
-          CupertinoIcons.checkmark,
+          LucideIcons.check,
           steer ? '已转到下一轮并发送' : '下一轮已发送',
           spec.workflowSuccess
         ),
       FollowUpStage.cancelled => (
-          CupertinoIcons.nosign,
+          LucideIcons.ban,
           entry.isPrimary ? '发送已停止' : '追加已取消',
           spec.secondaryText
         ),
       FollowUpStage.failed => (
-          CupertinoIcons.exclamationmark_circle,
+          LucideIcons.circleAlert,
           entry.isPrimary ? '发送失败' : '追加发送失败',
           spec.semantic.state.error
         ),
       FollowUpStage.recovered => (
-          CupertinoIcons.arrow_counterclockwise,
+          LucideIcons.rotateCcw,
           entry.isPrimary ? '上次发送待核对' : '上次追加待核对',
           spec.workflowWarning
         ),
@@ -588,7 +594,7 @@ class _Receipt extends StatelessWidget {
                         running: true,
                         size: AppChatIcon.queued.size,
                       )
-                    : Icon(icon, color: tint, size: AppChatIcon.queued.size),
+                    : AppIcon(icon, color: tint, size: AppChatIcon.queued.size),
               )),
           SizedBox(width: gap.xxs),
           Expanded(
@@ -612,18 +618,22 @@ class _Receipt extends StatelessWidget {
             _action(
                 context,
                 AppChatIcon.promote.label,
-                Icon(AppChatIcon.promote.icon, size: AppChatIcon.promote.size),
+                AppIcon(AppChatIcon.promote.icon,
+                    size: AppChatIcon.promote.size,
+                    optical: AppChatIcon.promote.optical),
                 onPromote!,
                 highlighted: true),
           if (entry.canWithdraw || recoverable)
             _action(
                 context,
                 recoverable ? '放回输入框' : AppChatIcon.undo.label,
-                Icon(AppChatIcon.undo.icon, size: AppChatIcon.undo.size),
+                AppIcon(AppChatIcon.undo.icon,
+                    size: AppChatIcon.undo.size,
+                    optical: AppChatIcon.undo.optical),
                 onRestore),
           if (recoverable)
             _action(context, entry.isPrimary ? '移除发送记录' : '移除追加记录',
-                const Icon(CupertinoIcons.xmark, size: 16), onDismiss),
+                const AppIcon(LucideIcons.x, size: AppIconSize.sm), onDismiss),
           if (!entry.canWithdraw && !recoverable) SizedBox(width: gap.md),
         ],
       ),
@@ -633,7 +643,7 @@ class _Receipt extends StatelessWidget {
   Widget _action(
     BuildContext context,
     String label,
-    Icon icon,
+    Widget icon,
     VoidCallback onPressed, {
     bool highlighted = false,
   }) {

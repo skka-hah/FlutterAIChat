@@ -5,6 +5,7 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   group('generate_image tool cards', () {
@@ -148,7 +149,7 @@ void main() {
       expect(find.text('已生成图片'), findsOneWidget);
       expect(find.text('完成'), findsNothing);
       expect(
-          tester.widget<Icon>(find.byIcon(Icons.check_rounded)).semanticLabel,
+          tester.widget<Icon>(find.byIcon(LucideIcons.check)).semanticLabel,
           '完成');
       final mark = tester.widget<ActionMark>(find.byType(ActionMark));
       expect(mark.glyph, ActionGlyph.imageGeneration);

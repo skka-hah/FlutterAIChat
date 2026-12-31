@@ -1,5 +1,5 @@
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/settings/immersive_settings_scaffold.dart';
+import 'package:ai_chat/widgets/shared/app_page_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +23,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        const ImmersiveSettingsScaffold(
+        const AppPageScaffold(
           title: '设置',
           body: SizedBox(height: 600, child: Text('body')),
         ),
@@ -47,7 +47,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        ImmersiveSettingsScaffold(
+        AppPageScaffold(
           title: '设置',
           body: Container(
             key: const ValueKey('immersive-body-probe'),
@@ -69,7 +69,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        const ImmersiveSettingsScaffold(
+        const AppPageScaffold(
           title: '设置',
           body: SizedBox(height: 600, child: Text('body')),
         ),
@@ -87,7 +87,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        const ImmersiveSettingsScaffold(
+        const AppPageScaffold(
           title: '设置',
           body: SizedBox(height: 600, child: Text('body')),
         ),
@@ -105,7 +105,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        const ImmersiveSettingsScaffold(
+        const AppPageScaffold(
           title: '设置',
           body: SizedBox(height: 600, child: Text('body')),
         ),
@@ -124,7 +124,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        const ImmersiveSettingsScaffold(
+        const AppPageScaffold(
           title: '设置',
           body: SizedBox(height: 600, child: Text('body')),
         ),
@@ -141,7 +141,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       buildHarness(
-        const ImmersiveSettingsScaffold(
+        const AppPageScaffold(
           title: '设置',
           body: SizedBox(height: 600, child: Text('body')),
         ),

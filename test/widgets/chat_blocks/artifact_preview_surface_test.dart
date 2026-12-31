@@ -139,7 +139,7 @@ void main() {
       find.byType(RunningSweepSurface).first,
     );
 
-    expect(sweep.sweepColor, const Color(0xFFF6F6F2));
+    expect(sweep.sweepColor, isNull);
     expect(sweep.duration, const Duration(milliseconds: 2600));
     expect(sweep.sweepAngle, closeTo(-0.24, 0.0001));
     expect(sweep.travelDirection, AxisDirection.right);

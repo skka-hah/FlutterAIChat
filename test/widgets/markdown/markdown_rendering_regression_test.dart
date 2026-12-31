@@ -1,6 +1,5 @@
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
-import 'package:ai_chat/widgets/markdown/markdown_widget_impl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,8 +11,10 @@ void main() {
         MaterialApp(
           theme: AppTheme.light(),
           home: const Scaffold(
-            body: MarkdownWidgetImpl(
-              data: 'Paragraph text\n\n- First item\n- Second item',
+            body: SingleChildScrollView(
+              child: FlutterMarkdownImpl(
+                data: 'Paragraph text\n\n- First item\n- Second item',
+              ),
             ),
           ),
         ),
@@ -22,17 +23,28 @@ void main() {
       final paragraph = tester.widget<RichText>(
         find.byWidgetPredicate(
           (widget) =>
-              widget is RichText && widget.text.toPlainText() == 'Paragraph text',
+              widget is RichText &&
+              widget.text.toPlainText() == 'Paragraph text',
         ),
       );
       final listItem = tester.widget<RichText>(
         find.byWidgetPredicate(
-          (widget) => widget is RichText && widget.text.toPlainText() == 'First item',
+          (widget) =>
+              widget is RichText && widget.text.toPlainText() == 'First item',
         ),
       );
 
-      expect(paragraph.text.style?.fontSize, isNotNull);
-      expect(listItem.text.style?.fontSize, paragraph.text.style?.fontSize);
+      final paragraphSize = paragraph.text
+          .getSpanForPosition(const TextPosition(offset: 0))
+          ?.style
+          ?.fontSize;
+      final listSize = listItem.text
+          .getSpanForPosition(const TextPosition(offset: 0))
+          ?.style
+          ?.fontSize;
+
+      expect(paragraphSize, isNotNull);
+      expect(listSize, paragraphSize);
     });
 
     testWidgets('table rendering keeps visible outer borders in Claude theme',
@@ -41,8 +53,10 @@ void main() {
         MaterialApp(
           theme: AppTheme.light(),
           home: const Scaffold(
-            body: MarkdownWidgetImpl(
-              data: '| A | B |\n| --- | --- |\n| 1 | 2 |',
+            body: SingleChildScrollView(
+              child: FlutterMarkdownImpl(
+                data: '| A | B |\n| --- | --- |\n| 1 | 2 |',
+              ),
             ),
           ),
         ),
@@ -52,10 +66,10 @@ void main() {
       final border = table.border;
 
       expect(border, isNotNull);
-      expect(border!.top.color.opacity, greaterThan(0));
-      expect(border.left.color.opacity, greaterThan(0));
-      expect(border.right.color.opacity, greaterThan(0));
-      expect(border.bottom.color.opacity, greaterThan(0));
+      expect(border!.top.color.a, greaterThan(0));
+      expect(border.left.color.a, greaterThan(0));
+      expect(border.right.color.a, greaterThan(0));
+      expect(border.bottom.color.a, greaterThan(0));
     });
 
     testWidgets(

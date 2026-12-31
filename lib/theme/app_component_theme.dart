@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_control_style.dart';
+import 'app_layout.dart';
 import 'app_theme_spec.dart';
 import 'app_typography.dart';
 
@@ -21,22 +23,23 @@ class AppComponentTheme {
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(r.lg));
     final floating =
         panel.copyWith(side: BorderSide(color: spec.divider, width: 0));
-    TextStyle text(double size,
-            {Color? color, FontWeight weight = FontWeight.w400}) =>
+    TextStyle roleText(AppTextRole role,
+            {Color? color, FontWeight? weight}) =>
         AppTypography.uiStyle(
-            color: color ?? spec.primaryText,
-            fontSize: size,
-            fontWeight: weight,
-            height: size >= 18 ? 1.25 : 1.4);
+          color: color ?? spec.primaryText,
+          fontSize: role.fontSize,
+          fontWeight: weight ?? role.defaultWeight,
+          height: role.height,
+        );
     final type = base.textTheme.copyWith(
-      titleLarge: text(22, weight: FontWeight.w600),
-      titleMedium: text(16, weight: FontWeight.w600),
-      titleSmall: text(14, weight: FontWeight.w600),
-      bodyLarge: text(15),
-      bodyMedium: text(14),
-      bodySmall: text(13, color: c.text.tertiary),
-      labelLarge: text(14, weight: FontWeight.w500),
-      labelMedium: text(12, weight: FontWeight.w500),
+      titleLarge: roleText(AppTextRole.pageTitle),
+      titleMedium: roleText(AppTextRole.sectionTitle),
+      titleSmall: roleText(AppTextRole.body, weight: FontWeight.w600),
+      bodyLarge: roleText(AppTextRole.rowTitle, weight: FontWeight.w400),
+      bodyMedium: roleText(AppTextRole.body),
+      bodySmall: roleText(AppTextRole.caption, color: c.text.tertiary),
+      labelLarge: roleText(AppTextRole.body, weight: FontWeight.w500),
+      labelMedium: roleText(AppTextRole.micro),
     );
     WidgetStateProperty<Color> whenEnabled(Color normal, Color inactive) =>
         WidgetStateProperty.resolveWith((states) =>
@@ -111,10 +114,11 @@ class AppComponentTheme {
           fillColor: spec.paper,
           contentPadding:
               EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.md),
-          hintStyle: text(14, color: c.text.tertiary),
-          labelStyle: text(14, color: c.text.secondary),
-          floatingLabelStyle: text(14, color: accent),
-          errorStyle: text(12, color: c.state.error),
+          hintStyle: roleText(AppTextRole.body, color: c.text.tertiary),
+          labelStyle: roleText(AppTextRole.body, color: c.text.secondary),
+          floatingLabelStyle: roleText(AppTextRole.body, color: accent),
+          errorStyle: roleText(AppTextRole.micro,
+              color: c.state.error, weight: FontWeight.w400),
           border: field(c.interaction.border),
           enabledBorder: field(c.interaction.border),
           disabledBorder: field(spec.divider),
@@ -139,12 +143,14 @@ class AppComponentTheme {
       dialogTheme: DialogThemeData(
           backgroundColor: spec.paper,
           barrierColor: scrim,
-          constraints: const BoxConstraints(minWidth: 280, maxWidth: 440),
+          constraints: const BoxConstraints(
+              minWidth: 280, maxWidth: AppLayout.dialogMaxWidth),
           insetPadding: EdgeInsets.all(gap.xl),
           shape: panel,
           elevation: 0,
-          titleTextStyle: text(18, weight: FontWeight.w600),
-          contentTextStyle: text(14, color: spec.secondaryText)),
+          titleTextStyle: roleText(AppTextRole.sheetTitle),
+          contentTextStyle:
+              roleText(AppTextRole.body, color: spec.secondaryText)),
       popupMenuTheme: PopupMenuThemeData(
           color: spec.paper,
           surfaceTintColor: Colors.transparent,
@@ -170,7 +176,7 @@ class AppComponentTheme {
                   BorderRadius.vertical(top: Radius.circular(r.lg + gap.xxs)))),
       snackBarTheme: SnackBarThemeData(
           backgroundColor: spec.primaryText,
-          contentTextStyle: text(14, color: c.text.inverse),
+          contentTextStyle: roleText(AppTextRole.body, color: c.text.inverse),
           actionTextColor: c.text.inverse,
           closeIconColor: c.text.inverse,
           insetPadding: EdgeInsets.fromLTRB(gap.lg, gap.xxs, gap.lg, gap.lg),
@@ -183,7 +189,7 @@ class AppComponentTheme {
               borderRadius: BorderRadius.circular(r.sm)),
           constraints: const BoxConstraints(maxWidth: 320),
           padding: EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
-          textStyle: text(13, color: c.text.inverse),
+          textStyle: roleText(AppTextRole.caption, color: c.text.inverse),
           waitDuration: spec.core.motion.emphasized,
           preferBelow: false),
       switchTheme: SwitchThemeData(

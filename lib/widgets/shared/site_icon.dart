@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../services/site_icon_loader.dart';
 import '../../theme/app_theme_context.dart';
@@ -36,8 +37,8 @@ class SiteIcon extends StatelessWidget {
           ? spec.structuredSurface
           : Color.alphaBlend(tone!.withValues(alpha: .16), spec.paper),
       child: Icon(
-        Icons.article_outlined,
-        size: size * .74,
+        LucideIcons.globe,
+        size: size * .68,
         color: Color.lerp(tone ?? spec.secondaryText, spec.primaryText, .42),
       ),
     );

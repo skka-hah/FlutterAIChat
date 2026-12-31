@@ -1,9 +1,10 @@
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
-import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   testWidgets('a full row toggles its switch once from either target',
@@ -13,7 +14,7 @@ void main() {
       theme: AppTheme.light(),
       home: Scaffold(
         body: StatefulBuilder(
-            builder: (_, setState) => SettingsRow.toggle(
+            builder: (_, setState) => AppSettingsRow.toggle(
                   title: '后台任务提醒',
                   trailing: AppCompactSwitch(
                     value: changes.lastOrNull ?? false,
@@ -42,16 +43,13 @@ void main() {
         body: MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: Column(children: [
-            SettingsRow.toggle(
+            AppSettingsRow.toggle(
               title: '跨对话使用',
-              leading: const Icon(Icons.forum_outlined),
               trailing: AppCompactSwitch(value: false, onChanged: (_) {}),
             ),
-            SettingsRow(
+            AppSettingsRow(
               title: '远程连接',
-              leading: const Icon(Icons.link),
               onTap: () {},
-              trailing: const SizedBox.shrink(),
             ),
           ]),
         ),
@@ -59,7 +57,7 @@ void main() {
     ));
     for (final (title, target) in [
       ('跨对话使用', find.byType(AppCompactSwitch)),
-      ('远程连接', find.byIcon(Icons.chevron_right_rounded)),
+      ('远程连接', find.byIcon(LucideIcons.chevronRight)),
     ]) {
       final label = tester.getRect(find.text(title));
       final control = tester.getRect(target);
@@ -69,24 +67,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('settings row prefers value badge over outlined chip styling', (
+  testWidgets('settings row renders AppBadge trailing cleanly', (
     tester,
   ) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
         home: const Scaffold(
-          body: SettingsRow(
+          body: AppSettingsRow(
             title: '执行模式',
-            subtitle: '当前自动化策略',
-            trailing: SettingsValueBadge(label: '平衡'),
+            description: '当前自动化策略',
+            trailing: AppBadge(label: '平衡'),
           ),
         ),
       ),
     );
 
     expect(find.text('平衡'), findsOneWidget);
-    expect(find.byType(SettingsValueBadge), findsOneWidget);
+    expect(find.byType(AppBadge), findsOneWidget);
   });
 
   testWidgets('settings row exposes action semantics only when tappable', (
@@ -98,16 +96,16 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
-              const SettingsRow(
+              const AppSettingsRow(
                 title: '当前 Provider',
-                subtitle: '展示项',
-                trailing: SettingsValueBadge(label: 'Claude'),
+                description: '展示项',
+                trailing: AppBadge(label: 'Claude'),
               ),
-              SettingsRow(
+              AppSettingsRow(
                 title: '执行模式',
-                subtitle: '可点击项',
+                description: '可点击项',
                 onTap: () {},
-                trailing: const SettingsValueBadge(label: '平衡'),
+                trailing: const AppBadge(label: '平衡'),
               ),
             ],
           ),
@@ -128,9 +126,9 @@ void main() {
       MaterialApp(
         theme: AppTheme.light(),
         home: Scaffold(
-          body: SettingsRow(
+          body: AppSettingsRow(
             title: '执行模式',
-            subtitle: '当前自动化策略',
+            description: '当前自动化策略',
             onTap: () {},
             trailing: const Text('平衡'),
           ),
@@ -140,24 +138,5 @@ void main() {
 
     expect(
         find.byKey(const ValueKey('settings-row-shell-执行模式')), findsOneWidget);
-  });
-
-  testWidgets('settings row can render leading icon slot', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: const Scaffold(
-          body: SettingsRow(
-            title: '当前 Provider',
-            leading: Icon(Icons.hub_outlined),
-            trailing: Text('Claude'),
-          ),
-        ),
-      ),
-    );
-
-    expect(find.byIcon(Icons.hub_outlined), findsOneWidget);
   });
 }

@@ -1,24 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../theme/app_spacing.dart';
-import '../../theme/app_theme_spec.dart';
-import '../shared/app_toolbar_button.dart';
+import '../../theme/app_control_style.dart';
+import '../../theme/app_layout.dart';
+import '../../theme/app_theme_context.dart';
+import 'app_toolbar_button.dart';
 
-enum SettingsHeaderStyle { root, nested, editor }
+/// Top spacing presets for secondary and detail pages.
+enum AppPageHeaderStyle { root, nested, editor }
 
-/// Shared immersive shell for settings-domain pages with a fixed floating header.
-class ImmersiveSettingsScaffold extends StatelessWidget {
-  const ImmersiveSettingsScaffold({
+/// Unified page shell with a floating translucent veil header, consistent
+/// Lucide back navigation, and responsive content column constraints.
+class AppPageScaffold extends StatelessWidget {
+  const AppPageScaffold({
     super.key,
     required this.title,
     required this.body,
     this.headerStatus,
-    this.headerStyle = SettingsHeaderStyle.root,
+    this.headerStyle = AppPageHeaderStyle.root,
     this.leading,
     this.trailing,
     this.bodyPadding,
-    this.maxContentWidth = 760,
+    this.maxContentWidth = AppLayout.pageMaxWidth,
     this.scrollController,
     this.centerTitle = true,
   });
@@ -26,10 +30,10 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
   final String title;
   final Widget body;
 
-  /// A temporary status in the title slot, visible while the body scrolls.
+  /// Temporary status in the title slot, visible while the body scrolls.
   final Widget? headerStatus;
 
-  final SettingsHeaderStyle headerStyle;
+  final AppPageHeaderStyle headerStyle;
   final Widget? leading;
   final Widget? trailing;
   final EdgeInsetsGeometry? bodyPadding;
@@ -37,30 +41,30 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
   final ScrollController? scrollController;
   final bool centerTitle;
 
-  static const double headerHeight = 56;
+  static const double headerHeight = AppLayout.headerHeight;
   static const double _headerRegionHeight = 88;
 
   static double contentStartPadding(
     BuildContext context, {
-    required SettingsHeaderStyle headerStyle,
+    required AppPageHeaderStyle headerStyle,
   }) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    final spacing = context.appThemeSpec.core.spacing;
     final topInset = MediaQuery.paddingOf(context).top +
         headerHeight +
         _topGapForStyle(headerStyle);
     switch (headerStyle) {
-      case SettingsHeaderStyle.root:
+      case AppPageHeaderStyle.root:
         return topInset + spacing.lg;
-      case SettingsHeaderStyle.nested:
-      case SettingsHeaderStyle.editor:
+      case AppPageHeaderStyle.nested:
+      case AppPageHeaderStyle.editor:
         return topInset + spacing.md;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
+    final colors = context.appThemeSpec;
+    final isDarkTheme = colors.brightness == Brightness.dark;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -86,8 +90,8 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
                   ),
                 ),
               ),
-              const _SettingsTopOverlayVeil(),
-              _SettingsFloatingHeader(
+              const _PageTopOverlayVeil(),
+              _PageFloatingHeader(
                 title: title,
                 headerStatus: headerStatus,
                 leading: leading,
@@ -101,12 +105,12 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
     );
   }
 
-  static double _topGapForStyle(SettingsHeaderStyle headerStyle) {
+  static double _topGapForStyle(AppPageHeaderStyle headerStyle) {
     switch (headerStyle) {
-      case SettingsHeaderStyle.root:
+      case AppPageHeaderStyle.root:
         return 10;
-      case SettingsHeaderStyle.nested:
-      case SettingsHeaderStyle.editor:
+      case AppPageHeaderStyle.nested:
+      case AppPageHeaderStyle.editor:
         return 8;
     }
   }
@@ -115,7 +119,7 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
     if (bodyPadding != null) {
       return bodyPadding!;
     }
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
+    final spacing = context.appThemeSpec.core.spacing;
     final topInset = MediaQuery.paddingOf(context).top +
         headerHeight +
         _topGapForStyle(headerStyle);
@@ -128,17 +132,16 @@ class ImmersiveSettingsScaffold extends StatelessWidget {
   }
 }
 
-class _SettingsTopOverlayVeil extends StatelessWidget {
-  const _SettingsTopOverlayVeil();
+class _PageTopOverlayVeil extends StatelessWidget {
+  const _PageTopOverlayVeil();
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final colors = context.appThemeSpec;
     final topPadding = MediaQuery.paddingOf(context).top;
-    final totalHeight =
-        topPadding + ImmersiveSettingsScaffold._headerRegionHeight;
+    final totalHeight = topPadding + AppPageScaffold._headerRegionHeight;
     final headerBottomFraction =
-        ((topPadding + ImmersiveSettingsScaffold.headerHeight) / totalHeight)
+        ((topPadding + AppPageScaffold.headerHeight) / totalHeight)
             .clamp(0.0, 1.0);
 
     return IgnorePointer(
@@ -160,8 +163,7 @@ class _SettingsTopOverlayVeil extends StatelessWidget {
               stops: [
                 0,
                 headerBottomFraction * 0.55,
-                (topPadding + ImmersiveSettingsScaffold.headerHeight + 6) /
-                    totalHeight,
+                (topPadding + AppPageScaffold.headerHeight + 6) / totalHeight,
                 1,
               ],
             ),
@@ -172,8 +174,8 @@ class _SettingsTopOverlayVeil extends StatelessWidget {
   }
 }
 
-class _SettingsFloatingHeader extends StatelessWidget {
-  const _SettingsFloatingHeader({
+class _PageFloatingHeader extends StatelessWidget {
+  const _PageFloatingHeader({
     required this.title,
     required this.headerStatus,
     required this.leading,
@@ -189,23 +191,20 @@ class _SettingsFloatingHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final spacing = Theme.of(context).extension<AppSpacing>()!;
-    final colors = Theme.of(context).extension<AppThemeSpec>()!;
+    final spec = context.appThemeSpec;
+    final spacing = spec.core.spacing;
     final resolvedLeading = leading ??
         AppToolbarButton(
           tooltip: '返回',
           onPressed: () => Navigator.maybePop(context),
-          icon: Icons.arrow_back_rounded,
+          icon: LucideIcons.arrowLeft,
         );
     final heading = headerStatus ??
         Text(
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: colors.primaryText,
-              ),
+          style: context.uiText(AppTextRole.sectionTitle),
         );
 
     return SafeArea(
@@ -219,7 +218,7 @@ class _SettingsFloatingHeader extends StatelessWidget {
         ),
         child: SizedBox(
           key: const ValueKey('settings-floating-header'),
-          height: ImmersiveSettingsScaffold.headerHeight,
+          height: AppPageScaffold.headerHeight,
           child: Stack(
             alignment: Alignment.center,
             children: [
@@ -255,8 +254,8 @@ class _HeaderSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 56,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 56),
       child: Align(
         alignment: alignment,
         child: child ?? const SizedBox.shrink(),

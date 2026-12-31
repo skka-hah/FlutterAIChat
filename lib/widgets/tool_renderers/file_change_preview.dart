@@ -403,7 +403,7 @@ class _PreviewDivider extends StatelessWidget {
         '...',
         style: AppTypography.codeStyle(
           color: colors.secondaryText,
-          fontSize: 11.5,
+          fontSize: 12,
           height: 1.4,
         ),
       ),

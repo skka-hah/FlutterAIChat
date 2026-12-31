@@ -77,7 +77,7 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
       core: AppCoreTokens(
         typography: const AppTypographyTokens(
           uiFontFamily: 'AnthropicSans',
-          documentFontFamily: 'SourceSerif4',
+          documentFontFamily: AppTypography.uiFontFamily,
           codeFontFamily: 'JetBrainsMono',
           documentPackagedCjkFamily: AppTypography.documentPackagedCjkFamily,
           documentFontFallback: AppTypography.documentFontFallback,
@@ -158,7 +158,7 @@ class AppThemeSpec extends ThemeExtension<AppThemeSpec> {
       core: AppCoreTokens(
         typography: const AppTypographyTokens(
           uiFontFamily: 'AnthropicSans',
-          documentFontFamily: 'SourceSerif4',
+          documentFontFamily: AppTypography.uiFontFamily,
           codeFontFamily: 'JetBrainsMono',
           documentPackagedCjkFamily: AppTypography.documentPackagedCjkFamily,
           documentFontFallback: AppTypography.documentFontFallback,

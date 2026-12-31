@@ -6,6 +6,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'tool_inline_step_row.dart';
 import '../animations/action_mark.dart';
@@ -101,7 +102,7 @@ class ToolWorkflowCard extends StatelessWidget {
                                     presentation.title,
                                     style: TextStyle(
                                       color: colors.primaryText,
-                                      fontSize: 12.5,
+                                      fontSize: 13,
                                       fontWeight: FontWeight.w700,
                                       height: 1.3,
                                     ),
@@ -125,7 +126,7 @@ class ToolWorkflowCard extends StatelessWidget {
                                   : TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: colors.secondaryText,
-                                fontSize: 11.5,
+                                fontSize: 12,
                                 height: 1.42,
                               ),
                             ),
@@ -181,10 +182,10 @@ class ToolWorkflowCard extends StatelessWidget {
   IconData? _statusIcon(ToolWorkflowStepStatus status) {
     switch (status) {
       case ToolWorkflowStepStatus.completed:
-        return Icons.check_rounded;
+        return LucideIcons.check;
       case ToolWorkflowStepStatus.failed:
       case ToolWorkflowStepStatus.cancelled:
-        return Icons.error_outline_rounded;
+        return LucideIcons.circleAlert;
       case ToolWorkflowStepStatus.awaitingConfirmation:
       case ToolWorkflowStepStatus.running:
       case ToolWorkflowStepStatus.proposed:

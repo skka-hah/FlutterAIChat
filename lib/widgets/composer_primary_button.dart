@@ -4,6 +4,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'shared/app_animated_icon.dart';
 import 'shared/app_chat_icons.dart';
+import 'shared/app_icon.dart';
 import 'shared/app_press_feedback.dart';
 
 /// The composer's fixed hit target and its send / stop transition.
@@ -72,10 +73,11 @@ class ComposerPrimaryButton extends StatelessWidget {
               child: AppAnimatedIcon(
                 value: primary,
                 size: primary.size,
-                child: Icon(primary.icon,
+                child: AppIcon(primary.icon,
                     key: ValueKey(showStop ? 'chat-input-stop-icon' : '发送消息'),
                     color: colors.semantic.text.inverse,
-                    size: primary.size),
+                    size: primary.size,
+                    optical: primary.optical),
               ),
             ),
           ),

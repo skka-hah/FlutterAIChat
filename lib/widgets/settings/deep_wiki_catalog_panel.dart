@@ -1,14 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
+import '../shared/app_icon.dart';
 import '../shared/app_item.dart';
+import '../shared/app_page_scaffold.dart';
 import '../shared/app_status_indicator.dart';
 import '../shared/app_surface.dart';
-import 'immersive_settings_scaffold.dart';
 
 const _purpose = '查询公开 GitHub 仓库的文档目录。';
 const _detailPurpose = '查询公开仓库的文档目录';
@@ -105,9 +107,9 @@ class _DeepWikiDetailPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final spacing = spec.core.spacing;
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: 'DeepWiki',
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       body: ListenableBuilder(
         listenable: connection,
         builder: (context, _) => ListView(
@@ -265,8 +267,11 @@ class _DeepWikiEmblem extends StatelessWidget {
               : Color.alphaBlend(color.withValues(alpha: .09), spec.paper),
           borderRadius: BorderRadius.circular(spec.core.radius.lg),
         ),
-        child: Icon(Icons.menu_book_outlined,
-            size: prominent ? 24 : 21, color: prominent ? spec.paper : color),
+        child: Center(
+          child: AppIcon(LucideIcons.bookOpen,
+              size: prominent ? AppIconSize.xl : AppIconSize.lg,
+              color: prominent ? spec.paper : color),
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Document-style semantic callout rendered from Markdown `[!TYPE]` blocks.
 class MarkdownCalloutBlock extends StatelessWidget {
@@ -35,7 +36,7 @@ class MarkdownCalloutBlock extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: tone.backgroundColor,
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: BorderRadius.circular(8),
           border: Border(
             left: BorderSide(
               color: tone.accentColor,
@@ -62,7 +63,7 @@ class MarkdownCalloutBlock extends StatelessWidget {
                     style: AppTypography.uiStyle(
                       context: context,
                       color: tone.headerColor,
-                      fontSize: 11.5,
+                      fontSize: 12,
                       height: 1.15,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0,
@@ -152,7 +153,7 @@ class _CalloutTone {
           headerColor: mix(colors.workflowSuccess, isDark ? 0.9 : 0.78),
           titleColor: titleColor,
           bodyColor: bodyColor,
-          icon: Icons.tips_and_updates_outlined,
+          icon: LucideIcons.lightbulb,
         );
       case 'WARNING':
         return _CalloutTone(
@@ -162,7 +163,7 @@ class _CalloutTone {
           headerColor: mix(colors.workflowWarning, isDark ? 0.92 : 0.82),
           titleColor: titleColor,
           bodyColor: bodyColor,
-          icon: Icons.warning_amber_rounded,
+          icon: LucideIcons.triangleAlert,
         );
       case 'RESULT':
         return _CalloutTone(
@@ -171,7 +172,7 @@ class _CalloutTone {
           headerColor: mix(colors.workflowSuccess, isDark ? 0.92 : 0.8),
           titleColor: titleColor,
           bodyColor: bodyColor,
-          icon: Icons.check_circle_outline,
+          icon: LucideIcons.circleCheck,
         );
       case 'SOURCES':
         return _CalloutTone(
@@ -180,7 +181,7 @@ class _CalloutTone {
           headerColor: mix(colors.secondaryText, isDark ? 0.78 : 0.68),
           titleColor: titleColor,
           bodyColor: bodyColor,
-          icon: Icons.link_outlined,
+          icon: LucideIcons.link,
         );
       case 'NOTE':
       case 'CALLOUT':
@@ -191,7 +192,7 @@ class _CalloutTone {
           headerColor: mix(neutralAccent, isDark ? 0.86 : 0.72),
           titleColor: titleColor,
           bodyColor: bodyColor,
-          icon: Icons.info_outline,
+          icon: LucideIcons.info,
         );
     }
   }

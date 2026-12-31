@@ -16,6 +16,7 @@ import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/route_constant.dart';
@@ -38,6 +39,7 @@ import 'composer_voice_button.dart';
 import 'interaction/pending_decisions.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_chat_icons.dart';
+import 'shared/app_icon.dart';
 
 class ChatInput extends ConsumerStatefulWidget {
   const ChatInput({super.key});
@@ -974,8 +976,9 @@ class _ChatInputState extends ConsumerState<ChatInput>
                   constraints:
                       const BoxConstraints.tightFor(width: 44, height: 44),
                   padding: EdgeInsets.zero,
-                  icon: Icon(AppChatIcon.attach.icon,
+                  icon: AppIcon(AppChatIcon.attach.icon,
                       size: AppChatIcon.attach.size,
+                      optical: AppChatIcon.attach.optical,
                       color: importingDocument
                           ? colors.secondaryText
                           : colors.primaryText))),
@@ -1478,7 +1481,7 @@ class _CommandChip extends StatelessWidget {
                 child: SizedBox.square(
                   dimension: 20,
                   child: Icon(
-                    Icons.close_rounded,
+                    LucideIcons.x,
                     size: 14,
                     color: colors.secondaryText,
                   ),

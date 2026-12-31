@@ -2,13 +2,15 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/settings/settings_activity.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
-import 'package:ai_chat/widgets/settings/settings_summary_group.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
 import 'package:ai_chat/widgets/shared/app_fields.dart';
+import 'package:ai_chat/widgets/shared/app_icon.dart';
+import 'package:ai_chat/widgets/shared/app_section_group.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'dsh_connection_providers.dart';
 import 'dsh_settings_controller.dart';
@@ -23,18 +25,29 @@ class DshSettings extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(_statusProvider);
     final useDsh = status.verified && ref.watch(dshDefaultForNewChatsProvider);
-    return SettingsSummaryGroup(
+    final gap = context.appThemeSpec.core.spacing;
+    final showWorking = status.working && ModalRoute.isCurrentOf(context) == true;
+    return AppSectionGroup(
       title: 'Agent 后端',
       children: [
-        SettingsRow(
+        AppSettingsRow(
           key: const ValueKey('agent-backend-settings'),
           title: '新对话默认使用',
-          subtitle: status.summary,
-          leading: status.working && ModalRoute.isCurrentOf(context) == true
-              ? _working
-              : const Icon(Icons.hub_outlined),
-          trailing:
-              Text(useDsh ? 'DSH' : '本地 Agent', style: context.uiType(13)),
+          description: status.summary,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: gap.xs,
+            children: [
+              if (showWorking) _working,
+              Flexible(
+                child: Text(
+                  useDsh ? 'DSH' : '本地 Agent',
+                  style: context.uiText(AppTextRole.caption,
+                      color: context.appThemeSpec.secondaryText),
+                ),
+              ),
+            ],
+          ),
           onTap: () => showAppBottomSheet<void>(
             context: context,
             title: 'Agent 后端',

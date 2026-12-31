@@ -1,17 +1,17 @@
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/settings/settings_group_section.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
-import 'package:ai_chat/widgets/settings/settings_segmented_control.dart';
+import 'package:ai_chat/widgets/shared/app_choice_group.dart';
+import 'package:ai_chat/widgets/shared/app_section_group.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('settings group section renders title and child', (tester) async {
+  testWidgets('section group renders title and child', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
         home: const Scaffold(
-          body: SettingsGroupSection(
+          body: AppSectionGroup(
             title: '工具设置',
             child: Text('内容'),
           ),
@@ -28,7 +28,7 @@ void main() {
       MaterialApp(
         theme: AppTheme.light(),
         home: const Scaffold(
-          body: SettingsRow(
+          body: AppSettingsRow(
             title: '深色模式',
             trailing: Switch(value: true, onChanged: null),
           ),
@@ -40,7 +40,7 @@ void main() {
     expect(find.byType(Switch), findsOneWidget);
   });
 
-  testWidgets('segmented control highlights selected option', (tester) async {
+  testWidgets('choice group highlights selected option', (tester) async {
     var current = 'balanced';
 
     await tester.pumpWidget(
@@ -49,7 +49,7 @@ void main() {
         home: Scaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
-              return SettingsSegmentedControl<String>(
+              return AppChoiceGroup<String>(
                 value: current,
                 options: const {
                   'conservative': '保守',

@@ -1,10 +1,12 @@
 import 'package:ai_chat/models/debug/debug_test_case.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
+import 'package:ai_chat/widgets/shared/app_icon.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
 import 'package:ai_chat/widgets/shared/app_toolbar_button.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Search sample prompts and insert one into the draft without sending.
 class DebugTestCaseSheet extends StatefulWidget {
@@ -63,7 +65,7 @@ class _DebugTestCaseSheetState extends State<DebugTestCaseSheet> {
               AppToolbarButton(
                 buttonKey: const ValueKey('debug-idle-status-button'),
                 tooltip: '显示测试状态',
-                icon: Icons.visibility_outlined,
+                icon: LucideIcons.eye,
                 secondary: true,
                 onPressed: widget.onShowIdleStatus,
               ),
@@ -71,7 +73,7 @@ class _DebugTestCaseSheetState extends State<DebugTestCaseSheet> {
               AppToolbarButton(
                 buttonKey: const ValueKey('debug-clear-idle-status-button'),
                 tooltip: '清除测试状态',
-                icon: Icons.visibility_off_outlined,
+                icon: LucideIcons.eyeOff,
                 secondary: true,
                 onPressed: widget.onClearIdleStatus,
               ),
@@ -91,13 +93,15 @@ class _DebugTestCaseSheetState extends State<DebugTestCaseSheet> {
                     decoration: InputDecoration(
                       hintText: '搜索案例或提示词',
                       hintMaxLines: 1,
-                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      prefixIcon: const AppIcon(LucideIcons.search,
+                          size: AppIconSize.sm),
                       suffixIcon: _search.text.isEmpty
                           ? null
                           : IconButton(
                               tooltip: '清空搜索',
                               onPressed: () => setState(_search.clear),
-                              icon: const Icon(Icons.close_rounded, size: 17),
+                              icon: const AppIcon(LucideIcons.x,
+                                  size: AppIconSize.sm),
                             ),
                     ),
                   ),
@@ -127,17 +131,20 @@ class _DebugTestCaseSheetState extends State<DebugTestCaseSheet> {
                   Material(
                     color: spec.structuredSurface.withValues(alpha: .65),
                     borderRadius: BorderRadius.circular(spec.core.radius.lg),
-                    child: Column(children: [
-                      for (final item in cases)
-                        SettingsRow(
-                          key: ValueKey('debug-test-case-${item.id}'),
-                          title: item.title,
-                          subtitle: item.summary,
-                          trailing: const SizedBox.shrink(),
-                          disclosureIcon: Icons.north_west_rounded,
-                          onTap: () => widget.onSelected(item),
-                        ),
-                    ]),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: gap.lg, vertical: gap.xs),
+                      child: Column(children: [
+                        for (final item in cases)
+                          AppSettingsRow(
+                            key: ValueKey('debug-test-case-${item.id}'),
+                            title: item.title,
+                            description: item.summary,
+                            disclosureIcon: LucideIcons.arrowUpLeft,
+                            onTap: () => widget.onSelected(item),
+                          ),
+                      ]),
+                    ),
                   ),
                 ],
               ],

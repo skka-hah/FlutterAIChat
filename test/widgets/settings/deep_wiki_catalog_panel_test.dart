@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/settings/deep_wiki_catalog_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 Finder _key(String value) => find.byKey(ValueKey(value));
 
@@ -36,8 +37,8 @@ void main() {
     expect(connectCount, 0);
     await _openDetail(tester);
     expect(find.text('DeepWiki'), findsNWidgets(2));
-    expect(find.byIcon(Icons.menu_book_outlined), findsOneWidget);
-    final emblem = tester.getRect(find.byIcon(Icons.menu_book_outlined));
+    expect(find.byIcon(LucideIcons.bookOpen), findsOneWidget);
+    final emblem = tester.getRect(find.byIcon(LucideIcons.bookOpen));
     final purpose = tester.getRect(find.text('查询公开仓库的文档目录'));
     final state = tester.getRect(find.text('未连接'));
     expect(emblem.right, lessThan(purpose.left));

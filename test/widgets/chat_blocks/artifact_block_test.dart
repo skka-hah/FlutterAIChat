@@ -18,6 +18,7 @@ import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -432,7 +433,7 @@ void main() {
             .enableInternalScroll,
         isTrue);
 
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(ArtifactPreviewSurface)), same(preview));
   });
@@ -687,7 +688,7 @@ void main() {
         theme: theme,
       ));
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.view_in_ar_rounded), findsOneWidget);
+      expect(find.byIcon(LucideIcons.box), findsOneWidget);
       expect(find.text('3D'), findsOneWidget);
       expect(find.text('React'), findsOneWidget);
       expect(find.text('沉浸'), findsOneWidget);
@@ -700,7 +701,7 @@ void main() {
       theme: AppTheme.light(),
     ));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.play_circle_outline_rounded), findsOneWidget);
+    expect(find.byIcon(LucideIcons.circlePlay), findsOneWidget);
     expect(find.text('沉浸'), findsOneWidget);
     expect(find.text('3D'), findsNothing);
     expect(find.text('React'), findsNothing);
@@ -712,7 +713,7 @@ void main() {
       theme: AppTheme.light(),
     ));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.widgets_outlined), findsOneWidget);
+    expect(find.byIcon(LucideIcons.layoutGrid), findsOneWidget);
     expect(find.text('3D'), findsNothing);
     expect(find.text('React'), findsNothing);
     expect(find.text('沉浸'), findsNothing);

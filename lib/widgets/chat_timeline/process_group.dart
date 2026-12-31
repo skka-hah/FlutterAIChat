@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/chat/active_turn_status_presentation.dart';
@@ -121,7 +122,7 @@ class ProcessGroup extends ConsumerWidget {
                 turns: expanded ? .25 : 0,
                 duration: context.motionDuration(motion.standard),
                 curve: motion.easeOut,
-                child: Icon(Icons.chevron_right_rounded,
+                child: Icon(LucideIcons.chevronRight,
                     size: 17, color: spec.secondaryText),
               ),
             ]),

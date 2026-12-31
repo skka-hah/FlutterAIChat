@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/llm/llm_provider_config.dart';
@@ -365,8 +366,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                         SizedBox(width: gap.xs),
                         Icon(
                             showModels
-                                ? Icons.keyboard_arrow_down_rounded
-                                : Icons.keyboard_arrow_up_rounded,
+                                ? LucideIcons.chevronDown
+                                : LucideIcons.chevronUp,
                             size: 16,
                             color: colors.secondaryText),
                       ]),

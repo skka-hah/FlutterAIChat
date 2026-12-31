@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/skill/bundled_skill.dart';
 import '../services/skills/skill_installer_service.dart';
@@ -7,10 +8,10 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../theme/app_typography.dart';
 import '../widgets/animations/action_mark.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_row.dart';
 import '../widgets/settings/skill_catalog_emblem.dart';
 import '../widgets/shared/app_compact_switch.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_settings_row.dart';
 import '../widgets/shared/app_surface.dart';
 import '../widgets/shared/app_toolbar_button.dart';
 
@@ -127,9 +128,9 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
       _ when skill.preinstalled => '此 Skill 由应用管理。',
       _ => '安装后，在聊天输入命令并接着写下任务。',
     };
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: skill.title,
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       body: SafeArea(
         top: false,
         child: ListView(
@@ -212,7 +213,7 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
                             if (_enabled)
                               AppToolbarButton(
                                   tooltip: '复制调用命令',
-                                  icon: Icons.content_copy_rounded,
+                                  icon: LucideIcons.copy,
                                   onPressed: _copyCommand)
                             else if (_installation ==
                                 BundledSkillInstallState.installed)
@@ -294,10 +295,8 @@ class _SkillCatalogDetailPageState extends State<SkillCatalogDetailPage> {
               ? Padding(
                   padding: EdgeInsets.all(spacing.md),
                   child: Text(_enabled ? '已启用' : '已停用'))
-              : SettingsRow.toggle(
+              : AppSettingsRow.toggle(
                   title: _enabled ? '已启用' : '已停用',
-                  leading: const ActionMark(
-                      glyph: ActionGlyph.skill, running: false),
                   trailing: AppCompactSwitch(
                       key: const ValueKey('skill-catalog-enabled'),
                       value: _enabled,

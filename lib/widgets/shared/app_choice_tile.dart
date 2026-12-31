@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 
 /// A choice with optional supporting detail and a stable selection marker.
@@ -41,15 +43,15 @@ class AppChoiceTile extends StatelessWidget {
         compact ? colors.core.radius.md : colors.core.radius.lg);
     final marker = multiSelect
         ? selected
-            ? Icons.check_box_rounded
-            : Icons.check_box_outline_blank_rounded
+            ? LucideIcons.squareCheck
+            : LucideIcons.square
         : compact
             ? selected
-                ? Icons.check_rounded
+                ? LucideIcons.check
                 : null
             : selected
-                ? Icons.check_circle_rounded
-                : Icons.circle_outlined;
+                ? LucideIcons.circleCheck
+                : LucideIcons.circle;
     final titleText = Text(title,
         style: context.uiType(15,
             weight: compact && !selected ? FontWeight.w500 : FontWeight.w600));
@@ -110,13 +112,16 @@ class AppChoiceTile extends StatelessWidget {
                     ),
                   ),
                   SizedBox(width: gap.md),
-                  Icon(
-                    marker,
-                    color: selected
-                        ? colors.workflowRunning
-                        : colors.semantic.interaction.border,
-                    size: 18,
-                  ),
+                  if (marker != null)
+                    AppIcon(
+                      marker,
+                      color: selected
+                          ? colors.semantic.interaction.focus
+                          : colors.semantic.interaction.border,
+                      size: AppIconSize.md,
+                    )
+                  else
+                    const SizedBox.square(dimension: AppIconSize.md),
                 ],
               ),
             ),

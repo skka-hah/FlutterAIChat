@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/shared/app_animated_icon.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_icon.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:flutter/material.dart';
 
@@ -13,7 +14,8 @@ class AnswerActionButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.copied = false,
-    this.iconSize = 18,
+    this.iconSize = AppIconSize.md,
+    this.optical,
     this.selected = false,
     this.activeGlyph,
   });
@@ -30,6 +32,7 @@ class AnswerActionButton extends StatelessWidget {
           tooltip: tooltip ?? action.label,
           icon: action.icon,
           iconSize: action.size,
+          optical: action.optical,
           copied: action == AppChatIcon.copied,
           activeGlyph: activeGlyph,
           onPressed: onPressed,
@@ -39,6 +42,7 @@ class AnswerActionButton extends StatelessWidget {
   final String tooltip;
   final IconData icon;
   final double iconSize;
+  final AppIconOptical? optical;
   final VoidCallback? onPressed;
   final bool copied;
 
@@ -73,7 +77,8 @@ class AnswerActionButton extends StatelessWidget {
           size: iconSize,
           child: activeGlyph != null
               ? ActionMark(glyph: activeGlyph!, running: true, size: iconSize)
-              : Icon(icon, key: ValueKey(icon), size: iconSize),
+              : AppIcon(icon,
+                  key: ValueKey(icon), size: iconSize, optical: optical),
         ),
       ),
     );

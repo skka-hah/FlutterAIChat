@@ -150,7 +150,8 @@ void main() {
     ]) {
       final icons = find.byIcon(action.icon);
       expect(icons, findsNWidgets(action == AppChatIcon.expand ? 1 : 3));
-      expect(tester.widget<Icon>(icons.first).size, action.size);
+      expect(tester.widget<Icon>(icons.first).size,
+          closeTo(action.opticalSize, 0.01));
     }
     expect(tester.getSize(find.byTooltip('撤回追加').first), const Size.square(44));
     final first = find.text('第 3 条 第二行');

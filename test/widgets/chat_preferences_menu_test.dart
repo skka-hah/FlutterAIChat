@@ -7,6 +7,7 @@ import 'package:ai_chat/widgets/settings/chat_preferences_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _screen = Size(320, 760);
@@ -153,12 +154,12 @@ Future<void> _openMenu(
 void _expectSelected(WidgetTester tester,
     {required Finder selected, required String label, required Finder other}) {
   final selection =
-      find.descendant(of: selected, matching: find.byIcon(Icons.check_rounded));
+      find.descendant(of: selected, matching: find.byIcon(LucideIcons.check));
   final text = find.descendant(of: selected, matching: find.text(label));
   expect(tester.getRect(selection).left,
       greaterThanOrEqualTo(tester.getRect(text).right));
   expect(tester.getSemantics(selected).flagsCollection.isSelected, isTrue);
-  expect(find.descendant(of: other, matching: find.byIcon(Icons.check_rounded)),
+  expect(find.descendant(of: other, matching: find.byIcon(LucideIcons.check)),
       findsNothing);
 }
 

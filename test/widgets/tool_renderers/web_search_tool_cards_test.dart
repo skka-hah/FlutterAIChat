@@ -12,6 +12,7 @@ import 'package:ai_chat/widgets/tool_renderers/web_search_tool_workflow_card.dar
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   group('image_search tool cards', () {
@@ -179,7 +180,7 @@ void main() {
       expect(tester.getSize(row).height, greaterThanOrEqualTo(44));
       expect(find.text('完成'), findsNothing);
       expect(
-          tester.widget<Icon>(find.byIcon(Icons.check_rounded)).semanticLabel,
+          tester.widget<Icon>(find.byIcon(LucideIcons.check)).semanticLabel,
           '完成');
       await tester.tap(find.textContaining('南京'));
       await tester.pumpAndSettle();

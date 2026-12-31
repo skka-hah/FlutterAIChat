@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -180,7 +181,7 @@ class _PhotoSheetState extends State<_PhotoSheet> {
                   tooltip: '设置',
                   onPressed: () =>
                       finish(const _Choice(action: ComposerAction.settings)),
-                  icon: const Icon(Icons.tune_rounded, size: 19)),
+                  icon: const Icon(LucideIcons.slidersHorizontal, size: 19)),
               const AppSheetCloseButton(),
             ],
           ]),
@@ -190,8 +191,8 @@ class _PhotoSheetState extends State<_PhotoSheet> {
               if (alternate != null)
                 AppActionTile(
                     icon: alternate == ComposerAction.steer
-                        ? Icons.vertical_align_top_rounded
-                        : Icons.playlist_add_rounded,
+                        ? LucideIcons.arrowUpToLine
+                        : LucideIcons.listPlus,
                     label: alternate == ComposerAction.steer
                         ? '这次立即引导'
                         : '这次排到下一轮',
@@ -199,7 +200,7 @@ class _PhotoSheetState extends State<_PhotoSheet> {
                     onPressed: () => finish(_Choice(action: alternate))),
               if (widget.allowStop)
                 AppActionTile(
-                    icon: Icons.stop_circle_outlined,
+                    icon: LucideIcons.circleStop,
                     label: '停止回答，保留草稿',
                     onPressed: () =>
                         finish(const _Choice(action: ComposerAction.stop))),
@@ -259,7 +260,7 @@ class _PhotoSheetState extends State<_PhotoSheet> {
                             Text('在这里直接选取最近照片', style: context.captionStyle),
                           ])),
                       SizedBox(width: gap.sm),
-                      Icon(Icons.chevron_right_rounded,
+                      Icon(LucideIcons.chevronRight,
                           color: spec.secondaryText, size: 18),
                     ]),
                   ),
@@ -270,16 +271,16 @@ class _PhotoSheetState extends State<_PhotoSheet> {
                 (photos == null && !_denied))
               SizedBox(height: gap.sm),
             AppActionGroup(children: [
-              action('拍照', Icons.photo_camera_outlined,
+              action('拍照', LucideIcons.camera,
                   const _Choice(camera: true)),
-              action('相册', Icons.photo_library_outlined, const _Choice()),
-              action('文档', Icons.description_outlined,
+              action('相册', LucideIcons.images, const _Choice()),
+              action('文档', LucideIcons.fileText,
                   const _Choice(method: 'pick')),
-              action('粘贴', Icons.content_paste_rounded,
+              action('粘贴', LucideIcons.clipboardPaste,
                   const _Choice(method: 'paste')),
             ]),
           ] else if (widget.canAttach)
-            action('添加附件', Icons.attach_file_rounded, const _Choice()),
+            action('添加附件', LucideIcons.paperclip, const _Choice()),
         ]));
   }
 }
@@ -398,11 +399,11 @@ class _RecentThumbState extends State<_RecentThumb> {
             frameBuilder: (_, image, frame, __) =>
                 frame == null ? const ImageLoadingMark() : image,
             errorBuilder: (_, __, ___) =>
-                const Icon(Icons.broken_image_outlined),
+                const Icon(LucideIcons.imageOff),
           );
         }
         return result.connectionState == ConnectionState.done
-            ? const Icon(Icons.broken_image_outlined)
+            ? const Icon(LucideIcons.imageOff)
             : const ImageLoadingMark();
       });
 }

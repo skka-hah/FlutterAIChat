@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 
 /// Shared height presets for modal bottom sheets in the app.
@@ -82,7 +84,8 @@ class AppSheetCloseButton extends StatelessWidget {
             shape: BoxShape.circle,
             color: spec.userBubbleSurface,
           ),
-          child: Icon(Icons.close_rounded, size: 18, color: spec.primaryText),
+          child: AppIcon(LucideIcons.x,
+              size: AppIconSize.sm, color: spec.primaryText),
         ),
       ),
     );

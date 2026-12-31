@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
@@ -125,7 +126,7 @@ class _ThemeOption extends StatelessWidget {
                                     weight: FontWeight.w500)),
                           ),
                           if (selected)
-                            Icon(Icons.check_circle_rounded,
+                            Icon(LucideIcons.circleCheck,
                                 color: theme.workflowRunning, size: 17),
                         ]),
                       ],

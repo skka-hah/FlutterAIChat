@@ -15,10 +15,10 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/chat_blocks/tool_inline_step_row.dart';
 import 'package:ai_chat/widgets/chat_follow_up_strip.dart';
 import 'package:ai_chat/widgets/context_window/context_window_bottom_sheet.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
-import 'package:ai_chat/widgets/settings/settings_summary_group.dart';
-import 'package:ai_chat/widgets/settings/settings_value_badge.dart';
 import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
+import 'package:ai_chat/widgets/shared/app_section_group.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
+import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,39 +196,36 @@ Widget _buildToolInlineStepsShowcase() {
 }
 
 Widget _buildSettingsSummaryShowcase() {
-  return SettingsSummaryGroup(
+  return AppSectionGroup(
     title: '模型与对话',
-    headerTrailing: const SettingsValueBadge(
+    headerTrailing: const AppBadge(
       label: '已就绪',
-      tone: SettingsValueBadgeTone.success,
+      tone: AppBadgeTone.success,
     ),
     children: [
-      SettingsRow(
+      AppSettingsRow(
         title: '默认对话模型',
-        subtitle: '自动同步主对话与辅助总结能力',
-        leading: const Icon(Icons.auto_awesome_outlined),
-        trailing: const SettingsValueBadge(
+        description: '自动同步主对话与辅助总结能力',
+        trailing: const AppBadge(
           label: 'Claude Sonnet 4',
-          tone: SettingsValueBadgeTone.active,
+          tone: AppBadgeTone.active,
         ),
         onTap: () {},
       ),
-      SettingsRow.toggle(
+      AppSettingsRow.toggle(
         title: '自动生成对话标题',
-        subtitle: '首轮完成后使用侧模型提炼简短标题',
-        leading: const Icon(Icons.short_text_rounded),
+        description: '首轮完成后使用侧模型提炼简短标题',
         trailing: AppCompactSwitch(
           value: true,
           onChanged: (_) {},
         ),
       ),
-      const SettingsRow(
+      const AppSettingsRow(
         title: '上下文安全余量',
-        subtitle: '达到阈值后自动压缩较早历史',
-        leading: Icon(Icons.data_usage_rounded),
-        trailing: SettingsValueBadge(
+        description: '达到阈值后自动压缩较早历史',
+        trailing: AppBadge(
           label: '68% 触发',
-          tone: SettingsValueBadgeTone.neutral,
+          tone: AppBadgeTone.neutral,
         ),
       ),
     ],

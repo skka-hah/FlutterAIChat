@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../chat_blocks/answer_action_button.dart';
 import '../shared/app_chat_icons.dart';
@@ -54,7 +55,7 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
             child: TechnicalContentLabel(text: widget.language.toUpperCase()),
           ),
           AnswerActionButton(
-            icon: _autoLineBreak ? Icons.wrap_text : Icons.wrap_text_outlined,
+            icon: _autoLineBreak ? LucideIcons.wrapText : LucideIcons.wrapText,
             tooltip: _autoLineBreak ? '关闭自动换行' : '开启自动换行',
             selected: _autoLineBreak,
             onPressed: () => setState(() => _autoLineBreak = !_autoLineBreak),
@@ -115,7 +116,7 @@ class CodeSegmentWidget extends StatelessWidget {
             .extension<AppThemeSpec>()!
             .toolWorkflowSurface
             .withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         code,

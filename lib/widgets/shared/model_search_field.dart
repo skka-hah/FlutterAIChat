@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/llm/llm_provider_model.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 
 /// Show inline search for catalogs longer than a short phone list.
 const modelSearchThreshold = 8;
@@ -95,7 +97,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
         prefixIconConstraints:
             const BoxConstraints.tightFor(width: 44, height: 44),
         prefixIcon:
-            Icon(Icons.search_rounded, size: 18, color: spec.secondaryText),
+            AppIcon(LucideIcons.search, size: AppIconSize.sm, color: spec.secondaryText),
         suffixIconConstraints:
             const BoxConstraints.tightFor(width: 44, height: 44),
         suffixIcon: ValueListenableBuilder(
@@ -105,7 +107,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
               : IconButton(
                   key: widget.clearKey,
                   tooltip: '清除搜索',
-                  icon: const Icon(Icons.close_rounded, size: 17),
+                  icon: const AppIcon(LucideIcons.x, size: AppIconSize.sm),
                   onPressed: () {
                     controller.clear();
                     widget.onChanged('');

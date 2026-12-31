@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
@@ -21,13 +22,13 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/shared/model_search_field.dart';
 import '../widgets/shared/app_async_button.dart';
 import '../widgets/shared/app_status_indicator.dart';
-import '../widgets/settings/settings_row.dart';
 import '../widgets/shared/app_compact_switch.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/shared/app_fields.dart';
-import '../widgets/settings/settings_group_section.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_section_group.dart';
+import '../widgets/shared/app_settings_row.dart';
 
 class ProviderFormPage extends StatefulWidget {
   final LlmProviderConfig? initialProvider;
@@ -963,21 +964,21 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   Widget _imageModelForm(LlmProviderConfig provider, AppSpacing spacing) {
     final row = _editing;
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: _savedImageModelId == null ? '添加生图模型' : '编辑生图模型',
-      headerStyle: SettingsHeaderStyle.editor,
+      headerStyle: AppPageHeaderStyle.editor,
       bodyPadding: EdgeInsets.zero,
       body: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           spacing.lg,
-          ImmersiveSettingsScaffold.contentStartPadding(context,
-              headerStyle: SettingsHeaderStyle.editor),
+          AppPageScaffold.contentStartPadding(context,
+              headerStyle: AppPageHeaderStyle.editor),
           spacing.lg,
           spacing.lg + MediaQuery.paddingOf(context).bottom,
         ),
         child: Form(
           key: _formKey,
-          child: SettingsGroupSection(
+          child: AppSectionGroup(
             title: provider.name,
             child: row == null
                 ? const Text('模型已从供应商目录移除。')
@@ -1012,21 +1013,21 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
         .where((model) => model.id == provider.sideModelId)
         .firstOrNull;
 
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: widget.imageModelOnly
           ? '新增生图供应商'
           : (_isEdit ? '编辑 Provider' : '新增 Provider'),
       headerStatus: _refreshStatus,
-      headerStyle: SettingsHeaderStyle.editor,
+      headerStyle: AppPageHeaderStyle.editor,
       bodyPadding: EdgeInsets.zero,
       body: Form(
         key: _formKey,
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             spacing.lg,
-            ImmersiveSettingsScaffold.contentStartPadding(
+            AppPageScaffold.contentStartPadding(
               context,
-              headerStyle: SettingsHeaderStyle.editor,
+              headerStyle: AppPageHeaderStyle.editor,
             ),
             spacing.lg,
             spacing.lg + MediaQuery.paddingOf(context).bottom,
@@ -1034,7 +1035,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SettingsGroupSection(
+              AppSectionGroup(
                 title: '连接与鉴权',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1121,7 +1122,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
                 ),
               ),
               SizedBox(height: spacing.lg),
-              SettingsGroupSection(
+              AppSectionGroup(
                 title: '模型目录',
                 summary: widget.imageModelOnly
                     ? null
@@ -1163,7 +1164,7 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
               ),
               if (hasModels && !widget.imageModelOnly) ...[
                 SizedBox(height: spacing.lg),
-                SettingsGroupSection(
+                AppSectionGroup(
                   title: '高级运行时',
                   summary: '辅助模型默认跟随主模型。',
                   child: AppSelectField(
@@ -1366,7 +1367,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
     Widget booleanOverride(String title, String key, bool? effective) {
       final local =
           row.capabilityOverride?.features?.toJson() ?? <String, dynamic>{};
-      return SettingsRow(
+      return AppSettingsRow(
         title: title,
         trailing: Text(
           effective == null ? '未知' : (effective ? '支持' : '不支持'),
@@ -1396,7 +1397,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
     Widget choice(
             String title, String key, List<String> values, String? selected,
             {String? Function(String)? unavailableReason}) =>
-        SettingsRow(
+        AppSettingsRow(
           title: title,
           trailing: Text(selected ?? '自动', style: context.captionStyle),
           onTap: busy || values.isEmpty
@@ -1480,14 +1481,14 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsRow(
+        AppSettingsRow(
           title: '推理强度',
-          subtitle: levels == null ? '模型默认 · 档位支持情况未知' : '模型默认',
+          description: levels == null ? '模型默认 · 档位支持情况未知' : '模型默认',
           trailing: Text(
             levels?.isEmpty == true ? '不支持' : row.reasoningEffort ?? '自动',
             style: context.captionStyle,
           ),
-          disclosureIcon: Icons.keyboard_arrow_down_rounded,
+          disclosureIcon: LucideIcons.chevronDown,
           onTap: busy || levels?.isEmpty == true
               ? null
               : () => _choose(
@@ -1540,7 +1541,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
                 style: context.captionStyle,
               ),
             ),
-            SettingsRow(
+            AppSettingsRow(
               title: '图片输入',
               trailing: Text(
                   imageInput == null
@@ -1582,7 +1583,7 @@ class _ModelCapabilitiesEditor extends StatelessWidget {
             booleanOverride(
                 '结构化输出', 'structuredOutput', features.structuredOutput),
             booleanOverride('并行工具调用', 'parallelTools', features.parallelTools),
-            SettingsRow(
+            AppSettingsRow(
               title: '推理档位覆盖',
               trailing: Text(
                 row.capabilityOverride?.features?.reasoningLevels == null
@@ -1726,7 +1727,7 @@ class _ModelEditorSection extends StatelessWidget {
           onRefresh: onRefreshCapabilities,
           imageOnly: imageOnly,
         ),
-        SettingsRow.toggle(
+        AppSettingsRow.toggle(
           title: '支持生图',
           trailing: AppCompactSwitch(
             value: row.supportsImageGeneration,

@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 
 /// Controlled disclosure. Keep selection and any drafts with the owner.
@@ -68,8 +70,8 @@ class AppCollapsible extends StatefulWidget {
                 Expanded(child: header),
                 Transform.rotate(
                   angle: progress * math.pi,
-                  child: Icon(Icons.expand_more_rounded,
-                      color: spec.secondaryText, size: 18),
+                  child: AppIcon(LucideIcons.chevronDown,
+                      color: spec.secondaryText, size: AppIconSize.md),
                 ),
               ],
             ),

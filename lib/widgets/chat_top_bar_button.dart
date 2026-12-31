@@ -8,6 +8,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'chat_top_chrome_motion.dart';
 import 'shared/app_chat_icons.dart';
+import 'shared/app_icon.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
 
@@ -145,8 +146,9 @@ class ChatTopBarButton extends StatelessWidget {
                       onTap: onPressed,
                       onLongPress: onLongPress,
                       child: title == null
-                          ? Icon(action?.icon ?? icon,
-                              size: action?.size ?? 18,
+                          ? AppIcon(action?.icon ?? icon!,
+                              size: action?.size ?? AppIconSize.md,
+                              optical: action?.optical,
                               color: colors.primaryText)
                           : Padding(
                               padding: EdgeInsets.symmetric(horizontal: gap.md),
@@ -160,8 +162,9 @@ class ChatTopBarButton extends StatelessWidget {
                                             style: style)),
                                     if (showChevron) ...[
                                       SizedBox(width: gap.xs),
-                                      Icon(AppChatIcon.model.icon,
+                                      AppIcon(AppChatIcon.model.icon,
                                           size: AppChatIcon.model.size,
+                                          optical: AppChatIcon.model.optical,
                                           color: colors.secondaryText),
                                     ],
                                   ]),

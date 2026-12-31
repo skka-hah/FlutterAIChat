@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/skill/bundled_skill.dart';
 import '../../theme/app_theme_context.dart';
@@ -32,12 +33,12 @@ class SkillCatalogEmblem extends StatelessWidget {
     final theme = context.appThemeSpec;
     final color = accent(context, skill);
     final icon = switch (skill.id) {
-      'document-outline' => Icons.subject_rounded,
-      'source-checklist' => Icons.fact_check_outlined,
-      'writing-review' => Icons.edit_note_rounded,
-      'skill-creator' => Icons.add_box_outlined,
-      personalTaskSkillId => Icons.event_available_outlined,
-      _ => Icons.extension_outlined,
+      'document-outline' => LucideIcons.alignLeft,
+      'source-checklist' => LucideIcons.clipboardCheck,
+      'writing-review' => LucideIcons.filePenLine,
+      'skill-creator' => LucideIcons.squarePlus,
+      personalTaskSkillId => LucideIcons.calendarCheck,
+      _ => LucideIcons.puzzle,
     };
     return ExcludeSemantics(
       child: Container(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_spacing.dart';
@@ -65,10 +66,10 @@ class ToolStatusBadge extends StatelessWidget {
 IconData? toolStatusIconFor(BuildContext context, Color statusColor) {
   final colors = Theme.of(context).extension<AppThemeSpec>()!;
   if (statusColor == colors.workflowSuccess) {
-    return Icons.check_rounded;
+    return LucideIcons.check;
   }
   if (statusColor == colors.workflowWarning) {
-    return Icons.error_outline_rounded;
+    return LucideIcons.circleAlert;
   }
   return null;
 }

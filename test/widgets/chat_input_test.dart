@@ -303,7 +303,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(speech.startCallCount, 1);
     expect(find.byTooltip('停止听写'), findsOneWidget);
-    expect(find.byIcon(Icons.stop_rounded), findsNothing);
+    expect(find.byIcon(AppChatIcon.stop.icon), findsNothing);
     expect(find.byTooltip('连续语音对话'), findsNothing);
     speech.emitFinal('测试听写');
     await tester.pump();
@@ -878,7 +878,7 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+    expect(find.byIcon(AppChatIcon.stop.icon), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
     await tester.tap(find.byType(FilledButton));
@@ -943,7 +943,7 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+    expect(find.byIcon(AppChatIcon.stop.icon), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
     await tester.tap(find.byType(FilledButton));
@@ -980,7 +980,7 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+    expect(find.byIcon(AppChatIcon.stop.icon), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
     await tester.tap(find.byType(FilledButton));
@@ -1334,7 +1334,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
             find.byKey(const ValueKey('chat-input-model-chip')), findsNothing);
-        expect(find.byIcon(Icons.stop_rounded), findsNothing);
+        expect(find.byIcon(AppChatIcon.stop.icon), findsNothing);
         expect(find.byIcon(AppChatIcon.send.icon), findsOneWidget);
         expect(find.text('排队'), findsNothing);
         expect(find.text('引导'), findsNothing);
@@ -1372,7 +1372,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(queue.entriesForGroup(1), isEmpty);
         expect(followUp, findsNothing);
-        expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+        expect(find.byIcon(AppChatIcon.stop.icon), findsOneWidget);
       });
     }
 
@@ -1458,7 +1458,7 @@ void main() {
       expect(scope.read(followUpModeProvider), SendMessageDispatchMode.queue);
       expect(recorder.sentRequests.single.dispatchMode,
           SendMessageDispatchMode.steer);
-      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+      expect(find.byIcon(AppChatIcon.stop.icon), findsOneWidget);
       await tester.enterText(field, '下一轮');
       await tester.pumpAndSettle();
       tester.widget<TextField>(field).onSubmitted!('下一轮');

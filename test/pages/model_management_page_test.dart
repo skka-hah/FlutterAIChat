@@ -16,7 +16,7 @@ import 'package:ai_chat/services/model_recommendation_controller.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/settings/model_recommendation_sheet.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
+import 'package:ai_chat/widgets/shared/app_settings_row.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/shared/model_search_field.dart';
 import 'package:flutter/material.dart';
@@ -338,8 +338,8 @@ void main() {
       of: find.byType(ModelSearchField),
       matching: find.byType(TextField),
     );
-    final first = find.widgetWithText(SettingsRow, 'image-model-1');
-    final last = find.widgetWithText(SettingsRow, 'image-model-9');
+    final first = find.widgetWithText(AppSettingsRow, 'image-model-1');
+    final last = find.widgetWithText(AppSettingsRow, 'image-model-9');
     await tester.enterText(search, 'image-model-9');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();

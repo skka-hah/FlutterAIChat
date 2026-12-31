@@ -7,7 +7,7 @@ import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../shared/app_compact_switch.dart';
-import 'settings_row.dart';
+import '../shared/app_settings_row.dart';
 
 /// Show the audio privacy choice without starting a model or permission check.
 class SpeechRecognitionSettingsRow extends ConsumerWidget {
@@ -16,13 +16,9 @@ class SpeechRecognitionSettingsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final localOnly = ref.watch(useAppleSpeechProvider);
-    return SettingsRow(
+    return AppSettingsRow(
       title: '语音识别',
-      leading: const Icon(Icons.mic_none_rounded),
-      trailing: Text(
-        localOnly ? '仅本机' : '自动',
-        style: context.uiType(13, color: context.appThemeSpec.secondaryText),
-      ),
+      value: localOnly ? '仅本机' : '自动',
       onTap: () => showAppBottomSheet<void>(
         context: context,
         title: '语音识别',
@@ -132,8 +128,9 @@ class _SpeechRecognitionSheetState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          SettingsRow.toggle(
+          AppSettingsRow.toggle(
             title: '仅在本机识别',
+            padding: EdgeInsets.symmetric(horizontal: gap.lg),
             trailing: AppCompactSwitch(
               value: localOnly,
               onChanged: canChange ? _select : null,

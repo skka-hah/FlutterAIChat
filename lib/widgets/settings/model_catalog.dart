@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/llm/llm_provider_model.dart';
 import '../../theme/app_control_style.dart';
@@ -44,13 +45,13 @@ class ModelCatalogRow extends StatelessWidget {
     final detail = caption?.trim();
     final active = expanded == true || selected == true;
     final icon = added
-        ? Icons.done_all_rounded
+        ? LucideIcons.checkCheck
         : switch (selected) {
-            true => Icons.check_box_rounded,
-            false => Icons.check_box_outline_blank_rounded,
+            true => LucideIcons.squareCheck,
+            false => LucideIcons.square,
             null => expanded!
-                ? Icons.keyboard_arrow_up_rounded
-                : Icons.keyboard_arrow_down_rounded,
+                ? LucideIcons.chevronUp
+                : LucideIcons.chevronDown,
           };
     final identity = Wrap(
       spacing: gap.sm,

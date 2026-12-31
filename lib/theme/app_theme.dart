@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/shared/app_icon.dart';
 import 'app_component_theme.dart';
 import 'app_theme_spec.dart';
 
@@ -61,7 +62,7 @@ class AppTheme {
       hoverColor: spec.primaryText.withValues(alpha: .04),
       focusColor: spec.semantic.interaction.focus.withValues(alpha: .1),
       dividerColor: spec.divider,
-      iconTheme: IconThemeData(color: spec.primaryText),
+      iconTheme: IconThemeData(color: spec.primaryText, size: AppIconSize.md),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         foregroundColor: spec.primaryText,

@@ -1,5 +1,4 @@
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/settings/settings_row.dart';
 import 'package:ai_chat/widgets/shared/app_action_tile.dart';
 import 'package:ai_chat/widgets/shared/app_async_button.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
@@ -110,11 +109,11 @@ void main() {
     ),
     'menu row': (AppMenuRow(label: '重命名', onTap: noop), tap: true),
     'settings action row': (
-      SettingsRow(title: '执行模式', trailing: const Text('自动'), onTap: noop),
+      AppSettingsRow(title: '执行模式', trailing: const Text('自动'), onTap: noop),
       tap: true
     ),
     'settings toggle row': (
-      SettingsRow.toggle(
+      AppSettingsRow.toggle(
           title: '自动整理',
           trailing: AppCompactSwitch(value: false, onChanged: (_) {})),
       tap: false

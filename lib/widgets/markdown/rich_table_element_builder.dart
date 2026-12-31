@@ -102,7 +102,7 @@ class RichTableElementBuilder extends MarkdownElementBuilder {
             margin: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
               color: tableShellFill,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
             ),
             clipBehavior: Clip.antiAlias,
             child: TableEdgeFadeScrollShell(

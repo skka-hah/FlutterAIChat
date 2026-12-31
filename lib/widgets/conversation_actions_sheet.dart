@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat_group.dart';
@@ -118,27 +119,27 @@ class _ConversationActions extends ConsumerWidget {
         AppActionGroup(children: [
           if (placement == ChatPlacement.pinned)
             AppActionTile(
-                icon: Icons.push_pin_rounded,
+                icon: LucideIcons.pin,
                 label: '取消置顶',
                 emphasized: true,
                 onPressed: () => select(_Action.unpin))
           else if (placement != ChatPlacement.archived)
             AppActionTile(
-                icon: Icons.push_pin_outlined,
+                icon: LucideIcons.pin,
                 label: '置顶',
                 onPressed: () => select(_Action.pin)),
           AppActionTile(
-              icon: Icons.edit_outlined,
+              icon: LucideIcons.pencil,
               label: external ? '在本机重命名' : '重命名',
               onPressed: () => select(_Action.rename)),
           if (placement == ChatPlacement.archived)
             AppActionTile(
-                icon: Icons.unarchive_outlined,
+                icon: LucideIcons.archiveRestore,
                 label: '移回对话列表',
                 onPressed: () => select(_Action.restore))
           else
             AppActionTile(
-                icon: Icons.archive_outlined,
+                icon: LucideIcons.archive,
                 label: '归档',
                 onPressed: () => select(_Action.archive)),
         ]),

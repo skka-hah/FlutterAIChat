@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   const text = '正文。';
@@ -104,7 +105,7 @@ void main() {
     }
     expect(find.byTooltip('查看来源（4 个）'), findsOneWidget);
     expect(find.textContaining('来源'), findsNothing);
-    expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
+    expect(find.byIcon(LucideIcons.chevronDown), findsNothing);
     expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
     expect(find.descendant(of: button, matching: find.byType(ClipOval)),
         findsNWidgets(2));
@@ -112,7 +113,7 @@ void main() {
     expect(tester.widgetList<SiteIcon>(find.byType(SiteIcon)).first.iconUri,
         Uri.https('docs.example.org', '/logo.png'));
     expect(find.text('D'), findsNothing);
-    expect(find.byIcon(Icons.article_outlined), findsNWidgets(2));
+    expect(find.byIcon(LucideIcons.globe), findsNWidgets(2));
     expect(
         find.descendant(of: button, matching: find.text('4')), findsOneWidget);
     await tester.tap(button);

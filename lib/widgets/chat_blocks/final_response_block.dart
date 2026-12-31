@@ -21,6 +21,7 @@ import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Final answer block used for both streaming preview and persisted state.
@@ -362,19 +363,19 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                     if (widget.onContinueInterrupted != null)
                       AnswerActionButton(
                         tooltip: '准备继续上次任务',
-                        icon: Icons.play_circle_outline_rounded,
+                        icon: LucideIcons.circlePlay,
                         onPressed: widget.onContinueInterrupted!,
                       ),
                     if (widget.onChooseModel != null)
                       AnswerActionButton(
                         tooltip: '切换模型',
-                        icon: Icons.swap_horiz_rounded,
+                        icon: LucideIcons.arrowLeftRight,
                         onPressed: widget.onChooseModel!,
                       ),
                     if (widget.onEditPrompt != null)
                       AnswerActionButton(
                         tooltip: '重新编辑问题',
-                        icon: Icons.edit_outlined,
+                        icon: LucideIcons.pencil,
                         onPressed: widget.onEditPrompt!,
                       ),
                   ],
@@ -423,7 +424,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                   widget.title,
                   style: AppTypography.uiStyle(
                     color: Theme.of(context).colorScheme.onSurface,
-                    fontSize: 14.8,
+                    fontSize: 15,
                     fontWeight: FontWeight.w500,
                     height: 1.14,
                   ),

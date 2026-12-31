@@ -2,6 +2,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/widgets/shared/app_menu.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Compact choice for the diagnostic tools. The menu shows unabridged labels.
 class DebugPicker<T extends Object> extends StatelessWidget {
@@ -60,7 +61,7 @@ class DebugPicker<T extends Object> extends StatelessWidget {
                       style: context.uiType(14,
                           color: color, weight: FontWeight.w500))),
               SizedBox(width: gap.xxs),
-              Icon(Icons.keyboard_arrow_down, color: color, size: 17),
+              Icon(LucideIcons.chevronDown, color: color, size: 17),
             ]),
           ),
         ),

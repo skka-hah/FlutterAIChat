@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -360,25 +361,25 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       const AppMenuItem(
         value: _AppPageAction.reload,
         label: '重新加载',
-        icon: Icons.refresh_rounded,
+        icon: LucideIcons.refreshCw,
       ),
       if (hasOwner)
         const AppMenuItem(
           value: _AppPageAction.editWithAssistant,
           label: '让助手修改',
-          icon: Icons.edit_note_rounded,
+          icon: LucideIcons.filePenLine,
         ),
       if (includeSource && _source != null && (_ready || _failure != null))
         AppMenuItem(
           value: _AppPageAction.toggleSource,
           label: _showSource ? '返回应用' : '查看源码',
-          icon: _showSource ? Icons.visibility_outlined : Icons.code_rounded,
+          icon: _showSource ? LucideIcons.eye : LucideIcons.code,
         ),
       if (canClear)
         AppMenuItem(
           value: _AppPageAction.clearData,
           label: '清空应用数据',
-          icon: Icons.delete_outline_rounded,
+          icon: LucideIcons.trash2,
           enabled: !_busyAction,
           destructive: true,
         ),
@@ -720,7 +721,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
                         AppPressFeedback.inklessOverlay(spec.primaryText),
                   ),
                   icon: Icon(
-                    Icons.close_rounded,
+                    LucideIcons.x,
                     size: 19,
                     color: spec.primaryText,
                   ),
@@ -778,7 +779,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
                         Padding(
                           padding: EdgeInsets.only(top: spacing.xxs),
                           child: Icon(
-                            Icons.error_outline_rounded,
+                            LucideIcons.circleAlert,
                             size: 18,
                             color: spec.semantic.state.error,
                           ),
@@ -827,7 +828,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
                                   spec.primaryText),
                             ),
                             icon: Icon(
-                              Icons.close_rounded,
+                              LucideIcons.x,
                               size: 18,
                               color: spec.secondaryText,
                             ),

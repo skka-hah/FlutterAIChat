@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../providers/chat_dependency_providers.dart';
 import '../../providers/memory_providers.dart';
@@ -13,9 +14,10 @@ import '../shared/app_bottom_sheet.dart';
 import '../shared/app_collapsible.dart';
 import '../shared/app_compact_switch.dart';
 import '../shared/app_fields.dart';
-import '../shared/app_status_indicator.dart';
-import 'settings_row.dart';
+import '../shared/app_icon.dart';
 import '../shared/app_press_feedback.dart';
+import '../shared/app_settings_row.dart';
+import '../shared/app_status_indicator.dart';
 
 /// Entry for managing saved topics and independent side-model permissions.
 class MemorySettingsRow extends ConsumerWidget {
@@ -24,18 +26,14 @@ class MemorySettingsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final access = ref.watch(memoryAccessProvider);
-    return SettingsRow(
+    return AppSettingsRow(
       title: '长期记忆',
-      leading: const Icon(Icons.bookmarks_outlined),
-      trailing: Text(
-        switch (access) {
-          (recall: true, save: true) => '使用并整理',
-          (recall: true, save: false) => '仅使用',
-          (recall: false, save: true) => '仅整理',
-          _ => '手动管理',
-        },
-        style: context.uiType(13, color: context.appThemeSpec.secondaryText),
-      ),
+      value: switch (access) {
+        (recall: true, save: true) => '使用并整理',
+        (recall: true, save: false) => '仅使用',
+        (recall: false, save: true) => '仅整理',
+        _ => '手动管理',
+      },
       onTap: () => showAppBottomSheet<void>(
         context: context,
         title: '长期记忆',
@@ -95,21 +93,22 @@ class _MemorySheetState extends ConsumerState<_MemorySheet> {
           color: spec.structuredSurface.withValues(alpha: .68),
           borderRadius: BorderRadius.circular(spec.core.radius.lg),
           clipBehavior: Clip.antiAlias,
-          child: Column(children: [
-            SettingsRow.toggle(
-              title: '跨对话使用',
-              leading: Icon(Icons.forum_outlined, color: spec.workflowRunning),
-              trailing: AppCompactSwitch(
-                  value: access.recall, onChanged: (v) => _access(recall: v)),
-            ),
-            SettingsRow.toggle(
-              title: '自动整理',
-              leading: Icon(Icons.auto_awesome_outlined,
-                  color: spec.workflowRunning),
-              trailing: AppCompactSwitch(
-                  value: access.save, onChanged: (v) => _access(save: v)),
-            ),
-          ]),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: spacing.lg, vertical: spacing.xs),
+            child: Column(children: [
+              AppSettingsRow.toggle(
+                title: '跨对话使用',
+                trailing: AppCompactSwitch(
+                    value: access.recall, onChanged: (v) => _access(recall: v)),
+              ),
+              AppSettingsRow.toggle(
+                title: '自动整理',
+                trailing: AppCompactSwitch(
+                    value: access.save, onChanged: (v) => _access(save: v)),
+              ),
+            ]),
+          ),
         ),
         const _MemoryDisclosure(),
         SizedBox(height: spacing.sm),
@@ -242,8 +241,8 @@ class _MemoryEntry extends StatelessWidget {
                     ),
                   ),
                   SizedBox(width: gap.md),
-                  Icon(Icons.chevron_right_rounded,
-                      color: spec.secondaryText, size: 18),
+                  AppIcon(LucideIcons.chevronRight,
+                      color: spec.secondaryText, size: AppIconSize.md),
                 ]),
               ),
             )),

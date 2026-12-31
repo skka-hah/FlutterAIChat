@@ -3,6 +3,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../bootstrap/product_composition.dart';
 import '../constants/route_constant.dart';
@@ -37,12 +38,13 @@ import '../theme/app_spacing.dart';
 import '../theme/app_theme_controller.dart';
 import '../theme/app_theme_spec.dart';
 import '../widgets/animations/action_mark.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_summary_group.dart';
-import '../widgets/settings/settings_value_badge.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
+import '../widgets/shared/app_icon.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_section_group.dart';
+import '../widgets/shared/app_settings_row.dart';
+import '../widgets/shared/app_surface.dart';
 import 'artifact_library_page.dart';
 import 'image_model_management_page.dart';
 import 'model_management_page.dart';
@@ -463,18 +465,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       Future<void>.microtask(_loadSettings);
     }
 
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: '设置',
-      headerStyle: SettingsHeaderStyle.root,
+      headerStyle: AppPageHeaderStyle.root,
       bodyPadding: EdgeInsets.zero,
       body: _isLoading
           ? const Center(child: SettingsActivity(label: '正在载入设置'))
           : SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 spacing.lg,
-                ImmersiveSettingsScaffold.contentStartPadding(
+                AppPageScaffold.contentStartPadding(
                   context,
-                  headerStyle: SettingsHeaderStyle.root,
+                  headerStyle: AppPageHeaderStyle.root,
                 ),
                 spacing.lg,
                 spacing.xl + MediaQuery.paddingOf(context).bottom,
@@ -487,53 +489,51 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     Builder(builder: productSettings),
                   ],
                   SizedBox(height: spacing.xl),
-                  SettingsSummaryGroup(
+                  AppSectionGroup(
                     title: '模型与运行时',
                     children: [
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '模型提供方',
-                        leading: const Icon(Icons.hub_outlined),
                         trailing: _StaticValue(
                           label: provider?.name ?? '未配置',
                           emphasize: provider == null,
                         ),
                       ),
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '默认模型',
-                        leading: const Icon(Icons.chat_bubble_outline_rounded),
                         trailing: _StaticValue(
                           label: model?.displayName ?? '未配置',
                           emphasize: model == null,
                         ),
                       ),
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '连通测试',
-                        leading: _isTestingModel
-                            ? working
-                            : const Icon(Icons.wifi_tethering_rounded),
-                        padding: EdgeInsets.symmetric(horizontal: spacing.lg),
-                        trailing: TextButton(
-                          key: const ValueKey('connectivity-test-button'),
-                          onPressed: _isTestingModel ? null : _testCurrentModel,
-                          child: Text(_isTestingModel ? '测试中' : '测试'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: spacing.xs,
+                          children: [
+                            if (_isTestingModel) working,
+                            TextButton(
+                              key: const ValueKey('connectivity-test-button'),
+                              onPressed:
+                                  _isTestingModel ? null : _testCurrentModel,
+                              child: Text(_isTestingModel ? '测试中' : '测试'),
+                            ),
+                          ],
                         ),
                       ),
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '模型管理',
-                        leading: const Icon(Icons.tune_rounded),
                         onTap: _openModelManagement,
-                        trailing: const SizedBox.shrink(),
                       ),
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '生图模型',
-                        leading: const Icon(Icons.image_outlined),
                         onTap: _openImageModels,
-                        trailing: const SizedBox.shrink(),
                       ),
                     ],
                   ),
                   SizedBox(height: spacing.xl),
-                  SettingsSummaryGroup(
+                  AppSectionGroup(
                     title: '外观与兼容',
                     children: [
                       SettingsThemeSelector(
@@ -544,9 +544,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             .setTheme(themeId),
                       ),
                       if (showCompatibilityAdapter)
-                        SettingsRow(
+                        AppSettingsRow(
                           title: '兼容适配器',
-                          leading: const Icon(Icons.sync_alt_rounded),
                           trailing: _TrailingTextValue(
                             label: (_chatCompletionsAdapterType ?? 'sdk')
                                 .toUpperCase(),
@@ -556,13 +555,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                   SizedBox(height: spacing.xl),
-                  SettingsSummaryGroup(
+                  AppSectionGroup(
                     title: '工具与安全',
                     children: [
-                      SettingsRow(
+                      AppSettingsRow(
                         key: const ValueKey('settings-web-search-row'),
                         title: '联网搜索',
-                        leading: const Icon(Icons.travel_explore_outlined),
                         onTap: _openWebSearchSettings,
                         trailing: _StaticValue(
                           label: _webSearchSummaryLabel(_webSearchConfig),
@@ -575,10 +573,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       if (ref.watch(memoryStoreProvider) != null)
                         const MemorySettingsRow(),
                       if (supportsTaskNotifications)
-                        SettingsRow.toggle(
+                        AppSettingsRow.toggle(
                           title: '系统任务提醒',
-                          subtitle: '退到后台后，通过系统通知提醒任务完成或待回应。',
-                          leading: const Icon(Icons.notifications_none_rounded),
+                          description: '退到后台后，通过系统通知提醒任务完成或待回应。',
                           trailing: AppCompactSwitch(
                             value: ref.watch(taskNotificationsProvider),
                             onChanged: (enabled) async {
@@ -595,10 +592,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             },
                           ),
                         ),
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '执行模式',
-                        leading: const Icon(Icons.bolt_outlined),
-                        disclosureIcon: Icons.keyboard_arrow_down_rounded,
+                        disclosureIcon: LucideIcons.chevronDown,
                         onTap: _openToolExecutionModePicker,
                         trailing: _TrailingTextValue(
                           label: _toolExecutionModeTitle(
@@ -617,14 +613,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                   SizedBox(height: spacing.xl),
-                  SettingsSummaryGroup(
+                  AppSectionGroup(
                     title: '扩展能力',
                     children: [
                       if (ref.watch(artifactLibraryAvailableProvider))
-                        SettingsRow(
+                        AppSettingsRow(
                           title: AppChatIcon.library.label,
-                          leading: Icon(AppChatIcon.library.icon),
-                          trailing: const SizedBox.shrink(),
                           onTap: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
                               builder: (_) => const ArtifactLibraryPage(),
@@ -633,42 +627,39 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                       if (ref.watch(_personalTaskSupportProvider).valueOrNull ==
                           true)
-                        SettingsRow(
+                        AppSettingsRow(
                           title: '个人任务',
-                          leading: const Icon(Icons.event_note_outlined),
-                          trailing: const SizedBox.shrink(),
                           onTap: _openPersonalTasks,
                         ),
                       if (!kIsWeb)
-                        SettingsRow(
+                        AppSettingsRow(
                           title: '精选组件',
-                          leading: const Icon(Icons.storefront_outlined),
-                          trailing: const SizedBox.shrink(),
                           onTap: _openComponentCatalog,
                         ),
-                      SettingsRow(
+                      AppSettingsRow(
                         title: '管理 Skills',
-                        subtitle: _skills.isEmpty
+                        description: _skills.isEmpty
                             ? '未安装'
                             : '$enabledSkillCount/${_skills.length} 已启用',
-                        leading: _isInstallingSkill
-                            ? working
-                            : const Icon(Icons.extension_outlined),
                         onTap: _isInstallingSkill ? null : _openSkillManagement,
                         trailing: _isInstallingSkill
-                            ? const Text('安装中')
-                            : const SizedBox.shrink(),
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: spacing.xs,
+                                children: const [
+                                  working,
+                                  Text('安装中'),
+                                ],
+                              )
+                            : null,
                       ),
                       if (kDebugMode)
                         Consumer(builder: (context, ref, _) {
                           final idle = ref.watch(sendPhaseProvider) ==
                               ChatSendPhase.idle;
-                          return SettingsRow(
+                          return AppSettingsRow(
                             title: '调试中心',
-                            leading: const Icon(Icons.bug_report_outlined),
-                            trailing: idle
-                                ? const SizedBox.shrink()
-                                : const Text('回答结束后可用'),
+                            trailing: idle ? null : const Text('回答结束后可用'),
                             onTap: idle
                                 ? () => Navigator.pushNamed(
                                     context, RouteConstant.debugHubPage)
@@ -759,18 +750,16 @@ class _PermissionOverviewBlock extends StatelessWidget {
       children: [
         _PermissionBucket(
           title: '长期授权工具',
-          icon: Icons.verified_user_outlined,
           toolNames: trustedToolNames,
-          tone: SettingsValueBadgeTone.active,
+          tone: AppBadgeTone.active,
           removeKeyBuilder: (toolName) => ValueKey('remove-trusted-$toolName'),
           removeTooltip: (name) => '撤销 $name 的长期授权',
           onRemove: onRemoveTrusted,
         ),
         _PermissionBucket(
           title: '已阻止工具',
-          icon: Icons.block_rounded,
           toolNames: blockedToolNames,
-          tone: SettingsValueBadgeTone.warning,
+          tone: AppBadgeTone.warning,
           removeKeyBuilder: (toolName) => ValueKey('remove-blocked-$toolName'),
           removeTooltip: (name) => '解除对 $name 的阻止',
           onRemove: onRemoveBlocked,
@@ -783,7 +772,6 @@ class _PermissionOverviewBlock extends StatelessWidget {
 class _PermissionBucket extends StatefulWidget {
   const _PermissionBucket({
     required this.title,
-    required this.icon,
     required this.toolNames,
     required this.tone,
     required this.removeKeyBuilder,
@@ -792,9 +780,8 @@ class _PermissionBucket extends StatefulWidget {
   });
 
   final String title;
-  final IconData icon;
   final List<String> toolNames;
-  final SettingsValueBadgeTone tone;
+  final AppBadgeTone tone;
   final Key Function(String toolName) removeKeyBuilder;
   final String Function(String toolName) removeTooltip;
   final Future<void> Function(String toolName) onRemove;
@@ -817,7 +804,7 @@ class _PermissionBucketState extends State<_PermissionBucket> {
     final chips = names.isEmpty
         ? const SizedBox.shrink()
         : Padding(
-            padding: EdgeInsets.fromLTRB(spacing.lg, 0, spacing.lg, spacing.xs),
+            padding: EdgeInsets.only(bottom: spacing.xs),
             child: Wrap(
               spacing: spacing.xs,
               children: [
@@ -838,15 +825,14 @@ class _PermissionBucketState extends State<_PermissionBucket> {
       children: [
         Semantics(
           expanded: canExpand ? _expanded : null,
-          child: SettingsRow(
-            leading: Icon(widget.icon),
+          child: AppSettingsRow(
             title: widget.title,
             trailing: _StaticValue(label: '${names.length} 项'),
             onTap:
                 canExpand ? () => setState(() => _expanded = !_expanded) : null,
             disclosureIcon: _expanded
-                ? Icons.keyboard_arrow_up_rounded
-                : Icons.keyboard_arrow_down_rounded,
+                ? LucideIcons.chevronUp
+                : LucideIcons.chevronDown,
           ),
         ),
         if (duration == Duration.zero)
@@ -875,7 +861,7 @@ class _SettingsToolChip extends StatelessWidget {
   final String label;
   final Key removeKey;
   final VoidCallback onRemove;
-  final SettingsValueBadgeTone tone;
+  final AppBadgeTone tone;
   final String tooltip;
 
   @override
@@ -883,9 +869,9 @@ class _SettingsToolChip extends StatelessWidget {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
-    final color = tone == SettingsValueBadgeTone.warning
+    final color = tone == AppBadgeTone.warning
         ? colors.workflowWarning
-        : colors.workflowRunning;
+        : colors.semantic.interaction.focus;
 
     // Keep the visual pill compact without reducing its removal target.
     return Stack(
@@ -909,7 +895,7 @@ class _SettingsToolChip extends StatelessWidget {
                 child: Padding(
                   padding: EdgeInsets.symmetric(vertical: spacing.xs),
                   child: Text(label,
-                      style: context.uiType(12, weight: FontWeight.w500)),
+                      style: context.uiText(AppTextRole.micro)),
                 ),
               ),
               IconButton(
@@ -920,7 +906,7 @@ class _SettingsToolChip extends StatelessWidget {
                   padding: EdgeInsets.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                icon: Icon(Icons.close_rounded, size: 16, color: color),
+                icon: AppIcon(LucideIcons.x, size: AppIconSize.sm, color: color),
                 onPressed: onRemove,
               ),
             ],

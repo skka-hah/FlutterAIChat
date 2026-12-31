@@ -70,7 +70,7 @@ class AskUserQuestionResultCard extends StatelessWidget {
                       questionsById[entry.key]?.question ?? entry.key,
                       style: TextStyle(
                         color: colors.secondaryText,
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         height: 1.4,
                       ),
@@ -80,7 +80,7 @@ class AskUserQuestionResultCard extends StatelessWidget {
                       entry.value.isEmpty ? '已跳过' : entry.value,
                       style: TextStyle(
                         color: colors.primaryText,
-                        fontSize: 12.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         height: 1.4,
                       ),

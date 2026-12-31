@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/tool/tool_result.dart';
 import '../repositories/app_settings_repository.dart';
@@ -9,16 +10,16 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/confirm_dialog.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_activity.dart';
-import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/shared/app_alert.dart';
 import '../widgets/shared/app_async_button.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
 import '../widgets/shared/app_compact_switch.dart';
 import '../widgets/shared/app_fields.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_section_group.dart';
+import '../widgets/shared/app_settings_row.dart';
 
 /// Configures multi-provider web search, failover, and zero-key domain sources.
 class WebSearchSettingsPage extends StatefulWidget {
@@ -179,9 +180,9 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
     final gap = spec.core.spacing;
     final config = _config;
 
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: '联网搜索',
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       bodyPadding: EdgeInsets.zero,
       body: _loading
           ? const Center(child: SettingsActivity(label: '正在读取搜索设置'))
@@ -195,23 +196,22 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
               : SingleChildScrollView(
                   padding: EdgeInsets.fromLTRB(
                     gap.lg,
-                    ImmersiveSettingsScaffold.contentStartPadding(
+                    AppPageScaffold.contentStartPadding(
                       context,
-                      headerStyle: SettingsHeaderStyle.nested,
+                      headerStyle: AppPageHeaderStyle.nested,
                     ),
                     gap.lg,
                     gap.xl + MediaQuery.paddingOf(context).bottom,
                   ),
                   child: Column(
                     children: [
-                      SettingsSummaryGroup(
+                      AppSectionGroup(
                         title: '默认与降级',
                         children: [
-                          SettingsRow(
+                          AppSettingsRow(
                             key: const ValueKey('web-search-primary-row'),
                             title: '默认搜索引擎',
-                            leading: const Icon(Icons.travel_explore_outlined),
-                            disclosureIcon: Icons.keyboard_arrow_down_rounded,
+                            disclosureIcon: LucideIcons.chevronDown,
                             onTap: () => _openPrimaryPicker(config),
                             trailing: _StatusLabel(
                               label: config.hasConfiguredGeneralSearch
@@ -222,10 +222,9 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
                                   : _StatusTone.warning,
                             ),
                           ),
-                          SettingsRow.toggle(
+                          AppSettingsRow.toggle(
                             title: '异常自动降级',
-                            subtitle: '主引擎限流、超额或超时时自动切换到其他已配置引擎。',
-                            leading: const Icon(Icons.swap_horiz_rounded),
+                            description: '主引擎限流、超额或超时时自动切换到其他已配置引擎。',
                             trailing: AppCompactSwitch(
                               key: const ValueKey(
                                   'web-search-auto-fallback-switch'),
@@ -239,7 +238,7 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
                         ],
                       ),
                       SizedBox(height: gap.xl),
-                      SettingsSummaryGroup(
+                      AppSectionGroup(
                         title: '通用搜索引擎',
                         children: [
                           for (final id in WebSearchProviderId.generalProviders)
@@ -247,13 +246,12 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
                         ],
                       ),
                       SizedBox(height: gap.xl),
-                      SettingsSummaryGroup(
+                      AppSectionGroup(
                         title: '垂类与免密钥增强',
                         children: [
-                          SettingsRow.toggle(
+                          AppSettingsRow.toggle(
                             title: 'OpenAlex 学术检索',
-                            subtitle: '学术主题优先检索开放论文摘要与引用，无需 API Key。',
-                            leading: const Icon(Icons.school_outlined),
+                            description: '学术主题优先检索开放论文摘要与引用，无需 API Key。',
                             trailing: AppCompactSwitch(
                               key: const ValueKey('web-search-openalex-switch'),
                               value: config.openAlexEnabled,
@@ -263,10 +261,9 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
                               ),
                             ),
                           ),
-                          SettingsRow.toggle(
+                          AppSettingsRow.toggle(
                             title: 'Wikimedia Commons 图搜',
-                            subtitle: '提供免密钥公开图库，未配置 Tavily 时也可使用搜图。',
-                            leading: const Icon(Icons.photo_library_outlined),
+                            description: '提供免密钥公开图库，未配置 Tavily 时也可使用搜图。',
                             trailing: AppCompactSwitch(
                               key:
                                   const ValueKey('web-search-wikimedia-switch'),
@@ -297,10 +294,10 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
         entry.hasCustomBaseUrl && entry.baseUrlHost != null
             ? ' · ${entry.baseUrlHost}'
             : '';
-    return SettingsRow(
+    return AppSettingsRow(
       key: ValueKey('web-search-provider-${id.id}'),
       title: id.displayName,
-      subtitle: '${id.shortDescription}$hostSuffix',
+      description: '${id.shortDescription}$hostSuffix',
       onTap: () => _openProviderEditor(runtime, id),
       trailing: _StatusLabel(
         label: isPrimary
@@ -613,7 +610,7 @@ class _ProviderEditorSheetState extends State<_ProviderEditorSheet> {
             ),
             if (!widget.isPrimary) ...[
               SizedBox(height: gap.sm),
-              SettingsRow.toggle(
+              AppSettingsRow.toggle(
                 title: '保存后设为默认引擎',
                 trailing: AppCompactSwitch(
                   key: const ValueKey('web-search-make-primary-switch'),

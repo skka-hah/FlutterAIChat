@@ -1,16 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/personal_task.dart';
 import '../services/personal_task_service.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
-import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/shared/app_fields.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_section_group.dart';
+import '../widgets/shared/app_settings_row.dart';
 import '../widgets/shared/app_toolbar_button.dart';
 
 /// Accepts the text and local run time confirmed on the schedule form.
@@ -171,14 +172,14 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
     plannedLater.sort((a, b) => a.runAt.compareTo(b.runAt));
     earlier.sort((a, b) => b.runAt.compareTo(a.runAt));
 
-    final page = ImmersiveSettingsScaffold(
+    final page = AppPageScaffold(
       title: '个人任务',
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       trailing: _tasks.isNotEmpty || _loadFailed
           ? AppToolbarButton(
               buttonKey: const ValueKey('personal-tasks-add'),
               tooltip: '安排任务',
-              icon: Icons.add_rounded,
+              icon: LucideIcons.plus,
               onPressed: _openSchedule,
             )
           : null,
@@ -232,14 +233,14 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
               if (tasks.isNotEmpty)
                 Padding(
                   padding: EdgeInsets.only(bottom: spacing.lg),
-                  child: SettingsSummaryGroup(
+                  child: AppSectionGroup(
                     title: label,
                     children: [
                       for (final task in tasks)
-                        SettingsRow(
+                        AppSettingsRow(
                           key: ValueKey('personal-task-${task.id}'),
                           title: task.title,
-                          subtitle: _formatDateTime(context, task.runAt),
+                          description: _formatDateTime(context, task.runAt),
                           trailing: _TaskStatusLabel(task: task),
                           onTap: () => _openDetail(task),
                         ),
@@ -370,9 +371,9 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
     final time = _time;
     return PopScope<PersonalTask>(
       canPop: !_saving,
-      child: ImmersiveSettingsScaffold(
+      child: AppPageScaffold(
         title: '安排任务',
-        headerStyle: SettingsHeaderStyle.nested,
+        headerStyle: AppPageHeaderStyle.nested,
         body: SafeArea(
           top: false,
           child: Column(
@@ -600,13 +601,13 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
     final result = _task.resultGroupId ??
         (_task.resultTurnId == null ? null : _task.originGroupId);
     final canCancel = _task.status == PersonalTaskStatus.planned;
-    final page = ImmersiveSettingsScaffold(
+    final page = AppPageScaffold(
       title: _task.title,
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       trailing: AppToolbarButton(
         buttonKey: const ValueKey('personal-task-detail-refresh'),
         tooltip: '刷新任务',
-        icon: Icons.refresh_rounded,
+        icon: LucideIcons.refreshCw,
         onPressed: _busy ? null : _refresh,
       ),
       body: ListView(

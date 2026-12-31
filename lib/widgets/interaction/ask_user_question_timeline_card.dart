@@ -56,7 +56,7 @@ class AskUserQuestionTimelineCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: colors.secondaryText,
-              fontSize: 12.5,
+              fontSize: 13,
               height: 1.35,
             ),
           ),
@@ -118,7 +118,7 @@ class _Badge extends StatelessWidget {
         label,
         style: TextStyle(
           color: foregroundColor,
-          fontSize: 10.5,
+          fontSize: 12,
           fontWeight: FontWeight.w700,
         ),
       ),

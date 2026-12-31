@@ -4,6 +4,7 @@ import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   const title = '查询公开仓库的文档';
@@ -45,7 +46,7 @@ void main() {
       var calls = 0;
       await tester.pumpWidget(scene(onTap: () => calls++, reduced: reduced));
       final row = find.byType(AppItem);
-      final arrow = find.byIcon(Icons.chevron_right_rounded);
+      final arrow = find.byIcon(LucideIcons.chevronRight);
       final start = tester.getCenter(arrow);
       final text = tester.getRect(find.text(title));
       expect(tester.getSize(row).height, greaterThanOrEqualTo(64));

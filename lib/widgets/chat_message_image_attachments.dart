@@ -72,7 +72,12 @@ class ChatMessageImageAttachments extends StatelessWidget {
                       pressedScale: 1,
                       shape: const RoundedRectangleBorder(),
                       child: Material(
-                        color: more ? Colors.black54 : Colors.transparent,
+                        color: more
+                            ? Theme.of(context)
+                                .colorScheme
+                                .scrim
+                                .withValues(alpha: .54)
+                            : Colors.transparent,
                         child: InkWell(
                           highlightColor: Colors.transparent,
                           focusColor:
@@ -88,8 +93,9 @@ class ChatMessageImageAttachments extends StatelessWidget {
                                     fit: BoxFit.scaleDown,
                                     child: ExcludeSemantics(
                                       child: Text('+${total - 4}',
-                                          style: context.uiType(20,
-                                              color: Colors.white,
+                                          style: context.uiText(
+                                              AppTextRole.heroTitle,
+                                              color: spec.semantic.text.inverse,
                                               weight: FontWeight.w600)),
                                     ),
                                   ),

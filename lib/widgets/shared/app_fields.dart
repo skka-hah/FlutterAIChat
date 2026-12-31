@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/widgets/shared/app_icon.dart';
 import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 
 /// Shared text field shell for compact configuration forms.
@@ -105,9 +107,9 @@ class AppSelectField extends StatelessWidget {
                           decoration: InputDecoration(
                               filled: false,
                               enabled: enabled,
-                              suffixIcon: const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: 18)),
+                              suffixIcon: const AppIcon(
+                                  LucideIcons.chevronDown,
+                                  size: AppIconSize.sm)),
                           child: Text(hasValue ? valueText! : placeholder,
                               overflow: TextOverflow.ellipsis,
                               style: context.uiType(14,

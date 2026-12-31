@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/chat/tool_phase_visibility.dart';
 import '../../models/chat/tool_presentation_event.dart';
@@ -204,7 +205,7 @@ class _GenerationCanvas extends StatelessWidget {
                             turns: expanded ? .5 : 0,
                             duration: context.motionDuration(motion.quick),
                             curve: motion.easeOut,
-                            child: Icon(Icons.keyboard_arrow_down_rounded,
+                            child: Icon(LucideIcons.chevronDown,
                                 size: 16, color: spec.secondaryText),
                           ),
                       ]),

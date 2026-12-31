@@ -2517,7 +2517,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       // Lease revoked: same height and chrome as the live preview so the
       // timeline layout does not shift while the webview is unmounted.
       return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         child: _buildPreviewShell(
           context,
           isRunning: false,
@@ -2549,7 +2549,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       ],
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(10),
       child: SizedBox(
         key: _previewViewportKey,
         width: double.infinity,
@@ -2703,6 +2703,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     final spec = Theme.of(context).extension<AppThemeSpec>();
     final shellSurface = spec?.structuredSurface ??
         Theme.of(context).colorScheme.surfaceContainerHighest;
+    final radius = spec?.core.radius.md ?? 10;
     return RunningSweepSurface(
       isRunning: true,
       showBorder: false,
@@ -2710,8 +2711,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       duration: kRunningCardSweepDuration,
       sweepAngle: kRunningCardSweepAngle,
       travelDirection: AxisDirection.right,
-      borderRadius: BorderRadius.circular(12),
-      sweepColor: kRunningCardSweepColor,
+      borderRadius: BorderRadius.circular(radius),
       activeSweepFraction: 1.0,
       usePreciseChildExtent: true,
       widthFactor: kRunningCardSweepWidthFactor,
@@ -2778,7 +2778,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         border: Border.all(
           color: borderColor.withValues(alpha: 0.9),
         ),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: isRunning ? _buildSweepOverlay(context) : const SizedBox.shrink(),
     );

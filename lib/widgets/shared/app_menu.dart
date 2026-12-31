@@ -2,9 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 import 'app_surface.dart';
 
@@ -506,8 +508,8 @@ class AppMenuRow extends StatelessWidget {
                   EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
               child: Row(children: [
                 if (icon != null) ...[
-                  Icon(icon,
-                      size: 19,
+                  AppIcon(icon!,
+                      size: AppIconSize.md,
                       color: active || destructive || !enabled
                           ? color
                           : spec.secondaryText),
@@ -519,20 +521,21 @@ class AppMenuRow extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                       Text(label,
-                          style: context.uiType(15,
+                          style: context.uiText(AppTextRole.rowTitle,
                               color: color,
                               weight:
                                   active ? FontWeight.w600 : FontWeight.w500)),
                       if (description != null)
                         Text(description!,
-                            style: context.uiType(13,
+                            style: context.uiText(AppTextRole.caption,
                                 color: enabled ? spec.secondaryText : color)),
                     ])),
                 if (selected != null) ...[
                   SizedBox(width: gap.md),
                   active
-                      ? Icon(Icons.check_rounded, size: 19, color: color)
-                      : const SizedBox(width: 19),
+                      ? AppIcon(LucideIcons.check,
+                          size: AppIconSize.md, color: color)
+                      : const SizedBox(width: AppIconSize.md),
                 ],
               ]),
             ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
@@ -55,7 +56,7 @@ class ToolActivityLine extends StatelessWidget {
     final subject =
         targetHint == null ? text : Tooltip(message: targetHint!, child: text);
     final badge = compactSuccess
-        ? Icon(Icons.check_rounded,
+        ? Icon(LucideIcons.check,
             size: 16, color: statusColor, semanticLabel: status)
         : ToolStatusBadge(
             label: status,
@@ -68,11 +69,11 @@ class ToolActivityLine extends StatelessWidget {
             turns: expanded! ? .5 : 0,
             duration: context.motionDuration(spec.core.motion.quick),
             curve: spec.core.motion.easeOut,
-            child: Icon(Icons.expand_more_rounded,
+            child: Icon(LucideIcons.chevronDown,
                 size: 18, color: spec.secondaryText),
           )
         : opensDetails
-            ? Icon(Icons.chevron_right_rounded,
+            ? Icon(LucideIcons.chevronRight,
                 size: 18, color: spec.secondaryText)
             : null;
     return LayoutBuilder(builder: (context, constraints) {

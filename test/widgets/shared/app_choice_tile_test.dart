@@ -3,6 +3,7 @@ import 'package:ai_chat/widgets/shared/app_choice_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   testWidgets(
@@ -29,12 +30,12 @@ void main() {
     final tile = find.byType(AppChoiceTile);
     final size = tester.getSize(tile);
     expect(size.height, greaterThanOrEqualTo(44));
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(find.byIcon(LucideIcons.check), findsNothing);
     await tester.tapAt(tester.getBottomRight(tile) - const Offset(10, 5));
     expect(taps, 1);
     await show(true);
     expect(tester.getSize(tile), size);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(LucideIcons.check), findsOneWidget);
     final semantics = tester.getSemantics(tile);
     expect(semantics.flagsCollection.isInMutuallyExclusiveGroup, isTrue);
     expect(semantics.flagsCollection.isSelected, isTrue);

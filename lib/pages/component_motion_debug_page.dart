@@ -13,6 +13,7 @@ import 'package:ai_chat/widgets/debug/interaction_samples.dart';
 import 'package:ai_chat/widgets/shared/app_choice_group.dart';
 import 'package:ai_chat/widgets/tool_renderers/research_tool_card_shell.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Local-only component previews. The debug route never dispatches a chat task.
 class ComponentMotionDebugPage extends StatefulWidget {
@@ -42,7 +43,7 @@ class _ComponentMotionDebugPageState extends State<ComponentMotionDebugPage> {
           IconButton(
             tooltip: '重播当前示例',
             onPressed: () => setState(() => _replay++),
-            icon: const Icon(Icons.replay_rounded),
+            icon: const Icon(LucideIcons.rotateCcw),
           ),
         ],
       ),

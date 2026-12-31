@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../utils/diagnostics/diagnostic_upload.dart';
 import '../shared/app_compact_switch.dart';
-import 'settings_row.dart';
+import '../shared/app_settings_row.dart';
 
 /// One optional privacy setting, available only on provisioned installations.
 class DiagnosticSettingsRow extends StatefulWidget {
@@ -45,10 +45,9 @@ class _DiagnosticSettingsRowState extends State<DiagnosticSettingsRow> {
           _ => '分享脱敏信息，帮助排查问题。不含聊天内容、文件和密钥。',
         };
         return Column(mainAxisSize: MainAxisSize.min, children: [
-          SettingsRow.toggle(
+          AppSettingsRow.toggle(
             title: '诊断日志',
-            subtitle: message,
-            leading: const Icon(Icons.monitor_heart_outlined),
+            description: message,
             trailing: AppCompactSwitch(
               value: upload.enabled,
               onChanged: _saving || retryClose ? null : _toggle,

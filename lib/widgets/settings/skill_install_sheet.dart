@@ -10,7 +10,7 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/app_compact_switch.dart';
 import '../shared/app_fields.dart';
-import 'settings_row.dart';
+import '../shared/app_settings_row.dart';
 
 /// Manage installed skills and edit a public GitHub address in the same sheet.
 /// Only an explicit installation request returns a URL to the owning page.
@@ -204,12 +204,11 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
                   Text('网页版暂不支持安装本地 Skill。', style: context.captionStyle)
                 else
                   Material(
-                    color: spec.workflowRunning.withValues(alpha: .07),
+                    color: spec.semantic.interaction.focus.withValues(alpha: .07),
                     borderRadius: radius,
-                    child: SettingsRow(
+                    child: AppSettingsRow(
                       title: '从 GitHub 安装',
-                      leading: const Icon(Icons.add_rounded),
-                      trailing: const SizedBox.shrink(),
+                      padding: EdgeInsets.symmetric(horizontal: gap.lg),
                       onTap: () => _edit(true),
                     ),
                   ),
@@ -233,13 +232,17 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
                     color: spec.structuredSurface.withValues(alpha: .68),
                     borderRadius: radius,
                     clipBehavior: Clip.antiAlias,
-                    child: Column(children: [
-                      for (final skill in _skills)
-                        KeyedSubtree(
-                          key: ValueKey(skill.id),
-                          child: _skillRow(context, skill),
-                        )
-                    ]),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: gap.lg, vertical: gap.xs),
+                      child: Column(children: [
+                        for (final skill in _skills)
+                          KeyedSubtree(
+                            key: ValueKey(skill.id),
+                            child: _skillRow(context, skill),
+                          )
+                      ]),
+                    ),
                   ),
                   if (_error case final message?) ...[
                     SizedBox(height: gap.xs),
@@ -264,15 +267,15 @@ class _SkillInstallSheetState extends State<SkillInstallSheet> {
     if (skill.isPreinstalled) {
       final bundled =
           bundledSkills.where((item) => item.id == skill.id).firstOrNull;
-      return SettingsRow(
+      return AppSettingsRow(
         title: bundled?.title ?? skill.name,
-        subtitle: subtitle,
+        description: subtitle,
         trailing: Text('预装', style: context.captionStyle),
       );
     }
-    return SettingsRow.toggle(
+    return AppSettingsRow.toggle(
       title: skill.name,
-      subtitle: subtitle,
+      description: subtitle,
       trailing: AppCompactSwitch(
         key: ValueKey('skill-toggle-${skill.id}'),
         value: _enabled(skill),

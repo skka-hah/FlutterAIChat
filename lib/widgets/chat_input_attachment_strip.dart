@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/chat/chat_attachment.dart';
 import '../theme/app_theme_spec.dart';
@@ -69,7 +69,7 @@ class ChatInputAttachmentStrip extends StatelessWidget {
                   ? spec.paper
                   : spec.primaryText.withValues(alpha: .6),
               radius: 11,
-              child: Icon(CupertinoIcons.xmark,
+              child: Icon(LucideIcons.x,
                   size: 14,
                   color: document || failedPhoto
                       ? spec.secondaryText
@@ -128,7 +128,7 @@ class ChatInputAttachmentStrip extends StatelessWidget {
         SizedBox.square(
           dimension: 44,
           child: retry == null
-              ? Icon(CupertinoIcons.exclamationmark_triangle,
+              ? Icon(LucideIcons.triangleAlert,
                   size: 18,
                   color: spec.workflowWarning,
                   semanticLabel: '第 $number 张图片处理失败')
@@ -137,7 +137,7 @@ class ChatInputAttachmentStrip extends StatelessWidget {
                       ValueKey('chat-input-attachment-preview-${item.localId}'),
                   tooltip: '重试第 $number 张图片',
                   onPressed: () => retry(item),
-                  icon: Icon(CupertinoIcons.refresh,
+                  icon: Icon(LucideIcons.refreshCw,
                       color: spec.workflowWarning, size: 20),
                 ),
         ),

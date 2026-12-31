@@ -3,11 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../theme/app_theme_spec.dart';
+
 const Duration kRunningCardSweepDuration = Duration(milliseconds: 2600);
 const double kRunningCardSweepAngle = -0.24;
 const double kRunningCardSweepWidthFactor = 0.56;
 const double kRunningCardSweepOpacity = 1.08;
-const Color kRunningCardSweepColor = Color(0xFFF6F6F2);
 
 /// Gently pulses a compact status dot while a tool card is running.
 class RunningStatusDot extends StatefulWidget {
@@ -400,7 +401,12 @@ class _RunningSweepSurfaceState extends State<RunningSweepSurface>
                   : easedProgress;
               final left = (-sweepWidth) + (travel * progress);
               final borderOpacity = 0.16 + (0.16 * easedProgress);
-              final sweepColor = widget.sweepColor ?? kRunningCardSweepColor;
+              final theme = Theme.of(context);
+              final spec = theme.extension<AppThemeSpec>();
+              final sweepColor = widget.sweepColor ??
+                  spec?.chatBackground ??
+                  theme.colorScheme.surface;
+              final borderBase = spec?.paper ?? theme.colorScheme.surface;
               return Stack(
                 fit: StackFit.passthrough,
                 children: [
@@ -411,8 +417,7 @@ class _RunningSweepSurfaceState extends State<RunningSweepSurface>
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             border: Border.all(
-                              color:
-                                  Colors.white.withValues(alpha: borderOpacity),
+                              color: borderBase.withValues(alpha: borderOpacity),
                               width: 1.4,
                             ),
                             borderRadius: widget.borderRadius
@@ -598,7 +603,9 @@ class _RunningSweepTextState extends State<RunningSweepText>
   Widget build(BuildContext context) {
     final textDirection = Directionality.of(context);
     final defaultTextColor = DefaultTextStyle.of(context).style.color;
-    final baseColor = widget.style.color ?? defaultTextColor ?? Colors.black87;
+    final baseColor = widget.style.color ??
+        defaultTextColor ??
+        Theme.of(context).colorScheme.onSurface;
     final baseText = Text(
       widget.text,
       maxLines: widget.maxLines,
@@ -682,7 +689,7 @@ class _RunningSweepTextState extends State<RunningSweepText>
               maxLines: widget.maxLines,
               overflow: widget.overflow,
               style: widget.style.copyWith(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 foreground: null,
               ),
             ),
@@ -717,20 +724,6 @@ class _RunningSweepTextState extends State<RunningSweepText>
       _controller.repeat();
     }
   }
-}
-
-@Deprecated('Use RunningSweepText instead.')
-class RunningSweepLabel extends RunningSweepText {
-  const RunningSweepLabel({
-    super.key,
-    required super.text,
-    required super.style,
-    super.maxLines = 1,
-    super.overflow = TextOverflow.ellipsis,
-    super.isRunning = true,
-    super.visibleSweepDuration = const Duration(milliseconds: 2500),
-    super.pauseDuration = const Duration(milliseconds: 340),
-  });
 }
 
 class _SlidingGradientTransform extends GradientTransform {

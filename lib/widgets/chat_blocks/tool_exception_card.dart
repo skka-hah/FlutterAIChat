@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_status_badge.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Expanded card for actionable or user-visible tool failures.
 class ToolExceptionCard extends StatelessWidget {
@@ -48,7 +49,7 @@ class ToolExceptionCard extends StatelessWidget {
                 ToolStatusBadge(
                   label: model.statusLabel!,
                   statusColor: colors.workflowWarning,
-                  icon: Icons.error_outline_rounded,
+                  icon: LucideIcons.circleAlert,
                 ),
             ],
           ),
@@ -57,7 +58,7 @@ class ToolExceptionCard extends StatelessWidget {
             model.summary,
             style: TextStyle(
               color: colors.secondaryText,
-              fontSize: 12.5,
+              fontSize: 13,
               height: 1.46,
             ),
           ),
@@ -72,7 +73,7 @@ class ToolExceptionCard extends StatelessWidget {
                       '${entry.key}: ${entry.value}',
                       style: TextStyle(
                         color: colors.primaryText,
-                        fontSize: 11.5,
+                        fontSize: 12,
                         height: 1.42,
                       ),
                     ),

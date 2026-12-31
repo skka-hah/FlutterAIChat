@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mime/mime.dart';
 import 'package:path/path.dart' as p;
@@ -73,7 +73,7 @@ class _FileList extends ConsumerWidget {
           '正在整理文件', const ActionMark(glyph: ActionGlyph.folder, running: true)),
       error: (_, __) => notice(
           '暂时无法读取文件',
-          Icon(CupertinoIcons.exclamationmark_triangle,
+          Icon(LucideIcons.triangleAlert,
               size: 18, color: spec.workflowWarning),
           retry: () => ref.invalidate(provider)),
       data: (files) {
@@ -291,11 +291,11 @@ class _FileRowState extends ConsumerState<_FileRow> {
         : _FileIcon(
             child: Icon(
                 file.application != null
-                    ? CupertinoIcons.square_grid_2x2
+                    ? LucideIcons.layoutGrid
                     : switch (file.visual?.type) {
-                        ArtifactType.html => CupertinoIcons.globe,
-                        ArtifactType.svg => CupertinoIcons.pencil_outline,
-                        null => CupertinoIcons.doc_text,
+                        ArtifactType.html => LucideIcons.globe,
+                        ArtifactType.svg => LucideIcons.pencil,
+                        null => LucideIcons.fileText,
                       },
                 color:
                     file.uploaded ? spec.secondaryText : spec.workflowRunning,
@@ -348,7 +348,7 @@ class _FileRowState extends ConsumerState<_FileRow> {
                         if (file.isExtract)
                           SizedBox.square(
                               dimension: 44,
-                              child: Icon(CupertinoIcons.chevron_right,
+                              child: Icon(LucideIcons.chevronRight,
                                   color: spec.secondaryText, size: 15)),
                       ]),
                     ),
@@ -384,7 +384,7 @@ class _FileRowState extends ConsumerState<_FileRow> {
       return IconButton(
         tooltip: '分享文件',
         onPressed: () => _run(_Action.share),
-        icon: Icon(CupertinoIcons.share, color: color, size: 18),
+        icon: Icon(LucideIcons.share2, color: color, size: 18),
       );
     }
     return AppMenuButton<_Action>(
@@ -395,10 +395,10 @@ class _FileRowState extends ConsumerState<_FileRow> {
       items: const [
         AppMenuItem(
             value: _Action.save,
-            icon: CupertinoIcons.arrow_down_to_line,
+            icon: LucideIcons.download,
             label: '另存为'),
         AppMenuItem(
-            value: _Action.share, icon: CupertinoIcons.share, label: '分享'),
+            value: _Action.share, icon: LucideIcons.share2, label: '分享'),
       ],
     );
   }

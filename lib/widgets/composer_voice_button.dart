@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models/speech/speech_input_state.dart';
 import '../theme/app_theme_context.dart';
+import 'shared/app_icon.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_chat_icons.dart';
 
@@ -71,7 +72,8 @@ class ComposerVoiceButton extends StatelessWidget {
                                   spec.core.radius.pill))),
                   ]),
                 )
-              : Icon(glyph.icon, size: glyph.size, color: color),
+              : AppIcon(glyph.icon,
+                  size: glyph.size, optical: glyph.optical, color: color),
         ),
       ),
     );

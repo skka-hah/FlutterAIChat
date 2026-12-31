@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_status_badge.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Explicit card used for user-visible tool outcomes and stage outputs.
 class ToolOutcomeCard extends StatelessWidget {
@@ -47,7 +48,7 @@ class ToolOutcomeCard extends StatelessWidget {
                 ToolStatusBadge(
                   label: model.statusLabel!,
                   statusColor: colors.workflowSuccess,
-                  icon: Icons.check_rounded,
+                  icon: LucideIcons.check,
                 ),
             ],
           ),
@@ -56,7 +57,7 @@ class ToolOutcomeCard extends StatelessWidget {
             model.summary,
             style: TextStyle(
               color: colors.secondaryText,
-              fontSize: 12.5,
+              fontSize: 13,
               height: 1.46,
             ),
           ),

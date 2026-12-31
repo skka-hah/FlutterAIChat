@@ -9,12 +9,12 @@ import '../services/llm_model_discovery_service.dart';
 import '../services/model_profile_resolver.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/settings/settings_activity.dart';
-import '../widgets/settings/settings_row.dart';
-import '../widgets/settings/settings_summary_group.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_choice_tile.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_section_group.dart';
+import '../widgets/shared/app_settings_row.dart';
 import '../widgets/shared/model_search_field.dart';
 import 'provider_form_page.dart';
 
@@ -164,19 +164,19 @@ class _ImageModelManagementPageState extends State<ImageModelManagementPage> {
           Text(count == 0 ? '暂无生图模型' : '没有匹配的模型', style: context.captionStyle),
         for (final entry in visible.entries)
           if (entry.value.isNotEmpty) ...[
-            SettingsSummaryGroup(
+            AppSectionGroup(
               title: entry.key.name,
               children: [
                 for (final model in entry.value)
-                  SettingsRow(
+                  AppSettingsRow(
                     title: model.displayName,
-                    subtitle: model.displayName == model.id ? null : model.id,
+                    description: model.displayName == model.id ? null : model.id,
                     trailing: data.active?.providerId == entry.key.id &&
                             data.active?.model == model.id
                         ? Text('当前使用', style: context.captionStyle)
                         : !model.supportsImageGeneration
                             ? Text('未启用', style: context.captionStyle)
-                            : const SizedBox.shrink(),
+                            : null,
                     onTap: () => _openEditor(
                         providerId: entry.key.id, modelId: model.id),
                   ),
@@ -191,9 +191,9 @@ class _ImageModelManagementPageState extends State<ImageModelManagementPage> {
   @override
   Widget build(BuildContext context) {
     final gap = context.appThemeSpec.core.spacing;
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: '生图模型',
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       bodyPadding: EdgeInsets.zero,
       body: FutureBuilder<_ImageModels>(
         future: _data,
@@ -210,8 +210,8 @@ class _ImageModelManagementPageState extends State<ImageModelManagementPage> {
           return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               gap.lg,
-              ImmersiveSettingsScaffold.contentStartPadding(context,
-                  headerStyle: SettingsHeaderStyle.nested),
+              AppPageScaffold.contentStartPadding(context,
+                  headerStyle: AppPageHeaderStyle.nested),
               gap.lg,
               gap.lg + MediaQuery.paddingOf(context).bottom,
             ),

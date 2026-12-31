@@ -5,6 +5,7 @@ import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   const trigger = ValueKey('anchor');
@@ -171,7 +172,7 @@ void main() {
       final text = tester.widget<Text>(find.text('复制')).style!.color!;
       expect((fill.computeLuminance() + .05) / (text.computeLuminance() + .05),
           greaterThanOrEqualTo(4.5));
-      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      expect(find.byIcon(LucideIcons.check), findsOneWidget);
       await tester.tapAt(const Offset(380, 700));
       await tester.pumpAndSettle();
       expect(find.byType(AppMenuPanel), findsNothing);

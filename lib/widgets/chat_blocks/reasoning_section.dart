@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../shared/app_pressable.dart';
 
 enum ReasoningSectionVariant {
@@ -67,7 +68,7 @@ class _ReasoningSectionState extends State<ReasoningSection> {
           turns: expanded ? .25 : 0,
           duration: duration,
           curve: motion.easeOut,
-          child: Icon(Icons.chevron_right_rounded,
+          child: Icon(LucideIcons.chevronRight,
               size: 18, color: colors.secondaryText),
         ),
       ],

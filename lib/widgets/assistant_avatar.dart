@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding, timeDilation;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/assistant_display_name.dart' show defaultAssistantDisplayName;
 import '../theme/app_theme_context.dart';
@@ -26,7 +26,7 @@ class AssistantAvatar extends StatelessWidget {
           assetPath,
           fit: BoxFit.contain,
           excludeFromSemantics: true,
-          errorBuilder: (_, __, ___) => Icon(CupertinoIcons.person_crop_circle,
+          errorBuilder: (_, __, ___) => Icon(LucideIcons.circleUser,
               size: size * .58, color: context.appThemeSpec.secondaryText),
         ),
       );

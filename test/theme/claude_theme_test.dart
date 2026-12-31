@@ -13,8 +13,13 @@ void main() {
     expect(theme.core.typography.documentFontFamily, isNotEmpty);
     expect(theme.core.typography.uiFontFamily, isNotEmpty);
     expect(theme.core.typography.codeFontFamily, isNotEmpty);
+    expect(theme.core.typography.documentPackagedCjkFamily, isNotEmpty);
     expect(
-      theme.core.typography.documentFontFamily,
+      theme.core.typography.codeFontFamily,
+      isNot(theme.core.typography.uiFontFamily),
+    );
+    expect(
+      theme.core.typography.documentPackagedCjkFamily,
       isNot(theme.core.typography.uiFontFamily),
     );
 

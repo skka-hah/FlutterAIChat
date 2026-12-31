@@ -13,6 +13,7 @@ import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../shared/app_press_feedback.dart';
 
@@ -127,7 +128,7 @@ class ArtifactBlock extends StatelessWidget {
                     (artifact.source?.trim().isNotEmpty ?? false))
                   AnswerActionButton(
                     tooltip: '展开可视化',
-                    icon: Icons.open_in_full_rounded,
+                    icon: LucideIcons.maximize2,
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) =>
@@ -242,10 +243,10 @@ class _ApplicationCard extends ConsumerWidget {
     final description = displayed?.description;
     final appMeta = displayed ?? application;
     final icon = appMeta.applicationRuntime.usesThree
-        ? Icons.view_in_ar_rounded
+        ? LucideIcons.box
         : appMeta.applicationDisplayMode == ApplicationDisplayMode.immersive
-            ? Icons.play_circle_outline_rounded
-            : Icons.widgets_outlined;
+            ? LucideIcons.circlePlay
+            : LucideIcons.layoutGrid;
     final tags = <String>[
       if (appMeta.applicationRuntime.usesThree) '3D',
       if (appMeta.applicationRuntime.usesReact) 'React',
@@ -373,7 +374,7 @@ class _ApplicationCard extends ConsumerWidget {
                         ),
                         if (target != null) ...[
                           SizedBox(width: gap.xs),
-                          Icon(Icons.chevron_right_rounded,
+                          Icon(LucideIcons.chevronRight,
                               color: checking
                                   ? Colors.transparent
                                   : spec.secondaryText),

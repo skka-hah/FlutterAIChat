@@ -36,6 +36,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderSliverList;
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 enum _MessageAction { copy, edit, branch, delete }
@@ -1055,24 +1056,24 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         if (message.text.trim().isNotEmpty)
           const AppMenuItem(
               value: _MessageAction.copy,
-              icon: Icons.copy_outlined,
+              icon: LucideIcons.copy,
               label: '复制'),
         if (message.isUser)
           const AppMenuItem(
               value: _MessageAction.edit,
-              icon: Icons.edit_outlined,
+              icon: LucideIcons.pencil,
               label: '重新编辑'),
         if (message.isUser)
           AppMenuItem(
               value: _MessageAction.branch,
-              icon: Icons.fork_right_rounded,
+              icon: LucideIcons.gitBranch,
               label: '从这里新建分支',
               enabled: source != null,
               description: source == null ? branches.unavailableReason : null),
         if (group == null || group.isLocal)
           AppMenuItem(
               value: _MessageAction.delete,
-              icon: Icons.delete_outline_rounded,
+              icon: LucideIcons.trash2,
               label: '删除',
               enabled: pair != null,
               destructive: true),

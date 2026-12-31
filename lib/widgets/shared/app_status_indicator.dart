@@ -1,9 +1,10 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
+import 'app_icon.dart';
 
 /// Visual phases supplied by the operation owner. Only running work loops.
 enum AppStatusPhase {
@@ -67,30 +68,35 @@ class _AppStatusIndicatorState extends State<AppStatusIndicator> {
     final spec = context.appThemeSpec;
     final motion = spec.core.motion;
     final (icon, tone) = switch (widget.phase) {
-      AppStatusPhase.idle => (CupertinoIcons.list_bullet, spec.secondaryText),
-      AppStatusPhase.queued => (CupertinoIcons.clock, spec.secondaryText),
+      AppStatusPhase.idle => (LucideIcons.list, spec.secondaryText),
+      AppStatusPhase.queued => (LucideIcons.clock, spec.secondaryText),
       AppStatusPhase.running => (null, spec.workflowRunning),
       AppStatusPhase.waiting => (
-          CupertinoIcons.question_circle,
+          LucideIcons.circleHelp,
           spec.workflowWarning
         ),
       AppStatusPhase.success => (
-          CupertinoIcons.checkmark_circle,
+          LucideIcons.circleCheck,
           spec.workflowSuccess
         ),
       AppStatusPhase.error => (
-          CupertinoIcons.exclamationmark_circle,
+          LucideIcons.circleAlert,
           spec.semantic.state.error
         ),
       AppStatusPhase.interrupted => (
-          CupertinoIcons.pause_circle,
+          LucideIcons.circlePause,
           spec.secondaryText
         ),
     };
     // Replace the running mark immediately. No outgoing ticker during a pause.
     final mark = icon == null
-        ? ActionMark(glyph: widget.glyph, running: true, size: 16, color: tone)
-        : Icon(icon, size: 16, color: tone);
+        ? ActionMark(
+            glyph: widget.glyph,
+            running: true,
+            size: AppIconSize.sm,
+            color: tone,
+          )
+        : AppIcon(icon, size: AppIconSize.sm, color: tone);
     return Semantics(
       liveRegion: true,
       label: widget.label,

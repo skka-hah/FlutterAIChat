@@ -17,6 +17,7 @@ import 'package:ai_chat/widgets/debug/debug_picker.dart';
 import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:ai_chat/widgets/shared/app_surface.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Read-only session diagnostics with per-turn selection and manual refresh.
@@ -187,7 +188,7 @@ class _DebugTurnInspectorSheetState
               onPressed: _isRefreshing ? null : () => _refresh(),
               icon: _isRefreshing
                   ? const ActionMark(glyph: ActionGlyph.process, running: true)
-                  : const Icon(Icons.refresh, size: 18),
+                  : const Icon(LucideIcons.refreshCw, size: 18),
             ),
             const AppSheetCloseButton(),
           ]),

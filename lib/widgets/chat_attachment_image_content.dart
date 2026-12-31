@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../theme/app_motion.dart';
@@ -148,7 +149,7 @@ class InvalidImagePlaceholder extends StatelessWidget {
                   bounds.maxWidth >= label.characters.length * size + gap * 2;
           return Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.broken_image_outlined,
+              Icon(LucideIcons.imageOff,
                   size: showLabel ? iconSize : iconSize.clamp(0, 18),
                   color: iconColor ?? spec.secondaryText),
               if (showLabel) ...[

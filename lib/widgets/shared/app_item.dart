@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 
 /// Directory entry with an optional inline status and a wrapping summary.
@@ -122,8 +124,8 @@ class _AppItemState extends State<AppItem> {
                         duration: context.motionDuration(
                             _pressed ? motion.instant : motion.quick),
                         curve: motion.easeOut,
-                        child: Icon(Icons.chevron_right_rounded,
-                            size: 18, color: spec.secondaryText),
+                        child: AppIcon(LucideIcons.chevronRight,
+                            size: AppIconSize.md, color: spec.secondaryText),
                       ),
                   ],
                 ),

@@ -9,7 +9,6 @@ import 'package:ai_chat/theme/document_font_preview_scope.dart';
 import 'package:ai_chat/widgets/markdown/code_widget.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/markdown/markdown_math_widgets.dart';
-import 'package:ai_chat/widgets/markdown/markdown_widget_impl.dart';
 import 'package:ai_chat/widgets/technical_content_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,7 +26,6 @@ Widget _document(Widget body, {ThemeData? theme}) => MaterialApp(
 void main() {
   for (final reader in [
     const FlutterMarkdownImpl(data: '[来源](https://example.org/article)'),
-    const MarkdownWidgetImpl(data: '[来源](https://example.org/article)'),
   ]) {
     testWidgets('${reader.runtimeType} reports browser errors without raw URLs',
         (tester) async {

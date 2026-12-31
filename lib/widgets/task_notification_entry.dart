@@ -24,6 +24,7 @@ class _TaskNotificationEntryState extends ConsumerState<TaskNotificationEntry> {
     final unread = ref.watch(inAppTaskNoticesProvider.select(
       (notices) => notices.where((notice) => !notice.isRead).length,
     ));
+    if (unread <= 0) return const SizedBox.shrink();
     return TaskNotificationButton(unreadCount: unread, onPressed: _open);
   }
 
@@ -41,7 +42,12 @@ class _TaskNotificationEntryState extends ConsumerState<TaskNotificationEntry> {
     );
     try {
       final overview = await navigation.loadOverview();
-      if (!mounted || selectionChanged || origin?.isCurrent == false) return;
+      if (!mounted ||
+          overview.isEmpty ||
+          selectionChanged ||
+          origin?.isCurrent == false) {
+        return;
+      }
       final selection = await showTaskNotificationCenter(
         context,
         items: [

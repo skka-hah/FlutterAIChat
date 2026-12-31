@@ -21,6 +21,7 @@ import 'package:ai_chat/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -385,7 +386,7 @@ void main() {
     await tester.tap(find.byTooltip('对话文件'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(inFiles(find.byIcon(Icons.broken_image_outlined)), findsOneWidget);
+    expect(inFiles(find.byIcon(LucideIcons.imageOff)), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('图片已失效')), findsWidgets);
     final menu = find.byTooltip('图片操作');
     expect(tester.getSize(menu).shortestSide, greaterThanOrEqualTo(44));

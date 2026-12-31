@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -331,7 +332,7 @@ class HostAnswerUiActionPort implements AnswerUiActionPort {
                       IconButton(
                         tooltip: '关闭',
                         onPressed: () => Navigator.of(dialogContext).pop(),
-                        icon: const Icon(Icons.close_rounded),
+                        icon: const Icon(LucideIcons.x),
                       ),
                     ],
                   ),

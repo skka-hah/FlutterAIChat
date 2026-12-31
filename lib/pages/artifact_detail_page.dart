@@ -1,11 +1,11 @@
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/services/workspace/workspace_display_path.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
-import 'package:ai_chat/theme/app_control_style.dart';
+import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_page_scaffold.dart';
 import 'package:ai_chat/widgets/shared/app_toolbar_button.dart';
 import 'package:ai_chat/widgets/technical_content_surface.dart';
-import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -46,16 +46,23 @@ class _ArtifactDetailPageState extends State<ArtifactDetailPage> {
     final projection = widget.projection;
     final spec = context.appThemeSpec;
     final spacing = spec.core.spacing;
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: Navigator.of(context).canPop() ? spacing.xxs : spacing.lg,
-        title: Text(
-          projection.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.uiType(17, weight: FontWeight.w600),
+    return AppPageScaffold(
+      title: projection.title,
+      headerStyle: AppPageHeaderStyle.nested,
+      centerTitle: false,
+      maxContentWidth: double.infinity,
+      bodyPadding: EdgeInsets.fromLTRB(
+        spacing.md,
+        AppPageScaffold.contentStartPadding(
+          context,
+          headerStyle: AppPageHeaderStyle.nested,
         ),
-        actions: [
+        spacing.md,
+        spacing.md + MediaQuery.paddingOf(context).bottom,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
           if (_showSource && (projection.source?.trim().isNotEmpty ?? false))
             AppToolbarButton(
               tooltip: '复制源码',
@@ -67,32 +74,28 @@ class _ArtifactDetailPageState extends State<ArtifactDetailPage> {
             returnLabel: '返回预览',
             onToggle: () => setState(() => _showSource = !_showSource),
           ),
-          SizedBox(width: spacing.xxs),
         ],
       ),
-      body: SafeArea(
-        minimum: EdgeInsets.all(spacing.md),
-        // Keep the live document mounted while the user inspects its source.
-        child: IndexedStack(
-          sizing: StackFit.expand,
-          index: _showSource ? 1 : 0,
-          children: [
-            ArtifactPreviewSurface(
-              artifactId: projection.artifactId,
-              source: projection.source,
-              sourcePath: projection.sourcePath,
-              enableInternalScroll: true,
-              isRuntimePreview: projection.isRuntimePreview,
-              turnId: projection.turnId,
-              providerCallId: projection.providerCallId,
+      // Keep the live document mounted while the user inspects its source.
+      body: IndexedStack(
+        sizing: StackFit.expand,
+        index: _showSource ? 1 : 0,
+        children: [
+          ArtifactPreviewSurface(
+            artifactId: projection.artifactId,
+            source: projection.source,
+            sourcePath: projection.sourcePath,
+            enableInternalScroll: true,
+            isRuntimePreview: projection.isRuntimePreview,
+            turnId: projection.turnId,
+            providerCallId: projection.providerCallId,
+          ),
+          if (_showSource)
+            SourceCodeView(
+              source: projection.source ?? '',
+              fileLabel: workspaceDisplayPath(projection.sourcePath),
             ),
-            if (_showSource)
-              SourceCodeView(
-                source: projection.source ?? '',
-                fileLabel: workspaceDisplayPath(projection.sourcePath),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }

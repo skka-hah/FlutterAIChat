@@ -9,6 +9,7 @@ import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   testWidgets('component motion debug page shows the initial running previews',
@@ -92,7 +93,7 @@ void main() {
     await tester.pump();
     expect(find.text('等待确认'), findsNWidgets(2));
     expect(find.text('正在规划下一步'), findsNothing);
-    expect(find.byIcon(Icons.pause_circle_outline_rounded), findsNWidgets(2));
+    expect(find.byIcon(LucideIcons.circlePause), findsNWidgets(2));
   });
 
   Future<void> preview(WidgetTester tester, String tab,

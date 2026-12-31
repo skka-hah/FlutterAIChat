@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/session/context_usage_category.dart';
 import '../../models/session/context_usage_top_item.dart';
@@ -156,7 +157,7 @@ class _Overview extends StatelessWidget {
           if (reserve > 0) ...[
             SizedBox(height: gap.md),
             Row(children: [
-              Icon(Icons.close_rounded, color: spec.secondaryText, size: 14),
+              Icon(LucideIcons.x, color: spec.secondaryText, size: 14),
               SizedBox(width: gap.xxs),
               Expanded(
                   child: Text('压缩预留区 ${_formatPercent(reserve)}',

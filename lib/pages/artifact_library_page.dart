@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../constants/route_constant.dart';
 import '../models/artifact/application_display.dart';
@@ -14,11 +15,13 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/confirm_dialog.dart';
-import '../widgets/settings/immersive_settings_scaffold.dart';
 import '../widgets/shared/app_alert.dart';
 import '../widgets/shared/app_chat_icons.dart';
 import '../widgets/shared/app_empty.dart';
+import '../widgets/shared/app_icon.dart';
 import '../widgets/shared/app_menu.dart';
+import '../widgets/shared/app_page_scaffold.dart';
+import '../widgets/shared/app_press_feedback.dart';
 import '../widgets/shared/app_status_indicator.dart';
 import '../widgets/shared/app_toolbar_button.dart';
 import '../widgets/shared/model_search_field.dart';
@@ -43,10 +46,10 @@ final _entries = FutureProvider.autoDispose((ref) {
 });
 
 enum _Filter {
-  recent('最近', Icons.history_rounded),
-  favorites('收藏', Icons.star_outline_rounded),
-  visuals('作品', Icons.insert_chart_outlined_rounded),
-  apps('小应用', Icons.grid_view_rounded);
+  recent('最近', LucideIcons.history),
+  favorites('收藏', LucideIcons.star),
+  visuals('作品', LucideIcons.chartColumn),
+  apps('小应用', LucideIcons.layoutGrid);
 
   const _Filter(this.label, this.icon);
   final String label;
@@ -110,12 +113,12 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
 
   IconData _applicationIcon(ArtifactTurnProjection app) {
     if (app.applicationRuntime.usesThree) {
-      return Icons.view_in_ar_rounded;
+      return LucideIcons.box;
     }
     if (app.applicationDisplayMode == ApplicationDisplayMode.immersive) {
-      return Icons.play_circle_outline_rounded;
+      return LucideIcons.circlePlay;
     }
-    return Icons.grid_view_rounded;
+    return LucideIcons.layoutGrid;
   }
 
   String _applicationKindLabel(ArtifactTurnProjection app) {
@@ -264,12 +267,12 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
   Widget build(BuildContext context) {
     final entries = ref.watch(_entries);
     final gap = context.appThemeSpec.core.spacing;
-    return ImmersiveSettingsScaffold(
+    return AppPageScaffold(
       title: AppChatIcon.library.label,
-      headerStyle: SettingsHeaderStyle.nested,
+      headerStyle: AppPageHeaderStyle.nested,
       trailing: AppToolbarButton(
         tooltip: '刷新目录',
-        icon: Icons.refresh_rounded,
+        icon: LucideIcons.refreshCw,
         onPressed: _busy != null || entries.isLoading
             ? null
             : () => ref.invalidate(_entries),
@@ -300,8 +303,9 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
                 padding: EdgeInsets.symmetric(horizontal: gap.xs),
                 child: Row(children: [
                   Text(_filter.label,
-                      style: context.uiType(15, weight: FontWeight.w500)),
-                  const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                      style: context.uiText(AppTextRole.rowTitle)),
+                  SizedBox(width: gap.xxs),
+                  const AppIcon(LucideIcons.chevronDown, size: AppIconSize.sm),
                 ]),
               ),
             ),
@@ -349,7 +353,7 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
       return Center(
         child: SingleChildScrollView(
           child: AppEmpty(
-            icon: searching ? Icons.search_rounded : _filter.icon,
+            icon: searching ? LucideIcons.search : _filter.icon,
             title: searching
                 ? '没有符合条件的结果'
                 : _filter == _Filter.favorites
@@ -387,90 +391,125 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
         final when = '${date.month}月${date.day}日';
         final distinguishingLabel = distinguishingLabels[item.key];
         final description = application?.description?.trim() ?? '';
-        return ListTile(
-          key: ValueKey('library-item-${item.key}'),
-          contentPadding: EdgeInsetsDirectional.only(start: gap.xs),
-          minLeadingWidth: 20,
-          horizontalTitleGap: gap.sm,
-          leading: Icon(icon, size: 20, color: spec.secondaryText),
-          title: Text(item.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.uiType(15, weight: FontWeight.w500)),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (description.isNotEmpty) ...[
-                Text(description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.uiType(13, color: spec.secondaryText)),
-                SizedBox(height: gap.xxs),
-              ],
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (favorite) ...[
-                  Icon(Icons.star_rounded,
-                      size: 15,
-                      color: spec.workflowRunning,
-                      semanticLabel: '已收藏'),
-                  SizedBox(width: gap.xxs),
-                ],
-                Expanded(
-                    child: Text(
-                        distinguishingLabel ??
-                            '$kindLabel · $when · ${item.owner.title}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.captionStyle)),
-              ]),
-              if (distinguishingLabel != null)
-                Text('$kindLabel · ${item.owner.title}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.captionStyle),
-            ],
-          ),
-          onTap: _busy == null ? () => _act(item, _Action.open) : null,
-          trailing: _busy == item.key && !_awaitingConfirmation
-              ? Semantics(
-                  label: '处理中',
-                  child: const SizedBox.square(
-                    dimension: 44,
-                    child: Center(
-                        child: ActionMark(
-                            glyph: ActionGlyph.process, running: true)),
+        final radius = BorderRadius.circular(spec.core.radius.md);
+        final canOpen = _busy == null;
+        return Semantics(
+          button: canOpen,
+          child: AppPressFeedback(
+            key: ValueKey('library-item-${item.key}'),
+            enabled: canOpen,
+            pressedScale: 1,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: radius,
+                highlightColor: Colors.transparent,
+                onTap: canOpen ? () => _act(item, _Action.open) : null,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                        gap.xs, gap.sm, 0, gap.sm),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        AppIcon(icon,
+                            size: AppIconSize.lg, color: spec.secondaryText),
+                        SizedBox(width: gap.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.uiText(AppTextRole.rowTitle)),
+                              SizedBox(height: gap.xxs),
+                              if (description.isNotEmpty) ...[
+                                Text(description,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.uiText(AppTextRole.caption,
+                                        color: spec.secondaryText)),
+                                SizedBox(height: gap.xxs),
+                              ],
+                              Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    if (favorite) ...[
+                                      AppIcon(LucideIcons.star,
+                                          size: AppIconSize.xs,
+                                          color: spec.workflowRunning,
+                                          semanticLabel: '已收藏'),
+                                      SizedBox(width: gap.xxs),
+                                    ],
+                                    Expanded(
+                                        child: Text(
+                                            distinguishingLabel ??
+                                                '$kindLabel · $when · ${item.owner.title}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: context.captionStyle)),
+                                  ]),
+                              if (distinguishingLabel != null)
+                                Text('$kindLabel · ${item.owner.title}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.captionStyle),
+                            ],
+                          ),
+                        ),
+                        SizedBox(width: gap.xs),
+                        _busy == item.key && !_awaitingConfirmation
+                            ? Semantics(
+                                label: '处理中',
+                                child: const SizedBox.square(
+                                  dimension: 44,
+                                  child: Center(
+                                      child: ActionMark(
+                                          glyph: ActionGlyph.process,
+                                          running: true)),
+                                ),
+                              )
+                            : AppMenuButton<_Action>(
+                                tooltip: distinguishingLabel == null
+                                    ? '${item.title}的操作'
+                                    : '${item.title}的操作（$distinguishingLabel）',
+                                icon: AppIcon(AppChatIcon.more.icon,
+                                    size: AppChatIcon.more.size,
+                                    optical: AppChatIcon.more.optical),
+                                onSelected: canOpen
+                                    ? (action) => _act(item, action,
+                                        distinguishingLabel:
+                                            distinguishingLabel)
+                                    : null,
+                                items: [
+                                  AppMenuItem(
+                                      value: _Action.favorite,
+                                      label: favorite ? '取消收藏' : '收藏',
+                                      icon: LucideIcons.star),
+                                  const AppMenuItem(
+                                      value: _Action.conversation,
+                                      label: '回到原对话',
+                                      icon: LucideIcons.messageSquare),
+                                  if (item.file.application != null)
+                                    const AppMenuItem(
+                                      value: _Action.clearData,
+                                      label: '清空数据',
+                                      icon: LucideIcons.trash2,
+                                      destructive: true,
+                                    ),
+                                ],
+                              ),
+                      ],
+                    ),
                   ),
-                )
-              : AppMenuButton<_Action>(
-                  tooltip: distinguishingLabel == null
-                      ? '${item.title}的操作'
-                      : '${item.title}的操作（$distinguishingLabel）',
-                  icon:
-                      Icon(AppChatIcon.more.icon, size: AppChatIcon.more.size),
-                  onSelected: _busy == null
-                      ? (action) => _act(item, action,
-                          distinguishingLabel: distinguishingLabel)
-                      : null,
-                  items: [
-                    AppMenuItem(
-                        value: _Action.favorite,
-                        label: favorite ? '取消收藏' : '收藏',
-                        icon: favorite
-                            ? Icons.star_rounded
-                            : Icons.star_outline_rounded),
-                    const AppMenuItem(
-                        value: _Action.conversation,
-                        label: '回到原对话',
-                        icon: Icons.chat_bubble_outline_rounded),
-                    if (item.file.application != null)
-                      const AppMenuItem(
-                        value: _Action.clearData,
-                        label: '清空数据',
-                        icon: Icons.delete_outline_rounded,
-                        destructive: true,
-                      ),
-                  ],
                 ),
+              ),
+            ),
+          ),
         );
       },
     );

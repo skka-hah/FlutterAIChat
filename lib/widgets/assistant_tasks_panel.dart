@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/assistant_task_providers.dart';
@@ -36,7 +37,7 @@ class _AssistantTasksPanel extends ConsumerWidget {
       data: (entries) {
         if (entries.isEmpty) {
           return const _PanelMessage(AppEmpty(
-            icon: Icons.assignment_outlined,
+            icon: LucideIcons.clipboardList,
             title: '暂无交办任务',
             description: '交办的任务会显示在这里。',
           ));
@@ -160,7 +161,7 @@ class AssistantTaskRow extends StatelessWidget {
                       ),
                     ),
                     if (onTap != null)
-                      Icon(Icons.chevron_right_rounded,
+                      Icon(LucideIcons.chevronRight,
                           size: 18, color: spec.secondaryText),
                   ]),
                 ),

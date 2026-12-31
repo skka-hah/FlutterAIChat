@@ -1,6 +1,6 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -48,11 +48,11 @@ class PhotoActions extends ConsumerStatefulWidget {
       this.thumbnail,
       this.generationDetails,
       this.onFeedback,
-      this.iconColor = Colors.white});
+      this.iconColor});
   final ChatAttachment photo;
 
   /// Contrast against the gallery overlay or the conversation file list.
-  final Color iconColor;
+  final Color? iconColor;
 
   /// Long-press target. Without a thumbnail, render a compact overflow button.
   final Widget? thumbnail;
@@ -80,14 +80,14 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
       items: [
         const AppMenuItem(
             value: _PhotoAction.save,
-            icon: CupertinoIcons.arrow_down_to_line,
+            icon: LucideIcons.download,
             label: '保存到相册'),
         const AppMenuItem(
-            value: _PhotoAction.share, icon: CupertinoIcons.share, label: '分享'),
+            value: _PhotoAction.share, icon: LucideIcons.share2, label: '分享'),
         if (details != null)
           const AppMenuItem(
               value: _PhotoAction.details,
-              icon: CupertinoIcons.slider_horizontal_3,
+              icon: LucideIcons.slidersHorizontal,
               label: '生成详情'),
       ],
     );
@@ -155,6 +155,9 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
   Widget build(BuildContext context) {
     final thumbnail = widget.thumbnail;
     final working = _working;
+    final scrim = Theme.of(context).colorScheme.scrim;
+    final resolvedIconColor =
+        widget.iconColor ?? context.appThemeSpec.semantic.text.inverse;
     if (working != null) {
       final share = working == _PhotoAction.share;
       final progress = Semantics(
@@ -165,7 +168,7 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
             child: ActionMark(
           glyph: share ? ActionGlyph.share : ActionGlyph.write,
           running: true,
-          color: widget.iconColor,
+          color: resolvedIconColor,
         )),
       );
       if (thumbnail == null) {
@@ -175,8 +178,8 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
         thumbnail,
         IgnorePointer(
             child: DecoratedBox(
-          decoration: const BoxDecoration(
-              shape: BoxShape.circle, color: Colors.black54),
+          decoration: BoxDecoration(
+              shape: BoxShape.circle, color: scrim.withValues(alpha: .54)),
           child: SizedBox.square(dimension: 36, child: progress),
         )),
       ]);
@@ -192,7 +195,7 @@ class _PhotoActionsState extends ConsumerState<PhotoActions> {
         dimension: 44,
         child: IconButton(
           tooltip: '图片操作',
-          color: widget.iconColor,
+          color: resolvedIconColor,
           onPressed: () => _open(),
           icon: Icon(AppChatIcon.more.icon, size: AppChatIcon.more.size),
         ));
@@ -234,12 +237,13 @@ class _GalleryState extends State<_Gallery> {
     final motion = Theme.of(context).extension<AppMotion>() ?? AppMotion.base();
     final time = context.motionDuration(motion.quick);
     final visible = _controls && !_dragging;
+    final scrim = Theme.of(context).colorScheme.scrim;
     Widget frame(BuildContext _, Widget pages) => ScaffoldMessenger(
         child: Scaffold(
             backgroundColor: Colors.transparent,
             body: Stack(fit: StackFit.expand, children: [
               ColoredBox(
-                  color: Colors.black
+                  color: scrim
                       .withValues(alpha: 1 - (_drag / 420).clamp(0, .72))),
               AnimatedContainer(
                   duration: _dragging ? Duration.zero : time,
@@ -334,10 +338,12 @@ class _GalleryState extends State<_Gallery> {
   Widget _toolbar(BuildContext context, List<ChatAttachment> photos) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
+    final scrim = Theme.of(context).colorScheme.scrim;
+    final inverse = spec.semantic.text.inverse;
     // Each control keeps its own contrast over a light or dark photo.
     Widget control(Widget child) => Material(
           shape: const CircleBorder(),
-          color: Colors.black54,
+          color: scrim.withValues(alpha: .54),
           child: SizedBox.square(dimension: 44, child: child),
         );
     return Padding(
@@ -348,16 +354,16 @@ class _GalleryState extends State<_Gallery> {
           control(IconButton(
             key: const ValueKey('chat-attachment-preview-close'),
             tooltip: '关闭',
-            color: Colors.white,
+            color: inverse,
             onPressed: () => Navigator.pop(context),
-            icon: const Icon(CupertinoIcons.xmark, size: 18),
+            icon: const Icon(LucideIcons.x, size: 18),
           )),
           if (photos.length > 1)
             Flexible(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(spec.core.radius.pill),
-                  color: Colors.black54,
+                  color: scrim.withValues(alpha: .54),
                 ),
                 child: Padding(
                   padding: EdgeInsets.symmetric(
@@ -365,8 +371,8 @@ class _GalleryState extends State<_Gallery> {
                   child: Text('${_current + 1} / ${photos.length}',
                       semanticsLabel:
                           '第 ${_current + 1} 张，共 ${photos.length} 张',
-                      style: context.uiType(14,
-                          color: Colors.white, weight: FontWeight.w500)),
+                      style: context.uiText(AppTextRole.body,
+                          color: inverse, weight: FontWeight.w500)),
                 ),
               ),
             ),
@@ -457,12 +463,16 @@ class _ZoomPageState extends State<_ZoomPage>
                                 const ValueKey('chat-attachment-preview-image'),
                             attachment: widget.photo,
                             fit: BoxFit.contain,
-                            invalidPlaceholder: const InvalidImagePlaceholder(
-                                key: ValueKey(
+                            invalidPlaceholder: InvalidImagePlaceholder(
+                                key: const ValueKey(
                                     'chat-attachment-preview-fallback'),
                                 backgroundColor: Colors.transparent,
-                                iconColor: Colors.white70,
-                                labelColor: Colors.white70,
+                                iconColor: context
+                                    .appThemeSpec.semantic.text.inverse
+                                    .withValues(alpha: .7),
+                                labelColor: context
+                                    .appThemeSpec.semantic.text.inverse
+                                    .withValues(alpha: .7),
                                 iconSize: 56)))))));
   }
 }

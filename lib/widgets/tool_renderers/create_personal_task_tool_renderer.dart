@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/chat/tool_workflow_step.dart';
@@ -204,7 +205,7 @@ class _TaskReceiptCardState extends ConsumerState<_TaskReceiptCard> {
                   child: Row(
                     spacing: gap.sm,
                     children: [
-                      Icon(Icons.event_available_outlined,
+                      Icon(LucideIcons.calendarCheck,
                           size: 20, color: spec.secondaryText),
                       Expanded(
                         child: Column(
@@ -226,7 +227,7 @@ class _TaskReceiptCardState extends ConsumerState<_TaskReceiptCard> {
                         ),
                       ),
                       if (canOpen)
-                        Icon(Icons.chevron_right_rounded,
+                        Icon(LucideIcons.chevronRight,
                             size: 18, color: spec.secondaryText),
                     ],
                   ),

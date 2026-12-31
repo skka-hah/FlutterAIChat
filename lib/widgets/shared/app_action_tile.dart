@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_icon.dart';
 import 'app_press_feedback.dart';
 
 /// A named action on a spacious sheet. In a toolbar prefer a single icon.
@@ -54,11 +55,11 @@ class AppActionTile extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(icon, size: 20, color: ink),
+                  AppIcon(icon, size: AppIconSize.lg, color: ink),
                   SizedBox(height: gap.xs),
                   Text(label,
                       textAlign: TextAlign.center,
-                      style: context.uiType(13,
+                      style: context.uiText(AppTextRole.caption,
                           color: ink, weight: FontWeight.w500)),
                 ],
               ),

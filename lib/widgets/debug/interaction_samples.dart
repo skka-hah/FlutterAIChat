@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../services/assistant_task_service.dart';
 import '../../theme/app_control_style.dart';
@@ -161,7 +162,7 @@ class _TaskInteractionSampleState extends State<TaskInteractionSample> {
                   child: IconButton(
                       tooltip: '收起任务示例',
                       onPressed: collapse,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded))),
+                      icon: const Icon(LucideIcons.chevronDown))),
             ])),
             Padding(
               padding: EdgeInsets.fromLTRB(gap.md, 0, gap.md, gap.md),

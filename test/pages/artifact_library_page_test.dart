@@ -25,6 +25,7 @@ import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _EmptySkills extends Fake implements SkillRuntimeService {
@@ -323,7 +324,13 @@ void main() {
       'search, clear, star, filter and revisit a 30-item catalog without opening code',
       (tester) async {
     await start(tester, count: 29);
-    final visible = find.byType(ListTile).hitTestable().evaluate().length;
+    final visible = find
+        .byWidgetPredicate(
+            (w) => w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith('library-item-'))
+        .hitTestable()
+        .evaluate()
+        .length;
     expect(visible, greaterThanOrEqualTo(8));
     expect(find.text('第1周的销售数据'), findsNothing);
     final search = find.byType(TextField);
@@ -460,8 +467,8 @@ void main() {
     await tester.tap(find.byTooltip('刷新目录'));
     await tester.pumpAndSettle();
 
-    expect(find.byIcon(Icons.view_in_ar_rounded), findsNWidgets(2));
-    expect(find.byIcon(Icons.play_circle_outline_rounded), findsOneWidget);
+    expect(find.byIcon(LucideIcons.box), findsNWidgets(2));
+    expect(find.byIcon(LucideIcons.circlePlay), findsOneWidget);
     expect(find.textContaining('3D 沉浸小应用'), findsOneWidget);
     expect(find.textContaining('3D 小应用'), findsOneWidget);
     expect(find.textContaining('沉浸小应用'), findsNWidgets(2));

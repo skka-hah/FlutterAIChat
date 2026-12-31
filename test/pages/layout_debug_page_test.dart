@@ -3,6 +3,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/assistant_doc_block.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   testWidgets('narrow large-type preview keeps both selectors reachable',
@@ -27,7 +28,7 @@ void main() {
         greaterThan(tester.getBottomLeft(example).dy));
     await tester.tap(font);
     await tester.pump();
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(LucideIcons.check), findsOneWidget);
     final option = find.text('系统无衬线').last;
     final animation = ModalRoute.of(tester.element(option))!.animation!;
     expect(animation.status, AnimationStatus.completed);

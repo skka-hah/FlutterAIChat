@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/chat/chat_attachment.dart';
 import '../theme/app_control_style.dart';
@@ -108,7 +108,7 @@ class ChatDocumentAttachment extends StatelessWidget {
               child: Row(
                 mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
                 children: [
-                  Icon(CupertinoIcons.doc_text,
+                  Icon(LucideIcons.fileText,
                       size: compact ? _iconSize : 20,
                       color: theme.secondaryText),
                   SizedBox(width: gap.xs),
