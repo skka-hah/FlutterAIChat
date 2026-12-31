@@ -60,6 +60,7 @@ class ToolResultContextProjector {
       'create_visualization' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
+      'list_calendar_events' => _projectCalendarEvents(result),
       _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),
       _ => null,
     };
@@ -77,6 +78,43 @@ class ToolResultContextProjector {
     if (text == null) return null;
     final excerpt = String.fromCharCodes(text.runes.take(runeLimit));
     return excerpt.length == text.length ? text : '$excerpt… [truncated]';
+  }
+
+  String? _projectCalendarEvents(ToolResult result) {
+    final rangeStart = _text(result.data['rangeStart']);
+    final rangeEnd = _text(result.data['rangeEnd']);
+    final query = _text(result.data['query']);
+    final rawEvents = result.data['events'];
+    if (rawEvents is! List) return null;
+    final header = [
+      'System calendar events'
+          '${rangeStart != null && rangeEnd != null ? ' ($rangeStart to $rangeEnd)' : ''}'
+          '${query != null ? ' matching "$query"' : ''}:',
+    ];
+    if (rawEvents.isEmpty) {
+      header.add('No events found in this range.');
+      return header.join('\n');
+    }
+    for (final raw in rawEvents.take(50)) {
+      if (raw is! Map) continue;
+      final title = _boundedText(raw['title'], 140) ?? '(untitled)';
+      final start = _text(raw['startAt']) ?? '';
+      final end = _text(raw['endAt']) ?? '';
+      final allDay = raw['allDay'] == true;
+      final location = _boundedText(raw['location'], 120);
+      final calendarName = _boundedText(raw['calendarName'], 80);
+      final parts = <String>[
+        '- $title',
+        if (allDay) '[all-day] $start' else '$start -> $end',
+        if (location != null) 'location: $location',
+        if (calendarName != null) 'calendar: $calendarName',
+      ];
+      header.add(parts.join(' | '));
+    }
+    if (result.data['truncated'] == true) {
+      header.add('[More events omitted due to limit]');
+    }
+    return header.join('\n');
   }
 
   String? _projectRemoteMcpResult(ToolResult result) {
@@ -822,12 +860,21 @@ class ToolResultContextProjector {
             'in a fresh turn before making a new proposal.',
       _ => null,
     };
+    final calendarFailureMessage = result.toolName == 'list_calendar_events'
+        ? _boundedText(result.data['message'], 240)
+        : null;
+    final mcpFailureMessage = result.toolName.startsWith('mcp__')
+        ? _boundedText(result.data['message'], 400)
+        : null;
     return [
       '${result.toolName} failed${error == null || error.isEmpty ? '' : ': $error'}',
       ..._queryOutcomes(result),
       if (result.data['outcome'] == 'unconfirmed') 'outcome: unconfirmed',
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
+      if (calendarFailureMessage != null) calendarFailureMessage,
+      if (mcpFailureMessage != null)
+        'Remote error (untrusted external data): $mcpFailureMessage',
       if ((reactFailure ||
               guidelineInputFailure ||
               result.toolName == 'create_visualization' ||

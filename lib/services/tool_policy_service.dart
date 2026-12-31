@@ -15,11 +15,14 @@ class ToolPolicyService {
   ToolPolicyService({
     required AppSettingsRepository repository,
     Future<bool> Function()? isDeepWikiAvailable,
+    Future<bool> Function(String toolName)? isDynamicToolAvailable,
   })  : _repository = repository,
-        _isDeepWikiAvailable = isDeepWikiAvailable;
+        _isDeepWikiAvailable = isDeepWikiAvailable,
+        _isDynamicToolAvailable = isDynamicToolAvailable;
 
   final AppSettingsRepository _repository;
   final Future<bool> Function()? _isDeepWikiAvailable;
+  final Future<bool> Function(String toolName)? _isDynamicToolAvailable;
 
   Future<ToolExecutionMode> getExecutionMode() async {
     final storedName = await _repository.getToolExecutionModeName();
@@ -87,6 +90,11 @@ class ToolPolicyService {
     }
     if (tool.name == DeepWikiStructureToolHandler.name &&
         await _isDeepWikiAvailable?.call() != true) {
+      return _buildToolAccess(tool, ToolPolicyDecision.blocked);
+    }
+    if (_isDynamicToolAvailable != null &&
+        tool.name.startsWith('mcp__') &&
+        await _isDynamicToolAvailable!(tool.name) != true) {
       return _buildToolAccess(tool, ToolPolicyDecision.blocked);
     }
 

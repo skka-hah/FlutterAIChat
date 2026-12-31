@@ -12,15 +12,30 @@ class ToolArgumentSchema {
   /// Whether the schema permits arguments beyond its declared properties.
   final bool? additionalProperties;
 
+  /// Optional pre-sanitized JSON Schema object (for dynamic external tools
+  /// such as remote MCP tools whose schemas may include nested constructs).
+  final Map<String, dynamic>? rawJsonSchema;
+
   const ToolArgumentSchema({
-    required this.properties,
+    this.properties = const <String, ToolArgumentProperty>{},
     this.required = const [],
     this.additionalProperties,
+    this.rawJsonSchema,
   });
+
+  /// Creates an argument schema backed by a sanitized JSON Schema object.
+  const ToolArgumentSchema.fromJsonSchema(Map<String, dynamic> schema)
+      : properties = const <String, ToolArgumentProperty>{},
+        required = const [],
+        additionalProperties = null,
+        rawJsonSchema = schema;
 
   Map<String, dynamic> toJsonSchema({
     PromptLocale locale = PromptLocale.english,
   }) {
+    if (rawJsonSchema != null) {
+      return Map<String, dynamic>.from(rawJsonSchema!);
+    }
     return {
       'type': 'object',
       'properties': {

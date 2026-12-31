@@ -1,3 +1,4 @@
+import EventKit
 import Flutter
 import UIKit
 import UserNotifications
@@ -8,6 +9,7 @@ import UserNotifications
   private var applicationVision: ApplicationVision?
   private var mobileInput: MobileInput?
   private var speechBridge: AppleSpeechBridge?
+  private var calendarReader: CalendarReader?
 
   override func application(_ app: UIApplication, open url: URL,
       options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
@@ -25,6 +27,7 @@ import UserNotifications
     mobileInput = MobileInput(controller)
     applicationVision = ApplicationVision(controller)
     speechBridge = AppleSpeechBridge(controller)
+    calendarReader = CalendarReader(controller)
   }
 
   /// Accept system document handoffs through either application or scene callbacks.
@@ -134,5 +137,170 @@ private final class TaskNotifications: NSObject, UNUserNotificationCenterDelegat
       self.channel.invokeMethod("open", arguments: nil)
       completionHandler()
     }
+  }
+}
+
+/// Read-only EventKit bridge for listing system calendar events on demand.
+private final class CalendarReader {
+  private let channel: FlutterMethodChannel
+  private let store = EKEventStore()
+  private let queue = DispatchQueue(label: "ai_chat.calendar_reader", qos: .userInitiated)
+
+  init(_ controller: FlutterViewController) {
+    channel = FlutterMethodChannel(
+      name: "ai_chat/host_tools", binaryMessenger: controller.binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(["status": "failed", "message": "detached"])
+        return
+      }
+      guard call.method == "listCalendarEvents" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.handleListCalendarEvents(call.arguments as? [String: Any], result: result)
+    }
+  }
+
+  private func handleListCalendarEvents(
+    _ arguments: [String: Any]?,
+    result: @escaping FlutterResult
+  ) {
+    guard let beginMillis = (arguments?["beginTimeMillis"] as? NSNumber)?.int64Value,
+          let endMillis = (arguments?["endTimeMillis"] as? NSNumber)?.int64Value,
+          endMillis > beginMillis else {
+      result(["status": "failed", "message": "invalid_time_range"])
+      return
+    }
+    let rawLimit = (arguments?["limit"] as? NSNumber)?.intValue ?? 20
+    let limit = max(1, min(50, rawLimit))
+    let rawQuery = (arguments?["query"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let query = (rawQuery?.isEmpty == false) ? rawQuery : nil
+
+    let executeRead = { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(["status": "failed", "message": "detached"]) }
+        return
+      }
+      self.queue.async {
+        let payload = self.fetchEvents(
+          beginMillis: beginMillis,
+          endMillis: endMillis,
+          limit: limit,
+          query: query
+        )
+        DispatchQueue.main.async { result(payload) }
+      }
+    }
+
+    let deniedPayload: [String: Any] = [
+      "status": "permission_denied",
+      "message": "read_calendar_permission_denied",
+    ]
+
+    let status = EKEventStore.authorizationStatus(for: .event)
+    if #available(iOS 17.0, *) {
+      switch status {
+      case .fullAccess:
+        executeRead()
+      case .notDetermined:
+        store.requestFullAccessToEvents { [weak self] granted, _ in
+          guard granted else {
+            DispatchQueue.main.async { result(deniedPayload) }
+            return
+          }
+          self?.store.reset()
+          executeRead()
+        }
+      default:
+        result(deniedPayload)
+      }
+    } else {
+      switch status {
+      case .authorized:
+        executeRead()
+      case .notDetermined:
+        store.requestAccess(to: .event) { [weak self] granted, _ in
+          guard granted else {
+            DispatchQueue.main.async { result(deniedPayload) }
+            return
+          }
+          self?.store.reset()
+          executeRead()
+        }
+      default:
+        result(deniedPayload)
+      }
+    }
+  }
+
+  private func fetchEvents(
+    beginMillis: Int64,
+    endMillis: Int64,
+    limit: Int,
+    query: String?
+  ) -> [String: Any] {
+    let startDate = Date(timeIntervalSince1970: Double(beginMillis) / 1000.0)
+    let endDate = Date(timeIntervalSince1970: Double(endMillis) / 1000.0)
+    let predicate = store.predicateForEvents(
+      withStart: startDate,
+      end: endDate,
+      calendars: nil
+    )
+    let matched = store.events(matching: predicate).sorted { lhs, rhs in
+      let leftStart = lhs.startDate ?? .distantPast
+      let rightStart = rhs.startDate ?? .distantPast
+      if leftStart != rightStart { return leftStart < rightStart }
+      return (lhs.endDate ?? leftStart) < (rhs.endDate ?? rightStart)
+    }
+
+    let formatter = ISO8601DateFormatter()
+    formatter.timeZone = TimeZone.current
+    formatter.formatOptions = [.withInternetDateTime]
+
+    var items: [[String: Any]] = []
+    var truncated = false
+
+    for event in matched {
+      if event.status == .canceled { continue }
+      let title = (event.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let location = event.location?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let normalizedLocation = (location?.isEmpty == false) ? location : nil
+      if let query = query {
+        let titleMatches = title.localizedCaseInsensitiveContains(query)
+        let locationMatches = normalizedLocation?.localizedCaseInsensitiveContains(query) == true
+        if !titleMatches && !locationMatches { continue }
+      }
+
+      if items.count >= limit {
+        truncated = true
+        break
+      }
+
+      let start = event.startDate ?? startDate
+      let end = event.endDate ?? start
+      let calendarName = event.calendar?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      var item: [String: Any] = [
+        "id": event.eventIdentifier ?? "\(Int64(start.timeIntervalSince1970 * 1000))",
+        "title": title,
+        "startAt": formatter.string(from: start),
+        "endAt": formatter.string(from: end),
+        "allDay": event.isAllDay,
+      ]
+      if let normalizedLocation = normalizedLocation {
+        item["location"] = normalizedLocation
+      }
+      if let calendarName = calendarName, !calendarName.isEmpty {
+        item["calendarName"] = calendarName
+      }
+      items.append(item)
+    }
+
+    return [
+      "status": "ok",
+      "events": items,
+      "truncated": truncated,
+    ]
   }
 }

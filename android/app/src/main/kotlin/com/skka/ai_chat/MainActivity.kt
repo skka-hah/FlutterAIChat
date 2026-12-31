@@ -14,12 +14,19 @@ class MainActivity : FlutterActivity() {
     private var applicationVision: ApplicationVision? = null
     private var mobileInput: MobileInput? = null
     private var conversationFileSave: ConversationFileSave? = null
+    private var calendarReader: CalendarReader? = null
 
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         if (requestCode == TaskNotifications.REQUEST) {
             taskNotifications?.permissionResult(
+                grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            )
+            return
+        }
+        if (requestCode == CalendarReader.REQUEST) {
+            calendarReader?.permissionResult(
                 grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
             )
             return
@@ -56,6 +63,7 @@ class MainActivity : FlutterActivity() {
         mobileInput = MobileInput(this, flutterEngine.dartExecutor.binaryMessenger)
         mobileInput?.capture(intent)
         conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
+        calendarReader = CalendarReader(this)
         inlineWebViewTouches = InlineWebViewTouches(flutterEngine)
 
         productChannels.attach(flutterEngine.dartExecutor.binaryMessenger) { applicationContext }
@@ -64,6 +72,12 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             HOST_TOOLS_CHANNEL
         ).setMethodCallHandler { call, result ->
+            if (call.method == "listCalendarEvents") {
+                val arguments = call.arguments as? Map<*, *>
+                calendarReader?.listCalendarEvents(arguments, result)
+                    ?: result.success(mapOf("status" to "failed", "message" to "detached"))
+                return@setMethodCallHandler
+            }
             if (call.method != "launchHostIntent") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -104,6 +118,8 @@ class MainActivity : FlutterActivity() {
         mobileInput = null
         conversationFileSave?.dispose()
         conversationFileSave = null
+        calendarReader?.dispose()
+        calendarReader = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

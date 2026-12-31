@@ -15,29 +15,24 @@ import '../shared/app_surface.dart';
 const _purpose = '查询公开 GitHub 仓库的文档目录。';
 const _detailPurpose = '查询公开仓库的文档目录';
 
-/// The curated MCP directory. Opening DeepWiki does not enable its connection.
-class DeepWikiCatalogPanel extends StatefulWidget {
-  const DeepWikiCatalogPanel({
+/// Reusable DeepWiki entry card that opens the dedicated DeepWiki detail page.
+class DeepWikiCatalogCard extends StatefulWidget {
+  const DeepWikiCatalogCard({
     super.key,
     required this.loadConnected,
     required this.onConnect,
     required this.onDisconnect,
   });
 
-  /// Reads the saved connection state without starting a query.
   final Future<bool> Function() loadConnected;
-
-  /// Enables the service after a tap on its detail page.
   final Future<void> Function() onConnect;
-
-  /// Disables the service after a tap on its detail page.
   final Future<void> Function() onDisconnect;
 
   @override
-  State<DeepWikiCatalogPanel> createState() => _DeepWikiCatalogPanelState();
+  State<DeepWikiCatalogCard> createState() => _DeepWikiCatalogCardState();
 }
 
-class _DeepWikiCatalogPanelState extends State<DeepWikiCatalogPanel> {
+class _DeepWikiCatalogCardState extends State<DeepWikiCatalogCard> {
   late final _connection = _ConnectionStatus(
     loadConnected: widget.loadConnected,
     onConnect: widget.onConnect,
@@ -68,6 +63,47 @@ class _DeepWikiCatalogPanelState extends State<DeepWikiCatalogPanel> {
 
   @override
   Widget build(BuildContext context) {
+    return AppSurface(
+      child: ListenableBuilder(
+        listenable: _connection,
+        builder: (context, _) => AppItem(
+          key: const ValueKey('deep-wiki-entry'),
+          onTap: _openDetail,
+          leading: const _DeepWikiEmblem(),
+          title: 'DeepWiki',
+          status: _connection.busy
+              ? AppStatusIndicator(
+                  phase: AppStatusPhase.running, label: _connection.status)
+              : Text(_connection.status,
+                  style: context.uiType(12,
+                      color: _connection.statusColor(context))),
+          description: _purpose,
+        ),
+      ),
+    );
+  }
+}
+
+/// The curated MCP directory. Opening DeepWiki does not enable its connection.
+class DeepWikiCatalogPanel extends StatelessWidget {
+  const DeepWikiCatalogPanel({
+    super.key,
+    required this.loadConnected,
+    required this.onConnect,
+    required this.onDisconnect,
+  });
+
+  /// Reads the saved connection state without starting a query.
+  final Future<bool> Function() loadConnected;
+
+  /// Enables the service after a tap on its detail page.
+  final Future<void> Function() onConnect;
+
+  /// Disables the service after a tap on its detail page.
+  final Future<void> Function() onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final spacing = spec.core.spacing;
     return ListView(
@@ -75,23 +111,10 @@ class _DeepWikiCatalogPanelState extends State<DeepWikiCatalogPanel> {
       padding:
           EdgeInsets.fromLTRB(spacing.lg, spacing.xxs, spacing.lg, spacing.lg),
       children: [
-        AppSurface(
-          child: ListenableBuilder(
-            listenable: _connection,
-            builder: (context, _) => AppItem(
-              key: const ValueKey('deep-wiki-entry'),
-              onTap: _openDetail,
-              leading: const _DeepWikiEmblem(),
-              title: 'DeepWiki',
-              status: _connection.busy
-                  ? AppStatusIndicator(
-                      phase: AppStatusPhase.running, label: _connection.status)
-                  : Text(_connection.status,
-                      style: context.uiType(12,
-                          color: _connection.statusColor(context))),
-              description: _purpose,
-            ),
-          ),
+        DeepWikiCatalogCard(
+          loadConnected: loadConnected,
+          onConnect: onConnect,
+          onDisconnect: onDisconnect,
         ),
       ],
     );

@@ -29,7 +29,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | Subagent | [首轮实施](superpowers/plans/2026-12-29-read-only-subagents-pilot.md)已在 Android 真机通过并行设置、单槽父子执行、越界拒绝和原轮回执。[固定输入回放](investigations/2026-12-29-agent-cost-replay.md)已完成。真实模型的自然首轮、追问和计费用量对照仍待完成。 |
 | 周期个人任务 | 评估重复规则、时区变更和漏跑策略。当前每个计划触发一次，可在多个会话分别安排多条。 |
 | 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
-| 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
+| 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。已扩展为通用 Streamable HTTP 远程 MCP（支持动态 `tools/list` 发现、Bearer/自定义头认证、按工具开关与注释驱动审批，见[远程 MCP 边界](architecture/remote-mcp-boundary.md)）。真实模型的自然选用与远端 OAuth 连接器待继续验证。 |
 | 小伴 | [统一交办](superpowers/specs/2026-12-30-personal-assistant-delegation.md)已在 Android、iOS、macOS 和 Web 的 Standard 助手会话支持交办、接续、文本/公开网页调研与性格管理。Web Release 已在真实浏览器通过小伴入口创建主页、性格编辑保存及冷重载恢复验收。后续评估跨设备交付、日历等授权数据源和任务恢复后的操作体验。 |
 | 一次性个人任务 | [一次性任务复验](investigations/2026-12-30-new-feature-verification.md#个人任务直接排程和原对话执行)覆盖多会话、多项任务、直接排程、改期和原会话真实模型写回。小米 14 自然后台唤起、重启后执行窗口与通知点击仍待真机复核。 |
 | 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`，已通过 OpenAI 和 Tavily 两档实测。待复测预算与费用，真机核对锁屏和终止进程后恢复草稿。 |

@@ -14,6 +14,7 @@ import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_provider_config.dart';
 import '../models/llm/llm_provider_model.dart';
 import '../models/llm/llm_selection_state.dart';
+import '../models/mcp/remote_mcp_server.dart';
 import '../models/skill/bundled_skill.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../models/speech/speech_input_config.dart';
@@ -32,6 +33,7 @@ class AppSettingsRepository {
   static const String _blockedToolNamesKey = 'tool.blocked_names';
   static const String _disabledSkillIdsKey = 'skills.disabled_ids';
   static const String _latestSkillInstallUrlKey = 'skills.latest_install_url';
+  static const String _remoteMcpServersJsonKey = 'mcp.remote_servers_json';
   static const String _chatCompletionsAdapterKey =
       'llm.chat_completions_adapter';
   static const _turnPresentationKey = 'appearance.turn_presentation';
@@ -1133,6 +1135,34 @@ class AppSettingsRepository {
     }
     return providers.isEmpty ? null : providers.first;
   }
+
+  /// Reads saved remote MCP server configurations synchronously.
+  /// Stored separately from `additionalConfig` so secrets never enter LLM config.
+  List<RemoteMcpServerConfig> getRemoteMcpServersSync() {
+    final raw = _preferences.getString(_remoteMcpServersJsonKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return const <RemoteMcpServerConfig>[];
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <RemoteMcpServerConfig>[];
+      return decoded
+          .map(RemoteMcpServerConfig.fromJson)
+          .whereType<RemoteMcpServerConfig>()
+          .toList(growable: false);
+    } on FormatException {
+      return const <RemoteMcpServerConfig>[];
+    }
+  }
+
+  /// Persists remote MCP server configurations atomically.
+  Future<void> saveRemoteMcpServers(List<RemoteMcpServerConfig> servers) =>
+      _writes.run(() async {
+        final encoded = jsonEncode(
+          servers.map((server) => server.toJson()).toList(growable: false),
+        );
+        await _preferences.setString(_remoteMcpServersJsonKey, encoded);
+      });
 
   LlmProviderModel? _resolveModel(
     LlmProviderConfig provider,

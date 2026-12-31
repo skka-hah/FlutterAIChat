@@ -19,6 +19,7 @@ import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/deep_wiki_connection_provider.dart';
+import 'package:ai_chat/providers/remote_mcp_providers.dart';
 import 'package:ai_chat/providers/personal_task_chat_delivery_provider.dart';
 import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/services/personal_task_service.dart';
@@ -81,6 +82,7 @@ import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_skill_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/remote_mcp_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/delegate_readonly_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/update_assistant_personality_tool_handler.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
@@ -318,6 +320,15 @@ Future<AppRuntime> _initializeRuntime(
             ownerActive: ownsExecution,
             ownerCancellation: owner.cancellationRequested,
           );
+    final remoteMcpHandlers = kIsWeb || owner == null || groupId <= 0
+        ? const <RemoteMcpToolHandler>[]
+        : container.read(remoteMcpManagerProvider).buildToolHandlers(
+              ownerActive: ownsExecution,
+              ownerCancellation: owner.cancellationRequested,
+            );
+    final remoteMcpHandlersByName = {
+      for (final handler in remoteMcpHandlers) handler.runtimeToolName: handler,
+    };
     final publisher = hostServices.artifactFileStorageService == null
         ? null
         : ArtifactSourcePublisher(
@@ -366,6 +377,7 @@ Future<AppRuntime> _initializeRuntime(
           : CreateArtifactToolHandler.withPublisher(publisher),
       applicationPublisher: publisher,
       deepWikiStructureHandler: deepWikiHandler,
+      remoteMcpHandlers: remoteMcpHandlers,
       delegateAssistantTaskHandler: !assistantHome
           ? null
           : DelegateAssistantTaskToolHandler(
@@ -469,6 +481,8 @@ Future<AppRuntime> _initializeRuntime(
     final toolPolicyService = ToolPolicyService(
       repository: settingsRepository,
       isDeepWikiAvailable: deepWikiHandler?.isAvailable,
+      isDynamicToolAvailable: (toolName) async =>
+          await remoteMcpHandlersByName[toolName]?.isAvailable() ?? false,
     );
     final toolCallService = ToolCallService(
       runtimeRegistry: runtimeRegistry,

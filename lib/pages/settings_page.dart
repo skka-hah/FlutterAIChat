@@ -18,11 +18,12 @@ import '../providers/chat_providers.dart';
 import '../providers/model_recommendation_provider.dart';
 import '../providers/chat_model_selection_provider.dart';
 import '../providers/deep_wiki_connection_provider.dart';
+import '../providers/remote_mcp_providers.dart';
 import '../providers/task_notifications.dart';
 import '../providers/memory_providers.dart';
 import '../repositories/personal_task_repository.dart';
 import '../widgets/settings/chat_preferences_panel.dart';
-import '../widgets/settings/deep_wiki_catalog_panel.dart';
+import '../widgets/settings/mcp_catalog_panel.dart';
 import '../widgets/settings/skill_install_sheet.dart';
 import '../widgets/settings/settings_activity.dart';
 import '../widgets/settings/memory_settings_sheet.dart';
@@ -296,6 +297,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final installer = ref.read(skillInstallerServiceProvider);
     final repository = ref.read(appSettingsRepositoryProvider);
     final deepWiki = ref.read(deepWikiConnectionProvider);
+    final remoteMcp = ref.read(remoteMcpManagerProvider);
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => SkillCatalogPage(
         skills: installer.bundledCatalog,
@@ -311,10 +313,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onSetEnabled: (id, enabled) async {
           await _toggleSkill(repository, id, enabled);
         },
-        mcpPanel: DeepWikiCatalogPanel(
-          loadConnected: deepWiki.isConnected,
-          onConnect: deepWiki.connect,
-          onDisconnect: deepWiki.disconnect,
+        mcpPanel: McpCatalogPanel(
+          loadDeepWikiConnected: deepWiki.isConnected,
+          onConnectDeepWiki: deepWiki.connect,
+          onDisconnectDeepWiki: deepWiki.disconnect,
+          remoteMcpManager: remoteMcp,
         ),
       ),
     ));

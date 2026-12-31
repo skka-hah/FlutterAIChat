@@ -55,11 +55,20 @@ String resolveToolDisplayName(String toolName) {
       return '询问用户';
     case 'create_reminder':
       return '创建提醒';
+    case 'list_calendar_events':
+      return '查看日历日程';
     case 'create_calendar_event':
       return '创建日历事件';
     case 'share_result':
       return '分享结果';
     default:
-      return toolName.trim();
+      final trimmed = toolName.trim();
+      if (trimmed.startsWith('mcp__')) {
+        final parts = trimmed.split('__');
+        if (parts.length >= 3 && parts.last.isNotEmpty) {
+          return 'MCP · ${parts.last}';
+        }
+      }
+      return trimmed;
   }
 }
