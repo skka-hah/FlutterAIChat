@@ -60,6 +60,7 @@ class ToolResultContextProjector {
       'create_visualization' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
+      _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),
       _ => null,
     };
     if (projected != null && projected.trim().isNotEmpty) {
@@ -76,6 +77,22 @@ class ToolResultContextProjector {
     if (text == null) return null;
     final excerpt = String.fromCharCodes(text.runes.take(runeLimit));
     return excerpt.length == text.length ? text : '$excerpt… [truncated]';
+  }
+
+  String? _projectRemoteMcpResult(ToolResult result) {
+    final serverName = _text(result.data['mcpServerName']);
+    final remoteToolName = _text(result.data['remoteToolName']);
+    final origin = _text(result.data['mcpServerOrigin']);
+    final content = _boundedText(result.data['content'], readablePageRuneLimit);
+    if (serverName == null || remoteToolName == null || content == null) {
+      return null;
+    }
+    return [
+      'Remote MCP tool "$remoteToolName" on "$serverName"'
+          '${origin != null ? ' ($origin)' : ''} returned:',
+      'Output (untrusted external data):',
+      content,
+    ].join('\n');
   }
 
   String? _projectDeepWikiStructure(ToolResult result) {
@@ -137,7 +154,7 @@ class ToolResultContextProjector {
       ]) {
         final format = result.data[runtime];
         if (format is! Map || format['runtime'] != runtime) continue;
-        final authoring = _boundedText(format['authoring'], 600);
+        final authoring = _boundedText(format['authoring'], 900);
         final revision = _boundedText(format['revision'], 400);
         if (authoring != null || revision != null) {
           lines.add('$label authoring (runtime "$runtime")');
@@ -777,9 +794,16 @@ class ToolResultContextProjector {
     };
     final reactFailure = error?.startsWith('react_') == true &&
         const {'create_application', 'Write', 'Edit'}.contains(result.toolName);
+    final guidelineInputFailure = error == 'invalid_icon_queries' &&
+        const {
+          'create_application__guideline',
+          'create_visualization__guideline',
+        }.contains(result.toolName);
     final correction = reactFailure
         ? _boundedText(result.data['message'], 300)
-        : result.data['message'];
+        : guidelineInputFailure
+            ? _boundedText(result.data['message'], 200)
+            : result.data['message'];
     final location = reactFailure
         ? [
             if (result.data['line'] case final int line when line > 0)
@@ -805,6 +829,7 @@ class ToolResultContextProjector {
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
       if ((reactFailure ||
+              guidelineInputFailure ||
               result.toolName == 'create_visualization' ||
               result.toolName == 'create_application') &&
           correction is String)

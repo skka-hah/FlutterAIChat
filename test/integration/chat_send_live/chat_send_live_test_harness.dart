@@ -67,6 +67,7 @@ import 'chat_send_live_assertions.dart';
 import 'chat_send_live_fixture_builder.dart';
 import 'chat_send_live_scenario.dart';
 import '../../test_utils/local_test_provider_selector.dart';
+import '../../testing/node_react_compiler.dart';
 
 int _chatSendLiveDatabaseCounter = 0;
 
@@ -207,6 +208,7 @@ class ChatSendLiveTestHarness {
         : ArtifactSourcePublisher(
             artifactRepository: ArtifactRepository(databaseHelper),
             fileStorageService: artifactFiles,
+            compileReact: compileApplicationReactWithNode,
           );
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,

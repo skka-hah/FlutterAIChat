@@ -644,6 +644,58 @@ console.log(JSON.stringify({
         expect(output['pausedAfter'], isTrue);
         expect(output['resumedAfter'], isFalse);
       });
+
+      test(
+          'reports precise Babel syntax errors and companion module filenames',
+          () {
+        final output = _runNodeJson('''
+$_nodeCompilerPrelude
+const unclosedEntry = compile(`
+  import React from 'react';
+  function App() {
+    return <div><span>broken</div>;
+  }
+`);
+const brokenCompanion = compile(
+  `import { step } from './engine.js'; console.log(step());`,
+  {
+    files: {
+      'engine.js': 'export function step() { return 1 + ; }',
+    },
+  },
+);
+const missingImportInCompanion = compile(
+  `import { Hud } from './Hud.jsx'; console.log(Hud);`,
+  {
+    files: {
+      'Hud.jsx': `import { ghost } from './nope.js'; export function Hud() { return ghost; }`,
+    },
+  },
+);
+console.log(JSON.stringify({
+  unclosedEntry,
+  brokenCompanion,
+  missingImportInCompanion,
+}));
+''');
+        final unclosed = output['unclosedEntry'] as Map<String, dynamic>;
+        expect(unclosed['code'], 'react_syntax_error');
+        expect(unclosed['message'], contains('Unterminated JSX contents'));
+        expect(unclosed['message'], isNot(contains('Check JSX and JavaScript')));
+        expect(unclosed['line'], 4);
+        expect(unclosed['column'], greaterThan(0));
+
+        final companion = output['brokenCompanion'] as Map<String, dynamic>;
+        expect(companion['code'], 'react_syntax_error');
+        expect(companion['message'], startsWith('engine.js: '));
+        expect(companion['message'], contains('Unexpected token'));
+        expect(companion['line'], 1);
+
+        final missing =
+            output['missingImportInCompanion'] as Map<String, dynamic>;
+        expect(missing['code'], 'react_missing_module');
+        expect(missing['message'], 'Hud.jsx: Module not found: ./nope.js');
+      });
     },
     skip: hasNode ? null : 'Node.js is not available in PATH',
   );

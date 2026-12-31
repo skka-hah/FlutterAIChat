@@ -127,7 +127,7 @@ void main() {
       [true],
       ['  '],
       ['x' * 49],
-      List.filled(9, 'x')
+      List.filled(17, 'x')
     ]) {
       final input = await app.normalizeArguments(
           rawArguments: {'icon_queries': bad},

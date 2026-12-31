@@ -574,6 +574,45 @@ void main() {
         'create_visualization__guideline failed: read_failed');
   });
 
+  test('invalid_icon_queries surfaces bounded validation correction', () {
+    const result = ToolResult(
+      toolName: 'create_application__guideline',
+      status: ToolExecutionStatus.failure,
+      data: {
+        'message': 'Omit icon_queries or pass up to 16 strings of 1–48 characters.',
+        'usage': 'never leak partial contract',
+      },
+      errorMessage: 'invalid_icon_queries',
+    );
+
+    final projected =
+        const ToolResultContextProjector().projectToContextText(result);
+    expect(projected, contains('create_application__guideline failed: invalid_icon_queries'));
+    expect(projected, contains('pass up to 16 strings'));
+    expect(projected, isNot(contains('never leak partial contract')));
+  });
+
+  test('application guideline projects full mountLoop authoring contract without clipping',
+      () {
+    const result = ToolResult(
+      toolName: 'create_application__guideline',
+      status: ToolExecutionStatus.success,
+      data: {
+        'three': {
+          'runtime': 'three',
+          'authoring':
+              'Use mount({canvas, scene, camera, resetButton, fallback, target}) -> {invalidate, dispose} or mountLoop({canvas, scene, camera, onFrame, onResize}) -> {dispose, pause, resume}. onFrame(dt, elapsed) receives clamped dt<=0.05s. Import from "artifact/3d" in "react-three".',
+        },
+      },
+    );
+
+    final projected =
+        const ToolResultContextProjector().projectToContextText(result);
+    expect(projected, contains('onFrame(dt, elapsed)'));
+    expect(projected, contains('in "react-three"'));
+    expect(projected, isNot(contains('[truncated]')));
+  });
+
   test('generate_image projection excludes inline base64 image data', () {
     const projector = ToolResultContextProjector();
     const result = ToolResult(

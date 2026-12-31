@@ -73,12 +73,15 @@ String buildApplicationDocument({
           '<script>${react.script}</script>';
   modules = ApplicationCapabilities.declared(modules);
   final methods = jsonEncode(ApplicationCapabilities.methods(modules).toList());
+  final isImmersive = displayMode == ApplicationDisplayMode.immersive;
   final hostTheme = <String, String>{
     ...theme,
     '--app-safe-top': _safeAreaPx(safeArea?.top),
     '--app-safe-right': _safeAreaPx(safeArea?.right),
     '--app-safe-bottom': _safeAreaPx(safeArea?.bottom),
     '--app-safe-left': _safeAreaPx(safeArea?.left),
+    '--app-capsule-width': isImmersive ? '108px' : '0px',
+    '--app-capsule-height': isImmersive ? '48px' : '0px',
   };
   final style = const ArtifactHostStyleBuilder().buildStyleBlock(hostTheme);
   final displayStyle = displayMode == ApplicationDisplayMode.immersive

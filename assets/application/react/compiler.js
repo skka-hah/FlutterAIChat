@@ -372,6 +372,23 @@
     });
   }
 
+  function formatSyntaxError(error, filename) {
+    const fallback = filename === 'index.jsx'
+      ? 'Check JSX and JavaScript syntax.'
+      : `Check JSX and JavaScript syntax in ${filename}.`;
+    const raw = typeof error?.message === 'string' ? error.message : '';
+    const firstLine = raw.split(/\r?\n/, 1)[0].trim();
+    if (!firstLine) return fallback;
+    // Strip Babel's leading "filename: " prefix and trailing "(line:col)".
+    const stripped = firstLine
+      .replace(/^[A-Za-z0-9_./-]+\.(?:jsx|js|json):\s*/, '')
+      .replace(/\s*\(\d+:\d+\)\s*$/, '')
+      .trim();
+    if (!stripped) return fallback;
+    const detail = stripped.length > 160 ? `${stripped.slice(0, 159)}…` : stripped;
+    return filename === 'index.jsx' ? detail : `${filename}: ${detail}`;
+  }
+
   globalThis.compileApplicationReact = (source, options = {}) => {
     if (globalThis.Babel?.version !== '7.29.21') {
       return response('react_compiler_unavailable', 'The local JSX compiler could not be loaded.');
@@ -454,12 +471,17 @@
       return JSON.stringify({ script });
     } catch (error) {
       if (error instanceof Diagnostic) {
-        return response(error.code, error.diagnostic, error.location);
+        const message = currentFile !== 'index.jsx' &&
+            !error.diagnostic.startsWith(`${currentFile}:`)
+          ? `${currentFile}: ${error.diagnostic}`
+          : error.diagnostic;
+        return response(error.code, message, error.location);
       }
-      const syntaxMessage = currentFile === 'index.jsx'
-        ? 'Check JSX and JavaScript syntax.'
-        : `Check JSX and JavaScript syntax in ${currentFile}.`;
-      return response('react_syntax_error', syntaxMessage, error?.loc);
+      return response(
+        'react_syntax_error',
+        formatSyntaxError(error, currentFile),
+        error?.loc,
+      );
     }
   };
 })();

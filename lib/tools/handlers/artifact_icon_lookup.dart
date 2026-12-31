@@ -15,7 +15,7 @@ import '../core/tool_execution_context.dart';
 /// Optional local discovery on the two existing authoring guides. The catalog
 /// is never part of a tool schema, a persisted result or the model context.
 abstract final class ArtifactIconLookup {
-  static const _limit = 8;
+  static const _limit = 16;
   static const _length = 48;
   static const _description =
       'Optional Lucide search: up to $_limit English names or short concepts.';

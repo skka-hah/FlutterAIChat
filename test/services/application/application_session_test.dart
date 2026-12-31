@@ -596,6 +596,8 @@ void main() {
     expect(inner, contains('--app-safe-top: 44px;'));
     expect(inner, contains('--app-safe-bottom: 34.5px;'));
     expect(inner, contains('--app-safe-left: 0px;'));
+    expect(inner, contains('--app-capsule-width: 108px;'));
+    expect(inner, contains('--app-capsule-height: 48px;'));
     expect(inner, contains(ArtifactHostStyleBuilder.immersiveApplicationStyle));
     expect(inner, isNot(contains(ArtifactHostStyleBuilder.applicationStyle)));
     expect(inner, contains(ArtifactHostStyleBuilder.applicationUtilityClasses));
