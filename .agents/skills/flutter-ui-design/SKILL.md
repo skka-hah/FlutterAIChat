@@ -11,6 +11,7 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 
 实施前读取相关参考。多种场景共存时合用。用户只要求方案或评审时，保留其指定的交付范围。
 
+- 设计或评审前先查[视觉基础与组件收口](references/foundations.md)，统一使用 `LucideIcons` + `AppIcon` 光学尺寸、`AppTextRole` 命名宇阶、色彩分工、间距圆角表面层级、页面外壳和响应式断点。
 - 设计或评审整页、设置和面板时，先看[页面视觉层次与操作范围](references/page-design.md)中的白底总览与编辑示例。确定第一眼要认出的对象、相关信息如何成组、用户从哪里操作，再选组件和动效。
 - 涉及对话、导航、阅读、来源、语音、输入、队列、抽屉、授权和多端布局，读[聊天界面与交互](references/chat-interaction-standard.md)。检查已有交互是否受到新功能影响。
 - 涉及下拉、筛选、更多操作、长按菜单和输入建议，读[锚定菜单](references/anchored-menus.md)。短菜单统一使用共享控件，先区分命令、选择和输入补全。
@@ -28,10 +29,11 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 ## 所有页面共用
 
 - **先验收整页的视觉层次。** 正常手机首屏应一眼看出主体、分组和可操作入口。若页面只是一列近似字号和灰度的文字，读完每行才能辨认用途，或只靠最右侧的小箭头识别操作，应重新组织版面。组件合规、对比度达标、动效流畅都不能替代这项检查。
-- 从 `context.appThemeSpec` 读取语义色和 `AppSpacing`、`AppRadius`、`AppMotion`。公共默认值在 `AppComponentTheme` 组装。主题预览按目录生成，内置 Claude 和 Olive Paper 都是浅色。不得写死主题数量或按主题名称分支。新增语义先补主题定义。
-- 排版用 `AppTypography` 的 `documentStyle`、`uiStyle`、`codeStyle`。沿用打包的 Anthropic Sans、Noto Sans CJK SC 和 JetBrains Mono，尊重系统字号。长文本、混排、空值和错误都要看实际换行。
+- 从 `context.appThemeSpec` 读取语义色和 `AppSpacing`、`AppRadius`、`AppMotion`。公共默认值在 `AppComponentTheme` 组装。主题预览按目录生成，内置 Claude 和 Olive Paper 都是浅色。不得写死主题数量、按主题名称分支或在 `lib/theme/` 外硬编码颜色。新增语义先补主题定义。
+- 排版统一使用 `AppTypography` 和 `context.uiText(AppTextRole.*)`，不再随意手写非标小数或裸 `TextStyle`。沿用打包的 Anthropic Sans、Noto Sans CJK SC 和 JetBrains Mono，尊重系统字号。长文本、混排、空值和错误都要看实际换行。
+- 独立二级页与详情页统一使用 [AppPageScaffold](../../../lib/widgets/shared/app_page_scaffold.dart)，分组容器统一使用 [AppSectionGroup](../../../lib/widgets/shared/app_section_group.dart)。完整 Token 表与组件唯一入口见[视觉基础与组件收口](references/foundations.md)。
 - 展示字体适用于新对话问候等少量关键标题。首页用 `AppTypography.welcomeStyle`。保留真实文字、标题语义和系统字号，文字颜色随主题。按钮、设置与长文继续使用各自的常规字体。扩展展示文案时检查字体子集覆盖范围、授权和回退。
-- `lib/widgets/shared/` 的共享控件只收数据和回调。会话、权限、路由、模型和任务调度交给对应页面、provider 或 controller。系统 Liquid Glass 仅用于支持它的 iOS 浮动导航，内容保持可读实底。
+- `lib/widgets/shared/` 的共享控件只收数据和回调。会话、权限、路由、模型和任务调度交给对应页面、provider 或 controller。iOS 26+ 支持 Liquid Glass 时，悬浮导航与符合 Apple HIG 定位的浮层控件优先尽量采用原生 Liquid Glass 与 SF Symbols，正文、列表与表单始终保持可读实底，详见[视觉基础与组件收口](references/foundations.md#ios-26-原生-liquid-glass-规范)。
 
 ## 按交互选共享组件
 
@@ -39,7 +41,7 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 
 | 场景与参考 | Flutter 实现与使用边界 |
 | --- | --- |
-| [Item](https://ui.shadcn.com/docs/components/base/item) 目录行 | [AppItem](../../../lib/widgets/shared/app_item.dart) 组合名称、摘要、状态和可选图形。设置总览用 [AppSettingsRow](../../../lib/widgets/shared/app_settings_row.dart)，短值在右，长摘要在标题下，横向边距由分组统一提供。可打开时才显示默认箭头，独立操作占用尾部，避免重叠热区。 |
+| [Item](https://ui.shadcn.com/docs/components/base/item) 目录行与分组 | [AppItem](../../../lib/widgets/shared/app_item.dart) 组合名称、摘要、状态和可选图形。设置总览与开关行统一用 [AppSettingsRow](../../../lib/widgets/shared/app_settings_row.dart)（含 `AppSettingsRow.toggle`），分组外框用 [AppSectionGroup](../../../lib/widgets/shared/app_section_group.dart) 与 [AppSurface](../../../lib/widgets/shared/app_surface.dart)，紧凑值与状态标签用 [AppBadge](../../../lib/widgets/shared/app_surface.dart)。可打开时才显示默认箭头，独立操作占用尾部，避免重叠热区。 |
 | [Field](https://ui.shadcn.com/docs/components/base/field) 表单 | [AppField、AppTextInputField、AppTextArea](../../../lib/widgets/shared/app_fields.dart) 共用可见标签，读屏只读一次。多行编辑保留选择、输入法组合和光标，错误就地替换帮助文字，保存时可只读。 |
 | [Collapsible](https://ui.shadcn.com/docs/components/base/collapsible) 行内详情 | [AppCollapsible](../../../lib/widgets/shared/app_collapsible.dart) 由页面按条目控制开合。标题和箭头一起响应，正文支持独立交互。隐藏后还要保留的草稿放在外层。 |
 | [Button](https://ui.shadcn.com/docs/components/button) 提交及状态 | [AppAsyncButton](../../../lib/widgets/shared/app_async_button.dart) 区分可用、禁用与执行中。用 [AppStatusIndicator](../../../lib/widgets/shared/app_status_indicator.dart) 表示阶段，用 [AppAnimatedIcon](../../../lib/widgets/shared/app_animated_icon.dart) 原位切换动作。操作方负责防重和处理结果。 |
@@ -68,7 +70,7 @@ description: FlutterAIChat 的界面设计、交互开发、调试与评审。�
 | 容器里的加号、辅助麦克风、回答操作 | 无边图标，图形约 16–18 |
 | 顶部导航 | 两侧圆形，中间自适应胶囊 |
 
-聊天动作按语义复用 `AppChatIcon` 的图形、尺寸、名称和原生映射。新动作先对照现有目录，线性符号保持笔画与视觉重量一致，基准 24 网格、约 2 线宽。检查重复图形、标签变化、命中范围与读屏语义。站点图标保留原貌。
+Flutter 界面统一使用 `LucideIcons` 搭配 [AppIcon](../../../lib/widgets/shared/app_icon.dart)（按 `AppIconSize` 五档槽位和 `AppIconOptical` 校准可见墨迹大小，禁止同屏混排 Material / Cupertino 图标）。聊天动作按语义复用 `AppChatIcon` 的图形、光学补偿、名称和原生 SF Symbols 映射。新动作先对照现有目录，保持 24 网格、约 2 线宽与视觉重量一致。检查重复图形、标签变化、命中范围、相邻图标可见大小与读屏语义。站点图标保留原貌。
 
 ## 面板与设置
 

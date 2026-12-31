@@ -6,7 +6,7 @@
 
 - [FlutterMarkdownImpl](../../../lib/widgets/markdown/flutter_markdown_impl.dart) 作为统一入口，根据内容是否包含表格、是否包含数学公式来决定走哪条底层渲染链。
 - 普通 Markdown 走 `flutter_markdown`。
-- 含表格且不含数学公式的 Markdown 走 [MarkdownWidgetImpl](../../../lib/widgets/markdown/markdown_widget_impl.dart)，底层依赖 `markdown_widget`。
+- 含表格且不含数学公式的 Markdown 走 `MarkdownWidgetImpl`（已移除），底层依赖 `markdown_widget`。
 - 两条路径共享 `AppTypography`、`AppThemeSpec`、`CodeBlockWidget` 等上层视觉资产，但基础段落、列表、强调、表格等 block 的实现语义并不统一。
 
 这导致了一个结构性问题：
@@ -114,7 +114,7 @@
 
 ### 二、移除表格专用第二引擎
 
-[MarkdownWidgetImpl](../../../lib/widgets/markdown/markdown_widget_impl.dart) 以及其专用列表 patch 不再保留在主渲染链中。
+`MarkdownWidgetImpl` 以及其专用列表 patch 不再保留在主渲染链中。
 
 这意味着：
 
@@ -153,7 +153,7 @@
 
 ### 2. 表格特化实现
 
-- 删除或废弃 [markdown_widget_impl.dart](../../../lib/widgets/markdown/markdown_widget_impl.dart)
+- 删除或废弃 `lib/widgets/markdown/markdown_widget_impl.dart`
 
 需要完成：
 
