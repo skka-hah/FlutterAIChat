@@ -154,4 +154,43 @@ void main() {
     expect(tester.getSize(find.byTooltip('返回')).shortestSide,
         greaterThanOrEqualTo(44));
   });
+
+  testWidgets(
+      'default AppPageScaffold strips top safe-area inset so nested ListViews do not duplicate it',
+      (tester) async {
+    await tester.pumpWidget(
+      buildHarness(
+        AppPageScaffold(
+          title: '目录',
+          headerStyle: AppPageHeaderStyle.nested,
+          body: Column(
+            children: [
+              const SizedBox(
+                key: ValueKey('search-bar-probe'),
+                height: 44,
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView(
+                  children: const [
+                    SizedBox(
+                      key: ValueKey('first-list-item'),
+                      height: 56,
+                      child: Text('第一项'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final searchRect = tester.getRect(find.byKey(const ValueKey('search-bar-probe')));
+    final firstItemRect =
+        tester.getRect(find.byKey(const ValueKey('first-list-item')));
+    // Gap should be only the explicit 10px SizedBox, not 10 + 59px duplicated status-bar padding.
+    expect(firstItemRect.top - searchRect.bottom, closeTo(10, 0.5));
+  });
 }

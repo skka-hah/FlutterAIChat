@@ -375,6 +375,7 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
     final distinguishingLabels = _distinguishingLabels(entries);
     return ListView.builder(
       key: ValueKey((_filter, _query)),
+      padding: EdgeInsets.only(bottom: gap.md),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       itemCount: visible.length,
       itemBuilder: (context, index) {

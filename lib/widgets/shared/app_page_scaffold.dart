@@ -86,7 +86,13 @@ class AppPageScaffold extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: maxContentWidth),
                     child: Padding(
                       padding: _resolveBodyPadding(context),
-                      child: body,
+                      child: bodyPadding == null
+                          ? MediaQuery.removePadding(
+                              context: context,
+                              removeTop: true,
+                              child: body,
+                            )
+                          : body,
                     ),
                   ),
                 ),
