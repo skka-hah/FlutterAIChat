@@ -40,7 +40,6 @@ import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
-import 'package:ai_chat/services/assistant_profile_store.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
@@ -188,7 +187,11 @@ Future<AppRuntime> _initializeRuntime(
           groupId: groupId, requestId: requestId, prompt: prompt);
     },
   );
-  final assistantProfile = assistant == null ? null : AssistantProfileStore();
+  final assistantProfile = buildRuntimeAssistantProfileStore(
+    isWeb: kIsWeb,
+    assistant: assistant,
+    preferences: preferences,
+  );
   PersonalTaskService? personalTaskService;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await registerPersonalTaskWorkerHost(

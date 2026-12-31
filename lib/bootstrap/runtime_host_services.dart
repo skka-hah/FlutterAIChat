@@ -14,6 +14,7 @@ import '../services/agent_run_manager.dart';
 import '../services/attachments/chat_attachment_storage_service.dart';
 import '../services/attachments/managed_attachment_copies.dart';
 import '../services/artifact/artifact_file_storage_service.dart';
+import '../services/assistant_profile_store.dart';
 import '../services/assistant_task_service.dart';
 import '../services/default_file_tool_adapters.dart';
 import '../services/file_tools/file_tool_host_adapters.dart';
@@ -24,6 +25,7 @@ import '../services/skills/skill_installer_service.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../services/skills/skill_storage_service.dart';
 import '../storage/chat_storage.dart';
+import '../storage/web_chat_storage.dart';
 
 typedef AppSupportDirectoryProvider = Future<Directory> Function();
 
@@ -35,15 +37,33 @@ Future<AssistantTaskService?> buildRuntimeAssistantTaskService({
   required AgentRunManager runs,
   required AssistantTaskDispatch dispatch,
 }) async {
-  if (!enabled || storage is! DatabaseHelper) return null;
+  if (!enabled) return null;
+  final AssistantTaskRepository? repository = switch (storage) {
+    final DatabaseHelper db => AssistantTaskRepository(db),
+    final WebChatStorage web => AssistantTaskRepository.web(web),
+    _ => null,
+  };
+  if (repository == null) return null;
   final service = AssistantTaskService(
-    repository: AssistantTaskRepository(storage),
+    repository: repository,
     turns: turns,
     runs: runs,
     dispatch: dispatch,
   );
   await service.restore();
   return service;
+}
+
+/// Composes the assistant personality store matching the host's storage layer.
+AssistantProfileStore? buildRuntimeAssistantProfileStore({
+  required bool isWeb,
+  required AssistantTaskService? assistant,
+  required SharedPreferences preferences,
+}) {
+  if (assistant == null) return null;
+  return isWeb
+      ? AssistantProfileStore.preferences(preferences)
+      : AssistantProfileStore();
 }
 
 /// Host-backed runtime services that depend on filesystem availability.

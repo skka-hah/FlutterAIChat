@@ -77,11 +77,49 @@ void main() {
     expect(await storage.getAllGroups(), isEmpty);
   });
 
-  test('a store without assistant transactions leaves the service unavailable',
+  test('Standard composes and restores the assistant and profile on Web',
       () async {
     SharedPreferences.setMockInitialValues({});
-    final storage = WebChatStorage(await SharedPreferences.getInstance());
+    final preferences = await SharedPreferences.getInstance();
+    final storage = WebChatStorage(preferences);
+    final assistant = (await compose(storage))!;
+    addTearDown(assistant.dispose);
+    expect(assistant.homeGroupId, isNull);
+    final home = await assistant.openHome();
+    expect(home.id, isNotNull);
+
+    final restored = (await compose(storage))!;
+    addTearDown(restored.dispose);
+    expect(restored.homeGroupId, home.id);
+    expect(await storage.getAllGroups(), hasLength(1));
+
+    final profileStore = buildRuntimeAssistantProfileStore(
+      isWeb: true,
+      assistant: restored,
+      preferences: preferences,
+    )!;
+    final initial = await profileStore.read();
+    final updated = await profileStore.save(
+      '简洁回复，突出结论。',
+      expectedRevision: initial.revision,
+    );
+    expect((await profileStore.read()).text, updated.text);
+  });
+
+  test('an unsupported storage implementation leaves the assistant unavailable',
+      () async {
+    final storage = _UnsupportedAssistantStorage();
     expect(await compose(storage), isNull);
-    expect(await storage.getAllGroups(), isEmpty);
+    SharedPreferences.setMockInitialValues({});
+    expect(
+      buildRuntimeAssistantProfileStore(
+        isWeb: true,
+        assistant: null,
+        preferences: await SharedPreferences.getInstance(),
+      ),
+      isNull,
+    );
   });
 }
+
+class _UnsupportedAssistantStorage extends Fake implements ChatStorage {}

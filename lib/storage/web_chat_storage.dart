@@ -34,6 +34,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   static const String _artifactRegistryKey = 'web.artifact_registry';
   static const String _turnsKey = 'web.chat_turns';
   static const String _turnStepsKey = 'web.chat_turn_steps';
+  static const String _assistantStateKey = 'web.assistant_state';
   static const String _deletionKey = 'web.history_deletion';
   static const String _idHighWaterKey = 'web.history_id_high_water';
 
@@ -87,7 +88,9 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     final removal = _pendingDeletion()[key] as Map?;
     final raw = _readRawString(key);
     if (removal == null) return raw;
-    if (key == _idHighWaterKey) return jsonEncode(removal);
+    if (key == _idHighWaterKey || key == _assistantStateKey) {
+      return jsonEncode(removal);
+    }
     final rows = raw == null ? const [] : jsonDecode(raw) as List;
     final values = (removal['values'] as List).toSet();
     final minTurnId = removal['minTurnId'] as int?;
@@ -265,10 +268,24 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<void> deleteGroup(int groupId) => _writes.run(() async {
         final groups = await _readGroups();
         final turns = await _readTurns();
+        final turnSteps = await _readTurnSteps();
         final events = await _readEvents();
         final messages = await _readMessages();
         final messageIds = _ownedIds(messages, groupId);
         final turnIds = _ownedIds(turns, groupId);
+        final turnIdSet = turnIds.toSet();
+        final stepIdSet = {
+          for (final step in turnSteps)
+            if (turnIdSet.contains(step['turn_id']) && step['id'] is int)
+              step['id'] as int,
+        };
+        final assistantState = _readAssistantStateMap();
+        final updatedAssistantState = _cascadeAssistantDeleteGroup(
+          assistantState,
+          groupId: groupId,
+          deletedTurnIds: turnIdSet,
+          deletedStepIds: stepIdSet,
+        );
         await _commitDeletion({
           _groupsKey: _removal('id', [groupId]),
           _eventsKey: _removal('group_id', [groupId]),
@@ -280,6 +297,8 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
           _artifactRegistryKey: _removal('group_id', [groupId]),
           _turnsKey: _removal('group_id', [groupId]),
           _turnStepsKey: _removal('turn_id', turnIds),
+          if (updatedAssistantState != null)
+            _assistantStateKey: updatedAssistantState,
           _idHighWaterKey: _keepIdHistory({
             _groupsKey: groups,
             _messagesKey: messages,
@@ -287,6 +306,211 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
             _eventsKey: events,
           }),
         });
+      });
+
+  Map<String, dynamic> _readAssistantStateMap() {
+    final raw = _readString(_assistantStateKey);
+    if (raw == null || raw.isEmpty) {
+      return {
+        'homeGroupId': null,
+        'nextTaskId': 1,
+        'nextRequestId': 1,
+        'tasks': <Map<String, dynamic>>[],
+        'requests': <Map<String, dynamic>>[],
+      };
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return {
+          'homeGroupId': null,
+          'nextTaskId': 1,
+          'nextRequestId': 1,
+          'tasks': <Map<String, dynamic>>[],
+          'requests': <Map<String, dynamic>>[],
+        };
+      }
+      final map = decoded.cast<String, dynamic>();
+      final tasks = (map['tasks'] as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      final requests = (map['requests'] as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      return {
+        'homeGroupId': map['homeGroupId'] as int?,
+        'nextTaskId': map['nextTaskId'] as int? ?? 1,
+        'nextRequestId': map['nextRequestId'] as int? ?? 1,
+        'tasks': tasks,
+        'requests': requests,
+      };
+    } catch (_) {
+      return {
+        'homeGroupId': null,
+        'nextTaskId': 1,
+        'nextRequestId': 1,
+        'tasks': <Map<String, dynamic>>[],
+        'requests': <Map<String, dynamic>>[],
+      };
+    }
+  }
+
+  Map<String, dynamic>? _cascadeAssistantDeleteGroup(
+    Map<String, dynamic> state, {
+    required int groupId,
+    required Set<int> deletedTurnIds,
+    required Set<int> deletedStepIds,
+  }) {
+    final tasks = (state['tasks'] as List).cast<Map<String, dynamic>>();
+    final requests = (state['requests'] as List).cast<Map<String, dynamic>>();
+    final homeGroupId = state['homeGroupId'] as int?;
+    if (homeGroupId == null && tasks.isEmpty && requests.isEmpty) {
+      return null;
+    }
+    if (homeGroupId == groupId) {
+      return {
+        'homeGroupId': null,
+        'nextTaskId': state['nextTaskId'] as int,
+        'nextRequestId': state['nextRequestId'] as int,
+        'tasks': <Map<String, dynamic>>[],
+        'requests': <Map<String, dynamic>>[],
+      };
+    }
+    var changed = false;
+    final updatedTasks = [
+      for (final task in tasks)
+        if (task['group_id'] == groupId)
+          (() {
+            changed = true;
+            return {...task, 'group_id': null};
+          })()
+        else
+          task,
+    ];
+    final updatedRequests = [
+      for (final request in requests)
+        if (deletedTurnIds.contains(request['source_turn_id']) ||
+            deletedTurnIds.contains(request['turn_id']) ||
+            deletedStepIds.contains(request['source_step_id']))
+          (() {
+            changed = true;
+            return {
+              ...request,
+              if (deletedTurnIds.contains(request['source_turn_id']))
+                'source_turn_id': null,
+              if (deletedTurnIds.contains(request['turn_id'])) 'turn_id': null,
+              if (deletedStepIds.contains(request['source_step_id']))
+                'source_step_id': null,
+            };
+          })()
+        else
+          request,
+    ];
+    if (!changed) return null;
+    return {
+      'homeGroupId': homeGroupId,
+      'nextTaskId': state['nextTaskId'] as int,
+      'nextRequestId': state['nextRequestId'] as int,
+      'tasks': updatedTasks,
+      'requests': updatedRequests,
+    };
+  }
+
+  /// Reads assistant and conversation metadata in one consistent snapshot.
+  Future<T> readAssistantSnapshot<T>(
+    Future<T> Function(WebAssistantStorageSnapshot snapshot) action,
+  ) async {
+    final snapshot = WebAssistantStorageSnapshot(
+      groups: await _readGroups(),
+      runtimeConfigs: await _readSessionRuntimeConfigs(),
+      turns: await _readTurns(),
+      turnSteps: await _readTurnSteps(),
+      assistantState: _readAssistantStateMap(),
+      nextGroupId: (groups, configs) => _nextId([
+        ...groups.map((row) => row['id'] as int?),
+        ...configs.map((row) => row['group_id'] as int?),
+      ], key: _groupsKey),
+      nextRuntimeConfigId: (configs) =>
+          _nextId(configs.map((row) => row['id'] as int?)),
+    );
+    return action(snapshot);
+  }
+
+  /// Runs an atomic, serialized assistant state mutation on Web storage.
+  Future<T> runAssistantTransaction<T>(
+    Future<T> Function(WebAssistantStorageTransaction tx) action,
+  ) =>
+      _writes.run(() async {
+        await _finishDeletion();
+        final groups = await _readGroups();
+        final configs = await _readSessionRuntimeConfigs();
+        final turns = await _readTurns();
+        final turnSteps = await _readTurnSteps();
+        final assistantState = _readAssistantStateMap();
+        final snapshot = WebAssistantStorageSnapshot(
+          groups: groups,
+          runtimeConfigs: configs,
+          turns: turns,
+          turnSteps: turnSteps,
+          assistantState: assistantState,
+          nextGroupId: (g, c) => _nextId([
+            ...g.map((row) => row['id'] as int?),
+            ...c.map((row) => row['group_id'] as int?),
+          ], key: _groupsKey),
+          nextRuntimeConfigId: (c) =>
+              _nextId(c.map((row) => row['id'] as int?)),
+        );
+        final tx = WebAssistantStorageTransaction._(snapshot);
+        final result = await action(tx);
+        if (!tx._dirtyGroups && !tx._dirtyConfigs && !tx._dirtyAssistant) {
+          return result;
+        }
+        final previousGroups = _readRawString(_groupsKey);
+        final previousConfigs = _readRawString(_sessionRuntimeConfigsKey);
+        final previousAssistant = _readRawString(_assistantStateKey);
+        var wroteGroups = false;
+        var wroteConfigs = false;
+        try {
+          if (tx._dirtyGroups) {
+            await _persistString(_groupsKey, jsonEncode(tx.groups));
+            wroteGroups = true;
+          }
+          if (tx._dirtyConfigs) {
+            await _persistString(
+              _sessionRuntimeConfigsKey,
+              jsonEncode(tx.runtimeConfigs),
+            );
+            wroteConfigs = true;
+          }
+          if (tx._dirtyAssistant) {
+            await _persistString(
+              _assistantStateKey,
+              jsonEncode(tx.assistantState),
+            );
+          }
+        } catch (_) {
+          // Restore prior serialized snapshots on a partial persistence error.
+          try {
+            if (wroteConfigs) {
+              await _writeRawString(
+                _sessionRuntimeConfigsKey,
+                previousConfigs ?? '[]',
+              );
+            }
+            if (wroteGroups) {
+              await _writeRawString(_groupsKey, previousGroups ?? '[]');
+            }
+            if (previousAssistant != null) {
+              await _writeRawString(_assistantStateKey, previousAssistant);
+            }
+          } catch (_) {
+            Logger.w(_tag, 'Assistant transaction rollback failed');
+          }
+          rethrow;
+        }
+        return result;
       });
 
   @override
@@ -1634,4 +1858,73 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     }
     return high + 1;
   }
+}
+
+/// Consistent read snapshot used by Web assistant task persistence.
+class WebAssistantStorageSnapshot {
+  WebAssistantStorageSnapshot({
+    required this.groups,
+    required this.runtimeConfigs,
+    required this.turns,
+    required this.turnSteps,
+    required this.assistantState,
+    required this.nextGroupId,
+    required this.nextRuntimeConfigId,
+  });
+
+  final List<Map<String, dynamic>> groups;
+  final List<Map<String, dynamic>> runtimeConfigs;
+  final List<Map<String, dynamic>> turns;
+  final List<Map<String, dynamic>> turnSteps;
+  final Map<String, dynamic> assistantState;
+  final int Function(
+    List<Map<String, dynamic>> groups,
+    List<Map<String, dynamic>> configs,
+  ) nextGroupId;
+  final int Function(List<Map<String, dynamic>> configs) nextRuntimeConfigId;
+}
+
+/// Staged in-memory transaction committed atomically by [WebChatStorage].
+class WebAssistantStorageTransaction {
+  WebAssistantStorageTransaction._(this._snapshot)
+      : groups = List<Map<String, dynamic>>.of(_snapshot.groups),
+        runtimeConfigs =
+            List<Map<String, dynamic>>.of(_snapshot.runtimeConfigs),
+        turns = _snapshot.turns,
+        turnSteps = _snapshot.turnSteps,
+        assistantState = {
+          'homeGroupId': _snapshot.assistantState['homeGroupId'],
+          'nextTaskId': _snapshot.assistantState['nextTaskId'],
+          'nextRequestId': _snapshot.assistantState['nextRequestId'],
+          'tasks': [
+            for (final task
+                in (_snapshot.assistantState['tasks'] as List).cast<Map>())
+              Map<String, dynamic>.from(task),
+          ],
+          'requests': [
+            for (final req
+                in (_snapshot.assistantState['requests'] as List).cast<Map>())
+              Map<String, dynamic>.from(req),
+          ],
+        };
+
+  final WebAssistantStorageSnapshot _snapshot;
+  final List<Map<String, dynamic>> groups;
+  final List<Map<String, dynamic>> runtimeConfigs;
+  final List<Map<String, dynamic>> turns;
+  final List<Map<String, dynamic>> turnSteps;
+  final Map<String, dynamic> assistantState;
+
+  bool _dirtyGroups = false;
+  bool _dirtyConfigs = false;
+  bool _dirtyAssistant = false;
+
+  int allocateGroupId() => _snapshot.nextGroupId(groups, runtimeConfigs);
+
+  int allocateRuntimeConfigId() =>
+      _snapshot.nextRuntimeConfigId(runtimeConfigs);
+
+  void markGroupsDirty() => _dirtyGroups = true;
+  void markConfigsDirty() => _dirtyConfigs = true;
+  void markAssistantDirty() => _dirtyAssistant = true;
 }

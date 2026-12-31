@@ -29,7 +29,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | 周期个人任务 | 评估重复规则、时区变更和漏跑策略。当前每个计划触发一次，可在多个会话分别安排多条。 |
 | 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
 | 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
-| 小伴 | [统一交办](superpowers/specs/2026-12-30-personal-assistant-delegation.md)在 Android、iOS 和 macOS 的 Standard 助手会话支持交办和接续文本或公开网页调研。Web 需要补齐事务化任务存储和性格存储。后续评估跨设备交付、日历等授权数据源和任务恢复后的操作体验。 |
+| 小伴 | [统一交办](superpowers/specs/2026-12-30-personal-assistant-delegation.md)已在 Android、iOS、macOS 和 Web 的 Standard 助手会话支持交办、接续、文本/公开网页调研与性格管理。后续评估跨设备交付、日历等授权数据源和任务恢复后的操作体验。 |
 | 一次性个人任务 | [一次性任务复验](investigations/2026-12-30-new-feature-verification.md#个人任务直接排程和原对话执行)覆盖多会话、多项任务、直接排程、改期和原会话真实模型写回。小米 14 自然后台唤起、重启后执行窗口与通知点击仍待真机复核。 |
 | 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`，已通过 OpenAI 和 Tavily 两档实测。待复测预算与费用，真机核对锁屏和终止进程后恢复草稿。 |
 | Labs Android OS Agent | 暂缓。验证范围保留在 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)与 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。 |

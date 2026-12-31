@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/serial_operations.dart';
 import 'agent_run_manager.dart';
@@ -36,17 +37,26 @@ class AssistantProfileOwnerUnavailable implements Exception {
   String toString() => 'The assistant profile update is no longer authorized.';
 }
 
-/// Reads and replaces the single native assistant personality file.
+/// Reads and replaces the single installation-wide assistant personality store.
 class AssistantProfileStore {
   AssistantProfileStore({Future<Directory> Function()? rootDirectoryProvider})
       : _supportDirectory =
-            rootDirectoryProvider ?? getApplicationSupportDirectory;
+            rootDirectoryProvider ?? getApplicationSupportDirectory,
+        _preferences = null;
+
+  /// Stores the assistant personality in [SharedPreferences] on Web hosts.
+  AssistantProfileStore.preferences(SharedPreferences preferences)
+      : _supportDirectory = null,
+        _preferences = preferences;
 
   /// Maximum supported text length in Dart string code units.
   static const maxTextLength = 4000;
 
-  /// Filename within the private assistant directory.
+  /// Filename within the private assistant directory on native hosts.
   static const fileName = 'PERSONALITY.md';
+
+  /// Preferences key used on Web hosts.
+  static const preferencesKey = 'assistant.profile.v1';
 
   static const _defaultProfile = AssistantProfile(
     text: '用自然、简洁的语言交流。先回答重点，必要时再补充细节。',
@@ -57,11 +67,16 @@ class AssistantProfileStore {
   // caller constructs a store for it.
   static final _operations = SerialOperations();
 
-  final Future<Directory> Function() _supportDirectory;
+  final Future<Directory> Function()? _supportDirectory;
+  final SharedPreferences? _preferences;
   final _planningRevisions = Expando<String>();
 
   /// Returns the stored text or the built-in personality before the first save.
   Future<AssistantProfile> read() => _operations.run(() async {
+        final preferences = _preferences;
+        if (preferences != null) {
+          return _readPreferencesSnapshot(preferences).profile;
+        }
         final directory = await _assistantDirectory();
         return (await _readSnapshot(directory)).profile;
       });
@@ -93,6 +108,16 @@ class AssistantProfileStore {
           throw ArgumentError('Assistant profile must be valid UTF-8 text');
         }
         _checkOwner(canWrite);
+        final preferences = _preferences;
+        if (preferences != null) {
+          return _savePreferences(
+            preferences,
+            text: text,
+            bytes: bytes,
+            expectedRevision: expectedRevision,
+            canWrite: canWrite,
+          );
+        }
         final directory = await _assistantDirectory();
         final current = await _readSnapshot(directory);
         if (current.profile.revision != expectedRevision) {
@@ -134,8 +159,75 @@ class AssistantProfileStore {
         }
       });
 
+  Future<AssistantProfile> _savePreferences(
+    SharedPreferences preferences, {
+    required String text,
+    required List<int> bytes,
+    required String expectedRevision,
+    required bool Function()? canWrite,
+  }) async {
+    final current = _readPreferencesSnapshot(preferences);
+    if (current.profile.revision != expectedRevision) {
+      throw const AssistantProfileConflict();
+    }
+    final modifiedAt = math.max(
+      DateTime.now().millisecondsSinceEpoch,
+      (current.modifiedAt ?? 0) + 1000,
+    );
+    final payload = jsonEncode({'text': text, 'modifiedAt': modifiedAt});
+    final latest = _readPreferencesSnapshot(preferences);
+    if (latest.profile.revision != expectedRevision) {
+      throw const AssistantProfileConflict();
+    }
+    _checkOwner(canWrite);
+    try {
+      if (!await preferences.setString(preferencesKey, payload)) {
+        await preferences.reload();
+        throw StateError('Unable to persist assistant profile');
+      }
+    } catch (_) {
+      await preferences.reload();
+      rethrow;
+    }
+    return AssistantProfile(
+      text: text,
+      revision: _revision(bytes, modifiedAt),
+    );
+  }
+
+  ({AssistantProfile profile, int? modifiedAt}) _readPreferencesSnapshot(
+    SharedPreferences preferences,
+  ) {
+    const missing = (profile: _defaultProfile, modifiedAt: null);
+    final raw = preferences.getString(preferencesKey);
+    if (raw == null || raw.isEmpty) return missing;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid assistant profile record');
+    }
+    final text = decoded['text'];
+    final modifiedAt = decoded['modifiedAt'];
+    if (text is! String || modifiedAt is! int) {
+      throw const FormatException('Invalid assistant profile record');
+    }
+    if (text.length > maxTextLength) {
+      throw const FormatException('Saved assistant profile is too long');
+    }
+    final bytes = utf8.encode(text);
+    if (_decode(bytes) != text) {
+      throw const FormatException('Saved assistant profile is invalid UTF-8');
+    }
+    return (
+      profile: AssistantProfile(
+        text: text,
+        revision: _revision(bytes, modifiedAt),
+      ),
+      modifiedAt: modifiedAt,
+    );
+  }
+
   Future<Directory> _assistantDirectory() async =>
-      Directory(path.join((await _supportDirectory()).path, 'assistant'));
+      Directory(path.join((await _supportDirectory!()).path, 'assistant'));
 
   Future<({AssistantProfile profile, int? modifiedAt})> _readSnapshot(
     Directory directory,

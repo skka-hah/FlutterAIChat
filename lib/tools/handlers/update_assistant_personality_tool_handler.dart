@@ -40,7 +40,7 @@ class UpdateAssistantPersonalityToolHandler extends ToolHandler {
             LocalizedToolText(english: _english, chinese: _chinese),
         requiresConfirmation: true,
         requiresBoundApproval: true,
-        supportedPlatforms: ['android', 'ios', 'macos'],
+        supportedPlatforms: ['android', 'ios', 'macos', 'web'],
         argumentSchema: ToolArgumentSchema(
           properties: {
             'text': ToolArgumentProperty.string(

@@ -6,13 +6,85 @@ import '../models/assistant_task.dart';
 import '../models/chat_group.dart';
 import '../models/chat_turn.dart';
 import '../models/session/session_runtime_config.dart';
+import '../storage/web_chat_storage.dart';
 
 /// Stores the assistant home, its delegated tasks, and individual handoffs.
-class AssistantTaskRepository {
-  AssistantTaskRepository(this._database);
+abstract class AssistantTaskRepository {
+  factory AssistantTaskRepository(DatabaseHelper database) =
+      _SqliteAssistantTaskRepository;
 
-  static const _delegateToolName = 'delegate_assistant_task';
-  static const _continueToolName = 'continue_assistant_task';
+  factory AssistantTaskRepository.web(WebChatStorage storage) =
+      _WebAssistantTaskRepository;
+
+  /// Finds the persisted home without opening or selecting a conversation.
+  Future<ChatGroup?> findHome();
+
+  /// Opens or creates the current installation's single assistant conversation.
+  Future<ChatGroup> openHome();
+
+  /// Lists available tasks by the recency of their latest accepted requests.
+  Future<List<AssistantTask>> listTasks(int assistantGroupId, {int limit = 20});
+
+  /// Lists all live execution chats owned by this assistant.
+  Future<Set<int>> listExecutionGroupIds(int assistantGroupId);
+
+  /// Resolves a task only within the supplied assistant conversation.
+  Future<AssistantTask?> getTask({
+    required int assistantGroupId,
+    required int taskId,
+  });
+
+  /// Records one delegation before its caller hands it to the execution queue.
+  Future<({AssistantTask task, int requestId, bool created})> enqueue({
+    required int assistantGroupId,
+    required int sourceTurnId,
+    required String callId,
+    required String prompt,
+    String? title,
+    int? taskId,
+    SessionRuntimeConfig? newTaskRuntime,
+    required bool Function() isActive,
+  });
+
+  /// Binds a queued handoff to a durable turn owned by its execution chat.
+  Future<void> markDispatched(int requestId, {required int turnId});
+
+  /// Records a handoff that stopped before a durable turn was bound to it.
+  Future<void> markInterrupted(int requestId);
+
+  /// Closes handoffs left by an earlier process without resubmitting them.
+  Future<void> markAbandonedRequestsInterrupted();
+}
+
+const _delegateToolName = 'delegate_assistant_task';
+const _continueToolName = 'continue_assistant_task';
+
+({int stepId, String? taskTitle}) _validateEnqueueArguments({
+  required int sourceTurnId,
+  required String callId,
+  required String prompt,
+  required String? title,
+  required int? taskId,
+}) {
+  final stepId = int.tryParse(callId.split(':').last);
+  if (stepId == null || stepId <= 0 || callId != '$sourceTurnId:$stepId') {
+    throw ArgumentError('Invalid assistant request identity');
+  }
+  final taskTitle = title?.trim();
+  if (prompt.trim().isEmpty ||
+      (taskId == null && (taskTitle ?? '').isEmpty)) {
+    throw ArgumentError('A delegation requires a task title and prompt');
+  }
+  return (stepId: stepId, taskTitle: taskTitle);
+}
+
+void _requireActive(bool Function() isActive) {
+  if (!isActive()) throw StateError('The assistant request has stopped');
+}
+
+class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
+  _SqliteAssistantTaskRepository(this._database);
+
   static const _requests = 'assistant_task_requests';
   static const _selectTasks = '''
     SELECT task.id, task.assistant_group_id, task.group_id, task.title,
@@ -33,10 +105,10 @@ class AssistantTaskRepository {
 
   final DatabaseHelper _database;
 
-  /// Finds the persisted home without opening or selecting a conversation.
+  @override
   Future<ChatGroup?> findHome() async => _findHome(await _database.database);
 
-  /// Opens or creates the current installation's single assistant conversation.
+  @override
   Future<ChatGroup> openHome() async {
     final db = await _database.database;
     return db.transaction((tx) async {
@@ -49,7 +121,7 @@ class AssistantTaskRepository {
     });
   }
 
-  /// Lists available tasks by the recency of their latest accepted requests.
+  @override
   Future<List<AssistantTask>> listTasks(int assistantGroupId,
       {int limit = 20}) async {
     if (limit <= 0) return const [];
@@ -60,7 +132,7 @@ class AssistantTaskRepository {
     return rows.map(_readTask).toList(growable: false);
   }
 
-  /// Lists all live execution chats owned by this assistant.
+  @override
   Future<Set<int>> listExecutionGroupIds(int assistantGroupId) async {
     final db = await _database.database;
     final rows = await db.rawQuery('''
@@ -75,14 +147,14 @@ class AssistantTaskRepository {
     return {for (final row in rows) row['id'] as int};
   }
 
-  /// Resolves a task only within the supplied assistant conversation.
+  @override
   Future<AssistantTask?> getTask({
     required int assistantGroupId,
     required int taskId,
   }) async =>
       _getTask(await _database.database, assistantGroupId, taskId);
 
-  /// Records one delegation before its caller hands it to the execution queue.
+  @override
   Future<({AssistantTask task, int requestId, bool created})> enqueue({
     required int assistantGroupId,
     required int sourceTurnId,
@@ -93,15 +165,13 @@ class AssistantTaskRepository {
     SessionRuntimeConfig? newTaskRuntime,
     required bool Function() isActive,
   }) async {
-    final stepId = int.tryParse(callId.split(':').last);
-    if (stepId == null || stepId <= 0 || callId != '$sourceTurnId:$stepId') {
-      throw ArgumentError('Invalid assistant request identity');
-    }
-    final taskTitle = title?.trim();
-    if (prompt.trim().isEmpty ||
-        (taskId == null && (taskTitle ?? '').isEmpty)) {
-      throw ArgumentError('A delegation requires a task title and prompt');
-    }
+    final (:stepId, :taskTitle) = _validateEnqueueArguments(
+      sourceTurnId: sourceTurnId,
+      callId: callId,
+      prompt: prompt,
+      title: title,
+      taskId: taskId,
+    );
     final db = await _database.database;
     return db.transaction((tx) async {
       final source = await tx.rawQuery('''
@@ -186,7 +256,7 @@ class AssistantTaskRepository {
     });
   }
 
-  /// Binds a queued handoff to a durable turn owned by its execution chat.
+  @override
   Future<void> markDispatched(int requestId, {required int turnId}) async {
     final db = await _database.database;
     await db.transaction((tx) async {
@@ -217,7 +287,7 @@ class AssistantTaskRepository {
     });
   }
 
-  /// Records a handoff that stopped before a durable turn was bound to it.
+  @override
   Future<void> markInterrupted(int requestId) async {
     final db = await _database.database;
     await db.update(
@@ -228,7 +298,7 @@ class AssistantTaskRepository {
     );
   }
 
-  /// Closes handoffs left by an earlier process without resubmitting them.
+  @override
   Future<void> markAbandonedRequestsInterrupted() async {
     final db = await _database.database;
     await db.update(
@@ -259,10 +329,6 @@ class AssistantTaskRepository {
     return rows.isEmpty ? null : _readTask(rows.single);
   }
 
-  void _requireActive(bool Function() isActive) {
-    if (!isActive()) throw StateError('The assistant request has stopped');
-  }
-
   AssistantTask _readTask(Map<String, Object?> row) => AssistantTask(
         id: row['id'] as int,
         assistantGroupId: row['assistant_group_id'] as int,
@@ -274,4 +340,374 @@ class AssistantTaskRepository {
         latestPrompt: row['prompt'] as String,
         latestTurnId: row['turn_id'] as int?,
       );
+}
+
+class _WebAssistantTaskRepository implements AssistantTaskRepository {
+  _WebAssistantTaskRepository(this._storage);
+
+  final WebChatStorage _storage;
+
+  @override
+  Future<ChatGroup?> findHome() => _storage.readAssistantSnapshot(
+        (snapshot) async => _findHome(snapshot.groups, snapshot.assistantState),
+      );
+
+  @override
+  Future<ChatGroup> openHome() => _storage.runAssistantTransaction((tx) async {
+        final existing = _findHome(tx.groups, tx.assistantState);
+        if (existing != null) return existing;
+        final groupId = tx.allocateGroupId();
+        final group = ChatGroup(title: '个人助手').copyWith(id: groupId);
+        tx.groups.add(group.toMap());
+        tx.assistantState['homeGroupId'] = groupId;
+        tx.markGroupsDirty();
+        tx.markAssistantDirty();
+        return group;
+      });
+
+  @override
+  Future<List<AssistantTask>> listTasks(
+    int assistantGroupId, {
+    int limit = 20,
+  }) async {
+    if (limit <= 0) return const [];
+    return _storage.readAssistantSnapshot((snapshot) async {
+      final tasks = _selectTasks(
+        snapshot.groups,
+        snapshot.assistantState,
+        assistantGroupId,
+      );
+      if (tasks.isEmpty) return const [];
+      tasks.sort((a, b) => b.latestRequestId.compareTo(a.latestRequestId));
+      return tasks.take(limit).toList(growable: false);
+    });
+  }
+
+  @override
+  Future<Set<int>> listExecutionGroupIds(int assistantGroupId) =>
+      _storage.readAssistantSnapshot((snapshot) async {
+        final groupsById = _groupsById(snapshot.groups);
+        final owner = _localHome(groupsById, snapshot.assistantState,
+            assistantGroupId: assistantGroupId);
+        if (owner == null) return const {};
+        final tasks = (snapshot.assistantState['tasks'] as List)
+            .cast<Map<String, dynamic>>();
+        final result = <int>{};
+        for (final task in tasks) {
+          if (task['assistant_group_id'] != assistantGroupId) continue;
+          final workerId = task['group_id'] as int?;
+          if (workerId == null) continue;
+          final worker = groupsById[workerId];
+          if (worker != null && worker.isLocal) {
+            result.add(workerId);
+          }
+        }
+        return result;
+      });
+
+  @override
+  Future<AssistantTask?> getTask({
+    required int assistantGroupId,
+    required int taskId,
+  }) =>
+      _storage.readAssistantSnapshot(
+        (snapshot) async => _getTask(
+          snapshot.groups,
+          snapshot.assistantState,
+          assistantGroupId,
+          taskId,
+        ),
+      );
+
+  @override
+  Future<({AssistantTask task, int requestId, bool created})> enqueue({
+    required int assistantGroupId,
+    required int sourceTurnId,
+    required String callId,
+    required String prompt,
+    String? title,
+    int? taskId,
+    SessionRuntimeConfig? newTaskRuntime,
+    required bool Function() isActive,
+  }) async {
+    final (:stepId, :taskTitle) = _validateEnqueueArguments(
+      sourceTurnId: sourceTurnId,
+      callId: callId,
+      prompt: prompt,
+      title: title,
+      taskId: taskId,
+    );
+    return _storage.runAssistantTransaction((tx) async {
+      final groupsById = _groupsById(tx.groups);
+      final owner = _localHome(
+        groupsById,
+        tx.assistantState,
+        assistantGroupId: assistantGroupId,
+      );
+      if (owner == null) {
+        throw StateError('The assistant request has no owner');
+      }
+      final origin = tx.turns
+          .where((row) =>
+              row['id'] == sourceTurnId && row['group_id'] == assistantGroupId)
+          .singleOrNull;
+      final expectedTool =
+          taskId == null ? _delegateToolName : _continueToolName;
+      final step = tx.turnSteps
+          .where((row) =>
+              row['id'] == stepId &&
+              row['turn_id'] == sourceTurnId &&
+              row['tool_name'] == expectedTool)
+          .singleOrNull;
+      if (origin == null || step == null) {
+        throw StateError('The assistant request has no owner');
+      }
+
+      final requests =
+          (tx.assistantState['requests'] as List).cast<Map<String, dynamic>>();
+      final existing = requests
+          .where((row) =>
+              row['source_step_id'] == stepId &&
+              row['source_turn_id'] == sourceTurnId)
+          .singleOrNull;
+      if (existing != null) {
+        final task = _getTask(
+          tx.groups,
+          tx.assistantState,
+          assistantGroupId,
+          existing['task_id'] as int,
+        );
+        if (task == null) {
+          throw StateError('The delegated task is unavailable');
+        }
+        if (existing['prompt'] != prompt ||
+            (taskId != null && taskId != task.id) ||
+            (taskId == null && taskTitle != task.title)) {
+          throw StateError('This assistant request was already saved');
+        }
+        return (task: task, requestId: existing['id'] as int, created: false);
+      }
+
+      if (origin['status'] != ChatTurnStatus.running.name ||
+          step['status'] != ChatTurnStepStatus.running.name) {
+        throw StateError('The assistant request has stopped');
+      }
+
+      final tasks =
+          (tx.assistantState['tasks'] as List).cast<Map<String, dynamic>>();
+      final int targetTaskId;
+      if (taskId == null) {
+        _requireActive(isActive);
+        final groupId = tx.allocateGroupId();
+        final workerGroup = ChatGroup(title: taskTitle!).copyWith(id: groupId);
+        tx.groups.add(workerGroup.toMap());
+        tx.markGroupsDirty();
+        if (newTaskRuntime != null) {
+          final configId = tx.allocateRuntimeConfigId();
+          tx.runtimeConfigs.removeWhere((row) => row['group_id'] == groupId);
+          tx.runtimeConfigs.add({
+            ...newTaskRuntime.copyWith(groupId: groupId).toMap(),
+            'id': configId,
+          });
+          tx.markConfigsDirty();
+        }
+        targetTaskId = tx.assistantState['nextTaskId'] as int;
+        tx.assistantState['nextTaskId'] = targetTaskId + 1;
+        tasks.add({
+          'id': targetTaskId,
+          'assistant_group_id': assistantGroupId,
+          'group_id': groupId,
+          'title': taskTitle,
+        });
+      } else {
+        final target =
+            _getTask(tx.groups, tx.assistantState, assistantGroupId, taskId);
+        if (target == null) {
+          throw StateError('The delegated task is unavailable');
+        }
+        targetTaskId = target.id;
+      }
+
+      _requireActive(isActive);
+      final requestId = tx.assistantState['nextRequestId'] as int;
+      tx.assistantState['nextRequestId'] = requestId + 1;
+      requests.add({
+        'id': requestId,
+        'task_id': targetTaskId,
+        'source_turn_id': sourceTurnId,
+        'source_step_id': stepId,
+        'turn_id': null,
+        'prompt': prompt,
+        'state': AssistantTaskRequestState.queued.name,
+      });
+      final task = _getTask(
+        tx.groups,
+        tx.assistantState,
+        assistantGroupId,
+        targetTaskId,
+      );
+      _requireActive(isActive);
+      tx.markAssistantDirty();
+      return (task: task!, requestId: requestId, created: true);
+    });
+  }
+
+  @override
+  Future<void> markDispatched(int requestId, {required int turnId}) =>
+      _storage.runAssistantTransaction((tx) async {
+        final requests = (tx.assistantState['requests'] as List)
+            .cast<Map<String, dynamic>>();
+        final tasks =
+            (tx.assistantState['tasks'] as List).cast<Map<String, dynamic>>();
+        final request =
+            requests.where((row) => row['id'] == requestId).singleOrNull;
+        if (request == null) {
+          throw StateError('The dispatched turn is unavailable');
+        }
+        final task =
+            tasks.where((row) => row['id'] == request['task_id']).singleOrNull;
+        final workerId = task?['group_id'] as int?;
+        if (workerId == null) {
+          throw StateError('The dispatched turn is unavailable');
+        }
+        final worker = _groupsById(tx.groups)[workerId];
+        final turn = tx.turns
+            .where((row) => row['id'] == turnId && row['group_id'] == workerId)
+            .singleOrNull;
+        if (worker == null || !worker.isLocal || turn == null) {
+          throw StateError('The dispatched turn is unavailable');
+        }
+        if (request['turn_id'] == turnId &&
+            request['state'] == AssistantTaskRequestState.dispatched.name) {
+          return;
+        }
+        if (request['state'] != AssistantTaskRequestState.queued.name) {
+          throw StateError('The assistant request has already settled');
+        }
+        request['state'] = AssistantTaskRequestState.dispatched.name;
+        request['turn_id'] = turnId;
+        tx.markAssistantDirty();
+      });
+
+  @override
+  Future<void> markInterrupted(int requestId) =>
+      _storage.runAssistantTransaction((tx) async {
+        final requests = (tx.assistantState['requests'] as List)
+            .cast<Map<String, dynamic>>();
+        for (final request in requests) {
+          if (request['id'] == requestId &&
+              request['state'] == AssistantTaskRequestState.queued.name) {
+            request['state'] = AssistantTaskRequestState.interrupted.name;
+            tx.markAssistantDirty();
+          }
+        }
+      });
+
+  @override
+  Future<void> markAbandonedRequestsInterrupted() =>
+      _storage.runAssistantTransaction((tx) async {
+        final requests = (tx.assistantState['requests'] as List)
+            .cast<Map<String, dynamic>>();
+        for (final request in requests) {
+          if (request['state'] == AssistantTaskRequestState.queued.name) {
+            request['state'] = AssistantTaskRequestState.interrupted.name;
+            tx.markAssistantDirty();
+          }
+        }
+      });
+
+  static Map<int, ChatGroup> _groupsById(List<Map<String, dynamic>> rows) {
+    final map = <int, ChatGroup>{};
+    for (final row in rows) {
+      final group = ChatGroup.fromMap(row);
+      if (group.id != null) map[group.id!] = group;
+    }
+    return map;
+  }
+
+  static ChatGroup? _findHome(
+    List<Map<String, dynamic>> groups,
+    Map<String, dynamic> state,
+  ) {
+    final homeId = state['homeGroupId'] as int?;
+    if (homeId == null) return null;
+    final group = _groupsById(groups)[homeId];
+    if (group == null) return null;
+    if (!group.isLocal) throw StateError('The assistant home is unavailable');
+    return group;
+  }
+
+  static ChatGroup? _localHome(
+    Map<int, ChatGroup> groupsById,
+    Map<String, dynamic> state, {
+    required int assistantGroupId,
+  }) {
+    if (state['homeGroupId'] != assistantGroupId) return null;
+    final owner = groupsById[assistantGroupId];
+    if (owner == null || !owner.isLocal) return null;
+    return owner;
+  }
+
+  static List<AssistantTask> _selectTasks(
+    List<Map<String, dynamic>> groups,
+    Map<String, dynamic> state,
+    int assistantGroupId, {
+    int? taskId,
+  }) {
+    final groupsById = _groupsById(groups);
+    if (_localHome(groupsById, state, assistantGroupId: assistantGroupId) ==
+        null) {
+      return const [];
+    }
+    final tasks = (state['tasks'] as List).cast<Map<String, dynamic>>();
+    final requests = (state['requests'] as List).cast<Map<String, dynamic>>();
+    final latestByTask = <int, Map<String, dynamic>>{};
+    for (final request in requests) {
+      final tid = request['task_id'] as int;
+      final current = latestByTask[tid];
+      if (current == null ||
+          (request['id'] as int) > (current['id'] as int)) {
+        latestByTask[tid] = request;
+      }
+    }
+    final result = <AssistantTask>[];
+    for (final task in tasks) {
+      final tid = task['id'] as int;
+      if (taskId != null && tid != taskId) continue;
+      if (task['assistant_group_id'] != assistantGroupId) continue;
+      final workerId = task['group_id'] as int?;
+      if (workerId == null) continue;
+      final worker = groupsById[workerId];
+      if (worker == null || !worker.isLocal) continue;
+      final latest = latestByTask[tid];
+      if (latest == null) continue;
+      result.add(AssistantTask(
+        id: tid,
+        assistantGroupId: assistantGroupId,
+        groupId: workerId,
+        title: task['title'] as String,
+        requestState: AssistantTaskRequestState.values
+            .byName(latest['state'] as String),
+        latestRequestId: latest['id'] as int,
+        latestPrompt: latest['prompt'] as String,
+        latestTurnId: latest['turn_id'] as int?,
+      ));
+    }
+    return result;
+  }
+
+  static AssistantTask? _getTask(
+    List<Map<String, dynamic>> groups,
+    Map<String, dynamic> state,
+    int assistantGroupId,
+    int taskId,
+  ) {
+    final matches = _selectTasks(
+      groups,
+      state,
+      assistantGroupId,
+      taskId: taskId,
+    );
+    return matches.isEmpty ? null : matches.single;
+  }
 }
