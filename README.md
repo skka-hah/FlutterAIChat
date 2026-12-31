@@ -1,8 +1,15 @@
 # Flutter AI Chat
 
+[![Regression checks](https://github.com/skka-hah/FlutterAIChat/actions/workflows/regression.yml/badge.svg?branch=main)](https://github.com/skka-hah/FlutterAIChat/actions/workflows/regression.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Flutter 3.35.7](https://img.shields.io/badge/Flutter-3.35.7-02569B?logo=flutter&logoColor=white)](.fvmrc)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Web-4CAF50)](#跨端支持)
+
+中文 | [English](README.en.md)
+
 在手机和电脑上使用自己配置的 AI 模型。可以用语音、照片和文档开始对话，让助手查找资料、比较方案，或把答案做成能操作的图解和小应用。
 
-[下载 Android 正式版](https://github.com/skka-hah/FlutterAIChat/releases) · [获取 Android 预览包](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+event%3Apush+is%3Asuccess)
+[获取 Android 预览包 (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [下载正式版 (Releases)](https://github.com/skka-hah/FlutterAIChat/releases) · [更新日志](CHANGELOG.md) · [安全策略](SECURITY.md)
 
 ## 界面预览
 
@@ -45,6 +52,37 @@
    点顶部模型名称，在选择面板内滑动调整当前会话的推理强度。选用模型时沿用它设置的档位。没有具体档位时显示「自动」。
 3. 发一条消息。也可以点输入区的「＋」加资料，或点麦克风口述。使用远程模型时，发送的内容会交给所选供应商处理。
 
+## 跨端支持
+
+| 能力 | Android (Standard) | iOS | macOS | Web |
+| --- | :---: | :---: | :---: | :---: |
+| 多协议模型（OpenAI Responses / Chat Completions / Anthropic） | 支持 | 支持 | 支持 | 支持 |
+| 拍照、照片、本地 PDF/文档提取、联网检索与分支对话 | 支持 | 支持 | 支持 | 支持（无本机扫描 OCR） |
+| 交互图解、React/3D 小应用与跨对话作品库 | 支持 | 支持 | 预览 | 基础预览 |
+| 小伴任务委派、性格定制与跨对话通知 | 支持 | 支持 | 支持 | 支持 |
+| Skill 目录与 DeepWiki MCP | 支持 | 支持 | 支持 | Skill 离线受限 |
+| 一次性后台文本任务 | 支持 | — | — | — |
+
 ## 开发与构建
 
-从源码运行、安装 Android 调试版和提交改动，请按仓库协作规则操作。架构、测试与交付细节集中在项目文档中。[仓库协作规则](AGENTS.md) · [文档索引](docs/README.md) · [构建与发布](docs/ci/README.md)
+环境要求：Flutter `3.35.7`（见 [`.fvmrc`](.fvmrc)，推荐使用 [FVM](https://fvm.app/)）。
+
+```bash
+git clone https://github.com/skka-hah/FlutterAIChat.git
+cd FlutterAIChat
+fvm flutter pub get --enforce-lockfile
+fvm flutter run -t lib/main.dart
+```
+
+常用离线回归检查：
+
+```bash
+python3 scripts/lint_private_paths.py --all
+python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
+fvm dart analyze analysis_options.yaml lib test integration_test scripts tool
+fvm dart run tool/check_product_imports.dart
+fvm flutter test --no-pub --exclude-tags live-headless-agent
+```
+
+更多贡献规范、安全披露、架构设计与交付细节见：
+[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [许可证 (MIT)](LICENSE) · [更新日志](CHANGELOG.md) · [文档索引](docs/README.md) · [构建与发布](docs/ci/README.md) · [仓库协作规则](AGENTS.md)

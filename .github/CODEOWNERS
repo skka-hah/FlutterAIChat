@@ -1,0 +1,10 @@
+# Default repository owner
+* @skka-hah
+
+# Security-sensitive CI, signing, and product-boundary paths
+/.github/ @skka-hah
+/scripts/ci/ @skka-hah
+/scripts/android_targets.json @skka-hah
+/android/app/build.gradle.kts @skka-hah
+/lib/labs/ @skka-hah
+/lib/main_labs.dart @skka-hah

@@ -1,0 +1,32 @@
+name: Feature Request
+description: Propose a new capability, UX improvement, or platform enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or pain point does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, interaction, or architecture you have in mind.
+    validations:
+      required: true
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Target Platforms
+      options:
+        - label: Android
+        - label: iOS
+        - label: macOS
+        - label: Web
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered / Additional Context
