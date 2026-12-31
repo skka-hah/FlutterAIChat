@@ -63,12 +63,14 @@ class _ArtifactDetailPageState extends State<ArtifactDetailPage> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_showSource && (projection.source?.trim().isNotEmpty ?? false))
+          if (_showSource && (projection.source?.trim().isNotEmpty ?? false)) ...[
             AppToolbarButton(
               tooltip: '复制源码',
               onPressed: _copySource,
               icon: AppChatIcon.copy.icon,
             ),
+            SizedBox(width: spacing.xs),
+          ],
           SourceViewToggle(
             showingSource: _showSource,
             returnLabel: '返回预览',

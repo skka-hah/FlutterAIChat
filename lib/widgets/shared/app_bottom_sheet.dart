@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import 'app_icon.dart';
+import 'app_native_glass.dart';
 import 'app_press_feedback.dart';
 
 /// Shared height presets for modal bottom sheets in the app.
@@ -60,34 +61,52 @@ class AppSheetCloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
-    return AppPressFeedback(
-      shape: const CircleBorder(),
-      tintSize: const Size.square(30),
-      child: IconButton(
-        tooltip: '关闭',
-        onPressed: () {
-          if (!context.mounted || ModalRoute.isCurrentOf(context) != true) {
-            return;
-          }
-          Navigator.of(context).maybePop();
-        },
-        style: IconButton.styleFrom(
-          fixedSize: const Size.square(44),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ).copyWith(
-            overlayColor: AppPressFeedback.inklessOverlay(spec.primaryText)),
-        icon: Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: spec.userBubbleSurface,
+    void close() {
+      if (!context.mounted || ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      Navigator.of(context).maybePop();
+    }
+
+    AppNativeGlass.checkSupport();
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppNativeGlass.supported,
+      builder: (context, nativeGlass, _) {
+        if (nativeGlass) {
+          return AppNativeGlassButton(
+            tooltip: '关闭',
+            symbol: 'xmark',
+            symbolSize: 15,
+            color: spec.primaryText,
+            extent: 44,
+            onPressed: close,
+          );
+        }
+        return AppPressFeedback(
+          shape: const CircleBorder(),
+          tintSize: const Size.square(30),
+          child: IconButton(
+            tooltip: '关闭',
+            onPressed: close,
+            style: IconButton.styleFrom(
+              fixedSize: const Size.square(44),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ).copyWith(
+                overlayColor: AppPressFeedback.inklessOverlay(spec.primaryText)),
+            icon: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: spec.userBubbleSurface,
+              ),
+              child: AppIcon(LucideIcons.x,
+                  size: AppIconSize.sm, color: spec.primaryText),
+            ),
           ),
-          child: AppIcon(LucideIcons.x,
-              size: AppIconSize.sm, color: spec.primaryText),
-        ),
-      ),
+        );
+      },
     );
   }
 }

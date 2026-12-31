@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_layout.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_native_glass.dart';
 import 'app_toolbar_button.dart';
 
 /// Top spacing presets for secondary and detail pages.
@@ -207,38 +208,46 @@ class _PageFloatingHeader extends StatelessWidget {
           style: context.uiText(AppTextRole.sectionTitle),
         );
 
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          spacing.lg,
-          spacing.xs,
-          spacing.lg,
-          spacing.xs,
-        ),
-        child: SizedBox(
-          key: const ValueKey('settings-floating-header'),
-          height: AppPageScaffold.headerHeight,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              if (centerTitle)
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: spacing.xl + 28),
-                  child: heading,
-                ),
-              Row(
+    AppNativeGlass.checkSupport();
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppNativeGlass.supported,
+      builder: (context, nativeGlass, _) => AppFloatingGlassScope(
+        enabled: nativeGlass,
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              spacing.lg,
+              spacing.xs,
+              spacing.lg,
+              spacing.xs,
+            ),
+            child: SizedBox(
+              key: const ValueKey('settings-floating-header'),
+              height: AppPageScaffold.headerHeight,
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  _HeaderSlot(
-                      alignment: Alignment.centerLeft, child: resolvedLeading),
-                  Expanded(
-                    child: centerTitle ? const SizedBox.shrink() : heading,
+                  if (centerTitle)
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: spacing.xl + 28),
+                      child: heading,
+                    ),
+                  Row(
+                    children: [
+                      _HeaderSlot(
+                          alignment: Alignment.centerLeft,
+                          child: resolvedLeading),
+                      Expanded(
+                        child: centerTitle ? const SizedBox.shrink() : heading,
+                      ),
+                      _HeaderSlot(
+                          alignment: Alignment.centerRight, child: trailing),
+                    ],
                   ),
-                  _HeaderSlot(
-                      alignment: Alignment.centerRight, child: trailing),
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),

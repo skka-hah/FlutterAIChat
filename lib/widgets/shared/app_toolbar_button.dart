@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import 'app_icon.dart';
+import 'app_native_glass.dart';
 import 'app_press_feedback.dart';
 
 /// Flat navigation control with a stable target and optional menu label.
@@ -34,6 +35,21 @@ class AppToolbarButton extends StatelessWidget {
     final gap = colors.core.spacing;
     final enabled = onPressed != null;
     final foreground = secondary ? colors.secondaryText : colors.primaryText;
+    final glassSymbol = label == null && AppFloatingGlassScope.isEnabled(context)
+        ? AppNativeGlass.sfSymbolFor(icon)
+        : null;
+    if (glassSymbol != null) {
+      return AppNativeGlassButton(
+        key: buttonKey,
+        tooltip: tooltip,
+        symbol: glassSymbol,
+        symbolSize: 16,
+        color: foreground,
+        extent: 44,
+        onPressed: onPressed,
+        onLongPress: enabled ? onLongPress : null,
+      );
+    }
     return SizedBox(
       height: extent,
       width: label == null ? extent : null,

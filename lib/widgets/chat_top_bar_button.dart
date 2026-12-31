@@ -1,7 +1,4 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../theme/app_control_style.dart';
@@ -9,21 +6,14 @@ import '../theme/app_theme_context.dart';
 import 'chat_top_chrome_motion.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_icon.dart';
+import 'shared/app_native_glass.dart';
 import 'shared/app_press_feedback.dart';
 import 'shared/app_toolbar_button.dart';
 
 /// One capability check for all floating navigation in this app instance.
 /// Standalone Flutter hosts and older systems use the same Flutter fallback.
-final chatNavigationGlassProvider = FutureProvider<bool>((ref) async {
-  if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return false;
-  try {
-    const channel = MethodChannel('ai_chat/navigation');
-    return await channel.invokeMethod<bool>('supportsGlass') == true;
-  } on MissingPluginException {
-    return false;
-  } on PlatformException {
-    return false;
-  }
+final chatNavigationGlassProvider = FutureProvider<bool>((ref) {
+  return AppNativeGlass.checkSupport();
 });
 
 /// Chat navigation control with a fixed hit target and scroll-linked elevation.
@@ -93,21 +83,15 @@ class ChatTopBarButton extends StatelessWidget {
         maxWidth: title == null ? extent : width ?? double.infinity,
       ),
       child: nativeGlass
-          ? _NativeButton(
+          ? AppNativeGlassButton(
               key: buttonKey,
+              tooltip: tooltip,
+              title: title,
+              symbol: action?.sfSymbol,
+              symbolSize: action?.sfSize ?? 16,
               style: style,
-              properties: {
-                'title': title,
-                'tooltip': tooltip,
-                'symbol': action?.sfSymbol,
-                'symbolSize': action?.sfSize,
-                'enabled': onPressed != null,
-                'longPress': onLongPress != null,
-                'dark': colors.brightness == Brightness.dark,
-                'fontSize':
-                    MediaQuery.textScalerOf(context).scale(style.fontSize!),
-                'color': colors.primaryText.toARGB32(),
-              },
+              color: colors.primaryText,
+              extent: extent,
               onPressed: onPressed,
               onLongPress: onLongPress,
             )
@@ -174,86 +158,6 @@ class ChatTopBarButton extends StatelessWidget {
                 ),
               ),
             ),
-    );
-  }
-}
-
-/// Keep the same platform view alive while the title, palette or action changes.
-class _NativeButton extends StatefulWidget {
-  const _NativeButton({
-    super.key,
-    required this.style,
-    required this.properties,
-    required this.onPressed,
-    required this.onLongPress,
-  });
-
-  final Map<String, Object?> properties;
-  final TextStyle style;
-  final VoidCallback? onPressed;
-  final VoidCallback? onLongPress;
-
-  @override
-  State<_NativeButton> createState() => _NativeButtonState();
-}
-
-class _NativeButtonState extends State<_NativeButton> {
-  static const _viewType = 'ai_chat/navigation/button';
-  MethodChannel? _channel;
-
-  void _attach(int id) {
-    if (!mounted) return;
-    _channel = MethodChannel('$_viewType/$id')
-      ..setMethodCallHandler((call) async {
-        if (!mounted) return;
-        if (call.method == 'tap') widget.onPressed?.call();
-        if (call.method == 'longPress') widget.onLongPress?.call();
-      });
-    // An asynchronous model load may have resolved during view creation.
-    _channel!.invokeMethod<void>('update', widget.properties);
-  }
-
-  @override
-  void didUpdateWidget(_NativeButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!mapEquals(oldWidget.properties, widget.properties)) {
-      _channel?.invokeMethod<void>('update', widget.properties);
-    }
-  }
-
-  @override
-  void dispose() {
-    _channel?.setMethodCallHandler(null);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final title = widget.properties['title'] as String?;
-    final double width;
-    if (title == null) {
-      width = ChatTopBarButton.extent;
-    } else {
-      final text = TextPainter(
-        text: TextSpan(text: title, style: widget.style),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
-      )..layout();
-      width = text.width.ceilToDouble() + (widget.onPressed == null ? 36 : 56);
-      text.dispose();
-    }
-    return SizedBox(
-      width: width,
-      child: UiKitView(
-        viewType: _viewType,
-        creationParams: widget.properties,
-        creationParamsCodec: const StandardMessageCodec(),
-        onPlatformViewCreated: _attach,
-        gestureRecognizers: const {
-          Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)
-        },
-      ),
     );
   }
 }
