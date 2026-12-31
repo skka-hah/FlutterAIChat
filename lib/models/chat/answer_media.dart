@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:markdown/markdown.dart' as md;
 
 import '../artifact/artifact_turn_projection.dart';
-import 'answer_component_syntax.dart';
 import 'answer_math_block_syntax.dart';
+import 'answer_ui_fence_syntax.dart';
 
 /// Markdown fence for a user-facing reference to a successful tool result.
 const answerMediaFence = 'answer-media';
@@ -139,10 +139,10 @@ List<({int line, AnswerMediaReference reference})> parseAnswerMediaReferences(
   if (!text.contains(answerMediaFence)) return const [];
   final document = md.Document(
     extensionSet: md.ExtensionSet.gitHubFlavored,
-    blockSyntaxes: const [
-      AnswerMediaSyntax(),
-      ComponentSyntax(),
-      MathBlockSyntax(),
+    blockSyntaxes: [
+      const AnswerMediaSyntax(),
+      AnswerUiFenceSyntax(),
+      const MathBlockSyntax(),
     ],
   );
   return [

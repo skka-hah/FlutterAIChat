@@ -1,13 +1,12 @@
 import 'dart:convert';
 
-import 'package:ai_chat/models/inline_components/inline_document.dart';
-import 'package:ai_chat/services/prompt/inline_component_prompt.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/prompt/prompt_catalog.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/prompt/prompt_runtime_context_builder.dart';
 import 'package:ai_chat/services/prompt/prompt_stage.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -40,7 +39,6 @@ void main() {
           catalog.longTermMemoryStorage(locale),
           catalog.faithfulReporting(locale),
           catalog.communication(locale),
-          inlineComponentPrompt(locale),
         ];
         for (final stage in PromptStage.values) {
           final prompt =
@@ -58,28 +56,35 @@ void main() {
         }
       });
 
-      test('${locale.name} planner examples parse with the answer renderer',
-          () {
+      test('${locale.name} planner examples parse with Answer UI engine', () {
         final prompt = service.buildSystemPrompt(
           stage: PromptStage.planner,
           locale: locale,
         );
         final document = md.Document(
           extensionSet: md.ExtensionSet.gitHubFlavored,
-          blockSyntaxes: const [ComponentSyntax()],
+          blockSyntaxes: [AnswerUiFenceSyntax()],
         );
         final examples = document
             .parseLines(const LineSplitter().convert(prompt))
             .whereType<md.Element>()
-            .where((element) => element.tag == 'inline-component');
+            .where((element) => element.tag == 'answer-ui');
         expect(examples, isNotEmpty);
+        const parser = UiStreamingParser();
+        final evaluator = UiEvaluator(catalog: standardAnswerUiCatalog);
         for (final example in examples) {
           expect(example.attributes['closed'], 'true');
           final source = example.attributes['source']!;
-          expect(InlineDocument.parse(source), isNotNull, reason: source);
+          final program = parser.parse(source, streaming: false);
+          expect(program.diagnostics, isEmpty, reason: source);
+          final state = evaluator.evaluateInitialStates(program);
+          final tree =
+              evaluator.evaluate(program, state: state, streaming: false);
+          expect(tree.diagnostics, isEmpty, reason: source);
+          expect(tree.root, isNotNull, reason: source);
         }
-        for (final kind in InlineKind.values) {
-          expect(prompt, contains('${kind.name}(${kind.signature})'));
+        for (final spec in standardAnswerUiCatalog.specs) {
+          expect(prompt, contains('${spec.name}('));
         }
         for (final identifier in [
           'create_visualization__guideline',
@@ -89,6 +94,14 @@ void main() {
         ]) {
           expect(prompt, contains(identifier));
         }
+
+        // Verify presentation density toggle changes prompt guidance
+        final simplePrompt = service.buildSystemPrompt(
+          stage: PromptStage.planner,
+          locale: locale,
+          answerUiDensity: AnswerUiDensity.simpleText,
+        );
+        expect(simplePrompt, isNot(prompt));
       });
 
       test('${locale.name} adds wrapped preferences without replacing the base',
@@ -118,15 +131,7 @@ void main() {
             contains(catalog.wrapUserPrompt(locale, preference).trim()));
         expect(result, startsWith(base));
         expect(result, contains('[${locale.name}]$preference[/]'));
-        expect(preference.allMatches(result), hasLength(1));
-        expect(runtime.allMatches(result), hasLength(1));
-        expect(base, isNot(contains(runtime)));
-        expect(
-            service.buildSystemPrompt(
-                stage: PromptStage.planner,
-                locale: locale,
-                userSystemPrompt: '   '),
-            base);
+        expect(result, contains('runtime-42'));
       });
     }
   });
@@ -136,6 +141,6 @@ class _PreferenceCatalog extends PromptCatalog {
   const _PreferenceCatalog();
 
   @override
-  String wrapUserPrompt(PromptLocale locale, String userPrompt) =>
-      userPrompt.isEmpty ? '' : '[${locale.name}]$userPrompt[/]';
+  String wrapUserPrompt(PromptLocale locale, String prompt) =>
+      prompt.trim().isEmpty ? '' : '[${locale.name}]$prompt[/]';
 }

@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_turn.dart';
-import 'package:ai_chat/models/inline_components/inline_document.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -80,24 +80,30 @@ void main() {
       }
 
       final modes = <String>{};
-      void visit(InlineNode node) {
-        modes.add('inline:${node.kind.name}');
-        node.children.forEach(visit);
+      void visit(UiResolvedNode node) {
+        if (node is UiResolvedElement) {
+          modes.add('ui:${node.typeName}');
+          node.children.forEach(visit);
+        }
       }
 
+      const uiParser = UiStreamingParser();
+      final uiEvaluator = UiEvaluator(catalog: standardAnswerUiCatalog);
       final nodes = md.Document(
         extensionSet: md.ExtensionSet.gitHubFlavored,
-        blockSyntaxes: const [ComponentSyntax()],
+        blockSyntaxes: [AnswerUiFenceSyntax()],
       ).parse(answer);
       for (final node in nodes) {
-        if (node is! md.Element || node.tag != 'inline-component') {
+        if (node is! md.Element || node.tag != 'answer-ui') {
           modes.add('markdown');
           continue;
         }
         expect(node.attributes['closed'], 'true');
-        final component = InlineDocument.parse(node.attributes['source']!);
-        expect(component, isNotNull, reason: 'Invalid native component');
-        visit(component!.root);
+        final program = uiParser.parse(node.attributes['source']!);
+        final state = uiEvaluator.evaluateInitialStates(program);
+        final tree = uiEvaluator.evaluate(program, state: state);
+        expect(tree.root, isNotNull, reason: 'Invalid native Answer UI block');
+        visit(tree.root!);
       }
       modes.addAll(visuals.values.map((type) => 'artifact:$type'));
       stdout.writeln('Explainer $id modes=${modes.join(',')}');

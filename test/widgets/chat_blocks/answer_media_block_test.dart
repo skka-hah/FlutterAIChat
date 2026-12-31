@@ -12,7 +12,7 @@ import 'package:ai_chat/widgets/chat_blocks/artifact_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_preview_surface.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:ai_chat/widgets/chat_blocks/read_answer_button.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

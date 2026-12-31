@@ -21,7 +21,7 @@ import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/chat_empty_state.dart';
 import 'package:ai_chat/widgets/confirm_dialog.dart';

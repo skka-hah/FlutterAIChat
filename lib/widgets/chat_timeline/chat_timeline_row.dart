@@ -294,6 +294,8 @@ class ChatTimelineRow extends ConsumerWidget {
               : null,
           references: references,
           answerMediaByLine: allowAnswerMedia ? block.answerMediaByLine : null,
+          answerMediaById: allowAnswerMedia ? block.answerMediaById : null,
+          onInsertDraft: actions.insertDraft,
           onOpenLocalLink: applicationGroupId == null
               ? null
               : answerApplicationLinkAction(

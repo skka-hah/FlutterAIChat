@@ -8,7 +8,7 @@ import '../../controllers/chat_branch_controller.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
-import '../inline_components/component_markdown.dart';
+import '../answer_ui/answer_ui_markdown_bridge.dart';
 import '../markdown/flutter_markdown_reader_tokens.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../shared/app_choice_tile.dart';

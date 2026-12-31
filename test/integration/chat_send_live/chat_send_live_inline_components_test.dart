@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_turn.dart';
-import 'package:ai_chat/models/inline_components/inline_document.dart';
 import 'package:ai_chat/services/debug_test_case_loader.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -20,17 +20,13 @@ void main() {
       Platform.environment['HEADLESS_LIVE_INLINE_COMPONENTS'] == '1' &&
           isHeadlessLiveEnabled(style);
   const cases = {
-    'inline-stores': [InlineKind.bar],
-    'inline-weather': [InlineKind.slider],
-    'inline-budget': [
-      InlineKind.slider,
-      InlineKind.segmented,
-      InlineKind.progress
-    ],
+    'inline-stores': ['BarChart'],
+    'inline-weather': ['Slider'],
+    'inline-budget': ['Slider', 'Segmented', 'Progress'],
   };
   for (final entry in cases.entries) {
     for (var trial = 1; trial <= 2; trial++) {
-      test('live native answer ${entry.key} attempt $trial', () async {
+      test('live native Answer UI ${entry.key} attempt $trial', () async {
         final harness = await ChatSendLiveTestHarness.bootstrap(
             providerStyle: style, enableArtifacts: true);
         addTearDown(harness.dispose);
@@ -55,21 +51,27 @@ void main() {
             isEmpty,
             reason:
                 'These self-contained questions should render in one response.');
+        const parser = UiStreamingParser();
+        final evaluator = UiEvaluator(catalog: standardAnswerUiCatalog);
         final nodes =
-            md.Document(blockSyntaxes: const [ComponentSyntax()]).parse(answer);
-        final kinds = <InlineKind>[];
-        void visit(InlineNode node) {
-          kinds.add(node.kind);
-          node.children.forEach(visit);
+            md.Document(blockSyntaxes: [AnswerUiFenceSyntax()]).parse(answer);
+        final kinds = <String>[];
+        void visit(UiResolvedNode node) {
+          if (node is UiResolvedElement) {
+            kinds.add(node.typeName);
+            node.children.forEach(visit);
+          }
         }
 
         for (final node in nodes
             .whereType<md.Element>()
-            .where((n) => n.tag == 'inline-component')) {
+            .where((n) => n.tag == 'answer-ui')) {
           expect(node.attributes['closed'], 'true');
-          final document = InlineDocument.parse(node.attributes['source']!);
-          expect(document, isNotNull);
-          visit(document!.root);
+          final program = parser.parse(node.attributes['source']!);
+          final uiState = evaluator.evaluateInitialStates(program);
+          final tree = evaluator.evaluate(program, state: uiState);
+          expect(tree.root, isNotNull);
+          visit(tree.root!);
         }
         expect(kinds, containsAll(entry.value));
       },

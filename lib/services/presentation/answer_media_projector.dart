@@ -1,8 +1,13 @@
+import 'package:answer_ui/answer_ui.dart';
+import 'package:markdown/markdown.dart' as md;
+
 import '../../models/chat/answer_media.dart';
+import '../../models/chat/answer_ui_fence_syntax.dart';
 import '../../models/chat/assistant_turn_block.dart';
 import '../../models/chat_message.dart';
 import '../../models/response/message_content_type.dart';
 import '../../models/tool/tool_result.dart';
+import '../answer_ui/host_answer_ui_engine.dart';
 import '../web_search_images.dart';
 
 /// Positions media in answers using the loaded local tool receipts as evidence.
@@ -80,8 +85,12 @@ class AnswerMediaProjector {
     ];
   }
 
-  static bool _mayContainMedia(AssistantTurnBlock block) =>
-      block.text?.contains('answer-media') == true;
+  static bool _mayContainMedia(AssistantTurnBlock block) {
+    final text = block.text;
+    if (text == null) return false;
+    return text.contains(answerMediaFence) ||
+        defaultHostAnswerUiEngine.mayContainBlock(text);
+  }
 
   Map<int, List<ChatMessage>> _indexReceipts() {
     final indexed = <int, List<ChatMessage>>{};
@@ -126,8 +135,10 @@ class AnswerMediaProjector {
     }
     final candidates = _receiptsByTurn[attempt];
     if (candidates == null) return block;
-    final references = parseAnswerMediaReferences(block.text!);
-    if (references.isEmpty) return block;
+    final text = block.text!;
+    final references = parseAnswerMediaReferences(text);
+    final hasAnswerUi = defaultHostAnswerUiEngine.mayContainBlock(text);
+    if (references.isEmpty && !hasAnswerUi) return block;
     final earlier = candidates.where((receipt) => source == null
         ? !receipt.timestamp.isAfter(block.createdAt)
         : compareChatMessagesForTimeline(receipt, source) < 0);
@@ -155,9 +166,30 @@ class AnswerMediaProjector {
           resolved[entry.line] = visualization;
       }
     }
-    return resolved.isEmpty
-        ? block
-        : block.copyWith(answerMediaByLine: Map.unmodifiable(resolved));
+    final resolvedById = <String, ResolvedAnswerMedia>{};
+    if (hasAnswerUi) {
+      resolvedById.addAll(photos);
+      final embeddedVizIds = _extractEmbeddedVisualizationIds(text);
+      for (final id in embeddedVizIds) {
+        final matches = visuals[id];
+        if (matches == null || matches.length != 1) continue;
+        final visualization = matches.single;
+        final projection = visualization.projection;
+        if (projection.source?.trim().isNotEmpty != true ||
+            !claims.add(projection.sourceMessageId!)) {
+          continue;
+        }
+        resolvedById[id] = visualization;
+      }
+    }
+    if (resolved.isEmpty && resolvedById.isEmpty) return block;
+    return block.copyWith(
+      answerMediaByLine:
+          resolved.isEmpty ? block.answerMediaByLine : Map.unmodifiable(resolved),
+      answerMediaById: resolvedById.isEmpty
+          ? block.answerMediaById
+          : Map.unmodifiable(resolvedById),
+    );
   }
 
   Map<String, ResolvedAnswerPhoto> _photos(Iterable<ChatMessage> receipts) {
@@ -203,5 +235,87 @@ class AnswerMediaProjector {
       }
     }
     return visuals;
+  }
+
+  /// Extracts artifact IDs explicitly embedded via `EmbedVisualization("id")`
+  /// reachable from the root of top-level Answer UI fences so only actually
+  /// rendered visualizations are claimed from standalone timeline rows.
+  static Set<String> _extractEmbeddedVisualizationIds(String markdown) {
+    final ids = <String>{};
+    final doc = md.Document(
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+      blockSyntaxes: [
+        AnswerUiFenceSyntax(fenceTag: defaultHostAnswerUiEngine.fenceTag),
+      ],
+    );
+    const parser = UiStreamingParser();
+
+    for (final node in doc.parse(markdown).whereType<md.Element>()) {
+      if (node.tag != 'answer-ui') continue;
+      final source = node.attributes['source'] ?? '';
+      if (!source.contains('EmbedVisualization')) continue;
+      final program = parser.parse(source, streaming: true);
+      final root = program.rootBinding;
+      if (root == null) continue;
+      final visited = <String>{};
+
+      void scanExpr(UiExpr expr) {
+        switch (expr) {
+          case UiRefExpr(:final name):
+            final target = program.bindings[name];
+            if (target != null && visited.add(name)) {
+              scanExpr(target.expression);
+            }
+          case UiCallExpr(:final callee, :final args):
+            if (callee == 'EmbedVisualization' && args.isNotEmpty) {
+              UiExpr? idExpr;
+              for (final arg in args) {
+                if (arg.name == 'id') {
+                  idExpr = arg.value;
+                  break;
+                }
+              }
+              if (idExpr == null && args.first.name == null) {
+                idExpr = args.first.value;
+              }
+              if (idExpr is UiLiteralExpr) {
+                final val = idExpr.value;
+                if (val is String && val.trim().isNotEmpty) {
+                  ids.add(val.trim());
+                }
+              }
+            }
+            for (final arg in args) {
+              scanExpr(arg.value);
+            }
+          case UiListExpr(:final items):
+            items.forEach(scanExpr);
+          case UiMapExpr(:final entries):
+            entries.values.forEach(scanExpr);
+          case UiEachExpr(:final iterable, :final template):
+            scanExpr(iterable);
+            scanExpr(template);
+          case UiTernaryExpr(:final condition, :final whenTrue, :final whenFalse):
+            scanExpr(condition);
+            scanExpr(whenTrue);
+            scanExpr(whenFalse);
+          case UiBinaryExpr(:final left, :final right):
+            scanExpr(left);
+            scanExpr(right);
+          case UiUnaryExpr(:final operand):
+            scanExpr(operand);
+          case UiActionExpr(:final args):
+            for (final arg in args) {
+              scanExpr(arg.value);
+            }
+          default:
+            break;
+        }
+      }
+
+      visited.add(root.name);
+      scanExpr(root.expression);
+    }
+    return ids;
   }
 }

@@ -30,6 +30,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  answer_ui:
+    path: packages/answer_ui
   provider: ^6.0.5
 
   # The following adds the Cupertino Icons font to your application.

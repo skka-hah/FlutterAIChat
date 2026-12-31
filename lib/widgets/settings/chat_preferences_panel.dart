@@ -1,3 +1,4 @@
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import '../../providers/chat_dependency_providers.dart';
 import '../../providers/follow_up_mode_provider.dart';
 import '../../providers/speech_recognition_providers.dart';
 import '../../providers/turn_presentation_providers.dart';
+import '../../services/answer_ui/host_answer_ui_engine.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../../utils/logger.dart';
@@ -30,6 +32,7 @@ class ChatPreferencesPanel extends ConsumerWidget {
       title: '对话',
       children: [
         const _FollowUpRow(),
+        const _AnswerUiDensityRow(),
         if (!kIsWeb) const _SubagentParallelismRow(),
         SettingsRow(
           title: '对话过程',
@@ -171,6 +174,52 @@ class _FollowUpRow extends ConsumerWidget {
         );
         if (selection != null && selection != mode && context.mounted) {
           await ref.read(followUpModeProvider.notifier).setMode(selection);
+        }
+      },
+    );
+  }
+}
+
+class _AnswerUiDensityRow extends ConsumerWidget {
+  const _AnswerUiDensityRow();
+
+  static const _options = {
+    AnswerUiDensity.autoRich: ('自动图文', '按需呈现卡片、图表与交互控件'),
+    AnswerUiDensity.simpleText: ('简洁纯文', '默认文字作答，仅明确要求时出图'),
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final density = ref.watch(answerUiDensityProvider);
+    final spec = context.appThemeSpec;
+    return SettingsRow(
+      title: '回答呈现风格',
+      leading: const Icon(Icons.dashboard_customize_outlined),
+      trailing: Text(
+        _options[density]!.$1,
+        style: context.uiType(13, color: spec.secondaryText),
+      ),
+      disclosureIcon: Icons.keyboard_arrow_down_rounded,
+      onTap: () async {
+        final selection = await showAppMenu<AnswerUiDensity>(
+          context: context,
+          semanticLabel: '回答呈现风格',
+          selectedValue: density,
+          items: [
+            for (final entry in _options.entries)
+              AppMenuItem(
+                key: ValueKey('answer-ui-density-option-${entry.key.name}'),
+                value: entry.key,
+                label: entry.value.$1,
+                description: entry.value.$2,
+                icon: entry.key == AnswerUiDensity.autoRich
+                    ? Icons.auto_awesome_outlined
+                    : Icons.notes_rounded,
+              ),
+          ],
+        );
+        if (selection != null && selection != density && context.mounted) {
+          await ref.read(answerUiDensityProvider.notifier).setDensity(selection);
         }
       },
     );

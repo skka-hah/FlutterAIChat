@@ -3,6 +3,7 @@
     "package": "com.skka.ai_chat",
     "target": "lib/main.dart",
     "tests": [
+      "integration_test/answer_ui_android_test.dart",
       "integration_test/application_runtime_test.dart",
       "integration_test/application_vision_test.dart",
       "integration_test/artifact_controls_test.dart",

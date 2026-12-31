@@ -78,6 +78,16 @@ class MessageDraftActions {
     _fill('$quote\n\n${ref.read(textControllerProvider).text}');
   }
 
+  /// Explicitly insert text from an interactive Answer UI control into the
+  /// composer draft without overwriting existing user text or auto-sending.
+  void insertDraft(String text) {
+    final body = text.trim();
+    if (body.isEmpty || !_canEdit()) return;
+    final existing = ref.read(textControllerProvider).text;
+    final next = existing.trim().isEmpty ? body : '$existing\n$body';
+    _fill(next);
+  }
+
   bool _canEdit() {
     if (ref.read(voiceInputControllerProvider)?.state.isSessionActive ?? false) {
       _notice('请先结束语音输入');

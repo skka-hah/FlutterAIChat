@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:answer_ui/answer_ui.dart';
 import '../models/agent/agent_loop_limits.dart';
 import '../models/agent/chat_turn_step.dart';
 import '../models/agent/model_tool_call.dart';
@@ -67,6 +68,7 @@ class AgentPlannerService {
   final PlannerToolExposureService _toolExposureService;
   final ToolPolicyService? _toolPolicyService;
   final PromptBuilderService _promptBuilder;
+  final AnswerUiDensity Function()? _answerUiDensityReader;
   final void Function(LlmRetryProgress progress)? _onPlannerRetryScheduled;
   final void Function(StreamingMessageEvent event)? _onPlannerRuntimeStream;
   final void Function(PlannerRequestTraceEvent event)? _onPlannerRequestTrace;
@@ -78,6 +80,7 @@ class AgentPlannerService {
     PlannerToolExposureService? toolExposureService,
     ToolPolicyService? toolPolicyService,
     PromptBuilderService? promptBuilder,
+    AnswerUiDensity Function()? answerUiDensityReader,
     void Function(LlmRetryProgress progress)? onPlannerRetryScheduled,
     void Function(StreamingMessageEvent event)? onPlannerRuntimeStream,
     void Function(PlannerRequestTraceEvent event)? onPlannerRequestTrace,
@@ -88,6 +91,7 @@ class AgentPlannerService {
             toolExposureService ?? PlannerToolExposureService(),
         _toolPolicyService = toolPolicyService,
         _promptBuilder = promptBuilder ?? const PromptBuilderService(),
+        _answerUiDensityReader = answerUiDensityReader,
         _onPlannerRetryScheduled = onPlannerRetryScheduled,
         _onPlannerRuntimeStream = onPlannerRuntimeStream,
         _onPlannerRequestTrace = onPlannerRequestTrace;
@@ -190,6 +194,7 @@ class AgentPlannerService {
         stage: PromptStage.planner,
         locale: config.promptLocale,
         userSystemPrompt: _resolveUserSystemPrompt(config),
+        answerUiDensity: _answerUiDensityReader?.call() ?? AnswerUiDensity.autoRich,
       ),
       userSystemPrompt: _resolveUserSystemPrompt(config),
       promptLocale: config.promptLocale,

@@ -17,6 +17,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.4.5"
+  answer_ui:
+    dependency: "direct main"
+    description:
+      path: "packages/answer_ui"
+      relative: true
+    source: path
+    version: "0.1.0"
   anthropic_sdk_dart:
     dependency: "direct main"
     description:

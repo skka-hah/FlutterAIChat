@@ -8,24 +8,29 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../animations/action_mark.dart';
-import '../inline_components/component_markdown.dart';
+import '../answer_ui/answer_ui_markdown_bridge.dart';
 import '../markdown/reader_link.dart';
 import 'artifact_block.dart';
 
-/// Resolved placements for the current answer, indexed by Markdown line.
+/// Resolved placements for the current answer, indexed by Markdown line and ID.
 class AnswerMediaScope extends InheritedWidget {
   const AnswerMediaScope({
     super.key,
     required this.byLine,
+    this.byId = const {},
     required super.child,
   });
 
   /// Resolved tool assets, with any repeated placement left unbound.
   final Map<int, ResolvedAnswerMedia> byLine;
 
+  /// Turn-verified photos and visualizations indexed by exact photoId / artifactId
+  /// for use inside native Answer UI blocks (`MediaCard`, `Photo`, `PhotoGallery`, `EmbedVisualization`).
+  final Map<String, ResolvedAnswerMedia> byId;
+
   @override
   bool updateShouldNotify(AnswerMediaScope oldWidget) =>
-      !mapEquals(byLine, oldWidget.byLine);
+      !mapEquals(byLine, oldWidget.byLine) || !mapEquals(byId, oldWidget.byId);
 }
 
 /// Makes a parsed media fence a reading block in the Markdown body.
@@ -97,7 +102,7 @@ class _AnswerPhotoState extends State<_AnswerPhoto> {
 
   @override
   Widget build(BuildContext context) {
-    final phase = context.dependOnInheritedWidgetOfExactType<ComponentPhase>();
+    final phase = context.dependOnInheritedWidgetOfExactType<AnswerUiPhase>();
     final animateArrival = _enteredDuringStream ??= phase?.streaming == true;
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;

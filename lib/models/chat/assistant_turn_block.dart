@@ -79,6 +79,9 @@ class AssistantTurnBlock {
   /// Same-turn media resolved for top-level reference lines in this answer.
   final Map<int, ResolvedAnswerMedia> answerMediaByLine;
 
+  /// Same-turn verified photos and visualizations indexed by exact ID for Answer UI blocks.
+  final Map<String, ResolvedAnswerMedia> answerMediaById;
+
   /// Typed ask-user-question request projection for active prompt rendering.
   final AskUserQuestionRequest? askUserQuestionRequest;
 
@@ -102,6 +105,7 @@ class AssistantTurnBlock {
     this.toolResult,
     this.artifactProjection,
     this.answerMediaByLine = const {},
+    this.answerMediaById = const {},
     this.askUserQuestionRequest,
     this.askUserQuestionResponse,
   });
@@ -123,6 +127,7 @@ class AssistantTurnBlock {
     ToolResult? toolResult,
     ArtifactTurnProjection? artifactProjection,
     Map<int, ResolvedAnswerMedia>? answerMediaByLine,
+    Map<String, ResolvedAnswerMedia>? answerMediaById,
     AskUserQuestionRequest? askUserQuestionRequest,
     AskUserQuestionResponse? askUserQuestionResponse,
   }) {
@@ -143,6 +148,7 @@ class AssistantTurnBlock {
       toolResult: toolResult ?? this.toolResult,
       artifactProjection: artifactProjection ?? this.artifactProjection,
       answerMediaByLine: answerMediaByLine ?? this.answerMediaByLine,
+      answerMediaById: answerMediaById ?? this.answerMediaById,
       askUserQuestionRequest:
           askUserQuestionRequest ?? this.askUserQuestionRequest,
       askUserQuestionResponse:

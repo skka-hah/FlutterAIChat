@@ -39,6 +39,8 @@ import 'package:ai_chat/utils/logger.dart';
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
+import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
@@ -496,6 +498,10 @@ Future<AppRuntime> _initializeRuntime(
         llm: llm,
         photoResolver: container.read(chatAttachmentHostFileResolverProvider),
         toolPolicyService: toolPolicyService,
+        promptBuilder: PromptBuilderService(
+          answerUiEngine: container.read(answerUiEngineProvider),
+        ),
+        answerUiDensityReader: () => container.read(answerUiDensityProvider),
         availableTools: runtimeRegistry.getDefinitionsForPlatform(
           _resolveRuntimePlatform(),
         ),

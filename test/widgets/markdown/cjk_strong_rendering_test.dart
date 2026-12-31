@@ -1,5 +1,5 @@
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
 import 'package:ai_chat/widgets/markdown/code_widget.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +13,7 @@ void main() {
       theme: AppTheme.light(),
       home: Scaffold(
         body: SingleChildScrollView(
-          child: ComponentPhase(
+          child: AnswerUiPhase(
             streaming: streaming,
             child: FlutterMarkdownImpl(data: source, components: true),
           ),

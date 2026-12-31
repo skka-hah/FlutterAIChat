@@ -2,20 +2,22 @@ import 'dart:convert';
 
 import 'package:ai_chat/models/chat/answer_math_block_syntax.dart';
 import 'package:ai_chat/models/chat/answer_media.dart';
+import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../answer_ui/answer_ui_markdown_bridge.dart';
 import '../chat_blocks/answer_media_block.dart';
-import '../inline_components/component_markdown.dart';
 import 'callout_block_syntax.dart';
 import 'cjk_strong_syntax.dart';
-import 'reader_link.dart';
 import 'code_block_builder.dart';
 import 'flutter_markdown_reader_tokens.dart';
 import 'markdown_callout_builder.dart';
 import 'markdown_math_builder.dart';
 import 'math_inline_syntax.dart';
+import 'reader_link.dart';
 import 'rich_table_block_syntax.dart';
 import 'rich_table_element_builder.dart';
 
@@ -49,10 +51,16 @@ class FlutterMarkdownImpl extends StatelessWidget {
   Widget build(BuildContext context) {
     final phase = embedded
         ? null
-        : context.dependOnInheritedWidgetOfExactType<ComponentPhase>();
+        : context.dependOnInheritedWidgetOfExactType<AnswerUiPhase>();
+    final engine = phase?.engine ?? defaultHostAnswerUiEngine;
     if (phase == null) {
-      return _body(context, data,
-          shrinkWrap: !_hasAnswerBlockFence(data, components, answerMedia));
+      return _body(
+        context,
+        data,
+        engine: engine,
+        lineOffset: 0,
+        shrinkWrap: !_hasAnswerBlockFence(data, components, answerMedia, engine),
+      );
     }
     return _AnswerMarkdown(
       source: data,
@@ -60,11 +68,20 @@ class FlutterMarkdownImpl extends StatelessWidget {
       components: components,
       answerMedia: answerMedia,
       selectable: selectable,
-      buildBody: _body,
+      hasLocalLinkHandler: onOpenLocalLink != null,
+      engine: engine,
+      buildBody: (ctx, chunk, lineOffset) =>
+          _body(ctx, chunk, engine: engine, lineOffset: lineOffset),
     );
   }
 
-  Widget _body(BuildContext context, String data, {bool shrinkWrap = false}) {
+  Widget _body(
+    BuildContext context,
+    String data, {
+    required AnswerUiEngine engine,
+    int lineOffset = 0,
+    bool shrinkWrap = false,
+  }) {
     final selectable = this.selectable;
     final theme = Theme.of(context);
     final reader = FlutterMarkdownReaderTokens.build(context);
@@ -92,7 +109,7 @@ class FlutterMarkdownImpl extends StatelessWidget {
               },
         imageBuilder: embedded ? (uri, title, alt) => Text(alt ?? '') : null,
         extensionSet: _extensions,
-        blockSyntaxes: _blocks(components, answerMedia),
+        blockSyntaxes: _blocks(components, answerMedia, engine),
         inlineSyntaxes: [
           MathInlineSyntax(),
           CjkStrongSyntax(),
@@ -135,11 +152,15 @@ class FlutterMarkdownImpl extends StatelessWidget {
         ),
         builders: {
           if (components)
-            'inline-component': ComponentBuilder((text) => FlutterMarkdownImpl(
-                  data: text,
-                  selectable: selectable,
-                  embedded: true,
-                )),
+            'answer-ui': AnswerUiMarkdownBuilder(
+              lineOffset: lineOffset,
+              engine: engine,
+              markdown: (_, text) => FlutterMarkdownImpl(
+                data: text,
+                selectable: selectable,
+                embedded: true,
+              ),
+            ),
           if (answerMedia) answerMediaFence: AnswerMediaBuilder(),
           'math-inline': MarkdownInlineMathBuilder(),
           'math-block': MarkdownBlockMathBuilder(),
@@ -153,19 +174,24 @@ class FlutterMarkdownImpl extends StatelessWidget {
   }
 }
 
-// Keep positioned assets and controls in one MarkdownBody from the opening
-// fence. Their line numbers and mounted state belong to the whole answer.
-final _componentOpening =
-    RegExp(const ComponentSyntax().pattern.pattern, multiLine: true);
 final _mediaOpening =
     RegExp(const AnswerMediaSyntax().pattern.pattern, multiLine: true);
-bool _hasAnswerBlockFence(String text, bool components, bool answerMedia) =>
-    (components &&
-        text.contains('component') &&
-        _componentOpening.hasMatch(text)) ||
+
+bool _hasAnswerBlockFence(
+  String text,
+  bool components,
+  bool answerMedia,
+  AnswerUiEngine engine,
+) =>
+    (components && engine.mayContainBlock(text)) ||
     (answerMedia &&
         text.contains(answerMediaFence) &&
         _mediaOpening.hasMatch(text));
+
+bool _hasMediaBlockFence(String text, bool answerMedia) =>
+    answerMedia &&
+    text.contains(answerMediaFence) &&
+    _mediaOpening.hasMatch(text);
 
 const double _spacing = 10;
 final _extensions = md.ExtensionSet(
@@ -177,15 +203,22 @@ final _extensions = md.ExtensionSet(
   md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
 );
 
-List<md.BlockSyntax> _blocks(bool components, bool answerMedia) => [
-      if (components) const ComponentSyntax(),
+List<md.BlockSyntax> _blocks(
+  bool components,
+  bool answerMedia,
+  AnswerUiEngine engine,
+) =>
+    [
+      if (components) AnswerUiFenceSyntax(fenceTag: engine.fenceTag),
       if (answerMedia) const AnswerMediaSyntax(),
       const MathBlockSyntax(),
       const CalloutBlockSyntax(),
     ];
 
-/// A stream keeps its completed Markdown subtrees mounted. The tail uses
-/// the same renderer and spacing, including during final answer takeover.
+/// A stream keeps its completed Markdown subtrees (including completed Answer
+/// UI blocks!) mounted by tracking exact [_lineOffset] alongside byte [_offset].
+/// Storing raw chunk ranges (not built widgets) keeps element identity intact
+/// across theme or dependency changes without discarding chunks.
 class _AnswerMarkdown extends StatefulWidget {
   const _AnswerMarkdown({
     required this.source,
@@ -193,6 +226,8 @@ class _AnswerMarkdown extends StatefulWidget {
     required this.components,
     required this.answerMedia,
     required this.selectable,
+    required this.hasLocalLinkHandler,
+    required this.engine,
     required this.buildBody,
   });
 
@@ -201,35 +236,39 @@ class _AnswerMarkdown extends StatefulWidget {
   final bool components;
   final bool answerMedia;
   final bool selectable;
-  final Widget Function(BuildContext, String) buildBody;
+  final bool hasLocalLinkHandler;
+  final AnswerUiEngine engine;
+  final Widget Function(BuildContext, String, int lineOffset) buildBody;
 
   @override
   State<_AnswerMarkdown> createState() => _AnswerMarkdownState();
 }
 
 class _AnswerMarkdownState extends State<_AnswerMarkdown> {
-  // Amortize the block scan across many short deltas. Never split a block
-  // to meet this target. The entire source stays available for selection.
   static const _target = 768;
-  final _stable = <Widget>[];
+  final _stableChunks = <({String text, int lineOffset})>[];
+  final _stableWidgets = <Widget>[];
   int _offset = 0;
+  int _lineOffset = 0;
   int _nextScan = _target;
 
-  // Reference definitions can change prior inline nodes. An unclosed math
-  // delimiter can consume earlier blank lines once its closing line arrives.
   static final _wholeDocument =
       RegExp(r'\r|\]:|^[ \t]*(?:\$\$|\\\[)[ \t]*$', multiLine: true);
 
   void _reset() {
-    _stable.clear();
+    _stableChunks.clear();
+    _stableWidgets.clear();
     _offset = 0;
+    _lineOffset = 0;
     _nextScan = _target;
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reset();
+    // Rebuild cached widget wrappers on theme/locale changes without dropping
+    // chunk boundaries or discarding AnswerUiSession state.
+    _stableWidgets.clear();
   }
 
   @override
@@ -238,8 +277,15 @@ class _AnswerMarkdownState extends State<_AnswerMarkdown> {
     if (oldWidget.components != widget.components ||
         oldWidget.answerMedia != widget.answerMedia ||
         oldWidget.selectable != widget.selectable ||
+        oldWidget.engine != widget.engine ||
         !widget.source.startsWith(oldWidget.source)) {
       _reset();
+    } else if (oldWidget.streaming != widget.streaming ||
+        oldWidget.hasLocalLinkHandler != widget.hasLocalLinkHandler) {
+      // Rebuild sealed widget wrappers so post-stream callbacks (such as
+      // onOpenLocalLink) replace null streaming closures while preserving
+      // chunk boundaries and AnswerUiSession state.
+      _stableWidgets.clear();
     }
   }
 
@@ -248,53 +294,78 @@ class _AnswerMarkdownState extends State<_AnswerMarkdown> {
     final data = widget.source;
     if ((_offset > 0 || widget.streaming && data.length >= _nextScan) &&
         (_wholeDocument.hasMatch(data) ||
-            _hasAnswerBlockFence(
-                data, widget.components, widget.answerMedia))) {
+            _hasMediaBlockFence(data, widget.answerMedia))) {
       _reset();
     } else if (widget.streaming && data.length >= _nextScan) {
       final tail = data.substring(_offset);
-      final cut = _breakBeforeTail(tail, widget.components, widget.answerMedia);
-      if (cut >= _target ~/ 2) {
-        _stable.add(widget.buildBody(context, tail.substring(0, cut)));
-        _offset += cut;
+      final cut = _breakBeforeTail(
+        tail,
+        widget.components,
+        widget.answerMedia,
+        widget.engine,
+      );
+      if (cut.charOffset >= _target ~/ 2) {
+        final chunk = tail.substring(0, cut.charOffset);
+        _stableChunks.add((text: chunk, lineOffset: _lineOffset));
+        _stableWidgets.add(widget.buildBody(context, chunk, _lineOffset));
+        _offset += cut.charOffset;
+        _lineOffset += cut.lineCount;
       }
-      _nextScan = data.length + (cut == 0 ? _target ~/ 2 : _target);
+      _nextScan =
+          data.length + (cut.charOffset == 0 ? _target ~/ 2 : _target);
+    }
+    if (_stableWidgets.length != _stableChunks.length) {
+      _stableWidgets
+        ..clear()
+        ..addAll([
+          for (final c in _stableChunks)
+            widget.buildBody(context, c.text, c.lineOffset),
+        ]);
     }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: _spacing,
       children: [
-        ..._stable,
-        widget.buildBody(context, data.substring(_offset)),
+        ..._stableWidgets,
+        widget.buildBody(context, data.substring(_offset), _lineOffset),
       ],
     );
   }
 }
 
 /// Ask the same block parser that renders the answer where it consumed a
-/// top-level blank line. A fenced example, list, quote or component owns
+/// top-level blank line. A fenced example, list, quote or `ui` block owns
 /// its internal newlines, regardless of their spelling or indentation.
-int _breakBeforeTail(String source, bool components, bool answerMedia) {
-  if (!source.contains('\n\n')) return 0;
+({int charOffset, int lineCount}) _breakBeforeTail(
+  String source,
+  bool components,
+  bool answerMedia,
+  AnswerUiEngine engine,
+) {
+  if (!source.contains('\n\n')) return (charOffset: 0, lineCount: 0);
   final lines = const LineSplitter().convert(source).map(md.Line.new).toList();
   final gap = _TopLevelGap(lines);
   final parser = md.BlockParser(
     lines,
     md.Document(
-      blockSyntaxes: [gap, ..._blocks(components, answerMedia)],
+      blockSyntaxes: [gap, ..._blocks(components, answerMedia, engine)],
       extensionSet: _extensions,
       encodeHtml: false,
     ),
   );
   parser.parseLines();
-  if (gap.last == null) return 0;
+  if (gap.last == null) return (charOffset: 0, lineCount: 0);
   var offset = 0;
+  var lineCount = 0;
   for (final line in lines) {
     offset += line.content.length + 1;
-    if (identical(line, gap.last)) return offset;
+    lineCount++;
+    if (identical(line, gap.last)) {
+      return (charOffset: offset, lineCount: lineCount);
+    }
   }
-  return 0;
+  return (charOffset: 0, lineCount: 0);
 }
 
 class _TopLevelGap extends md.EmptyBlockSyntax {

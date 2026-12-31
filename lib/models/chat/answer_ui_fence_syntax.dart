@@ -1,9 +1,15 @@
 import 'package:markdown/markdown.dart' as md;
 
-/// Recognize top-level native component fences, leaving examples inert.
-class ComponentSyntax extends md.BlockSyntax {
-  const ComponentSyntax();
-  static final _opening = RegExp(r'^ {0,3}(```|~~~)[ \t]*component[ \t]*$');
+/// Recognizes top-level Answer UI fences (` ```ui ` / `~~~ui`).
+///
+/// Kept free of Flutter widget imports so model and service layers can scan
+/// Answer UI blocks without pulling UI rendering code into their import graph.
+class AnswerUiFenceSyntax extends md.BlockSyntax {
+  AnswerUiFenceSyntax({String fenceTag = 'ui'})
+      : _opening = RegExp(
+            '^ {0,3}(```+|~~~+)[ \\t]*${RegExp.escape(fenceTag)}[ \\t]*\$');
+
+  final RegExp _opening;
 
   @override
   RegExp get pattern => _opening;
@@ -15,15 +21,16 @@ class ComponentSyntax extends md.BlockSyntax {
   @override
   md.Node parse(md.BlockParser parser) {
     final marker = pattern.firstMatch(parser.current.content)![1]!;
+    final closing = RegExp('^ {0,3}${marker[0]}{${marker.length},}[ \\t]*\$');
     final start = parser.lines.indexOf(parser.current);
-    final block = md.Element.empty('inline-component');
+    final block = md.Element.empty('answer-ui');
     block.attributes['line'] = start.toString();
     parser.advance();
     final lines = <String>[];
     while (!parser.isDone) {
       final line = parser.current.content;
       parser.advance();
-      if (line.trim() == marker) {
+      if (closing.hasMatch(line)) {
         block.attributes['closed'] = 'true';
         break;
       }

@@ -14,7 +14,9 @@ import 'package:ai_chat/widgets/chat_blocks/answer_selection.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_sources_menu.dart';
 import 'package:ai_chat/widgets/chat_blocks/reasoning_section.dart';
 import 'package:ai_chat/widgets/chat_timeline/stable_markdown_block.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:answer_ui/answer_ui.dart';
+import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
@@ -61,6 +63,12 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Null means the source is outside the local answer media contract.
   final Map<int, ResolvedAnswerMedia>? answerMediaByLine;
 
+  /// Turn-verified photos and visualizations indexed by exact ID for Answer UI blocks.
+  final Map<String, ResolvedAnswerMedia>? answerMediaById;
+
+  /// Explicitly inserts text from an interactive Answer UI control into the draft.
+  final ValueChanged<String>? onInsertDraft;
+
   /// Opens a local application reference verified by the owning timeline row.
   final ValueChanged<String>? onOpenLocalLink;
 
@@ -88,6 +96,8 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.onChooseModel,
     this.references,
     this.answerMediaByLine,
+    this.answerMediaById,
+    this.onInsertDraft,
     this.onOpenLocalLink,
     this.isStreaming = false,
     this.components = true,
@@ -109,6 +119,8 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
   bool _pendingVisibility = true;
   bool _hasReportedFirstVisible = false;
   bool _isCopied = false;
+  final AnswerUiSessionStore _answerUiSessions = AnswerUiSessionStore();
+  final Map<String, String> _visualizationClaims = <String, String>{};
   Timer? _copiedResetTimer;
 
   @override
@@ -125,6 +137,9 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
       _hasReportedFirstVisible = false;
       _pendingVisibility = true;
     }
+    if (oldWidget.markdownCacheKey != widget.markdownCacheKey) {
+      _visualizationClaims.clear();
+    }
     if (oldWidget.text != widget.text || !oldWidget.isStreaming) {
       _pendingVisibility = true;
     }
@@ -133,6 +148,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
 
   @override
   void dispose() {
+    _answerUiSessions.dispose();
     _stopWaiting();
     _copiedResetTimer?.cancel();
     super.dispose();
@@ -252,11 +268,25 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
     );
   }
 
+  AnswerUiEngine _resolveEngine({required bool watch}) {
+    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
+        null) {
+      return watch
+          ? ref.watch(answerUiEngineProvider)
+          : ref.read(answerUiEngineProvider);
+    }
+    return defaultHostAnswerUiEngine;
+  }
+
   String get _readableText =>
       widget.components || widget.answerMediaByLine != null
-          ? readableAnswer(widget.text,
+          ? readableAnswer(
+              widget.text,
               components: widget.components,
-              mediaByLine: widget.answerMediaByLine)
+              mediaByLine: widget.answerMediaByLine,
+              mediaById: widget.answerMediaById,
+              engine: _resolveEngine(watch: false),
+            )
           : widget.text;
 
   Future<void> _pickExcerpt() async {
@@ -350,10 +380,16 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                   ],
                 ),
               ),
-        child: ComponentPhase(
+        child: AnswerUiPhase(
           streaming: widget.isStreaming,
+          answerId: widget.markdownCacheKey ?? 'final:${widget.title.trim()}',
+          engine: _resolveEngine(watch: true),
+          sessionStore: _answerUiSessions,
+          visualizationClaims: _visualizationClaims,
+          onInsertDraft: widget.onInsertDraft,
           child: AnswerMediaScope(
             byLine: widget.answerMediaByLine ?? const {},
+            byId: widget.answerMediaById ?? const {},
             child: FlutterMarkdownImpl(
               key: _markdownKey,
               data: widget.text,

@@ -1,5 +1,5 @@
 import 'package:ai_chat/theme/app_theme.dart';
-import 'package:ai_chat/widgets/inline_components/component_markdown.dart';
+import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
 import 'package:ai_chat/widgets/markdown/code_widget.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/markdown/table_edge_fade_scroll_shell.dart';
@@ -20,7 +20,7 @@ void main() {
       theme: dark ? AppTheme.dark() : AppTheme.light(),
       home: Scaffold(
         body: SingleChildScrollView(
-          child: ComponentPhase(
+          child: AnswerUiPhase(
             streaming: streaming,
             child: FlutterMarkdownImpl(data: input, components: true),
           ),
@@ -42,7 +42,7 @@ void main() {
         theme: AppTheme.light(),
         home: Scaffold(
           body: Align(
-            child: ComponentPhase(
+            child: AnswerUiPhase(
               streaming: streaming,
               child: const FlutterMarkdownImpl(data: 'Short answer'),
             ),
@@ -144,15 +144,15 @@ void main() {
     expect(body, findsOneWidget);
   });
 
-  testWidgets('open math and component fences are not cut at blank lines',
+  testWidgets('open math and ui fences are not cut at blank lines',
       (tester) async {
     await show(tester, '\\[\n${paragraphs}x');
     expect(body, findsOneWidget);
-    await show(tester, '```component\n${paragraphs}unfinished');
+    final openUi = '```ui\nroot = Stack([\n\n${'  Title("Item"),\n\n' * 40}';
+    await show(tester, openUi);
     expect(body, findsOneWidget);
-    expect(find.text('正在生成…'), findsOneWidget);
-    await show(tester, '```component\n${paragraphs}unfinished',
-        streaming: false);
-    expect(find.text('内容未生成完整'), findsOneWidget);
+    expect(find.text('正在构建界面…'), findsOneWidget);
+    await show(tester, openUi, streaming: false);
+    expect(find.text('这部分内容暂时无法显示'), findsOneWidget);
   });
 }
