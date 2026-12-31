@@ -226,6 +226,7 @@ class _PageFloatingHeader extends StatelessWidget {
               key: const ValueKey('settings-floating-header'),
               height: AppPageScaffold.headerHeight,
               child: Stack(
+                clipBehavior: Clip.none,
                 alignment: Alignment.center,
                 children: [
                   if (centerTitle)

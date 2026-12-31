@@ -123,6 +123,17 @@ void main() {
         tester.widget<AppNativeGlassButton>(find.byType(AppNativeGlassButton));
     expect(glass.symbol, AppChatIcon.newChat.sfSymbol);
     expect(glass.tooltip, '新对话');
-    expect(find.byType(UiKitView), findsOneWidget);
+    final uiKitView = tester.widget<UiKitView>(find.byType(UiKitView));
+    final params = uiKitView.creationParams as Map<Object?, Object?>;
+    expect(params['bleed'], AppNativeGlassButton.glassBleed);
+    expect(tester.getSize(find.byType(AppNativeGlassButton)),
+        const Size(44, 44));
+    expect(
+      tester.getSize(find.byType(UiKitView)),
+      const Size(
+        44 + AppNativeGlassButton.glassBleed * 2,
+        44 + AppNativeGlassButton.glassBleed * 2,
+      ),
+    );
   });
 }

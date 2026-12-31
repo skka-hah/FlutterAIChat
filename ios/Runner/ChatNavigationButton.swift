@@ -40,9 +40,52 @@ private final class ChatNavigationButtonFactory: NSObject, FlutterPlatformViewFa
   }
 }
 
+/// Transparent container that reserves unclipped bleed space around the glass
+/// button so iOS 26+ Liquid Glass shadows and press-expansion animations are
+/// never clipped to a square boundary by Flutter's platform view wrapper.
+@available(iOS 26.0, *)
+private final class GlassButtonContainerView: UIView {
+  let button: UIButton
+  var bleed: CGFloat = 0 {
+    didSet {
+      if oldValue != bleed { setNeedsLayout() }
+    }
+  }
+
+  init(frame: CGRect, button: UIButton) {
+    self.button = button
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+    clipsToBounds = false
+    addSubview(button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private var buttonRect: CGRect {
+    let dx = min(max(bleed, 0), bounds.width / 2)
+    let dy = min(max(bleed, 0), bounds.height / 2)
+    return bounds.insetBy(dx: dx, dy: dy)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let rect = buttonRect
+    button.bounds = CGRect(origin: .zero, size: rect.size)
+    button.center = CGPoint(x: rect.midX, y: rect.midY)
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    buttonRect.contains(point)
+  }
+}
+
 /// UIKit owns highlighting, accessibility and taps. No Flutter hit target covers it.
 @available(iOS 26.0, *)
 private final class ChatNavigationButton: NSObject, FlutterPlatformView {
+  private let container: GlassButtonContainerView
   private let button: UIButton
   private let channel: FlutterMethodChannel
   private lazy var hold = UILongPressGestureRecognizer(
@@ -51,7 +94,11 @@ private final class ChatNavigationButton: NSObject, FlutterPlatformView {
   init(_ frame: CGRect, _ id: Int64, _ messenger: FlutterBinaryMessenger, _ args: Any?) {
     channel = FlutterMethodChannel(
       name: "ai_chat/navigation/button/\(id)", binaryMessenger: messenger)
-    button = UIButton(frame: frame)
+    button = UIButton(type: .system)
+    button.backgroundColor = .clear
+    button.isOpaque = false
+    button.clipsToBounds = false
+    container = GlassButtonContainerView(frame: frame, button: button)
     super.init()
     button.addTarget(self, action: #selector(pressed), for: .primaryActionTriggered)
     button.addGestureRecognizer(hold)
@@ -65,7 +112,7 @@ private final class ChatNavigationButton: NSObject, FlutterPlatformView {
 
   deinit { channel.setMethodCallHandler(nil) }
 
-  func view() -> UIView { button }
+  func view() -> UIView { container }
 
   @objc private func pressed() {
     channel.invokeMethod("tap", arguments: nil)
@@ -77,8 +124,12 @@ private final class ChatNavigationButton: NSObject, FlutterPlatformView {
 
   private func configure(_ args: Any?) {
     guard let props = args as? [String: Any] else { return }
+    if let bleed = props["bleed"] as? NSNumber {
+      container.bleed = CGFloat(bleed.doubleValue)
+    }
     let title = props["title"] as? String
     let dark = props["dark"] as? Bool == true
+    container.overrideUserInterfaceStyle = dark ? .dark : .light
     button.overrideUserInterfaceStyle = dark ? .dark : .light
     button.accessibilityLabel = props["tooltip"] as? String
     button.accessibilityValue = title

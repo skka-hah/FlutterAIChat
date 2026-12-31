@@ -119,6 +119,11 @@ class AppNativeGlassButton extends StatefulWidget {
     this.onLongPress,
   });
 
+  /// Transparent bleed reserved around the native glass control on all four
+  /// sides so iOS 26+ Liquid Glass shadows and press-expansion animations never
+  /// clip against the rectangular `UiKitView` wrapper.
+  static const double glassBleed = 18;
+
   final String tooltip;
   final String? title;
   final String? symbol;
@@ -151,6 +156,7 @@ class _AppNativeGlassButtonState extends State<AppNativeGlassButton> {
       'fontSize':
           MediaQuery.textScalerOf(context).scale(style.fontSize ?? 12),
       'color': foreground.toARGB32(),
+      'bleed': AppNativeGlassButton.glassBleed,
     };
   }
 
@@ -199,13 +205,35 @@ class _AppNativeGlassButtonState extends State<AppNativeGlassButton> {
     return SizedBox(
       width: width,
       height: widget.extent,
-      child: UiKitView(
-        viewType: AppNativeGlass._viewType,
-        creationParams: props,
-        creationParamsCodec: const StandardMessageCodec(),
-        onPlatformViewCreated: _attach,
-        gestureRecognizers: const {
-          Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final resolvedWidth = constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : width;
+          final resolvedHeight = constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : widget.extent;
+          final viewWidth =
+              resolvedWidth + AppNativeGlassButton.glassBleed * 2;
+          final viewHeight =
+              resolvedHeight + AppNativeGlassButton.glassBleed * 2;
+          return OverflowBox(
+            maxWidth: viewWidth,
+            maxHeight: viewHeight,
+            child: SizedBox(
+              width: viewWidth,
+              height: viewHeight,
+              child: UiKitView(
+                viewType: AppNativeGlass._viewType,
+                creationParams: props,
+                creationParamsCodec: const StandardMessageCodec(),
+                onPlatformViewCreated: _attach,
+                gestureRecognizers: const {
+                  Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+                },
+              ),
+            ),
+          );
         },
       ),
     );

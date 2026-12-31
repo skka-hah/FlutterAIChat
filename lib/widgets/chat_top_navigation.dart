@@ -112,9 +112,10 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         : AppChatIcon.assistantSettings;
     final hasTrailing =
         assistantSettings != null || widget.onNewChatPressed != null;
+    final trailingGap = nativeGlass ? gap.xs : gap.xxs;
     const leftWidth = ChatTopBarButton.extent;
     final rightWidth = (files != null ? ChatTopBarButton.extent : 0.0) +
-        (files != null && hasTrailing ? gap.xxs : 0.0) +
+        (files != null && hasTrailing ? trailingGap : 0.0) +
         (hasTrailing ? ChatTopBarButton.extent : 0.0);
     final extraStart = rightWidth > leftWidth ? rightWidth - leftWidth : 0.0;
     final extraEnd = leftWidth > rightWidth ? leftWidth - rightWidth : 0.0;
@@ -173,7 +174,10 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                         start: gap.sm + extraStart,
                         end: gap.sm + extraEnd,
                       ),
-                      child: Stack(alignment: Alignment.center, children: [
+                      child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
                         picker!,
                         if (inlineDebug)
                           Align(
@@ -192,7 +196,7 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                       onPressed: files,
                       motion: motion,
                     ),
-                    if (hasTrailing) SizedBox(width: gap.xxs),
+                    if (hasTrailing) SizedBox(width: trailingGap),
                   ],
                   if (hasTrailing)
                     TextFieldTapRegion(
