@@ -1,0 +1,71 @@
+# 性能基建分阶段实施计划
+
+> 执行方式：按 superpowers:executing-plans 在当前工作区逐项实现、验证和本地提交。用户已授权逐步落地，不另建分支或工作树，不推送。执行时先核对共享工作区其他任务的修改。
+
+**目标：** 将已有诊断与专项性能实验逐步变成可比较、可回归的性能基建。
+
+**架构：** 复用结构化诊断和查询白名单；先生成离线摘要，再接入真机场景与比较门禁。设计口径见[方案](../specs/2026-12-31-performance-infrastructure.md)。
+
+**技术栈：** Flutter 3.35.7、Dart、Python 标准库、现有 Axiom 查询工具；不增加生产依赖。
+
+## 全局约束
+
+- 不发送聊天、不读取私人诊断、不启用云上传；合成输入验证默认离线运行。
+- 按任务归属暂存，保留其他未提交内容；不触碰正在修改的模型 runtime。
+- P0 的描述性统计不能称为真机基准或退化门禁；缺值不补零。
+- 每个独立单元通过相关测试、`git diff --cached --check` 和私有路径检查后本地提交。
+
+## P0-A：构建维度与采集白名单
+
+文件：`lib/utils/diagnostics/diagnostic_event.dart`、`test/utils/diagnostic_upload_test.dart`、`scripts/query_diagnostics.py`、`scripts/ci/test_query_diagnostics.py`、`docs/architecture/logging.md`。
+
+输入：Flutter 的 debug/profile/release 常量；可选构建参数 `APP_BUILD_REVISION`（40 位小写 SHA）、`APP_BUILD_SOURCE`（clean/dirty/unknown）。输出：`buildMode`、可选 `buildRevision`、`buildSource`。
+
+- [x] 先增加反例：业务 data 中伪造构建信息不能覆盖宿主；非法 revision/源码状态不能透传；查询保留合法值并拒绝自由文本。
+- [x] 跑诊断 Flutter 测试与 Python 查询测试，确认新增断言失败。
+- [x] 实现封闭构建维度及查询过滤，保留既有 consent 和缓存行为。
+- [x] 重跑测试，更新当前架构，按单元提交。
+
+## P0-B：离线性能摘要
+
+文件：新增 `scripts/summarize_performance.py`、`scripts/ci/test_summarize_performance.py`；更新 `docs/ci/README.md`、`docs/README.md`、`docs/feature_todo.md`。
+
+接口：`summarize(rows)` 消费查询导出的结构化事件字典序列，返回 JSON 可序列化摘要；CLI 接收一个 JSONL 文件，向 stdout 输出 JSON。不传凭据、不联网，输出不保留事件或会话 ID、原始文本和路径。
+
+- [ ] 先测试：混合平台/构建/协议分组，重复与合成事件，P50/P95 最近秩，缺失/负值/布尔值，首显缺失不以终稿补齐，失败请求独立分组。
+- [ ] 测试 CLI 对坏 JSON、非对象、超限输入输出固定错误，stderr 不打印输入内容或路径。
+- [ ] 实现有界 JSONL 读取、白名单投影、固定指标表、去重与摘要。
+- [ ] 用合成 JSONL 实际运行 CLI，检查样本数量与不含自由文本；运行 Python CI 套件和 Flutter 文档测试。
+- [ ] 更新命令、范围限制与阶段状态，本地提交。
+
+## P1：真机基准（依赖 P0）
+
+- [ ] 固化回放 fixture 与 manifest，将构建 revision/dirty 标记接入专用构建入口。
+- [ ] 逐个增加启动、流式、历史、WebView 开关、并发切换场景；先跑本地功能断言。
+- [ ] 选择符合安装规则的设备与构建模式；Android Profile/Release 运行前取得明确授权。
+- [ ] 每场景保存分轮报告与原始轨迹；补迁移阶段计时到单调时钟，不改变业务超时。
+- [ ] 完成至少一个平台的五场景后提交该平台基准，再补另一个平台，分别记录限制。
+
+## P2：比较与门禁（依赖 P1 重复采样）
+
+- [ ] 先实现环境/样本有效性校验，反例包含缺维度、dirty、失败轮和不同 fixture。
+- [ ] 根据实测波动制定每指标阈值；先只报告退化，稳定后接入固定设备门禁。
+- [ ] 保存基线/候选 revision 与阈值版本；用户确认后才更新基线。
+- [ ] 同步 CI 指南及 AGENTS.md 的正式验收约束。
+
+## P3：资源治理（在 P1 稳定后逐项执行）
+
+- [ ] 长时内存、CPU、耗电、存储与包体；覆盖 WebView 子进程和后台取消。
+- [ ] 同机对照日志与上传开关，量测队列/I/O；有证据后才优化 flush 或采样。
+
+## 验证命令与当前状态
+
+```bash
+fvm flutter test --no-pub test/utils/diagnostic_upload_test.dart test/scripts/documentation_test.dart
+python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
+fvm dart analyze lib/utils/diagnostics/diagnostic_event.dart
+git diff --cached --check
+python3 scripts/lint_private_paths.py
+```
+
+P0-A 已实现：诊断与文档测试 15 项、Python 查询测试 10 项通过。新增反例已先观察到失败。P0-B 尚在实施，P1—P3 尚未实施。没有查询或上传真实诊断，没有新的真机性能结论。

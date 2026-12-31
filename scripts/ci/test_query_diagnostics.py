@@ -23,6 +23,22 @@ NOW = datetime(2026, 12, 29, 15, 0, tzinfo=timezone.utc)
 
 
 class QueryDiagnosticsTests(unittest.TestCase):
+    def test_build_dimensions_are_closed_and_filterable(self):
+        revision = 'a' * 40
+        row = {'buildMode': 'profile', 'buildSource': 'dirty',
+               'buildRevision': revision}
+        self.assertEqual(list(query.safe_rows([row])), [row])
+        self.assertEqual(list(query.safe_rows([{
+            'buildMode': 'private', 'buildSource': 'private',
+            'buildRevision': 'private',
+        }])), [])
+        args = query.arguments(['--build-mode', 'profile',
+                                '--build-revision', revision, '--build-source', 'clean'])
+        apl = query.query_payload(args, NOW)['apl']
+        self.assertIn("column_ifexists('buildMode', '') == \"profile\"", apl)
+        self.assertIn(revision, apl)
+        self.assertIn("column_ifexists('buildSource', '') == \"clean\"", apl)
+
     def test_default_queries_one_hour_and_excludes_probes(self):
         args = query.arguments(["--conversation", "4001"])
         self.assertEqual(

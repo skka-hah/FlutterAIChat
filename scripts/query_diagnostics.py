@@ -67,6 +67,8 @@ EVENTS = frozenset("""
 }
 
 CHOICES = {
+    "buildMode": frozenset(("debug", "profile", "release")),
+    "buildSource": frozenset(("clean", "dirty", "unknown")),
     "platform": frozenset("android iOS fuchsia linux macOS windows".split()),
     "product": frozenset(("standard", "labs")),
     "kind": frozenset(("runtime", "trace", "temp", "unknown")),
@@ -107,6 +109,7 @@ MEASUREMENTS = frozenset("""
 """.split())
 NUMERIC_IDS = frozenset(("conversationId", "turnId", "runId"))
 STRING_IDS = {
+    "buildRevision": re.compile(r"[0-9a-f]{40}"),
     "sessionId": re.compile(r"run_[0-9]{1,20}"),
     "eventId": re.compile(r"[0-9]{1,20}-[0-9]{1,20}"),
     "requestId": re.compile(r"planner_[0-9]+_[0-9]+_[0-9]+"),
@@ -190,6 +193,9 @@ def arguments(argv=None):
     for name in ("product", "platform", "kind", "level", "event", "module"):
         parser.add_argument(f"--{name}", type=enum_filter(name))
     parser.add_argument("--failure-reason", type=enum_filter("failureReason"))
+    parser.add_argument("--build-mode", type=enum_filter("buildMode"))
+    parser.add_argument("--build-source", type=enum_filter("buildSource"))
+    parser.add_argument("--build-revision", type=string_id("buildRevision"))
     parser.add_argument("--limit", type=integer_id, default=100, help="Maximum rows (default: 100)")
     parser.add_argument("--include-synthetic", action="store_true", help="Include diagnostic probes")
     parser.add_argument("--include-duplicates", action="store_true", help="Keep duplicate event IDs")
@@ -221,6 +227,11 @@ def query_payload(args, now):
     for field, value in filters.items():
         if value is not None:
             stages.append(f"where {field} == {json.dumps(value)}")
+    for field, value in (("buildMode", args.build_mode),
+                         ("buildSource", args.build_source),
+                         ("buildRevision", args.build_revision)):
+        if value is not None:
+            stages.append(f"where column_ifexists('{field}', '') == {json.dumps(value)}")
     if args.failure_reason is not None:
         stages.append(
             "where column_ifexists('failureReason', '') == "

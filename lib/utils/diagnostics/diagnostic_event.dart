@@ -45,6 +45,9 @@ class DiagnosticEvent {
     Map<String, dynamic>? data,
     Object? error,
     bool synthetic = false,
+    // Host build metadata, independent of untrusted per-event data.
+    String buildRevision = const String.fromEnvironment('APP_BUILD_REVISION'),
+    String buildSource = const String.fromEnvironment('APP_BUILD_SOURCE'),
   }) {
     final scope = Zone.current[DiagnosticScope._attemptKey] as DiagnosticScope?;
     final request =
@@ -59,6 +62,13 @@ class DiagnosticEvent {
       'sessionId': 'run_$startup',
       'eventId': '$startup-$sequence',
       'platform': defaultTargetPlatform.name,
+      'buildMode':
+          kReleaseMode ? 'release' : (kProfileMode ? 'profile' : 'debug'),
+      if (_revision.hasMatch(buildRevision)) 'buildRevision': buildRevision,
+      'buildSource': _revision.hasMatch(buildRevision) &&
+              const {'clean', 'dirty'}.contains(buildSource)
+          ? buildSource
+          : 'unknown',
       'product': labs ? 'labs' : 'standard',
       'kind':
           const {'runtime', 'trace', 'temp'}.contains(kind) ? kind : 'unknown',
@@ -113,6 +123,7 @@ class DiagnosticEvent {
   }
 
   static final _requestId = RegExp(r'^planner_[0-9]+_[0-9]+_[0-9]+$');
+  static final _revision = RegExp(r'^[0-9a-f]{40}$');
 
   static String _eventName(String tag, String message) {
     if (_events.contains(message)) return message;

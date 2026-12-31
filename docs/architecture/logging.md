@@ -37,6 +37,7 @@
 [日志投影](../../lib/utils/diagnostics/diagnostic_event.dart)在本地格式化之前处理每次 Logger 调用。Android 与 iOS 仅在私有配置存在且用户明确开启后收集新事件。保留所有级别、分类，不回传历史文件。Web 仅输出控制台。原生本地文件单份上限 8 MiB，另留一份 `app.log.1`。Android 清理脚本同时清除两份，查看和导出默认只读当前文件。
 
 - 远端只允许固定模块、事件、枚举、数字 ID、数值指标和有限错误类型。自由文本统一归为 `unstructured`。禁止上传用户输入、回复、模型或工具原始载荷、文件、路径、URL、凭据、设备标识及原始异常。自定义工具名称和模型名称也不透传。
+- 构建维度由宿主提供：`buildMode` 为 debug/profile/release；`buildRevision` 只接受构建参数 `APP_BUILD_REVISION` 的 40 位小写 Git SHA；`buildSource` 只在 revision 合法时接受 `APP_BUILD_SOURCE` 的 clean/dirty，否则为 unknown。业务日志 data 不得覆盖这些维度。缺少 revision 不得推断为当前 HEAD；普通构建不会自动注入 SHA，源码状态也不得默认为 clean。跨版本基准必须由构建流程核实这些信息，dirty/debug/未知构建不能作为发布性能基准。
 - `_time` 使用 UTC，`sessionId` 表示启动周期，`conversationId` 对应本地 `groupId`。并行执行从异步作用域读取所属会话和轮次。子任务沿用父会话与轮次，以自己的 `runId` 区分。模型请求用 `requestId` 关联。无会话的记录不猜测当前页面。按 `run.queued`、`run.started` 和执行终态排查调度，任务结束不等于业务成功。
 - [发送队列](../../lib/utils/diagnostics/diagnostic_upload.dart)与聊天存储独立。每 30 秒、积满 50 条、收到错误或进入后台时尝试发送。传输使用固定 HTTPS 数据集端点，拒绝重定向。请求异常保留并退避，自动重试间隔从 5 秒增加至最多 15 分钟。逐条拒收或超大请求拆分定位。仅确认整批接收后删除，无法接收的孤立事件单独计入丢弃。
 - 队列最多 10000 条，瞬时内存缓冲最多 1000 条，超限丢弃最旧项。设置显示待传数量和本次运行的丢弃数。传输可能重复，按 `eventId` 去重。仅已提交到队列的事件可在重启后补传，进程退出期间不会唤醒发送。清除系统缓存也可能移除 iOS 凭据和待传记录。

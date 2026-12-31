@@ -47,6 +47,56 @@ DiagnosticEvent event(int sequence,
 void main() {
   sqfliteFfiInit();
 
+  test('build dimensions come from the host, never arbitrary log data', () {
+    final fields = DiagnosticEvent.capture(
+      timestamp: DateTime.utc(2026),
+      startup: 1,
+      sequence: 1,
+      labs: false,
+      kind: 'runtime',
+      level: 'info',
+      tag: 'AppRun',
+      message: 'app_run.start',
+      data: {
+        'buildMode': 'release',
+        'buildRevision': 'private',
+        'buildSource': 'clean'
+      },
+    ).fields;
+    expect(fields['buildMode'], 'debug');
+    expect(fields['buildSource'], 'unknown');
+    expect(fields.containsKey('buildRevision'), isFalse);
+    expect(jsonEncode(fields), isNot(contains('private')));
+  });
+
+  test('build revision and source accept only bounded build metadata', () {
+    Map<String, Object> capture(String revision, String source) =>
+        DiagnosticEvent.capture(
+          timestamp: DateTime.utc(2026),
+          startup: 1,
+          sequence: 1,
+          labs: false,
+          kind: 'runtime',
+          level: 'info',
+          tag: 'AppRun',
+          message: 'app_run.start',
+          buildRevision: revision,
+          buildSource: source,
+        ).fields;
+    final revision = 'a' * 40;
+    for (final source in ['clean', 'dirty']) {
+      final fields = capture(revision, source);
+      expect(fields['buildRevision'], revision);
+      expect(fields['buildSource'], source);
+    }
+    for (final invalid in ['', 'private', 'a' * 41, '$revision\n']) {
+      final fields = capture(invalid, 'clean');
+      expect(fields.containsKey('buildRevision'), isFalse);
+      expect(fields['buildSource'], 'unknown');
+    }
+    expect(capture(revision, 'private')['buildSource'], 'unknown');
+  });
+
   test('attachment cleanup reports counts and duration without file details',
       () {
     final fields = DiagnosticEvent.capture(
@@ -80,6 +130,8 @@ void main() {
       'sessionId': 'run_5',
       'eventId': '5-1',
       'platform': isA<String>(),
+      'buildMode': 'debug',
+      'buildSource': 'unknown',
       'product': 'standard',
       'kind': 'trace',
       'level': 'info',
