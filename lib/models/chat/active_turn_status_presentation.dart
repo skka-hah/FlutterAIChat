@@ -33,6 +33,8 @@ class ActiveTurnStatusPresentation {
     this.sourceMessageId,
     this.toolName,
     this.startedAt,
+    this.receivedCharacters,
+    this.lastProgressAt,
   });
 
   /// Coarse lifecycle stage currently visible to the user.
@@ -53,6 +55,12 @@ class ActiveTurnStatusPresentation {
   /// Actual start of the current operation, when known.
   final DateTime? startedAt;
 
+  /// Received tool-argument characters, not an estimate of completion.
+  final int? receivedCharacters;
+
+  /// Last nonempty content delta, never a heartbeat or view rebuild.
+  final DateTime? lastProgressAt;
+
   /// Formal source category that produced this presentation.
   final ActiveTurnStatusSourceKind sourceKind;
 
@@ -69,6 +77,8 @@ class ActiveTurnStatusPresentation {
       sourceMessageId == other.sourceMessageId &&
       toolName == other.toolName &&
       startedAt == other.startedAt &&
+      receivedCharacters == other.receivedCharacters &&
+      lastProgressAt == other.lastProgressAt &&
       sourceKind == other.sourceKind &&
       allowFloating == other.allowFloating;
 
@@ -80,6 +90,8 @@ class ActiveTurnStatusPresentation {
         sourceMessageId,
         toolName,
         startedAt,
+        receivedCharacters,
+        lastProgressAt,
         sourceKind,
         allowFloating,
       );

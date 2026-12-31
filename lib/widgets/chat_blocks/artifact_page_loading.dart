@@ -68,7 +68,7 @@ class ArtifactPageLoading extends StatelessWidget {
                     if (generating) ...[
                       SizedBox(height: spacing.xs),
                       Text(
-                        '内容会逐步显示，可能需要一分钟以上',
+                        '复杂内容可能在生成完成后显示，可随时停止',
                         textAlign: TextAlign.center,
                         style: context.uiType(13, color: spec.secondaryText),
                       ),

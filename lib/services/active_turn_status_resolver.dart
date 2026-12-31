@@ -111,6 +111,8 @@ class ActiveTurnStatusResolver {
                       : '正在生成回复',
           toolName: artifact?.toolName?.trim(),
           startedAt: artifact?.createdAt,
+          receivedCharacters: artifact?.text.length,
+          lastProgressAt: artifact?.updatedAt,
           turnId: _turnIdForPreview(projection),
           sourceKind: projection.runtimePreviewState.isEmpty
               ? ActiveTurnStatusSourceKind.sendPhaseFallback

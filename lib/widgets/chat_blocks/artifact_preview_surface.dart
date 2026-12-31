@@ -51,6 +51,10 @@ const int _artifactHeightRenderProbeMaxFrames = 3;
 @visibleForTesting
 Duration artifactControllerReadyTimeout = const Duration(seconds: 8);
 
+/// Bound a JavaScript bridge call even when the content process stops replying.
+@visibleForTesting
+Duration artifactRuntimeApplyTimeout = const Duration(seconds: 8);
+
 /// How long a prepared final controller may stay un-promoted before the
 /// surface falls back to reloading the final document on the active
 /// controller.
@@ -954,6 +958,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   int _controllerGeneration = 0;
   int _runtimeApplyRetryCount = 0;
   bool _hasRebuiltControllerForApplyFailure = false;
+  bool _runtimeApplyUnavailable = false;
   Timer? _takeoverFallbackTimer;
   ValueNotifier<bool>? _waitingForScroll;
 
@@ -1126,6 +1131,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _pendingSource = source;
         _ensureStreamingUpdateLoop();
       } else if (widget.isRuntimePreview) {
+        if (_runtimeApplyUnavailable) return;
         // The first paintable HTML should not pay the update throttle.
         // Creation still defers to the scroll-idle listener during a drag.
         if (widget.waitForInteractiveContent &&
@@ -1143,6 +1149,15 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _streamingUpdateTimer?.cancel();
         _streamingUpdateTimer = null;
         _releaseStreamingPin();
+        if (_runtimeApplyUnavailable) {
+          // The final document must not inherit an unresponsive preview host.
+          _invalidateDocument();
+          _abandonControllerReadyWaiters();
+          _controller = null;
+          _lastRenderedSource = null;
+        }
+        _runtimeApplyUnavailable = false;
+        _errorText = null;
         _loadFinalSource(source);
       }
     }
@@ -1163,6 +1178,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _isControllerReady = false;
     _controllerReadyCompleter = null;
     _hasRebuiltControllerForApplyFailure = false;
+    _runtimeApplyUnavailable = false;
     _errorText = null;
     _hasRenderedVisibleContent = false;
     _revealingFirstContent = false;
@@ -1201,7 +1217,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   }
 
   Future<void> _drainPendingSource() async {
-    if (!mounted || _isStreamingUpdateInFlight) {
+    if (!mounted || _isStreamingUpdateInFlight || _runtimeApplyUnavailable) {
       return;
     }
     if (!_leaseAllowsWebView) {
@@ -1288,6 +1304,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _controllerReadyCompleter = null;
     _runtimeApplyRetryCount = 0;
     _hasRebuiltControllerForApplyFailure = false;
+    _runtimeApplyUnavailable = false;
     _errorText = null;
     _isWaitingForHeightRenderCatchUp = false;
     _controller = _createController();
@@ -1487,8 +1504,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         })();
       ''';
 
-      final result =
-          await controller.runJavaScriptReturningResult(updateScript);
+      final result = await controller
+          .runJavaScriptReturningResult(updateScript)
+          .timeout(artifactRuntimeApplyTimeout);
       if (!mounted || generation != _controllerGeneration) {
         _recordRuntimeApplyAbandoned(generation, source);
         return;
@@ -1525,6 +1543,10 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _recordRuntimeApplyAbandoned(generation, source);
         return;
       }
+      if (error is TimeoutException) {
+        _recoverTimedOutRuntimeApply();
+        return;
+      }
       Logger.temp(
         _artifactPreviewLogTag,
         'runtime apply exception',
@@ -1539,6 +1561,28 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _errorText = '$error';
       });
     }
+  }
+
+  void _recoverTimedOutRuntimeApply() {
+    _recordSurfaceLifecycle('runtime_apply_timeout');
+    _invalidateDocument();
+    _abandonControllerReadyWaiters();
+    _pendingSource = null;
+    if (!_hasRebuiltControllerForApplyFailure) {
+      _hasRebuiltControllerForApplyFailure = true;
+      _lastRenderedSource = null;
+      setState(() {
+        _errorText = null;
+        // The current widget owns the newest source, not the timed-out call.
+        _controller = _createController();
+      });
+      return;
+    }
+    _streamingUpdateTimer?.cancel();
+    _streamingUpdateTimer = null;
+    _releaseStreamingPin();
+    _runtimeApplyUnavailable = true;
+    setState(() => _errorText = '预览暂时无法响应，生成仍可继续。完成后可重新打开。');
   }
 
   void _recordRuntimeApplyAbandoned(int staleGeneration, String source) {
@@ -2000,6 +2044,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _controller = null;
     _runtimeApplyRetryCount = 0;
     _hasRebuiltControllerForApplyFailure = false;
+    _runtimeApplyUnavailable = false;
     _isWaitingForHeightRenderCatchUp = false;
     _recordSurfaceLifecycle('lease_released_cleanup');
   }

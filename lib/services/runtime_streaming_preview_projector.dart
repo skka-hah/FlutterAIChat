@@ -76,7 +76,7 @@ class RuntimeStreamingPreviewProjector {
       _upsertMessage(
         event.messageId,
         (current) => (current ??
-            RuntimeStreamingPreviewMessage(
+                RuntimeStreamingPreviewMessage(
                   messageId: event.messageId,
                   createdAt: timestamp,
                   updatedAt: timestamp,
@@ -111,10 +111,10 @@ class RuntimeStreamingPreviewProjector {
         final block = RuntimeStreamingPreviewBlock(
           contentBlockId: event.contentBlockId,
           blockType: event.blockType,
-          createdAt: existingIndex == -1
-              ? timestamp
-              : blocks[existingIndex].createdAt,
-          updatedAt: timestamp,
+          createdAt:
+              existingIndex == -1 ? timestamp : blocks[existingIndex].createdAt,
+          updatedAt:
+              existingIndex == -1 ? timestamp : blocks[existingIndex].updatedAt,
           isCompleted: false,
           text: existingIndex == -1 ? '' : blocks[existingIndex].text,
           toolUseId: event.toolUseId,
@@ -185,7 +185,7 @@ class RuntimeStreamingPreviewProjector {
               )
             : blocks[existingIndex];
         final nextBlock = previous.copyWith(
-          updatedAt: timestamp,
+          updatedAt: event.advancesContent ? timestamp : previous.updatedAt,
           isCompleted: false,
           text: previous.text + event.value,
         );
@@ -266,7 +266,8 @@ class RuntimeStreamingPreviewProjector {
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  StreamingContentBlockType _inferBlockType(StreamingContentDeltaType deltaType) {
+  StreamingContentBlockType _inferBlockType(
+      StreamingContentDeltaType deltaType) {
     switch (deltaType) {
       case StreamingContentDeltaType.text:
         return StreamingContentBlockType.text;
@@ -279,8 +280,7 @@ class RuntimeStreamingPreviewProjector {
   }
 
   String? _readProviderResponseId(StreamingMessageEvent event) {
-    final value =
-        event.providerMetadata?['response_id'] ??
+    final value = event.providerMetadata?['response_id'] ??
         event.providerMetadata?['message_id'] ??
         event.providerMetadata?['id'];
     if (value is! String) {
@@ -306,7 +306,8 @@ class RuntimeStreamingPreviewProjector {
     ) updater,
   ) {
     final messages = List<RuntimeStreamingPreviewMessage>.from(_state.messages);
-    final index = messages.indexWhere((message) => message.messageId == messageId);
+    final index =
+        messages.indexWhere((message) => message.messageId == messageId);
     final current = index == -1 ? null : messages[index];
     final next = updater(current);
     if (index == -1) {

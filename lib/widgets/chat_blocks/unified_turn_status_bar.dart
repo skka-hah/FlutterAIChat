@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_motion.dart';
@@ -99,11 +101,25 @@ class UnifiedTurnStatusBar extends StatelessWidget {
               border: Border.all(color: colors.divider),
             )
           : null,
-      child: Semantics(
-        liveRegion: true,
-        label: label,
-        excludeSemantics: true,
-        child: line,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            label: label,
+            excludeSemantics: true,
+            child: line,
+          ),
+          if (isRunning &&
+              status.receivedCharacters != null &&
+              status.lastProgressAt != null)
+            _GenerationProgress(
+              key: ValueKey((status.turnId, status.startedAt)),
+              characters: status.receivedCharacters!,
+              lastProgressAt: status.lastProgressAt!,
+            ),
+        ],
       ),
     );
   }
@@ -177,4 +193,61 @@ class _PhaseLabelState extends State<_PhaseLabel>
 enum UnifiedTurnStatusBarVariant {
   inline,
   floating,
+}
+
+// Keep the clock local: idle feedback must update without rebuilding the
+// transcript or decoding growing application source on every timer tick.
+class _GenerationProgress extends StatefulWidget {
+  const _GenerationProgress(
+      {super.key, required this.characters, required this.lastProgressAt});
+  final int characters;
+  final DateTime lastProgressAt;
+  @override
+  State<_GenerationProgress> createState() => _GenerationProgressState();
+}
+
+class _GenerationProgressState extends State<_GenerationProgress> {
+  Timer? _timer;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (TickerMode.of(context)) {
+      _timer ??=
+          Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final idle = DateTime.now().difference(widget.lastProgressAt).inSeconds;
+    final text = idle >= 20
+        ? '暂未收到新内容 · 已等待 $idle 秒'
+        : widget.characters == 0
+            ? '等待内容开始生成'
+            : '已接收 ${widget.characters} 字符 · 仍在生成';
+    return Semantics(
+        liveRegion: true,
+        // Announce state changes, not every character or elapsed second.
+        label: idle >= 20
+            ? '暂未收到新内容'
+            : widget.characters == 0
+                ? '等待内容开始生成'
+                : '仍在生成',
+        excludeSemantics: true,
+        child: Text(
+          text,
+          style: context.uiType(12,
+              color:
+                  Theme.of(context).extension<AppThemeSpec>()!.secondaryText),
+        ));
+  }
 }

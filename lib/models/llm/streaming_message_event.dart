@@ -190,3 +190,13 @@ class StreamingContentBlockStopEvent extends StreamingMessageEvent {
     );
   }
 }
+
+/// Only generated content advances the semantic stream watchdog. Transport
+/// heartbeats, signatures and lifecycle metadata do not prove useful progress.
+extension StreamingContentProgress on StreamingMessageEvent {
+  bool get advancesContent =>
+      this is StreamingContentBlockDeltaEvent &&
+      (this as StreamingContentBlockDeltaEvent).deltaType !=
+          StreamingContentDeltaType.signature &&
+      (this as StreamingContentBlockDeltaEvent).value.isNotEmpty;
+}

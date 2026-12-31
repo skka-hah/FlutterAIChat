@@ -105,7 +105,8 @@ void main() {
       expect(message.blocks.single.text, 'hello');
     });
 
-    test('falls back to streaming messageId as responseId when provider omits it',
+    test(
+        'falls back to streaming messageId as responseId when provider omits it',
         () {
       final projector = RuntimeStreamingPreviewProjector();
       final now = DateTime(2026, 5, 27, 12);
@@ -126,6 +127,37 @@ void main() {
 
       final message = projector.currentState().messages.single;
       expect(message.responseId, 'resp_123');
+    });
+
+    test('empty deltas and repeated starts do not refresh content progress',
+        () {
+      final projector = RuntimeStreamingPreviewProjector();
+      final start = DateTime(2026);
+      projector.consume(
+          const StreamingContentBlockDeltaEvent(
+            messageId: 'm',
+            contentBlockId: 'b',
+            deltaType: StreamingContentDeltaType.inputJson,
+            value: '{',
+          ),
+          now: start);
+      projector.consume(
+          const StreamingContentBlockDeltaEvent(
+            messageId: 'm',
+            contentBlockId: 'b',
+            deltaType: StreamingContentDeltaType.inputJson,
+            value: '',
+          ),
+          now: start.add(const Duration(seconds: 10)));
+      projector.consume(
+          const StreamingContentBlockStartEvent(
+            messageId: 'm',
+            contentBlockId: 'b',
+            blockType: StreamingContentBlockType.toolUse,
+          ),
+          now: start.add(const Duration(seconds: 20)));
+      expect(projector.currentState().messages.single.blocks.single.updatedAt,
+          start);
     });
 
     test('ignores signature deltas when building visible preview text', () {

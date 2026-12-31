@@ -107,6 +107,8 @@ void main() {
       expect(application.text, '正在创建应用');
       expect(application.toolName, 'create_application');
       expect(application.startedAt, start);
+      expect(application.lastProgressAt, update);
+      expect(application.receivedCharacters, greaterThan(0));
       for (final other in [
         resolve(tool: 'create_application__guideline'),
         resolve(tool: 'create_application', messageDone: true),

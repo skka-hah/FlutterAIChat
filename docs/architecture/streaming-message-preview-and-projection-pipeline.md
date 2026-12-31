@@ -52,3 +52,9 @@ flowchart LR
 - [分派测试](../../test/services/turn_projection_dispatcher_test.dart) 和[模拟执行集成测试](../../test/services/simulated_turn_projection_integration_test.dart) 核对交错事件、同轮多条消息、迟到增量与正式消息接管。
 - [投影服务测试](../../test/services/chat_timeline_projection_service_test.dart) 和[流式投影测试](../../test/providers/streaming_timeline_projection_test.dart) 核对历史复用、等待状态、作品替换、跳过调用与照片引用范围。
 - 排查首个数据块、正文可见或作品交接耗时时，按[日志与 Trace](logging.md) 区分模型、执行、投影与绘制阶段。
+
+## 长内容反馈
+
+图解与应用参数生成期间，统一状态栏可显示实际收到的参数字符数和最近内容增量时间。此数值不是完成百分比，也不代表已保存或已渲染。超过二十秒没有内容增长时显示等待新内容；恢复增量后回到生成状态。停止、完成和切换拥有者时清理反馈计时。
+
+流式 HTML 不执行脚本，复杂内容可能需要完整生成后显示。WebView 就绪等待与 JavaScript 更新分别限时；更新超时使旧控制器失效，自动恢复最多一次，迟到结果不得覆盖新控制器。
