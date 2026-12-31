@@ -18,6 +18,7 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -173,16 +174,16 @@ void main() {
           matching: find.byWidgetPredicate((widget) =>
               widget is Icon &&
               widget.icon != null &&
-              widget.icon != Icons.check_rounded),
+              widget.icon != LucideIcons.check),
         );
         final check = find.descendant(
-            of: row, matching: find.byIcon(Icons.check_rounded));
+            of: row, matching: find.byIcon(LucideIcons.check));
         expect(tester.getRect(leading).right,
             lessThanOrEqualTo(tester.getRect(label).left));
         expect(tester.getRect(check).left,
             greaterThanOrEqualTo(tester.getRect(label).right));
         expect(tester.getSemantics(row).flagsCollection.isSelected, isTrue);
-        expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+        expect(find.byIcon(LucideIcons.check), findsOneWidget);
       }
 
       await openMenu();
@@ -330,7 +331,7 @@ void main() {
       expect(find.text('生成中'), findsNothing);
       expect(find.byTooltip('待回答 · 3'), findsOneWidget);
       expect(find.text('3'), findsOneWidget);
-      final question = find.byIcon(Icons.help_outline_rounded);
+      final question = find.byIcon(LucideIcons.circleHelp);
       final spec = AppThemeSpec.of(tester.element(question));
       expect(tester.widget<Icon>(question).color, spec.workflowWarning);
       expect(spec.workflowWarning, isNot(spec.workflowRunning));

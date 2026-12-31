@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/assistant_task_providers.dart';
@@ -67,7 +68,7 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         ChatTopBarButton(
           shellKey: const ValueKey('header-debug-cases-button-shell'),
           buttonKey: const ValueKey('debug-test-cases-button'),
-          icon: Icons.science_outlined,
+          icon: LucideIcons.flaskConical,
           secondary: true,
           tooltip: '测试案例',
           onPressed: action(widget.onDebugCasesPressed),
@@ -76,7 +77,7 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         ChatTopBarButton(
           shellKey: const ValueKey('header-debug-inspector-button-shell'),
           buttonKey: const ValueKey('debug-turn-inspector-button'),
-          icon: Icons.bug_report_outlined,
+          icon: LucideIcons.bug,
           secondary: true,
           tooltip: '调试检查器',
           onPressed: action(widget.onDebugInspectorPressed),

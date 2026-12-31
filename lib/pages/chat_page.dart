@@ -4,10 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bootstrap/app_bootstrap_state.dart';
 import '../providers/assistant_task_providers.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_layout.dart';
 import '../theme/app_theme_context.dart';
 import '../theme/app_theme_spec.dart';
 import '../theme/app_spacing.dart';
@@ -227,7 +229,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final isBootstrapReady = bootstrapState.isReady;
     final isInitializing = ref.watch(isInitializingProvider);
     final isLoadingMore = ref.watch(isLoadingMoreProvider);
-    final wide = MediaQuery.sizeOf(context).width >= 1040;
+    final wide = MediaQuery.sizeOf(context).width >= AppLayout.expandedMinWidth;
     final showingDecisions = ref.watch(pendingDecisionExpandedProvider);
     final selectedGroup = ref.watch(currentGroupProvider);
     final selectedGroupId = selectedGroup?.id;
@@ -430,7 +432,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                                       onPressed: chatController
                                                           .loadMessages,
                                                       icon: const Icon(
-                                                          Icons.refresh),
+                                                          LucideIcons.refreshCw),
                                                       label: Text(
                                                           backendSessionError),
                                                     ),
@@ -444,8 +446,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                                       constraints:
                                                           const BoxConstraints(
                                                               maxWidth: kIsWeb
-                                                                  ? 860
-                                                                  : 720),
+                                                                  ? AppLayout
+                                                                      .chatReadingWebMaxWidth
+                                                                  : AppLayout
+                                                                      .chatReadingMaxWidth),
                                                       child: const ChatInput(),
                                                     ),
                                                   )),
@@ -468,7 +472,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                     child: Center(
                                         child: ConstrainedBox(
                                             constraints: const BoxConstraints(
-                                                maxWidth: kIsWeb ? 860 : 720),
+                                                maxWidth: kIsWeb
+                                                    ? AppLayout
+                                                        .chatReadingWebMaxWidth
+                                                    : AppLayout
+                                                        .chatReadingMaxWidth),
                                             child: Padding(
                                               key: const ValueKey(
                                                 'chat-bottom-floating-controls-row',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
@@ -219,7 +220,7 @@ class _TaskNotificationRow extends StatelessWidget {
                         ),
                         SizedBox(width: gap.xs),
                       ],
-                      Icon(Icons.chevron_right_rounded,
+                      Icon(LucideIcons.chevronRight,
                           size: 18, color: colors.secondaryText),
                     ],
                   ),

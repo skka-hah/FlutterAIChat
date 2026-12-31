@@ -6,6 +6,7 @@ import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat_group.dart';
@@ -48,10 +49,10 @@ enum _TaskFilter {
 
   const _TaskFilter(this.label);
   IconData get icon => switch (this) {
-        recent => Icons.history_rounded,
+        recent => LucideIcons.history,
         pending => AppChatIcon.pending.icon,
-        running => Icons.timelapse_rounded,
-        newResult => Icons.mark_unread_chat_alt_outlined,
+        running => LucideIcons.loader,
+        newResult => LucideIcons.messageSquareDot,
       };
   final String label;
 
@@ -234,12 +235,12 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                       ),
                       contentPadding:
                           EdgeInsets.symmetric(vertical: spacing.md),
-                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      prefixIcon: const Icon(LucideIcons.search, size: 18),
                       suffixIcon: _search.text.isEmpty
                           ? null
                           : IconButton(
                               tooltip: '清除搜索',
-                              icon: const Icon(Icons.close_rounded, size: 18),
+                              icon: const Icon(LucideIcons.x, size: 18),
                               onPressed: () => setState(_search.clear),
                             ),
                     ),
@@ -295,7 +296,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                                       ),
                                     ),
                                     SizedBox(width: spacing.xxs),
-                                    Icon(Icons.keyboard_arrow_down_rounded,
+                                    Icon(LucideIcons.chevronDown,
                                         size: 16, color: colors.secondaryText),
                                   ]),
                             ),
@@ -683,7 +684,7 @@ class _DrawerGroupTile extends ConsumerWidget {
                         buttonKey: ValueKey('drawer-actions-$id'),
                         tooltip: '管理对话',
                         secondary: true,
-                        icon: Icons.more_horiz_rounded,
+                        icon: LucideIcons.ellipsis,
                         onPressed: onLongPress,
                       ),
                     ]),
@@ -702,19 +703,19 @@ class _DrawerGroupTile extends ConsumerWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (placement == ChatPlacement.pinned)
-                      Icon(Icons.push_pin_rounded,
+                      Icon(LucideIcons.pin,
                           semanticLabel: '已置顶',
                           size: 14,
                           color: colors.secondaryText),
                     if (placement == ChatPlacement.archived)
-                      Icon(Icons.archive_outlined,
+                      Icon(LucideIcons.archive,
                           semanticLabel: '已归档',
                           size: 15,
                           color: colors.secondaryText),
                     if (paused)
                       Tooltip(
                         message: '自动记忆已暂停',
-                        child: Icon(Icons.pause_circle_outline_rounded,
+                        child: Icon(LucideIcons.circlePause,
                             size: 15, color: colors.secondaryText),
                       ),
                     Text(subtitle,
@@ -853,7 +854,7 @@ class _Activity extends ConsumerWidget {
                 padding:
                     EdgeInsets.symmetric(horizontal: gap.xs, vertical: gap.xxs),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.help_outline_rounded,
+                  Icon(LucideIcons.circleHelp,
                       size: 15, color: colors.workflowWarning),
                   if (count > 0) ...[
                     SizedBox(width: gap.xxs),
@@ -870,12 +871,12 @@ class _Activity extends ConsumerWidget {
       if (terminal == MessageStatus.failed)
         Tooltip(
             message: '失败',
-            child: Icon(Icons.error_outline_rounded,
+            child: Icon(LucideIcons.circleAlert,
                 color: colors.semantic.state.error, size: 18)),
       if (terminal == MessageStatus.interrupted)
         Tooltip(
             message: '已中断',
-            child: Icon(Icons.pause_circle_outline_rounded,
+            child: Icon(LucideIcons.circlePause,
                 color: colors.secondaryText, size: 18)),
       if (resultId != null)
         Tooltip(
