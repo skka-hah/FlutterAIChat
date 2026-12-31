@@ -145,7 +145,7 @@ void main() {
       expect(current.map((notice) => notice.isRead), [false, true]);
       expect(calls, isEmpty);
 
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
       await preferences.reload();
       final restarted = createContainer();
       final stored = restarted.read(inAppTaskNoticesProvider);
@@ -167,7 +167,7 @@ void main() {
       inbox.record(receipt(1));
       inbox.record(receipt(2));
       expect(container.read(inAppTaskNoticesProvider).single.turnId, 2);
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
     });
 
     test('retires replaced or settled checkpoints while retaining results',
@@ -205,7 +205,7 @@ void main() {
       await inbox.reconcile();
       expect(
           container.read(inAppTaskNoticesProvider).single.key, completed.key);
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
     });
 
     test('bounds retained notices and remembers explicitly removed events',
@@ -220,7 +220,7 @@ void main() {
       expect(shown.map((notice) => notice.turnId),
           List<int>.generate(50, (index) => 52 - index));
       inbox.dismiss(shown.first);
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
       await preferences.reload();
       final restarted = createContainer();
       restarted.read(inAppTaskNoticesProvider.notifier).record(receipt(52));

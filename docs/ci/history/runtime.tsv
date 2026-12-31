@@ -69,7 +69,7 @@ e96357b,4c3a59c	Anthropic 增量 JSON 片段边界丢失空格	test/models/llm/r
 8f97ec2,578f346	确认后工具出错导致规划循环提前中止	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration resumed confirmation loop preserves tool error payload and still reaches final response	保留错误载荷且能继续生成最终答复
 6e2fb5e,8bbcd02	同一步并发调用丢失共同的响应标识	test/services/decision_tool_call_executor/decision_tool_call_executor_provider_identity_test.dart	DefaultDecisionToolCallExecutor preserves provider response id on concurrent assistant tool calls	多个调用保留服务方的响应 ID
 53e8c91,e2f9118	默认循环上限过低误中止正常长任务	test/services/turn_harness/turn_harness_budgets_and_limits_test.dart	TurnHarness default AgentLoopLimits does not block high-count turns	多步任务在默认限制下可继续执行
-53e8c91,e2f9118	达到执行上限后发送状态未复位	test/providers/chat_controller_tool_flow_test.dart	ChatController.sendMessage tool flow agent loop 达到迭代上限时会显示明确收口提示并复位发送状态	达到迭代上限会展示失败提示并复位发送状态
+53e8c91,e2f9118	达到执行上限后发送状态未复位	test/providers/chat_controller_tool_flow/streaming_errors_and_question_resume_test.dart	ChatController.sendMessage tool flow agent loop 达到迭代上限时会显示明确收口提示并复位发送状态	达到迭代上限会展示失败提示并复位发送状态
 8290145,acf8646	读取网页时注册表未向抓取器传递提取要求	test/tools/default_tool_runtime_registry_test.dart	default registry passes the webpage extraction prompt to the fetcher	通过默认注册表检查抓取器收到的提示、地址和会话
 ed3a853,983d130	每次追加事件都重新读取整轮历史	test/repositories/runtime_event_persistence_test.dart	appending events asks storage for sequence without reading history	通过存储获取序号，追加操作不读取历史列表
 26de70e,3ae7772,0fde9ae,e3b4584	Anthropic 续接丢失签名推理或拆散相邻工具结果	test/models/llm/adapters/continuation_history_regression_test.dart	Anthropic SDK keeps signed thinking and groups all adjacent results	保留签名并在同一条用户消息中按 ID 提交多个结果

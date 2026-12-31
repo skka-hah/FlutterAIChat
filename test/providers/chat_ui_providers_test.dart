@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
@@ -204,9 +206,15 @@ void main() {
         ),
       );
 
-      await Future<void>.delayed(const Duration(milliseconds: 140));
-
-      final projection = container.read(chatTimelineProjectionProvider);
+      final projection = await _waitForProviderState(
+        container,
+        chatTimelineProjectionProvider,
+        (projection) =>
+            projection.runtimePreviewState.messages.length == 1 &&
+            projection.assistantBlocks.any(
+              (block) => block.payload?['isRuntimePreview'] == true,
+            ),
+      );
       expect(projection.runtimePreviewState.messages, hasLength(1));
       expect(
         projection.assistantBlocks.any(
@@ -274,14 +282,23 @@ void main() {
         toolUseId: 'c',
         toolName: 'create_visualization',
       ));
+      var expectedText = '';
       Future<void> append(String value) async {
+        expectedText += value;
         notifier.publish(StreamingContentBlockDeltaEvent(
           messageId: 'm',
           contentBlockId: 'm:tool:c',
           deltaType: StreamingContentDeltaType.inputJson,
           value: value,
         ));
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await _waitForProviderState(
+          container,
+          runtimeStreamingPreviewStateProvider,
+          (state) =>
+              state.messages.isNotEmpty &&
+              state.messages.single.blocks.isNotEmpty &&
+              state.messages.single.blocks.single.text == expectedText,
+        );
       }
 
       await append(
@@ -354,7 +371,15 @@ void main() {
         ),
       );
 
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _waitForProviderState(
+        container,
+        runtimeStreamingPreviewStateProvider,
+        (state) =>
+            state.messages.isNotEmpty &&
+            state.messages.single.blocks.isNotEmpty &&
+            state.messages.single.blocks.single.text == 'hello',
+      );
+      await pumpEventQueue();
 
       expect(container.read(streamingTraceSnapshotProvider), isNotNull);
 
@@ -401,7 +426,7 @@ void main() {
         ),
       );
 
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pumpEventQueue();
 
       notifier.publish(
         const StreamingContentBlockDeltaEvent(
@@ -412,17 +437,14 @@ void main() {
         ),
       );
 
-      for (var attempt = 0; attempt < 20; attempt += 1) {
-        final preview = container.read(runtimeStreamingPreviewStateProvider);
-        if (preview.messages.isNotEmpty &&
+      final state = await _waitForProviderState(
+        container,
+        runtimeStreamingPreviewStateProvider,
+        (preview) =>
+            preview.messages.isNotEmpty &&
             preview.messages.single.blocks.isNotEmpty &&
-            preview.messages.single.blocks.single.text.contains('</div>')) {
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-
-      final state = container.read(runtimeStreamingPreviewStateProvider);
+            preview.messages.single.blocks.single.text.contains('</div>'),
+      );
       expect(state.messages, hasLength(1));
       expect(state.messages.single.blocks, hasLength(1));
       expect(
@@ -474,7 +496,15 @@ void main() {
           },
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await _waitForProviderState(
+        container,
+        runtimeStreamingPreviewStateProvider,
+        (preview) =>
+            preview.messages.isNotEmpty &&
+            preview.messages.single.blocks.isNotEmpty &&
+            preview.messages.single.blocks.single.text ==
+                '{"source":"<div>Hello</div>"}',
+      );
       notifier.publish(
         const StreamingContentBlockStopEvent(
           messageId: 'preview_tool_trace_1',
@@ -486,9 +516,16 @@ void main() {
         ),
       );
 
-      await Future<void>.delayed(const Duration(milliseconds: 140));
-
-      final snapshot = container.read(streamingTraceSnapshotProvider);
+      final snapshot = await _waitForProviderState(
+        container,
+        streamingTraceSnapshotProvider,
+        (trace) =>
+            trace != null &&
+            trace.entries.any(
+              (entry) =>
+                  entry.stage == StreamingTraceStage.toolCallStreamCompleted,
+            ),
+      );
       expect(snapshot, isNotNull);
       expect(
         snapshot!.entries.map((entry) => entry.stage),
@@ -568,4 +605,30 @@ void main() {
           container.read(activeTurnStatusFloatingVisibilityProvider), isTrue);
     });
   });
+}
+
+Future<T> _waitForProviderState<T>(
+  ProviderContainer container,
+  ProviderListenable<T> provider,
+  bool Function(T value) predicate,
+) async {
+  final current = container.read(provider);
+  if (predicate(current)) {
+    return current;
+  }
+  final completer = Completer<T>();
+  late final ProviderSubscription<T> subscription;
+  subscription = container.listen<T>(
+    provider,
+    (_, next) {
+      if (!completer.isCompleted && predicate(next)) {
+        completer.complete(next);
+      }
+    },
+  );
+  try {
+    return await completer.future.timeout(const Duration(seconds: 5));
+  } finally {
+    subscription.close();
+  }
 }

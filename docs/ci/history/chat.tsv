@@ -29,8 +29,8 @@ ee40331,f1fbe27,5fa3083	切换会话后摘要定时器影响其他对话	test/co
 cd3650c	已被模型接收的补充输入在重开会话后消失	test/services/simulated_turn_projection_integration_test.dart	simulated turn projection integration a consumed steer survives reload with a single terminal row (failure: false)	重载后保留已消费的补充消息且只有一个终态回复
 cd3650c	失败回复移交后重复出现或被当成成功结果	test/controllers/agent_event_processor_test.dart	failure handoff persists one failed row and keeps final identity	失败只落一行，保留失败状态和最终消息标识
 bb38d55	停止任务时尚未接收的追问丢失	test/controllers/chat_send_coordinator/follow_up_and_recovery_test.dart	DefaultChatSendCoordinator unsent follow-up can be recovered after stop without restarting	停止后无需重启即可取回尚未发送的内容
-cc9a0f5,c2c6d33	工具准备期间用户消息和发送状态未及时显示	test/providers/chat_controller_tool_flow_test.dart	ChatController.sendMessage tool flow 发送时会立即进入 preparing 并插入用户消息，不等待工具准备完成	准备尚未结束时已插入用户消息并进入 preparing
-cc9a0f5,c2c6d33	等待用户确认时发送事务提前结束	test/providers/chat_controller_tool_flow_test.dart	ChatController.sendMessage tool flow 需要确认的工具会让发送事务停留在 awaitingConfirmation	工具需确认时事务停留在 awaitingConfirmation
+cc9a0f5,c2c6d33	工具准备期间用户消息和发送状态未及时显示	test/providers/chat_controller_tool_flow/send_lifecycle_and_tool_execution_test.dart	ChatController.sendMessage tool flow 发送时会立即进入 preparing 并插入用户消息，不等待工具准备完成	准备尚未结束时已插入用户消息并进入 preparing
+cc9a0f5,c2c6d33	等待用户确认时发送事务提前结束	test/providers/chat_controller_tool_flow/confirmation_and_approval_flow_test.dart	ChatController.sendMessage tool flow 需要确认的工具会让发送事务停留在 awaitingConfirmation	工具需确认时事务停留在 awaitingConfirmation
 3d91d5b,a51bd79	工具执行期间输入区无法主动停止	test/widgets/chat_input_test.dart	chat input shows stop icon and cancels while executing tool	执行阶段展示停止按钮且点击触发取消
 5e002ea,1e386d0	尚无助手消息时取消生成因找不到记录而异常	test/controllers/chat_send_coordinator/cancellation_and_interruption_test.dart	DefaultChatSendCoordinator cancelled turn during preparing appends visible cancellation summary	在准备阶段取消且无回复时正常结束并生成可见取消提示
 3d91d5b,a51bd79	取消发送后会话仍处于发送中	test/controllers/chat_send_coordinator/cancellation_and_interruption_test.dart	DefaultChatSendCoordinator cancelStreamSubscription settles active send and marks turn cancelled without assistant placeholder	取消订阅后发送状态复位且轮次标记为取消
