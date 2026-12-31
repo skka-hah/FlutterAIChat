@@ -7,9 +7,9 @@ description: Use when diagnosing FlutterAIChat create_visualization inline previ
 
 ## Overview
 
-Use this skill to run the repository-standard create_visualization render diagnosis flow.
+Use this skill to run the repository-standard **inline `create_visualization`** render diagnosis flow. For standalone `create_application` runtime, compiler, SDK, or immersive container work, use [application-platform](../application-platform/SKILL.md) instead.
 
-The source of truth is the app-private `app.log` plus the repo analyzers at:
+The source of truth is the app-private `app.log` (captured from Android via `android_capture_app_log.sh` or copied from an iOS app container and passed to the `file` mode below) plus the repo analyzers at:
 
 - `tool/analyze_create_artifact_render_log.dart`
 - `tool/analyze_streaming_trace_log.dart`
