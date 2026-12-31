@@ -59,6 +59,8 @@ class AppSheetCloseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     return AppPressFeedback(
+      shape: const CircleBorder(),
+      tintSize: const Size.square(30),
       child: IconButton(
         tooltip: '关闭',
         onPressed: () {
@@ -71,7 +73,8 @@ class AppSheetCloseButton extends StatelessWidget {
           fixedSize: const Size.square(44),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
+        ).copyWith(
+            overlayColor: AppPressFeedback.inklessOverlay(spec.primaryText)),
         icon: Container(
           width: 30,
           height: 30,

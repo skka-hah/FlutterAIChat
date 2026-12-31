@@ -67,7 +67,7 @@ class AppComponentTheme {
         }),
         overlayColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.pressed)) {
-            return foreground.withValues(alpha: .13);
+            return foreground.withValues(alpha: .12);
           }
           if (states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_press_feedback.dart';
 
 /// Directory entry with an optional inline status and a wrapping summary.
 /// The caller owns navigation and the enclosing group surface.
@@ -54,66 +55,79 @@ class _AppItemState extends State<AppItem> {
     final motion = spec.core.motion;
     final interactive = widget.onTap != null;
     final arrow = widget.trailing == null && interactive;
+    final radius = BorderRadius.circular(spec.core.radius.lg);
     return Semantics(
       button: interactive,
-      child: InkWell(
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(spec.core.radius.lg),
-        onHighlightChanged:
-            arrow ? (down) => setState(() => _pressed = down) : null,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 64),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.sm),
-            child: Row(
-              children: [
-                if (widget.leading case final leading?) ...[
-                  leading,
-                  SizedBox(width: gap.sm),
-                ],
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: gap.xxs,
-                    children: [
-                      Wrap(
-                        spacing: gap.sm,
-                        runSpacing: gap.xxs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+      child: AppPressFeedback(
+        enabled: interactive,
+        pressedScale: 1,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: radius,
+            highlightColor: Colors.transparent,
+            onHighlightChanged:
+                arrow ? (down) => setState(() => _pressed = down) : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 64),
+              child: Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.sm),
+                child: Row(
+                  children: [
+                    if (widget.leading case final leading?) ...[
+                      leading,
+                      SizedBox(width: gap.sm),
+                    ],
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: gap.xxs,
                         children: [
-                          Text(widget.title,
-                              style:
-                                  context.uiType(15, weight: FontWeight.w600)),
-                          if (widget.status case final status?) status,
+                          Wrap(
+                            spacing: gap.sm,
+                            runSpacing: gap.xxs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(widget.title,
+                                  style: context.uiType(15,
+                                      weight: FontWeight.w600)),
+                              if (widget.status case final status?) status,
+                            ],
+                          ),
+                          if (widget.description case final description?)
+                            Text(description,
+                                style: context.uiType(13,
+                                    color: spec.secondaryText)),
                         ],
                       ),
-                      if (widget.description case final description?)
-                        Text(description,
-                            style:
-                                context.uiType(13, color: spec.secondaryText)),
-                    ],
-                  ),
+                    ),
+                    if (widget.trailing != null || arrow)
+                      SizedBox(width: gap.xs),
+                    if (widget.trailing case final trailing?)
+                      trailing
+                    else if (arrow)
+                      AnimatedSlide(
+                        offset: _pressed &&
+                                !MediaQuery.disableAnimationsOf(context)
+                            ? Offset(
+                                Directionality.of(context) == TextDirection.rtl
+                                    ? -.12
+                                    : .12,
+                                0)
+                            : Offset.zero,
+                        duration: context.motionDuration(
+                            _pressed ? motion.instant : motion.quick),
+                        curve: motion.easeOut,
+                        child: Icon(Icons.chevron_right_rounded,
+                            size: 18, color: spec.secondaryText),
+                      ),
+                  ],
                 ),
-                if (widget.trailing != null || arrow) SizedBox(width: gap.xs),
-                if (widget.trailing case final trailing?)
-                  trailing
-                else if (arrow)
-                  AnimatedSlide(
-                    offset: _pressed && !MediaQuery.disableAnimationsOf(context)
-                        ? Offset(
-                            Directionality.of(context) == TextDirection.rtl
-                                ? -.12
-                                : .12,
-                            0)
-                        : Offset.zero,
-                    duration: context.motionDuration(
-                        _pressed ? motion.instant : motion.quick),
-                    curve: motion.easeOut,
-                    child: Icon(Icons.chevron_right_rounded,
-                        size: 18, color: spec.secondaryText),
-                  ),
-              ],
+              ),
             ),
           ),
         ),

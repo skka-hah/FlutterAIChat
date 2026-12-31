@@ -55,7 +55,9 @@ class AppTheme {
       ),
       canvasColor: spec.settingsPanelBackground,
       splashFactory: NoSplash.splashFactory,
-      highlightColor: spec.primaryText.withValues(alpha: .055),
+      // Fallback for native ink. Shared controls draw press feedback with
+      // AppPressFeedback at the same strength from pointer down.
+      highlightColor: spec.primaryText.withValues(alpha: .12),
       hoverColor: spec.primaryText.withValues(alpha: .04),
       focusColor: spec.semantic.interaction.focus.withValues(alpha: .1),
       dividerColor: spec.divider,

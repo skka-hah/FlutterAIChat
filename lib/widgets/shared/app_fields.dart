@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 
 /// Shared text field shell for compact configuration forms.
 class AppTextInputField extends StatelessWidget {
@@ -89,28 +90,33 @@ class AppSelectField extends StatelessWidget {
         child: Semantics(
             button: true,
             enabled: enabled,
-            child: Material(
-                color: spec.paper,
-                borderRadius: radius,
-                child: InkWell(
-                  onTap: enabled ? onTap : null,
-                  borderRadius: radius,
-                  child: InputDecorator(
-                      decoration: InputDecoration(
-                          filled: false,
-                          enabled: enabled,
-                          suffixIcon: const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 18)),
-                      child: Text(hasValue ? valueText! : placeholder,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(14,
-                              color: !enabled
-                                  ? Theme.of(context).disabledColor
-                                  : hasValue
-                                      ? spec.primaryText
-                                      : spec.semantic.text.tertiary))),
-                ))));
+            child: AppPressFeedback(
+                enabled: enabled,
+                pressedScale: 1,
+                shape: RoundedRectangleBorder(borderRadius: radius),
+                child: Material(
+                    color: spec.paper,
+                    borderRadius: radius,
+                    child: InkWell(
+                      onTap: enabled ? onTap : null,
+                      borderRadius: radius,
+                      highlightColor: Colors.transparent,
+                      child: InputDecorator(
+                          decoration: InputDecoration(
+                              filled: false,
+                              enabled: enabled,
+                              suffixIcon: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 18)),
+                          child: Text(hasValue ? valueText! : placeholder,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.uiType(14,
+                                  color: !enabled
+                                      ? Theme.of(context).disabledColor
+                                      : hasValue
+                                          ? spec.primaryText
+                                          : spec.semantic.text.tertiary))),
+                    )))));
   }
 }
 

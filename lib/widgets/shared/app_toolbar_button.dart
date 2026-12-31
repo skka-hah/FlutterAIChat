@@ -31,6 +31,7 @@ class AppToolbarButton extends StatelessWidget {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
     final enabled = onPressed != null;
+    final foreground = secondary ? colors.secondaryText : colors.primaryText;
     return SizedBox(
       height: extent,
       width: label == null ? extent : null,
@@ -38,8 +39,9 @@ class AppToolbarButton extends StatelessWidget {
         message: tooltip,
         triggerMode: onLongPress == null ? null : TooltipTriggerMode.manual,
         child: AppPressFeedback(
-          enabled: enabled && !MediaQuery.disableAnimationsOf(context),
+          enabled: enabled,
           pressedScale: .96,
+          tintColor: foreground,
           child: TextButton(
             key: buttonKey,
             onPressed: onPressed,
@@ -47,8 +49,7 @@ class AppToolbarButton extends StatelessWidget {
             style: TextButton.styleFrom(
               animationDuration:
                   context.motionDuration(colors.core.motion.quick),
-              foregroundColor:
-                  secondary ? colors.secondaryText : colors.primaryText,
+              foregroundColor: foreground,
               minimumSize: const Size.square(extent),
               padding: label == null
                   ? EdgeInsets.zero
@@ -56,7 +57,8 @@ class AppToolbarButton extends StatelessWidget {
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(colors.core.radius.md)),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
+            ).copyWith(
+                overlayColor: AppPressFeedback.inklessOverlay(foreground)),
             child: label == null
                 ? Icon(icon, size: 18)
                 : Row(mainAxisSize: MainAxisSize.min, children: [

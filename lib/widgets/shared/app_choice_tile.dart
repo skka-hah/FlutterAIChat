@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_press_feedback.dart';
 
 /// A choice with optional supporting detail and a stable selection marker.
 class AppChoiceTile extends StatelessWidget {
@@ -58,60 +59,66 @@ class AppChoiceTile extends StatelessWidget {
       selected: multiSelect ? null : selected,
       checked: multiSelect ? selected : null,
       inMutuallyExclusiveGroup: !multiSelect,
-      child: Material(
-        animationDuration: context.motionDuration(colors.core.motion.quick),
-        color: selected
-            ? colors.workflowRunning.withValues(alpha: .10)
-            : compact
-                ? Colors.transparent
-                : colors.structuredSurface.withValues(alpha: .65),
-        borderRadius: radius,
-        child: InkWell(
-          onTap: onSelect,
+      child: AppPressFeedback(
+        enabled: onSelect != null,
+        pressedScale: 1,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        child: Material(
+          animationDuration: context.motionDuration(colors.core.motion.quick),
+          color: selected
+              ? colors.workflowRunning.withValues(alpha: .10)
+              : compact
+                  ? Colors.transparent
+                  : colors.structuredSurface.withValues(alpha: .65),
           borderRadius: radius,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: compact
-                ? EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.sm)
-                : EdgeInsets.all(gap.lg),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!recommended)
-                        titleText
-                      else
-                        Wrap(
-                          spacing: gap.xs,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            titleText,
-                            Text('推荐',
-                                style: context.uiType(12,
-                                    color: colors.workflowSuccess)),
-                          ],
-                        ),
-                      if (detail?.isNotEmpty == true) ...[
-                        SizedBox(height: gap.xxs),
-                        Text(detail!,
-                            style: context.uiType(13,
-                                color: colors.secondaryText)),
+          child: InkWell(
+            onTap: onSelect,
+            borderRadius: radius,
+            highlightColor: Colors.transparent,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: compact
+                  ? EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.sm)
+                  : EdgeInsets.all(gap.lg),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!recommended)
+                          titleText
+                        else
+                          Wrap(
+                            spacing: gap.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              titleText,
+                              Text('推荐',
+                                  style: context.uiType(12,
+                                      color: colors.workflowSuccess)),
+                            ],
+                          ),
+                        if (detail?.isNotEmpty == true) ...[
+                          SizedBox(height: gap.xxs),
+                          Text(detail!,
+                              style: context.uiType(13,
+                                  color: colors.secondaryText)),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                SizedBox(width: gap.md),
-                Icon(
-                  marker,
-                  color: selected
-                      ? colors.workflowRunning
-                      : colors.semantic.interaction.border,
-                  size: 18,
-                ),
-              ],
+                  SizedBox(width: gap.md),
+                  Icon(
+                    marker,
+                    color: selected
+                        ? colors.workflowRunning
+                        : colors.semantic.interaction.border,
+                    size: 18,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

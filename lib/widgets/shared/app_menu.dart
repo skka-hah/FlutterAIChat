@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_press_feedback.dart';
 import 'app_surface.dart';
 
 /// One short contextual action or one option in a single-choice menu.
@@ -113,24 +114,36 @@ class _AppMenuButtonState<T extends Object> extends State<AppMenuButton<T>> {
       expanded: _open,
       button: true,
       child: widget.icon != null
-          ? IconButton(
-              tooltip: widget.tooltip,
-              onPressed: action,
-              style: IconButton.styleFrom(minimumSize: const Size.square(44)),
-              icon: widget.icon!,
+          ? AppPressFeedback(
+              enabled: enabled,
+              shape: const CircleBorder(),
+              child: IconButton(
+                tooltip: widget.tooltip,
+                onPressed: action,
+                style: IconButton.styleFrom(minimumSize: const Size.square(44))
+                    .copyWith(
+                        overlayColor:
+                            AppPressFeedback.inklessOverlay(spec.primaryText)),
+                icon: widget.icon!,
+              ),
             )
           : Tooltip(
               message: widget.tooltip,
-              child: Material(
-                color: _open ? spec.structuredSurface : Colors.transparent,
-                borderRadius: radius,
-                child: InkWell(
+              child: AppPressFeedback(
+                enabled: enabled,
+                shape: RoundedRectangleBorder(borderRadius: radius),
+                child: Material(
+                  color: _open ? spec.structuredSurface : Colors.transparent,
                   borderRadius: radius,
-                  onTap: action,
-                  child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(minHeight: 44, minWidth: 44),
-                    child: widget.child,
+                  child: InkWell(
+                    borderRadius: radius,
+                    highlightColor: Colors.transparent,
+                    onTap: action,
+                    child: ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(minHeight: 44, minWidth: 44),
+                      child: widget.child,
+                    ),
                   ),
                 ),
               ),
@@ -461,61 +474,68 @@ class AppMenuRow extends StatelessWidget {
       enabled: enabled,
       selected: selected,
       inMutuallyExclusiveGroup: selected != null,
-      child: Material(
-        color: active ? accent.withValues(alpha: .09) : Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
+      child: AppPressFeedback(
+        enabled: enabled,
+        pressedScale: 1,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        tintColor: destructive ? color : spec.actionInk,
+        child: Material(
+          color: active ? accent.withValues(alpha: .09) : Colors.transparent,
           borderRadius: radius,
-          autofocus: autofocus,
-          canRequestFocus: enabled,
-          onFocusChange: autofocus
-              ? (focused) {
-                  if (focused && context.mounted) {
-                    Scrollable.ensureVisible(context,
-                        alignmentPolicy:
-                            ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+          child: InkWell(
+            borderRadius: radius,
+            autofocus: autofocus,
+            canRequestFocus: enabled,
+            onFocusChange: autofocus
+                ? (focused) {
+                    if (focused && context.mounted) {
+                      Scrollable.ensureVisible(context,
+                          alignmentPolicy:
+                              ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+                    }
                   }
-                }
-              : null,
-          onTap: onTap,
-          focusColor: (destructive ? color : accent).withValues(alpha: .10),
-          hoverColor:
-              (destructive ? color : spec.actionInk).withValues(alpha: .06),
-          highlightColor: spec.actionInk.withValues(alpha: .1),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
-            child: Row(children: [
-              if (icon != null) ...[
-                Icon(icon,
-                    size: 19,
-                    color: active || destructive || !enabled
-                        ? color
-                        : spec.secondaryText),
-                SizedBox(width: gap.md),
-              ],
-              Expanded(
-                  child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text(label,
-                        style: context.uiType(15,
-                            color: color,
-                            weight:
-                                active ? FontWeight.w600 : FontWeight.w500)),
-                    if (description != null)
-                      Text(description!,
-                          style: context.uiType(13,
-                              color: enabled ? spec.secondaryText : color)),
-                  ])),
-              if (selected != null) ...[
-                SizedBox(width: gap.md),
-                active
-                    ? Icon(Icons.check_rounded, size: 19, color: color)
-                    : const SizedBox(width: 19),
-              ],
-            ]),
+                : null,
+            onTap: onTap,
+            focusColor: (destructive ? color : accent).withValues(alpha: .10),
+            hoverColor:
+                (destructive ? color : spec.actionInk).withValues(alpha: .06),
+            highlightColor: Colors.transparent,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding:
+                  EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
+              child: Row(children: [
+                if (icon != null) ...[
+                  Icon(icon,
+                      size: 19,
+                      color: active || destructive || !enabled
+                          ? color
+                          : spec.secondaryText),
+                  SizedBox(width: gap.md),
+                ],
+                Expanded(
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(label,
+                          style: context.uiType(15,
+                              color: color,
+                              weight:
+                                  active ? FontWeight.w600 : FontWeight.w500)),
+                      if (description != null)
+                        Text(description!,
+                            style: context.uiType(13,
+                                color: enabled ? spec.secondaryText : color)),
+                    ])),
+                if (selected != null) ...[
+                  SizedBox(width: gap.md),
+                  active
+                      ? Icon(Icons.check_rounded, size: 19, color: color)
+                      : const SizedBox(width: 19),
+                ],
+              ]),
+            ),
           ),
         ),
       ),

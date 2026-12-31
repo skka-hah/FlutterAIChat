@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
+import 'app_press_feedback.dart';
 
 /// Controlled disclosure. Keep selection and any drafts with the owner.
 /// Only explicit changes animate, so refreshing the content never replays it.
@@ -46,23 +47,33 @@ class AppCollapsible extends StatefulWidget {
   Widget _content(BuildContext context, double progress) {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
-    Widget trigger = InkWell(
-      onTap: () => onChanged(!expanded),
-      borderRadius: BorderRadius.circular(spec.core.radius.md),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: EdgeInsets.symmetric(
-            horizontal: compact ? gap.xxs : gap.sm, vertical: gap.xs),
-        child: Row(
-          spacing: gap.xs,
-          children: [
-            Expanded(child: header),
-            Transform.rotate(
-              angle: progress * math.pi,
-              child: Icon(Icons.expand_more_rounded,
-                  color: spec.secondaryText, size: 18),
+    final radius = BorderRadius.circular(spec.core.radius.md);
+    Widget trigger = AppPressFeedback(
+      pressedScale: 1,
+      shape: RoundedRectangleBorder(borderRadius: radius),
+      // Own the ink layer so hover and focus stay visible on opaque hosts.
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => onChanged(!expanded),
+          borderRadius: radius,
+          highlightColor: Colors.transparent,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: EdgeInsets.symmetric(
+                horizontal: compact ? gap.xxs : gap.sm, vertical: gap.xs),
+            child: Row(
+              spacing: gap.xs,
+              children: [
+                Expanded(child: header),
+                Transform.rotate(
+                  angle: progress * math.pi,
+                  child: Icon(Icons.expand_more_rounded,
+                      color: spec.secondaryText, size: 18),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -1,11 +1,11 @@
 import 'package:ai_chat/theme/app_control_style.dart';
-import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter/material.dart';
 
 import '../shared/app_compact_switch.dart';
+import '../shared/app_press_feedback.dart';
 
 /// Shared status row for the settings domain.
 class SettingsRow extends StatefulWidget {
@@ -39,15 +39,23 @@ class SettingsRow extends StatefulWidget {
   }) {
     final change = trailing.onChanged;
     return MergeSemantics(
-      child: InkWell(
-        excludeFromSemantics: true,
-        canRequestFocus: false,
-        onTap: change == null ? null : () => change(!trailing.value),
-        child: SettingsRow(
-          title: title,
-          subtitle: subtitle,
-          leading: leading,
-          trailing: trailing,
+      child: AppPressFeedback(
+        enabled: change != null,
+        pressedScale: 1,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            excludeFromSemantics: true,
+            canRequestFocus: false,
+            highlightColor: Colors.transparent,
+            onTap: change == null ? null : () => change(!trailing.value),
+            child: SettingsRow(
+              title: title,
+              subtitle: subtitle,
+              leading: leading,
+              trailing: trailing,
+            ),
+          ),
         ),
       ),
     );
@@ -58,12 +66,9 @@ class SettingsRow extends StatefulWidget {
 }
 
 class _SettingsRowState extends State<SettingsRow> {
-  bool _pressed = false;
-
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
-    final motion = Theme.of(context).extension<AppMotion>()!;
     final radius = Theme.of(context).extension<AppRadius>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
     final isAction = widget.onTap != null;
@@ -153,37 +158,29 @@ class _SettingsRowState extends State<SettingsRow> {
       );
     }
 
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius.lg));
     return Semantics(
       button: true,
-      child: AnimatedContainer(
+      child: AppPressFeedback(
         key: ValueKey('settings-row-shell-${widget.title}'),
-        duration: context.motionDuration(motion.quick),
-        curve: motion.easeOut,
-        constraints: const BoxConstraints(minHeight: 46),
-        decoration: BoxDecoration(
-          color: colors.primaryText.withValues(
-            alpha: _pressed ? 0.055 : 0,
-          ),
-          borderRadius: BorderRadius.circular(radius.lg),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(radius.lg),
-            onHighlightChanged: (value) {
-              if (_pressed != value) {
-                setState(() {
-                  _pressed = value;
-                });
-              }
-            },
-            child: Padding(
-              key: ValueKey('settings-row-action-${widget.title}'),
-              padding: rowPadding,
-              child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: spacing.xl),
-                  child: content),
+        pressedScale: 1,
+        shape: shape,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 46),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: widget.onTap,
+              customBorder: shape,
+              highlightColor: Colors.transparent,
+              child: Padding(
+                key: ValueKey('settings-row-action-${widget.title}'),
+                padding: rowPadding,
+                child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: spacing.xl),
+                    child: content),
+              ),
             ),
           ),
         ),

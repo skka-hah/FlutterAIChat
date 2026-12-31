@@ -37,11 +37,14 @@ class AppActionTile extends StatelessWidget {
     return Semantics(
       button: true,
       child: AppPressFeedback(
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        tintColor: ink,
         child: Material(
           color: fill,
           borderRadius: radius,
           child: InkWell(
             borderRadius: radius,
+            highlightColor: Colors.transparent,
             onTap: onPressed,
             child: Container(
               constraints: const BoxConstraints(minHeight: 80),

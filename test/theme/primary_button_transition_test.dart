@@ -1,6 +1,7 @@
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/widgets/shared/app_async_button.dart';
+import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show RenderParagraph, RenderPhysicalShape;
@@ -87,8 +88,17 @@ void main() {
             of: find.byType(AppAsyncButton), matching: find.byType(InkWell)));
         final states = ink.statesController!.value;
         expect(states, contains(WidgetState.pressed));
-        expect(ink.overlayColor!.resolve(states),
-            spec.semantic.text.inverse.withValues(alpha: .13));
+        // Press tint belongs to AppPressFeedback so native ink cannot stack.
+        expect(ink.overlayColor!.resolve(states), Colors.transparent);
+        final feedback =
+            tester.widget<AppPressFeedback>(find.byType(AppPressFeedback));
+        expect(feedback.tintColor, spec.semantic.text.inverse);
+        expect(
+            FilledButtonTheme.of(tester.element(find.text('确认')))
+                .style!
+                .overlayColor!
+                .resolve({WidgetState.pressed}),
+            spec.semantic.text.inverse.withValues(alpha: .12));
         final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
         expect(scale.scale, reduced ? 1 : lessThan(1));
         await press.cancel();

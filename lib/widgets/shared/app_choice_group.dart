@@ -1,5 +1,6 @@
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:flutter/material.dart';
 
 /// A controlled selection with a single moving marker. No page or model state.
@@ -51,28 +52,34 @@ class AppChoiceGroup<T> extends StatelessWidget {
           selected: chosen,
           button: true,
           enabled: enabled,
-          child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                  borderRadius: radius,
-                  onTap: enabled ? () => onChanged!(keys[i]) : null,
-                  child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: EdgeInsets.all(gap.xxs),
-                      alignment: Alignment.center,
-                      child: AnimatedDefaultTextStyle(
-                          duration: duration,
-                          curve: motion.easeOut,
-                          style: context.uiType(14,
-                              weight:
-                                  chosen ? FontWeight.w600 : FontWeight.w400,
-                              color: !enabled
-                                  ? Theme.of(context).disabledColor
-                                  : chosen
-                                      ? spec.primaryText
-                                      : spec.secondaryText),
-                          child: Text(options[keys[i]]!,
-                              textAlign: TextAlign.center))))));
+          child: AppPressFeedback(
+              enabled: enabled,
+              pressedScale: 1,
+              shape: RoundedRectangleBorder(borderRadius: radius),
+              child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                      borderRadius: radius,
+                      highlightColor: Colors.transparent,
+                      onTap: enabled ? () => onChanged!(keys[i]) : null,
+                      child: Container(
+                          constraints: const BoxConstraints(minHeight: 44),
+                          padding: EdgeInsets.all(gap.xxs),
+                          alignment: Alignment.center,
+                          child: AnimatedDefaultTextStyle(
+                              duration: duration,
+                              curve: motion.easeOut,
+                              style: context.uiType(14,
+                                  weight: chosen
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: !enabled
+                                      ? Theme.of(context).disabledColor
+                                      : chosen
+                                          ? spec.primaryText
+                                          : spec.secondaryText),
+                              child: Text(options[keys[i]]!,
+                                  textAlign: TextAlign.center)))))));
     }
 
     return Container(

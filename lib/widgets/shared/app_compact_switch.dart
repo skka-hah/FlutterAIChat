@@ -1,5 +1,6 @@
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
+import 'package:ai_chat/widgets/shared/app_press_feedback.dart';
 import 'package:flutter/material.dart';
 
 /// Small controlled switch for rows with a full-size activation target.
@@ -23,30 +24,37 @@ class AppCompactSwitch extends StatelessWidget {
     return Semantics(
         toggled: value,
         enabled: enabled,
-        child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-                borderRadius: radius,
-                onTap: enabled ? () => onChanged!(!value) : null,
-                child: AnimatedContainer(
-                  duration: duration,
-                  curve: motion.easeOut,
-                  width: 36,
-                  height: 21,
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                      color: value ? color : spec.semantic.interaction.border,
-                      borderRadius: radius),
-                  child: AnimatedAlign(
+        child: AppPressFeedback(
+            enabled: enabled,
+            pressedScale: 1,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            tintColor: value ? spec.semantic.text.inverse : spec.primaryText,
+            child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                    borderRadius: radius,
+                    highlightColor: Colors.transparent,
+                    onTap: enabled ? () => onChanged!(!value) : null,
+                    child: AnimatedContainer(
                       duration: duration,
                       curve: motion.easeOut,
-                      alignment: value
-                          ? AlignmentDirectional.centerEnd
-                          : AlignmentDirectional.centerStart,
-                      child: DecoratedBox(
-                          decoration: BoxDecoration(
-                              shape: BoxShape.circle, color: spec.paper),
-                          child: const SizedBox.square(dimension: 17))),
-                ))));
+                      width: 36,
+                      height: 21,
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                          color:
+                              value ? color : spec.semantic.interaction.border,
+                          borderRadius: radius),
+                      child: AnimatedAlign(
+                          duration: duration,
+                          curve: motion.easeOut,
+                          alignment: value
+                              ? AlignmentDirectional.centerEnd
+                              : AlignmentDirectional.centerStart,
+                          child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle, color: spec.paper),
+                              child: const SizedBox.square(dimension: 17))),
+                    )))));
   }
 }

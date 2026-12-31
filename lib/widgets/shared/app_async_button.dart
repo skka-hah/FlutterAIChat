@@ -57,14 +57,21 @@ class AppAsyncButton extends StatelessWidget {
         ),
       ],
     );
+    final filled = variant == AppAsyncButtonVariant.filled;
+    final foreground = filled ? spec.semantic.text.inverse : spec.actionInk;
     final secondaryStyle = ButtonStyle(
       animationDuration: context.motionDuration(spec.core.motion.quick),
+      overlayColor: AppPressFeedback.inklessOverlay(foreground),
     );
     return AppPressFeedback(
       enabled: press != null,
+      tintColor: foreground,
       child: switch (variant) {
-        AppAsyncButtonVariant.filled =>
-          FilledButton(onPressed: press, child: content),
+        AppAsyncButtonVariant.filled => FilledButton(
+            style: ButtonStyle(
+                overlayColor: AppPressFeedback.inklessOverlay(foreground)),
+            onPressed: press,
+            child: content),
         AppAsyncButtonVariant.outlined => OutlinedButton(
             style: secondaryStyle, onPressed: press, child: content),
         AppAsyncButtonVariant.text =>
