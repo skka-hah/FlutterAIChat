@@ -54,7 +54,10 @@ const _complete = '''$_partialScript
 </script>''';
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // Device recordings must render scheduled animation frames between pumps.
+  // The default test policy otherwise freezes the UI during long waits.
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
+      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
   testWidgets(
       'generation feedback stays visible through stall and final WebView',
