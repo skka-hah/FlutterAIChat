@@ -1,0 +1,30 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+  errors:
+    avoid_void_async: error
+    collection_methods_unrelated_type: error
+    depend_on_referenced_packages: error
+    exhaustive_cases: error
+    no_duplicate_case_values: error
+    throw_in_finally: error
+    unawaited_futures: error
+    unnecessary_statements: error
+    unrelated_type_equality_checks: error
+    use_build_context_synchronously: error
+    valid_regexps: error
+
+linter:
+  rules:
+    - avoid_void_async
+    - collection_methods_unrelated_type
+    - depend_on_referenced_packages
+    - exhaustive_cases
+    - no_duplicate_case_values
+    - throw_in_finally
+    - unnecessary_statements
+    - unrelated_type_equality_checks
+    - use_build_context_synchronously
+    - valid_regexps
