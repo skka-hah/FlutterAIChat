@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/services/application/application_store.dart';
@@ -175,10 +176,17 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   Future<void> _createDraft(String backendId, {DateTime? createdAt}) {
     final groups = _ref.read(groupsProvider);
     final previous = _ref.read(currentGroupProvider);
+    final assistantHomeId = _ref.read(assistantHomeGroupIdProvider);
+    final fromAssistantHome =
+        assistantHomeId != null && previous?.id == assistantHomeId;
+    final regularCount = assistantHomeId == null
+        ? groups.length
+        : groups.where((group) => group.id != assistantHomeId).length;
     final newGroup = ChatGroup(
       createdAt: createdAt,
-      title: '新对话 ${groups.length + 1}',
-      systemPrompt: (previous == null || previous.isLocal) &&
+      title: '新对话 ${regularCount + 1}',
+      systemPrompt: (previous == null ||
+                  (previous.isLocal && !fromAssistantHome)) &&
               backendId == localAgentBackendId
           ? _ref.read(systemPromptProvider)
           : null,
@@ -189,7 +197,13 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
   }
 
   Future<void> _selectDraft(ChatGroup newGroup) async {
-    final currentRuntime = _ref.read(currentSessionRuntimeConfigProvider);
+    final previous = _ref.read(currentGroupProvider);
+    final assistantHomeId = _ref.read(assistantHomeGroupIdProvider);
+    final fromAssistantHome =
+        assistantHomeId != null && previous?.id == assistantHomeId;
+    final currentRuntime = fromAssistantHome
+        ? null
+        : _ref.read(currentSessionRuntimeConfigProvider);
     final selection = _showGroup(newGroup);
     try {
       if (!newGroup.isLocal) return;

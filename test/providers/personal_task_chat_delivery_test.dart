@@ -115,8 +115,6 @@ void main() {
     expect(container.read(unread), isNull);
     expect(refreshed, [turnId]);
     expect(container.read(messagesProvider), hasLength(3));
-    final settled = container.read(inAppTaskNoticesProvider).single;
-    expect(settled.key, notice.key);
-    expect(settled.isRead, isTrue);
+    expect(container.read(inAppTaskNoticesProvider), isEmpty);
   });
 }

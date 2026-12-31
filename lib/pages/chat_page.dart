@@ -593,8 +593,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               _openHistory();
                             }
                           },
-                          onNewChatPressed:
-                              ref.read(chatControllerProvider).createNewGroup,
+                          onNewChatPressed: wide && _sidebarOpen
+                              ? null
+                              : ref.read(chatControllerProvider).createNewGroup,
                           onAssistantSettingsPressed: isAssistantHome
                               ? () => _openAssistantSettings(selectedGroupId)
                               : null,
@@ -669,8 +670,53 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         ]),
       ),
     );
+    final isMac = Theme.of(context).platform == TargetPlatform.macOS;
     return _ChatNoticeClearance(
-        showingDecisions: showingDecisions, child: page);
+      showingDecisions: showingDecisions,
+      child: CallbackShortcuts(
+        bindings: {
+          SingleActivator(
+            LogicalKeyboardKey.keyN,
+            meta: isMac,
+            control: !isMac,
+          ): () {
+            if (isBootstrapReady) {
+              unawaited(ref.read(chatControllerProvider).createNewGroup());
+            }
+          },
+          SingleActivator(
+            LogicalKeyboardKey.keyK,
+            meta: isMac,
+            control: !isMac,
+          ): () {
+            if (wide) {
+              if (!_sidebarOpen) setState(() => _sidebarOpen = true);
+            } else {
+              _openHistory();
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                ref.read(drawerSearchRequestProvider.notifier).state++;
+              }
+            });
+          },
+          SingleActivator(
+            LogicalKeyboardKey.backslash,
+            meta: isMac,
+            control: !isMac,
+          ): () {
+            if (wide) {
+              setState(() => _sidebarOpen = !_sidebarOpen);
+            } else if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+              _scaffoldKey.currentState?.closeDrawer();
+            } else {
+              _openHistory();
+            }
+          },
+        },
+        child: Focus(autofocus: true, child: page),
+      ),
+    );
   }
 
   Future<void> _showDebugTestCases(BuildContext context) async {

@@ -5,6 +5,7 @@ import 'package:ai_chat/widgets/task_notification_center.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   const first = TaskNotificationItem(
@@ -27,28 +28,30 @@ void main() {
     unread: false,
   );
 
-  testWidgets('notifications open on tap and return the selected ordered entry',
+  testWidgets('unread bell opens on tap and shows only unread ordered entries',
       (tester) async {
     final selections = <TaskNotificationItem?>[];
     await _pump(tester, [first, second, third], selections);
 
     final button = find.byType(TaskNotificationButton);
     expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
-    expect(find.byIcon(CupertinoIcons.bell), findsNothing);
-    expect(find.text('全部通知'), findsOneWidget);
-    expect(find.bySemanticsLabel('全部通知，2 条未读'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.bell), findsOneWidget);
+    expect(find.text('全部通知'), findsNothing);
+    expect(find.byTooltip('未读通知，2 条'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('发布复核'), findsNothing);
 
     await tester.tap(button);
     await tester.pumpAndSettle();
+    expect(find.text('未读通知'), findsOneWidget);
     _expectNoticeTypography(tester, '发布复核', '已完成 · 已经检查了变更范围。');
     expect(find.byIcon(CupertinoIcons.checkmark_circle), findsNothing);
     expect(find.byIcon(CupertinoIcons.exclamationmark_circle), findsNothing);
     expect(find.byIcon(AppChatIcon.pending.icon), findsNothing);
     expect(find.text('待确认'), findsOneWidget);
-    expect(find.text('待回复'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp(r'客户会议\s+待确认\s+未读')), findsOneWidget);
+    // Read items are excluded from the unread notification sheet.
+    expect(find.text('周末安排'), findsNothing);
+    expect(find.text('待回复'), findsNothing);
     expect(tester.getTopLeft(find.text('发布复核')).dy,
         lessThan(tester.getTopLeft(find.text('客户会议')).dy));
     expect(selections, isEmpty);
@@ -64,7 +67,7 @@ void main() {
     final selections = <TaskNotificationItem?>[];
     await _pump(tester, [first], selections);
 
-    final button = find.bySemanticsLabel('全部通知，1 条未读');
+    final button = find.byTooltip('未读通知，1 条');
     await tester.tap(button);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭'));
@@ -75,14 +78,14 @@ void main() {
     expect(find.text('发布复核'), findsNothing);
   });
 
-  testWidgets('notification center remains available with no results',
+  testWidgets('notification sheet shows empty state when no unread items remain',
       (tester) async {
     final selections = <TaskNotificationItem?>[];
-    await _pump(tester, [], selections);
+    await _pump(tester, [third], selections);
 
-    await tester.tap(find.bySemanticsLabel('全部通知'));
+    await tester.tap(find.byTooltip('未读通知'));
     await tester.pumpAndSettle();
-    expect(find.text('暂无通知'), findsOneWidget);
+    expect(find.text('暂无未读通知'), findsOneWidget);
     expect(selections, isEmpty);
   });
 
@@ -107,7 +110,7 @@ void main() {
       scale: 2,
       theme: AppThemeSpec.builtInThemes().last,
     );
-    await tester.tap(find.bySemanticsLabel('全部通知，17 条未读'));
+    await tester.tap(find.byTooltip('未读通知，17 条'));
     await tester.pumpAndSettle();
     _expectNoticeTypography(
       tester,

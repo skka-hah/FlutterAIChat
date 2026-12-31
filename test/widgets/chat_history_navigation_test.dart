@@ -1,5 +1,7 @@
+import 'package:ai_chat/bootstrap/app_bootstrap_state.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/pages/chat_page.dart';
 import 'package:ai_chat/providers/chat_history_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
@@ -9,6 +11,7 @@ import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/chat_message_list.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -134,6 +137,8 @@ void main() {
     ));
     scaffold.currentState!.openDrawer();
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer-search-button')));
+    await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('chat-drawer-search')), 'exact');
     await tester.pump();
@@ -185,5 +190,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(currentGroupProvider)?.id, a.id);
     expect(container.read(chatHistoryTargetProvider), isNull);
+  });
+
+  testWidgets(
+      'wide sidebar deduplicates top new-chat button and responds to search shortcut',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final storage = WebChatStorage(prefs);
+    final group = ChatGroup(title: '桌面会话');
+    group.id = await storage.insertGroup(group);
+    final container = ProviderContainer(overrides: [
+      databaseProvider.overrideWithValue(storage),
+      sharedPreferencesProvider.overrideWithValue(prefs),
+    ]);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+    });
+    container
+        .read(appBootstrapStateNotifierProvider.notifier)
+        .update(const AppBootstrapState<Object?>.ready(null));
+    container.read(groupsProvider.notifier).setGroups([group]);
+    container.read(currentGroupProvider.notifier).state = group;
+    container.read(isInitializingProvider.notifier).state = false;
+
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.light().copyWith(platform: TargetPlatform.linux),
+        home: const ChatPage(title: 'AI Chat'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('drawer-new-chat')), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsNothing);
+    expect(find.byKey(const ValueKey('chat-drawer-search')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('header-menu-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer-new-chat')), findsNothing);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer-new-chat')), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-drawer-search')), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-new-chat-button')), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

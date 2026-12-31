@@ -4,9 +4,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_icon.dart';
 import 'shared/app_press_feedback.dart';
+import 'shared/app_toolbar_button.dart';
 
-const _allNotificationsLabel = '全部通知';
+const _unreadNotificationsLabel = '未读通知';
 
 /// Result shown for a background conversation update.
 enum TaskNotificationStatus { completed, confirmation, question, failed }
@@ -73,7 +75,7 @@ class TaskNotificationContent extends StatelessWidget {
   }
 }
 
-/// Opens the notification center with an accessible unread count.
+/// Compact bell icon button showing the current unread notification count.
 class TaskNotificationButton extends StatelessWidget {
   const TaskNotificationButton({
     super.key,
@@ -90,69 +92,61 @@ class TaskNotificationButton extends StatelessWidget {
     final gap = colors.core.spacing;
     final unread = unreadCount > 0;
     final label = unread
-        ? '$_allNotificationsLabel，$unreadCount 条未读'
-        : _allNotificationsLabel;
-    return TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        minimumSize: const Size(44, 44),
-        padding: EdgeInsets.symmetric(horizontal: gap.xxs),
-        foregroundColor: colors.primaryText,
-        animationDuration: context.motionDuration(colors.core.motion.quick),
-      ),
-      child: Semantics(
-        label: label,
-        excludeSemantics: true,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: gap.xs,
-          children: [
-            Flexible(
-              child: Text(
-                _allNotificationsLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.uiType(15, weight: FontWeight.w500),
-              ),
+        ? '$_unreadNotificationsLabel，$unreadCount 条'
+        : _unreadNotificationsLabel;
+    final foreground = colors.primaryText;
+    return AppPressFeedback(
+      shape: const CircleBorder(),
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        color: foreground,
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(AppToolbarButton.extent),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ).copyWith(overlayColor: AppPressFeedback.inklessOverlay(foreground)),
+        icon: ExcludeSemantics(
+          child: Badge(
+            isLabelVisible: unread,
+            label: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.25,
+              child: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
             ),
-            if (unread)
-              MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.25,
-                child: Badge(
-                  label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-                  textStyle: context.uiType(11, weight: FontWeight.w600),
-                  backgroundColor: colors.actionInk,
-                  textColor: colors.semantic.text.inverse,
-                  largeSize: 18,
-                  padding: EdgeInsets.symmetric(horizontal: gap.xxs),
-                ),
-              ),
-          ],
+            textStyle: context.uiType(11, weight: FontWeight.w600),
+            backgroundColor: colors.actionInk,
+            textColor: colors.semantic.text.inverse,
+            largeSize: 16,
+            padding: EdgeInsets.symmetric(horizontal: gap.xxs),
+            child: const Icon(LucideIcons.bell, size: AppIconSize.md),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Presents an ordered snapshot. A selection is returned after the sheet
-/// closes so the caller can validate it against the current conversation state.
+/// Presents an ordered snapshot of unread notifications. A selection is
+/// returned after the sheet closes so the caller can validate it against the
+/// current conversation state.
 Future<TaskNotificationItem?> showTaskNotificationCenter(
   BuildContext context, {
   required List<TaskNotificationItem> items,
 }) {
   final gap = context.appThemeSpec.core.spacing;
-  final entries = List<TaskNotificationItem>.unmodifiable(items);
+  final entries = List<TaskNotificationItem>.unmodifiable(
+    items.where((item) => item.unread),
+  );
   return showAppBottomSheet<TaskNotificationItem>(
     context: context,
     mode: AppBottomSheetMode.adaptive,
-    title: _allNotificationsLabel,
+    title: _unreadNotificationsLabel,
     body: entries.isEmpty
         ? Padding(
             padding: EdgeInsets.fromLTRB(gap.lg, gap.lg, gap.lg, gap.xl),
             child: Center(
               heightFactor: 1,
               child: Text(
-                '暂无通知',
+                '暂无未读通知',
                 style: context.uiType(15,
                     color: context.appThemeSpec.secondaryText),
               ),
@@ -207,19 +201,6 @@ class _TaskNotificationRow extends StatelessWidget {
                     children: [
                       Expanded(child: TaskNotificationContent(item: item)),
                       SizedBox(width: gap.sm),
-                      if (item.unread) ...[
-                        Semantics(
-                          label: '未读',
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: colors.actionInk,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const SizedBox.square(dimension: 6),
-                          ),
-                        ),
-                        SizedBox(width: gap.xs),
-                      ],
                       Icon(LucideIcons.chevronRight,
                           size: 18, color: colors.secondaryText),
                     ],

@@ -281,12 +281,8 @@ void main() {
     final target = fixture.scope.read(chatHistoryTargetProvider);
     expect(target?.ready, isTrue);
     expect(target?.messageId, result.messageId);
-    expect({
-      for (final entry in fixture.notices) entry.key: entry.isRead,
-    }, {
-      result.key: true,
-      later.key: false
-    });
+    expect(fixture.notices.map((entry) => entry.key), [later.key]);
+    expect(fixture.notices.single.isRead, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

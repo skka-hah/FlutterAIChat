@@ -3,13 +3,20 @@ import 'dart:async';
 import 'package:ai_chat/models/assistant_task.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/llm/llm_provider_config.dart';
+import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/session/session_runtime_config.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/providers/assistant_task_providers.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
+import 'package:ai_chat/providers/chat_send_state_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/assistant_task_service.dart';
+import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/assistant_avatar.dart';
@@ -48,7 +55,9 @@ void main() {
       sharedPreferencesProvider.overrideWithValue(preferences),
       appSettingsRepositoryProvider
           .overrideWithValue(AppSettingsRepository(preferences)),
-      assistantTaskServiceProvider.overrideWith((ref) => _ServiceStub()),
+      assistantTaskServiceProvider.overrideWith(
+        (ref) => _ServiceStub(workerGroupIds: {task.id!}),
+      ),
       assistantHomeGroupIdProvider.overrideWith((ref) => home.id),
       assistantTaskNavigatorProvider.overrideWith(
         (ref) => _NavigatorStub(ref, (id) {
@@ -80,7 +89,26 @@ void main() {
     expect(find.text('小伴'), findsOneWidget);
     expect(find.byKey(const ValueKey('drawer-chat-2')), findsNothing);
     expect(find.byKey(const ValueKey('drawer-chat-3')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('drawer-chat-3')),
+        matching: find.text('小伴交办'),
+      ),
+      findsOneWidget,
+    );
     final homeButton = find.byKey(const ValueKey('drawer-assistant-home'));
+    container
+        .read(chatSendStateForGroupProvider(home.id!).notifier)
+        .setPhase(ChatSendPhase.streamingResponse);
+    await tester.pump();
+    expect(
+      find.descendant(of: homeButton, matching: find.byTooltip('生成中')),
+      findsOneWidget,
+    );
+    container
+        .read(chatSendStateForGroupProvider(home.id!).notifier)
+        .setPhase(ChatSendPhase.idle);
+    await tester.pump();
     expect(
         find.descendant(of: homeButton, matching: find.byType(AssistantAvatar)),
         findsOneWidget);
@@ -101,6 +129,113 @@ void main() {
     expect(find.byKey(const ValueKey('drawer-assistant-tasks')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  for (final persistent in [false, true]) {
+    testWidgets(
+        'drawer starts a fresh regular chat from the assistant when no history exists (persistent: $persistent)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(persistent ? 1200 : 390, 844);
+      addTearDown(tester.view.reset);
+      const defaults = LlmLocalDefaults(
+        defaultProviderId: 'claude',
+        defaultModelId: 'sonnet',
+        providers: [
+          LlmProviderConfig(
+            id: 'claude',
+            name: 'Claude',
+            apiKey: 'test',
+            baseUrl: 'https://example.com/v1/messages',
+            models: [
+              LlmProviderModel(id: 'sonnet', name: ''),
+              LlmProviderModel(id: 'pro', name: ''),
+            ],
+          ),
+        ],
+      );
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final storage = WebChatStorage(preferences);
+      final home = ChatGroup(
+        id: 2,
+        title: '个人助手',
+        systemPrompt: 'assistant-only',
+      );
+      final repository = AppSettingsRepository(
+        preferences,
+        localDefaultsLoader: () async => defaults,
+      );
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        databaseProvider.overrideWithValue(storage),
+        appSettingsRepositoryProvider.overrideWithValue(repository),
+        assistantTaskServiceProvider.overrideWith((ref) => _ServiceStub()),
+        assistantHomeGroupIdProvider.overrideWith((ref) => home.id),
+      ]);
+      addTearDown(container.dispose);
+      container.read(groupsProvider.notifier).setGroups([home]);
+      container.read(currentGroupProvider.notifier).state = home;
+      container.read(systemPromptProvider.notifier).state = home.systemPrompt;
+      container.read(currentSessionRuntimeConfigProvider.notifier).state =
+          SessionRuntimeConfig(
+        groupId: home.id!,
+        providerId: 'claude',
+        modelId: 'pro',
+        providerStyle: ChatTurnProviderStyle.anthropicMessages,
+      );
+
+      final scaffold = GlobalKey<ScaffoldState>();
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            key: scaffold,
+            drawer: persistent ? null : const ChatDrawer(),
+            body: persistent
+                ? const SizedBox(
+                    width: 310, child: ChatDrawer(persistent: true))
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ));
+
+      if (!persistent) {
+        scaffold.currentState!.openDrawer();
+        await tester.pumpAndSettle();
+      }
+      expect(tester.getSemantics(find.text('小伴')),
+          containsSemantics(isSelected: true));
+      expect(find.byKey(const ValueKey('drawer-chat-2')), findsNothing);
+      final newChat = find.byKey(const ValueKey('drawer-new-chat'));
+      expect(newChat, findsOneWidget);
+      expect(tester.getSize(newChat).shortestSide, greaterThanOrEqualTo(44));
+
+      await tester.tap(newChat);
+      await tester.pumpAndSettle();
+
+      if (!persistent) {
+        expect(scaffold.currentState!.isDrawerOpen, isFalse);
+      }
+      final next = container.read(currentGroupProvider);
+      expect(next, isNotNull);
+      expect(next!.id, isNull);
+      expect(next.title, '新对话 1');
+      expect(next.systemPrompt, isNull);
+      expect(container.read(currentSessionRuntimeConfigProvider)?.modelId,
+          'sonnet');
+
+      if (!persistent) {
+        scaffold.currentState!.openDrawer();
+        await tester.pumpAndSettle();
+      }
+      expect(tester.getSemantics(find.text('小伴')),
+          containsSemantics(isSelected: false));
+      expect(tester.getSemantics(find.text('新对话 1')),
+          containsSemantics(isSelected: true));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
       'assistant directory marks only active work and retains row navigation',
@@ -292,6 +427,13 @@ void main() {
 }
 
 class _ServiceStub extends ChangeNotifier implements AssistantTaskService {
+  _ServiceStub({this.workerGroupIds = const {}});
+
+  final Set<int> workerGroupIds;
+
+  @override
+  bool isWorkerGroup(int groupId) => workerGroupIds.contains(groupId);
+
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

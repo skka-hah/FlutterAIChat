@@ -79,7 +79,7 @@ final class InAppTaskNotice {
   /// Exact timeline destination when the owning projection has a visible row.
   final int? messageId;
 
-  /// Opens clear the badge while keeping the result available for browsing.
+  /// Whether this notice has been read. Stored notices are unread-only.
   final bool isRead;
 
   InAppTaskNoticeKey get key => (
@@ -138,6 +138,7 @@ class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
                 'key': final Object key,
                 'createdAt': final int createdAt,
               } when createdAt >= 0 && createdAt <= 8640000000000000) {
+            if (item['isRead'] == true) continue;
             final identity = _decodeKey(key);
             if (identity == null) continue;
             final messageId = item['messageId'];
@@ -147,7 +148,6 @@ class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
               kind: identity.kind,
               createdAt: DateTime.fromMillisecondsSinceEpoch(createdAt),
               messageId: messageId is int && messageId > 0 ? messageId : null,
-              isRead: item['isRead'] == true,
             ));
           }
         }
@@ -221,7 +221,8 @@ class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
   void dismiss(InAppTaskNotice notice) =>
       _remove((entry) => entry.key == notice.key);
 
-  /// Clears only the selected notice and preserves the accumulated list.
+  /// Retires the selected notice once read; its key stays observed so it does
+  /// not reappear on restart or recovery.
   void markRead(InAppTaskNotice notice) =>
       _markRead((entry) => entry.key == notice.key);
 
@@ -231,22 +232,8 @@ class InAppTaskNotices extends Notifier<List<InAppTaskNotice>> {
       entry.messageId == messageId &&
       !entry.kind.requiresInput);
 
-  void _markRead(bool Function(InAppTaskNotice) matches) {
-    final index = state.indexWhere((entry) => !entry.isRead && matches(entry));
-    if (index < 0) return;
-    final current = state[index];
-    final next = [...state];
-    next[index] = InAppTaskNotice(
-      groupId: current.groupId,
-      turnId: current.turnId,
-      kind: current.kind,
-      createdAt: current.createdAt,
-      messageId: current.messageId,
-      isRead: true,
-    );
-    state = List.unmodifiable(next);
-    _persist();
-  }
+  void _markRead(bool Function(InAppTaskNotice) matches) =>
+      _remove((entry) => !entry.isRead && matches(entry));
 
   /// Discards navigation entries belonging to a deleted conversation.
   void removeForGroup(int groupId) =>

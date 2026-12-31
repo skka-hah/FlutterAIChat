@@ -17,7 +17,7 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
     super.key,
     required this.scrollController,
     required this.onMenuPressed,
-    required this.onNewChatPressed,
+    this.onNewChatPressed,
     this.onAssistantSettingsPressed,
     this.assistantActivity = AssistantAvatarActivity.idle,
     this.reactToAssistantActivity = true,
@@ -29,7 +29,7 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
 
   final ScrollController scrollController;
   final VoidCallback onMenuPressed;
-  final VoidCallback onNewChatPressed;
+  final VoidCallback? onNewChatPressed;
 
   /// Replaces the new-chat action in the personal assistant conversation.
   final VoidCallback? onAssistantSettingsPressed;
@@ -110,7 +110,15 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
     final trailingAction = assistantSettings == null
         ? AppChatIcon.newChat
         : AppChatIcon.assistantSettings;
-    final filesWidth = files == null ? 0.0 : ChatTopBarButton.extent + gap.xxs;
+    final hasTrailing =
+        assistantSettings != null || widget.onNewChatPressed != null;
+    const leftWidth = ChatTopBarButton.extent;
+    final rightWidth = (files != null ? ChatTopBarButton.extent : 0.0) +
+        (files != null && hasTrailing ? gap.xxs : 0.0) +
+        (hasTrailing ? ChatTopBarButton.extent : 0.0);
+    final extraStart = rightWidth > leftWidth ? rightWidth - leftWidth : 0.0;
+    final extraEnd = leftWidth > rightWidth ? leftWidth - rightWidth : 0.0;
+    final balancePadding = extraStart > extraEnd ? extraStart : extraEnd;
     const transitionDistance = 40.0;
     Widget? settledHeader;
     return Padding(
@@ -119,8 +127,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         key: const ValueKey('ghost-header'),
         height: 56,
         child: LayoutBuilder(builder: (context, constraints) {
-          final inlineDebug =
-              _hasDebugActions && constraints.maxWidth - 2 * filesWidth >= 660;
+          final inlineDebug = _hasDebugActions &&
+              constraints.maxWidth - 2 * balancePadding >= 660;
           return AnimatedBuilder(
             animation: widget.scrollController,
             child: Center(
@@ -162,8 +170,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                   Expanded(
                     child: Padding(
                       padding: EdgeInsetsDirectional.only(
-                        start: gap.sm + filesWidth,
-                        end: gap.sm,
+                        start: gap.sm + extraStart,
+                        end: gap.sm + extraEnd,
                       ),
                       child: Stack(alignment: Alignment.center, children: [
                         picker!,
@@ -184,27 +192,30 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                       onPressed: files,
                       motion: motion,
                     ),
-                    SizedBox(width: gap.xxs),
+                    if (hasTrailing) SizedBox(width: gap.xxs),
                   ],
-                  TextFieldTapRegion(
-                    enabled: assistantSettings != null,
-                    child: ChatTopBarButton(
-                      shellKey: assistantSettings == null
-                          ? const ValueKey('header-new-chat-button-shell')
-                          : const ValueKey(
-                              'header-assistant-settings-button-shell'),
-                      buttonKey: assistantSettings == null
-                          ? const ValueKey('header-new-chat-button')
-                          : const ValueKey('header-assistant-settings-button'),
-                      action: trailingAction,
-                      nativeGlass: nativeGlass,
-                      tooltip: assistantName == null
-                          ? trailingAction.label
-                          : '$assistantName的设置',
-                      onPressed: assistantSettings ?? widget.onNewChatPressed,
-                      motion: motion,
+                  if (hasTrailing)
+                    TextFieldTapRegion(
+                      enabled: assistantSettings != null,
+                      child: ChatTopBarButton(
+                        shellKey: assistantSettings == null
+                            ? const ValueKey('header-new-chat-button-shell')
+                            : const ValueKey(
+                                'header-assistant-settings-button-shell'),
+                        buttonKey: assistantSettings == null
+                            ? const ValueKey('header-new-chat-button')
+                            : const ValueKey(
+                                'header-assistant-settings-button'),
+                        action: trailingAction,
+                        nativeGlass: nativeGlass,
+                        tooltip: assistantName == null
+                            ? trailingAction.label
+                            : '$assistantName的设置',
+                        onPressed:
+                            assistantSettings ?? widget.onNewChatPressed!,
+                        motion: motion,
+                      ),
                     ),
-                  ),
                 ],
               );
               if (offset >= transitionDistance) settledHeader = header;

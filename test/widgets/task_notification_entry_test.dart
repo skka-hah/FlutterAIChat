@@ -34,7 +34,7 @@ void main() {
     });
     addTearDown(subscription.close);
 
-    await tester.tap(find.bySemanticsLabel('全部通知，2 条未读'));
+    await tester.tap(find.byTooltip('未读通知，2 条'));
     await tester.pumpAndSettle();
     final newerPreview = find.textContaining('个人任务 · $_newRequest');
     expect(newerPreview, findsOneWidget);
@@ -65,13 +65,17 @@ void main() {
     expect(scope.read(unreadConversationResultIdProvider(fixture.groupA)),
         fixture.newer.messageId);
     expect(
-      {
-        for (final notice in scope.read(inAppTaskNoticesProvider))
-          notice.messageId: notice.isRead,
-      },
-      {fixture.newer.messageId: false, fixture.older.messageId: true},
+      scope.read(inAppTaskNoticesProvider).map((notice) => notice.messageId),
+      [fixture.newer.messageId],
     );
-    expect(find.bySemanticsLabel('全部通知，1 条未读'), findsOneWidget);
+    expect(find.byTooltip('未读通知，1 条'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('未读通知，1 条'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining(_newRequest));
+    await tester.pumpAndSettle();
+    expect(scope.read(inAppTaskNoticesProvider), isEmpty);
+    expect(find.byTooltip(RegExp(r'^未读通知')), findsNothing);
   });
 
   testWidgets(
@@ -85,7 +89,7 @@ void main() {
     });
     addTearDown(subscription.close);
 
-    await tester.tap(find.bySemanticsLabel('全部通知，2 条未读'));
+    await tester.tap(find.byTooltip('未读通知，2 条'));
     await tester.pumpAndSettle();
     expect(find.textContaining(_oldRequest), findsOneWidget);
     await fixture.storage.deleteMessage(fixture.older.messageId!);
@@ -112,7 +116,7 @@ void main() {
       (tester) async {
     final fixture = await _openFixture(tester, openSettings: false);
     final scope = fixture.scope;
-    await tester.tap(find.bySemanticsLabel('全部通知，2 条未读'));
+    await tester.tap(find.byTooltip('未读通知，2 条'));
     await tester.pumpAndSettle();
 
     final delayedRead = fixture.storage.delayTurnRead(fixture.older.turnId);

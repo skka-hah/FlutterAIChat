@@ -55,7 +55,7 @@ void main() {
   }
 
   Future<void> select(WidgetTester tester, int id, String action) async {
-    await tester.tap(find.byKey(ValueKey('drawer-actions-$id')));
+    await tester.longPress(find.byKey(ValueKey('drawer-chat-$id')));
     await tester.pumpAndSettle();
     await tester.tap(find.text(action));
     await tester.pumpAndSettle();
@@ -80,12 +80,16 @@ void main() {
     await select(tester, 2, '归档');
     expect(title, findsNothing);
     expect(ChatListPlacement(prefs).state[2], ChatPlacement.archived);
+    await tester.tap(find.byKey(const ValueKey('drawer-search-button')));
+    await tester.pumpAndSettle();
     final search = find.byKey(const ValueKey('chat-drawer-search'));
     await tester.enterText(search, '阅读');
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
     expect(title, findsOneWidget);
     await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭搜索').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('drawer-archive-filter')));
     await tester.pumpAndSettle();
@@ -149,6 +153,8 @@ void main() {
     }
     await select(tester, 2, '归档');
     await tester.tap(find.byKey(const ValueKey('drawer-archive-filter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer-search-button')));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('chat-drawer-search')), '记录');

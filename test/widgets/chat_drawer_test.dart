@@ -19,7 +19,6 @@ import 'package:ai_chat/widgets/chat_drawer.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -211,7 +210,7 @@ void main() {
           ChatSendPhase.awaitingConfirmation);
 
       await openMenu();
-      expectSelection(pending, '待我处理');
+      expectSelection(pending, '待我处理 · 1');
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Notes'), findsOneWidget);
@@ -402,10 +401,14 @@ void main() {
       expect(scope.read(currentGroupProvider)?.workspaceId, storageId);
     });
 
-    testWidgets('title search filters locally without changing selection',
+    testWidgets('title search expands on demand and filters locally without changing selection',
         (tester) async {
       final scope = await pumpGroups(tester);
       final search = find.byKey(const ValueKey('chat-drawer-search'));
+      expect(search, findsNothing);
+      await tester.tap(find.byKey(const ValueKey('drawer-search-button')));
+      await tester.pumpAndSettle();
+      expect(search, findsOneWidget);
       await tester.enterText(search, '  NOTE ');
       await tester.pump();
       expect(find.text('Notes'), findsOneWidget);
@@ -427,6 +430,9 @@ void main() {
       expect(find.text('Calendar'), findsOneWidget);
       expect(find.text('行程'), findsOneWidget);
       expect(scope.read(groupsProvider), hasLength(3));
+      await tester.tap(find.byTooltip('关闭搜索').last);
+      await tester.pumpAndSettle();
+      expect(search, findsNothing);
     });
   });
 
@@ -472,37 +478,28 @@ void main() {
     expect(gradientContainers, findsNothing);
   });
 
-  testWidgets('chat drawer shows current session runtime label', (
-    tester,
-  ) async {
-    final container = ProviderContainer(
-      overrides: [
-        chatSessionCoordinatorProvider
-            .overrideWith((ref) => _StubSessionCoordinator()),
-        chatSendCoordinatorProvider
-            .overrideWith((ref) => _StubSendCoordinator()),
-        chatSummaryControllerProvider.overrideWith(
-          (ref) => _StubSummaryController(),
-        ),
-        chatPreferencesControllerProvider.overrideWith(
-          (ref) => _StubPreferencesController(),
-        ),
-      ],
+  testWidgets(
+      'drawer surfaces active tasks, groups history by date, and scopes overflow actions',
+      (tester) async {
+    final now = DateTime.now();
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final active = ChatGroup(
+      id: 1,
+      title: 'Running chat',
+      lastMessageAt: now.subtract(const Duration(days: 10)),
     );
-    container.read(groupsProvider.notifier).setGroups([
-      ChatGroup(
-        id: 1,
-        title: 'Claude session',
-      ),
-      ChatGroup(
-        id: 2,
-        title: 'GPT session',
-      ),
-    ]);
-    container.read(currentGroupProvider.notifier).state = ChatGroup(
-      id: 2,
-      title: 'GPT session',
+    final selected = ChatGroup(id: 2, title: 'Today chat', lastMessageAt: now);
+    final older = ChatGroup(
+      id: 3,
+      title: 'Older chat',
+      lastMessageAt: now.subtract(const Duration(days: 12)),
     );
+    container.read(groupsProvider.notifier).setGroups([selected, active, older]);
+    container.read(currentGroupProvider.notifier).state = selected;
+    container
+        .read(chatSendStateForGroupProvider(1).notifier)
+        .setPhase(ChatSendPhase.streamingResponse);
     container.read(currentSessionRuntimeConfigProvider.notifier).state =
         SessionRuntimeConfig(
       id: 2,
@@ -511,21 +508,24 @@ void main() {
       modelId: 'gpt-4.1',
       providerStyle: ChatTurnProviderStyle.openaiResponses,
     );
-    addTearDown(container.dispose);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const Scaffold(
-            body: ChatDrawer(),
-          ),
-        ),
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: ChatDrawer()),
       ),
-    );
+    ));
+    await tester.pump();
 
-    expect(find.text('GPT'), findsOneWidget);
+    expect(find.text('GPT'), findsNothing);
+    expect(find.text('进行中与待处理 · 1'), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(find.text('更早'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Running chat')).dy,
+        lessThan(tester.getTopLeft(find.text('Today chat')).dy));
+    expect(find.byKey(const ValueKey('drawer-actions-2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('drawer-actions-3')), findsNothing);
   });
 
   for (final persistent in [false, true]) {
@@ -600,15 +600,17 @@ void main() {
       await tester.pumpAndSettle();
 
       final drawer = find.byType(ChatDrawer);
-      final inbox = find.descendant(of: drawer, matching: find.text('全部通知'));
-      final library = find.byTooltip(AppChatIcon.library.label);
+      final inbox = find.byTooltip('未读通知，1 条');
+      final library = find.byKey(const ValueKey('drawer-artifact-library'));
       final settings = find.byTooltip(AppChatIcon.settings.label);
-      expect(tester.renderObject<RenderParagraph>(inbox).didExceedMaxLines,
-          isFalse);
+      expect(find.text('全部通知'), findsNothing);
+      expect(inbox, findsOneWidget);
+      expect(find.descendant(of: library, matching: find.text('作品与小应用')),
+          findsOneWidget);
       expect(
-          tester.getRect(inbox).right, lessThan(tester.getRect(library).left));
-      expect(tester.getRect(library).right,
-          lessThanOrEqualTo(tester.getRect(settings).left));
+          tester.getRect(inbox).right, lessThan(tester.getRect(settings).left));
+      expect(tester.getRect(library).bottom,
+          lessThan(tester.getRect(settings).top));
       expect(tester.takeException(), isNull);
       await tester.tap(inbox);
       await tester.pumpAndSettle();
@@ -626,8 +628,13 @@ void main() {
           find.byKey(const ValueKey('task-notification-list')), findsNothing);
       expect(scope.read(currentGroupProvider)?.id, backgroundId);
       expect(scope.read(visibleMessagesProvider).single.id, messageId);
-      expect(scope.read(inAppTaskNoticesProvider).single.isRead, isTrue);
-      if (persistent) expect(inbox, findsOneWidget);
+      expect(scope.read(inAppTaskNoticesProvider), isEmpty);
+      if (persistent) {
+        expect(
+          find.descendant(of: drawer, matching: find.byTooltip(RegExp('^未读通知'))),
+          findsNothing,
+        );
+      }
       expect(tester.takeException(), isNull);
     });
 
@@ -670,11 +677,11 @@ void main() {
       final heading = find.text('对话');
       expect(tester.getSemantics(heading),
           containsSemantics(isHeader: true, hasDismissAction: !persistent));
-      expect(find.text('新建对话'), findsNothing);
-      expect(find.byTooltip('新建对话'), findsNothing);
       expect(find.byTooltip('收起侧栏'), findsNothing);
       expect(find.byTooltip('调试中心'), findsNothing);
-      expect(find.byKey(const ValueKey('chat-drawer-search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('drawer-search-button')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-drawer-search')), findsNothing);
+      expect(find.byTooltip(RegExp('^未读通知')), findsNothing);
 
       Rect shortcut(AppChatIcon action) {
         final button = find.byTooltip(action.label);
@@ -690,8 +697,13 @@ void main() {
         return bounds;
       }
 
+      final newChat = shortcut(AppChatIcon.newChat);
       final settings = shortcut(AppChatIcon.settings);
       final drawer = tester.getRect(find.byType(ChatDrawer));
+      expect(newChat.center.dx, greaterThan(drawer.center.dx));
+      expect(
+          newChat.center.dy, closeTo(tester.getRect(heading).center.dy, 2));
+      expect(newChat.right, closeTo(settings.right, 1));
       expect(settings.center.dx, greaterThan(drawer.center.dx));
       expect(settings.center.dy, greaterThan(drawer.center.dy));
       expect(drawer.right - settings.right, lessThanOrEqualTo(24));

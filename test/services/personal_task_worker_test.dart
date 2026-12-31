@@ -220,9 +220,7 @@ void main() {
     await restarted
         .read(personalTaskChatDeliveryProvider)
         .restoreRecentResults();
-    final restored = restarted.read(inAppTaskNoticesProvider).single;
-    expect(restored.key, notice.key);
-    expect(restored.isRead, isTrue);
+    expect(restarted.read(inAppTaskNoticesProvider), isEmpty);
   });
 
   test('an already occupied origin defers without claiming the task', () async {

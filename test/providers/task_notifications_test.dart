@@ -125,7 +125,7 @@ void main() {
           messageId: messageId,
         );
 
-    test('collects distinct results and preserves per-notice read state',
+    test('collects distinct unread results and retires read notices without replaying them',
         () async {
       final container = createContainer();
       container.read(currentGroupProvider.notifier).state =
@@ -138,21 +138,22 @@ void main() {
       inbox.record(second);
       inbox.record(first);
       inbox.markResultRead(9, 10);
-      expect(container.read(inAppTaskNoticesProvider).last.isRead, isFalse);
+      expect(container.read(inAppTaskNoticesProvider), hasLength(2));
       inbox.markResultRead(8, 10);
       final current = container.read(inAppTaskNoticesProvider);
-      expect(current.map((notice) => notice.messageId), [11, 10]);
-      expect(current.map((notice) => notice.isRead), [false, true]);
+      expect(current.map((notice) => notice.messageId), [11]);
+      expect(current.single.isRead, isFalse);
       expect(calls, isEmpty);
 
       await pumpEventQueue();
       await preferences.reload();
       final restarted = createContainer();
       final stored = restarted.read(inAppTaskNoticesProvider);
-      expect(stored.map((notice) => notice.key), [second.key, first.key]);
-      expect(stored.map((notice) => notice.isRead), [false, true]);
+      expect(stored.map((notice) => notice.key), [second.key]);
+      expect(stored.single.isRead, isFalse);
       restarted.read(inAppTaskNoticesProvider.notifier).record(first);
-      expect(restarted.read(inAppTaskNoticesProvider), hasLength(2));
+      expect(restarted.read(inAppTaskNoticesProvider).map((n) => n.key),
+          [second.key]);
     });
 
     test('suppresses a visible result and keeps one from a covered reader',
