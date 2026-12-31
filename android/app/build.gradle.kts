@@ -133,6 +133,7 @@ androidComponents.onVariants { variant ->
     if (product == "labs" && buildType == "debug") {
         val bundle = providers.environmentVariable("DSH_ANDROID_BUNDLE_DIR")
         val payload = tasks.register<LabsPayload>("prepare${suffix}Payload") {
+            sourcePath.set(bundle)
             directory.set(layout.dir(bundle.map {
                 require(it.isNotBlank()) { "DSH_ANDROID_BUNDLE_DIR cannot be empty" }
                 repository.resolve(it)
@@ -163,6 +164,7 @@ abstract class DebugAssets : DefaultTask() {
 
 /** Copy only checked payload files. A remote-only rebuild must drop earlier local files. */
 abstract class LabsPayload : DefaultTask() {
+    @get:Optional @get:Input abstract val sourcePath: Property<String>
     @get:InputFile abstract val hashes: RegularFileProperty
     @get:Optional @get:InputDirectory abstract val directory: DirectoryProperty
     @get:OutputDirectory abstract val assets: DirectoryProperty

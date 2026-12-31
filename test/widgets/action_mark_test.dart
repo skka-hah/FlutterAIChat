@@ -149,7 +149,10 @@ void main() {
             child: const Center(
               child: RepaintBoundary(
                 key: marks,
-                child: UnifiedTurnStatusBar(status: status),
+                child: UnifiedTurnStatusBar(
+                  status: status,
+                  variant: UnifiedTurnStatusBarVariant.floating,
+                ),
               ),
             ),
           ),

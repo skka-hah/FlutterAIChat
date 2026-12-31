@@ -35,10 +35,16 @@ class _RetryHistory extends Fake implements WebChatStorage {
   var reads = 0;
 
   @override
-  Future<List<ChatGroup>> getAllGroups() async {
+  Future<Set<int>> groupsWithToolResults({
+    required Set<String> toolNames,
+    bool successOnly = true,
+  }) async {
     if (++reads == 1) throw StateError('private storage error');
-    return next.future;
+    return const <int>{};
   }
+
+  @override
+  Future<List<ChatGroup>> getAllGroups() => next.future;
 }
 
 void main() {

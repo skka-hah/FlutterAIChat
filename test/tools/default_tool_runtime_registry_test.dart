@@ -219,7 +219,7 @@ void main() {
     );
 
     expect(ordinaryChat.findHandler(name), isNull);
-    for (final platform in ['android', 'ios', 'macos']) {
+    for (final platform in ['android', 'ios', 'macos', 'web']) {
       final personalityOptions = assistantChat
           .getDefinitionsForPlatform(platform)
           .where((tool) => tool.name == name);
@@ -229,7 +229,7 @@ void main() {
       expect(personalityOptions.single.requiresExplicitApproval, isFalse,
           reason: platform);
     }
-    for (final platform in ['web', 'windows', 'linux']) {
+    for (final platform in ['windows', 'linux']) {
       expect(
         assistantChat
             .getDefinitionsForPlatform(platform)
