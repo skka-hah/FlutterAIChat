@@ -448,11 +448,181 @@ void main() {
         }
       });
 
+      test('all_local sources reuse verified local chats while preserving isolation',
+          () async {
+        final otherLocal =
+            await storage.insertGroup(ChatGroup(title: 'Design Notes'));
+        final otherTurn =
+            await add('Check release notes', 'Saved summary', group: otherLocal);
+        final otherFetchedAt = time.subtract(const Duration(hours: 2));
+        await saveSource(
+          otherTurn,
+          text: 'Release code ATLAS-42 verified in other local chat',
+          url: 'https://example.org/atlas',
+          finalUrl: 'https://example.org/atlas?v=2',
+          retrievedAt: otherFetchedAt,
+        );
+
+        // Older copy of the same URL in current chat should lose to newer cross-chat copy.
+        final olderCurrent =
+            await add('Old check', 'Old summary');
+        await saveSource(
+          olderCurrent,
+          text: 'Release code ATLAS-42 older copy',
+          url: 'https://example.org/atlas',
+          finalUrl: 'https://example.org/atlas?v=2#section',
+          retrievedAt: time.subtract(const Duration(days: 2)),
+        );
+
+        // Excluded: external session, invalid binding, cancelled turn, stale, undelivered compaction.
+        final external = await storage.insertGroup(ChatGroup(
+          title: 'External',
+          backendId: 'dsh',
+          backendSessionId: 'ext-1',
+        ));
+        final externalTurn =
+            await add('External', 'Reply', group: external);
+        await saveSource(
+          externalTurn,
+          text: 'Release code ATLAS-42 from external',
+          finalUrl: 'https://example.org/external-atlas',
+        );
+
+        final badBinding = await storage.insertGroup(ChatGroup(
+          title: 'Bad Binding',
+          backendSessionId: 'stale-ext',
+        ));
+        final badTurn = await add('Bad', 'Reply', group: badBinding);
+        await saveSource(
+          badTurn,
+          text: 'Release code ATLAS-42 from bad binding',
+          finalUrl: 'https://example.org/bad-atlas',
+        );
+
+        final cancelledOther = await add(
+          'Cancelled',
+          '',
+          group: otherLocal,
+          status: ChatTurnStatus.cancelled,
+        );
+        await saveSource(
+          cancelledOther,
+          text: 'Release code ATLAS-42 from cancelled',
+          finalUrl: 'https://example.org/cancelled-atlas',
+        );
+
+        final staleOther =
+            await add('Stale', 'Reply', group: otherLocal);
+        await saveSource(
+          staleOther,
+          text: 'Release code ATLAS-42 from stale',
+          finalUrl: 'https://example.org/stale-atlas',
+          retrievedAt: time.subtract(const Duration(days: 31)),
+        );
+
+        final abandonedCompacted =
+            await add('Abandoned', null, group: otherLocal);
+        final abandonedTurn =
+            (await storage.getTurn(abandonedCompacted.turnId))!;
+        await storage.updateTurn(
+            abandonedTurn.copyWith(stopReason: 'auto_compacted_continue'));
+        await saveSource(
+          abandonedCompacted,
+          text: 'Release code ATLAS-42 from abandoned compaction',
+          finalUrl: 'https://example.org/abandoned-atlas',
+          processed: true,
+        );
+
+        // Delivered compaction chain in another local chat IS allowed (rawExcerpt only).
+        final deliveredParent =
+            await add('Deep research', null, group: otherLocal);
+        final parentTurn = (await storage.getTurn(deliveredParent.turnId))!;
+        await storage.updateTurn(
+            parentTurn.copyWith(stopReason: 'auto_compacted_continue'));
+        final compactedAt = time.subtract(const Duration(hours: 4));
+        await saveSource(
+          deliveredParent,
+          text: 'Release code ATLAS-42 from compacted ancestor',
+          url: 'https://example.org/compacted-origin',
+          finalUrl: 'https://example.org/compacted-atlas',
+          retrievedAt: compactedAt,
+          processed: true,
+        );
+        final deliveredChild = await add(
+          'Deep research',
+          'Finished delivery',
+          group: otherLocal,
+          continuation: true,
+        );
+        final childTurn = (await storage.getTurn(deliveredChild.turnId))!;
+        await storage.updateTurn(childTurn.copyWith(providerStateJson: {
+          'runtime_context': {
+            'compacted_user_updates': {'turnId': deliveredParent.turnId},
+          },
+        }));
+
+        final active =
+            await add('Reuse Atlas notes', null, status: ChatTurnStatus.running);
+
+        // Default scope ('current') keeps isolation and returns only olderCurrent.
+        final currentOnly = await read({
+          'range': 'sources',
+          'query': 'ATLAS-42',
+        }, active);
+        final currentList = currentOnly.data['sources'] as List;
+        expect(currentList, hasLength(1));
+        expect((currentList.single as Map)['sourceTurnId'], olderCurrent.turnId);
+        expect((currentList.single as Map).containsKey('sourceGroupId'), isFalse);
+
+        // Explicit scope 'all_local' finds newest cross-chat source + delivered compaction ancestor.
+        final cross = await read({
+          'range': 'sources',
+          'scope': 'all_local',
+          'query': 'ATLAS-42',
+        }, active);
+        expect(cross.data['scope'], 'all_local');
+        final crossList = cross.data['sources'] as List;
+        expect(crossList, hasLength(2));
+        final first = crossList.first as Map;
+        expect(first['url'], 'https://example.org/atlas?v=2');
+        expect(first['sourceTurnId'], otherTurn.turnId);
+        expect(first['sourceGroupId'], otherLocal);
+        expect(first['sourceGroupTitle'], 'Design Notes');
+        expect(first['retrievedAt'], otherFetchedAt.toUtc().toIso8601String());
+
+        final second = crossList.last as Map;
+        expect(second['url'], 'https://example.org/compacted-atlas');
+        expect(second['sourceTurnId'], deliveredParent.turnId);
+        expect(second['sourceGroupId'], otherLocal);
+        expect(second['excerpt'],
+            'Release code ATLAS-42 from compacted ancestor');
+        expect(second['truncated'], isTrue);
+
+        final projected =
+            const ToolResultContextProjector().projectToContextText(cross)!;
+        expect(projected, contains('Previously fetched sources across local chats'));
+        expect(projected, contains('Design Notes'));
+        expect(projected, isNot(contains('Private')));
+
+        // Deleting the other conversation immediately removes its sources.
+        await storage.deleteGroup(otherLocal);
+        final afterDelete = await read({
+          'range': 'sources',
+          'scope': 'all_local',
+          'query': 'ATLAS-42',
+        }, active);
+        final remaining = afterDelete.data['sources'] as List;
+        expect(remaining, hasLength(1));
+        expect((remaining.single as Map)['sourceTurnId'], olderCurrent.turnId);
+      });
+
       test('schema and validation disallow ambiguous range calls', () async {
         final schema = handler.definition.argumentSchema!;
         expect(schema.required, isNot(contains('query')));
         expect(schema.properties['range']?.enumValues,
             ['earliest', 'earlier', 'sources']);
+        expect(schema.properties['scope']?.enumValues,
+            ['current', 'all_local']);
         for (final locale in PromptLocale.values) {
           expect(schema.properties['range']!.resolveDescription(locale),
               contains('beforeTurnId'));
@@ -464,8 +634,11 @@ void main() {
           {'range': 'earlier'},
           {'range': 'earliest', 'query': 'old'},
           {'range': 'earliest', 'beforeTurnId': 3},
+          {'range': 'earliest', 'scope': 'all_local'},
           {'query': 'x', 'beforeTurnId': 3},
+          {'query': 'x', 'scope': 'all_local'},
           {'range': 'sources'},
+          {'range': 'sources', 'query': 'x', 'scope': 'remote'},
           {'range': 'sources', 'sourceUrl': 'file:fixture'},
           {'range': 'sources', 'query': 'x', 'beforeTurnId': 3},
           {'sourceUrl': 'https://example.org', 'query': 'x'},

@@ -241,6 +241,7 @@ class ToolExecutor {
     required Uri? sourceUrl,
     required int maxResults,
     required DateTime now,
+    HistorySourceScope scope = HistorySourceScope.current,
   }) async {
     final storage = _chatStorage;
     if (storage is! LocalChatHistory) {
@@ -255,6 +256,7 @@ class ToolExecutor {
       sourceUrl: sourceUrl,
       maxResults: maxResults,
       now: now,
+      scope: scope,
     );
   }
 

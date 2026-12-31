@@ -34,7 +34,7 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`，已通过 OpenAI 和 Tavily 两档实测。待复测预算与费用，真机核对锁屏和终止进程后恢复草稿。 |
 | Labs Android OS Agent | 暂缓。验证范围保留在 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)与 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。 |
 | 附件 | Android 纯扫描 PDF 已通过[真机 OCR 验收](investigations/2026-12-29-android-scanned-pdf.md)，覆盖中英识别、页数截断与受保护文件。iOS 已支持系统文件打开，独立分享扩展仍待评估。 |
-| 跨任务证据复用 | 同一会话可按需复用已完成任务最近 30 天的网页节选，保留原读取时间与来源轮次。Android [两轮验收](../integration_test/history_source_reuse_test.dart)确认第二轮只读历史，底层 HTTP 总次数为 1。跨会话复用仍待评估。 |
+| 跨任务证据复用 | 同一会话默认复用已完成任务最近 30 天的网页节选（`scope: current`），显式指定 `scope: all_local` 可跨本地已完成会话复用并附来源会话与原读取时间，排除外部会话、未交付和已删除记录。Android [两轮验收](../integration_test/history_source_reuse_test.dart)确认同会话第二轮只读历史，底层 HTTP 总次数为 1；真实模型跨会话自发复用对照仍待补测。 |
 | 小应用控件（低优先级） | 已评估现有共享 HTML 样式，当前控件继续使用宿主样式。Android [WebView 真机回归](../integration_test/artifact_controls_test.dart)覆盖按钮、互斥选项、数字框、下拉框、文本域及滑条，检查触区、边缘留白和窄屏换行。 |
 
 ## 已实现的能力

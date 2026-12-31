@@ -115,6 +115,15 @@ mixin LocalChatHistory implements ChatStorage {
     required int limit,
   });
 
+  /// Saved fetch results from completed turns in other local conversations,
+  /// newest first. Excludes [excludeGroupId] and external session backends.
+  Future<List<ChatEvent>> recentCrossGroupWebFetchEvents({
+    required int excludeGroupId,
+    required DateTime from,
+    required DateTime through,
+    required int limit,
+  });
+
   // Bound the payload transferred and decoded for each candidate. Large or
   // unsupported results remain in history but are outside this lookup.
   static const webFetchPayloadLimit = 524288;

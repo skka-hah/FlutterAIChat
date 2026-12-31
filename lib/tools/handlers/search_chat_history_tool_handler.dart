@@ -36,6 +36,7 @@ typedef ChatHistorySourcesReader = Future<ToolResult> Function({
   required Uri? sourceUrl,
   required int maxResults,
   required DateTime now,
+  HistorySourceScope scope,
 });
 
 /// Handles the complete runtime behavior for the `search_chat_history` tool.
@@ -58,8 +59,10 @@ class SearchChatHistoryToolHandler extends ToolHandler {
       'completed text exchanges. Prefer newer instructions '
       'over historical excerpts. When the user asks to reuse sources already '
       'read in this conversation, use range sources with specific terms or '
-      'the source URL. It returns saved excerpts with the original retrieval '
-      'time. This tool does not search the web or open URLs.';
+      'the source URL; set scope to all_local only when looking up a page '
+      'previously read in another local conversation. It returns saved '
+      'excerpts with the original retrieval time. This tool does not search '
+      'the web or open URLs.';
   static const _range =
       'Use earliest for the first completed exchanges or earlier for those '
       'preceding beforeTurnId, without query or queries. Use sources with query, '
@@ -72,6 +75,10 @@ class SearchChatHistoryToolHandler extends ToolHandler {
   static const _sourceUrl =
       'Only for sources. Match this exact earlier requested '
       'or final URL, ignoring the fragment.';
+  static const _scope =
+      'Only for sources. Default current searches only earlier turns in this '
+      'conversation; all_local also includes completed turns from other local '
+      'conversations within the last 30 days.';
 
   @override
   ToolDefinition get definition => const ToolDefinition(
@@ -85,7 +92,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         localizedDescriptionForModel: LocalizedToolText(
           english: _description,
           chinese:
-              '查找本对话中缺失的前文。query 和 queries 可合并扫描，也可按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。用户要求复用本会话已读取的来源时，填 range 为 sources，再按具体词或网址查已有节选及原读取时间。此工具不联网搜索或读取网址。',
+              '查找本对话中缺失的前文。query 和 queries 可合并扫描，也可按范围读取已完成的文字问答。历史节选与新要求冲突时，以新要求为准。用户要求复用已读取的网页来源时，填 range 为 sources，再按具体词或网址查已有节选及原读取时间；仅在需要跨本地会话复用之前读过的网页时将 scope 设为 all_local。此工具不联网搜索或读取网址。',
         ),
         isConcurrencySafe: true,
         canReadAlongsideQuestion: true,
@@ -95,6 +102,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
           'range': 'string?',
           'beforeTurnId': 'int?',
           'sourceUrl': 'string?',
+          'scope': 'string?',
           'maxResults': 'int?',
         },
         argumentSchema: ToolArgumentSchema(
@@ -148,6 +156,15 @@ class SearchChatHistoryToolHandler extends ToolHandler {
                 chinese: '仅用于 sources。按之前的请求地址或最终地址精确匹配，忽略锚点。',
               ),
             ),
+            'scope': ToolArgumentProperty.string(
+              description: _scope,
+              enumValues: ['current', 'all_local'],
+              localizedDescription: LocalizedToolText(
+                english: _scope,
+                chinese:
+                    '仅用于 sources。默认 current 仅查当前会话；all_local 额外查最近 30 天内其他本地已完成会话的网页来源。',
+              ),
+            ),
             'maxResults': ToolArgumentProperty.integer(
               description:
                   'Default 3 or one per term if larger. Up to 10 text excerpts, 3 completed exchanges, or 3 saved sources.',
@@ -173,6 +190,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     final range = rawArguments['range'];
     final before = rawArguments['beforeTurnId'];
     final rawSourceUrl = rawArguments['sourceUrl'];
+    final rawScope = rawArguments['scope'];
     final sources = range == 'sources';
     final maxResults = rawArguments['maxResults'];
     final count = maxResults is num && maxResults.isFinite
@@ -183,6 +201,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     if (!sources && (range != null || before != null)) {
       if (query != null ||
           rawSourceUrl != null ||
+          rawScope != null ||
           (queries != null && (queries is! List || queries.isNotEmpty)) ||
           !(range == 'earliest' && before == null ||
               range == 'earlier' && before is int && before > 0)) {
@@ -225,7 +244,11 @@ class SearchChatHistoryToolHandler extends ToolHandler {
     }
     if (sources) {
       final sourceUrl = historySourceUrl(rawSourceUrl);
+      final scope = rawScope == null
+          ? HistorySourceScope.current
+          : HistorySourceScope.fromWireValue(rawScope);
       if (before != null ||
+          scope == null ||
           terms.any((term) => term.length > 120) ||
           (rawSourceUrl != null && sourceUrl == null) ||
           (terms.isEmpty && sourceUrl == null)) {
@@ -238,13 +261,14 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         'range': 'sources',
         'queries': terms.toSet().toList(),
         if (sourceUrl != null) 'sourceUrl': sourceUrl.toString(),
+        if (scope != HistorySourceScope.current) 'scope': scope.wireValue,
         'maxResults': count.clamp(1, 3),
       });
     }
-    if (rawSourceUrl != null) {
+    if (rawSourceUrl != null || rawScope != null) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_history_source_filter',
-        errorSummary: '按网址查找仅适用于已读取的网页来源',
+        errorSummary: '按网址或范围查找仅适用于已读取的网页来源',
       );
     }
     if (terms.isNotEmpty) {
@@ -289,6 +313,10 @@ class SearchChatHistoryToolHandler extends ToolHandler {
       }
       final sourcesReader = _sourcesReader;
       if (range == 'sources' && sourcesReader != null) {
+        final scope = HistorySourceScope.fromWireValue(
+              context.arguments['scope'],
+            ) ??
+            HistorySourceScope.current;
         return sourcesReader(
           groupId: context.groupId,
           currentTurnId: current.turnId,
@@ -297,6 +325,7 @@ class SearchChatHistoryToolHandler extends ToolHandler {
           sourceUrl: historySourceUrl(context.arguments['sourceUrl']),
           maxResults: context.arguments['maxResults'] as int,
           now: context.now,
+          scope: scope,
         );
       }
       final reader = _rangeReader;

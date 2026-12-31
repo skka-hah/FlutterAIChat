@@ -1904,6 +1904,41 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<List<ChatEvent>> recentCrossGroupWebFetchEvents({
+    required int excludeGroupId,
+    required DateTime from,
+    required DateTime through,
+    required int limit,
+  }) async {
+    if (limit <= 0) return const [];
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT e.id, e.turn_id, e.group_id, e.sequence, e.event_type,
+             e.created_at, e.payload_json
+      FROM chat_events e
+      JOIN chat_turns t ON t.id = e.turn_id AND t.group_id = e.group_id
+      JOIN chat_groups g ON g.id = e.group_id
+      WHERE e.group_id <> ?
+        AND g.backend_id = ? AND g.backend_session_id IS NULL
+        AND t.status = 'completed'
+        AND e.created_at BETWEEN ? AND ? AND e.event_type = 'toolResult'
+        AND length(e.payload_json) <= ?
+        AND instr(e.payload_json, ?) > 0 AND instr(e.payload_json, ?) > 0
+      ORDER BY e.created_at DESC, e.id DESC LIMIT ?
+    ''', [
+      excludeGroupId,
+      localAgentBackendId,
+      from.millisecondsSinceEpoch,
+      through.millisecondsSinceEpoch,
+      LocalChatHistory.webFetchPayloadLimit,
+      LocalChatHistory.webFetchNameToken,
+      LocalChatHistory.webFetchSuccessToken,
+      limit,
+    ]);
+    return rows.map(ChatEvent.fromMap).toList(growable: false);
+  }
+
+  @override
   Stream<Map<String, dynamic>> searchBodyCandidates(
     Set<int> groupIds,
     String query,

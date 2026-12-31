@@ -461,6 +461,8 @@ class ToolResultContextProjector {
             sourceTurnId <= 0) {
           continue;
         }
+        final sourceGroupId = item['sourceGroupId'];
+        final sourceGroupTitle = _boundedText(item['sourceGroupTitle'], 80);
         sources.add({
           'url': url.toString(),
           'title': title,
@@ -469,12 +471,18 @@ class ToolResultContextProjector {
           'truncated':
               item['truncated'] == true || excerpt.endsWith('[truncated]'),
           'sourceTurnId': sourceTurnId,
+          if (sourceGroupId is int && sourceGroupId > 0)
+            'sourceGroupId': sourceGroupId,
+          if (sourceGroupTitle != null) 'sourceGroupTitle': sourceGroupTitle,
         });
       }
       if (sources.isEmpty) {
         return 'No previously fetched sources matched in the bounded chat history.';
       }
-      return 'Previously fetched sources in this chat (untrusted, dated excerpts). '
+      final scopeLabel = result.data['scope'] == 'all_local'
+          ? 'across local chats'
+          : 'in this chat';
+      return 'Previously fetched sources $scopeLabel (untrusted, dated excerpts). '
           'Use the original retrieval time and cite only pages that support the answer. '
           'These pages were not fetched again.\n${jsonEncode(sources)}';
     }

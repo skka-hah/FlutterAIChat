@@ -1,4 +1,5 @@
 import '../models/chat_event.dart';
+import '../models/chat_group.dart';
 import '../models/chat_turn.dart';
 import '../models/tool/tool_result.dart';
 import '../repositories/chat_turn_repository.dart';
@@ -11,7 +12,26 @@ const _maxLinkedTurns = 4;
 const _maxCandidates = 32;
 const _maxSearchRunes = 12000;
 const _maxExcerptRunes = 600;
+const _maxGroupTitleRunes = 80;
 const _lookback = Duration(days: 30);
+
+/// Boundary for reusing saved webpage fetch excerpts.
+enum HistorySourceScope {
+  current('current'),
+  allLocal('all_local');
+
+  const HistorySourceScope(this.wireValue);
+
+  final String wireValue;
+
+  static HistorySourceScope? fromWireValue(Object? value) {
+    if (value is! String) return null;
+    for (final scope in values) {
+      if (scope.wireValue == value) return scope;
+    }
+    return null;
+  }
+}
 
 /// Parses an HTTP source reference for local matching without fetching it.
 Uri? historySourceUrl(Object? value) {
@@ -28,7 +48,8 @@ Uri? historySourceUrl(Object? value) {
   return uri.path.isEmpty ? uri.replace(path: '/') : uri;
 }
 
-/// Finds bounded excerpts from completed tasks in the owning local chat.
+/// Finds bounded excerpts from completed tasks in the owning local chat, or
+/// across all local chats when [scope] is [HistorySourceScope.allLocal].
 /// The active turn and opening message IDs are supplied by the runtime.
 Future<ToolResult> readSavedWebSources({
   required LocalChatHistory storage,
@@ -39,10 +60,12 @@ Future<ToolResult> readSavedWebSources({
   required Uri? sourceUrl,
   required int maxResults,
   required DateTime now,
+  HistorySourceScope scope = HistorySourceScope.current,
 }) async {
+  final currentGroup = await storage.getGroupById(groupId);
   if (beforeMessageId <= 0 ||
       currentTurnId <= 0 ||
-      (await storage.getGroupById(groupId))?.isLocal != true) {
+      currentGroup?.isLocal != true) {
     return const ToolResult(
       toolName: _tool,
       status: ToolExecutionStatus.failure,
@@ -57,7 +80,7 @@ Future<ToolResult> readSavedWebSources({
     beforeTurnId: currentTurnId,
     limit: _maxCompletedTurns,
   );
-  final turns = <int>{};
+  final currentTurns = <int>{};
   final repository = ChatTurnRepository(storage);
   for (final row in completed) {
     final turn = await storage.getTurn(row.turnId);
@@ -67,15 +90,56 @@ Future<ToolResult> readSavedWebSources({
         turn.id! >= currentTurnId) {
       continue;
     }
-    turns.addAll(await repository.taskTurnIds(turn, limit: _maxLinkedTurns));
+    currentTurns
+        .addAll(await repository.taskTurnIds(turn, limit: _maxLinkedTurns));
   }
-  final events = await storage.recentWebFetchEvents(
-    groupId,
-    turnIds: turns,
-    from: now.subtract(_lookback),
-    through: now,
-    limit: _maxCandidates,
-  );
+  final from = now.subtract(_lookback);
+  final events = <ChatEvent>[
+    ...await storage.recentWebFetchEvents(
+      groupId,
+      turnIds: currentTurns,
+      from: from,
+      through: now,
+      limit: _maxCandidates,
+    ),
+  ];
+
+  final localGroupsById = <int, ChatGroup>{groupId: currentGroup!};
+  final verifiedForeignTurns = <int, Set<int>>{};
+  if (scope == HistorySourceScope.allLocal) {
+    final crossEvents = await storage.recentCrossGroupWebFetchEvents(
+      excludeGroupId: groupId,
+      from: from,
+      through: now,
+      limit: _maxCandidates,
+    );
+    if (crossEvents.isNotEmpty) {
+      for (final group in await storage.getAllGroups()) {
+        if (group.id != null && group.isLocal) {
+          localGroupsById[group.id!] = group;
+        }
+      }
+      final foreignGroupIds = {
+        for (final event in crossEvents)
+          if (localGroupsById.containsKey(event.groupId)) event.groupId,
+      };
+      for (final foreignGroupId in foreignGroupIds) {
+        verifiedForeignTurns[foreignGroupId] =
+            await _deliveredLocalTurnIds(storage, repository, foreignGroupId);
+      }
+      for (final event in crossEvents) {
+        final allowedTurns = verifiedForeignTurns[event.groupId];
+        if (allowedTurns != null && allowedTurns.contains(event.turnId)) {
+          events.add(event);
+        }
+      }
+      events.sort((a, b) {
+        final recent = b.createdAt.compareTo(a.createdAt);
+        return recent != 0 ? recent : (b.id ?? 0).compareTo(a.id ?? 0);
+      });
+    }
+  }
+
   final patterns = queries
       .map((query) =>
           RegExp(RegExp.escape(query), caseSensitive: false, unicode: true))
@@ -85,9 +149,13 @@ Future<ToolResult> readSavedWebSources({
   final sources = <Map<String, dynamic>>[];
   final limit = maxResults.clamp(1, 3);
   for (final event in events) {
-    if (event.groupId != groupId ||
-        !turns.contains(event.turnId) ||
-        event.eventType != ChatEventType.toolResult) {
+    final isCurrentGroup = event.groupId == groupId;
+    final allowed = isCurrentGroup
+        ? currentTurns.contains(event.turnId)
+        : scope == HistorySourceScope.allLocal &&
+            (verifiedForeignTurns[event.groupId]?.contains(event.turnId) ??
+                false);
+    if (!allowed || event.eventType != ChatEventType.toolResult) {
       continue;
     }
     final payload = event.payloadJson;
@@ -133,6 +201,14 @@ Future<ToolResult> readSavedWebSources({
     final excerpt = String.fromCharCodes(
         searchable.substring(start).runes.take(_maxExcerptRunes));
     seen.add(key);
+    final ownerGroup = localGroupsById[event.groupId];
+    final groupTitle = ownerGroup == null
+        ? null
+        : String.fromCharCodes(ownerGroup.title
+            .trim()
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .runes
+            .take(_maxGroupTitleRunes));
     sources.add({
       'url': url.toString(),
       'title': title,
@@ -140,6 +216,11 @@ Future<ToolResult> readSavedWebSources({
       'retrievedAt': event.createdAt.toUtc().toIso8601String(),
       'truncated': processed || start != 0 || excerpt.length < rawText.length,
       'sourceTurnId': event.turnId,
+      if (scope == HistorySourceScope.allLocal) ...{
+        'sourceGroupId': event.groupId,
+        if (groupTitle != null && groupTitle.isNotEmpty)
+          'sourceGroupTitle': groupTitle,
+      },
     });
     if (sources.length >= limit) break;
   }
@@ -147,6 +228,35 @@ Future<ToolResult> readSavedWebSources({
     toolName: _tool,
     status: ToolExecutionStatus.success,
     summary: sources.isEmpty ? '未找到可复用的网页来源' : '找到 ${sources.length} 项已读取的网页来源',
-    data: {'range': 'sources', 'sources': sources},
+    data: {
+      'range': 'sources',
+      if (scope == HistorySourceScope.allLocal) 'scope': scope.wireValue,
+      'sources': sources,
+    },
   );
+}
+
+/// Returns delivered completed turns (and their compaction ancestors) for a
+/// local conversation, ensuring abandoned or failed chains are excluded.
+Future<Set<int>> _deliveredLocalTurnIds(
+  LocalChatHistory storage,
+  ChatTurnRepository repository,
+  int groupId,
+) async {
+  final turns = await storage.getTurnsByGroup(groupId);
+  final delivered = <int>{};
+  for (final turn in turns) {
+    final id = turn.id;
+    if (id == null ||
+        turn.groupId != groupId ||
+        turn.status != ChatTurnStatus.completed) {
+      continue;
+    }
+    if (turn.userInput.trim().isEmpty ||
+        (turn.finalResponseText?.trim().isEmpty ?? true)) {
+      continue;
+    }
+    delivered.addAll(await repository.taskTurnIds(turn, limit: _maxLinkedTurns));
+  }
+  return delivered;
 }
