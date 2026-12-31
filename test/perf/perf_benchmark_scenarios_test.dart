@@ -139,6 +139,7 @@ void main() {
                       child: FinalResponseBlock(
                         title: 'Assistant',
                         text: text,
+                        markdownCacheKey: 'perf-stream-1',
                         isStreaming: true,
                       ),
                     );

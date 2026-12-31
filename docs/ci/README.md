@@ -146,7 +146,10 @@ python3 scripts/summarize_performance.py build/ci/diagnostics-export.jsonl
 
 ```bash
 python3 scripts/perf_benchmark.py dart-defines --scenario long_streaming
-python3 scripts/perf_benchmark.py validate build/perf/report.json
+python3 scripts/perf_benchmark.py extract build/perf/run.log --out-dir build/perf/reports \
+  --flutter-version 3.35.7 --product standard --device-model "$DEVICE_MODEL" \
+  --os-version "$OS_VERSION" --refresh-rate-hz 60 --thermal-condition nominal --power-condition battery
+python3 scripts/perf_benchmark.py validate build/perf/reports/long_streaming.json
 python3 scripts/compare_performance.py build/perf/baseline.json build/perf/candidate.json
 ```
 

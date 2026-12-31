@@ -267,6 +267,124 @@ class PerfBenchmarkTests(unittest.TestCase):
             self.assertNotIn("SECRET", stderr.getvalue())
             self.assertNotIn(str(folder), stderr.getvalue())
 
+    def test_extract_parses_logcat_lines_merges_env_and_writes_reports(self):
+        raw_payload = {
+            "schemaVersion": 1,
+            "scenario": "cold_start",
+            "fixtureVersion": "perf-fixture-v1",
+            "buildRevision": "",
+            "buildSource": "unknown",
+            "buildMode": "debug",
+            "platform": "android",
+            "warmupRuns": 1,
+            "collectedAtUtc": "2026-12-31T14:20:00.000Z",
+            "runs": [
+                {
+                    "runIndex": idx,
+                    "status": "passed",
+                    "traceFile": f"cold_start_run{idx}.timeline.json",
+                    "metrics": {
+                        "bootstrapFirstFrameMs": 100 + idx,
+                        "bootstrapComposerEditableMs": 200 + idx,
+                        "bootstrapReadyMs": 250 + idx,
+                    },
+                }
+                for idx in (1, 2, 3)
+            ],
+        }
+        log_text = "\n".join([
+            "12-31 22:20:00.100  1234  1255 I flutter : unrelated line",
+            f"12-31 22:20:01.200  1234  1255 I flutter : PERF_REPORT_JSON:{json.dumps(raw_payload)}",
+        ])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / "flutter.log"
+            out_dir = root / "out"
+            log_file.write_text(log_text, encoding="utf-8")
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = self.bench.main([
+                    "extract",
+                    str(log_file),
+                    "--out-dir",
+                    str(out_dir),
+                    "--flutter-version",
+                    "3.35.7",
+                    "--product",
+                    "standard",
+                    "--device-model",
+                    "sdk_gphone64_arm64 (emulator)",
+                    "--os-version",
+                    "Android 16 (API 36)",
+                    "--refresh-rate-hz",
+                    "60",
+                    "--thermal-condition",
+                    "emulator_host",
+                    "--power-condition",
+                    "emulator_ac",
+                    "--build-revision",
+                    "a" * 40,
+                    "--build-source",
+                    "dirty",
+                ])
+            self.assertEqual(code, 0, stderr.getvalue())
+            written = out_dir / "cold_start.json"
+            self.assertTrue(written.exists())
+            saved = json.loads(written.read_text(encoding="utf-8"))
+            self.assertEqual(saved["buildRevision"], "a" * 40)
+            self.assertEqual(saved["buildSource"], "dirty")
+            self.assertEqual(saved["failureCount"], 0)
+            summary = json.loads(stdout.getvalue())
+            self.assertEqual(summary["extractedScenarios"], ["cold_start"])
+            self.assertFalse(
+                summary["summaries"]["cold_start"]["baselineEligibility"]["eligible"]
+            )
+            self.assertIn(
+                "debug_build",
+                summary["summaries"]["cold_start"]["baselineEligibility"]["reasons"],
+            )
+
+    def test_extract_reassembles_chunked_android_logcat_payloads(self):
+        payload = sample_report(scenario="long_streaming", buildMode="debug", runs=[
+            {
+                "runIndex": idx,
+                "status": "passed",
+                "traceFile": f"long_streaming_run{idx}.timeline.json",
+                "metrics": {"projectionP95Ms": 1.2, "totalFrames": 120, "overBudgetBuildFrames": 0},
+                "frameSummary": {
+                    "budgetMs": 16.67,
+                    "totalFrames": 120,
+                    "overBudgetBuildFrames": 0,
+                    "buildMedianMs": 5.0,
+                    "buildP95Ms": 9.0,
+                    "rasterP95Ms": 2.0,
+                },
+            }
+            for idx in (1, 2, 3)
+        ])
+        encoded = json.dumps(payload)
+        chunks = [encoded[i:i + 120] for i in range(0, len(encoded), 120)]
+        log_text = "\n".join(
+            f"12-31 22:33:35.309 I/flutter (1234): PERF_REPORT_CHUNK:long_streaming:{idx}/{len(chunks)}:{part}"
+            for idx, part in enumerate(chunks, start=1)
+        )
+        extracted = self.bench.extract_reports_from_text(
+            log_text,
+            flutter_version="3.35.7",
+            product="standard",
+            device_model="sdk_gphone64_arm64 (emulator)",
+            os_version="Android 16 (API 36)",
+            refresh_rate_hz=60,
+            thermal_condition="emulator_host",
+            power_condition="emulator_ac",
+        )
+        self.assertEqual(list(extracted.keys()), ["long_streaming"])
+        _, summary = extracted["long_streaming"]
+        self.assertEqual(summary["execution"]["passedRuns"], 3)
+        self.assertEqual(len(summary["perRunFrames"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,7 +53,28 @@ void _emitScenarioReport({
     'collectedAtUtc': DateTime.now().toUtc().toIso8601String(),
     'runs': runs,
   };
-  debugPrint('PERF_REPORT_JSON:${jsonEncode(payload)}');
+  final encoded = jsonEncode(payload);
+  // Keep every logcat/os_log line well under Android's ~1 KiB truncation limit.
+  const chunkSize = 480;
+  final totalChunks = (encoded.length + chunkSize - 1) ~/ chunkSize;
+  for (var i = 0; i < totalChunks; i++) {
+    final start = i * chunkSize;
+    final end =
+        start + chunkSize > encoded.length ? encoded.length : start + chunkSize;
+    debugPrint(
+      'PERF_REPORT_CHUNK:$scenario:${i + 1}/$totalChunks:${encoded.substring(start, end)}',
+    );
+  }
+}
+
+Future<void> _pumpBounded(
+  WidgetTester tester, {
+  int frames = 6,
+  Duration step = const Duration(milliseconds: 50),
+}) async {
+  for (var i = 0; i < frames; i++) {
+    await tester.pump(step);
+  }
 }
 
 void main() {
@@ -148,6 +169,7 @@ void main() {
                     child: FinalResponseBlock(
                       title: 'Assistant',
                       text: text,
+                      markdownCacheKey: 'perf-stream-$attempt',
                       isStreaming: true,
                     ),
                   );
@@ -170,6 +192,8 @@ void main() {
         projectionSamples.add(watch.elapsedMicroseconds / 1000.0);
         await tester.pump(const Duration(milliseconds: 16));
       }
+      await _pumpBounded(tester,
+          frames: 3, step: const Duration(milliseconds: 30));
       frames.stop();
       final finalText = container
           .read(chatTimelineProjectionProvider)
@@ -230,7 +254,8 @@ void main() {
       );
       container.read(selectedMessagesNotifierProvider).setMessages(history);
       container.read(isInitializingProvider.notifier).state = false;
-      await tester.pumpAndSettle();
+      await _pumpBounded(tester,
+          frames: 8, step: const Duration(milliseconds: 50));
 
       final frames = PerfFrameCollector(refreshRateHz: 60)..start();
       final watch = Stopwatch()..start();
@@ -242,7 +267,8 @@ void main() {
         await tester.drag(find.byType(ChatMessageList), const Offset(0, -420));
         await tester.pump(const Duration(milliseconds: 50));
       }
-      await tester.pumpAndSettle();
+      await _pumpBounded(tester,
+          frames: 6, step: const Duration(milliseconds: 50));
       watch.stop();
       frames.stop();
 
@@ -295,10 +321,12 @@ void main() {
           cancelled += 1;
           await tester.pump(const Duration(milliseconds: 16));
         } else {
-          await tester.pumpAndSettle();
+          await _pumpBounded(tester,
+              frames: 8, step: const Duration(milliseconds: 50));
         }
         await tester.pumpWidget(const MaterialApp(home: Scaffold()));
-        await tester.pumpAndSettle();
+        await _pumpBounded(tester,
+            frames: 4, step: const Duration(milliseconds: 40));
         watch.stop();
         cycleSamples.add(watch.elapsedMicroseconds / 1000.0);
       }
@@ -390,5 +418,6 @@ void main() {
     }
     _emitScenarioReport(scenario: 'concurrent_switch', runs: runs);
     expect(runs, hasLength(3));
+    debugPrint('PERF_SUITE_DONE');
   });
 }

@@ -69,4 +69,4 @@ git diff --cached --check
 python3 scripts/lint_private_paths.py
 ```
 
-P0（P0-A、P0-B）、P1 离线基础设施（单调时钟迁移、五场景固定 fixture/manifest/构建参数注入/集成测试入口与离线断言）及 P2-A（环境可比性校验与比较器）均已实现并完成本地提交。P1 真机多轮实测、P2 阈值标定与门禁、P3 资源与日志成本对照待连接固定物理设备并取得授权后推进。没有查询或上传真实诊断，没有新的真机性能结论。
+P0（P0-A、P0-B）、P1 离线基础设施（单调时钟迁移、五场景固定 fixture/manifest/构建参数注入/分段提取/集成测试入口与离线断言）及 P2-A（环境可比性校验与比较器）均已实现并完成本地提交。已在 Android 16 模拟器（`sdk_gphone64_arm64`、Debug 模式）完成五场景端到端链路演练：5 项场景全部通过（WebView 开关关闭后残留为 0、并发切换零串话），`perf_benchmark.py extract/validate` 成功重组全部报告，`compare_performance.py` 按规则对 `debug`/`dirty` 模拟器报告返回 `incomparable`（退出码 2）。该演练仅验证采集/校验/比较链路与释放不变量，不计作真机性能基线。P1 物理真机多轮实测、P2 阈值标定与门禁、P3 资源与日志成本对照待接入固定物理设备并取得授权后推进。没有查询或上传真实诊断。
