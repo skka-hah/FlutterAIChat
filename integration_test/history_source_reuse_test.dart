@@ -42,6 +42,7 @@ const _title = '交付记录';
 const _body = '本批次的核对编号是 ORCHARD-73。';
 const _fetchCallId = 'first-fetch';
 const _reuseCallId = 'reuse-saved-source';
+const _crossReuseCallId = 'reuse-cross-chat-source';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -180,6 +181,61 @@ void main() {
     expect(model.requestCount, 4);
     expect(requests, [Uri.parse(_url)]);
 
+    // Verify cross-chat reuse (scope: all_local) from a second local group
+    // without issuing any new HTTP request.
+    final secondGroup = ChatGroup(title: '跨会话核对');
+    final secondGroupId = await database.insertGroup(secondGroup);
+    scope.read(currentGroupProvider.notifier).state =
+        secondGroup.copyWith(id: secondGroupId);
+    scope.read(currentSessionRuntimeConfigProvider.notifier).state =
+        runtime.copyWith(groupId: secondGroupId);
+    await controller.sendMessage('跨对话复用先前交付资料里的核对编号');
+    final crossTurns = await database.getTurnsByGroup(secondGroupId);
+    expect(crossTurns, hasLength(1));
+    final third = crossTurns.single;
+    expect(third.status, ChatTurnStatus.completed, reason: third.errorMessage);
+    final thirdEvents = await events.listEventsByTurn(third.id!);
+    final crossReused = ToolResult.fromJson(thirdEvents
+        .singleWhere((event) => event.eventType == ChatEventType.toolResult)
+        .payloadJson!);
+    expect(crossReused.toolName, 'search_chat_history');
+    expect(crossReused.status, ToolExecutionStatus.success,
+        reason: crossReused.errorMessage);
+    expect(crossReused.providerCallId, _crossReuseCallId);
+    expect(crossReused.data['range'], 'sources');
+    expect(crossReused.data['scope'], 'all_local');
+    final crossSource = (crossReused.data['sources'] as List).single as Map;
+    expect(crossSource['sourceGroupId'], groupId);
+    expect(crossSource['sourceGroupTitle'], '交付资料');
+    expect(crossSource['sourceTurnId'], first.id);
+    expect(crossSource['retrievedAt'],
+        fetched.createdAt.toUtc().toIso8601String());
+    expect(crossSource['url'], _url);
+    expect(crossSource['excerpt'], contains(_body));
+    expect(third.finalResponseText, '跨会话复用的网页显示核对编号是 ORCHARD-73。');
+    expect(model.requestCount, 6);
+    expect(requests, [Uri.parse(_url)]);
+
+    // Verify real Android SQLite v25 derived search index on device.
+    expect(await connection.getVersion(), DatabaseHelper.schemaVersion);
+    final searchHits = await database.searchBodies(
+      await database.getAllGroups(),
+      'orchard-73',
+    );
+    expect(searchHits.map((hit) => hit.group.id),
+        containsAll([groupId, secondGroupId]));
+    final searchPlan = await connection.rawQuery('''
+      EXPLAIN QUERY PLAN
+      SELECT s.message_id FROM message_search_index s
+      JOIN messages m ON m.id = s.message_id
+      WHERE s.group_id = ? AND instr(s.search_text, ?) > 0
+      ORDER BY s.timestamp DESC, s.message_id DESC
+    ''', [groupId, 'orchard-73']);
+    final searchPlanText =
+        searchPlan.map((row) => row['detail'].toString()).join(' | ');
+    expect(searchPlanText, contains('idx_message_search_group_time'));
+    expect(searchPlanText, isNot(contains('SCAN m')));
+
     (binding.reportData ??= {})['historySourceReuse'] = {'status': 'passed'};
     debugPrint('HISTORY_SOURCE_REUSE_PASSED');
   });
@@ -219,6 +275,23 @@ class _SourceReplayModel extends PersonalTaskFixtureModel {
         final id = RegExp(r'编号是 ([A-Z]+-\d+)').firstMatch(historical)?.group(1);
         expect(id, 'ORCHARD-73');
         return _answer('先前读取的网页显示核对编号是 $id。');
+      case 4:
+        expect(availableTools.map((tool) => tool.name),
+            contains('search_chat_history'));
+        return _call('search_chat_history', _crossReuseCallId, {
+          'range': 'sources',
+          'scope': 'all_local',
+          'query': 'ORCHARD-73',
+        });
+      case 5:
+        final crossHistorical = _outcome(carriers, _crossReuseCallId);
+        expect(crossHistorical,
+            contains('Previously fetched sources across local chats'));
+        expect(crossHistorical, contains('交付资料'));
+        final id =
+            RegExp(r'编号是 ([A-Z]+-\d+)').firstMatch(crossHistorical)?.group(1);
+        expect(id, 'ORCHARD-73');
+        return _answer('跨会话复用的网页显示核对编号是 $id。');
       default:
         fail('Unexpected planner request');
     }

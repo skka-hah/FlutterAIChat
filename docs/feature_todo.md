@@ -11,7 +11,7 @@
 | 语音 | 在[同机合成语音对照和模拟断线交接](investigations/2026-12-27-offline-speech.md)基础上，补测 iOS 飞行模式冷启动、真人口音、中英混读、长停顿和多轮听写。用真机复核耳机和蓝牙切换、来电中断、弱网重连后的末句、草稿选区与朗读。 |
 | 长期记忆 | 已支持手动管理和可选的自动整理。用真实辅助模型继续验证跨主题召回、偏好纠正和忽略记忆。 |
 | 模型协议 | 主规划、辅助文本和探测共用显式 `apiStyle` 的本机契约已验证。按[协议选择规则](architecture/provider-adapter-runtime-and-live-matrix.md)补齐 Anthropic 真实验证，保留 Chat Completions 默认推理强度与函数工具组合的反例。见[第二轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第二轮实施与验收)。 |
-| 长对话 | 已为 SQLite 新增可重建的正文检索索引（含可用的 FTS5 trigram 加速）与工具结果索引，作品目录跳过无作品会话，Web 按原始存储快照缓存已解码消息并按会话分桶。对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估单轮超长内容及真机分页慢帧。 |
+| 长对话 | 已为 SQLite 新增可重建的正文检索索引（含可用的 FTS5 trigram 加速）与工具结果索引，作品目录跳过无作品会话，Web 按原始存储快照缓存已解码消息并按会话分桶。已在小米 14（Android 16）实机验证现有库平滑升级至 v25、冷启 0 报错及 `EXPLAIN QUERY PLAN` 命中索引。对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估单轮超长内容及真机分页慢帧。 |
 | 可视化与小应用 | Android Standard 真机通过 5 项作品流式展示和 1 项小应用运行时用例。仍需复查加载闪烁、WebView 底部留白和 iOS 表现。见[真机验收入口](ci/README.md#手机小应用与交互图解验收)。 |
 | 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |
 | 聊天工具与待办展示 | 在真机复核写入和编辑结果默认收起，以及当前会话待办自动打开、编辑与收音时延后、手动收起和跨会话恢复。见[聊天交互规范](../.agents/skills/flutter-ui-design/references/chat-interaction-standard.md)。 |
@@ -29,12 +29,12 @@ React、Three.js、DSH Android OS Agent、Subagent、Personal Agent、Skill 和 
 | 周期个人任务 | 评估重复规则、时区变更和漏跑策略。当前每个计划触发一次，可在多个会话分别安排多条。 |
 | 精选 Skill | [首轮实施](superpowers/plans/2026-12-29-skill-catalog-pilot.md)已在 Android 真机通过独立目录与详情、搜索、安装、调用和停用。聊天可确认创建本地 Skill。真实模型的自然选用对照仍待完成。 |
 | 精选 MCP | [DeepWiki 首轮](superpowers/plans/2026-12-29-deep-wiki-mcp-pilot.md)已在 Android 真机通过正式入口、连接与断开、公开仓库查询和旧请求撤销。真实模型的自然选用仍待完成。 |
-| 小伴 | [统一交办](superpowers/specs/2026-12-30-personal-assistant-delegation.md)已在 Android、iOS、macOS 和 Web 的 Standard 助手会话支持交办、接续、文本/公开网页调研与性格管理。后续评估跨设备交付、日历等授权数据源和任务恢复后的操作体验。 |
+| 小伴 | [统一交办](superpowers/specs/2026-12-30-personal-assistant-delegation.md)已在 Android、iOS、macOS 和 Web 的 Standard 助手会话支持交办、接续、文本/公开网页调研与性格管理。Web Release 已在真实浏览器通过小伴入口创建主页、性格编辑保存及冷重载恢复验收。后续评估跨设备交付、日历等授权数据源和任务恢复后的操作体验。 |
 | 一次性个人任务 | [一次性任务复验](investigations/2026-12-30-new-feature-verification.md#个人任务直接排程和原对话执行)覆盖多会话、多项任务、直接排程、改期和原会话真实模型写回。小米 14 自然后台唤起、重启后执行窗口与通知点击仍待真机复核。 |
 | 模型能力探测与推荐 | [设置与无界面入口](superpowers/plans/2026-12-29-model-discovery-recommendation.md)共用 `TurnHarness`，已通过 OpenAI 和 Tavily 两档实测。待复测预算与费用，真机核对锁屏和终止进程后恢复草稿。 |
 | Labs Android OS Agent | 暂缓。验证范围保留在 [DSH 提案](superpowers/specs/2026-12-28-development-proposals.md#dsh-android-os-agent)与 [Labs 分阶段计划](superpowers/plans/2026-12-27-standard-labs-implementation-plan.md)。 |
 | 附件 | Android 纯扫描 PDF 已通过[真机 OCR 验收](investigations/2026-12-29-android-scanned-pdf.md)，覆盖中英识别、页数截断与受保护文件。iOS 已支持系统文件打开，独立分享扩展仍待评估。 |
-| 跨任务证据复用 | 同一会话默认复用已完成任务最近 30 天的网页节选（`scope: current`），显式指定 `scope: all_local` 可跨本地已完成会话复用并附来源会话与原读取时间，排除外部会话、未交付和已删除记录。Android [两轮验收](../integration_test/history_source_reuse_test.dart)确认同会话第二轮只读历史，底层 HTTP 总次数为 1；真实模型跨会话自发复用对照仍待补测。 |
+| 跨任务证据复用 | 同一会话默认复用已完成任务最近 30 天的网页节选（`scope: current`），显式指定 `scope: all_local` 可跨本地已完成会话复用并附来源会话与原读取时间，排除外部会话、未交付和已删除记录。小米 14 真机 [三轮验收](../integration_test/history_source_reuse_test.dart)已确认同会话复用与跨会话 `scope: all_local` 复用均只读历史、底层 HTTP 总次数保持为 1；真实模型跨会话自发复用对照仍待补测。 |
 | 小应用控件（低优先级） | 已评估现有共享 HTML 样式，当前控件继续使用宿主样式。Android [WebView 真机回归](../integration_test/artifact_controls_test.dart)覆盖按钮、互斥选项、数字框、下拉框、文本域及滑条，检查触区、边缘留白和窄屏换行。 |
 
 ## 已实现的能力
