@@ -10,6 +10,7 @@ Use the version in [.fvmrc](.fvmrc) (Flutter 3.35.7). When the active SDK differ
 flutter pub get --enforce-lockfile
 dart analyze analysis_options.yaml lib test integration_test scripts tool
 dart run tool/check_product_imports.dart
+python3 -B scripts/ci/test_health_report.py --check-baseline scripts/ci/test_health_baseline.json
 unset RUN_LIVE_SKILL_TEST
 flutter test --no-pub --exclude-tags live-headless-agent
 ```

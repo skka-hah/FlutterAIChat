@@ -354,5 +354,129 @@ class CliAndOutputTests(unittest.TestCase):
         self.assertIn('Runtime Execution Summary', stdout2.getvalue())
 
 
+class RatchetBaselineTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.test_dir = self.root / 'test'
+        self.test_dir.mkdir()
+        self.baseline_path = self.root / 'test_health_baseline.json'
+
+    def _write(self, rel_path: str, content: str) -> Path:
+        path = self.test_dir / rel_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+        return path
+
+    def test_update_and_check_baseline_passes_and_exempts_shared_fakes_and_annotated_delays(self):
+        self._write(
+            'testing/fakes/fake_base_llm.dart',
+            'class FakeBaseLLM extends BaseLLM {}\n',
+        )
+        self._write(
+            'services/legacy_test.dart',
+            '\n'.join([
+                'class _LegacyLlm extends BaseLLM {}',
+                'void main() {',
+                '  Future<void>.delayed(Duration.zero);',
+                '  // allow-real-delay: verifies real retry backoff timer',
+                '  Future<void>.delayed(const Duration(milliseconds: 5));',
+                '  Future.delayed(const Duration(milliseconds: 5)); // allow-real-delay: debounce',
+                '}',
+            ] + ['// filler'] * 10) + '\n',
+        )
+        self._write(
+            'golden/core_golden_test.dart',
+            "@Tags(['golden'])\nlibrary;\nvoid main() {}\n",
+        )
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = thr.main([
+                '--test-dir', str(self.test_dir),
+                '--max-lines', '10',
+                '--update-baseline', str(self.baseline_path),
+            ])
+        self.assertEqual(code, 0)
+
+        baseline = json.loads(self.baseline_path.read_text(encoding='utf-8'))
+        self.assertEqual(baseline['max_lines'], 10)
+        self.assertEqual(baseline['oversized_files'], {'test/services/legacy_test.dart': 17})
+        # test/testing/ fakes are canonical and excluded from duplicate test-double tracking.
+        self.assertEqual(baseline['test_doubles'], {'test/services/legacy_test.dart': {'BaseLLM': 1}})
+        # Only the 1 unexempted Future.delayed call is counted.
+        self.assertEqual(baseline['future_delayed'], {'test/services/legacy_test.dart': 1})
+
+        check_out = io.StringIO()
+        with redirect_stdout(check_out):
+            check_code = thr.main([
+                '--test-dir', str(self.test_dir),
+                '--check-baseline', str(self.baseline_path),
+            ])
+        self.assertEqual(check_code, 0)
+        self.assertIn('Test health guardrail passed', check_out.getvalue())
+
+    def test_check_baseline_blocks_new_debt_and_untagged_golden(self):
+        self._write('services/clean_test.dart', 'void main() {}\n')
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(
+                thr.main([
+                    '--test-dir', str(self.test_dir),
+                    '--max-lines', '10',
+                    '--update-baseline', str(self.baseline_path),
+                ]),
+                0,
+            )
+
+        # Introduce all 4 violation categories.
+        self._write(
+            'services/new_big_test.dart',
+            '\n'.join([
+                'class _DupStorage implements ChatStorage {}',
+                'void main() {',
+                '  // allow-real-delay:',
+                '  Future.delayed(Duration.zero);',
+                '}',
+            ] + ['// line'] * 8) + '\n',
+        )
+        self._write('golden/untagged_test.dart', 'void main() {}\n')
+
+        stats = thr.scan_test_dir(self.test_dir, max_lines=10, repo_root=self.root)
+        baseline = thr.load_baseline(self.baseline_path)
+        violations, _ = thr.check_baseline(stats, baseline)
+
+        self.assertEqual(len(violations), 4)
+        joined = '\n'.join(violations)
+        self.assertIn('[oversized] test/services/new_big_test.dart', joined)
+        self.assertIn('[test-double] test/services/new_big_test.dart', joined)
+        self.assertIn('[future-delayed] test/services/new_big_test.dart', joined)
+        self.assertIn('[golden-tag] test/golden/untagged_test.dart', joined)
+
+    def test_check_baseline_reports_ratchet_opportunities_when_legacy_debt_shrinks(self):
+        self._write(
+            'services/legacy_test.dart',
+            '\n'.join(['class _OldLlm extends BaseLLM {}'] + ['// line'] * 12) + '\n',
+        )
+        with redirect_stdout(io.StringIO()):
+            thr.main([
+                '--test-dir', str(self.test_dir),
+                '--max-lines', '10',
+                '--update-baseline', str(self.baseline_path),
+            ])
+
+        # Clean up the legacy file completely.
+        self._write('services/legacy_test.dart', 'void main() {}\n')
+        check_out = io.StringIO()
+        with redirect_stdout(check_out):
+            code = thr.main([
+                '--test-dir', str(self.test_dir),
+                '--check-baseline', str(self.baseline_path),
+            ])
+        self.assertEqual(code, 0)
+        self.assertIn('can be tightened via --update-baseline', check_out.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

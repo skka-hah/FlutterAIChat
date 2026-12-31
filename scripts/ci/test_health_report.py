@@ -1,9 +1,9 @@
-"""Generate test-suite health and timing observability reports.
+"""Generate test-suite health reports and enforce ratchet guardrails.
 
 Zero-dependency Python 3 script that combines static analysis of the Dart test
 tree with optional runtime metrics from ``flutter test --file-reporter json:...``.
-Always exits 0 on valid input so it can report trends in CI without blocking on
-legacy test debt.
+Reporting mode exits 0 on valid input; ``--check-baseline`` enforces non-regression
+ratchet guardrails against a committed JSON baseline so new test debt fails CI.
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ DEFAULT_MAX_LINES = 800
 DEFAULT_TOP_SLOW = 10
 MAX_OVERSIZED_LIST = 15
 MAX_DELAYED_FILES = 10
+BASELINE_SCHEMA_VERSION = 1
+SHARED_TESTING_PREFIX = 'test/testing/'
+GOLDEN_DIR_PREFIX = 'test/golden/'
 
 TRACKED_TEST_DOUBLE_BASES = (
     'BaseLLM',
@@ -71,6 +74,11 @@ _BASE_TYPE_PATTERNS = {
 }
 
 _FUTURE_DELAYED_RE = re.compile(r'\bFuture(?:\s*<[^>]+>)?\.delayed\b')
+_ALLOW_REAL_DELAY_RE = re.compile(r'//\s*allow-real-delay\s*:\s*\S')
+_GOLDEN_TAG_RE = re.compile(
+    r"""@Tags\s*\(\s*\[[^\]]*['"]golden['"][^\]]*\]\s*\)""",
+    re.MULTILINE,
+)
 
 
 def _strip_leading_dot_slashes(posix_path: str) -> str:
@@ -315,6 +323,27 @@ def parse_flutter_report(
     }
 
 
+def _count_unexempted_future_delayed(raw_text: str, stripped_code: str) -> int:
+    """Count Future.delayed calls not exempted by `// allow-real-delay: <reason>`."""
+    raw_lines = raw_text.splitlines()
+    code_lines = stripped_code.splitlines()
+    total = 0
+    for idx, code_line in enumerate(code_lines):
+        hits = len(_FUTURE_DELAYED_RE.findall(code_line))
+        if not hits:
+            continue
+        raw_line = raw_lines[idx] if idx < len(raw_lines) else ''
+        if _ALLOW_REAL_DELAY_RE.search(raw_line):
+            continue
+        prev_idx = idx - 1
+        while prev_idx >= 0 and not raw_lines[prev_idx].strip():
+            prev_idx -= 1
+        if prev_idx >= 0 and _ALLOW_REAL_DELAY_RE.search(raw_lines[prev_idx]):
+            continue
+        total += hits
+    return total
+
+
 def scan_test_dir(
     test_dir: Path,
     *,
@@ -338,14 +367,17 @@ def scan_test_dir(
     support_file_count = 0
     support_total_lines = 0
     oversized_all: list[dict] = []
+    oversized_files_map: dict[str, int] = {}
 
     double_counts: dict[str, int] = {base: 0 for base in TRACKED_TEST_DOUBLE_BASES}
     double_files: dict[str, set[str]] = {
         base: set() for base in TRACKED_TEST_DOUBLE_BASES
     }
+    test_doubles_by_file: dict[str, dict[str, int]] = {}
 
     delayed_total = 0
     delayed_by_file: dict[str, int] = defaultdict(int)
+    untagged_golden_files: list[str] = []
 
     for dart_file in sorted(resolved_dir.rglob('*.dart')):
         if not dart_file.is_file():
@@ -354,27 +386,39 @@ def scan_test_dir(
         text = dart_file.read_text(encoding='utf-8', errors='replace')
         line_count = len(text.splitlines())
 
-        if dart_file.name.endswith('_test.dart'):
+        is_test_file = dart_file.name.endswith('_test.dart')
+        if is_test_file:
             test_file_count += 1
             test_total_lines += line_count
             if line_count > max_lines:
                 oversized_all.append({'path': rel_path, 'lines': line_count})
+                oversized_files_map[rel_path] = line_count
         else:
             support_file_count += 1
             support_total_lines += line_count
 
         code = strip_dart_comments(text)
 
-        for match in _CLASS_HEADER_RE.finditer(code):
-            header = match.group(2)
-            if not _INHERITANCE_CLAUSE_RE.search(header):
-                continue
-            for base, pattern in _BASE_TYPE_PATTERNS.items():
-                if pattern.search(header):
-                    double_counts[base] += 1
-                    double_files[base].add(rel_path)
+        if is_test_file and rel_path.startswith(GOLDEN_DIR_PREFIX):
+            if not _GOLDEN_TAG_RE.search(code):
+                untagged_golden_files.append(rel_path)
 
-        delayed_hits = len(_FUTURE_DELAYED_RE.findall(code))
+        is_shared_testing = rel_path.startswith(SHARED_TESTING_PREFIX)
+        if not is_shared_testing:
+            file_double_counts: dict[str, int] = {}
+            for match in _CLASS_HEADER_RE.finditer(code):
+                header = match.group(2)
+                if not _INHERITANCE_CLAUSE_RE.search(header):
+                    continue
+                for base, pattern in _BASE_TYPE_PATTERNS.items():
+                    if pattern.search(header):
+                        double_counts[base] += 1
+                        double_files[base].add(rel_path)
+                        file_double_counts[base] = file_double_counts.get(base, 0) + 1
+            if file_double_counts:
+                test_doubles_by_file[rel_path] = dict(sorted(file_double_counts.items()))
+
+        delayed_hits = _count_unexempted_future_delayed(text, code)
         if delayed_hits:
             delayed_total += delayed_hits
             delayed_by_file[rel_path] += delayed_hits
@@ -406,13 +450,123 @@ def scan_test_dir(
         'support_total_lines': support_total_lines,
         'oversized_total_count': len(oversized_all),
         'oversized_files': oversized_all[:MAX_OVERSIZED_LIST],
+        'oversized_files_map': dict(sorted(oversized_files_map.items())),
         'duplicate_test_doubles': duplicate_test_doubles,
+        'test_doubles_by_file': dict(sorted(test_doubles_by_file.items())),
         'future_delayed': {
             'total_occurrences': delayed_total,
             'file_count': len(delayed_by_file),
             'top_files': delayed_top_files,
         },
+        'future_delayed_by_file': dict(sorted(delayed_by_file.items())),
+        'untagged_golden_files': sorted(untagged_golden_files),
     }
+
+
+def build_baseline(static_stats: dict) -> dict:
+    """Build a deterministic ratchet baseline payload from static health stats."""
+    return {
+        'schema_version': BASELINE_SCHEMA_VERSION,
+        'max_lines': static_stats['max_lines_threshold'],
+        'oversized_files': dict(sorted(static_stats['oversized_files_map'].items())),
+        'test_doubles': {
+            path: dict(sorted(counts.items()))
+            for path, counts in sorted(static_stats['test_doubles_by_file'].items())
+        },
+        'future_delayed': dict(sorted(static_stats['future_delayed_by_file'].items())),
+    }
+
+
+def load_baseline(path: Path) -> dict:
+    """Load and validate a committed test-health ratchet baseline JSON file."""
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError(f'Baseline must be a JSON object: {path}')
+    if data.get('schema_version') != BASELINE_SCHEMA_VERSION:
+        raise ValueError(
+            f'Unsupported baseline schema_version: {data.get("schema_version")!r}'
+        )
+    max_lines = data.get('max_lines')
+    if not isinstance(max_lines, int) or max_lines < 1:
+        raise ValueError(f'Invalid baseline max_lines: {max_lines!r}')
+    for key in ('oversized_files', 'test_doubles', 'future_delayed'):
+        if not isinstance(data.get(key), dict):
+            raise ValueError(f'Baseline missing mapping "{key}"')
+    return data
+
+
+def check_baseline(static_stats: dict, baseline: dict) -> tuple[list[str], int]:
+    """Check static test-suite health against a ratchet baseline.
+
+    Returns ``(violations, ratchet_opportunities)``. Any non-empty violations
+    list indicates a guardrail regression (new debt or grown legacy debt).
+    """
+    violations: list[str] = []
+    ratchet_opportunities = 0
+
+    max_lines = baseline['max_lines']
+    allowed_oversized: dict[str, int] = baseline['oversized_files']
+    current_oversized: dict[str, int] = static_stats['oversized_files_map']
+
+    for path, lines in sorted(current_oversized.items()):
+        if path not in allowed_oversized:
+            violations.append(
+                f'[oversized] {path}: {lines} lines exceeds limit {max_lines}. '
+                'Split by domain per docs/testing/README.md.'
+            )
+        elif lines > allowed_oversized[path]:
+            violations.append(
+                f'[oversized] {path}: grew to {lines} lines '
+                f'(baseline {allowed_oversized[path]}). Split instead of growing legacy file.'
+            )
+
+    for path, allowed_lines in allowed_oversized.items():
+        current_lines = current_oversized.get(path)
+        if current_lines is None or current_lines < allowed_lines:
+            ratchet_opportunities += 1
+
+    allowed_doubles: dict[str, dict[str, int]] = baseline['test_doubles']
+    current_doubles: dict[str, dict[str, int]] = static_stats['test_doubles_by_file']
+
+    for path, base_counts in sorted(current_doubles.items()):
+        allowed_for_file = allowed_doubles.get(path, {})
+        for base, count in sorted(base_counts.items()):
+            allowed = allowed_for_file.get(base, 0)
+            if count > allowed:
+                violations.append(
+                    f'[test-double] {path}: {count} {base} subclass(es) '
+                    f'(baseline {allowed}). Reuse shared fakes in test/testing/testing.dart.'
+                )
+
+    for path, allowed_for_file in allowed_doubles.items():
+        current_for_file = current_doubles.get(path, {})
+        for base, allowed in allowed_for_file.items():
+            if current_for_file.get(base, 0) < allowed:
+                ratchet_opportunities += 1
+
+    allowed_delayed: dict[str, int] = baseline['future_delayed']
+    current_delayed: dict[str, int] = static_stats['future_delayed_by_file']
+
+    for path, count in sorted(current_delayed.items()):
+        allowed = allowed_delayed.get(path, 0)
+        if count > allowed:
+            violations.append(
+                f'[future-delayed] {path}: {count} unexempted Future.delayed call(s) '
+                f'(baseline {allowed}). Use Completer/pumpEventQueue/listeners, '
+                'or annotate genuine timer tests with // allow-real-delay: <reason>.'
+            )
+
+    for path, allowed in allowed_delayed.items():
+        if current_delayed.get(path, 0) < allowed:
+            ratchet_opportunities += 1
+
+    for path in static_stats.get('untagged_golden_files', []):
+        violations.append(
+            f"[golden-tag] {path}: missing @Tags(['golden']). "
+            'Tag golden tests so Linux verify-dart and macOS verify-ios stay aligned.'
+        )
+
+    return violations, ratchet_opportunities
 
 
 def format_markdown(payload: dict) -> str:
@@ -633,6 +787,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help='Optional file path to write structured JSON report.',
     )
+    parser.add_argument(
+        '--check-baseline',
+        type=Path,
+        default=None,
+        help='Enforce ratchet guardrails against the given JSON baseline file.',
+    )
+    parser.add_argument(
+        '--update-baseline',
+        type=Path,
+        default=None,
+        help='Write an updated ratchet baseline JSON file from the current test tree.',
+    )
     return parser
 
 
@@ -647,18 +813,64 @@ def main(argv: list[str] | None = None) -> int:
     else:
         report_path = args.report or args.report_flag
 
+    if args.check_baseline is not None and args.update_baseline is not None:
+        parser.error('Pass either --check-baseline or --update-baseline, not both.')
     if args.max_lines < 1:
         parser.error('--max-lines must be >= 1')
     if args.top_slow < 1:
         parser.error('--top-slow must be >= 1')
 
     try:
+        effective_max_lines = args.max_lines
+        baseline_data: dict | None = None
+        if args.check_baseline is not None:
+            baseline_data = load_baseline(args.check_baseline)
+            effective_max_lines = baseline_data['max_lines']
+
         payload = build_report(
             test_dir=args.test_dir,
             report_path=report_path,
-            max_lines=args.max_lines,
+            max_lines=effective_max_lines,
             top_slow=args.top_slow,
         )
+
+        if args.update_baseline is not None:
+            baseline = build_baseline(payload['static'])
+            args.update_baseline.parent.mkdir(parents=True, exist_ok=True)
+            args.update_baseline.write_text(
+                json.dumps(baseline, indent=2, ensure_ascii=False) + '\n',
+                encoding='utf-8',
+            )
+            sys.stdout.write(
+                f'Updated test health baseline: {sanitize_path(args.update_baseline)} '
+                f'(oversized={len(baseline["oversized_files"])}, '
+                f'test_double_files={len(baseline["test_doubles"])}, '
+                f'future_delayed_files={len(baseline["future_delayed"])})\n'
+            )
+            return 0
+
+        if baseline_data is not None:
+            violations, opportunities = check_baseline(payload['static'], baseline_data)
+            if violations:
+                sys.stderr.write(
+                    f'Test health guardrail failed with {len(violations)} violation(s):\n'
+                )
+                for item in violations:
+                    sys.stderr.write(f'  - {item}\n')
+                return 1
+            msg = (
+                'Test health guardrail passed '
+                f'(oversized={payload["static"]["oversized_total_count"]}, '
+                f'future_delayed={payload["static"]["future_delayed"]["total_occurrences"]})'
+            )
+            if opportunities:
+                msg += (
+                    f'; {opportunities} baseline entry/entries can be tightened via '
+                    '--update-baseline'
+                )
+            sys.stdout.write(msg + '\n')
+            return 0
+
         markdown = format_markdown(payload)
         if args.markdown_out is not None:
             write_markdown_output(args.markdown_out, markdown)

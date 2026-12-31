@@ -152,17 +152,27 @@ Golden 测试用于守护高价值视觉呈现，必须遵守以下纪律以消�
 3. **体量与标签**：测试文件是否保持在目标体量内（`<= 600` 行，不向 `> 800` 行巨型文件继续追加），且按需标记了 [dart_test.yaml](../../dart_test.yaml) 中的标准标签？
 4. **关联验证完整**：若改动触及历史故障、协议适配器、产品导入边界或跨端宿主能力，是否已同步更新[历史回归清单](../ci/README.md#更新清单)并跑过对应层级的验收？
 
-### 测试健康度治理
+### 测试健康度治理与棘轮门禁（Ratchet Guardrail）
 
-[test_health_report.py](../../scripts/ci/test_health_report.py) 是零第三方依赖的 Python 3 可观测性脚本，用于量化并跟踪全仓测试套件的健康趋势（始终以退出码 `0` 结束，不因历史债阻断 CI，而是为持续治理提供客观依据）：
+[test_health_report.py](../../scripts/ci/test_health_report.py) 是零第三方依赖的 Python 3 工具，兼具**可观测报表**与**自动阻断新债的棘轮门禁**：
 
-- **静态指标**：测试文件数与总行数、超长文件排行（默认阈值 `> 800` 行，Top 15）、关键基类（`BaseLLM`、`ChatStorage`、`WebChatStorage`、`http.BaseClient` 及核心 Coordinator / Repository）的重复替身子类计数、`Future.delayed` 抖动信号热点。
+- **静态指标**：测试文件数与总行数、超长文件排行（默认阈值 `> 800` 行，Top 15）、`test/testing/` 之外的关键基类（`BaseLLM`、`ChatStorage`、`WebChatStorage`、`http.BaseClient` 及核心 Coordinator / Repository）重复替身子类计数、未豁免 `Future.delayed` 热点、以及 `test/golden/` 标签完整性。
+- **棘轮基线门禁（L0 硬阻断）**：受版本控制的 [test_health_baseline.json](../../scripts/ci/test_health_baseline.json) 锁定当前存量债上限，并在 [regression.yml](../../.github/workflows/regression.yml) 的 `verify-dart` 首个检查步骤中自动拦截 4 类退化：
+  1. 新增 `> 800` 行的测试文件，或既有超长文件继续超出基线行数；
+  2. 在 `test/testing/` 之外新增手写的核心测试替身子类；
+  3. 新增未带理由豁免的 `Future.delayed` / `Future<T>.delayed`（若确需测真实计时器，可在同行或前一行添加 `// allow-real-delay: <具体原因>` 显式豁免）；
+  4. `test/golden/` 下的 `*_test.dart` 漏加 `@Tags(['golden'])`。
 - **运行时指标**（传入 `--file-reporter json:...` 产物时）：总耗时、通过/跳过/失败统计、最慢套件 Top N 与最慢单测 Top N。
 - **路径安全**：所有输出路径均自动规范化为仓库相对 POSIX 路径，不泄露宿主机绝对路径。
 
 ```bash
-# 仅扫描静态测试健康度（本地快速巡检）
-python3 -B scripts/ci/test_health_report.py --test-dir test
+# 本地与 CI 必跑的棘轮门禁检查（< 1 秒）
+python3 -B scripts/ci/test_health_report.py \
+  --check-baseline scripts/ci/test_health_baseline.json
+
+# 清理存量债后，收紧棘轮基线（只允许往下压，禁止随手放宽）
+python3 -B scripts/ci/test_health_report.py \
+  --update-baseline scripts/ci/test_health_baseline.json
 
 # 结合完整离线测试 JSON 报告生成终端摘要、GitHub Step Summary 与 JSON 数据
 python3 -B scripts/ci/test_health_report.py build/ci/tests.json \

@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "max_lines": 800,
+  "oversized_files": {
+    "test/controllers/chat_controller_test.dart": 1182,
+    "test/integration/model_recommendation_headless_test.dart": 834,
+    "test/models/llm/configurable_http_llm_test.dart": 3739,
+    "test/models/llm/runtime/openai_responses_runtime_test.dart": 829,
+    "test/pages/chat_page_test.dart": 2444,
+    "test/pages/model_management_page_test.dart": 828,
+    "test/pages/provider_form_page_test.dart": 1471,
+    "test/pages/settings_page_test.dart": 1044,
+    "test/services/agent_planner_service_test.dart": 2899,
+    "test/services/chat_timeline_projection_service_test.dart": 2158,
+    "test/services/default_tool_adapters_test.dart": 1114,
+    "test/services/simulated_turn_projection_integration_test.dart": 3020,
+    "test/services/turn_harness/turn_harness_budgets_and_limits_test.dart": 1047,
+    "test/services/turn_harness/turn_harness_confirmation_and_resume_test.dart": 1017,
+    "test/services/turn_harness/turn_harness_context_and_transcript_test.dart": 1112,
+    "test/services/turn_harness/turn_harness_core_loop_test.dart": 1113,
+    "test/services/turn_harness/turn_harness_questions_and_followups_test.dart": 849,
+    "test/widgets/chat_blocks/chat_blocks_test.dart": 1063,
+    "test/widgets/chat_input_test.dart": 2802,
+    "test/widgets/chat_message_list_interaction_test.dart": 1088,
+    "test/widgets/chat_message_list_test.dart": 3707,
+    "test/widgets/chat_top_navigation_test.dart": 818,
+    "test/widgets/interaction/pending_decisions_test.dart": 857
+  },
+  "test_doubles": {
+    "test/controllers/agent_event_processor_test.dart": {
+      "ChatStorage": 1
+    },
+    "test/controllers/backend_ownership_test.dart": {
+      "ChatSendCoordinator": 1
+    },
+    "test/controllers/chat_controller_test.dart": {
+      "BaseLLM": 1,
+      "ChatEventRepository": 1,
+      "ChatSendCoordinator": 1,
+      "ChatSessionCoordinator": 1,
+      "ChatStorage": 1,
+      "ChatSummaryController": 2,
+      "ChatTurnRepository": 1
+    },
+    "test/controllers/chat_interaction_coordinator_test.dart": {
+      "ChatSendCoordinator": 1
+    },
+    "test/controllers/chat_send_coordinator/chat_send_coordinator_test_support.dart": {
+      "ChatTurnRepository": 1
+    },
+    "test/controllers/local_history_pagination_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/fixtures/personal_task_worker_fixture.dart": {
+      "BaseLLM": 1
+    },
+    "test/integration/model_recommendation_live_test.dart": {
+      "http.BaseClient": 2
+    },
+    "test/models/llm/configurable_http_llm_test.dart": {
+      "http.BaseClient": 1
+    },
+    "test/models/llm/runtime/anthropic_messages_runtime_test.dart": {
+      "http.BaseClient": 1
+    },
+    "test/models/llm/runtime/chat_completions_incremental_test.dart": {
+      "http.BaseClient": 1
+    },
+    "test/models/llm/runtime/http_json_protocol_runtime_test.dart": {
+      "http.BaseClient": 1
+    },
+    "test/models/llm/runtime/openai_responses_runtime_test.dart": {
+      "http.BaseClient": 1
+    },
+    "test/pages/artifact_library_page_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/pages/chat_page_startup_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/pages/chat_page_test.dart": {
+      "ChatSendCoordinator": 1,
+      "ChatSessionCoordinator": 2,
+      "ChatStorage": 1,
+      "ChatSummaryController": 1
+    },
+    "test/providers/chat_controller_tool_flow/chat_controller_tool_flow_test_support.dart": {
+      "ChatSendCoordinator": 1,
+      "ChatSessionCoordinator": 1,
+      "ChatSummaryController": 1
+    },
+    "test/providers/chat_dependency_providers_test.dart": {
+      "BaseLLM": 1,
+      "ChatStorage": 1
+    },
+    "test/repositories/interrupted_task_draft_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/repositories/pending_interaction_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/repositories/turn_event_reader_test.dart": {
+      "ChatEventRepository": 1,
+      "ChatStorage": 1
+    },
+    "test/services/agent_planner_service_test.dart": {
+      "BaseLLM": 5
+    },
+    "test/services/assistant_task_projection_integration_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/debug/debug_turn_inspector_projection_service_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/debug_turn_inspector_projection_service_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/default_tool_adapters_test.dart": {
+      "BaseLLM": 1,
+      "http.BaseClient": 3
+    },
+    "test/services/history_query_batch_test.dart": {
+      "ChatStorage": 1
+    },
+    "test/services/mcp/deep_wiki_mcp_client_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/memory/memory_session_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/planner_decision_regression_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/planner_iteration_test.dart": {
+      "ChatEventRepository": 1,
+      "ChatTurnRepository": 1
+    },
+    "test/services/session_context_service_active_turn_compaction_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/session_context_service_skills_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/session_summary_binding_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/simulated_turn_projection_integration_test.dart": {
+      "BaseLLM": 2
+    },
+    "test/services/summary_delivery_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/turn_harness/turn_harness_test_support.dart": {
+      "BaseLLM": 4,
+      "ChatEventRepository": 1,
+      "ChatStorage": 1,
+      "ChatTurnRepository": 1
+    },
+    "test/services/turn_harness_auto_compaction_restart_test.dart": {
+      "BaseLLM": 1
+    },
+    "test/services/workspace/workspace_runtime_service_test.dart": {
+      "ChatStorage": 1
+    },
+    "test/tools/handlers/guideline_concurrency_test.dart": {
+      "ChatStorage": 1
+    },
+    "test/widgets/chat_branch_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/widgets/chat_drawer_test.dart": {
+      "ChatSendCoordinator": 1,
+      "ChatSessionCoordinator": 1,
+      "ChatSummaryController": 1
+    },
+    "test/widgets/chat_history_window_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/widgets/chat_input_test.dart": {
+      "ChatSendCoordinator": 1,
+      "ChatSessionCoordinator": 1,
+      "ChatSummaryController": 1
+    },
+    "test/widgets/chat_message_actions_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/widgets/chat_message_list_interaction_test.dart": {
+      "ChatSendCoordinator": 1,
+      "ChatSessionCoordinator": 1,
+      "ChatSummaryController": 1
+    },
+    "test/widgets/conversation_files_sheet_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/widgets/task_notification_entry_test.dart": {
+      "WebChatStorage": 1
+    },
+    "test/widgets/turn_evidence_test.dart": {
+      "BaseLLM": 1
+    }
+  },
+  "future_delayed": {
+    "test/controllers/composer_voice_sync_controller_test.dart": 3,
+    "test/integration/chat_send_live/chat_send_live_cache_probe_test.dart": 1,
+    "test/integration/chat_send_live/chat_send_live_interrupt_test.dart": 2,
+    "test/integration/model_recommendation_headless_test.dart": 2,
+    "test/models/llm/configurable_http_llm_test.dart": 7,
+    "test/models/llm/runtime/chat_completions_incremental_test.dart": 1,
+    "test/pages/application_page_test.dart": 1,
+    "test/pages/artifact_library_page_test.dart": 1,
+    "test/pages/dsh_settings_test.dart": 1,
+    "test/pages/model_management_page_test.dart": 1,
+    "test/pages/webview_debug_page_test.dart": 2,
+    "test/services/agent_run_manager_test.dart": 1,
+    "test/services/artifact/artifact_timeline_read_test.dart": 3,
+    "test/services/assistant_stream_output_buffer_test.dart": 3,
+    "test/services/assistant_task_projection_integration_test.dart": 1,
+    "test/services/decision_tool_call_executor/decision_tool_call_executor_batching_test.dart": 3,
+    "test/services/decision_tool_call_executor/decision_tool_call_executor_checkpoints_and_steering_test.dart": 1,
+    "test/services/decision_tool_call_executor/decision_tool_call_executor_test_support.dart": 2,
+    "test/services/default_tool_adapters_test.dart": 1,
+    "test/services/dsh_session_backend_test.dart": 3,
+    "test/services/model_recommendation_controller_test.dart": 1,
+    "test/services/model_recommendation_web_test.dart": 2,
+    "test/services/personal_task_worker_test.dart": 1,
+    "test/services/simulated_turn_projection_integration_test.dart": 1,
+    "test/services/speech/aliyun_realtime_asr_client_test.dart": 8,
+    "test/services/speech/aliyun_speech_to_text_service_test.dart": 3,
+    "test/services/speech/apple_speech_to_text_service_test.dart": 1,
+    "test/services/speech/speech_output_test.dart": 3,
+    "test/theme/app_theme_controller_test.dart": 2,
+    "test/tools/default_tool_runtime_registry_test.dart": 1,
+    "test/tools/handlers/web_search_tool_handler_test.dart": 1,
+    "test/widgets/chat_branch_test.dart": 2,
+    "test/widgets/chat_drawer_test.dart": 1,
+    "test/widgets/chat_input_test.dart": 3,
+    "test/widgets/conversation_files_sheet_test.dart": 1,
+    "test/widgets/turn_evidence_test.dart": 2
+  }
+}

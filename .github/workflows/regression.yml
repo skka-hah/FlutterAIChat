@@ -102,6 +102,7 @@ jobs:
         id: paths
         run: |
           python3 scripts/lint_private_paths.py --all
+          python3 -B scripts/ci/test_health_report.py --check-baseline scripts/ci/test_health_baseline.json
           python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
       - name: Resolve locked dependencies
         id: lockfile

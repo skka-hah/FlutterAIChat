@@ -156,11 +156,29 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertTrue({'live-headless-agent', 'golden'}.issubset(excluded_tags),
                         f'Expected live-headless-agent and golden in excluded tags, got {excluded_tags}')
 
-        health_steps = [step for step in steps
-                        if isinstance(step, dict)
-                        and 'scripts/ci/test_health_report.py' in str(step.get('run', ''))]
-        self.assertEqual(len(health_steps), 1)
-        self.assertIn('--markdown-out "$GITHUB_STEP_SUMMARY"', health_steps[0]['run'])
+        baseline_steps = [
+            step for step in steps
+            if isinstance(step, dict)
+            and '--check-baseline scripts/ci/test_health_baseline.json'
+            in str(step.get('run', ''))
+        ]
+        self.assertEqual(
+            len(baseline_steps),
+            1,
+            'verify-dart must enforce the test health ratchet baseline once in L0 checks',
+        )
+        baseline_path = ROOT / 'scripts/ci/test_health_baseline.json'
+        self.assertTrue(baseline_path.is_file(), 'test_health_baseline.json must exist')
+        baseline_data = json.loads(baseline_path.read_text(encoding='utf-8'))
+        self.assertEqual(baseline_data.get('schema_version'), 1)
+
+        summary_steps = [
+            step for step in steps
+            if isinstance(step, dict)
+            and 'scripts/ci/test_health_report.py' in str(step.get('run', ''))
+            and '--markdown-out "$GITHUB_STEP_SUMMARY"' in str(step.get('run', ''))
+        ]
+        self.assertEqual(len(summary_steps), 1)
 
     def test_regression_verify_android_always_runs_standard_debug_and_gates_heavy_steps(self):
         job = self.regression['jobs']['verify-android']
