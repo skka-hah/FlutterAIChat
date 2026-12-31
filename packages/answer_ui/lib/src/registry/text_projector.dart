@@ -9,10 +9,12 @@ class UiTextProjector {
   const UiTextProjector({
     required this.catalog,
     this.parser = const UiStreamingParser(),
+    this.strings = const AnswerUiStrings.zh(),
   });
 
   final UiComponentCatalog catalog;
   final UiStreamingParser parser;
+  final AnswerUiStrings strings;
 
   String projectSource(String source, {AnswerUiPhotoResolver? media}) {
     final program = parser.parse(source, streaming: false);
@@ -23,7 +25,7 @@ class UiTextProjector {
       state: initialState,
       streaming: false,
     );
-    if (tree.root == null) return '这部分内容暂时无法显示';
+    if (tree.root == null) return strings.unavailableBlock;
     return projectNode(tree.root!, state: initialState, media: media);
   }
 
@@ -109,7 +111,7 @@ class UiTextProjector {
             final resolved = media?.resolvePhoto(id);
             if (caption.isNotEmpty) out.add(caption);
             if (resolved != null && resolved.sourceLabel.isNotEmpty) {
-              out.add('图片来源：${resolved.sourceLabel}');
+              out.add('${strings.photoSourcePrefix}${resolved.sourceLabel}');
             }
           case 'PhotoGallery':
             final photos = props['photos'];

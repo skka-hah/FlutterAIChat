@@ -19,6 +19,7 @@ import 'package:ai_chat/providers/pending_decision_providers.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/presentation/turn_presentation_policy.dart';
 import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
@@ -1118,8 +1119,11 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         message.isAssistant && message.payloadJson?['isFinalAnswer'] == true;
     await Clipboard.setData(ClipboardData(
       text: answer
-          ? readableAnswer(message.text,
-              mediaByLine: group?.isLocal == true ? const {} : null)
+          ? readableAnswer(
+              message.text,
+              mediaByLine: group?.isLocal == true ? const {} : null,
+              engine: ref.read(answerUiEngineProvider),
+            )
           : message.text,
     ));
     if (!mounted) return;

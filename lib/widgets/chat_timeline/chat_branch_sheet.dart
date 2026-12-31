@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../controllers/chat_branch_controller.dart';
+import '../../services/answer_ui/host_answer_ui_engine.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
@@ -20,12 +23,21 @@ Future<void> showChatBranchSheet(
   ChatBranchController controller,
   ChatBranchSource source,
 ) async {
+  final scope =
+      context.findAncestorWidgetOfExactType<UncontrolledProviderScope>();
+  final engine = scope != null
+      ? scope.container.read(answerUiEngineProvider)
+      : defaultHostAnswerUiEngine;
   final draft = await showAppBottomSheet<ChatBranchDraft>(
     context: context,
     mode: AppBottomSheetMode.adaptive,
     title: '新建对话分支',
     subtitle: '来自「${source.title}」',
-    body: _BranchPreview(controller: controller, source: source),
+    body: _BranchPreview(
+      controller: controller,
+      source: source,
+      engine: engine,
+    ),
   );
   if (draft == null || !context.mounted) return;
   final messenger = ScaffoldMessenger.of(context);
@@ -36,9 +48,14 @@ Future<void> showChatBranchSheet(
 }
 
 class _BranchPreview extends StatefulWidget {
-  const _BranchPreview({required this.controller, required this.source});
+  const _BranchPreview({
+    required this.controller,
+    required this.source,
+    required this.engine,
+  });
   final ChatBranchController controller;
   final ChatBranchSource source;
+  final AnswerUiEngine engine;
 
   @override
   State<_BranchPreview> createState() => _BranchPreviewState();
@@ -55,8 +72,11 @@ class _BranchPreviewState extends State<_BranchPreview> {
       '> $role\n${const LineSplitter().convert(body).map((line) => '> $line').join('\n')}';
 
   late final _questionBody = widget.source.question.trim();
-  late final _answerBody =
-      readableAnswer(widget.source.answer, mediaByLine: const {}).trim();
+  late final _answerBody = readableAnswer(
+    widget.source.answer,
+    mediaByLine: const {},
+    engine: widget.engine,
+  ).trim();
 
   @override
   void initState() {

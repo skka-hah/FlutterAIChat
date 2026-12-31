@@ -134,14 +134,15 @@ class AnswerMediaSyntax extends md.BlockSyntax {
 
 /// Returns only valid, closed references at their original zero-based lines.
 List<({int line, AnswerMediaReference reference})> parseAnswerMediaReferences(
-  String text,
-) {
+  String text, {
+  String answerUiFenceTag = 'ui',
+}) {
   if (!text.contains(answerMediaFence)) return const [];
   final document = md.Document(
     extensionSet: md.ExtensionSet.gitHubFlavored,
     blockSyntaxes: [
       const AnswerMediaSyntax(),
-      AnswerUiFenceSyntax(),
+      AnswerUiFenceSyntax(fenceTag: answerUiFenceTag),
       const MathBlockSyntax(),
     ],
   );

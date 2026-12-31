@@ -134,7 +134,7 @@ Widget _renderChecklist(
                         vertical: 3,
                       ),
                       child: Text(
-                        '$completedCount / $total 已完成',
+                        theme.strings.checklistProgress(completedCount, total),
                         style: theme.uiStyle(
                           12,
                           weight: FontWeight.w500,
@@ -214,7 +214,7 @@ class _ChecklistRow extends StatelessWidget {
     return UiPressable(
       borderRadius: BorderRadius.circular(theme.radiusSm),
       selected: done,
-      semanticLabel: '${item.label}，${done ? '已完成' : '未完成'}',
+      semanticLabel: theme.strings.checklistItemSemantic(item.label, done),
       onTap: onTap,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 46),
@@ -427,7 +427,7 @@ class _AccordionSection extends StatelessWidget {
       children: [
         UiPressable(
           borderRadius: BorderRadius.circular(theme.radiusSm),
-          semanticLabel: '${entry.title}，${expanded ? '已展开' : '已收起'}',
+          semanticLabel: theme.strings.accordionSemantic(entry.title, expanded),
           onTap: onToggle,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 46),
@@ -719,8 +719,10 @@ Widget _renderQuiz(
                                 Expanded(
                                   child: Text(
                                     isRight
-                                        ? '回答正确'
-                                        : '回答有误 · 正确答案：${optionLetter(answerIndex)}',
+                                        ? theme.strings.quizCorrect
+                                        : theme.strings.quizIncorrect(
+                                            optionLetter(answerIndex),
+                                          ),
                                     style: theme.uiStyle(
                                       13.5,
                                       weight: FontWeight.w600,
@@ -751,7 +753,7 @@ Widget _renderQuiz(
                         child: UiPressable(
                           pressedScale: 0.97,
                           borderRadius: BorderRadius.circular(theme.radiusMd),
-                          semanticLabel: '重做此题',
+                          semanticLabel: theme.strings.quizRetrySemantic,
                           onTap: () =>
                               ctx.session.writeLocal(element.path, null),
                           child: ConstrainedBox(
@@ -771,7 +773,7 @@ Widget _renderQuiz(
                                   ),
                                   SizedBox(width: theme.spacingXs + 2),
                                   Text(
-                                    '重做',
+                                    theme.strings.quizRetryLabel,
                                     style: theme.uiStyle(
                                       13.5,
                                       weight: FontWeight.w500,
@@ -857,7 +859,7 @@ class _QuizOptionRow extends StatelessWidget {
       enabled: !answered,
       borderRadius: radius,
       selected: isChosen,
-      semanticLabel: '选项 $letter：$text',
+      semanticLabel: theme.strings.quizOptionSemantic(letter, text),
       onTap: onTap,
       child: AnimatedContainer(
         duration: duration,
@@ -941,7 +943,11 @@ Widget _renderFlashcard(
 
   return UiPressable(
     borderRadius: radius,
-    semanticLabel: flipped ? '记忆卡背面：$back，点击翻回正面' : '记忆卡正面：$front，点击查看背面',
+    semanticLabel: theme.strings.flashcardSemantic(
+      flipped: flipped,
+      front: front,
+      back: back,
+    ),
     onTap: () => ctx.session.writeLocal(element.path, !flipped),
     child: AnimatedContainer(
       duration: duration,
@@ -963,7 +969,7 @@ Widget _renderFlashcard(
         child: flipped
             ? _FlashcardFace(
                 key: const ValueKey('back'),
-                badgeLabel: '解析 / 答案',
+                badgeLabel: theme.strings.flashcardBackBadge,
                 badgeBg: theme.positive.withValues(
                   alpha: theme.brightness == Brightness.dark ? 0.22 : 0.12,
                 ),
@@ -973,12 +979,12 @@ Widget _renderFlashcard(
                   textAlign: TextAlign.center,
                   style: theme.documentStyle(15, color: theme.textPrimary),
                 ),
-                caption: '点击翻回正面',
+                caption: theme.strings.flashcardFlipToFront,
                 theme: theme,
               )
             : _FlashcardFace(
                 key: const ValueKey('front'),
-                badgeLabel: '问题 / 概念',
+                badgeLabel: theme.strings.flashcardFrontBadge,
                 badgeBg: theme.surfaceSubtle,
                 badgeColor: theme.textSecondary,
                 body: Column(
@@ -996,7 +1002,7 @@ Widget _renderFlashcard(
                     if (hint != null) ...[
                       SizedBox(height: theme.spacingSm),
                       Text(
-                        '提示：$hint',
+                        '${theme.strings.flashcardHintPrefix}$hint',
                         textAlign: TextAlign.center,
                         style: theme.uiStyle(
                           13,
@@ -1006,7 +1012,7 @@ Widget _renderFlashcard(
                     ],
                   ],
                 ),
-                caption: '点击查看背面',
+                caption: theme.strings.flashcardFlipToBack,
                 theme: theme,
               ),
       ),
@@ -1604,7 +1610,7 @@ Widget _renderNumberInput(
         _StepperButton(
           icon: Icons.remove_rounded,
           enabled: canDecrement,
-          semanticLabel: '减少 $label',
+          semanticLabel: '${theme.strings.stepDecreasePrefix}$label',
           theme: theme,
           onTap: canDecrement ? () => applyDelta(-step) : null,
         ),
@@ -1628,7 +1634,7 @@ Widget _renderNumberInput(
         _StepperButton(
           icon: Icons.add_rounded,
           enabled: canIncrement,
-          semanticLabel: '增加 $label',
+          semanticLabel: '${theme.strings.stepIncreasePrefix}$label',
           theme: theme,
           onTap: canIncrement ? () => applyDelta(step) : null,
         ),
@@ -1826,7 +1832,9 @@ class _SelectControl extends StatelessWidget {
     final matched = _findMatchingOption(options, currentValue);
     final displayText = matched != null
         ? matched.$2
-        : (currentValue != null ? currentValue.toString() : '请选择');
+        : (currentValue != null
+            ? currentValue.toString()
+            : theme.strings.selectPlaceholder);
     final hasSelection = matched != null || currentValue != null;
     final radius = BorderRadius.circular(theme.radiusMd);
 
@@ -1837,7 +1845,8 @@ class _SelectControl extends StatelessWidget {
         child: UiPressable(
           enabled: options.isNotEmpty,
           borderRadius: radius,
-          semanticLabel: '$label，当前：$displayText',
+          semanticLabel:
+              '$label，${theme.strings.selectCurrentPrefix}$displayText',
           onTap: options.isNotEmpty
               ? () => unawaited(_openMenu(triggerContext))
               : null,

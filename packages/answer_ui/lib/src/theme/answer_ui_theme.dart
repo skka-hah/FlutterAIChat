@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../contract/answer_ui_core_types.dart';
+
 /// Semantic theme tokens for `packages/answer_ui`.
 ///
 /// Ships with a warm Claude/shadcn-inspired light default and a matching dark
@@ -42,6 +44,7 @@ class AnswerUiThemeData {
     this.documentFontFamily,
     this.codeFontFamily,
     this.fontFallback = const <String>[],
+    this.strings = const AnswerUiStrings.zh(),
   });
 
   /// Default warm neutral light palette (Claude + shadcn/ui benchmark).
@@ -139,6 +142,7 @@ class AnswerUiThemeData {
   final String? documentFontFamily;
   final String? codeFontFamily;
   final List<String> fontFallback;
+  final AnswerUiStrings strings;
 
   double spacing(String? token) => switch (token) {
         'none' => 0,
@@ -274,7 +278,8 @@ class AnswerUiThemeData {
         other.uiFontFamily == uiFontFamily &&
         other.documentFontFamily == documentFontFamily &&
         other.codeFontFamily == codeFontFamily &&
-        listEquals(other.fontFallback, fontFallback);
+        listEquals(other.fontFallback, fontFallback) &&
+        other.strings == strings;
   }
 
   @override
@@ -312,6 +317,7 @@ class AnswerUiThemeData {
         documentFontFamily,
         codeFontFamily,
         Object.hashAll(fontFallback),
+        strings,
       ]);
 }
 

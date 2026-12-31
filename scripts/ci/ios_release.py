@@ -47,7 +47,9 @@ def stage_sources(source, stage):
     """Keep private defaults, signing files, generated plugins and caches out of reach."""
     paths = subprocess.check_output([
         'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-        '.fvmrc', *INPUTS, EXAMPLE, 'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', FONT_LICENSE,
+        '.fvmrc', *INPUTS, EXAMPLE, 'lib/*.dart',
+        'packages/answer_ui/pubspec.yaml', 'packages/answer_ui/lib/*.dart',
+        'fonts/*.ttf', 'fonts/*.otf', FONT_LICENSE,
         *APPLICATION_ASSETS, *ASSISTANT_ASSETS,
         'scripts/apple_debug_assets.sh', 'ios/Podfile', 'ios/Flutter/AppFrameworkInfo.plist',
         'ios/Flutter/Debug.xcconfig', 'ios/Flutter/Release.xcconfig',

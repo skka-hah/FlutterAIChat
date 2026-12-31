@@ -263,7 +263,7 @@ Widget _renderBarChart(
     return _buildEmptyChartState(
       theme,
       title: title,
-      message: '暂无可展示的条形图数据',
+      message: theme.strings.emptyBarChart,
       icon: Icons.bar_chart_rounded,
     );
   }
@@ -296,9 +296,13 @@ Widget _renderBarChart(
     final point = data[i];
     final place = 1 + values.where((v) => v > point.value).length;
     if (point.value == high) {
-      return '${point.label} · 第 $place 名 · 最高值';
+      return theme.strings.barInsightHighest(point.label, place);
     }
-    return '${point.label} · 第 $place 名 · 比最高值少 ${amountText(high - point.value)}';
+    return theme.strings.barInsightBehind(
+      point.label,
+      place,
+      amountText(high - point.value),
+    );
   }
 
   Widget buildBarTrack(double value, bool active, {required bool inCard}) {
@@ -544,7 +548,7 @@ Widget _renderLineChart(
     return _buildEmptyChartState(
       theme,
       title: title,
-      message: '暂无可展示的趋势图数据',
+      message: theme.strings.emptyLineChart,
       icon: Icons.show_chart_rounded,
     );
   }
@@ -566,8 +570,9 @@ Widget _renderLineChart(
 
   String amountText(double v) => formatUiValue(v, unit: unit);
   String pointLabel(int i) => '${data[i].label} · ${amountText(data[i].value)}';
-  final baselineLabel =
-      baseline != null ? '基准 ${amountText(baseline)}' : null;
+  final baselineLabel = baseline != null
+      ? '${theme.strings.baselinePrefix}${amountText(baseline)}'
+      : null;
 
   const horizontalPad = 10.0;
 
@@ -731,7 +736,9 @@ Widget _renderLineChart(
         ),
         SizedBox(height: theme.spacingMd),
         Semantics(
-          label: title.isNotEmpty ? title : '趋势折线图',
+          label: title.isNotEmpty
+              ? title
+              : theme.strings.lineChartSemanticFallback,
           value: pointLabel(selectedIndex),
           increasedValue: selectedIndex + 1 < data.length
               ? pointLabel(selectedIndex + 1)
@@ -1039,7 +1046,7 @@ Widget _renderDonutChart(
     return _buildEmptyChartState(
       theme,
       title: title,
-      message: '暂无有效的占比数据',
+      message: theme.strings.emptyDonutChart,
       icon: Icons.donut_large_rounded,
     );
   }
@@ -1118,7 +1125,11 @@ Widget _renderDonutChart(
       borderRadius: rowRadius,
       tintColor: sliceColor,
       selected: active,
-      semanticLabel: '${item.label}，$formattedValue，占比 $formattedShare',
+      semanticLabel: theme.strings.donutLegendSemantic(
+        item.label,
+        formattedValue,
+        formattedShare,
+      ),
       onTap: () => ctx.session.writeLocal(element.path, i),
       child: AnimatedContainer(
         duration: motion,
@@ -1378,7 +1389,7 @@ Widget _renderTimeline(
     return _buildEmptyChartState(
       theme,
       title: '',
-      message: '暂无时间线节点',
+      message: theme.strings.emptyTimeline,
       icon: Icons.timeline_rounded,
     );
   }
@@ -1580,7 +1591,7 @@ Widget _renderFlowchart(
     return _buildEmptyChartState(
       theme,
       title: '',
-      message: '暂无流程图步骤',
+      message: theme.strings.emptyFlowchart,
       icon: Icons.account_tree_outlined,
     );
   }
@@ -1694,7 +1705,7 @@ Widget _renderFlowchart(
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '同时进行',
+                            theme.strings.parallelStageLabel,
                             style: theme.uiStyle(
                               12,
                               weight: FontWeight.w500,

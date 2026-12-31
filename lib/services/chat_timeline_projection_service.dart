@@ -12,6 +12,7 @@ import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/skill/skill_read_receipt.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/services/artifact/artifact_search_photos.dart';
 import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
@@ -20,6 +21,7 @@ import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
 import 'package:ai_chat/services/presentation/answer_media_projector.dart';
 import 'package:ai_chat/services/tool_presentation_block_projector.dart';
+import 'package:answer_ui/answer_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 /// A projection for a single message-list revision. Only live output is
@@ -37,18 +39,21 @@ class ChatTimelineProjectionService {
     ArtifactTurnResolver? artifactTurnResolver,
     ToolPresentationBlockProjector? toolBlockProjector,
     ChatTimelineOrderAnchorStore? orderAnchorStore,
+    AnswerUiEngine? answerUiEngine,
   })  : _blockBuilder = blockBuilder ?? ChatBlockBuilder(),
         _artifactTurnResolver = artifactTurnResolver,
         _runtimeArtifactPreviewParser = const RuntimeArtifactPreviewParser(),
         _toolBlockProjector =
             toolBlockProjector ?? const ToolPresentationBlockProjector(),
-        _orderAnchorStore = orderAnchorStore ?? ChatTimelineOrderAnchorStore();
+        _orderAnchorStore = orderAnchorStore ?? ChatTimelineOrderAnchorStore(),
+        _answerUiEngine = answerUiEngine ?? defaultHostAnswerUiEngine;
 
   final ChatBlockBuilder _blockBuilder;
   final ArtifactTurnResolver? _artifactTurnResolver;
   final RuntimeArtifactPreviewParser _runtimeArtifactPreviewParser;
   final ToolPresentationBlockProjector _toolBlockProjector;
   final ChatTimelineOrderAnchorStore _orderAnchorStore;
+  final AnswerUiEngine _answerUiEngine;
   int? _anchorGroupId;
 
   /// Project a standalone snapshot without retaining the caller's messages.
@@ -105,7 +110,10 @@ class ChatTimelineProjectionService {
     );
     final answerMedia = allowAnswerMedia && groupId != null
         ? AnswerMediaProjector(
-            messages: messages, artifactBlocks: artifactBlocks)
+            messages: messages,
+            artifactBlocks: artifactBlocks,
+            answerUiEngine: _answerUiEngine,
+          )
         : null;
     final answerBlocks = answerMedia?.projectSaved(blocks) ?? blocks;
     final standaloneArtifacts = answerMedia == null

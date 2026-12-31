@@ -22,6 +22,7 @@ import 'package:ai_chat/services/artifact/artifact_theme_token_mapper.dart';
 import 'package:ai_chat/services/artifact/artifact_turn_resolver.dart';
 import 'package:ai_chat/services/active_turn_status_resolver.dart';
 import 'package:ai_chat/services/chat_service.dart';
+import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
 import 'package:ai_chat/services/chat_timeline_projection_service.dart';
 import 'package:ai_chat/services/chat_timeline_order_anchor_store.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
@@ -341,6 +342,7 @@ ChatTimelineProjectionService _timelineService(Ref ref,
       registry: ref.watch(toolUiRendererRegistryProvider),
     ),
     orderAnchorStore: order,
+    answerUiEngine: ref.watch(answerUiEngineProvider),
   );
 }
 

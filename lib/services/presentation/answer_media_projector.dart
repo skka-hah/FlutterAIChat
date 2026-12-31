@@ -15,11 +15,14 @@ class AnswerMediaProjector {
   AnswerMediaProjector({
     required List<ChatMessage> messages,
     required List<AssistantTurnBlock> artifactBlocks,
+    AnswerUiEngine? answerUiEngine,
   })  : _messages = messages,
-        _artifactBlocks = artifactBlocks;
+        _artifactBlocks = artifactBlocks,
+        _answerUiEngine = answerUiEngine ?? defaultHostAnswerUiEngine;
 
   final List<ChatMessage> _messages;
   final List<AssistantTurnBlock> _artifactBlocks;
+  final AnswerUiEngine _answerUiEngine;
   final _savedClaims = <int>{};
   final _photosByMessage = <int, List<(String, ResolvedAnswerPhoto)>>{};
 
@@ -85,11 +88,11 @@ class AnswerMediaProjector {
     ];
   }
 
-  static bool _mayContainMedia(AssistantTurnBlock block) {
+  bool _mayContainMedia(AssistantTurnBlock block) {
     final text = block.text;
     if (text == null) return false;
     return text.contains(answerMediaFence) ||
-        defaultHostAnswerUiEngine.mayContainBlock(text);
+        _answerUiEngine.mayContainBlock(text);
   }
 
   Map<int, List<ChatMessage>> _indexReceipts() {
@@ -136,8 +139,11 @@ class AnswerMediaProjector {
     final candidates = _receiptsByTurn[attempt];
     if (candidates == null) return block;
     final text = block.text!;
-    final references = parseAnswerMediaReferences(text);
-    final hasAnswerUi = defaultHostAnswerUiEngine.mayContainBlock(text);
+    final references = parseAnswerMediaReferences(
+      text,
+      answerUiFenceTag: _answerUiEngine.fenceTag,
+    );
+    final hasAnswerUi = _answerUiEngine.mayContainBlock(text);
     if (references.isEmpty && !hasAnswerUi) return block;
     final earlier = candidates.where((receipt) => source == null
         ? !receipt.timestamp.isAfter(block.createdAt)
@@ -169,7 +175,10 @@ class AnswerMediaProjector {
     final resolvedById = <String, ResolvedAnswerMedia>{};
     if (hasAnswerUi) {
       resolvedById.addAll(photos);
-      final embeddedVizIds = _extractEmbeddedVisualizationIds(text);
+      final embeddedVizIds = _extractEmbeddedVisualizationIds(
+        text,
+        fenceTag: _answerUiEngine.fenceTag,
+      );
       for (final id in embeddedVizIds) {
         final matches = visuals[id];
         if (matches == null || matches.length != 1) continue;
@@ -240,12 +249,15 @@ class AnswerMediaProjector {
   /// Extracts artifact IDs explicitly embedded via `EmbedVisualization("id")`
   /// reachable from the root of top-level Answer UI fences so only actually
   /// rendered visualizations are claimed from standalone timeline rows.
-  static Set<String> _extractEmbeddedVisualizationIds(String markdown) {
+  static Set<String> _extractEmbeddedVisualizationIds(
+    String markdown, {
+    String fenceTag = 'ui',
+  }) {
     final ids = <String>{};
     final doc = md.Document(
       extensionSet: md.ExtensionSet.gitHubFlavored,
       blockSyntaxes: [
-        AnswerUiFenceSyntax(fenceTag: defaultHostAnswerUiEngine.fenceTag),
+        AnswerUiFenceSyntax(fenceTag: fenceTag),
       ],
     );
     const parser = UiStreamingParser();

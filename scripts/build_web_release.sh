@@ -38,7 +38,8 @@ if any(item.parent != assistant_dir or os.fsencode(item) not in tracked_assistan
 sources = subprocess.check_output([
     'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
     '.fvmrc', 'pubspec.yaml', 'pubspec.lock', policy['exampleDefaults'],
-    'lib/*.dart', 'fonts/*.ttf', 'fonts/*.otf', policy['fontLicense'],
+    'lib/*.dart', 'packages/answer_ui/pubspec.yaml', 'packages/answer_ui/lib/*.dart',
+    'fonts/*.ttf', 'fonts/*.otf', policy['fontLicense'],
     'web/index.html', 'web/manifest.json', 'web/favicon.png', 'web/icons/*.png',
 ])
 staged_paths = [Path(os.fsdecode(raw)) for raw in sources.split(b'\0') if raw]

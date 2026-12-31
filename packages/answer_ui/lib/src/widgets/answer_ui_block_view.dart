@@ -109,7 +109,7 @@ class _AnswerUiBlockViewState extends State<AnswerUiBlockView> {
                     ),
                     SizedBox(width: theme.spacingSm),
                     Text(
-                      '正在构建界面…',
+                      theme.strings.buildingBlock,
                       style: theme.uiStyle(13, color: theme.textSecondary),
                     ),
                   ],
@@ -118,8 +118,10 @@ class _AnswerUiBlockViewState extends State<AnswerUiBlockView> {
             );
           }
           // Completed block that failed to produce any valid root node.
-          final fallback = UiTextProjector(catalog: widget.catalog)
-              .projectSource(widget.source, media: widget.host.media);
+          final fallback = UiTextProjector(
+            catalog: widget.catalog,
+            strings: theme.strings,
+          ).projectSource(widget.source, media: widget.host.media);
           return Padding(
             padding: EdgeInsets.symmetric(vertical: theme.spacingXs),
             child: Text(

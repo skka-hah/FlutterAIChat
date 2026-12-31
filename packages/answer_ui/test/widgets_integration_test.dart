@@ -195,5 +195,61 @@ root = Stack([
         expect(find.text('背面解析'), findsOneWidget);
       },
     );
+
+    testWidgets('supports English AnswerUiStrings preset without Chinese copy leaks',
+        (tester) async {
+      final engine = DefaultAnswerUiEngine();
+      const source = r'''
+root = Stack([
+  Checklist([["Passport", "Check expiry", true], ["Umbrella"]], "Packing"),
+  Flashcard("Front term", "Back answer", "Short hint")
+])
+''';
+      final enTheme = AnswerUiThemeData(
+        brightness: Brightness.light,
+        paper: AnswerUiThemeData.light().paper,
+        surfaceSubtle: AnswerUiThemeData.light().surfaceSubtle,
+        surfaceMuted: AnswerUiThemeData.light().surfaceMuted,
+        textPrimary: AnswerUiThemeData.light().textPrimary,
+        textSecondary: AnswerUiThemeData.light().textSecondary,
+        textTertiary: AnswerUiThemeData.light().textTertiary,
+        textInverse: AnswerUiThemeData.light().textInverse,
+        border: AnswerUiThemeData.light().border,
+        subtleBorder: AnswerUiThemeData.light().subtleBorder,
+        accent: AnswerUiThemeData.light().accent,
+        positive: AnswerUiThemeData.light().positive,
+        warning: AnswerUiThemeData.light().warning,
+        danger: AnswerUiThemeData.light().danger,
+        info: AnswerUiThemeData.light().info,
+        chartPalette: AnswerUiThemeData.light().chartPalette,
+        chartGrid: AnswerUiThemeData.light().chartGrid,
+        chartAxis: AnswerUiThemeData.light().chartAxis,
+        strings: const AnswerUiStrings.en(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AnswerUiTheme(
+                data: enTheme,
+                child: engine.buildBlock(
+                  blockKey: 'en-strings',
+                  source: source,
+                  streaming: false,
+                  host: const AnswerUiHostServices(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 / 2 done'), findsOneWidget);
+      expect(find.text('Prompt'), findsOneWidget);
+      expect(find.text('Hint: Short hint'), findsOneWidget);
+      expect(find.text('Tap to reveal answer'), findsOneWidget);
+    });
   });
 }
