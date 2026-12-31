@@ -12,6 +12,7 @@ import 'package:ai_chat/widgets/animations/action_mark.dart';
 import 'package:ai_chat/widgets/animations/tool_action_glyph.dart';
 import 'package:ai_chat/widgets/chat_blocks/operation_elapsed.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Shared primary running-status surface used by both inline and floating hosts.
 class UnifiedTurnStatusBar extends StatelessWidget {
@@ -43,6 +44,8 @@ class UnifiedTurnStatusBar extends StatelessWidget {
         key: ValueKey((status.turnId, status.startedAt)),
         application: status.toolName == 'create_application',
         lastProgressAt: status.lastProgressAt,
+        startedAt: status.startedAt,
+        applicationProgress: status.applicationProgress,
       );
     }
     final colors = Theme.of(context).extension<AppThemeSpec>()!;
@@ -78,9 +81,9 @@ class UnifiedTurnStatusBar extends StatelessWidget {
           Icon(
               switch (status.phase) {
                 ActiveTurnStatusPhase.awaitingConfirmation =>
-                  Icons.pause_circle_outline_rounded,
-                ActiveTurnStatusPhase.queued => Icons.schedule_rounded,
-                _ => Icons.info_outline_rounded,
+                  LucideIcons.circlePause,
+                ActiveTurnStatusPhase.queued => LucideIcons.clock,
+                _ => LucideIcons.info,
               },
               size: 18,
               color: colors.secondaryText),

@@ -1,3 +1,5 @@
+import '../artifact/application_authoring_progress.dart';
+
 /// Coarse single-line phase shown in the primary running status surface.
 enum ActiveTurnStatusPhase {
   idle,
@@ -35,6 +37,7 @@ class ActiveTurnStatusPresentation {
     this.startedAt,
     this.receivedCharacters,
     this.lastProgressAt,
+    this.applicationProgress,
   });
 
   /// Coarse lifecycle stage currently visible to the user.
@@ -61,6 +64,9 @@ class ActiveTurnStatusPresentation {
   /// Last nonempty content delta, never a heartbeat or view rebuild.
   final DateTime? lastProgressAt;
 
+  /// Incremental metadata extracted while streaming `create_application`.
+  final ApplicationAuthoringProgress? applicationProgress;
+
   /// Formal source category that produced this presentation.
   final ActiveTurnStatusSourceKind sourceKind;
 
@@ -79,6 +85,7 @@ class ActiveTurnStatusPresentation {
       startedAt == other.startedAt &&
       receivedCharacters == other.receivedCharacters &&
       lastProgressAt == other.lastProgressAt &&
+      applicationProgress == other.applicationProgress &&
       sourceKind == other.sourceKind &&
       allowFloating == other.allowFloating;
 
@@ -92,6 +99,7 @@ class ActiveTurnStatusPresentation {
         startedAt,
         receivedCharacters,
         lastProgressAt,
+        applicationProgress,
         sourceKind,
         allowFloating,
       );

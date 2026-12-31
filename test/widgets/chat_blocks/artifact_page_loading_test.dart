@@ -1,13 +1,27 @@
 import 'dart:typed_data';
 
+import 'package:ai_chat/models/artifact/application_authoring_progress.dart';
+import 'package:ai_chat/models/artifact/application_display.dart';
+import 'package:ai_chat/models/artifact/application_runtime.dart';
+import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
+import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
+import 'package:ai_chat/models/llm/streaming_message_event.dart';
+import 'package:ai_chat/providers/chat_send_state_providers.dart';
+import 'package:ai_chat/services/active_turn_status_resolver.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/chat_blocks/artifact_authoring_loading.dart';
 import 'package:ai_chat/widgets/chat_blocks/artifact_page_loading.dart';
+import 'package:ai_chat/widgets/chat_blocks/unified_turn_status_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const illustration = ValueKey('loading-art');
+
+  tearDown(() {
+    ArtifactAuthoringLoading.debugResetSpriteCache();
+  });
 
   Widget scene({
     required ThemeData theme,
@@ -148,5 +162,214 @@ void main() {
         .pumpWidget(scene(theme: AppTheme.light(), height: 180, scale: 2));
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byKey(illustration)).height, 180);
+  });
+
+  testWidgets(
+      'pre-baked frosted-code sprite is baked once per theme and reused '
+      'across animation frames', (tester) async {
+    ArtifactAuthoringLoading.debugResetSpriteCache();
+    expect(ArtifactAuthoringLoading.debugSpriteBakeCount, 0);
+
+    await tester.pumpWidget(scene(theme: AppTheme.light()));
+    expect(ArtifactAuthoringLoading.debugSpriteBakeCount, 1);
+
+    // Advance across multiple animation frames — sprite must be reused with
+    // zero additional bakes.
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+    expect(ArtifactAuthoringLoading.debugSpriteBakeCount, 1);
+
+    // Switching to dark theme bakes a new dark palette sprite once even across
+    // AnimatedTheme transition frames.
+    await tester.pumpWidget(scene(theme: AppTheme.dark()));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(ArtifactAuthoringLoading.debugSpriteBakeCount, 2);
+
+    // Switching back to light theme hits the bounded LRU cache.
+    await tester.pumpWidget(scene(theme: AppTheme.light()));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(ArtifactAuthoringLoading.debugSpriteBakeCount, 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'application authoring progress renders title, mode badge, modules, '
+      'size and background hint cleanly at 280px and 2x textScale',
+      (tester) async {
+    final now = DateTime.now();
+    const progress = ApplicationAuthoringProgress(
+      title: '星际方块',
+      description: '霓虹 3D 物理积木沙盒',
+      runtime: ApplicationRuntime.reactThree180,
+      displayMode: ApplicationDisplayMode.immersive,
+      orientation: ApplicationOrientation.landscape,
+      modules: [
+        ApplicationAuthoringModuleProgress(
+          name: 'engine/scene.js',
+          receivedCharacters: 3200,
+          completed: true,
+        ),
+        ApplicationAuthoringModuleProgress(
+          name: 'components/Hud.jsx',
+          receivedCharacters: 4301,
+          completed: false,
+        ),
+      ],
+      isWritingSource: false,
+      totalCharacters: 14541,
+    );
+
+    Widget buildAppLoading({
+      required DateTime startedAt,
+      required DateTime lastProgressAt,
+      double scale = 2.0,
+      ApplicationAuthoringProgress appProgress = progress,
+    }) =>
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: SizedBox(
+                  width: 280,
+                  child: ArtifactAuthoringLoading(
+                    application: true,
+                    startedAt: startedAt,
+                    lastProgressAt: lastProgressAt,
+                    applicationProgress: appProgress,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    final semantics = tester.ensureSemantics();
+    // >= 10s elapsed triggers the calm background-switch reassurance hint.
+    await tester.pumpWidget(buildAppLoading(
+      startedAt: now.subtract(const Duration(seconds: 12)),
+      lastProgressAt: now,
+    ));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('正在构建 · 星际方块'), findsOneWidget);
+    expect(find.bySemanticsLabel('正在构建 · 星际方块'), findsOneWidget);
+    expect(find.text('3D · React · 沉浸'), findsOneWidget);
+    expect(find.text('霓虹 3D 物理积木沙盒'), findsOneWidget);
+    expect(find.text('engine/scene.js'), findsOneWidget);
+    expect(find.text('components/Hud.jsx · 4.2 KB'), findsOneWidget);
+    expect(
+      find.text('已生成 14.2 KB · 可先切换其他对话，完成后会提醒你'),
+      findsOneWidget,
+    );
+
+    // When elapsed < 10s and entry source is streaming with >5 modules,
+    // verify overflow count pill (+N) and entry source chip without overflow.
+    final manyModulesProgress = ApplicationAuthoringProgress(
+      title: '星际方块',
+      runtime: ApplicationRuntime.reactThree180,
+      displayMode: ApplicationDisplayMode.immersive,
+      modules: [
+        for (var i = 1; i <= 6; i++)
+          ApplicationAuthoringModuleProgress(
+            name: 'modules/part_$i.js',
+            receivedCharacters: 1200,
+            completed: true,
+          ),
+      ],
+      isWritingSource: true,
+      sourceCompleted: false,
+      sourceCharacters: 2048,
+      totalCharacters: 9216,
+    );
+    await tester.pumpWidget(buildAppLoading(
+      startedAt: now.subtract(const Duration(seconds: 4)),
+      lastProgressAt: now,
+      appProgress: manyModulesProgress,
+    ));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('+3'), findsOneWidget);
+    expect(find.text('入口代码 · 2.0 KB'), findsOneWidget);
+    expect(find.text('已生成 9.0 KB · 完成后可打开使用'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.binding.transientCallbackCount, 0);
+    semantics.dispose();
+  });
+
+  testWidgets(
+      'ActiveTurnStatusResolver feeds incremental applicationProgress into '
+      'UnifiedTurnStatusBar', (tester) async {
+    const resolver = ActiveTurnStatusResolver();
+    final start = DateTime.now().subtract(const Duration(seconds: 3));
+    final update = DateTime.now();
+    const rawArgs =
+        '{"id":"demo","title":"霓虹赛车","runtime":"react-three",'
+        '"display":"immersive","files":{"engine/track.js":"const a=1;"},'
+        '"source":"export default function App()';
+
+    final status = resolver.resolve(
+      projection: ChatTimelineProjection(
+        runtimePreviewState: RuntimeStreamingPreviewState(messages: [
+          RuntimeStreamingPreviewMessage(
+            messageId: 'm1',
+            createdAt: start,
+            updatedAt: update,
+            isCompleted: false,
+            blocks: [
+              RuntimeStreamingPreviewBlock(
+                contentBlockId: 'app-call-1',
+                blockType: StreamingContentBlockType.toolUse,
+                toolName: 'create_application',
+                toolUseId: 'call-1',
+                text: rawArgs,
+                createdAt: start,
+                updatedAt: update,
+                isCompleted: false,
+              ),
+            ],
+          ),
+        ]),
+      ),
+      sendState: const ChatSendState(
+        phase: ChatSendPhase.streamingResponse,
+        isGenerating: true,
+      ),
+    )!;
+
+    expect(status.text, '正在创建应用');
+    expect(status.applicationProgress, isNotNull);
+    expect(status.applicationProgress!.title, '霓虹赛车');
+    expect(status.applicationProgress!.modeBadge, '3D · React · 沉浸');
+    expect(status.applicationProgress!.modules.single.name, 'engine/track.js');
+    expect(status.applicationProgress!.modules.single.completed, isTrue);
+    expect(status.applicationProgress!.isWritingSource, isTrue);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: SizedBox(
+          width: 320,
+          child: UnifiedTurnStatusBar(status: status),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ArtifactAuthoringLoading), findsOneWidget);
+    expect(find.text('正在构建 · 霓虹赛车'), findsOneWidget);
+    expect(find.text('3D · React · 沉浸'), findsOneWidget);
+    expect(find.text('engine/track.js'), findsOneWidget);
+    expect(find.textContaining('入口代码'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.binding.transientCallbackCount, 0);
   });
 }

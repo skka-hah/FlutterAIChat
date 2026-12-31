@@ -1,9 +1,11 @@
+import 'package:ai_chat/models/artifact/application_authoring_progress.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat/active_turn_status_presentation.dart';
 import 'package:ai_chat/models/chat/chat_timeline_projection.dart';
 import 'package:ai_chat/models/chat/tool_presentation_event.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
 import 'package:ai_chat/providers/chat_send_state_providers.dart';
+import 'package:ai_chat/services/application/application_authoring_progress_parser.dart';
 import 'package:ai_chat/services/artifact/runtime_artifact_preview_parser.dart';
 import 'package:ai_chat/services/workspace/workspace_display_path.dart';
 import 'package:ai_chat/tools/core/tool_display_names.dart';
@@ -12,6 +14,24 @@ import 'package:ai_chat/tools/core/tool_display_names.dart';
 /// facts and send-state fallbacks.
 class ActiveTurnStatusResolver {
   const ActiveTurnStatusResolver();
+
+  static const int _maxProgressParsers = 4;
+  static final Map<String, ApplicationAuthoringProgressParser>
+      _applicationProgressParsers =
+      <String, ApplicationAuthoringProgressParser>{};
+
+  static ApplicationAuthoringProgress _advanceApplicationProgress(
+    String key,
+    String rawArguments,
+  ) {
+    final parser = _applicationProgressParsers.remove(key) ??
+        ApplicationAuthoringProgressParser();
+    _applicationProgressParsers[key] = parser;
+    while (_applicationProgressParsers.length > _maxProgressParsers) {
+      _applicationProgressParsers.remove(_applicationProgressParsers.keys.first);
+    }
+    return parser.advance(rawArguments);
+  }
 
   ActiveTurnStatusPresentation? resolve({
     required ChatTimelineProjection projection,
@@ -98,6 +118,13 @@ class ActiveTurnStatusResolver {
                 (application || RuntimeArtifactPreviewParser.isArtifact(live))
             ? live
             : null;
+        final turnId = _turnIdForPreview(projection);
+        final appProgress = application
+            ? _advanceApplicationProgress(
+                '$turnId:${live.contentBlockId}',
+                live.text,
+              )
+            : null;
         return ActiveTurnStatusPresentation(
           phase: thinking
               ? ActiveTurnStatusPhase.thinking
@@ -113,7 +140,8 @@ class ActiveTurnStatusResolver {
           startedAt: artifact?.createdAt,
           receivedCharacters: artifact?.text.length,
           lastProgressAt: artifact?.updatedAt,
-          turnId: _turnIdForPreview(projection),
+          applicationProgress: appProgress,
+          turnId: turnId,
           sourceKind: projection.runtimePreviewState.isEmpty
               ? ActiveTurnStatusSourceKind.sendPhaseFallback
               : ActiveTurnStatusSourceKind.runtimePreview,
