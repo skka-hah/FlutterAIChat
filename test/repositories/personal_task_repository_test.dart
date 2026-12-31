@@ -69,7 +69,7 @@ void main() {
     db = await storage.database;
     repository = PersonalTaskRepository(storage);
 
-    expect(await db.getVersion(), 24);
+    expect(await db.getVersion(), DatabaseHelper.schemaVersion);
     expect((await storage.getGroupById(groupId))?.title, 'Existing');
     expect(await repository.list(now: _runAt), isEmpty);
     final task = await plan();
@@ -116,7 +116,7 @@ void main() {
       requestId: '2:3',
     );
     expect(saved.id, isNot(original.id));
-    expect(await db.getVersion(), 24);
+    expect(await db.getVersion(), DatabaseHelper.schemaVersion);
   });
 
   test('one chat step persists only one exact task plan', () async {

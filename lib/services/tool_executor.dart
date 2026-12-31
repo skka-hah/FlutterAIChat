@@ -116,8 +116,17 @@ class ToolExecutor {
     ];
     final limit = maxResults.clamp(1, 10);
     final rows = [for (final _ in terms) <Map<String, dynamic>>[]];
-    final history = _chatStorage.messagesForSearch(groupId,
-        beforeMessageId: beforeMessageId);
+    final storage = _chatStorage;
+    final history = storage is LocalChatHistory
+        ? storage.messagesMatchingTerms(
+            groupId,
+            queries: terms,
+            beforeMessageId: beforeMessageId,
+          )
+        : storage.messagesForSearch(
+            groupId,
+            beforeMessageId: beforeMessageId,
+          );
     await for (final message in history) {
       // Share identical excerpts within this message only. Distant terms in
       // one long message still need separate windows around their offsets.

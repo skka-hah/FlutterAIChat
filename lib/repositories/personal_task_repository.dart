@@ -456,8 +456,8 @@ class PersonalTaskRepository {
         ),
         transaction: tx,
       );
-      final messageId = await tx.insert('messages', {
-        ...ChatMessage(
+      final messageId = await _database.insertMessage(
+        ChatMessage(
           text: task.prompt,
           role: MessageRole.user,
           timestamp: origin == null ? input.createdAt : publishedAt,
@@ -469,11 +469,13 @@ class PersonalTaskRepository {
                   'personalTaskId': task.id,
                   'personalTaskTitle': task.title,
                 },
-        ).toMap(),
-        'group_id': groupId,
-      });
-      await tx.insert('messages', {
-        ...ChatMessage(
+        ),
+        groupId,
+        transaction: tx,
+        updateGroupTimestamp: false,
+      );
+      await _database.insertMessage(
+        ChatMessage(
           text: text,
           role: MessageRole.assistant,
           timestamp: publishedAt,
@@ -483,9 +485,11 @@ class PersonalTaskRepository {
             'isFinalAnswer': true,
             'logicalId': 'final:$turnId',
           },
-        ).toMap(),
-        'group_id': groupId,
-      });
+        ),
+        groupId,
+        transaction: tx,
+        updateGroupTimestamp: false,
+      );
       final batch = tx.batch();
       for (final event in events) {
         final payload = {...?event.payloadJson};

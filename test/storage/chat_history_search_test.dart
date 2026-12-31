@@ -313,6 +313,269 @@ void main() {
             .executeSearchChatHistory(groupId: group, queries: ['%']);
         expect(absent.data['matches'], isEmpty);
       });
+
+      test('keeps search index consistent across edits, status changes and deletes',
+          () async {
+        final history = storage as LocalChatHistory;
+        final time = DateTime(2026, 2, 1);
+        final userId = await storage.insertMessage(
+          ChatMessage(
+            text: 'Initial Alpha Query',
+            role: MessageRole.user,
+            timestamp: time,
+            status: MessageStatus.completed,
+          ),
+          group,
+        );
+        final draftId = await storage.insertMessage(
+          ChatMessage(
+            text: 'Streaming Draft Beta',
+            role: MessageRole.assistant,
+            timestamp: time,
+            status: MessageStatus.generating,
+            payloadJson: const {'isFinalAnswer': true},
+          ),
+          group,
+        );
+
+        final groups = await storage.getAllGroups();
+        expect(
+          (await history.searchBodies(groups, 'beta')).map((h) => h.messageId),
+          isEmpty,
+        );
+
+        // Transitioning to completed final answer enters the search index.
+        await storage.updateMessageStatus(draftId, MessageStatus.completed);
+        expect(
+          (await history.searchBodies(groups, 'beta')).map((h) => h.messageId),
+          [draftId],
+        );
+
+        // Editing text updates the search index and drops the old term.
+        await storage.updateMessage(userId, 'Updated Gamma Phrase');
+        expect(
+          (await history.searchBodies(groups, 'alpha')).map((h) => h.messageId),
+          isEmpty,
+        );
+        expect(
+          (await history.searchBodies(groups, 'gamma')).map((h) => h.messageId),
+          [userId],
+        );
+
+        // Structured update removing final-answer marker evicts it from search.
+        await storage.updateStructuredMessage(
+          draftId,
+          text: 'Streaming Draft Beta',
+          status: MessageStatus.completed,
+          contentType: MessageContentType.plainText,
+          payloadJson: jsonEncode({'agentTurnId': 9}),
+        );
+        expect(
+          (await history.searchBodies(groups, 'beta')).map((h) => h.messageId),
+          isEmpty,
+        );
+
+        // Deleting a message removes it from both drawer and tool search.
+        await storage.deleteMessage(userId);
+        expect(await history.searchBodies(groups, 'gamma'), isEmpty);
+        final toolResult = await executor.executeSearchChatHistory(
+          groupId: group,
+          queries: ['gamma'],
+        );
+        expect(toolResult.data['matches'], isEmpty);
+      });
     });
   }
+
+  group('SQLite search and tool-result index', () {
+    test('upgrades version 24 by backfilling search and tool indexes',
+        () async {
+      final filename =
+          'v24-index-upgrade-${DateTime.now().microsecondsSinceEpoch}.db';
+      var helper = DatabaseHelper(databaseName: filename);
+      var db = await helper.database;
+      addTearDown(() async {
+        await db.close();
+        await databaseFactory.deleteDatabase(db.path);
+      });
+      final groupId = await helper.insertGroup(ChatGroup(title: 'Legacy'));
+      final time = DateTime(2026, 3, 1);
+      final msgId = await helper.insertMessage(
+        ChatMessage(
+          text: '升级前的独特关键词 QuantumLeap',
+          role: MessageRole.assistant,
+          timestamp: time,
+          status: MessageStatus.completed,
+          payloadJson: const {'isFinalAnswer': true},
+        ),
+        groupId,
+      );
+      await helper.insertMessage(
+        ChatMessage(
+          text: 'artifact',
+          role: MessageRole.assistant,
+          timestamp: time,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.toolResult,
+          payloadJson: const {
+            'toolName': 'create_visualization',
+            'status': 'success',
+            'data': {
+              'artifactId': 'v1',
+              'title': '旧图',
+              'sourcePath': '/workspaces/s/artifacts/v1.html',
+              'type': 'html',
+            },
+          },
+        ),
+        groupId,
+      );
+
+      // Simulate a pre-v25 database by dropping the derived tables.
+      await db.execute('DROP TABLE IF EXISTS message_search_fts');
+      await db.execute('DROP TABLE IF EXISTS message_search_index');
+      await db.execute('DROP TABLE IF EXISTS message_tool_result_index');
+      await db.setVersion(24);
+      await db.close();
+
+      helper = DatabaseHelper(databaseName: filename);
+      db = await helper.database;
+      expect(await db.getVersion(), DatabaseHelper.schemaVersion);
+
+      final hits = await helper.searchBodies(
+        await helper.getAllGroups(),
+        'quantumleap',
+      );
+      expect(hits.map((h) => h.messageId), [msgId]);
+      expect(
+        await helper.groupsWithToolResults(
+          toolNames: const {'create_visualization'},
+        ),
+        {groupId},
+      );
+
+      // Rebuild from messages preserves identical results.
+      await helper.rebuildMessageIndexes();
+      final rebuiltHits = await helper.searchBodies(
+        await helper.getAllGroups(),
+        '独特关键词',
+      );
+      expect(rebuiltHits.map((h) => h.messageId), [msgId]);
+      expect(
+        await helper.groupsWithToolResults(
+          toolNames: const {'create_visualization'},
+        ),
+        {groupId},
+      );
+    });
+
+    test('uses derived indexes without scanning full messages table on large DB',
+        () async {
+      final helper = DatabaseHelper(
+        databaseName:
+            'large-index-plan-${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      final db = await helper.database;
+      addTearDown(() async {
+        await db.close();
+        await databaseFactory.deleteDatabase(db.path);
+      });
+      final targetGroup = await helper.insertGroup(ChatGroup(title: 'Target'));
+      final noiseGroups = <int>[];
+      for (var i = 0; i < 20; i++) {
+        noiseGroups.add(await helper.insertGroup(ChatGroup(title: 'Noise $i')));
+      }
+      final base = DateTime(2026, 4, 1);
+      final needleId = await helper.insertMessage(
+        ChatMessage(
+          text: 'NeedleMarker2026 唯一命中内容',
+          role: MessageRole.assistant,
+          timestamp: base,
+          status: MessageStatus.completed,
+          payloadJson: const {'isFinalAnswer': true},
+        ),
+        targetGroup,
+      );
+      await helper.insertMessage(
+        ChatMessage(
+          text: 'artifact',
+          role: MessageRole.assistant,
+          timestamp: base,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.toolResult,
+          payloadJson: const {
+            'toolName': 'create_application',
+            'status': 'success',
+            'data': {'artifactId': 'a1', 'sourcePath': '/workspaces/s/a1.html'},
+          },
+        ),
+        targetGroup,
+      );
+      // Bulk-insert noise rows and rebuild indexes to simulate a large DB.
+      await db.transaction((tx) async {
+        final batch = tx.batch();
+        for (var i = 0; i < 600; i++) {
+          final gid = noiseGroups[i % noiseGroups.length];
+          final ts = base.add(Duration(seconds: i + 1)).millisecondsSinceEpoch;
+          batch.insert('messages', {
+            'group_id': gid,
+            'text': 'Routine discussion entry number $i',
+            'role': 'user',
+            'timestamp': ts,
+            'status': 'completed',
+            'content_type': 'plainText',
+          });
+          batch.insert('messages', {
+            'group_id': gid,
+            'text': 'tool output',
+            'role': 'assistant',
+            'timestamp': ts,
+            'status': 'completed',
+            'content_type': 'toolResult',
+            'payload_json':
+                '{"toolName":"Read","status":"success","data":{"path":"/workspaces/s/$i.txt"}}',
+          });
+        }
+        await batch.commit(noResult: true);
+      });
+      await helper.rebuildMessageIndexes();
+
+      final hits = await helper.searchBodies(
+        await helper.getAllGroups(),
+        'needlemarker2026',
+      );
+      expect(hits.map((h) => h.messageId), [needleId]);
+      expect(
+        await helper.groupsWithToolResults(
+          toolNames: const {'create_application'},
+        ),
+        {targetGroup},
+      );
+
+      // Verify SQLite query plans use the derived indexes instead of scanning messages.
+      final toolPlan = await db.rawQuery('''
+        EXPLAIN QUERY PLAN
+        SELECT m.id FROM message_tool_result_index i
+        JOIN messages m ON m.id = i.message_id
+        WHERE i.group_id = ? AND i.tool_name IN ('create_application')
+        ORDER BY i.timestamp, i.message_id
+      ''', [targetGroup]);
+      final toolPlanText =
+          toolPlan.map((row) => row['detail'].toString()).join(' | ');
+      expect(toolPlanText, contains('idx_tool_result_group_tool_time'));
+      expect(toolPlanText, isNot(contains('SCAN m')));
+
+      final searchPlan = await db.rawQuery('''
+        EXPLAIN QUERY PLAN
+        SELECT s.message_id FROM message_search_index s
+        JOIN messages m ON m.id = s.message_id
+        WHERE s.group_id = ? AND instr(s.search_text, ?) > 0
+        ORDER BY s.timestamp DESC, s.message_id DESC
+      ''', [targetGroup, 'needlemarker2026']);
+      final searchPlanText =
+          searchPlan.map((row) => row['detail'].toString()).join(' | ');
+      expect(searchPlanText, contains('idx_message_search_group_time'));
+      expect(searchPlanText, isNot(contains('SCAN m')));
+    });
+  });
 }

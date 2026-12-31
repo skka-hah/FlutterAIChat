@@ -14,15 +14,18 @@ import '../storage/question_answer_deletion.dart';
 import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
+import '../models/tool/tool_result.dart';
 import '../storage/local_chat_history.dart';
 import '../storage/turn_event_reader.dart';
 import '../utils/logger.dart';
 
 class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   static const String _tag = 'DatabaseHelper';
+  static const int schemaVersion = 25;
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
   Database? _database;
+  bool _ftsTrigramAvailable = false;
 
   factory DatabaseHelper({String databaseName = 'chat_history.db'}) {
     if (databaseName == 'chat_history.db') {
@@ -49,7 +52,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
       return await openDatabase(
         path,
-        version: 24,
+        version: schemaVersion,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         // Install the seek index for existing as well as newly created stores.
         onOpen: (db) async {
@@ -61,6 +64,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             'CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id '
             'ON message_attachments(message_id)',
           );
+          await _ensureMessageSearchFts(db);
         },
         onCreate: (Database db, int version) async {
           Logger.i(_tag, '创建数据库表...');
@@ -103,6 +107,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           await _createMessageAttachmentsTable(db);
           await _createPersonalTasksTable(db);
           await _createAssistantTaskTables(db);
+          await _createMessageIndexTables(db);
           Logger.i(_tag, '数据库表创建成功');
         },
         onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -154,6 +159,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await _createMessageAttachmentsTable(db);
             await _createPersonalTasksTable(db);
             await _createAssistantTaskTables(db);
+            await _createMessageIndexTables(db);
             return;
           }
           if (oldVersion < 19) {
@@ -189,6 +195,10 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           }
           if (oldVersion < 24) {
             await _createAssistantTaskTables(db);
+          }
+          if (oldVersion < 25) {
+            await _createMessageIndexTables(db);
+            await _backfillMessageIndexes(db);
           }
         },
       );
@@ -339,6 +349,257 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       ON assistant_task_requests(task_id, id)
     ''');
   }
+
+  Future<void> _createMessageIndexTables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS message_search_index (
+        message_id INTEGER PRIMARY KEY
+          REFERENCES messages(id) ON DELETE CASCADE,
+        group_id INTEGER NOT NULL
+          REFERENCES chat_groups(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        timestamp INTEGER NOT NULL,
+        search_text TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_message_search_time
+      ON message_search_index(timestamp DESC, message_id DESC)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_message_search_group_time
+      ON message_search_index(group_id, timestamp DESC, message_id DESC)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS message_tool_result_index (
+        message_id INTEGER PRIMARY KEY
+          REFERENCES messages(id) ON DELETE CASCADE,
+        group_id INTEGER NOT NULL
+          REFERENCES chat_groups(id) ON DELETE CASCADE,
+        tool_name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        timestamp INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_tool_result_group_tool_time
+      ON message_tool_result_index(group_id, tool_name, timestamp, message_id)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_tool_result_tool_status_group
+      ON message_tool_result_index(tool_name, status, group_id)
+    ''');
+  }
+
+  Future<void> _ensureMessageSearchFts(Database db) async {
+    try {
+      final hasIndex = (await db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_search_index'",
+      ))
+          .isNotEmpty;
+      if (!hasIndex) {
+        _ftsTrigramAvailable = false;
+        return;
+      }
+      await db.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS message_search_fts "
+        "USING fts5(search_text, tokenize='trigram')",
+      );
+      _ftsTrigramAvailable = true;
+      final indexCount = Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM message_search_index'),
+          ) ??
+          0;
+      final ftsCount = Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM message_search_fts'),
+          ) ??
+          0;
+      if (indexCount != ftsCount) {
+        await db.transaction((tx) async {
+          await tx.execute('DELETE FROM message_search_fts');
+          await tx.execute(
+            'INSERT INTO message_search_fts(rowid, search_text) '
+            'SELECT message_id, search_text FROM message_search_index',
+          );
+        });
+      }
+    } catch (_) {
+      _ftsTrigramAvailable = false;
+    }
+  }
+
+  /// Rebuilds the derived search and tool-result index tables from `messages`.
+  Future<void> rebuildMessageIndexes() async {
+    final db = await database;
+    await db.transaction((tx) async {
+      await _backfillMessageIndexes(tx);
+    });
+  }
+
+  Future<void> _backfillMessageIndexes(DatabaseExecutor db) async {
+    final existingTables = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('messages', 'chat_groups')",
+    ))
+        .map((row) => row['name'])
+        .toSet();
+    if (!existingTables.contains('messages') ||
+        !existingTables.contains('chat_groups')) {
+      return;
+    }
+    await db.delete('message_search_index');
+    await db.delete('message_tool_result_index');
+    if (_ftsTrigramAvailable) {
+      await db.execute('DELETE FROM message_search_fts');
+    }
+    final cursor = await db.queryCursor(
+      'messages',
+      columns: LocalChatHistory.searchColumns,
+      bufferSize: 128,
+    );
+    try {
+      while (await cursor.moveNext()) {
+        await _syncMessageRowIndexes(db, cursor.current);
+      }
+    } finally {
+      await cursor.close();
+    }
+  }
+
+  static ({String toolName, String status})? _toolResultIndexEntry(
+      Map<String, dynamic> row) {
+    if (row['role'] != MessageRole.assistant.name ||
+        row['content_type'] != MessageContentType.toolResult.wireName) {
+      return null;
+    }
+    final rawPayload = row['payload_json'];
+    Map<String, dynamic>? payload;
+    if (rawPayload is Map<String, dynamic>) {
+      payload = rawPayload;
+    } else if (rawPayload is String && rawPayload.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPayload);
+        if (decoded is Map<String, dynamic>) payload = decoded;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (payload == null) return null;
+    final toolName = payload['toolName'];
+    if (toolName is! String || toolName.isEmpty) return null;
+    final status = payload['status']?.toString() ?? '';
+    return (toolName: toolName, status: status);
+  }
+
+  Future<void> _syncMessageRowIndexes(
+    DatabaseExecutor db,
+    Map<String, dynamic> row,
+  ) async {
+    final messageId = row['id'] as int;
+    final groupId = row['group_id'] as int;
+    final timestamp = row['timestamp'] as int;
+    final searchable = LocalChatHistory.searchBody(row);
+    if (searchable != null) {
+      final searchText = LocalChatHistory.normalizeSearchText(searchable.text);
+      await db.insert(
+        'message_search_index',
+        {
+          'message_id': messageId,
+          'group_id': groupId,
+          'role': searchable.role.name,
+          'timestamp': timestamp,
+          'search_text': searchText,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      if (_ftsTrigramAvailable) {
+        await db.execute(
+          'DELETE FROM message_search_fts WHERE rowid = ?',
+          [messageId],
+        );
+        await db.execute(
+          'INSERT INTO message_search_fts(rowid, search_text) VALUES (?, ?)',
+          [messageId, searchText],
+        );
+      }
+    } else {
+      await db.delete(
+        'message_search_index',
+        where: 'message_id = ?',
+        whereArgs: [messageId],
+      );
+      if (_ftsTrigramAvailable) {
+        await db.execute(
+          'DELETE FROM message_search_fts WHERE rowid = ?',
+          [messageId],
+        );
+      }
+    }
+    final toolEntry = _toolResultIndexEntry(row);
+    if (toolEntry != null) {
+      await db.insert(
+        'message_tool_result_index',
+        {
+          'message_id': messageId,
+          'group_id': groupId,
+          'tool_name': toolEntry.toolName,
+          'status': toolEntry.status,
+          'timestamp': timestamp,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } else {
+      await db.delete(
+        'message_tool_result_index',
+        where: 'message_id = ?',
+        whereArgs: [messageId],
+      );
+    }
+  }
+
+  Future<void> _reindexMessageById(DatabaseExecutor db, int id) async {
+    final rows = await db.query(
+      'messages',
+      columns: LocalChatHistory.searchColumns,
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      await _deleteFtsRows(db, [id]);
+      return;
+    }
+    await _syncMessageRowIndexes(db, rows.single);
+  }
+
+  Future<void> _deleteFtsRows(DatabaseExecutor db, List<int> messageIds) async {
+    if (!_ftsTrigramAvailable || messageIds.isEmpty) return;
+    for (var i = 0; i < messageIds.length; i += 400) {
+      final chunk = messageIds.skip(i).take(400).toList();
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      await db.execute(
+        'DELETE FROM message_search_fts WHERE rowid IN ($placeholders)',
+        chunk,
+      );
+    }
+  }
+
+  Future<void> _deleteFtsRowsForGroup(DatabaseExecutor db, int groupId) async {
+    if (!_ftsTrigramAvailable) return;
+    await db.execute(
+      'DELETE FROM message_search_fts '
+      'WHERE rowid IN (SELECT message_id FROM message_search_index WHERE group_id = ?)',
+      [groupId],
+    );
+  }
+
+  static String _ftsTrigramLiteral(String normalizedTerm) =>
+      '"${normalizedTerm.replaceAll('"', '""')}"';
+
+  bool _canUseFtsTrigram(String normalizedTerm) =>
+      _ftsTrigramAvailable &&
+      normalizedTerm.runes.length >= 3 &&
+      !normalizedTerm.contains('\x00');
 
   Future<void> _createSessionContextSnapshotTable(Database db) async {
     await db.execute('''
@@ -584,11 +845,14 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   Future<void> deleteGroup(int groupId) async {
     try {
       final db = await database;
-      await db.delete(
-        'chat_groups',
-        where: 'id = ?',
-        whereArgs: [groupId],
-      );
+      await db.transaction((tx) async {
+        await _deleteFtsRowsForGroup(tx, groupId);
+        await tx.delete(
+          'chat_groups',
+          where: 'id = ?',
+          whereArgs: [groupId],
+        );
+      });
     } catch (e) {
       Logger.e(_tag, '删除分组失败', e);
       rethrow;
@@ -711,6 +975,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         }
       }
       if (!canDelete()) return false;
+      await _deleteFtsRows(tx, [questionId, answerId]);
       await tx.delete('messages',
           where: 'group_id = ? AND id IN (?, ?)',
           whereArgs: [groupId, questionId, answerId]);
@@ -1111,22 +1376,39 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
   // 消息相关操作（更新为支持分组）
   @override
-  Future<int> insertMessage(ChatMessage message, int groupId) async {
+  Future<int> insertMessage(
+    ChatMessage message,
+    int groupId, {
+    Transaction? transaction,
+    bool updateGroupTimestamp = true,
+  }) async {
     try {
+      Future<int> write(DatabaseExecutor executor) async {
+        final map = message.toMap();
+        map['group_id'] = groupId;
+        final id = await executor.insert(
+          'messages',
+          map,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        map['id'] = id;
+        await _syncMessageRowIndexes(executor, map);
+        if (updateGroupTimestamp) {
+          await executor.update(
+            'chat_groups',
+            {'last_message_at': DateTime.now().millisecondsSinceEpoch},
+            where: 'id = ?',
+            whereArgs: [groupId],
+          );
+        }
+        return id;
+      }
+
+      if (transaction != null) {
+        return await write(transaction);
+      }
       final db = await database;
-      final map = message.toMap();
-      map['group_id'] = groupId;
-
-      final id = await db.insert(
-        'messages',
-        map,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-
-      // 更新分组的最后消息时间
-      await updateGroupLastMessageTime(groupId);
-
-      return id;
+      return await db.transaction((tx) => write(tx));
     } catch (e) {
       Logger.e(_tag, '插入消息失败', e);
       rethrow;
@@ -1388,6 +1670,30 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<Set<int>> groupsWithToolResults({
+    required Set<String> toolNames,
+    bool successOnly = true,
+  }) async {
+    if (toolNames.isEmpty) return const {};
+    final db = await database;
+    final names = toolNames.toList(growable: false);
+    final placeholders = List.filled(names.length, '?').join(',');
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT i.group_id
+      FROM message_tool_result_index i
+      JOIN chat_groups g ON g.id = i.group_id
+      WHERE g.backend_id = ? AND g.backend_session_id IS NULL
+        AND i.tool_name IN ($placeholders)
+        ${successOnly ? 'AND i.status = ?' : ''}
+    ''', [
+      localAgentBackendId,
+      ...names,
+      if (successOnly) ToolExecutionStatus.success.name,
+    ]);
+    return {for (final row in rows) row['group_id'] as int};
+  }
+
+  @override
   Stream<Map<String, dynamic>> historyToolResults(
     int groupId, {
     required Set<String> toolNames,
@@ -1396,10 +1702,9 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }) async* {
     if (toolNames.isEmpty) return;
     final db = await database;
-    final names = LocalChatHistory.historyPayloadTokens(toolNames);
+    final names = toolNames.toList(growable: false);
     final values = LocalChatHistory.historyPayloadTokens(payloadValues);
-    final nameFilter =
-        names.map((_) => 'instr(m.payload_json, ?) > 0').join(' OR ');
+    final namePlaceholders = List.filled(names.length, '?').join(',');
     final valueFilter =
         values.map((_) => 'instr(m.payload_json, ?) > 0').join(' OR ');
     final opening = includeOpeningMessage
@@ -1414,13 +1719,13 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     final cursor = await db.rawQueryCursor('''
       SELECT m.id, m.role, m.status, m.content_type, m.timestamp,
         '' AS text, m.payload_json $opening
-      FROM messages m
-      WHERE m.group_id = ? AND m.role = 'assistant' AND m.content_type = ?
-        AND ($nameFilter)
+      FROM message_tool_result_index i
+      JOIN messages m ON m.id = i.message_id
+      WHERE i.group_id = ?
+        AND i.tool_name IN ($namePlaceholders)
         ${values.isEmpty ? '' : 'AND ($valueFilter)'}
-      ORDER BY m.timestamp, m.id
-    ''', [groupId, MessageContentType.toolResult.wireName, ...names, ...values],
-        bufferSize: 32);
+      ORDER BY i.timestamp, i.message_id
+    ''', [groupId, ...names, ...values], bufferSize: 32);
     try {
       while (await cursor.moveNext()) {
         yield cursor.current;
@@ -1599,19 +1904,143 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Stream<Map<String, dynamic>> searchBodyCandidates(
+    Set<int> groupIds,
+    String query,
+  ) async* {
+    if (groupIds.isEmpty) return;
+    final db = await database;
+    final specialFold = LocalChatHistory.hasSpecialUnicodeFold(query);
+    final normalized = LocalChatHistory.normalizeSearchText(query);
+    final useFts = !specialFold && _canUseFtsTrigram(normalized);
+    final inlineGroups = groupIds.length <= 400;
+    final orderedGroups = inlineGroups ? groupIds.toList(growable: false) : [];
+    final groupPlaceholders = List.filled(orderedGroups.length, '?').join(',');
+
+    final joins = StringBuffer(
+      'FROM message_search_index s '
+      'JOIN messages m ON m.id = s.message_id ',
+    );
+    if (useFts) {
+      joins.write(
+        'JOIN message_search_fts f ON f.rowid = s.message_id ',
+      );
+    }
+    if (!inlineGroups) {
+      joins.write('JOIN chat_groups g ON g.id = s.group_id ');
+    }
+
+    final where = <String>[];
+    final args = <Object?>[];
+    if (inlineGroups) {
+      where.add('s.group_id IN ($groupPlaceholders)');
+      args.addAll(orderedGroups);
+    } else {
+      where.add('g.backend_id = ? AND g.backend_session_id IS NULL');
+      args.add(localAgentBackendId);
+    }
+    if (useFts) {
+      where.add('f.search_text MATCH ?');
+      args.add(_ftsTrigramLiteral(normalized));
+    }
+    if (!specialFold) {
+      where.add('instr(s.search_text, ?) > 0');
+      args.add(normalized);
+    }
+
+    final cursor = await db.rawQueryCursor('''
+      SELECT s.message_id AS id, s.group_id, s.role,
+             'completed' AS status, 'plainText' AS content_type,
+             m.text, s.timestamp,
+             CASE WHEN s.role = 'assistant' THEN '{"isFinalAnswer":true}' ELSE NULL END AS payload_json
+      $joins
+      WHERE ${where.join(' AND ')}
+      ORDER BY s.timestamp DESC, s.message_id DESC
+    ''', args, bufferSize: 32);
+    try {
+      while (await cursor.moveNext()) {
+        yield cursor.current;
+      }
+    } finally {
+      await cursor.close();
+    }
+  }
+
+  @override
+  Stream<ChatMessage> messagesMatchingTerms(
+    int groupId, {
+    required List<String> queries,
+    int? beforeMessageId,
+  }) async* {
+    if (queries.isEmpty) return;
+    final db = await database;
+    final specialFold = queries.any(LocalChatHistory.hasSpecialUnicodeFold);
+    final normalized = [
+      for (final term in queries) LocalChatHistory.normalizeSearchText(term),
+    ];
+    final useFts = !specialFold && normalized.every(_canUseFtsTrigram);
+
+    final joins = StringBuffer(
+      'FROM message_search_index s '
+      'JOIN messages m ON m.id = s.message_id ',
+    );
+    if (useFts) {
+      joins.write(
+        'JOIN message_search_fts f ON f.rowid = s.message_id ',
+      );
+    }
+    final where = <String>['s.group_id = ?'];
+    final args = <Object?>[groupId];
+    if (beforeMessageId != null) {
+      where.add('s.message_id < ?');
+      args.add(beforeMessageId);
+    }
+    if (useFts) {
+      where.add('f.search_text MATCH ?');
+      args.add(normalized.map(_ftsTrigramLiteral).join(' OR '));
+    }
+    if (!specialFold) {
+      final termFilters =
+          normalized.map((_) => 'instr(s.search_text, ?) > 0').join(' OR ');
+      where.add('($termFilters)');
+      args.addAll(normalized);
+    }
+
+    final cursor = await db.rawQueryCursor('''
+      SELECT s.message_id AS id, s.group_id, s.role,
+             'completed' AS status, 'plainText' AS content_type,
+             m.text, s.timestamp,
+             CASE WHEN s.role = 'assistant' THEN '{"isFinalAnswer":true}' ELSE NULL END AS payload_json
+      $joins
+      WHERE ${where.join(' AND ')}
+      ORDER BY s.timestamp DESC, s.message_id DESC
+    ''', args, bufferSize: 32);
+    try {
+      while (await cursor.moveNext()) {
+        final message = LocalChatHistory.searchBody(cursor.current);
+        if (message != null) yield message;
+      }
+    } finally {
+      await cursor.close();
+    }
+  }
+
+  @override
   Stream<ChatMessage> messagesForSearch(int groupId,
       {int? beforeMessageId}) async* {
     final db = await database;
-    final cursor = await db.queryCursor(
-      'messages',
-      columns: LocalChatHistory.searchColumns,
-      where: "group_id = ? AND content_type = 'plainText' "
-          "AND role IN ('user', 'assistant')"
-          "${beforeMessageId == null ? '' : ' AND id < ?'}",
-      whereArgs: [groupId, if (beforeMessageId != null) beforeMessageId],
-      orderBy: 'timestamp DESC, id DESC',
-      bufferSize: 32,
-    );
+    final cursor = await db.rawQueryCursor('''
+      SELECT s.message_id AS id, s.group_id, s.role,
+             'completed' AS status, 'plainText' AS content_type,
+             m.text, s.timestamp,
+             CASE WHEN s.role = 'assistant' THEN '{"isFinalAnswer":true}' ELSE NULL END AS payload_json
+      FROM message_search_index s
+      JOIN messages m ON m.id = s.message_id
+      WHERE s.group_id = ?
+        ${beforeMessageId == null ? '' : 'AND s.message_id < ?'}
+      ORDER BY s.timestamp DESC, s.message_id DESC
+    ''', [groupId, if (beforeMessageId != null) beforeMessageId],
+        bufferSize: 32);
     try {
       while (await cursor.moveNext()) {
         final message = LocalChatHistory.searchBody(cursor.current);
@@ -1723,11 +2152,14 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   Future<void> deleteGroupMessages(int groupId) async {
     try {
       final db = await database;
-      await db.delete(
-        'messages',
-        where: 'group_id = ?',
-        whereArgs: [groupId],
-      );
+      await db.transaction((tx) async {
+        await _deleteFtsRowsForGroup(tx, groupId);
+        await tx.delete(
+          'messages',
+          where: 'group_id = ?',
+          whereArgs: [groupId],
+        );
+      });
     } catch (e) {
       Logger.e(_tag, '删除分组消息失败', e);
       rethrow;
@@ -1796,7 +2228,12 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     try {
       Logger.w(_tag, '开始清除所有消息...');
       final db = await database;
-      await db.delete('messages');
+      await db.transaction((tx) async {
+        if (_ftsTrigramAvailable) {
+          await tx.execute('DELETE FROM message_search_fts');
+        }
+        await tx.delete('messages');
+      });
       Logger.i(_tag, '所有消息已清除');
     } catch (e, stackTrace) {
       Logger.e(_tag, '清除消息失败', e);
@@ -1809,12 +2246,15 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   Future<void> updateMessage(int id, String newText) async {
     try {
       final db = await database;
-      await db.update(
-        'messages',
-        {'text': newText},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      await db.transaction((tx) async {
+        await tx.update(
+          'messages',
+          {'text': newText},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        await _reindexMessageById(tx, id);
+      });
     } catch (e, stackTrace) {
       Logger.e(_tag, '更新消息失败', e);
       Logger.e(_tag, '堆栈跟踪', stackTrace);
@@ -1880,13 +2320,15 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   Future<void> updateMessageStatus(int id, MessageStatus status) async {
     try {
       final db = await database;
-
-      await db.update(
-        'messages',
-        {'status': status.toString().split('.').last},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      await db.transaction((tx) async {
+        await tx.update(
+          'messages',
+          {'status': status.toString().split('.').last},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        await _reindexMessageById(tx, id);
+      });
     } catch (e, stackTrace) {
       Logger.e(_tag, '更新消息状态失败', e);
       Logger.e(_tag, '堆栈跟踪', stackTrace);
@@ -1904,17 +2346,20 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   }) async {
     try {
       final db = await database;
-      await db.update(
-        'messages',
-        {
-          'text': text,
-          'status': status.toString().split('.').last,
-          'content_type': contentType.wireName,
-          'payload_json': payloadJson,
-        },
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      await db.transaction((tx) async {
+        await tx.update(
+          'messages',
+          {
+            'text': text,
+            'status': status.toString().split('.').last,
+            'content_type': contentType.wireName,
+            'payload_json': payloadJson,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        await _reindexMessageById(tx, id);
+      });
     } catch (e, stackTrace) {
       Logger.e(_tag, '更新结构化消息失败', e);
       Logger.e(_tag, '堆栈跟踪', stackTrace);
@@ -1927,11 +2372,14 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     try {
       Logger.w(_tag, '删除消息 ID: $id');
       final db = await database;
-      await db.delete(
-        'messages',
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      await db.transaction((tx) async {
+        await _deleteFtsRows(tx, [id]);
+        await tx.delete(
+          'messages',
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
       Logger.i(_tag, '消息删除成功');
     } catch (e, stackTrace) {
       Logger.e(_tag, '删除消息失败', e);

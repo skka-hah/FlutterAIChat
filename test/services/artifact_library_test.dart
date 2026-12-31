@@ -180,4 +180,107 @@ void main() {
     await expectLater(
         entry.readVisual(root), throwsA(isA<FileSystemException>()));
   });
+
+  test('skips conversations with no artifact creations when listing catalog',
+      () async {
+    final underlying = DatabaseHelper(
+      databaseName: 'library-skip-${DateTime.now().microsecondsSinceEpoch}.db',
+    );
+    final db = await underlying.database;
+    addTearDown(() async {
+      await db.close();
+      await databaseFactory.deleteDatabase(db.path);
+    });
+    final artifactGroup = await underlying
+        .insertGroup(ChatGroup(title: 'Has Artifact', workspaceId: 'shared'));
+    for (var i = 0; i < 30; i++) {
+      final plainGroup =
+          await underlying.insertGroup(ChatGroup(title: 'Plain $i'));
+      await underlying.insertMessage(
+        ChatMessage(
+          role: MessageRole.user,
+          text: 'Hello $i',
+          timestamp: DateTime(2026),
+        ),
+        plainGroup,
+      );
+      await underlying.insertMessage(
+        ChatMessage(
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          timestamp: DateTime(2026),
+          text: 'write',
+          contentType: MessageContentType.toolResult,
+          payloadJson: ToolResult(
+            toolName: 'Write',
+            status: ToolExecutionStatus.success,
+            data: {'filePath': '/workspaces/shared/plain-$i.md'},
+          ).toJson(),
+        ),
+        plainGroup,
+      );
+    }
+    await underlying.insertMessage(
+      ChatMessage(
+        role: MessageRole.assistant,
+        status: MessageStatus.completed,
+        timestamp: DateTime(2026),
+        text: 'visual',
+        contentType: MessageContentType.toolResult,
+        payloadJson: const ToolResult(
+          toolName: 'create_visualization',
+          status: ToolExecutionStatus.success,
+          data: creation,
+        ).toJson(),
+      ),
+      artifactGroup,
+    );
+
+    final counting = _CountingArtifactHistory(underlying);
+    final fastLibrary = ArtifactLibrary(counting, preferences);
+    final items = await fastLibrary.list();
+    expect(items.map((e) => e.owner.id), [artifactGroup]);
+    expect(counting.scannedGroups, [artifactGroup]);
+  });
+}
+
+class _CountingArtifactHistory implements LocalChatHistory {
+  _CountingArtifactHistory(this._inner);
+  final DatabaseHelper _inner;
+  final List<int> scannedGroups = [];
+
+  @override
+  Future<Set<int>> groupsWithToolResults({
+    required Set<String> toolNames,
+    bool successOnly = true,
+  }) =>
+      _inner.groupsWithToolResults(
+        toolNames: toolNames,
+        successOnly: successOnly,
+      );
+
+  @override
+  Future<List<ChatGroup>> getAllGroups() => _inner.getAllGroups();
+
+  @override
+  Future<ChatGroup?> getGroupById(int id) => _inner.getGroupById(id);
+
+  @override
+  Stream<Map<String, dynamic>> historyToolResults(
+    int groupId, {
+    required Set<String> toolNames,
+    Set<String> payloadValues = const {},
+    bool includeOpeningMessage = false,
+  }) {
+    scannedGroups.add(groupId);
+    return _inner.historyToolResults(
+      groupId,
+      toolNames: toolNames,
+      payloadValues: payloadValues,
+      includeOpeningMessage: includeOpeningMessage,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

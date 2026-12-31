@@ -82,6 +82,12 @@ mixin LocalChatHistory implements ChatStorage {
     bool includeOpeningMessage = false,
   });
 
+  /// Local group IDs that currently have at least one matching tool result.
+  Future<Set<int>> groupsWithToolResults({
+    required Set<String> toolNames,
+    bool successOnly = true,
+  });
+
   /// Ready attachments and their persisted message role/time for this group.
   Future<List<Map<String, dynamic>>> conversationAttachmentRows(int groupId);
 
@@ -309,6 +315,35 @@ mixin LocalChatHistory implements ChatStorage {
     return messages;
   }
 
+  /// Case-folded form used for literal substring prefiltering across Unicode.
+  static String normalizeSearchText(String text) => text
+      .toLowerCase()
+      .replaceAll('\u03c2', '\u03c3')
+      .replaceAll('\u017f', 's')
+      .replaceAll('\u212a', 'k');
+
+  /// Turkish dotted/dotless I can expand length under Dart's `.toLowerCase()`.
+  static bool hasSpecialUnicodeFold(String text) =>
+      text.contains('\u0130') || text.contains('\u0131');
+
+  /// Candidate searchable body rows for literal [query] in [groupIds],
+  /// newest first. Stores may prefilter via indexes; callers still verify
+  /// exact Unicode matching and build bounded excerpts.
+  Stream<Map<String, dynamic>> searchBodyCandidates(
+    Set<int> groupIds,
+    String query,
+  ) =>
+      historyRows();
+
+  /// Candidate searchable messages in [groupId] matching at least one literal
+  /// term in [queries], newest first.
+  Stream<ChatMessage> messagesMatchingTerms(
+    int groupId, {
+    required List<String> queries,
+    int? beforeMessageId,
+  }) =>
+      messagesForSearch(groupId, beforeMessageId: beforeMessageId);
+
   /// Literal Unicode search. Restrict matches to the supplied local groups,
   /// never planner text, reasoning, tools, or a remote session's cached rows.
   Future<List<HistoryHit>> searchBodies(
@@ -319,14 +354,15 @@ mixin LocalChatHistory implements ChatStorage {
   }) async {
     final local = {
       for (final group in groups)
-        if (group.id != null && group.isLocal) group.id: group,
+        if (group.id != null && group.isLocal) group.id!: group,
     };
     final term = query.trim();
     if (local.isEmpty || term.isEmpty) return [];
     final pattern =
         RegExp(RegExp.escape(term), caseSensitive: false, unicode: true);
     final hits = <HistoryHit>[];
-    await for (final row in historyRows()) {
+    await for (final row
+        in searchBodyCandidates(local.keys.toSet(), term)) {
       if (cancelled?.call() ?? false) break;
       final group = local[row['group_id']];
       if (group == null || row['content_type'] != 'plainText') continue;

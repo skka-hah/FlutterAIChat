@@ -15,6 +15,7 @@ import '../models/response/message_content_type.dart';
 import '../models/session/session_context_snapshot.dart';
 import '../models/session/session_runtime_config.dart';
 import '../models/session/session_runtime_marker.dart';
+import '../models/tool/tool_result.dart';
 import '../utils/logger.dart';
 import 'local_chat_history.dart';
 import 'question_answer_deletion.dart';
@@ -66,6 +67,10 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   String? _knownDeletion;
   Map<String, dynamic> _deletion = const {};
   int? _legacyAttachmentMessageId;
+  String? _cachedMessagesRaw;
+  String? _cachedMessagesDeletion;
+  List<Map<String, dynamic>>? _cachedMessages;
+  Map<int, List<Map<String, dynamic>>>? _cachedMessagesByGroup;
 
   Map<String, dynamic> _pendingDeletion() {
     final raw = _readRawString(_deletionKey);
@@ -955,6 +960,80 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   @override
+  Future<Set<int>> groupsWithToolResults({
+    required Set<String> toolNames,
+    bool successOnly = true,
+  }) async {
+    if (toolNames.isEmpty) return const {};
+    final localGroups = {
+      for (final row in await _readGroups())
+        if (ChatGroup.fromMap(row).isLocal && row['id'] is int) row['id'] as int
+    };
+    if (localGroups.isEmpty) return const {};
+    final matches = <int>{};
+    for (final row in _messagesSnapshot()) {
+      final groupId = row['group_id'] as int?;
+      if (groupId == null ||
+          matches.contains(groupId) ||
+          !localGroups.contains(groupId)) {
+        continue;
+      }
+      if (row['role'] != MessageRole.assistant.name ||
+          row['content_type'] != MessageContentType.toolResult.wireName) {
+        continue;
+      }
+      final rawPayload = row['payload_json'];
+      if (rawPayload is! String || rawPayload.isEmpty) continue;
+      try {
+        final decoded = jsonDecode(rawPayload);
+        if (decoded is! Map<String, dynamic>) continue;
+        final toolName = decoded['toolName'];
+        if (toolName is! String || !toolNames.contains(toolName)) continue;
+        if (successOnly &&
+            decoded['status'] != ToolExecutionStatus.success.name) {
+          continue;
+        }
+        matches.add(groupId);
+      } catch (_) {
+        continue;
+      }
+    }
+    return matches;
+  }
+
+  @override
+  Stream<Map<String, dynamic>> searchBodyCandidates(
+    Set<int> groupIds,
+    String query,
+  ) async* {
+    if (groupIds.isEmpty) return;
+    final specialFold = LocalChatHistory.hasSpecialUnicodeFold(query);
+    final normalized = LocalChatHistory.normalizeSearchText(query);
+    final candidates = <Map<String, dynamic>>[];
+    for (final row in _messagesSnapshot()) {
+      final groupId = row['group_id'] as int?;
+      if (groupId == null || !groupIds.contains(groupId)) continue;
+      if (row['content_type'] != 'plainText') continue;
+      final role = row['role'];
+      if (role != MessageRole.user.name &&
+          role != MessageRole.assistant.name) {
+        continue;
+      }
+      final text = row['text'];
+      if (text is! String) continue;
+      if (!specialFold &&
+          !LocalChatHistory.normalizeSearchText(text).contains(normalized)) {
+        continue;
+      }
+      candidates.add(row);
+    }
+    candidates.sort((a, b) => _compareTimelineRows(b, a));
+    for (final row in candidates) {
+      yield row;
+    }
+  }
+
+  @override
   Stream<Map<String, dynamic>> historyToolResults(
     int groupId, {
     required Set<String> toolNames,
@@ -1313,8 +1392,39 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<List<Map<String, dynamic>>> _groupMessages(int groupId) async {
-    final messages = await _readMessages();
-    return messages.where((message) => message['group_id'] == groupId).toList();
+    return List<Map<String, dynamic>>.of(_groupMessagesView(groupId));
+  }
+
+  List<Map<String, dynamic>> _messagesSnapshot() {
+    final raw = _readRawString(_messagesKey);
+    final deletionRaw = _readRawString(_deletionKey);
+    if (_cachedMessages != null &&
+        raw == _cachedMessagesRaw &&
+        deletionRaw == _cachedMessagesDeletion) {
+      return _cachedMessages!;
+    }
+    final list = _decodeList(_readString(_messagesKey));
+    _cachedMessagesRaw = raw;
+    _cachedMessagesDeletion = deletionRaw;
+    _cachedMessages = list;
+    _cachedMessagesByGroup = null;
+    return list;
+  }
+
+  List<Map<String, dynamic>> _groupMessagesView(int groupId) {
+    final messages = _messagesSnapshot();
+    var byGroup = _cachedMessagesByGroup;
+    if (byGroup == null) {
+      byGroup = <int, List<Map<String, dynamic>>>{};
+      for (final row in messages) {
+        final id = row['group_id'] as int?;
+        if (id != null) {
+          (byGroup[id] ??= <Map<String, dynamic>>[]).add(row);
+        }
+      }
+      _cachedMessagesByGroup = byGroup;
+    }
+    return byGroup[groupId] ?? const [];
   }
 
   Future<List<Map<String, dynamic>>> _readGroups() async {
@@ -1328,7 +1438,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   }
 
   Future<List<Map<String, dynamic>>> _readMessages() async {
-    return _readList(_messagesKey);
+    return List<Map<String, dynamic>>.of(_messagesSnapshot());
   }
 
   Future<List<Map<String, dynamic>>> _readTurns() async {
@@ -1343,8 +1453,10 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     return _readList(_eventsKey);
   }
 
-  Future<List<Map<String, dynamic>>> _readList(String key) async {
-    final raw = _readString(key);
+  Future<List<Map<String, dynamic>>> _readList(String key) async =>
+      _decodeList(_readString(key));
+
+  List<Map<String, dynamic>> _decodeList(String? raw) {
     if (raw == null || raw.isEmpty) {
       return [];
     }

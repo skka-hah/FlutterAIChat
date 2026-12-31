@@ -69,14 +69,27 @@ class ArtifactLibrary {
   final SharedPreferences _preferences;
   static const _prefix = 'library.favorite.';
 
+  static const _artifactCreationTools = {
+    'create_visualization',
+    'create_application',
+  };
+
   /// Newest change first, including archived local conversations.
   Future<List<LibraryEntry>> list({bool Function()? cancelled}) async {
     final stale =
         _preferences.getKeys().where((k) => k.startsWith(_prefix)).toSet();
     final entries = <LibraryEntry>[];
+    final candidateGroups = await _history.groupsWithToolResults(
+      toolNames: _artifactCreationTools,
+    );
+    if (cancelled?.call() == true) return const [];
     for (final group in await _history.getAllGroups()) {
       if (cancelled?.call() == true) return const [];
-      if (!group.isLocal || group.id == null) continue;
+      if (!group.isLocal ||
+          group.id == null ||
+          !candidateGroups.contains(group.id)) {
+        continue;
+      }
       final files = await loadConversationFiles(_history, group.id!,
           artifactsOnly: true, cancelled: cancelled);
       for (final file in files) {

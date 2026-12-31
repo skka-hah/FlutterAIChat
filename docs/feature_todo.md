@@ -11,7 +11,7 @@
 | 语音 | 在[同机合成语音对照和模拟断线交接](investigations/2026-12-27-offline-speech.md)基础上，补测 iOS 飞行模式冷启动、真人口音、中英混读、长停顿和多轮听写。用真机复核耳机和蓝牙切换、来电中断、弱网重连后的末句、草稿选区与朗读。 |
 | 长期记忆 | 已支持手动管理和可选的自动整理。用真实辅助模型继续验证跨主题召回、偏好纠正和忽略记忆。 |
 | 模型协议 | 主规划、辅助文本和探测共用显式 `apiStyle` 的本机契约已验证。按[协议选择规则](architecture/provider-adapter-runtime-and-live-matrix.md)补齐 Anthropic 真实验证，保留 Chat Completions 默认推理强度与函数工具组合的反例。见[第二轮验收](superpowers/plans/2026-12-29-architecture-and-diagnostics.md#第二轮实施与验收)。 |
-| 长对话 | 对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估大库正文扫描、单轮超长内容及分页慢帧。Web 仍需解码整份本地记录。 |
+| 长对话 | 已为 SQLite 新增可重建的正文检索索引（含可用的 FTS5 trigram 加速）与工具结果索引，作品目录跳过无作品会话，Web 按原始存储快照缓存已解码消息并按会话分桶。对照[历史定位与滚动回放](investigations/2026-12-27-mobile-history.md)和[长回答流式回放](investigations/2026-12-27-mobile-streaming.md)，继续评估单轮超长内容及真机分页慢帧。 |
 | 可视化与小应用 | Android Standard 真机通过 5 项作品流式展示和 1 项小应用运行时用例。仍需复查加载闪烁、WebView 底部留白和 iOS 表现。见[真机验收入口](ci/README.md#手机小应用与交互图解验收)。 |
 | 界面 | 按[界面评审清单](../.agents/skills/flutter-ui-design/references/review.md)持续回归，重点在真机检查键盘、手势、原生玻璃、读屏和高对比设置。 |
 | 聊天工具与待办展示 | 在真机复核写入和编辑结果默认收起，以及当前会话待办自动打开、编辑与收音时延后、手动收起和跨会话恢复。见[聊天交互规范](../.agents/skills/flutter-ui-design/references/chat-interaction-standard.md)。 |

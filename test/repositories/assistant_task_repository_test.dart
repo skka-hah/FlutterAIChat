@@ -88,7 +88,7 @@ void main() {
     db = await storage.database;
     repository = AssistantTaskRepository(storage);
 
-    expect(await db.getVersion(), 24);
+    expect(await db.getVersion(), DatabaseHelper.schemaVersion);
     expect((await storage.getGroupById(original))?.title, 'Original');
     expect(await repository.findHome(), isNull);
     final homes =
@@ -114,7 +114,7 @@ void main() {
     db = await storage.database;
     repository = AssistantTaskRepository(storage);
 
-    expect(await db.getVersion(), 24);
+    expect(await db.getVersion(), DatabaseHelper.schemaVersion);
     expect((await repository.findHome())?.id, homeId);
     expect((await storage.getTurn(origin.turnId))?.groupId, homeId);
     final step = (await storage.getTurnSteps(origin.turnId)).single;
