@@ -40,6 +40,7 @@ String _buildMode() =>
 void _emitScenarioReport({
   required String scenario,
   required List<Map<String, Object?>> runs,
+  double? refreshRateHz,
 }) {
   final payload = <String, Object?>{
     'schemaVersion': 1,
@@ -49,6 +50,8 @@ void _emitScenarioReport({
     'buildSource': _buildSource,
     'buildMode': _buildMode(),
     'platform': defaultTargetPlatform.name,
+    if (refreshRateHz != null && refreshRateHz > 0)
+      'refreshRateHz': refreshRateHz,
     'warmupRuns': 1,
     'collectedAtUtc': DateTime.now().toUtc().toIso8601String(),
     'runs': runs,
@@ -61,10 +64,16 @@ void _emitScenarioReport({
     final start = i * chunkSize;
     final end =
         start + chunkSize > encoded.length ? encoded.length : start + chunkSize;
-    debugPrint(
+    // ignore: avoid_print
+    print(
       'PERF_REPORT_CHUNK:$scenario:${i + 1}/$totalChunks:${encoded.substring(start, end)}',
     );
   }
+}
+
+double _resolveRefreshRateHz(WidgetTester tester) {
+  final rate = tester.view.display.refreshRate;
+  return (rate.isFinite && rate > 0) ? rate : 60.0;
 }
 
 Future<void> _pumpBounded(
@@ -180,7 +189,8 @@ void main() {
         ),
       );
 
-      final frames = PerfFrameCollector(refreshRateHz: 60)..start();
+      final refreshRateHz = _resolveRefreshRateHz(tester);
+      final frames = PerfFrameCollector(refreshRateHz: refreshRateHz)..start();
       final projectionSamples = <double>[];
       final stream =
           container.read(selectedRuntimeStreamingPreviewNotifierProvider);
@@ -222,7 +232,11 @@ void main() {
         });
       }
     }
-    _emitScenarioReport(scenario: 'long_streaming', runs: runs);
+    _emitScenarioReport(
+      scenario: 'long_streaming',
+      runs: runs,
+      refreshRateHz: _resolveRefreshRateHz(tester),
+    );
     expect(runs, hasLength(3));
   });
 
@@ -257,7 +271,8 @@ void main() {
       await _pumpBounded(tester,
           frames: 8, step: const Duration(milliseconds: 50));
 
-      final frames = PerfFrameCollector(refreshRateHz: 60)..start();
+      final refreshRateHz = _resolveRefreshRateHz(tester);
+      final frames = PerfFrameCollector(refreshRateHz: refreshRateHz)..start();
       final watch = Stopwatch()..start();
       for (var i = 0; i < 6; i++) {
         await tester.drag(find.byType(ChatMessageList), const Offset(0, 420));
@@ -290,7 +305,11 @@ void main() {
         });
       }
     }
-    _emitScenarioReport(scenario: 'long_history_scroll', runs: runs);
+    _emitScenarioReport(
+      scenario: 'long_history_scroll',
+      runs: runs,
+      refreshRateHz: _resolveRefreshRateHz(tester),
+    );
     expect(runs, hasLength(3));
   });
 
@@ -418,6 +437,7 @@ void main() {
     }
     _emitScenarioReport(scenario: 'concurrent_switch', runs: runs);
     expect(runs, hasLength(3));
-    debugPrint('PERF_SUITE_DONE');
+    // ignore: avoid_print
+    print('PERF_SUITE_DONE');
   });
 }
