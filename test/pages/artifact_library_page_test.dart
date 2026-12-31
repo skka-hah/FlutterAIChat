@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:ai_chat/models/artifact/application_display.dart';
+import 'package:ai_chat/models/artifact/application_runtime.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
@@ -60,7 +62,10 @@ void main() {
           {bool app = false,
           String appInstance = instance,
           String? name,
-          int? recordedMinute}) =>
+          int? recordedMinute,
+          ApplicationRuntime runtime = ApplicationRuntime.html,
+          ApplicationDisplayMode displayMode =
+              ApplicationDisplayMode.utility}) =>
       history.insertMessage(
           ChatMessage(
             role: MessageRole.assistant,
@@ -77,8 +82,10 @@ void main() {
                 'type': 'html',
                 'artifactId': 'week-$index',
                 'sourcePath':
-                    '/workspaces/private-id/artifacts/week-$index.html',
+                    '/workspaces/private-id/artifacts/week-$index${app ? runtime.extension : '.html'}',
                 if (app) 'instanceId': appInstance,
+                if (app) 'runtime': runtime.wireValue,
+                if (app) 'display': displayMode.wireValue,
                 if (app) 'uses': ['chat'],
               },
             ).toJson(),
@@ -419,5 +426,45 @@ void main() {
     expect(find.byType(ArtifactLibraryPage), findsNothing);
     expect(scope.read(currentGroupProvider)?.id, owner);
     expect(shortcut, findsOneWidget);
+  });
+
+  testWidgets(
+      'library distinguishes 3D, React and immersive applications with icons and labels',
+      (tester) async {
+    await start(tester, scale: 1.4, count: 0);
+    await save(
+      10,
+      app: true,
+      appInstance: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      name: '行星沙盒',
+      runtime: ApplicationRuntime.reactThree180,
+      displayMode: ApplicationDisplayMode.immersive,
+    );
+    await save(
+      11,
+      app: true,
+      appInstance: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      name: '机械结构预览',
+      runtime: ApplicationRuntime.three180,
+      displayMode: ApplicationDisplayMode.utility,
+    );
+    await save(
+      12,
+      app: true,
+      appInstance: 'cccccccccccccccccccccccccccccccc',
+      name: '像素迷宫',
+      runtime: ApplicationRuntime.html,
+      displayMode: ApplicationDisplayMode.immersive,
+    );
+
+    await tester.tap(find.byTooltip('刷新目录'));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.view_in_ar_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.play_circle_outline_rounded), findsOneWidget);
+    expect(find.textContaining('3D 沉浸小应用'), findsOneWidget);
+    expect(find.textContaining('3D 小应用'), findsOneWidget);
+    expect(find.textContaining('沉浸小应用'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
   });
 }

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/artifact/application_display.dart';
+import 'package:ai_chat/models/artifact/application_runtime.dart';
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -634,5 +636,86 @@ void main() {
     expect(preview.loadedHtmlStrings, hasLength(2));
     expect(preview.loadedHtmlStrings.last, contains('<div>artifact</div>'));
     expect(find.byType(WebViewWidget), findsOneWidget);
+  });
+
+  testWidgets(
+      'application card shows restrained runtime and display badges without overflow',
+      (tester) async {
+    Widget cardFor({
+      required ApplicationRuntime runtime,
+      required ApplicationDisplayMode displayMode,
+      required ThemeData theme,
+    }) =>
+        ProviderScope(
+          child: MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(
+                  disableAnimations: true,
+                  textScaler: TextScaler.linear(2),
+                ),
+                child: SizedBox(
+                  width: 280,
+                  child: ArtifactBlock(
+                    projection: ArtifactTurnProjection(
+                      artifactId: 'game',
+                      turnId: '7_1',
+                      groupId: 7,
+                      instanceId: '0123456789abcdef0123456789abcdef',
+                      applicationRuntime: runtime,
+                      applicationDisplayMode: displayMode,
+                      title: '星际轨道模拟器',
+                      description: '拖拽视角观察行星运动',
+                      type: ArtifactType.html,
+                      sourcePath: '/workspaces/.default/artifacts/game.jsx',
+                      source: null,
+                      createdAt: DateTime(2026),
+                      updatedAt: DateTime(2026),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(cardFor(
+        runtime: ApplicationRuntime.reactThree180,
+        displayMode: ApplicationDisplayMode.immersive,
+        theme: theme,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.view_in_ar_rounded), findsOneWidget);
+      expect(find.text('3D'), findsOneWidget);
+      expect(find.text('React'), findsOneWidget);
+      expect(find.text('沉浸'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.pumpWidget(cardFor(
+      runtime: ApplicationRuntime.html,
+      displayMode: ApplicationDisplayMode.immersive,
+      theme: AppTheme.light(),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.play_circle_outline_rounded), findsOneWidget);
+    expect(find.text('沉浸'), findsOneWidget);
+    expect(find.text('3D'), findsNothing);
+    expect(find.text('React'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(cardFor(
+      runtime: ApplicationRuntime.html,
+      displayMode: ApplicationDisplayMode.utility,
+      theme: AppTheme.light(),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.widgets_outlined), findsOneWidget);
+    expect(find.text('3D'), findsNothing);
+    expect(find.text('React'), findsNothing);
+    expect(find.text('沉浸'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

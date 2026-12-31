@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/artifact/application_display.dart';
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
 import 'package:ai_chat/models/artifact/artifact_type.dart';
 import 'package:ai_chat/pages/application_page.dart';
@@ -239,6 +240,18 @@ class _ApplicationCard extends ConsumerWidget {
       (_, ApplicationEntryState.unavailable) => '源文件已移除',
     };
     final description = displayed?.description;
+    final appMeta = displayed ?? application;
+    final icon = appMeta.applicationRuntime.usesThree
+        ? Icons.view_in_ar_rounded
+        : appMeta.applicationDisplayMode == ApplicationDisplayMode.immersive
+            ? Icons.play_circle_outline_rounded
+            : Icons.widgets_outlined;
+    final tags = <String>[
+      if (appMeta.applicationRuntime.usesThree) '3D',
+      if (appMeta.applicationRuntime.usesReact) 'React',
+      if (appMeta.applicationDisplayMode == ApplicationDisplayMode.immersive)
+        '沉浸',
+    ];
     void open() {
       if (target == null) return;
       if (historyProvider != null && ref.read(historyProvider) != history) {
@@ -287,7 +300,7 @@ class _ApplicationCard extends ConsumerWidget {
                               running: true,
                               size: 24)
                         else
-                          Icon(Icons.widgets_outlined,
+                          Icon(icon,
                               size: 24,
                               color: compact
                                   ? spec.secondaryText
@@ -303,6 +316,42 @@ class _ApplicationCard extends ConsumerWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: context.uiType(16,
                                       weight: FontWeight.w600)),
+                              if (!compact && tags.isNotEmpty) ...[
+                                SizedBox(height: gap.xxs),
+                                Wrap(
+                                  spacing: gap.xs,
+                                  runSpacing: gap.xxs,
+                                  children: [
+                                    for (final tag in tags)
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: spec.paper
+                                              .withValues(alpha: 0.72),
+                                          borderRadius: BorderRadius.circular(
+                                              spec.core.radius.sm),
+                                          border: Border.all(
+                                            color: spec.divider,
+                                            width: spec.core.stroke.thin,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: gap.xs,
+                                            vertical: 1,
+                                          ),
+                                          child: Text(
+                                            tag,
+                                            style: context.uiType(
+                                              12,
+                                              color: spec.secondaryText,
+                                              weight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
                               if (status != null) ...[
                                 SizedBox(height: gap.xxs),
                                 Text(status,

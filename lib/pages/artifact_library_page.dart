@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/route_constant.dart';
+import '../models/artifact/application_display.dart';
+import '../models/artifact/artifact_turn_projection.dart';
 import '../providers/chat_history_providers.dart';
 import '../providers/chat_providers.dart';
 import '../services/application/application_store.dart';
@@ -104,6 +106,27 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
       }
     }
     return labels;
+  }
+
+  IconData _applicationIcon(ArtifactTurnProjection app) {
+    if (app.applicationRuntime.usesThree) {
+      return Icons.view_in_ar_rounded;
+    }
+    if (app.applicationDisplayMode == ApplicationDisplayMode.immersive) {
+      return Icons.play_circle_outline_rounded;
+    }
+    return Icons.grid_view_rounded;
+  }
+
+  String _applicationKindLabel(ArtifactTurnProjection app) {
+    final usesThree = app.applicationRuntime.usesThree;
+    final immersive =
+        app.applicationDisplayMode == ApplicationDisplayMode.immersive;
+    if (usesThree && immersive) return '3D 沉浸小应用';
+    if (usesThree) return '3D 小应用';
+    if (immersive) return '沉浸小应用';
+    if (app.applicationRuntime.usesReact) return 'React 小应用';
+    return '小应用';
   }
 
   @override
@@ -353,18 +376,23 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
       itemBuilder: (context, index) {
         final item = visible[index];
         final favorite = library.isFavorite(item);
-        final app = item.file.application != null;
-        final kind = app ? _Filter.apps : _Filter.visuals;
+        final application = item.file.application;
+        final icon = application != null
+            ? _applicationIcon(application)
+            : _Filter.visuals.icon;
+        final kindLabel = application != null
+            ? _applicationKindLabel(application)
+            : _Filter.visuals.label;
         final date = item.file.updatedAt.toLocal();
         final when = '${date.month}月${date.day}日';
         final distinguishingLabel = distinguishingLabels[item.key];
-        final description = item.file.application?.description?.trim() ?? '';
+        final description = application?.description?.trim() ?? '';
         return ListTile(
           key: ValueKey('library-item-${item.key}'),
           contentPadding: EdgeInsetsDirectional.only(start: gap.xs),
           minLeadingWidth: 20,
           horizontalTitleGap: gap.sm,
-          leading: Icon(kind.icon, size: 20, color: spec.secondaryText),
+          leading: Icon(icon, size: 20, color: spec.secondaryText),
           title: Text(item.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -390,13 +418,13 @@ class _ArtifactLibraryPageState extends ConsumerState<ArtifactLibraryPage> {
                 Expanded(
                     child: Text(
                         distinguishingLabel ??
-                            '${kind.label} · $when · ${item.owner.title}',
+                            '$kindLabel · $when · ${item.owner.title}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: context.captionStyle)),
               ]),
               if (distinguishingLabel != null)
-                Text('${kind.label} · ${item.owner.title}',
+                Text('$kindLabel · ${item.owner.title}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: context.captionStyle),
