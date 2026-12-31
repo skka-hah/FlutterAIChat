@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
+import 'package:ai_chat/models/chat/runtime_streaming_preview_state.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
@@ -42,7 +45,13 @@ void main() {
           value: 'hello',
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _waitForPreviewState(
+        container,
+        (state) =>
+            state.messages.length == 1 &&
+            state.messages.single.blocks.length == 1 &&
+            state.messages.single.blocks.single.text == 'hello',
+      );
 
       expect(
         container.read(runtimeStreamingPreviewStateProvider).messages,
@@ -108,7 +117,13 @@ void main() {
           value: 'late',
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _waitForPreviewState(
+        container,
+        (state) =>
+            state.messages.length == 1 &&
+            state.messages.single.blocks.length == 1 &&
+            state.messages.single.blocks.single.text == 'late',
+      );
 
       // Dispatcher no longer drops late preview deltas. Cleanup happens only
       // through projection-level logicalId takeover or end-of-turn disposal.
@@ -152,7 +167,13 @@ void main() {
           runtimeMetadata: metadata,
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _waitForPreviewState(
+        container,
+        (state) =>
+            state.messages.length == 1 &&
+            state.messages.single.blocks.length == 1 &&
+            state.messages.single.blocks.single.text == 'old reasoning',
+      );
       expect(
         container.read(runtimeStreamingPreviewStateProvider).messages,
         hasLength(1),
@@ -181,7 +202,13 @@ void main() {
           runtimeMetadata: metadata,
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _waitForPreviewState(
+        container,
+        (state) =>
+            state.messages.length == 2 &&
+            state.messages.last.blocks.length == 1 &&
+            state.messages.last.blocks.single.text == 'new text',
+      );
 
       final state = container.read(runtimeStreamingPreviewStateProvider);
       expect(state.messages, hasLength(2));
@@ -232,7 +259,13 @@ void main() {
           value: 'hello',
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _waitForPreviewState(
+        container,
+        (state) =>
+            state.messages.length == 1 &&
+            state.messages.single.blocks.length == 1 &&
+            state.messages.single.blocks.single.text == 'hello',
+      );
 
       await dispatcher.dispatchTruthEvent(
         ChatEvent(
@@ -456,4 +489,27 @@ void main() {
       );
     });
   });
+}
+
+Future<void> _waitForPreviewState(
+  ProviderContainer container,
+  bool Function(RuntimeStreamingPreviewState state) predicate,
+) async {
+  if (predicate(container.read(runtimeStreamingPreviewStateProvider))) {
+    return;
+  }
+  final completer = Completer<void>();
+  final subscription = container.listen<RuntimeStreamingPreviewState>(
+    runtimeStreamingPreviewStateProvider,
+    (_, next) {
+      if (predicate(next) && !completer.isCompleted) {
+        completer.complete();
+      }
+    },
+  );
+  try {
+    await completer.future;
+  } finally {
+    subscription.close();
+  }
 }

@@ -20,10 +20,10 @@ void main() {
     final first = Object();
     final second = Object();
     final older = output.play(first, '长' * 2000);
-    await Future<void>.delayed(Duration.zero);
+    await engine.waitForSpeakCount(1);
     expect(engine.spoken.single.length, 1500);
     final newer = output.play(second, '新答复');
-    await Future<void>.delayed(Duration.zero);
+    await engine.waitForSpeakCount(2);
     expect(await older, isFalse);
     await output.stop(owner: first);
     expect(output.isSpeaking(second), isTrue);
@@ -159,8 +159,9 @@ void main() {
       expect(controller.state.phase, SpeechInputPhase.listening);
 
       audio.emitFrame(Uint8List.fromList(const [1, 2, 3]));
+      await speech.waitForSendFrameCount(1);
       speech.emitPartial('明天上午');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '明天上午');
 
       expect(controller.state.draftText, '明天上午');
       expect(textController.text, '帮我记一下明天上午 今天');
@@ -168,7 +169,7 @@ void main() {
 
       speech.emitFinal('明天上午十点开会');
       await controller.releaseStop();
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
 
       expect(controller.state.phase, SpeechInputPhase.idle);
       expect(controller.state.draftText, isEmpty);
@@ -184,10 +185,12 @@ void main() {
       final editor = TextEditingController(text: '保留我的草稿');
       final controller = _dictation(speech, audio, editor);
 
+      var expectedFrames = 0;
       for (final peak in [1024, 0]) {
         await controller.pressStart();
+        expectedFrames += 1;
         audio.emitFrame(Uint8List.fromList([0, peak >> 8]));
-        await Future<void>.delayed(Duration.zero);
+        await speech.waitForSendFrameCount(expectedFrames);
         await controller.releaseStop();
         expect(controller.state.errorMessage,
             peak > 0 ? 'speech_no_match' : 'speech_no_audio');
@@ -202,7 +205,7 @@ void main() {
       final editor = TextEditingController(text: '草稿');
       final controller = _dictation(speech, audio, editor);
       final starting = controller.pressStart();
-      await Future<void>.delayed(Duration.zero);
+      await speech.waitForStartCount(1);
       speech.connecting!.completeError(TimeoutException('connect'));
       await starting;
       expect(controller.state.errorMessage, 'speech_connection_failed');
@@ -232,15 +235,19 @@ void main() {
       await controller.pressStart();
 
       speech.emitPartial('明天上午十点');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '明天上午十点');
       expect(controller.state.draftText, '明天上午十点');
 
       speech.emitFinal('明天上午十点开会');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(
+          controller, (state) => state.draftText == '明天上午十点开会');
       expect(controller.state.draftText, '明天上午十点开会');
 
       speech.emitPartial('然后提醒我带电脑');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(
+        controller,
+        (state) => state.draftText == '明天上午十点开会然后提醒我带电脑',
+      );
       expect(
         controller.state.draftText,
         '明天上午十点开会然后提醒我带电脑',
@@ -248,7 +255,7 @@ void main() {
 
       speech.emitFinal('然后提醒我带电脑');
       await controller.releaseStop();
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
 
       expect(
         textController.text,
@@ -278,11 +285,11 @@ void main() {
 
       await controller.pressStart();
       speech.emitPartial('提醒大家');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '提醒大家');
       expect(textController.text, '会前 提醒大家');
 
       await controller.releaseStop();
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
 
       expect(textController.text, '会前 提醒大家');
       expect(controller.state.draftText, isEmpty);
@@ -290,7 +297,7 @@ void main() {
       expect(controller.state.errorMessage, 'speech_input_incomplete');
       textController.text = '手动修改';
       speech.emitFinal('上一轮的迟到结果');
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
       expect(controller.state.phase, SpeechInputPhase.idle);
       expect(textController.text, '手动修改');
 
@@ -322,7 +329,7 @@ void main() {
 
       final gate = speech.connecting = Completer<void>();
       final next = controller.pressStart();
-      await Future<void>.delayed(Duration.zero);
+      await speech.waitForStartCount(1);
       expect(controller.state.phase, SpeechInputPhase.connecting);
       final stopping = controller.releaseStop();
       await controller.releaseStop();
@@ -345,9 +352,9 @@ void main() {
       await controller.pressStart();
       speech.emitPartial('暂时');
       final stop = controller.releaseStop();
-      await Future<void>.delayed(Duration.zero);
+      await speech.waitForFinishCount(1);
       speech.emitFinal('完成');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '完成');
       expect(controller.state.phase, SpeechInputPhase.finalizing);
       await controller.releaseStop();
       gate.complete();
@@ -360,7 +367,7 @@ void main() {
 
       await controller.pressStart();
       speech.emitPartial('备注');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '备注');
       text.text = '手动改写';
       speech.emitFinal('迟到的备注');
       await controller.releaseStop();
@@ -375,12 +382,14 @@ void main() {
       final controller = _dictation(speech, audio, text);
       await controller.pressStart();
       speech.emitFinal('第一句');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '第一句');
       speech.emitPartial('第二句');
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(controller, (state) => state.draftText == '第一句第二句');
       speech._errorController.add(StateError('offline'));
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
+      await _waitForState(
+        controller,
+        (state) => state.phase == SpeechInputPhase.error,
+      );
       expect(text.text, '已输入第一句第二句');
       expect(controller.state.committedText, '第一句');
       expect(controller.state.phase, SpeechInputPhase.error);
@@ -461,9 +470,34 @@ VoiceInputController _dictation(_FakeSpeechToTextService speech,
   return controller;
 }
 
+Future<void> _waitForState(
+  VoiceInputController controller,
+  bool Function(SpeechInputState state) predicate,
+) async {
+  if (predicate(controller.state)) {
+    return;
+  }
+  final completer = Completer<void>();
+  void listener() {
+    if (predicate(controller.state) && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  controller.addListener(listener);
+  try {
+    await completer.future;
+  } finally {
+    controller.removeListener(listener);
+  }
+}
+
 class _FakeSpeechToTextService implements SpeechToTextService {
   Completer<void>? connecting;
   Completer<void>? finishing;
+  Completer<void>? _nextStart;
+  Completer<void>? _nextSendFrame;
+  Completer<void>? _nextFinish;
   final StreamController<String> _partialController =
       StreamController<String>.broadcast();
   final StreamController<String> _finalController =
@@ -485,6 +519,27 @@ class _FakeSpeechToTextService implements SpeechToTextService {
   @override
   Stream<String> get partialResults => _partialController.stream;
 
+  Future<void> waitForStartCount(int count) async {
+    while (startCallCount < count) {
+      _nextStart ??= Completer<void>();
+      await _nextStart!.future;
+    }
+  }
+
+  Future<void> waitForSendFrameCount(int count) async {
+    while (sendFrameCount < count) {
+      _nextSendFrame ??= Completer<void>();
+      await _nextSendFrame!.future;
+    }
+  }
+
+  Future<void> waitForFinishCount(int count) async {
+    while (finishCallCount < count) {
+      _nextFinish ??= Completer<void>();
+      await _nextFinish!.future;
+    }
+  }
+
   @override
   Future<void> close() async {
     closeCallCount += 1;
@@ -504,17 +559,26 @@ class _FakeSpeechToTextService implements SpeechToTextService {
   @override
   Future<void> finishSession() async {
     finishCallCount += 1;
+    final waiting = _nextFinish;
+    _nextFinish = null;
+    waiting?.complete();
     await finishing?.future;
   }
 
   @override
   Future<void> sendAudioFrame(Uint8List frame) async {
     sendFrameCount += 1;
+    final waiting = _nextSendFrame;
+    _nextSendFrame = null;
+    waiting?.complete();
   }
 
   @override
   Future<void> startSession() async {
     startCallCount += 1;
+    final waiting = _nextStart;
+    _nextStart = null;
+    waiting?.complete();
     await connecting?.future;
   }
 }
@@ -564,11 +628,22 @@ class _FakeAudioCaptureService implements AudioCaptureService {
 class _Engine implements SpeechEngine {
   final spoken = <String>[];
   late Completer<void> current;
+  Completer<void>? _nextSpeak;
+
+  Future<void> waitForSpeakCount(int count) async {
+    while (spoken.length < count) {
+      _nextSpeak ??= Completer<void>();
+      await _nextSpeak!.future;
+    }
+  }
 
   @override
   Future<void> speak(String text) {
     spoken.add(text);
     current = Completer<void>();
+    final waiting = _nextSpeak;
+    _nextSpeak = null;
+    waiting?.complete();
     return current.future;
   }
 

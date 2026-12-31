@@ -16,17 +16,26 @@ void main() {
         addTearDown(capture.dispose);
         final errors = <Object>[];
         final frames = <Uint8List>[];
-        final sub = capture.audioFrames.listen(frames.add, onError: errors.add);
+        final firstError = Completer<void>();
+        final sub = capture.audioFrames.listen(
+          frames.add,
+          onError: (Object error) {
+            errors.add(error);
+            if (!firstError.isCompleted) {
+              firstError.complete();
+            }
+          },
+        );
         addTearDown(sub.cancel);
         await capture.start(sampleRate: 16000);
         recorder.states.add(RecordState.record);
         recorder.states.add(state);
-        await Future<void>.delayed(Duration.zero);
+        await firstError.future;
         expect(errors.single, isA<StateError>());
         recorder.states.add(RecordState.stop);
         recorder.frames.add(Uint8List(16));
         recorder.frames.addError(StateError('route changed'));
-        await Future<void>.delayed(Duration.zero);
+        await pumpEventQueue();
         expect(errors, hasLength(1));
         expect(frames, isEmpty);
         await capture.stop();
@@ -72,7 +81,13 @@ void main() {
       final capture = RecordAudioCaptureService(recorder: recorder);
       final errors = <Object>[];
       final frames = <Uint8List>[];
-      final sub = capture.audioFrames.listen(frames.add, onError: errors.add);
+      final firstFrame = Completer<void>();
+      final sub = capture.audioFrames.listen((frame) {
+        frames.add(frame);
+        if (!firstFrame.isCompleted) {
+          firstFrame.complete();
+        }
+      }, onError: errors.add);
       await capture.start(sampleRate: 16000);
       final old = recorder.frames;
       recorder.states.add(RecordState.pause);
@@ -80,7 +95,7 @@ void main() {
       await capture.start(sampleRate: 16000);
       expect(old.hasListener, isFalse);
       recorder.frames.add(Uint8List(2));
-      await Future<void>.delayed(Duration.zero);
+      await firstFrame.future;
       expect(frames, hasLength(1));
       await capture.dispose();
       expect(recorder.states.hasListener, isFalse);
@@ -96,16 +111,32 @@ void main() {
       final capture = RecordAudioCaptureService(recorder: recorder);
       addTearDown(capture.dispose);
       final errors = <Object>[];
-      final sub = capture.audioFrames.listen((_) {}, onError: errors.add);
+      Completer<void>? nextError;
+      Future<void> waitForErrorCount(int count) async {
+        while (errors.length < count) {
+          nextError ??= Completer<void>();
+          await nextError!.future;
+        }
+      }
+
+      final sub = capture.audioFrames.listen(
+        (_) {},
+        onError: (Object error) {
+          errors.add(error);
+          final waiting = nextError;
+          nextError = null;
+          waiting?.complete();
+        },
+      );
       addTearDown(sub.cancel);
       await capture.start(sampleRate: 16000);
       recorder.frames.addError(StateError('input route changed'));
-      await Future<void>.delayed(Duration.zero);
+      await waitForErrorCount(1);
       expect(errors, hasLength(1));
       await capture.stop();
       await capture.start(sampleRate: 16000);
       await recorder.frames.close();
-      await Future<void>.delayed(Duration.zero);
+      await waitForErrorCount(2);
       expect(errors, hasLength(2));
       await capture.stop();
       await capture.start(sampleRate: 16000);
