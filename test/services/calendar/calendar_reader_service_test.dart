@@ -1,4 +1,6 @@
+import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/services/calendar/calendar_reader_service.dart';
+import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -183,6 +185,43 @@ void main() {
       final failed = await service.listEvents(startAt: start, endAt: end);
       expect(failed.status, CalendarReadStatus.failed);
       expect(failed.message, 'db locked');
+    });
+
+    test(
+        'buildDefaultCalendarEventCreator falls back cleanly on MissingPluginException and reports eventkit_saved',
+        () async {
+      String? copiedText;
+      final creator = buildDefaultCalendarEventCreator(
+        clipboardWriter: (text) async => copiedText = text,
+      );
+
+      // MissingPluginException when host bridge is absent must not crash.
+      final fallbackResult = await creator(
+        title: '起床收拾东西',
+        startAt: '2027-01-02T08:00:00+08:00',
+        endAt: '2027-01-02T08:30:00+08:00',
+      );
+      expect(fallbackResult.status, ToolExecutionStatus.success);
+      expect(fallbackResult.data['launchMode'], 'clipboard_fallback');
+      expect(fallbackResult.data['hostMessage'], 'missing_host_bridge');
+      expect(copiedText, contains('起床收拾东西'));
+
+      // Direct EventKit save reports direct calendar confirmation.
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'launchHostIntent');
+        return <String, Object?>{
+          'status': 'launched',
+          'message': 'eventkit_saved',
+        };
+      });
+      final savedResult = await creator(
+        title: '起床收拾东西',
+        startAt: '2027-01-02T08:00:00+08:00',
+        endAt: '2027-01-02T08:30:00+08:00',
+      );
+      expect(savedResult.status, ToolExecutionStatus.success);
+      expect(savedResult.summary, '已添加到系统日历：起床收拾东西');
+      expect(savedResult.data['launchMode'], 'eventkit_saved');
     });
   });
 }

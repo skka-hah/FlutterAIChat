@@ -2,11 +2,13 @@ import EventKit
 import Flutter
 import UIKit
 import UserNotifications
+import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private var taskNotifications: TaskNotifications?
   private var applicationVision: ApplicationVision?
+  private var applicationSnapshot: ApplicationSnapshot?
   private var mobileInput: MobileInput?
   private var speechBridge: AppleSpeechBridge?
   private var calendarReader: CalendarReader?
@@ -26,6 +28,7 @@ import UserNotifications
     taskNotifications = TaskNotifications(controller)
     mobileInput = MobileInput(controller)
     applicationVision = ApplicationVision(controller)
+    applicationSnapshot = ApplicationSnapshot(controller)
     speechBridge = AppleSpeechBridge(controller)
     calendarReader = CalendarReader(controller)
   }
@@ -154,11 +157,150 @@ private final class CalendarReader {
         result(["status": "failed", "message": "detached"])
         return
       }
-      guard call.method == "listCalendarEvents" else {
+      switch call.method {
+      case "listCalendarEvents":
+        self.handleListCalendarEvents(call.arguments as? [String: Any], result: result)
+      case "launchHostIntent":
+        self.handleLaunchHostIntent(call.arguments as? [String: Any], result: result)
+      default:
         result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func handleLaunchHostIntent(
+    _ payload: [String: Any]?,
+    result: @escaping FlutterResult
+  ) {
+    let action = payload?["action"] as? String
+    let arguments = payload?["arguments"] as? [String: Any] ?? [:]
+    switch action {
+    case "create_calendar_event":
+      handleCreateCalendarEvent(arguments, result: result)
+    default:
+      result([
+        "status": "unavailable",
+        "message": "unsupported_action",
+      ])
+    }
+  }
+
+  private func handleCreateCalendarEvent(
+    _ arguments: [String: Any],
+    result: @escaping FlutterResult
+  ) {
+    let rawTitle = (arguments["title"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !rawTitle.isEmpty else {
+      result(["status": "failed", "message": "missing_title"])
+      return
+    }
+    guard let beginMillis = (arguments["beginTimeMillis"] as? NSNumber)?.int64Value,
+          let endMillis = (arguments["endTimeMillis"] as? NSNumber)?.int64Value,
+          endMillis >= beginMillis else {
+      result(["status": "failed", "message": "invalid_time_range"])
+      return
+    }
+    let rawLocation = (arguments["location"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let location = (rawLocation?.isEmpty == false) ? rawLocation : nil
+    let rawNotes = (arguments["notes"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let notes = (rawNotes?.isEmpty == false) ? rawNotes : nil
+
+    let executeSave = { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(["status": "failed", "message": "detached"]) }
         return
       }
-      self.handleListCalendarEvents(call.arguments as? [String: Any], result: result)
+      self.queue.async {
+        let payload = self.saveEvent(
+          title: rawTitle,
+          beginMillis: beginMillis,
+          endMillis: endMillis,
+          location: location,
+          notes: notes
+        )
+        DispatchQueue.main.async { result(payload) }
+      }
+    }
+
+    let deniedPayload: [String: Any] = [
+      "status": "failed",
+      "message": "calendar_permission_denied",
+    ]
+
+    let status = EKEventStore.authorizationStatus(for: .event)
+    if #available(iOS 17.0, *) {
+      switch status {
+      case .fullAccess, .writeOnly:
+        executeSave()
+      case .notDetermined:
+        store.requestFullAccessToEvents { [weak self] granted, _ in
+          guard granted else {
+            DispatchQueue.main.async { result(deniedPayload) }
+            return
+          }
+          self?.store.reset()
+          executeSave()
+        }
+      default:
+        result(deniedPayload)
+      }
+    } else {
+      switch status {
+      case .authorized:
+        executeSave()
+      case .notDetermined:
+        store.requestAccess(to: .event) { [weak self] granted, _ in
+          guard granted else {
+            DispatchQueue.main.async { result(deniedPayload) }
+            return
+          }
+          self?.store.reset()
+          executeSave()
+        }
+      default:
+        result(deniedPayload)
+      }
+    }
+  }
+
+  private func saveEvent(
+    title: String,
+    beginMillis: Int64,
+    endMillis: Int64,
+    location: String?,
+    notes: String?
+  ) -> [String: Any] {
+    guard let targetCalendar =
+      store.defaultCalendarForNewEvents
+      ?? store.calendars(for: .event).first(where: { $0.allowsContentModifications })
+    else {
+      return ["status": "failed", "message": "no_writable_calendar"]
+    }
+    let event = EKEvent(eventStore: store)
+    event.calendar = targetCalendar
+    event.title = title
+    event.startDate = Date(timeIntervalSince1970: Double(beginMillis) / 1000.0)
+    event.endDate = Date(timeIntervalSince1970: Double(endMillis) / 1000.0)
+    if let location = location {
+      event.location = location
+    }
+    if let notes = notes {
+      event.notes = notes
+    }
+    do {
+      try store.save(event, span: .thisEvent, commit: true)
+      return [
+        "status": "launched",
+        "message": "eventkit_saved",
+      ]
+    } catch {
+      return [
+        "status": "failed",
+        "message": "eventkit_save_failed",
+      ]
     }
   }
 
@@ -302,5 +444,155 @@ private final class CalendarReader {
       "events": items,
       "truncated": truncated,
     ]
+  }
+}
+
+/// Captures a bounded JPEG snapshot of the topmost visible WKWebView without
+/// exposing system chrome or stacking concurrent GPU readbacks.
+private final class ApplicationSnapshot {
+  private static let maxPixelDimension: CGFloat = 1080
+  private static let maxPointWidth: CGFloat = 720
+  private static let maxByteCount = 1_572_864
+  private static let primaryJpegQuality: CGFloat = 0.82
+  private static let fallbackJpegQuality: CGFloat = 0.62
+
+  private let channel: FlutterMethodChannel
+  private weak var controller: FlutterViewController?
+  private var inFlight = false
+
+  init(_ controller: FlutterViewController) {
+    self.controller = controller
+    channel = FlutterMethodChannel(
+      name: "ai_chat/application_snapshot",
+      binaryMessenger: controller.binaryMessenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      guard call.method == "captureCurrentWebView" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if Thread.isMainThread {
+        self.captureCurrentWebView(result: result)
+      } else {
+        DispatchQueue.main.async {
+          self.captureCurrentWebView(result: result)
+        }
+      }
+    }
+  }
+
+  private func captureCurrentWebView(result: @escaping FlutterResult) {
+    guard !inFlight else {
+      result(nil)
+      return
+    }
+    guard let rootView = controller?.view.window ?? controller?.view,
+          let webView = findTopmostVisibleWebView(in: rootView),
+          webView.window != nil,
+          webView.bounds.width >= 1,
+          webView.bounds.height >= 1 else {
+      result(nil)
+      return
+    }
+
+    inFlight = true
+    let bounds = webView.bounds
+    let scale = max(webView.window?.screen.scale ?? UIScreen.main.scale, 1.0)
+    let longestPt = max(bounds.width, bounds.height)
+    let maxLongestPt = Self.maxPixelDimension / scale
+    let targetLongestPt = min(longestPt, maxLongestPt)
+    let scaledWidthPt = bounds.width * (targetLongestPt / longestPt)
+    let snapshotWidthPt = max(1.0, min(bounds.width, min(Self.maxPointWidth, scaledWidthPt)))
+
+    let config = WKSnapshotConfiguration()
+    config.rect = bounds
+    config.snapshotWidth = NSNumber(value: Double(snapshotWidthPt))
+
+    webView.takeSnapshot(with: config) { [weak self] image, error in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      guard error == nil, let image = image else {
+        DispatchQueue.main.async {
+          self.inFlight = false
+          result(nil)
+        }
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let encoded: Data? = autoreleasepool {
+          Self.encodeBoundedJpeg(image)
+        }
+        DispatchQueue.main.async {
+          self.inFlight = false
+          if let data = encoded, !data.isEmpty, data.count <= Self.maxByteCount {
+            result(FlutterStandardTypedData(bytes: data))
+          } else {
+            result(nil)
+          }
+        }
+      }
+    }
+  }
+
+  private func findTopmostVisibleWebView(in view: UIView) -> WKWebView? {
+    if view.isHidden || view.alpha <= 0.01 || view.bounds.width < 1 || view.bounds.height < 1 {
+      return nil
+    }
+    for subview in view.subviews.reversed() {
+      if let found = findTopmostVisibleWebView(in: subview) {
+        return found
+      }
+    }
+    if let webView = view as? WKWebView {
+      if let window = webView.window {
+        let frameInWindow = webView.convert(webView.bounds, to: window)
+        if !frameInWindow.intersects(window.bounds) {
+          return nil
+        }
+      }
+      return webView
+    }
+    return nil
+  }
+
+  private static func encodeBoundedJpeg(_ image: UIImage) -> Data? {
+    let pixelWidth = image.size.width * image.scale
+    let pixelHeight = image.size.height * image.scale
+    guard pixelWidth >= 1, pixelHeight >= 1 else { return nil }
+
+    let longestEdge = max(pixelWidth, pixelHeight)
+    let preparedImage: UIImage
+    if longestEdge > maxPixelDimension {
+      let ratio = maxPixelDimension / longestEdge
+      let targetSize = CGSize(
+        width: max(1, floor(pixelWidth * ratio)),
+        height: max(1, floor(pixelHeight * ratio))
+      )
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1.0
+      format.opaque = true
+      let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+      preparedImage = renderer.image { _ in
+        image.draw(in: CGRect(origin: .zero, size: targetSize))
+      }
+    } else {
+      preparedImage = image
+    }
+
+    if let primary = preparedImage.jpegData(compressionQuality: primaryJpegQuality),
+       primary.count <= maxByteCount {
+      return primary
+    }
+    if let fallback = preparedImage.jpegData(compressionQuality: fallbackJpegQuality),
+       fallback.count <= maxByteCount {
+      return fallback
+    }
+    return nil
   }
 }

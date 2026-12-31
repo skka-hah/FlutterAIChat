@@ -981,10 +981,13 @@ CalendarEventCreator buildDefaultCalendarEventCreator({
       );
     }
 
+    final savedDirectly = result.message == 'eventkit_saved';
     return ToolResult(
       toolName: 'create_calendar_event',
       status: ToolExecutionStatus.success,
-      summary: '已发起日历事件创建：$title',
+      summary: savedDirectly
+          ? '已添加到系统日历：$title'
+          : '已发起日历事件创建：$title',
       data: {
         'title': title,
         'startAt': startAt,
@@ -992,6 +995,7 @@ CalendarEventCreator buildDefaultCalendarEventCreator({
         'location': location,
         'notes': notes,
         'launchStatus': result.status.name,
+        if (savedDirectly) 'launchMode': 'eventkit_saved',
         if (result.message != null) 'hostMessage': result.message,
       },
     );
@@ -1083,6 +1087,15 @@ Future<HostIntentResult> _defaultHostIntentLauncher(
     return HostIntentResult(
       status: status,
       message: response?['message'] as String?,
+    );
+  } on MissingPluginException {
+    Logger.w(
+      _hostToolsTag,
+      '宿主 Intent 通道未实现: action=${request.action}',
+    );
+    return const HostIntentResult(
+      status: HostIntentStatus.unavailable,
+      message: 'missing_host_bridge',
     );
   } on PlatformException catch (error) {
     Logger.e(
