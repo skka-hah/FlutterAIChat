@@ -14,7 +14,7 @@ unset RUN_LIVE_SKILL_TEST
 flutter test --no-pub --exclude-tags live-headless-agent
 ```
 
-Keep [historical regression checks](docs/ci/README.md) linked to their actual assertions. When moving or renaming a mapped test, verify the behavior, update the path and full test name in `docs/ci/history/` and make any coverage loss explicit.
+Keep [historical regression checks](docs/ci/README.md) linked to their actual assertions. When moving or renaming a mapped test, verify the behavior, update the path and full test name in `docs/ci/history/` and make any coverage loss explicit. Follow [testing architecture and standards](docs/testing/README.md) when adding or refactoring tests: assert observable behavior rather than literal style tokens or static types, reuse shared fakes under `test/testing/`, keep test suites focused (`<= 800` lines), prefer deterministic barriers over `Future.delayed`, and tag visual baselines under `test/golden/` with `@Tags(['golden'])`.
 
 ### Product boundaries
 
@@ -95,6 +95,7 @@ bash scripts/build_web_release.sh
 - [Architecture and implementation entry points](docs/architecture/project-architecture-overview.md)
 - [Session backends](docs/architecture/chat-session-backend-boundary.md), [local Agent loop](docs/architecture/agent-loop-boundaries-and-decoupling.md), [transcript](docs/architecture/append-only-transcript.md) and [session context](docs/architecture/session-context-management.md)
 - [Provider contracts](docs/architecture/provider-adapter-runtime-and-live-matrix.md), [streaming](docs/architecture/streaming-message-preview-and-projection-pipeline.md), [tool presentation](docs/architecture/tool-presentation-event-boundary.md) and [file sandbox](docs/architecture/file-sandbox-architecture.md)
+- [Testing architecture and standards](docs/testing/README.md) and [historical regression checks](docs/ci/README.md)
 - [Pending validation and proposals](docs/feature_todo.md). Check current docs and source before following older plans.
 
 ## Architecture Overview
