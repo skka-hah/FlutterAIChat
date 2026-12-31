@@ -49,8 +49,12 @@ class DevelopmentAssetTests(unittest.TestCase):
         for item in ('fonts/AIChatWelcomeSerif-OFL.txt', 'fonts/unlisted.txt',
                      'pubspec.lock', 'config/local_defaults.example.json',
                      'web/config/local_defaults.json', 'web/index.html', 'lib/main.dart',
+                     'packages/answer_ui/pubspec.yaml', 'packages/answer_ui/lib/answer_ui.dart',
+                     'packages/answer_ui/test/parser_test.dart',
                      'lib/main_labs.dart', 'web/private.jks'):
-            (self.root / item).write_text('fixture')
+            target = self.root / item
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('fixture')
         original_manifest = (SCRIPTS.parent / 'pubspec.yaml').read_text()
         (self.root / 'pubspec.yaml').write_text(original_manifest)
         assistant_assets = [line.removeprefix('    - ') for line in original_manifest.splitlines()

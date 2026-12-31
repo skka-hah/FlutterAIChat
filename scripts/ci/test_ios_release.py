@@ -27,12 +27,16 @@ class IosReleaseTests(unittest.TestCase):
         return target
 
     def test_stage_excludes_private_and_previous_products_and_rejects_symlinks(self):
-        public = ('lib/main.dart', ios.EXAMPLE, ios.FONT_LICENSE, 'ios/Runner/Info.plist',
+        public = ('lib/main.dart', 'packages/answer_ui/pubspec.yaml',
+                  'packages/answer_ui/lib/answer_ui.dart',
+                  ios.EXAMPLE, ios.FONT_LICENSE, 'ios/Runner/Info.plist',
                   'ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json',
                   *ios.APPLICATION_ASSETS, *ios.ASSISTANT_ASSETS)
         private = ('fonts/unlisted.txt', 'config/local_defaults.json', 'web/config/local_defaults.json',
                    'assets/debug/test_cases.json', 'assets/application/react/unlisted.js',
                    'assets/application/three/unlisted.js', 'assets/images/assistant/unlisted.webp',
+                   'packages/answer_ui/test/parser_test.dart',
+                   'packages/answer_ui/build/test_cache/cache.dill',
                    'ios/Runner/key.p12', 'ios/Flutter/Generated.xcconfig',
                    'ios/Runner/GeneratedPluginRegistrant.m', 'lib/labs/test.dart',
                    'lib/main_labs.dart', 'build/ios/iphoneos/Runner.app/Runner')
