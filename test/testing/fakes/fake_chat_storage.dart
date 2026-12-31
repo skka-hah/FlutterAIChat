@@ -73,6 +73,8 @@ class FakeChatStorage implements ChatStorage {
   /// Persistent error map keyed by method name (for example `'insertMessage'`).
   final Map<String, Object> operationErrors = <String, Object>{};
 
+  final Map<String, Object> _oneShotOperationErrors = <String, Object>{};
+
   /// Chronological list of storage method names called on this fake.
   final List<String> recordedOperations = <String>[];
 
@@ -115,9 +117,16 @@ class FakeChatStorage implements ChatStorage {
     operationErrors[operation] = error;
   }
 
+  /// Injects a one-shot error to throw the next time [operation] is called,
+  /// then clears it automatically.
+  void failOperationOnce(String operation, Object error) {
+    _oneShotOperationErrors[operation] = error;
+  }
+
   /// Clears all persistent and one-shot injected errors.
   void clearErrors() {
     errorOnNextOperation = null;
+    _oneShotOperationErrors.clear();
     operationErrors.clear();
   }
 
@@ -127,6 +136,10 @@ class FakeChatStorage implements ChatStorage {
     if (oneShot != null) {
       errorOnNextOperation = null;
       throw oneShot;
+    }
+    final oneShotForOp = _oneShotOperationErrors.remove(operation);
+    if (oneShotForOp != null) {
+      throw oneShotForOp;
     }
     final persistent = operationErrors[operation];
     if (persistent != null) {

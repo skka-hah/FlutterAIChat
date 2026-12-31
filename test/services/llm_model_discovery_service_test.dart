@@ -1,3 +1,6 @@
+@Tags(['unit'])
+library;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -7,12 +10,14 @@ import 'package:ai_chat/services/llm_model_discovery_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import '../testing/testing.dart';
+
 void main() {
   group('LlmModelDiscoveryService', () {
     test('uses Anthropic authentication and preserves model capabilities',
         () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             expect(request.url.path, '/v1/models');
             expect(request.headers['x-api-key'], 'test-key');
@@ -54,7 +59,7 @@ void main() {
     });
     test('discovers models from OpenAI-compatible models endpoint', () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             expect(request.url.toString(), 'https://api.example.com/v1/models');
             expect(request.headers['Authorization'], 'Bearer test-key');
@@ -89,7 +94,7 @@ void main() {
     test('normalizes explicit endpoint urls back to the shared models endpoint',
         () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async {
             expect(request.url.toString(), 'https://api.example.com/v1/models');
             return http.Response(
@@ -120,7 +125,7 @@ void main() {
 
     test('throws readable error when discovery request fails', () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async => http.Response(
             '{"error":{"message":"unauthorized"}}',
             401,
@@ -151,7 +156,7 @@ void main() {
 
     test('throws readable error when endpoint returns no models', () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(
+        httpClient: FakeHttpClient(
           handler: (request) async => http.Response(
             jsonEncode({'data': []}),
             200,
@@ -216,7 +221,7 @@ void main() {
         () async {
       final requests = <http.BaseRequest>[];
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(handler: (request) async {
+        httpClient: FakeHttpClient(handler: (request) async {
           requests.add(request);
           if (requests.length == 1) {
             return page([
@@ -261,7 +266,7 @@ void main() {
 
     test('accepts the OpenAI-compatible single-page contract', () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(handler: (request) async {
+        httpClient: FakeHttpClient(handler: (request) async {
           expect(request.url.path, '/v1/models');
           expect(request.headers['Authorization'], 'Bearer test-key');
           return http.Response('{"data":[{"id":"vision-model"}]}', 200);
@@ -278,7 +283,7 @@ void main() {
 
     test('keeps the metadata declared by the OpenRouter catalog', () async {
       final service = LlmModelDiscoveryService(
-        httpClient: _FakeHttpClient(handler: (request) async {
+        httpClient: FakeHttpClient(handler: (request) async {
           expect(request.url.toString(), 'https://openrouter.ai/api/v1/models');
           return page([
             {
@@ -381,7 +386,7 @@ void main() {
       test('preserves decoded pages after $label', () async {
         var requests = 0;
         final service = LlmModelDiscoveryService(
-          httpClient: _FakeHttpClient(handler: (_) async {
+          httpClient: FakeHttpClient(handler: (_) async {
             if (++requests == 1) {
               return page([
                 {'id': 'claude-a'}
@@ -410,24 +415,23 @@ void main() {
       test(
           '${limitPerPage ? 'page' : 'catalog'} deadline aborts a stalled body',
           () async {
-        var requests = 0;
         final bodyCancelled = Completer<void>();
         final body = StreamController<List<int>>(
           onCancel: bodyCancelled.complete,
         );
         addTearDown(body.close);
         Future<void>? aborted;
-        final service = LlmModelDiscoveryService(
-          httpClient: _FakeHttpClient(handler: (request) async {
-            if (++requests == 1) {
-              return page([
-                {'id': 'claude-a'}
-              ], hasMore: true, cursor: 'claude-a');
-            }
+        final client = FakeHttpClient(
+          streamedHandler: (request) async {
             aborted = (request as http.AbortableRequest).abortTrigger;
             return http.StreamedResponse(body.stream, 200);
-          }),
-        );
+          },
+        )..enqueueResponse(
+            page([
+              {'id': 'claude-a'}
+            ], hasMore: true, cursor: 'claude-a'),
+          );
+        final service = LlmModelDiscoveryService(httpClient: client);
 
         final result = await service
             .discoverCatalog(
@@ -446,29 +450,8 @@ void main() {
         expect(result.models.single.id, 'claude-a');
         await aborted!.timeout(const Duration(seconds: 1));
         await bodyCancelled.future.timeout(const Duration(seconds: 1));
-        expect(requests, 2);
+        expect(client.recordedRequests, hasLength(2));
       });
     }
   });
-}
-
-class _FakeHttpClient extends http.BaseClient {
-  _FakeHttpClient({required this.handler});
-
-  final Future<http.BaseResponse> Function(http.BaseRequest request) handler;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final response = await handler(request);
-    if (response is http.StreamedResponse) {
-      return response;
-    }
-    final buffered = response as http.Response;
-    return http.StreamedResponse(
-      Stream.value(buffered.bodyBytes),
-      buffered.statusCode,
-      headers: buffered.headers,
-      reasonPhrase: buffered.reasonPhrase,
-    );
-  }
 }

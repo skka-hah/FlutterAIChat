@@ -5,7 +5,6 @@ import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/context/planner_context_carrier.dart';
-import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/session/context_compaction_config.dart';
 import 'package:ai_chat/models/session/model_budget_profile.dart';
 import 'package:ai_chat/models/session/session_context_snapshot.dart';
@@ -31,6 +30,8 @@ import 'package:ai_chat/services/session_summary_service.dart';
 import 'package:ai_chat/services/session_token_budget_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   late int groupId;
@@ -74,7 +75,7 @@ void main() {
           return '<summary>updated digest</summary>';
         },
       ),
-      chatService: ChatService(llm: _Model()),
+      chatService: ChatService(llm: FakeBaseLLM(modelName: 'iteration-test')),
     );
   }
 
@@ -617,12 +618,4 @@ class _CountingEvents extends ChatEventRepository {
   @override
   Future<List<ChatEvent>> listEventsByGroup(int groupId) =>
       throw StateError('Planner should not read every event in the group');
-}
-
-class _Model implements BaseLLM {
-  @override
-  String getModelName(ChatConfig config) => 'iteration-test';
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }

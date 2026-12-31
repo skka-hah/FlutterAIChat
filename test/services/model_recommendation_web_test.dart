@@ -1,3 +1,6 @@
+@Tags(['unit'])
+library;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -10,6 +13,8 @@ import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   const searchEndpoint = 'https://search.example.com/search';
@@ -38,7 +43,7 @@ void main() {
   });
 
   test('reuses configured search, then reads only admitted evidence', () async {
-    final client = _RecordingClient((request) {
+    final client = FakeHttpClient(streamedHandler: (request) async {
       if (request.method == 'POST') {
         expect(request.url.toString(), searchEndpoint);
         final body = jsonDecode((request as http.Request).body) as Map;
@@ -84,15 +89,16 @@ void main() {
     expect(page.data['finalUrl'], canonicalSource);
     expect(page.data['title'], 'Model catalog');
     expect(page.data['processedContent'], contains('text and image inputs'));
-    expect(client.requests.map((request) => request.followRedirects),
+    expect(client.recordedRequests.map((request) => request.followRedirects),
         everyElement(isFalse));
-    expect(client.requests, hasLength(3));
-    expect(client.closed, isFalse);
+    expect(client.recordedRequests, hasLength(3));
+    expect(client.isClosed, isFalse);
   });
 
   test('refreshes read-only tool policy before each operation', () async {
-    final client =
-        _RecordingClient((request) => _searchResults(request, [source]));
+    final client = FakeHttpClient(
+      streamedHandler: (request) async => _searchResults(request, [source]),
+    );
     final tools = ModelRecommendationWebTools(
       repository: repository,
       client: client,
@@ -103,17 +109,17 @@ void main() {
     await repository.addBlockedToolName('web_search');
     expect((await _search(registry, 'public models')).errorMessage,
         'toolNotAllowed');
-    expect(client.requests, isEmpty);
+    expect(client.recordedRequests, isEmpty);
 
     await repository.removeBlockedToolName('web_search');
     final url = _urls(await _search(registry, 'public models')).single;
     await repository.addBlockedToolName('fetch_webpage');
     expect((await _read(registry, url)).errorMessage, 'toolNotAllowed');
-    expect(client.requests.map((request) => request.method), ['POST']);
+    expect(client.recordedRequests.map((request) => request.method), ['POST']);
   });
 
   test('does not follow a page redirect to a non-public target', () async {
-    final client = _RecordingClient((request) {
+    final client = FakeHttpClient(streamedHandler: (request) async {
       if (request.method == 'POST') return _searchResults(request, [source]);
       return _response(request, 302, location: 'https://127.0.0.1/private');
     });
@@ -125,13 +131,14 @@ void main() {
     final registry = ToolRuntimeRegistry(handlers: tools.handlers);
     final url = _urls(await _search(registry, 'public models')).single;
     expect((await _read(registry, url)).status, ToolExecutionStatus.failure);
-    expect(client.requests.map((request) => request.url.toString()),
+    expect(client.recordedRequests.map((request) => request.url.toString()),
         [searchEndpoint, source]);
   });
 
   test('excludes upstream failure details from tool results', () async {
-    final client = _RecordingClient(
-      (request) => _response(request, 401, body: 'upstream-secret'),
+    final client = FakeHttpClient(
+      streamedHandler: (request) async =>
+          _response(request, 401, body: 'upstream-secret'),
     );
     final tools = ModelRecommendationWebTools(
       repository: repository,
@@ -149,8 +156,8 @@ void main() {
 
   test('losing attempt ownership stops further requests', () async {
     var active = true;
-    final client = _RecordingClient(
-      (request) => _searchResults(request, [source]),
+    final client = FakeHttpClient(
+      streamedHandler: (request) async => _searchResults(request, [source]),
     );
     final tools = ModelRecommendationWebTools(
       repository: repository,
@@ -164,12 +171,12 @@ void main() {
     expect((await _read(registry, url)).errorMessage, 'attemptEnded');
     expect((await _search(registry, 'another query')).errorMessage,
         'attemptEnded');
-    expect(client.requests, hasLength(1));
+    expect(client.recordedRequests, hasLength(1));
   });
 
   test('registered tools enforce actual budgets and replay issued evidence',
       () async {
-    final client = _RecordingClient((request) {
+    final client = FakeHttpClient(streamedHandler: (request) async {
       if (request.method == 'POST') return _searchResults(request, [source]);
       return _response(
         request,
@@ -226,7 +233,8 @@ void main() {
     expect(skipped.status, ToolExecutionStatus.failure);
     expect(skipped.errorMessage, 'webLookupBudgetReached');
     expect(tools.evidenceById, hasLength(1));
-    expect(client.requests.map((request) => request.method), ['POST', 'GET']);
+    expect(client.recordedRequests.map((request) => request.method),
+        ['POST', 'GET']);
   });
 
   test('expired search cannot send after delayed settings become available',
@@ -234,8 +242,9 @@ void main() {
     final delayed = _DelayedSettingsRepository(preferences);
     final held = Completer<Map<String, dynamic>>();
     delayed.additionalConfig = held.future;
-    final client =
-        _RecordingClient((request) => _searchResults(request, [source]));
+    final client = FakeHttpClient(
+      streamedHandler: (request) async => _searchResults(request, [source]),
+    );
     final tools = ModelRecommendationWebTools(
       repository: delayed,
       client: client,
@@ -248,15 +257,15 @@ void main() {
     expect(delayed.configRequests, 1);
     held.complete(await repository.getAdditionalConfig());
     await Future<void>.delayed(Duration.zero);
-    expect(client.requests, isEmpty);
+    expect(client.recordedRequests, isEmpty);
 
     expect(_urls(await _search(registry, 'fresh query')), [source]);
-    expect(client.requests, hasLength(1));
+    expect(client.recordedRequests, hasLength(1));
   });
 
   test('expired read cannot send after delayed policy allows it', () async {
     final delayed = _DelayedSettingsRepository(preferences);
-    final client = _RecordingClient((request) {
+    final client = FakeHttpClient(streamedHandler: (request) async {
       if (request.method == 'POST') return _searchResults(request, [source]);
       return _response(request, 200,
           body: '<p>Public model documentation.</p>');
@@ -276,17 +285,18 @@ void main() {
     expect(delayed.blockedToolRequests, 1);
     held.complete({});
     await Future<void>.delayed(Duration.zero);
-    expect(client.requests.map((request) => request.method), ['POST']);
+    expect(client.recordedRequests.map((request) => request.method), ['POST']);
 
     expect((await _read(registry, url)).data['processedContent'],
         contains('Public model'));
-    expect(client.requests.map((request) => request.method), ['POST', 'GET']);
+    expect(client.recordedRequests.map((request) => request.method),
+        ['POST', 'GET']);
   });
 
   test('page deadline signals abort without closing injected transport',
       () async {
     Future<void>? abort;
-    final client = _RecordingClient((request) {
+    final client = FakeHttpClient(streamedHandler: (request) async {
       if (request.method == 'POST') return _searchResults(request, [source]);
       abort = (request as http.AbortableRequest).abortTrigger;
       final bytes = StreamController<List<int>>();
@@ -304,7 +314,7 @@ void main() {
     final url = _urls(await _search(registry, 'public models')).single;
     expect((await _read(registry, url)).errorMessage, 'download_timeout');
     await abort!.timeout(timeout);
-    expect(client.closed, isFalse);
+    expect(client.isClosed, isFalse);
   });
 }
 
@@ -392,20 +402,3 @@ http.StreamedResponse _response(
       headers: {if (location != null) 'location': location},
       request: request,
     );
-
-class _RecordingClient extends http.BaseClient {
-  _RecordingClient(this._respond);
-
-  final http.StreamedResponse Function(http.BaseRequest request) _respond;
-  final requests = <http.BaseRequest>[];
-  bool closed = false;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    requests.add(request);
-    return _respond(request);
-  }
-
-  @override
-  void close() => closed = true;
-}

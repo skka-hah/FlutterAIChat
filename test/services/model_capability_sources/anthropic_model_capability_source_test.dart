@@ -1,23 +1,26 @@
-import 'dart:convert';
+@Tags(['unit'])
+library;
 
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
+
+import '../../testing/testing.dart';
 
 void main() {
   test('maps anthropic model metadata into resolved capability', () async {
     final source = AnthropicModelCapabilitySource(
-      httpClient: _StaticJsonClient({
-        'data': [
-          {
-            'id': 'claude-sonnet-4-5',
-            'context_window': 200000,
-            'max_output_tokens': 32000,
-          },
-        ],
-      }),
+      httpClient: FakeHttpClient()
+        ..enqueueJson({
+          'data': [
+            {
+              'id': 'claude-sonnet-4-5',
+              'context_window': 200000,
+              'max_output_tokens': 32000,
+            },
+          ],
+        }),
     );
 
     final capability = await source.fetch(
@@ -37,20 +40,4 @@ void main() {
     expect(capability?.contextWindowTotal, 200000);
     expect(capability?.maxOutputTokens, 32000);
   });
-}
-
-class _StaticJsonClient extends http.BaseClient {
-  _StaticJsonClient(this.payload);
-
-  final Map<String, dynamic> payload;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final body = utf8.encode(jsonEncode(payload));
-    return http.StreamedResponse(
-      Stream<List<int>>.fromIterable([body]),
-      200,
-      headers: {'content-type': 'application/json'},
-    );
-  }
 }

@@ -1,19 +1,12 @@
+@Tags(['unit'])
+library;
+
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ai_chat/models/agent/chat_turn_step.dart';
-import 'package:ai_chat/models/artifact/artifact_record.dart';
-import 'package:ai_chat/models/chat_event.dart';
-import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/chat/chat_attachment.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
-import 'package:ai_chat/models/response/message_content_type.dart';
-import 'package:ai_chat/models/session/session_context_snapshot.dart';
-import 'package:ai_chat/models/session/session_runtime_config.dart';
-import 'package:ai_chat/models/session/session_runtime_marker.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/assistant_profile_store.dart';
@@ -21,7 +14,6 @@ import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
-import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
@@ -32,6 +24,8 @@ import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../testing/testing.dart';
+
 void main() {
   test('single, batched and photo searches share slots within one execution',
       () async {
@@ -39,7 +33,7 @@ void main() {
     final fail = Completer<void>();
     final started = <String>[];
     final executor = ToolExecutor(
-      chatStorage: _FakeChatStorage(),
+      chatStorage: FakeChatStorage(),
       webSearcher: ({required query, maxResults, includeImages = false}) async {
         started.add(query);
         await (query == 'a' ? fail.future : release.future);
@@ -121,7 +115,7 @@ void main() {
     final captured = <(int, String, String)>[];
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(
-        chatStorage: _FakeChatStorage(),
+        chatStorage: FakeChatStorage(),
         webpageFetcher: ({
           required groupId,
           required url,
@@ -152,7 +146,7 @@ void main() {
 
   test('default runtime registry exposes ask_user_question to planner', () {
     final registry = buildDefaultToolRuntimeRegistry(
-      toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
+      toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
     );
 
     final definitions = registry.getDefinitionsForPlatform('android');
@@ -169,7 +163,7 @@ void main() {
 
   test('default runtime registry exposes generate_image to planner', () {
     final registry = buildDefaultToolRuntimeRegistry(
-      toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
+      toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
     );
 
     final definitions = registry.getDefinitionsForPlatform('android');
@@ -187,7 +181,7 @@ void main() {
         settings: AppSettingsRepository(await SharedPreferences.getInstance(),
             localDefaultsLoader: () async => null));
     addTearDown(connection.close);
-    final executor = ToolExecutor(chatStorage: _FakeChatStorage());
+    final executor = ToolExecutor(chatStorage: FakeChatStorage());
     final missing = buildDefaultToolRuntimeRegistry(toolExecutor: executor);
     expect(missing.findHandler(DeepWikiStructureToolHandler.name), isNull);
 
@@ -206,7 +200,7 @@ void main() {
   test('a registered assistant personality proposal reaches native planners',
       () {
     const name = UpdateAssistantPersonalityToolHandler.name;
-    final executor = ToolExecutor(chatStorage: _FakeChatStorage());
+    final executor = ToolExecutor(chatStorage: FakeChatStorage());
     final ordinaryChat =
         buildDefaultToolRuntimeRegistry(toolExecutor: executor);
     final assistantChat = buildDefaultToolRuntimeRegistry(
@@ -244,7 +238,7 @@ void main() {
       () {
     const workerTools = ['web_search', 'fetch_webpage', 'ask_user_question'];
     final chatRegistry = buildDefaultToolRuntimeRegistry(
-      toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
+      toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
     );
     final workerRegistry = ToolRuntimeRegistry(
       handlers: [
@@ -299,7 +293,7 @@ void main() {
     Map<String, dynamic>? captured;
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(
-        chatStorage: _FakeChatStorage(),
+        chatStorage: FakeChatStorage(),
         imageGenerator: ({
           required prompt,
           required model,
@@ -384,7 +378,7 @@ void main() {
     var generatorCalled = false;
     final registry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(
-        chatStorage: _FakeChatStorage(),
+        chatStorage: FakeChatStorage(),
         imageGenerator: ({
           required prompt,
           required model,
@@ -450,7 +444,7 @@ void main() {
     );
 
     final registry = buildDefaultToolRuntimeRegistry(
-      toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
+      toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
       skillRuntimeService: skillRuntimeService,
     );
 
@@ -466,7 +460,7 @@ void main() {
       'default runtime registry exposes create_visualization guideline when wired',
       () {
     final registry = buildDefaultToolRuntimeRegistry(
-      toolExecutor: ToolExecutor(chatStorage: _FakeChatStorage()),
+      toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
       createArtifactGuidelineHandler: CreateArtifactGuidelineToolHandler(
         activeThemeSpecProvider: () => AppThemeSpec.claude(),
       ),
@@ -479,198 +473,4 @@ void main() {
       contains('create_visualization__guideline'),
     );
   });
-}
-
-class _FakeChatStorage implements ChatStorage {
-  @override
-  Future<int> insertOrReplaceArtifactRecord(ArtifactRecord record) async => 1;
-
-  @override
-  Future<ArtifactRecord?> getArtifactRecord({
-    required int groupId,
-    required String artifactId,
-  }) async =>
-      null;
-
-  @override
-  Future<ArtifactRecord?> getArtifactRecordByPath({
-    required int groupId,
-    required String sourcePath,
-  }) async =>
-      null;
-
-  @override
-  Future<List<ArtifactRecord>> listArtifactRecordsForGroup(int groupId) async =>
-      const [];
-
-  @override
-  Future<void> updateArtifactRecord(ArtifactRecord record) async {}
-
-  @override
-  Future<void> deleteGroup(int groupId) async {}
-
-  @override
-  Future<void> deleteGroupMessages(int groupId) async {}
-
-  @override
-  Future<void> deleteMessage(int id) async {}
-
-  @override
-  Future<List<ChatGroup>> getAllGroups() async => const [];
-
-  @override
-  Future<List<ChatEvent>> getEventsByGroup(int groupId) async => const [];
-
-  @override
-  Future<List<ChatEvent>> getEventsByTurn(int turnId) async => const [];
-
-  @override
-  Future<int> getNextEventSequence(int turnId) async => 1;
-
-  @override
-  Future<int> getGroupMessageCount(int groupId) async => 0;
-
-  @override
-  Future<ChatGroup?> getLatestGroup() async => null;
-
-  @override
-  Future<ChatGroup?> getGroupById(int id) async => null;
-
-  @override
-  Future<SessionContextSnapshot?> getLatestSessionContextSnapshotByGroup(
-    int groupId,
-  ) async =>
-      null;
-
-  @override
-  Stream<ChatMessage> messagesForSearch(int groupId, {int? beforeMessageId}) =>
-      const Stream.empty();
-
-  @override
-  Future<List<ChatMessage>> getMessagesByGroup(int groupId) async => const [];
-
-  @override
-  Future<List<ChatMessage>> getMessagesByGroupWithPagination({
-    required int groupId,
-    required int limit,
-    required int offset,
-  }) async =>
-      const [];
-
-  @override
-  Future<ChatTurn?> getTurn(int id) async => null;
-
-  @override
-  Future<List<ChatTurn>> getTurnsByGroup(int groupId) async => const [];
-
-  @override
-  Future<ChatTurnStep?> getTurnStep(int id) async => null;
-
-  @override
-  Future<List<ChatTurnStep>> getTurnSteps(int turnId) async => const [];
-
-  @override
-  Future<int> insertEvent(ChatEvent event) async => 1;
-
-  @override
-  Future<int> insertGroup(ChatGroup group) async => 1;
-
-  @override
-  Future<int> insertMessage(ChatMessage message, int groupId) async => 1;
-
-  @override
-  Future<void> insertMessageAttachments(
-    int messageId,
-    List<ChatAttachment> attachments,
-  ) async {}
-
-  @override
-  Future<List<ChatAttachment>> getMessageAttachments(int messageId) async =>
-      const [];
-
-  @override
-  Future<int> insertSessionContextSnapshot(
-          SessionContextSnapshot snapshot) async =>
-      1;
-
-  @override
-  Future<int> insertSessionRuntimeConfig(SessionRuntimeConfig config) async =>
-      1;
-
-  @override
-  Future<int> insertSessionRuntimeMarker(SessionRuntimeMarker marker) async =>
-      1;
-
-  @override
-  Future<int> insertTurn(ChatTurn turn) async => 1;
-
-  @override
-  Future<int> insertTurnStep(ChatTurnStep step) async => 1;
-
-  @override
-  Future<bool> testDatabaseConnection() async => true;
-
-  @override
-  Future<SessionRuntimeMarker?> getLatestSessionRuntimeMarkerByGroup(
-    int groupId,
-  ) async =>
-      null;
-
-  @override
-  Future<SessionRuntimeConfig?> getSessionRuntimeConfigByGroup(
-    int groupId,
-  ) async =>
-      null;
-
-  @override
-  Future<void> updateGroupLastMessageTime(int groupId) async {}
-
-  @override
-  Future<void> updateGroupWorkspaceId(int groupId, String? workspaceId) async {}
-
-  @override
-  Future<void> updateGroupSystemPrompt(
-      int groupId, String? systemPrompt) async {}
-
-  @override
-  Future<void> updateGroupTitle(
-    int groupId,
-    String title, {
-    bool isSummarized = true,
-  }) async {}
-
-  @override
-  Future<void> updateMessage(int id, String newText) async {}
-
-  @override
-  Future<void> updateMessageReasoning(int id, String? reasoningContent) async {}
-
-  @override
-  Future<void> updateMessageStatus(int id, MessageStatus status) async {}
-
-  @override
-  Future<void> updateSessionContextSnapshot(
-    SessionContextSnapshot snapshot,
-  ) async {}
-
-  @override
-  Future<void> updateSessionRuntimeConfig(SessionRuntimeConfig config) async {}
-
-  @override
-  Future<void> updateSessionRuntimeMarker(SessionRuntimeMarker marker) async {}
-
-  @override
-  Future<void> updateStructuredMessage(
-    int id, {
-    required String text,
-    required MessageStatus status,
-    required MessageContentType contentType,
-    String? payloadJson,
-  }) async {}
-
-  @override
-  Future<void> updateTurn(ChatTurn turn) async {}
-
-  @override
-  Future<void> updateTurnStep(ChatTurnStep step) async {}
 }

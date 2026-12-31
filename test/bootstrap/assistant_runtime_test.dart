@@ -11,6 +11,8 @@ import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../testing/testing.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
@@ -108,7 +110,7 @@ void main() {
 
   test('an unsupported storage implementation leaves the assistant unavailable',
       () async {
-    final storage = _UnsupportedAssistantStorage();
+    final storage = FakeChatStorage();
     expect(await compose(storage), isNull);
     SharedPreferences.setMockInitialValues({});
     expect(
@@ -121,5 +123,3 @@ void main() {
     );
   });
 }
-
-class _UnsupportedAssistantStorage extends Fake implements ChatStorage {}

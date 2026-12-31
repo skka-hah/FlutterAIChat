@@ -1,3 +1,6 @@
+@Tags(['unit'])
+library;
+
 import 'dart:convert';
 
 import 'package:ai_chat/models/chat_message.dart';
@@ -11,6 +14,8 @@ import 'package:ai_chat/services/webpage_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   Future<ToolResult> fetch(List<int> bytes,
@@ -43,18 +48,21 @@ void main() {
 
   test('unlabelled UTF-8 reaches page title, excerpt, model and photo captions',
       () async {
-    final model = _PageReader();
+    final model = FakeBaseLLM(
+      onProcessWebpage: (call) async => call.webpageContent,
+    );
     final result = await fetch(
       utf8.encode('<title>气候 &amp; 土壤</title><p>温度 🌦</p>'
           '<img src="/soil.jpg" alt="湿润的土壤"><p>${'风' * 3200}</p>'),
       type: 'text/html',
       model: model,
     );
+    final input = model.lastWebpageCall?.webpageContent;
     expect(result.status, ToolExecutionStatus.success);
     expect(result.data['title'], '气候 & 土壤');
     expect(result.data['rawExcerpt'], contains('温度 🌦'));
-    expect(result.data['processedContent'], model.input);
-    expect(model.input, contains('温度 🌦'));
+    expect(result.data['processedContent'], input);
+    expect(input, contains('温度 🌦'));
     expect(result.data['images'], [
       {'url': 'https://example.com/soil.jpg', 'description': '湿润的土壤'},
     ]);
@@ -66,14 +74,20 @@ void main() {
     const start = 'https://short.example.org/go';
     const finalUrl = 'https://news.example.org/world/article';
     const icon = 'https://news.example.org/world/brand/touch.png?v=2&size=96';
-    final client = _RedirectedPageClient(Uri.parse(finalUrl));
+    final client = FakeHttpClient(
+      streamedHandler: (request) async =>
+          _RedirectedPage(request, Uri.parse(finalUrl)),
+    );
     addTearDown(client.close);
     final result = await buildDefaultWebpageFetcher(client: client)(
       groupId: 1,
       url: start,
       prompt: 'read',
     );
-    expect(client.requests, [Uri.parse(start)]);
+    expect(
+      client.recordedRequests.map((request) => request.url).toList(),
+      [Uri.parse(start)],
+    );
     expect(result.status, ToolExecutionStatus.success);
     expect(result.data['finalUrl'], finalUrl);
     expect(result.data['iconUrl'], icon);
@@ -272,18 +286,6 @@ void main() {
   });
 }
 
-class _RedirectedPageClient extends http.BaseClient {
-  _RedirectedPageClient(this.target);
-  final Uri target;
-  final requests = <Uri>[];
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    requests.add(request.url);
-    return _RedirectedPage(request, target);
-  }
-}
-
 class _RedirectedPage extends http.StreamedResponse
     implements http.BaseResponseWithUrl {
   _RedirectedPage(http.BaseRequest request, this.url)
@@ -299,17 +301,4 @@ class _RedirectedPage extends http.StreamedResponse
 
   @override
   final Uri url;
-}
-
-class _PageReader extends Fake implements BaseLLM {
-  String? input;
-
-  @override
-  Future<String> processWebpageContent({
-    required String webpageContent,
-    required String prompt,
-  }) async {
-    input = webpageContent;
-    return webpageContent;
-  }
 }

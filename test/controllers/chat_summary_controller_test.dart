@@ -1,25 +1,22 @@
-import 'package:ai_chat/controllers/chat_summary_controller.dart';
-import 'package:ai_chat/models/agent/model_turn_decision.dart';
-import 'package:ai_chat/models/agent/planner_tool_option.dart';
+@Tags(['unit'])
+library;
+
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
-import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
-import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
 import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
-import 'package:ai_chat/providers/chat_collection_providers.dart';
-import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/chat_service.dart';
-import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   group('DefaultChatSummaryController.isDefaultTitle', () {
@@ -53,8 +50,11 @@ void main() {
   testWidgets('background summary timer renames only the originating group',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
-    final storage = _SummaryTestChatStorage();
-    final llm = _CapturingSummaryBaseLlm();
+    final storage = FakeChatStorage();
+    final llm = FakeBaseLLM(
+      modelName: 'summary-test',
+      defaultSummary: 'session-summary',
+    );
     final container = ProviderContainer(
       overrides: [
         databaseProvider.overrideWithValue(storage),
@@ -67,12 +67,12 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    final first = await storage.insertGroupTitle('新对话 1');
-    final second = await storage.insertGroupTitle('新对话 2');
+    final first = await storage.insertGroup(ChatGroup(title: '新对话 1'));
+    final second = await storage.insertGroup(ChatGroup(title: '新对话 2'));
     final summary = container.read(chatSummaryControllerProvider);
     final selection = container.read(currentGroupProvider.notifier);
     for (final id in [first, second]) {
-      selection.state = storage.currentGroup(id);
+      selection.state = storage.groups[id]!;
       container.read(selectedMessagesNotifierProvider).setMessages([
         for (var i = 0; i < 6; i++)
           ChatMessage(
@@ -85,19 +85,23 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     }
 
-    expect(llm.summarizedMessages, isEmpty);
+    List<String> summarizedMessages() => llm.summarizeCalls
+        .expand((call) => call.messages.map((message) => message.text))
+        .toList();
+
+    expect(summarizedMessages(), isEmpty);
     await tester.pump(const Duration(seconds: 11));
-    expect(llm.summarizedMessages, hasLength(6));
-    expect(llm.summarizedMessages, everyElement(startsWith('group-$first-')));
-    expect(storage.currentGroup(first).title, 'session-summary');
-    expect(storage.currentGroup(second).title, '新对话 2');
+    expect(summarizedMessages(), hasLength(6));
+    expect(summarizedMessages(), everyElement(startsWith('group-$first-')));
+    expect(storage.groups[first]!.title, 'session-summary');
+    expect(storage.groups[second]!.title, '新对话 2');
     expect(selection.state?.id, second);
     expect(selection.state?.title, '新对话 2');
 
     summary.cancelAutoSummaryTimer(groupId: second);
     await tester.pump(const Duration(seconds: 30));
-    expect(storage.currentGroup(second).title, '新对话 2');
-    expect(llm.summarizedMessages, hasLength(6));
+    expect(storage.groups[second]!.title, '新对话 2');
+    expect(summarizedMessages(), hasLength(6));
   });
 
   test('summarizeAndUpdateTitle uses current session runtime override',
@@ -142,8 +146,11 @@ void main() {
         ],
       ),
     );
-    final llm = _CapturingSummaryBaseLlm();
-    final storage = _SummaryTestChatStorage();
+    final llm = FakeBaseLLM(
+      modelName: 'summary-test',
+      defaultSummary: 'session-summary',
+    );
+    final storage = FakeChatStorage();
     final container = ProviderContainer(
       overrides: [
         databaseProvider.overrideWithValue(storage),
@@ -153,9 +160,9 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    final groupId = await storage.insertGroupTitle('新对话 1');
+    final groupId = await storage.insertGroup(ChatGroup(title: '新对话 1'));
     container.read(currentGroupProvider.notifier).state =
-        storage.currentGroup(groupId);
+        storage.groups[groupId]!;
     container.read(selectedMessagesNotifierProvider).setMessages([
       for (var i = 0; i < 6; i += 1)
         ChatMessage(
@@ -180,100 +187,15 @@ void main() {
         .summarizeAndUpdateTitle();
 
     expect(summary, 'session-summary');
-    expect(llm.capturedConfig, isNotNull);
+    final capturedConfig = llm.lastSummarizeCall?.config;
+    expect(capturedConfig, isNotNull);
     expect(
-      llm.capturedConfig!.sideRuntimeConfigOverride?.apiUrl,
+      capturedConfig!.sideRuntimeConfigOverride?.apiUrl,
       'https://side.example/v1/messages',
     );
     expect(
-      llm.capturedConfig!.sideRuntimeConfigOverride?.model,
+      capturedConfig.sideRuntimeConfigOverride?.model,
       'side-model',
     );
   });
-}
-
-class _CapturingSummaryBaseLlm implements BaseLLM, RuntimeConfigurableBaseLlm {
-  ChatConfig? capturedConfig;
-  final summarizedMessages = <String>[];
-
-  @override
-  Map<String, dynamic> get config => const {};
-
-  @override
-  String getModelName(ChatConfig config) => 'summary-test';
-
-  @override
-  Future<String> summarizeConversation(List<ChatMessage> messages) async {
-    return 'legacy-summary';
-  }
-
-  @override
-  Future<ModelTurnDecision?> planTurnDecision({
-    required List<PlannerContextCarrier> carriers,
-    required ChatTurnProviderStyle activeApiStyle,
-    required bool currentTurnRunning,
-    required ChatConfig config,
-    required List<PlannerToolOption> availableTools,
-    void Function(LlmRetryProgress progress)? onRetryScheduled,
-  }) async =>
-      null;
-
-  @override
-  Future<String> processWebpageContent({
-    required String webpageContent,
-    required String prompt,
-  }) async =>
-      '';
-
-  @override
-  Future<String> processWebpageContentWithConfig({
-    required String webpageContent,
-    required String prompt,
-    required ChatConfig config,
-  }) async =>
-      '';
-
-  @override
-  Future<String> summarizeConversationWithConfig(
-    List<ChatMessage> messages, {
-      required ChatConfig config,
-  }) async {
-    capturedConfig = config;
-    summarizedMessages.addAll(messages.map((message) => message.text));
-    return 'session-summary';
-  }
-}
-
-class _SummaryTestChatStorage extends Fake implements ChatStorage {
-  int _nextGroupId = 1;
-  final Map<int, ChatGroup> _groups = {};
-
-  Future<int> insertGroupTitle(String title) async {
-    final groupId = _nextGroupId++;
-    _groups[groupId] = ChatGroup(id: groupId, title: title);
-    return groupId;
-  }
-
-  ChatGroup currentGroup(int groupId) => _groups[groupId]!;
-
-  @override
-  Future<void> updateGroupTitle(int groupId, String title,
-      {bool isSummarized = false}) async {
-    final current = _groups[groupId]!;
-    _groups[groupId] = current.copyWith(
-      title: title,
-      isSummarized: isSummarized,
-    );
-  }
-
-  @override
-  Future<ChatGroup?> getGroupById(int id) async => _groups[id];
-
-  @override
-  Future<SessionRuntimeConfig?> getSessionRuntimeConfigByGroup(
-          int groupId) async =>
-      null;
-
-  @override
-  Future<List<ChatGroup>> getAllGroups() async => _groups.values.toList();
 }

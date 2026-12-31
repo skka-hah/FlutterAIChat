@@ -269,6 +269,14 @@ void main() {
         'm1',
       );
 
+      storage.failOperationOnce('updateGroupTitle', StateError('transient'));
+      await expectLater(
+        () => storage.updateGroupTitle(groupId, 'Should fail once'),
+        throwsA(isA<StateError>()),
+      );
+      await storage.updateGroupTitle(groupId, 'Renamed');
+      expect((await storage.getGroupById(groupId))?.title, 'Renamed');
+
       storage.failOperation('deleteGroup', StateError('locked'));
       await expectLater(
         () => storage.deleteGroup(groupId),

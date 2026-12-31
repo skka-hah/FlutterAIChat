@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
-import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
@@ -12,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,7 +84,8 @@ void main() {
     final storage = WebChatStorage(await SharedPreferences.getInstance());
     final target = await storage.insertGroup(ChatGroup(title: '新对话 1'));
     final other = await storage.insertGroup(ChatGroup(title: '其他对话'));
-    final llm = _DeferredTitle();
+    final response = Completer<String>();
+    final llm = FakeBaseLLM(onSummarize: (_) => response.future);
     final container = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(storage),
       chatServiceProvider.overrideWithValue(ChatService(llm: llm)),
@@ -104,16 +106,16 @@ void main() {
     final summary = container.read(chatSummaryControllerProvider);
     summary.scheduleAutoSummary(groupId: target);
     await tester.pump(const Duration(seconds: 31));
-    expect(llm.calls, 1);
+    expect(llm.summarizeCalls, hasLength(1));
     container.read(currentGroupProvider.notifier).state =
         await storage.getGroupById(other);
     final titles = container.read(chatGroupTitleControllerProvider);
     expect(await titles.renameGroup(target, '新对话 42'), isTrue);
-    llm.response.complete('后台自动生成');
+    response.complete('后台自动生成');
     await tester.pump();
     summary.scheduleAutoSummary(groupId: target);
     await tester.pump(const Duration(seconds: 31));
-    expect(llm.calls, 1);
+    expect(llm.summarizeCalls, hasLength(1));
     expect((await storage.getGroupById(target))!.title, '新对话 42');
     expect(
         container.read(groupsProvider).firstWhere((g) => g.id == target).title,
@@ -123,8 +125,8 @@ void main() {
 
   test('failed writes do not publish changes or block the next rename',
       () async {
-    SharedPreferences.setMockInitialValues({});
-    final storage = _FailOnceStorage(await SharedPreferences.getInstance());
+    final storage = FakeChatStorage()
+      ..failOperationOnce('updateGroupTitle', StateError('write failed'));
     final target = await storage.insertGroup(ChatGroup(title: '原文'));
     final container = ProviderContainer(overrides: [
       databaseProvider.overrideWithValue(storage),
@@ -145,29 +147,4 @@ void main() {
     expect(container.read(groupsProvider).single.title, '二次');
     expect((await storage.getGroupById(target))!.title, '二次');
   });
-}
-
-class _DeferredTitle extends Fake implements BaseLLM {
-  final response = Completer<String>();
-  int calls = 0;
-
-  @override
-  Future<String> summarizeConversation(List<ChatMessage> messages) {
-    calls++;
-    return response.future;
-  }
-}
-
-class _FailOnceStorage extends WebChatStorage {
-  _FailOnceStorage(super.preferences);
-  bool fail = true;
-  @override
-  Future<void> updateGroupTitle(int groupId, String title,
-      {bool isSummarized = true}) async {
-    if (fail) {
-      fail = false;
-      throw StateError('write failed');
-    }
-    await super.updateGroupTitle(groupId, title, isSummarized: isSummarized);
-  }
 }

@@ -1,3 +1,6 @@
+@Tags(['unit'])
+library;
+
 import 'dart:io';
 
 import 'package:ai_chat/bootstrap/runtime_host_services.dart';
@@ -9,7 +12,6 @@ import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/skill_invocation_guard.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
-import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/handlers/grep_tool_handler.dart';
@@ -18,6 +20,8 @@ import 'package:ai_chat/tools/handlers/skill_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../testing/testing.dart';
 
 void main() {
   test(
@@ -30,7 +34,7 @@ void main() {
         AppSettingsRepository(await SharedPreferences.getInstance());
     final host = await buildRuntimeHostServices(
       isWeb: false,
-      storage: _NoopChatStorage(),
+      storage: FakeChatStorage(),
       settingsRepository: settings,
       appSupportDirectoryProvider: () async => root,
     );
@@ -158,7 +162,7 @@ void main() {
     Future<RuntimeHostServices> start({required bool supportsScheduling}) =>
         buildRuntimeHostServices(
           isWeb: false,
-          storage: _NoopChatStorage(),
+          storage: FakeChatStorage(),
           settingsRepository: settings,
           appSupportDirectoryProvider: () async => root,
           supportsPersonalTaskScheduling: supportsScheduling,
@@ -218,7 +222,7 @@ void main() {
 
     final services = await buildRuntimeHostServices(
       isWeb: true,
-      storage: _NoopChatStorage(),
+      storage: FakeChatStorage(),
       settingsRepository: settingsRepository,
     );
 
@@ -231,9 +235,4 @@ void main() {
       <SkillCatalogEntry>[],
     );
   });
-}
-
-class _NoopChatStorage implements ChatStorage {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

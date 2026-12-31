@@ -1,18 +1,17 @@
+@Tags(['unit'])
+library;
+
 import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
-import 'package:ai_chat/models/agent/planner_tool_option.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
-import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/context/planner_context_carrier.dart';
-import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/llm_config.dart';
 import 'package:ai_chat/models/workspace/resolved_workspace.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
-import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_budget_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_discovery_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
@@ -24,6 +23,8 @@ import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/read_only_subagent_runner.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../testing/testing.dart';
 
 const _workspace = ResolvedWorkspace(
     workspaceId: 'scope', isDefault: false, fileRoot: '/workspaces/scope');
@@ -46,7 +47,7 @@ void main() {
   }
 
   ({AgentRun run, Future<ReadOnlySubagentResult> result}) start(
-      _Planner planner, List<String> paths) {
+      FakeBaseLLM planner, List<String> paths) {
     late ReadOnlySubagentResult result;
     final run = manager.startDetached(execute: (child) async {
       result = await runReadOnlySubagent(
@@ -92,7 +93,7 @@ void main() {
       () async {
     await fixture(_first, 'metal blue');
     await fixture(_second, 'glass red');
-    final planner = _Planner((round, tools, context) async {
+    final planner = _planner((round, tools, context) async {
       expect(tools, ['Read']);
       expect(context, contains('Only the delegated note excerpts'));
       switch (round) {
@@ -115,15 +116,15 @@ void main() {
     expect(result.sources, [_first, _second]);
     expect(result.answer, startsWith('metal blue and glass red'));
     expect(result.answer.runes.length, 2000);
-    expect(planner.rounds, 3);
-    expect(planner.runtimeConfig, same(_model));
+    expect(planner.planDecisionCalls, hasLength(3));
+    expect(planner.lastPlanCall?.config.runtimeConfigOverride, same(_model));
     expect(files.sessionGuard.hasSeen(_first), isFalse);
   });
 
   test('unlisted path and a live Read block do not disclose bytes', () async {
     await fixture(_first, 'allowed but newly blocked');
     await fixture(_outside, 'unrelated workspace secret');
-    final planner = _Planner((round, tools, context) async {
+    final planner = _planner((round, tools, context) async {
       expect(context, isNot(contains('unrelated workspace secret')));
       expect(context, isNot(contains('allowed but newly blocked')));
       switch (round) {
@@ -150,13 +151,13 @@ void main() {
     final scopedFile = await fixture(_first, 'scope folder');
     await Link('${scopedFile.parent.path}${Platform.pathSeparator}alias')
         .create(outside.parent.path);
-    final planner = _Planner((_, __, ___) async => _answer('Unexpected'));
+    final planner = _planner((_, __, ___) async => _answer('Unexpected'));
 
     final result =
         await start(planner, ['/workspaces/scope/alias/secret.txt']).result;
     expect(result.status, 'failed');
     expect(result.sources, isEmpty);
-    expect(planner.rounds, 0);
+    expect(planner.planDecisionCalls, isEmpty);
   }, skip: Platform.isWindows);
 
   test('a parallel proposal cannot perform more than two file reads', () async {
@@ -164,7 +165,7 @@ void main() {
     for (final (index, path) in paths.indexed) {
       await fixture(path, 'fact $index');
     }
-    final planner = _Planner((round, _, __) async {
+    final planner = _planner((round, _, __) async {
       expect(round, 1);
       return ModelTurnDecision(
         toolCalls: [
@@ -186,13 +187,13 @@ void main() {
     expect(result.status, 'failed');
     expect(result.sources, hasLength(2));
     expect(result.sources, everyElement(isIn(paths)));
-    expect(planner.rounds, 1);
+    expect(planner.planDecisionCalls, hasLength(1));
   });
 
   test('cancellation settles without using the pending model result', () async {
     final started = Completer<void>();
     final response = Completer<ModelTurnDecision>();
-    final planner = _Planner((_, tools, __) {
+    final planner = _planner((_, tools, __) {
       expect(tools, isEmpty);
       started.complete();
       return response.future;
@@ -212,7 +213,7 @@ void main() {
   testWidgets('the 18-second deadline cancels a stalled child', (tester) async {
     final started = Completer<void>();
     final response = Completer<ModelTurnDecision>();
-    final planner = _Planner((_, __, ___) {
+    final planner = _planner((_, __, ___) {
       started.complete();
       return response.future;
     });
@@ -253,31 +254,22 @@ ModelTurnDecision _answer(String answer) => ModelTurnDecision(
       isTerminal: true,
     );
 
-class _Planner extends BaseLLM {
-  _Planner(this.decide);
-
-  final Future<ModelTurnDecision> Function(
-      int round, List<String> tools, String transcript) decide;
-  int rounds = 0;
-  LLMConfig? runtimeConfig;
-
-  @override
-  Future<ModelTurnDecision?> planTurnDecision({
-    required List<PlannerContextCarrier> carriers,
-    required ChatTurnProviderStyle activeApiStyle,
-    required bool currentTurnRunning,
-    required ChatConfig config,
-    required List<PlannerToolOption> availableTools,
-    void Function(LlmRetryProgress progress)? onRetryScheduled,
-  }) {
-    runtimeConfig = config.runtimeConfigOverride;
-    return decide(
+FakeBaseLLM _planner(
+  Future<ModelTurnDecision> Function(
+    int round,
+    List<String> tools,
+    String transcript,
+  ) decide,
+) {
+  var rounds = 0;
+  return FakeBaseLLM(
+    onPlanTurnDecision: (call) => decide(
       ++rounds,
-      availableTools.map((tool) => tool.name).toList(),
-      carriers.whereType<SyntheticCarrier>().map((c) => c.content).join('\n'),
-    );
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+      call.availableTools.map((tool) => tool.name).toList(),
+      call.carriers
+          .whereType<SyntheticCarrier>()
+          .map((c) => c.content)
+          .join('\n'),
+    ),
+  );
 }
