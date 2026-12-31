@@ -52,7 +52,7 @@ dependencies:
   flutter_highlight: ^0.7.0
   sqflite: ^2.3.0
   path: ^1.8.3
-  mime: ^2.0.0
+  mime: ^2.1.0
   path_provider: ^2.1.5
   image_picker: ^1.1.2
   permission_handler: ^11.3.0
