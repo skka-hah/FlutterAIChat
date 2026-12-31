@@ -100,10 +100,12 @@ void main() {
       expect(app, contains(section));
     }
     expect(visual.renderingRules, isNot(contains(ApplicationUiGuide.review)));
-    for (final guide in [app, visual.renderingRules.join('\n')]) {
-      expect(
-          guide, contains(ArtifactGuidelineContractBuilder.compositionGuide));
-      expect(guide, contains(ArtifactGuidelineContractBuilder.controlGuide));
+    final visualText = visual.renderingRules.join('\n');
+    expect(
+        visualText, contains(ArtifactGuidelineContractBuilder.compositionGuide));
+    expect(visualText, contains(ArtifactGuidelineContractBuilder.controlGuide));
+    expect(app, contains('button data-variant="primary"|"quiet"|"icon"'));
+    for (final guide in [app, visualText]) {
       expect(guide, isNot(contains(ArtifactHostStyleBuilder.controlPaint)));
       expect(guide, isNot(contains(artifactControlScript)));
     }

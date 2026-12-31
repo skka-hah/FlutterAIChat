@@ -51,16 +51,16 @@ void main() {
       expect(carrier.toolCallId, 'application-call');
       expect(carrier.content, contains('runtime "react"'));
       expect(carrier.content, contains('react-dom/client'));
-      expect(carrier.content,
-          contains('document.getElementById("artifact-root")'));
-      expect(carrier.content, contains('Edit the .jsx sourcePath'));
+      expect(carrier.content, contains('#artifact-root'));
+      expect(carrier.content, contains('Edit the entry .jsx sourcePath'));
       expect(carrier.content, contains('runtime "three"'));
       expect(carrier.content, contains('window.artifact3d'));
       expect(
           carrier.content,
           contains(
               'mount({canvas, scene, camera, resetButton, fallback, target})'));
-      expect(carrier.content, contains('fallback content visible by default'));
+      expect(carrier.content,
+          contains('readable fallback before the first frame'));
       expect(carrier.content, contains('storage.get'));
       expect(carrier.content, contains('For HTML, write the inner HTML'));
       expect(carrier.content, isNot(contains('UI summary only')));
