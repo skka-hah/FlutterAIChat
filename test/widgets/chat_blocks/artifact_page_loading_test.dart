@@ -61,7 +61,7 @@ void main() {
         '(dark=$dark)', (tester) async {
       final theme = dark ? AppTheme.dark() : AppTheme.light();
       await tester.pumpWidget(scene(theme: theme));
-      expect(find.text('正在编写图解'), findsOneWidget);
+      expect(find.text('正在生成'), findsOneWidget);
       final size = tester.getSize(find.byKey(illustration));
       // The entrance is long over. No new HTML is arriving.
       await tester.pump(const Duration(seconds: 9));
@@ -96,7 +96,7 @@ void main() {
     expect(await capture(tester), orderedEquals(first));
     await tester
         .pumpWidget(scene(theme: AppTheme.light(), progress: DateTime.now()));
-    expect(find.text('正在编写图解'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     final resumed = await capture(tester);
     await tester.pump(const Duration(milliseconds: 430));
     expect(await capture(tester), isNot(orderedEquals(resumed)));

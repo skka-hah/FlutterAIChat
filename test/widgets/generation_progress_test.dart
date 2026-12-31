@@ -29,8 +29,8 @@ void main() {
         ));
     final semantics = tester.ensureSemantics();
     await show(count: 1200, at: DateTime.now());
-    expect(find.bySemanticsLabel('正在编写应用'), findsOneWidget);
-    expect(find.text('正在编写应用'), findsOneWidget);
+    expect(find.bySemanticsLabel('正在生成'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     expect(find.textContaining('%'), findsNothing);
     await show(
         count: 1200, at: DateTime.now().subtract(const Duration(seconds: 21)));
@@ -38,10 +38,10 @@ void main() {
     expect(find.textContaining('暂未收到新内容'), findsOneWidget);
     expect(find.bySemanticsLabel('等待新内容'), findsOneWidget);
     await show(count: 2400, at: DateTime.now());
-    expect(find.text('正在编写应用'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     expect(find.textContaining('暂未收到新内容'), findsNothing);
     await show(count: 2400, at: DateTime.now(), running: false);
-    expect(find.text('正在编写应用'), findsNothing);
+    expect(find.text('正在生成'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     semantics.dispose();
   });

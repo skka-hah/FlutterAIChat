@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import '../../theme/app_control_style.dart';
+import '../../theme/app_typography.dart';
 import '../../theme/app_theme_spec.dart';
 
 /// Inline authoring feedback. Decorative strokes never claim generated source
@@ -86,7 +87,7 @@ class _AuthoringState extends State<ArtifactAuthoringLoading>
         !MediaQuery.disableAnimationsOf(context) &&
         !_waiting;
     if (active && !_motion.isAnimating) {
-      _motion.repeat(period: spec.core.motion.ambient);
+      _motion.repeat(period: spec.core.motion.ambient * 2);
     } else if (!active) {
       _motion.stop();
     }
@@ -131,9 +132,7 @@ class _AuthoringState extends State<ArtifactAuthoringLoading>
         ? '等待新内容'
         : widget.opening
             ? '正在打开页面'
-            : widget.application
-                ? '正在编写应用'
-                : '正在编写图解';
+            : '正在生成';
     return Semantics(
       liveRegion: true,
       label: label,
@@ -187,110 +186,85 @@ class _CodeStrokes extends CustomPainter {
   final Color accent;
   final Color ink;
 
-  // Original abstract handwriting. Each row repeats after a scroll so that
-  // the last frame and next cycle share the same geometry.
-  Path _line() {
-    final path = Path()..moveTo(0, 0);
-    for (var i = 0; i < 12; i++) {
-      final x = i * 11.0;
-      final rise = i % 3 == 0 ? 7.0 : 4.0;
-      path.cubicTo(x + 3, -rise, x + 7, -rise - 1, x + 5, 1);
-      path.cubicTo(x + 3, 6, x + 8, 2, x + 11, 0);
-    }
-    return path;
-  }
+  // Symbolic placeholders convey code authoring without claiming to show the
+  // generated source. The four-line ring keeps scroll boundaries continuous.
+  static const _lines = [
+    'const … = {',
+    '  …: (…) => {',
+    '    return …;',
+    '  } };'
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
-    final t = motion.value;
-    // Two brisk lines per ambient cycle, with an airborne return between them.
-    final first = t < .43;
-    final returning = t >= .43 && t < .52;
-    final second = t >= .52 && t < .92;
-    final writeA = Curves.easeInOutSine.transform((t / .43).clamp(0.0, 1.0));
-    final writeB =
-        Curves.easeInOutSine.transform(((t - .52) / .40).clamp(0.0, 1.0));
-    final reset =
-        Curves.easeInOutCubic.transform(((t - .92) / .08).clamp(0.0, 1.0));
-    final path = _line();
-    final metric = path.computeMetrics().first;
-    const step = 19.0;
-    final left = (size.width - 168) / 2;
-    final base = 40.0 - step * 2 * reset;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 1.35;
+    final phase = motion.value * _lines.length;
+    final index = phase.floor() % _lines.length;
+    final t = phase - phase.floor();
+    final scroll =
+        Curves.easeInOutCubic.transform(((t - .84) / .16).clamp(0.0, 1.0));
+    final active = _lines[index];
+    // Short bursts separated by small pauses resemble deliberate typing.
+    final typing = (t / .72).clamp(0.0, 1.0);
+    final count = (typing * active.length).floor();
+    const rowHeight = 21.0;
+    const left = 35.0;
+    final style =
+        AppTypography.codeStyle(color: ink, fontSize: 13, height: 1.3);
+    final probe = TextPainter(
+        text: TextSpan(text: 'M', style: style),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    final cell = probe.width;
+    probe.dispose();
+    final width = math.min(size.width - left - 12, cell * 25);
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    canvas.translate(left, 0);
-    // Old ink stays quiet; the active pen carries the emphasis.
-    for (var row = -2; row <= 1; row++) {
-      final y = base + row * step;
-      final progress = row < 0
-          ? 1.0
-          : row == 0
-              ? writeA
-              : writeB;
-      if (progress == 0) continue;
-      final opacity = ((y + 5) / 64).clamp(0.0, .64);
-      stroke.color = ink.withValues(alpha: opacity);
-      canvas.save();
-      canvas.translate(0, y);
-      canvas.drawPath(metric.extractPath(0, metric.length * progress), stroke);
-      canvas.restore();
-    }
-
-    Offset tip;
-    var lift = 0.0;
-    var angle = .48;
-    if (first || second) {
-      final progress = first ? writeA : writeB;
-      final tangent = metric.getTangentForOffset(metric.length * progress)!;
-      tip = tangent.position + Offset(0, base + (first ? 0 : step));
-      // Small wrist turns follow the actual nib motion, never random shaking.
-      angle += math.sin(progress * math.pi * 24) * .10;
-    } else if (returning) {
-      final q = Curves.easeInOutCubic.transform((t - .43) / .09);
-      lift = math.sin(q * math.pi);
-      tip = Offset(132 * (1 - q), base + step * q - 12 * lift);
-      angle -= lift * .25;
-    } else {
-      final q = reset;
-      lift = math.sin(q * math.pi);
-      tip = Offset(132 * (1 - q), base + step + step * q - 12 * lift);
-      angle -= lift * .25;
-    }
-    // A short fine nib keeps the illustration light and legible at chat size.
-    canvas.save();
-    canvas.translate(tip.dx, tip.dy);
-    canvas.rotate(angle);
-    final body = Paint()..color = accent;
+    final activeY = 56 - scroll * rowHeight;
     canvas.drawRRect(
-        RRect.fromRectAndRadius(const Rect.fromLTWH(-2.8, -30, 5.6, 23),
-            const Radius.circular(1.6)),
-        body);
-    canvas.drawPath(
-        Path()
-          ..moveTo(-2.8, -7)
-          ..lineTo(2.8, -7)
-          ..lineTo(0, 0)
-          ..close(),
-        Paint()..color = ink.withValues(alpha: .9));
+        RRect.fromRectAndRadius(Rect.fromLTWH(27, activeY - 1, width + 12, 20),
+            const Radius.circular(4)),
+        Paint()..color = accent.withValues(alpha: .055 * (1 - scroll)));
     canvas.drawLine(
-        const Offset(-1, -26),
-        const Offset(-1, -10),
+        const Offset(24, 4),
+        Offset(24, size.height - 4),
         Paint()
-          ..color = ink.withValues(alpha: .25)
+          ..color = ink.withValues(alpha: .12)
           ..strokeWidth = .7);
-    canvas.drawLine(
-        const Offset(-2.5, -8),
-        const Offset(2.5, -8),
-        Paint()
-          ..color = ink.withValues(alpha: .5)
-          ..strokeWidth = 1);
-    canvas.restore();
+    for (var row = -2; row <= 0; row++) {
+      final lineIndex = (index + row + _lines.length) % _lines.length;
+      final source = _lines[lineIndex];
+      final visible = row == 0 ? count : source.length;
+      final y = activeY + row * rowHeight;
+      final opacity = row == -2
+          ? .48 * (1 - scroll)
+          : row == -1
+              ? .55
+              : .86;
+      void glyph(String text, double x, Color color) {
+        final painter = TextPainter(
+            text: TextSpan(text: text, style: style.copyWith(color: color)),
+            textDirection: TextDirection.ltr)
+          ..layout();
+        painter.paint(canvas, Offset(x, y));
+        painter.dispose();
+      }
+
+      glyph('·', 8, ink.withValues(alpha: .3));
+      for (var c = 0; c < visible; c++) {
+        final ch = source[c];
+        final syntax = '<>{}[]()/'.contains(ch);
+        glyph(ch, left + c * cell,
+            (syntax ? accent : ink).withValues(alpha: opacity));
+      }
+    }
+    // Keep the caret crisp; a brief hold after the closing bracket makes the
+    // return readable without flashing or shifting surrounding chat content.
+    final cursorAlpha = t < .72 ? 1.0 : .55 + .45 * math.cos((t - .72) * 18);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(left + count * cell + 1, activeY + 1, 1.5, 14),
+            const Radius.circular(.6)),
+        Paint()..color = accent.withValues(alpha: cursorAlpha * (1 - scroll)));
     canvas.restore();
   }
 

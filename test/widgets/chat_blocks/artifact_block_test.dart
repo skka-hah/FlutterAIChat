@@ -119,20 +119,20 @@ void main() {
         );
     await tester.pumpWidget(scene('<style>p{margin:0}</style>'));
     expect(platform.controllers, isEmpty);
-    expect(find.text('正在编写图解'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     final timer = tester.element(find.byType(OperationElapsed));
 
     const first = '<p>First paragraph</p>';
     await tester.pumpWidget(scene(first));
     expect(platform.controllers, hasLength(1));
-    expect(find.text('正在编写图解'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     final controller = platform.controllers.single;
     controller.javaScriptChannels['ArtifactRenderState']!.onMessageReceived(
       const JavaScriptMessage(
           message: '{"event":"dom_commit","sourceLength":22}'),
     );
     await tester.pump();
-    expect(find.text('正在编写图解'), findsNothing);
+    expect(find.text('正在生成'), findsNothing);
     expect(tester.element(find.byType(OperationElapsed)), same(timer));
     await tester.pumpWidget(scene('$first<p>More</p>'));
     expect(platform.controllers.single, same(controller));

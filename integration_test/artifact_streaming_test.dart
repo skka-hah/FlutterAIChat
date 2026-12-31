@@ -132,16 +132,16 @@ void main() {
 
     final firstProgress = DateTime.now();
     await show('growing', 1600, firstProgress);
-    expect(find.text('正在编写图解'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     await tester.pump(const Duration(seconds: 21));
     expect(find.textContaining('暂未收到新内容'), findsOneWidget);
     await show('stalled', 1600, firstProgress);
     expect(find.textContaining('暂未收到新内容'), findsOneWidget);
     await show('resumed', 3200, DateTime.now());
-    expect(find.text('正在编写图解'), findsOneWidget);
+    expect(find.text('正在生成'), findsOneWidget);
     expect(find.textContaining('暂未收到新内容'), findsNothing);
     await show('complete', 3200, DateTime.now(), complete: true);
-    expect(find.text('正在编写图解'), findsNothing);
+    expect(find.text('正在生成'), findsNothing);
     final view = find.byType(WebViewWidget);
     expect(view, findsOneWidget);
     final controller =
