@@ -73,4 +73,4 @@
 
 ## 回归入口
 
-[窗口选择与预算](../../test/services/session_context_service_test.dart)、[当前轮压缩](../../test/services/session_context_service_active_turn_compaction_test.dart)、[摘要绑定](../../test/services/session_summary_binding_test.dart)、[中断历史](../../test/services/interrupted_turn_context_test.dart)、[接续轮恢复](../../test/services/turn_harness_auto_compaction_restart_test.dart)和[上下文检查](../../test/services/session_context_inspector_service_test.dart)分别验证上述边界。
+[窗口选择与预算](../../test/services/session_context/)、[当前轮压缩](../../test/services/session_context_service_active_turn_compaction_test.dart)、[摘要绑定](../../test/services/session_summary_binding_test.dart)、[中断历史](../../test/services/interrupted_turn_context_test.dart)、[接续轮恢复](../../test/services/turn_harness_auto_compaction_restart_test.dart)和[上下文检查](../../test/services/session_context_inspector_service_test.dart)分别验证上述边界。

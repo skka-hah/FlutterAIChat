@@ -54,7 +54,7 @@ SQLite 连接必须启用外键，删除在事务内提交。Web 持久化删除
 ## 回归入口
 
 - [协议和配对校验](../../test/models/llm/planner_invariant_validator_test.dart) 覆盖协议不匹配、运行中的等待项和已结束的未配对调用。
-- [会话上下文测试](../../test/services/session_context_service_test.dart) 与[结果投影测试](../../test/services/tool_result_context_projector_test.dart) 核对实际载体、摘要边界和结构化回执。
-- [执行器测试](../../test/services/decision_tool_call_executor_test.dart) 与[循环测试](../../test/services/turn_harness/) 验证并发、跳过、等待和恢复。
+- [会话上下文测试](../../test/services/session_context/) 与[结果投影测试](../../test/services/tool_result_context_projector_test.dart) 核对实际载体、摘要边界和结构化回执。
+- [执行器测试](../../test/services/decision_tool_call_executor/) 与[循环测试](../../test/services/turn_harness/) 验证并发、跳过、等待和恢复。
 - [冷启动回归](../../test/repositories/chat_turn_recovery_test.dart) 覆盖 SQLite 与 Web 的终答投影缺失、重复恢复和压缩接续恢复。
 - 变更请求格式还需按[提供方适配与实测](provider-adapter-runtime-and-live-matrix.md)核对真正发出的请求。分别构造缺少响应 ID、缺少调用 ID 和缺少原始助手消息的输入。缺少响应 ID 不能改变完整事件的回放，缺少配对数据时不得伪造调用或回执。

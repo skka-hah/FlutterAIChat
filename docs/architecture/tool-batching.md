@@ -33,4 +33,4 @@
 同一并发批次共享一次本轮事件读取。新批次重新获取，避免写后读取、用户补充和恢复使用旧状态。策略仍逐项检查。独立应用的设备接口受前台、权限和用户手势约束，不属于此调度器。
 
 - [注册与搜索并发](../../lib/tools/default_tool_runtime_registry.dart) · [执行与交互边界](../../lib/services/decision_tool_call_executor.dart) · [检索轮次](../../lib/services/web_lookup_budget.dart)
-- [执行批次测试](../../test/services/decision_tool_call_executor_test.dart) · [搜索并发测试](../../test/tools/default_tool_runtime_registry_test.dart) · [历史扫描测试](../../test/services/history_query_batch_test.dart) · [指南分批测试](../../test/tools/handlers/guideline_concurrency_test.dart)
+- [执行批次测试](../../test/services/decision_tool_call_executor/) · [搜索并发测试](../../test/tools/default_tool_runtime_registry_test.dart) · [历史扫描测试](../../test/services/history_query_batch_test.dart) · [指南分批测试](../../test/tools/handlers/guideline_concurrency_test.dart)
