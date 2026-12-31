@@ -107,6 +107,7 @@ class ChatGlassButton extends StatelessWidget {
     return AppPressFeedback(
       enabled: enabled,
       pressedScale: 0.97,
+      shape: const StadiumBorder(),
       child: Material(
         key: buttonKey,
         color: Colors.transparent,

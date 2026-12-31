@@ -19,6 +19,7 @@ import 'shared/app_chat_icons.dart';
 import 'shared/app_choice_tile.dart';
 import 'shared/app_settings_row.dart';
 import 'shared/model_search_field.dart';
+import 'shared/app_press_feedback.dart';
 
 /// The same selector serves both direct navigation and model recovery actions.
 class ChatTopModelPicker extends ConsumerStatefulWidget {
@@ -336,36 +337,41 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             child: Material(
               color: colors.structuredSurface,
               borderRadius: radius,
-              child: InkWell(
-                borderRadius: radius,
-                onTap: _savingEffort
-                    ? null
-                    : () => setState(() {
-                          _query = '';
-                          _previewLevel = null;
-                          _effortError = false;
-                          _choosingProvider = !_choosingProvider;
-                        }),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  padding: EdgeInsets.symmetric(horizontal: gap.md),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Flexible(
-                        child: Text(showModels ? _provider.name : '返回模型',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style:
-                                context.uiType(14, weight: FontWeight.w500))),
-                    SizedBox(width: gap.xs),
-                    Icon(
-                        showModels
-                            ? Icons.keyboard_arrow_down_rounded
-                            : Icons.keyboard_arrow_up_rounded,
-                        size: 16,
-                        color: colors.secondaryText),
-                  ]),
-                ),
-              ),
+              child: AppPressFeedback(
+                  pressedScale: 1,
+                  enabled: !_savingEffort,
+                  shape: RoundedRectangleBorder(borderRadius: radius),
+                  child: InkWell(
+                    highlightColor: Colors.transparent,
+                    borderRadius: radius,
+                    onTap: _savingEffort
+                        ? null
+                        : () => setState(() {
+                              _query = '';
+                              _previewLevel = null;
+                              _effortError = false;
+                              _choosingProvider = !_choosingProvider;
+                            }),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      padding: EdgeInsets.symmetric(horizontal: gap.md),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(
+                            child: Text(showModels ? _provider.name : '返回模型',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiType(14,
+                                    weight: FontWeight.w500))),
+                        SizedBox(width: gap.xs),
+                        Icon(
+                            showModels
+                                ? Icons.keyboard_arrow_down_rounded
+                                : Icons.keyboard_arrow_up_rounded,
+                            size: 16,
+                            color: colors.secondaryText),
+                      ]),
+                    ),
+                  )),
             ),
           ),
         if (usage != null)

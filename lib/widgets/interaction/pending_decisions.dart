@@ -36,6 +36,8 @@ class PendingDecisionButton extends ConsumerWidget {
     final color = spec.workflowWarning;
     final hint = '${AppChatIcon.pending.label} $count 项';
     return AppPressFeedback(
+      shape: const StadiumBorder(),
+      tintColor: color,
       child: Tooltip(
         message: hint,
         child: TextButton(
@@ -46,7 +48,7 @@ class PendingDecisionButton extends ConsumerWidget {
             padding: EdgeInsets.zero,
             shape: const StadiumBorder(),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
+          ).copyWith(overlayColor: AppPressFeedback.inklessOverlay(color)),
           onPressed: () {
             FocusManager.instance.primaryFocus?.unfocus();
             ref.read(pendingDecisionExpandedProvider.notifier).state = true;
@@ -690,14 +692,21 @@ class _DecisionNavigation extends StatelessWidget {
               ),
             ],
           ])),
-          IconButton(
-            tooltip: '收起待处理事项',
-            onPressed: collapse,
-            icon: CircleAvatar(
-              radius: 15,
-              backgroundColor: spec.structuredSurface,
-              foregroundColor: spec.primaryText,
-              child: const Icon(CupertinoIcons.chevron_down, size: 15),
+          AppPressFeedback(
+            shape: const CircleBorder(),
+            tintSize: const Size.square(30),
+            child: IconButton(
+              tooltip: '收起待处理事项',
+              onPressed: collapse,
+              style: ButtonStyle(
+                  overlayColor:
+                      AppPressFeedback.inklessOverlay(spec.primaryText)),
+              icon: CircleAvatar(
+                radius: 15,
+                backgroundColor: spec.structuredSurface,
+                foregroundColor: spec.primaryText,
+                child: const Icon(CupertinoIcons.chevron_down, size: 15),
+              ),
             ),
           ),
         ]),

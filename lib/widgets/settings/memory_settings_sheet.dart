@@ -15,6 +15,7 @@ import '../shared/app_compact_switch.dart';
 import '../shared/app_fields.dart';
 import '../shared/app_status_indicator.dart';
 import 'settings_row.dart';
+import '../shared/app_press_feedback.dart';
 
 /// Entry for managing saved topics and independent side-model permissions.
 class MemorySettingsRow extends ConsumerWidget {
@@ -212,34 +213,40 @@ class _MemoryEntry extends StatelessWidget {
       child: Material(
         color: spec.structuredSurface.withValues(alpha: .55),
         borderRadius: radius,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: radius,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.md),
-            child: Row(children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(topic.name,
-                        style: context.uiType(14, weight: FontWeight.w500),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                    SizedBox(height: gap.xxs),
-                    Text(topic.text,
-                        style: context.uiType(13, color: spec.secondaryText),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                  ],
-                ),
+        child: AppPressFeedback(
+            pressedScale: 1,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            child: InkWell(
+              highlightColor: Colors.transparent,
+              onTap: onTap,
+              borderRadius: radius,
+              child: Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: gap.lg, vertical: gap.md),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(topic.name,
+                            style: context.uiType(14, weight: FontWeight.w500),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
+                        SizedBox(height: gap.xxs),
+                        Text(topic.text,
+                            style:
+                                context.uiType(13, color: spec.secondaryText),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: gap.md),
+                  Icon(Icons.chevron_right_rounded,
+                      color: spec.secondaryText, size: 18),
+                ]),
               ),
-              SizedBox(width: gap.md),
-              Icon(Icons.chevron_right_rounded,
-                  color: spec.secondaryText, size: 18),
-            ]),
-          ),
-        ),
+            )),
       ),
     );
   }

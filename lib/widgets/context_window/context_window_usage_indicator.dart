@@ -4,6 +4,7 @@ import '../../models/session/context_window_snapshot.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import 'context_window_usage_color.dart';
+import '../shared/app_press_feedback.dart';
 
 /// Context usage and access to the detailed breakdown from model selection.
 ///
@@ -40,40 +41,46 @@ class ContextWindowUsageIndicator extends StatelessWidget {
           message: '查看上下文用量',
           child: Material(
             color: Colors.transparent,
-            child: InkWell(
-              key: const ValueKey('context-window-usage-indicator'),
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(colors.core.radius.pill),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: gap.xs, vertical: gap.xxs),
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: gap.xxs,
-                    children: [
-                      SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          value: visibleRatio,
-                          strokeWidth: 2,
-                          backgroundColor:
-                              colors.secondaryText.withValues(alpha: 0.12),
-                          valueColor: AlwaysStoppedAnimation<Color>(accent),
-                        ),
+            child: AppPressFeedback(
+                pressedScale: 1,
+                shape: const StadiumBorder(),
+                child: InkWell(
+                  highlightColor: Colors.transparent,
+                  key: const ValueKey('context-window-usage-indicator'),
+                  onTap: onTap,
+                  borderRadius: BorderRadius.circular(colors.core.radius.pill),
+                  child: ConstrainedBox(
+                    constraints:
+                        const BoxConstraints(minWidth: 44, minHeight: 44),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: gap.xs, vertical: gap.xxs),
+                      child: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: gap.xxs,
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              value: visibleRatio,
+                              strokeWidth: 2,
+                              backgroundColor:
+                                  colors.secondaryText.withValues(alpha: 0.12),
+                              valueColor: AlwaysStoppedAnimation<Color>(accent),
+                            ),
+                          ),
+                          Text('上下文',
+                              style: context.uiType(13,
+                                  color: colors.secondaryText)),
+                          Text('$percent%',
+                              style:
+                                  context.uiType(13, weight: FontWeight.w600)),
+                        ],
                       ),
-                      Text('上下文',
-                          style:
-                              context.uiType(13, color: colors.secondaryText)),
-                      Text('$percent%',
-                          style: context.uiType(13, weight: FontWeight.w600)),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
+                )),
           )),
     );
   }

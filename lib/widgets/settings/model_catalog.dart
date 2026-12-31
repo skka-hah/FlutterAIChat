@@ -5,6 +5,7 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../shared/model_search_field.dart';
 import 'settings_activity.dart';
+import '../shared/app_press_feedback.dart';
 
 /// Compact catalog entry. Full names and distinct IDs wrap at large type sizes.
 class ModelCatalogRow extends StatelessWidget {
@@ -82,39 +83,45 @@ class ModelCatalogRow extends StatelessWidget {
             ? spec.workflowRunning.withValues(alpha: .09)
             : Colors.transparent,
         animationDuration: context.motionDuration(spec.core.motion.quick),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: radius,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xs),
-            child: Row(children: [
-              Expanded(
-                child: detail == null || detail.isEmpty
-                    ? identity
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          identity,
-                          Text(detail,
-                              style: context.uiType(13,
-                                  color: spec.secondaryText)),
-                        ],
-                      ),
+        child: AppPressFeedback(
+            pressedScale: 1,
+            enabled: onTap != null,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            child: InkWell(
+              highlightColor: Colors.transparent,
+              onTap: onTap,
+              borderRadius: radius,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 44),
+                padding:
+                    EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.xs),
+                child: Row(children: [
+                  Expanded(
+                    child: detail == null || detail.isEmpty
+                        ? identity
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              identity,
+                              Text(detail,
+                                  style: context.uiType(13,
+                                      color: spec.secondaryText)),
+                            ],
+                          ),
+                  ),
+                  SizedBox(width: gap.sm),
+                  Icon(icon,
+                      size: 19,
+                      semanticLabel: added ? '已添加' : null,
+                      color: added
+                          ? spec.workflowSuccess
+                          : active
+                              ? spec.workflowRunning
+                              : spec.secondaryText),
+                ]),
               ),
-              SizedBox(width: gap.sm),
-              Icon(icon,
-                  size: 19,
-                  semanticLabel: added ? '已添加' : null,
-                  color: added
-                      ? spec.workflowSuccess
-                      : active
-                          ? spec.workflowRunning
-                          : spec.secondaryText),
-            ]),
-          ),
-        ),
+            )),
       ),
     );
   }

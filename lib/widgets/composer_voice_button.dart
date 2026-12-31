@@ -30,10 +30,17 @@ class ComposerVoiceButton extends StatelessWidget {
     final listening = phase == SpeechInputPhase.listening;
     final color = active ? spec.workflowRunning : spec.primaryText;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final enabled = phase != SpeechInputPhase.finalizing;
     return AppPressFeedback(
+      enabled: enabled,
+      shape: const CircleBorder(),
+      tintSize: const Size.square(36),
+      tintColor: color,
       child: IconButton(
         tooltip: glyph.label,
-        onPressed: phase == SpeechInputPhase.finalizing ? null : onPressed,
+        onPressed: enabled ? onPressed : null,
+        style: ButtonStyle(
+            overlayColor: AppPressFeedback.inklessOverlay(spec.primaryText)),
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 44, height: 44),
         icon: Container(

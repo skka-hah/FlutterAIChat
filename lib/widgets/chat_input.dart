@@ -960,8 +960,13 @@ class _ChatInputState extends ConsumerState<ChatInput>
       children: [
         if (showPlus)
           AppPressFeedback(
+              enabled: !importingDocument,
+              shape: const CircleBorder(),
               child: IconButton(
                   key: const ValueKey('chat-input-add-image'),
+                  style: ButtonStyle(
+                      overlayColor:
+                          AppPressFeedback.inklessOverlay(colors.primaryText)),
                   tooltip: moreActions
                       ? AppChatIcon.more.label
                       : AppChatIcon.attach.label,
@@ -1461,12 +1466,24 @@ class _CommandChip extends StatelessWidget {
             ),
           ),
           SizedBox(width: spacing.xxs + 1),
-          GestureDetector(
-            onTap: onDeleted,
-            child: Icon(
-              Icons.close_rounded,
-              size: 14,
-              color: colors.secondaryText,
+          Semantics(
+            button: true,
+            label: '移除 $commandText',
+            child: AppPressFeedback(
+              pressedScale: 1,
+              shape: const CircleBorder(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onDeleted,
+                child: SizedBox.square(
+                  dimension: 20,
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 14,
+                    color: colors.secondaryText,
+                  ),
+                ),
+              ),
             ),
           ),
         ],

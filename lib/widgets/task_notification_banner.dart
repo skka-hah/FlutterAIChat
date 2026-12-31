@@ -14,6 +14,7 @@ import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'task_notification_center.dart';
 import 'task_notification_entry.dart';
+import 'shared/app_press_feedback.dart';
 
 /// Shows fresh conversation notifications over the top of the visible chat.
 class TaskNotificationBanner extends ConsumerStatefulWidget {
@@ -205,19 +206,23 @@ class _TaskNotificationBannerState
               side:
                   BorderSide(color: colors.primaryText.withValues(alpha: .12)),
             ),
-            child: InkWell(
-              onTap: () => _open(summary),
-              child: SizedBox(
-                width: double.infinity,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: gap.lg, vertical: gap.sm),
-                  child: TaskNotificationContent(
-                    item: taskNotificationItem('banner', summary),
+            child: AppPressFeedback(
+                pressedScale: 1,
+                shape: RoundedRectangleBorder(borderRadius: radius),
+                child: InkWell(
+                  highlightColor: Colors.transparent,
+                  onTap: () => _open(summary),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: gap.lg, vertical: gap.sm),
+                      child: TaskNotificationContent(
+                        item: taskNotificationItem('banner', summary),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
+                )),
           ),
         ),
       ),

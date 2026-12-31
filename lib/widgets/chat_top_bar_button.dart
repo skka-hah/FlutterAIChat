@@ -115,8 +115,9 @@ class ChatTopBarButton extends StatelessWidget {
               triggerMode:
                   onLongPress == null ? null : TooltipTriggerMode.manual,
               child: AppPressFeedback(
-                enabled: !reduced && onPressed != null,
+                enabled: onPressed != null || onLongPress != null,
                 pressedScale: .955,
+                shape: RoundedRectangleBorder(borderRadius: radius),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: radius,
@@ -140,6 +141,7 @@ class ChatTopBarButton extends StatelessWidget {
                     child: InkWell(
                       key: buttonKey,
                       borderRadius: radius,
+                      highlightColor: Colors.transparent,
                       onTap: onPressed,
                       onLongPress: onLongPress,
                       child: title == null

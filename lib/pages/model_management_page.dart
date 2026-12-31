@@ -24,6 +24,7 @@ import '../widgets/settings/model_recommendation_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_status_indicator.dart';
 import 'provider_form_page.dart';
+import '../widgets/shared/app_press_feedback.dart';
 
 class ModelManagementPage extends StatefulWidget {
   final AppSettingsRepository repository;
@@ -411,91 +412,99 @@ class _ProviderListTile extends StatelessWidget {
     final colors = context.appThemeSpec;
     final hasKey = provider.apiKey.trim().isNotEmpty;
     final meta = context.uiType(12, color: colors.secondaryText);
-    return InkWell(
-      onTap: deleting ? null : onEdit,
-      borderRadius: BorderRadius.circular(colors.core.radius.lg),
-      child: Padding(
-        padding:
-            EdgeInsets.fromLTRB(spacing.lg, spacing.md, spacing.xs, spacing.md),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+    return AppPressFeedback(
+        pressedScale: 1,
+        enabled: !deleting,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(colors.core.radius.lg)),
+        child: InkWell(
+          highlightColor: Colors.transparent,
+          onTap: deleting ? null : onEdit,
+          borderRadius: BorderRadius.circular(colors.core.radius.lg),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                spacing.lg, spacing.md, spacing.xs, spacing.md),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Flexible(
-                          child: Text(provider.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  context.uiType(16, weight: FontWeight.w600))),
-                      if (isDefault) ...[
-                        SizedBox(width: spacing.xs),
-                        const AppBadge(label: '默认', tone: AppBadgeTone.active),
-                      ],
+                      Row(
+                        children: [
+                          Flexible(
+                              child: Text(provider.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.uiType(16,
+                                      weight: FontWeight.w600))),
+                          if (isDefault) ...[
+                            SizedBox(width: spacing.xs),
+                            const AppBadge(
+                                label: '默认', tone: AppBadgeTone.active),
+                          ],
+                        ],
+                      ),
+                      SizedBox(height: spacing.xxs),
+                      Text(_providerOrigin(provider),
+                          style:
+                              context.uiType(13, color: colors.secondaryText),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      SizedBox(height: spacing.xs),
+                      Wrap(
+                        spacing: spacing.md,
+                        runSpacing: spacing.xxs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('${provider.models.length} 个模型', style: meta),
+                          if (deleting)
+                            const AppStatusIndicator(
+                              phase: AppStatusPhase.running,
+                              label: '正在删除连接配置',
+                              glyph: ActionGlyph.delete,
+                            )
+                          else
+                            Text(hasKey ? '已填写 API Key' : '未填写 API Key',
+                                style: meta),
+                        ],
+                      ),
                     ],
                   ),
-                  SizedBox(height: spacing.xxs),
-                  Text(_providerOrigin(provider),
-                      style: context.uiType(13, color: colors.secondaryText),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                  SizedBox(height: spacing.xs),
-                  Wrap(
-                    spacing: spacing.md,
-                    runSpacing: spacing.xxs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text('${provider.models.length} 个模型', style: meta),
-                      if (deleting)
-                        const AppStatusIndicator(
-                          phase: AppStatusPhase.running,
-                          label: '正在删除连接配置',
-                          glyph: ActionGlyph.delete,
-                        )
-                      else
-                        Text(hasKey ? '已填写 API Key' : '未填写 API Key',
-                            style: meta),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            AppMenuButton<_ProviderAction>(
-              tooltip: '${provider.name} 的更多操作',
-              icon: Icon(Icons.more_horiz_rounded,
-                  size: 18, color: colors.secondaryText),
-              onSelected: deleting
-                  ? null
-                  : (action) => switch (action) {
-                        _ProviderAction.edit => onEdit(),
-                        _ProviderAction.recommend => onRecommend?.call(),
-                        _ProviderAction.delete => onDelete?.call(),
-                      },
-              items: [
-                const AppMenuItem(
-                    value: _ProviderAction.edit,
-                    icon: Icons.edit_outlined,
-                    label: '编辑'),
-                if (onRecommend != null)
-                  const AppMenuItem(
-                      value: _ProviderAction.recommend,
-                      icon: Icons.auto_awesome_outlined,
-                      label: 'AI 推荐模型'),
-                AppMenuItem(
-                    enabled: onDelete != null,
-                    value: _ProviderAction.delete,
-                    icon: Icons.delete_outline_rounded,
-                    label: '删除',
-                    destructive: true),
+                ),
+                AppMenuButton<_ProviderAction>(
+                  tooltip: '${provider.name} 的更多操作',
+                  icon: Icon(Icons.more_horiz_rounded,
+                      size: 18, color: colors.secondaryText),
+                  onSelected: deleting
+                      ? null
+                      : (action) => switch (action) {
+                            _ProviderAction.edit => onEdit(),
+                            _ProviderAction.recommend => onRecommend?.call(),
+                            _ProviderAction.delete => onDelete?.call(),
+                          },
+                  items: [
+                    const AppMenuItem(
+                        value: _ProviderAction.edit,
+                        icon: Icons.edit_outlined,
+                        label: '编辑'),
+                    if (onRecommend != null)
+                      const AppMenuItem(
+                          value: _ProviderAction.recommend,
+                          icon: Icons.auto_awesome_outlined,
+                          label: 'AI 推荐模型'),
+                    AppMenuItem(
+                        enabled: onDelete != null,
+                        value: _ProviderAction.delete,
+                        icon: Icons.delete_outline_rounded,
+                        label: '删除',
+                        destructive: true),
+                  ],
+                ),
               ],
             ),
-          ],
-        ),
-      ),
-    );
+          ),
+        ));
   }
 }
 

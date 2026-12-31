@@ -13,6 +13,7 @@ import 'chat_attachment_image_content.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_action_tile.dart';
 import 'animations/action_mark.dart';
+import 'shared/app_press_feedback.dart';
 
 /// An explicit contextual action, returned only after the sheet closes.
 enum ComposerAction { stop, steer, queue, settings }
@@ -362,8 +363,13 @@ class RecentPhotoTile extends StatelessWidget {
                 ),
               ),
             ),
-            Material(
-                type: MaterialType.transparency, child: InkWell(onTap: onTap)),
+            AppPressFeedback(
+                pressedScale: 1,
+                shape: const RoundedRectangleBorder(),
+                child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                        onTap: onTap, highlightColor: Colors.transparent))),
           ]),
         ),
       ),

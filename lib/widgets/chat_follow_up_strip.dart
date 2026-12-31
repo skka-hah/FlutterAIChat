@@ -393,6 +393,7 @@ class _FoldButton extends StatelessWidget {
       child: InkWell(
         onTap: onPressed,
         excludeFromSemantics: true,
+        highlightColor: Colors.transparent,
         borderRadius: BorderRadius.circular(spec.core.radius.pill),
         child: SizedBox(
           height: 22,
@@ -424,6 +425,7 @@ class _FoldButton extends StatelessWidget {
       expanded: expanded,
       button: true,
       child: AppPressFeedback(
+        shape: const StadiumBorder(),
         child: GestureDetector(
           key: const ValueKey('chat-follow-up-fold-target'),
           behavior: HitTestBehavior.translucent,
@@ -457,12 +459,14 @@ class _QueueSummary extends StatelessWidget {
     return Tooltip(
       message: '查看 ${entries.length} 条追加消息',
       child: AppPressFeedback(
+        shape: const StadiumBorder(),
         child: Material(
           color: spec.structuredSurface,
           borderRadius: BorderRadius.circular(spec.core.radius.pill),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: const ValueKey('chat-follow-up-summary'),
+            highlightColor: Colors.transparent,
             onTap: onPressed,
             child: SizedBox(
               height: _target,
@@ -634,16 +638,18 @@ class _Receipt extends StatelessWidget {
     bool highlighted = false,
   }) {
     final spec = AppThemeSpec.of(context);
+    final foreground = highlighted ? spec.workflowRunning : spec.secondaryText;
     return AppPressFeedback(
+      shape: const CircleBorder(),
+      tintColor: foreground,
       child: IconButton(
         tooltip: label,
         onPressed: onPressed,
         style: IconButton.styleFrom(
           fixedSize: const Size.square(_target),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          foregroundColor:
-              highlighted ? spec.workflowRunning : spec.secondaryText,
-        ),
+          foregroundColor: foreground,
+        ).copyWith(overlayColor: AppPressFeedback.inklessOverlay(foreground)),
         padding: EdgeInsets.zero,
         icon: Transform.translate(
           offset: Offset(highlighted ? 6 : -2, offset),

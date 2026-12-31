@@ -15,6 +15,7 @@ import 'shared/app_async_button.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_fields.dart';
 import 'shared/app_settings_row.dart';
+import 'shared/app_press_feedback.dart';
 
 /// Opens the assistant overview and returns the selected task, if any.
 Future<int?> showAssistantSettingsSheet(
@@ -132,25 +133,30 @@ class _AssistantSettingsSheetState
           Semantics(
             key: const ValueKey('assistant-settings-name'),
             button: true,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(colors.core.radius.md),
-              onTap: () => _editName(name),
-              child: Row(
-                spacing: gap.md,
-                children: [
-                  const AssistantAvatar(size: 56),
-                  Expanded(
-                    child: Text(name,
-                        style: context.uiType(19, weight: FontWeight.w600)),
+            child: AppPressFeedback(
+                pressedScale: 1,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(colors.core.radius.md)),
+                child: InkWell(
+                  highlightColor: Colors.transparent,
+                  borderRadius: BorderRadius.circular(colors.core.radius.md),
+                  onTap: () => _editName(name),
+                  child: Row(
+                    spacing: gap.md,
+                    children: [
+                      const AssistantAvatar(size: 56),
+                      Expanded(
+                        child: Text(name,
+                            style: context.uiType(19, weight: FontWeight.w600)),
+                      ),
+                      Padding(
+                        padding: EdgeInsetsDirectional.only(end: gap.sm),
+                        child: Text('改名字',
+                            style: context.uiType(14, weight: FontWeight.w600)),
+                      ),
+                    ],
                   ),
-                  Padding(
-                    padding: EdgeInsetsDirectional.only(end: gap.sm),
-                    child: Text('改名字',
-                        style: context.uiType(14, weight: FontWeight.w600)),
-                  ),
-                ],
-              ),
-            ),
+                )),
           ),
           SizedBox(height: gap.lg),
           divider,

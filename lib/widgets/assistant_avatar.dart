@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, timeDilation;
 
 import '../models/assistant_display_name.dart' show defaultAssistantDisplayName;
 import '../theme/app_theme_context.dart';
+import 'shared/app_press_feedback.dart';
 
 /// The same personal assistant character appears in chat and its settings.
 class AssistantAvatar extends StatelessWidget {
@@ -350,27 +351,32 @@ class _AssistantAvatarButtonState extends State<AssistantAvatarButton> {
         child: Semantics(
           button: true,
           label: '和${widget.assistantName}打招呼',
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: _tap,
-              child: SizedBox.square(
-                dimension: math.max(44.0, widget.size),
-                child: Center(
-                  child: RepaintBoundary(
-                    child: ValueListenableBuilder<ui.Image?>(
-                      valueListenable: _image,
-                      child: AssistantAvatar(size: widget.size),
-                      builder: (_, image, avatar) => image == null
-                          ? avatar!
-                          : IgnorePointer(
-                              child: RawImage(
-                                key: const ValueKey('assistant-avatar-frame'),
-                                image: image,
-                                width: widget.size,
-                                height: widget.size,
-                                fit: BoxFit.contain,
+          child: AppPressFeedback(
+            shape: const CircleBorder(),
+            tintSize: Size.square(widget.size),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                highlightColor: Colors.transparent,
+                onTap: _tap,
+                child: SizedBox.square(
+                  dimension: math.max(44.0, widget.size),
+                  child: Center(
+                    child: RepaintBoundary(
+                      child: ValueListenableBuilder<ui.Image?>(
+                        valueListenable: _image,
+                        child: AssistantAvatar(size: widget.size),
+                        builder: (_, image, avatar) => image == null
+                            ? avatar!
+                            : IgnorePointer(
+                                child: RawImage(
+                                  key: const ValueKey('assistant-avatar-frame'),
+                                  image: image,
+                                  width: widget.size,
+                                  height: widget.size,
+                                  fit: BoxFit.contain,
+                                ),
                               ),
                             ),
                     ),

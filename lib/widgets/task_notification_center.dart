@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'shared/app_bottom_sheet.dart';
+import 'shared/app_press_feedback.dart';
 
 const _allNotificationsLabel = '全部通知';
 
@@ -184,42 +185,47 @@ class _TaskNotificationRow extends StatelessWidget {
     return MergeSemantics(
       child: Semantics(
         button: true,
-        child: InkWell(
-          onTap: () {
-            if (ModalRoute.isCurrentOf(context) == true) {
-              Navigator.pop(context, item);
-            }
-          },
-          borderRadius: BorderRadius.circular(colors.core.radius.md),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Padding(
-              padding:
-                  EdgeInsets.symmetric(horizontal: gap.sm, vertical: gap.sm),
-              child: Row(
-                children: [
-                  Expanded(child: TaskNotificationContent(item: item)),
-                  SizedBox(width: gap.sm),
-                  if (item.unread) ...[
-                    Semantics(
-                      label: '未读',
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: colors.actionInk,
-                          shape: BoxShape.circle,
+        child: AppPressFeedback(
+            pressedScale: 1,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(colors.core.radius.md)),
+            child: InkWell(
+              highlightColor: Colors.transparent,
+              onTap: () {
+                if (ModalRoute.isCurrentOf(context) == true) {
+                  Navigator.pop(context, item);
+                }
+              },
+              borderRadius: BorderRadius.circular(colors.core.radius.md),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: gap.sm, vertical: gap.sm),
+                  child: Row(
+                    children: [
+                      Expanded(child: TaskNotificationContent(item: item)),
+                      SizedBox(width: gap.sm),
+                      if (item.unread) ...[
+                        Semantics(
+                          label: '未读',
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.actionInk,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const SizedBox.square(dimension: 6),
+                          ),
                         ),
-                        child: const SizedBox.square(dimension: 6),
-                      ),
-                    ),
-                    SizedBox(width: gap.xs),
-                  ],
-                  Icon(Icons.chevron_right_rounded,
-                      size: 18, color: colors.secondaryText),
-                ],
+                        SizedBox(width: gap.xs),
+                      ],
+                      Icon(Icons.chevron_right_rounded,
+                          size: 18, color: colors.secondaryText),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
+            )),
       ),
     );
   }

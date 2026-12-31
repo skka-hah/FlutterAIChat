@@ -422,7 +422,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                           ),
                   ),
                 for (final hit in hits)
-                  ListTile(
+                  _InklessListTile(
                     key: ValueKey('history-hit-${hit.messageId}'),
                     contentPadding:
                         EdgeInsets.symmetric(horizontal: spacing.md),
@@ -553,33 +553,38 @@ class _AssistantDrawerEntry extends StatelessWidget {
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final border = BorderRadius.circular(spec.core.radius.lg);
-    return Material(
-      color: selected ? spec.userBubbleSurface : Colors.transparent,
-      borderRadius: border,
-      animationDuration: context.motionDuration(spec.core.motion.quick),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        child: InkWell(
-          key: const ValueKey('drawer-assistant-home'),
-          borderRadius: border,
-          onTap: onOpen,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 46),
-            child: Padding(
-              padding:
-                  EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
-              child: Row(spacing: gap.sm, children: [
-                const AssistantAvatar(size: 28),
-                Expanded(
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.uiType(15, weight: FontWeight.w600),
+    return AppPressFeedback(
+      pressedScale: 1,
+      shape: RoundedRectangleBorder(borderRadius: border),
+      child: Material(
+        color: selected ? spec.userBubbleSurface : Colors.transparent,
+        borderRadius: border,
+        animationDuration: context.motionDuration(spec.core.motion.quick),
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: InkWell(
+            key: const ValueKey('drawer-assistant-home'),
+            borderRadius: border,
+            highlightColor: Colors.transparent,
+            onTap: onOpen,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 46),
+              child: Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.xs),
+                child: Row(spacing: gap.sm, children: [
+                  const AssistantAvatar(size: 28),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.uiType(15, weight: FontWeight.w600),
+                    ),
                   ),
-                ),
-              ]),
+                ]),
+              ),
             ),
           ),
         ),
@@ -596,16 +601,17 @@ class _DrawerShortcut extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final foreground = context.appThemeSpec.primaryText;
     return AppPressFeedback(
-      enabled: !MediaQuery.disableAnimationsOf(context),
+      shape: const CircleBorder(),
       child: IconButton(
         tooltip: action.label,
         icon: Icon(action.icon, size: action.size),
-        color: context.appThemeSpec.primaryText,
+        color: foreground,
         style: IconButton.styleFrom(
           minimumSize: const Size.square(AppToolbarButton.extent),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
+        ).copyWith(overlayColor: AppPressFeedback.inklessOverlay(foreground)),
         onPressed: onPressed,
       ),
     );
@@ -645,76 +651,88 @@ class _DrawerGroupTile extends ConsumerWidget {
     final paused = id != null &&
         ref.watch(canPauseMemoryProvider) &&
         ref.watch(memoryPausedProvider(id));
+    final radius = BorderRadius.circular(colors.core.radius.lg);
     return Padding(
       padding: EdgeInsets.symmetric(vertical: spacing.xxs / 2),
-      child: Material(
-        borderRadius: BorderRadius.circular(colors.core.radius.lg),
-        animationDuration: context.motionDuration(colors.core.motion.quick),
-        color: isSelected ? colors.userBubbleSurface : Colors.transparent,
-        child: ListTile(
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(colors.core.radius.lg)),
-          contentPadding: EdgeInsets.only(left: spacing.md, right: spacing.xxs),
-          selected: isSelected,
-          selectedTileColor: Colors.transparent,
-          horizontalTitleGap: spacing.xxs,
-          minVerticalPadding: spacing.sm,
-          trailing: onLongPress == null
-              ? null
-              : Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (id != null && !compact) _Activity(groupId: id),
-                  AppToolbarButton(
-                    buttonKey: ValueKey('drawer-actions-$id'),
-                    tooltip: '管理对话',
-                    secondary: true,
-                    icon: Icons.more_horiz_rounded,
-                    onPressed: onLongPress,
-                  ),
-                ]),
-          title: Text(
-            title,
-            style: context.uiType(15,
-                weight: isSelected ? FontWeight.w600 : FontWeight.w400),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Padding(
-            padding: EdgeInsets.only(top: spacing.xxs),
-            child: Wrap(
-              spacing: spacing.xs,
-              runSpacing: spacing.xxs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (placement == ChatPlacement.pinned)
-                  Icon(Icons.push_pin_rounded,
-                      semanticLabel: '已置顶',
-                      size: 14,
-                      color: colors.secondaryText),
-                if (placement == ChatPlacement.archived)
-                  Icon(Icons.archive_outlined,
-                      semanticLabel: '已归档',
-                      size: 15,
-                      color: colors.secondaryText),
-                if (paused)
-                  Tooltip(
-                    message: '自动记忆已暂停',
-                    child: Icon(Icons.pause_circle_outline_rounded,
-                        size: 15, color: colors.secondaryText),
-                  ),
-                Text(subtitle,
-                    style: context.uiType(12, color: colors.secondaryText)),
-                if (id != null && compact) _Activity(groupId: id),
-                if (providerLabel != null)
-                  Text(providerLabel!,
-                      style: context.uiType(12,
-                          color: colors.secondaryText,
-                          weight: FontWeight.w600)),
-              ],
+      child: AppPressFeedback(
+        enabled: enabled && (onTap != null || onLongPress != null),
+        pressedScale: 1,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        child: Material(
+          borderRadius: radius,
+          animationDuration: context.motionDuration(colors.core.motion.quick),
+          color: isSelected ? colors.userBubbleSurface : Colors.transparent,
+          // The row tint above replaces the delayed list ink.
+          child: Theme(
+            data:
+                Theme.of(context).copyWith(highlightColor: Colors.transparent),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(colors.core.radius.lg)),
+              contentPadding:
+                  EdgeInsets.only(left: spacing.md, right: spacing.xxs),
+              selected: isSelected,
+              selectedTileColor: Colors.transparent,
+              horizontalTitleGap: spacing.xxs,
+              minVerticalPadding: spacing.sm,
+              trailing: onLongPress == null
+                  ? null
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (id != null && !compact) _Activity(groupId: id),
+                      AppToolbarButton(
+                        buttonKey: ValueKey('drawer-actions-$id'),
+                        tooltip: '管理对话',
+                        secondary: true,
+                        icon: Icons.more_horiz_rounded,
+                        onPressed: onLongPress,
+                      ),
+                    ]),
+              title: Text(
+                title,
+                style: context.uiType(15,
+                    weight: isSelected ? FontWeight.w600 : FontWeight.w400),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Padding(
+                padding: EdgeInsets.only(top: spacing.xxs),
+                child: Wrap(
+                  spacing: spacing.xs,
+                  runSpacing: spacing.xxs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (placement == ChatPlacement.pinned)
+                      Icon(Icons.push_pin_rounded,
+                          semanticLabel: '已置顶',
+                          size: 14,
+                          color: colors.secondaryText),
+                    if (placement == ChatPlacement.archived)
+                      Icon(Icons.archive_outlined,
+                          semanticLabel: '已归档',
+                          size: 15,
+                          color: colors.secondaryText),
+                    if (paused)
+                      Tooltip(
+                        message: '自动记忆已暂停',
+                        child: Icon(Icons.pause_circle_outline_rounded,
+                            size: 15, color: colors.secondaryText),
+                      ),
+                    Text(subtitle,
+                        style: context.uiType(12, color: colors.secondaryText)),
+                    if (id != null && compact) _Activity(groupId: id),
+                    if (providerLabel != null)
+                      Text(providerLabel!,
+                          style: context.uiType(12,
+                              color: colors.secondaryText,
+                              weight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+              enabled: enabled,
+              onTap: onTap,
+              onLongPress: onLongPress,
             ),
           ),
-          enabled: enabled,
-          onTap: onTap,
-          onLongPress: onLongPress,
         ),
       ),
     );
@@ -872,4 +890,36 @@ class _Activity extends ConsumerWidget {
         ),
     ]);
   }
+}
+
+/// A list row whose press tint comes from [AppPressFeedback] at pointer down
+/// instead of the delayed list ink.
+class _InklessListTile extends StatelessWidget {
+  const _InklessListTile({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.contentPadding,
+    this.onTap,
+  });
+
+  final Widget title;
+  final Widget? subtitle;
+  final EdgeInsetsGeometry? contentPadding;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => AppPressFeedback(
+        enabled: onTap != null,
+        pressedScale: 1,
+        child: Theme(
+          data: Theme.of(context).copyWith(highlightColor: Colors.transparent),
+          child: ListTile(
+            contentPadding: contentPadding,
+            title: title,
+            subtitle: subtitle,
+            onTap: onTap,
+          ),
+        ),
+      );
 }

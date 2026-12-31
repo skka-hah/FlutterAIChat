@@ -7,6 +7,7 @@ import 'animations/action_mark.dart';
 import 'chat_document_attachment.dart';
 import 'chat_attachment_image_content.dart';
 import 'chat_attachment_image_preview_dialog.dart';
+import 'shared/app_press_feedback.dart';
 
 /// A single row of draft photos and documents. Long press to change the order.
 class ChatInputAttachmentStrip extends StatelessWidget {
@@ -175,16 +176,23 @@ class ChatInputAttachmentStrip extends StatelessWidget {
                     glyph: ActionGlyph.process, running: true, size: 20),
               ),
             ),
-          Material(
-            type: MaterialType.transparency,
-            child: Semantics(
-              button: true,
-              label: '查看第 $photoNumber 张图片',
-              child: InkWell(
-                key: ValueKey('chat-input-attachment-preview-${item.localId}'),
-                focusColor: spec.workflowRunning.withValues(alpha: .28),
-                onTap: () => showChatAttachmentImagePreview(context, photos,
-                    index: photoNumber - 1, origin: 'draft'),
+          AppPressFeedback(
+            pressedScale: 1,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(spec.core.radius.md)),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Semantics(
+                button: true,
+                label: '查看第 $photoNumber 张图片',
+                child: InkWell(
+                  key:
+                      ValueKey('chat-input-attachment-preview-${item.localId}'),
+                  highlightColor: Colors.transparent,
+                  focusColor: spec.workflowRunning.withValues(alpha: .28),
+                  onTap: () => showChatAttachmentImagePreview(context, photos,
+                      index: photoNumber - 1, origin: 'draft'),
+                ),
               ),
             ),
           ),

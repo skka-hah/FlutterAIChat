@@ -286,6 +286,7 @@ class _SuggestionChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = Theme.of(context).extension<AppThemeSpec>()!;
     return AppPressFeedback(
+      shape: const StadiumBorder(),
       child: TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(
@@ -297,7 +298,8 @@ class _SuggestionChip extends StatelessWidget {
           visualDensity: VisualDensity.standard,
           tapTargetSize: MaterialTapTargetSize.padded,
           padding: EdgeInsets.symmetric(horizontal: spec.core.spacing.md),
-        ),
+        ).copyWith(
+            overlayColor: AppPressFeedback.inklessOverlay(spec.primaryText)),
         child: Text(label),
       ),
     );

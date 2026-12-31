@@ -27,6 +27,7 @@ import 'chat_document_attachment.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_chat_icons.dart';
 import 'shared/app_menu.dart';
+import 'shared/app_press_feedback.dart';
 
 /// Open the current conversation's outputs and uploads without changing chats.
 Future<void> showConversationFiles(BuildContext context, int groupId) =>
@@ -313,39 +314,45 @@ class _FileRowState extends ConsumerState<_FileRow> {
         padding: EdgeInsetsDirectional.only(end: gap.xs),
         child: Row(children: [
           Expanded(
-              child: InkWell(
-            onTap: working == null ? () => _run(_Action.open) : null,
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                  gap.lg, gap.sm, gap.xs, gap.sm),
-              child: Row(children: [
-                leading,
-                SizedBox(width: gap.md),
-                Expanded(
-                    child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(file.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.uiType(15, weight: FontWeight.w500)),
-                    SizedBox(height: gap.xxs),
-                    Semantics(
-                      liveRegion: working != null || _feedback != null,
-                      child: Text(subtitle,
-                          style: context.uiType(12, color: spec.secondaryText)),
+              child: AppPressFeedback(
+                  pressedScale: 1,
+                  enabled: working == null,
+                  child: InkWell(
+                    highlightColor: Colors.transparent,
+                    onTap: working == null ? () => _run(_Action.open) : null,
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.fromSTEB(
+                          gap.lg, gap.sm, gap.xs, gap.sm),
+                      child: Row(children: [
+                        leading,
+                        SizedBox(width: gap.md),
+                        Expanded(
+                            child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(file.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiType(15,
+                                    weight: FontWeight.w500)),
+                            SizedBox(height: gap.xxs),
+                            Semantics(
+                              liveRegion: working != null || _feedback != null,
+                              child: Text(subtitle,
+                                  style: context.uiType(12,
+                                      color: spec.secondaryText)),
+                            ),
+                          ],
+                        )),
+                        if (file.isExtract)
+                          SizedBox.square(
+                              dimension: 44,
+                              child: Icon(CupertinoIcons.chevron_right,
+                                  color: spec.secondaryText, size: 15)),
+                      ]),
                     ),
-                  ],
-                )),
-                if (file.isExtract)
-                  SizedBox.square(
-                      dimension: 44,
-                      child: Icon(CupertinoIcons.chevron_right,
-                          color: spec.secondaryText, size: 15)),
-              ]),
-            ),
-          )),
+                  ))),
           if (!file.isExtract)
             SizedBox.square(dimension: 44, child: _action(context, working)),
         ]),

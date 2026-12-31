@@ -9,6 +9,7 @@ import 'shared/app_alert.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_empty.dart';
 import 'shared/app_status_indicator.dart';
+import 'shared/app_press_feedback.dart';
 
 /// Displays current assistant tasks and returns the chosen saved task ID.
 Future<int?> showAssistantTasksPanel(BuildContext context) =>
@@ -128,36 +129,43 @@ class AssistantTaskRow extends StatelessWidget {
       child: Semantics(
         button: onTap != null,
         hint: onTap == null ? null : '打开任务对话',
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(spec.core.radius.md),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Padding(
-              padding:
-                  EdgeInsets.symmetric(horizontal: gap.md, vertical: gap.sm),
-              child: Row(spacing: gap.sm, children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: gap.xxs,
-                    children: [
-                      Text(title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiType(15, weight: FontWeight.w600)),
-                      AppStatusIndicator(phase: phase, label: label),
-                    ],
-                  ),
+        child: AppPressFeedback(
+            pressedScale: 1,
+            enabled: onTap != null,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(spec.core.radius.md)),
+            child: InkWell(
+              highlightColor: Colors.transparent,
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(spec.core.radius.md),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: gap.md, vertical: gap.sm),
+                  child: Row(spacing: gap.sm, children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: gap.xxs,
+                        children: [
+                          Text(title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  context.uiType(15, weight: FontWeight.w600)),
+                          AppStatusIndicator(phase: phase, label: label),
+                        ],
+                      ),
+                    ),
+                    if (onTap != null)
+                      Icon(Icons.chevron_right_rounded,
+                          size: 18, color: spec.secondaryText),
+                  ]),
                 ),
-                if (onTap != null)
-                  Icon(Icons.chevron_right_rounded,
-                      size: 18, color: spec.secondaryText),
-              ]),
-            ),
-          ),
-        ),
+              ),
+            )),
       ),
     );
   }

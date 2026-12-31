@@ -36,19 +36,25 @@ class ComposerPrimaryButton extends StatelessWidget {
       message: tooltip ?? primary.label,
       child: AppPressFeedback(
         enabled: enabled,
+        shape: const CircleBorder(),
+        tintSize: const Size.square(36),
+        tintColor: colors.semantic.text.inverse,
         child: SizedBox.square(
           dimension: 44,
           child: FilledButton(
             key: const ValueKey('chat-input-send-button'),
             style: FilledButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size.square(36),
-                tapTargetSize: MaterialTapTargetSize.padded,
-                shape: const CircleBorder(),
-                backgroundColor: Colors.transparent,
-                disabledBackgroundColor: Colors.transparent,
-                elevation: 0,
-                foregroundColor: colors.semantic.text.inverse),
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size.square(36),
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    shape: const CircleBorder(),
+                    backgroundColor: Colors.transparent,
+                    disabledBackgroundColor: Colors.transparent,
+                    elevation: 0,
+                    foregroundColor: colors.semantic.text.inverse)
+                .copyWith(
+                    overlayColor: AppPressFeedback.inklessOverlay(
+                        colors.semantic.text.inverse)),
             onPressed: onPressed,
             child: AnimatedContainer(
               duration: duration,

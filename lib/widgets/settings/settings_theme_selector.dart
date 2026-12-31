@@ -103,31 +103,35 @@ class _ThemeOption extends StatelessWidget {
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: InkWell(
-              key: ValueKey('theme-option-${theme.id}'),
-              onTap: onTap,
-              borderRadius: radius,
-              child: Padding(
-                padding: EdgeInsets.all(gap.md),
-                child: Column(
-                  children: [
-                    ExcludeSemantics(child: _MiniConversation(theme)),
-                    SizedBox(height: gap.sm),
-                    Row(children: [
-                      Expanded(
-                        child: Text(theme.displayName,
-                            style: context.uiType(14,
-                                color: theme.primaryText,
-                                weight: FontWeight.w500)),
-                      ),
-                      if (selected)
-                        Icon(Icons.check_circle_rounded,
-                            color: theme.workflowRunning, size: 17),
-                    ]),
-                  ],
-                ),
-              ),
-            ),
+            child: AppPressFeedback(
+                pressedScale: 1,
+                shape: RoundedRectangleBorder(borderRadius: radius),
+                child: InkWell(
+                  highlightColor: Colors.transparent,
+                  key: ValueKey('theme-option-${theme.id}'),
+                  onTap: onTap,
+                  borderRadius: radius,
+                  child: Padding(
+                    padding: EdgeInsets.all(gap.md),
+                    child: Column(
+                      children: [
+                        ExcludeSemantics(child: _MiniConversation(theme)),
+                        SizedBox(height: gap.sm),
+                        Row(children: [
+                          Expanded(
+                            child: Text(theme.displayName,
+                                style: context.uiType(14,
+                                    color: theme.primaryText,
+                                    weight: FontWeight.w500)),
+                          ),
+                          if (selected)
+                            Icon(Icons.check_circle_rounded,
+                                color: theme.workflowRunning, size: 17),
+                        ]),
+                      ],
+                    ),
+                  ),
+                )),
           ),
         ),
       ),
