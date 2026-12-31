@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from audit_android import check_bundle, check_dependencies, check_flutter_inputs
+from audit_android import build_evidence, check_bundle, check_dependencies, check_flutter_inputs
 from android_policy import (FLUTTER, POLICY, REQUIRED_FLUTTER_ASSETS, Product, check_contents,
                             check_manifest, check_names, check_payload, xmltree)
 
@@ -124,6 +124,19 @@ class AndroidPolicyTests(unittest.TestCase):
         for dependency in ('project :integration_test', 'example.host:engine:1', 'io.flutter:nodejs:2'):
             with self.subTest(dependency=dependency), self.assertRaises(ValueError):
                 check_dependencies(dependencies + [dependency], Product('standardRelease'))
+
+    def test_build_evidence_forwards_target_platform_for_single_abi_audits(self):
+        dependencies = ['io.flutter:flutter_embedding_release:1.0', POLICY['standardScheduling']['dependency']]
+        dependencies.extend('project :' + plugin for plugin in POLICY['plugins'])
+        payload_json = 'AUDIT_JSON=' + '{"dependencies": ' + str(dependencies).replace("'", '"') + ', "classpath": ""}\n'
+        root = Path.cwd()
+        with patch('audit_android.Path.read_text', side_effect=[
+            f'{root}/lib/main.dart',
+            'com.skka.ai_chat.MainActivity -> a.b:',
+        ]), patch('audit_android.subprocess.check_output', return_value=payload_json) as run_gradle:
+            build_evidence(Product('preview'), expected_abis={'arm64-v8a'})
+        cmd = run_gradle.call_args.args[0]
+        self.assertIn('-Ptarget-platform=android-arm64', cmd)
 
     def test_only_standard_has_the_exact_workmanager_runtime_and_components(self):
         standard = Product('standardRelease')

@@ -122,15 +122,26 @@ def check_dependencies(dependencies, product):
             raise ValueError('Unexpected Android runtime dependency')
 
 
-def build_evidence(product):
+ABI_TO_TARGET_PLATFORM = {
+    'arm64-v8a': 'android-arm64',
+    'armeabi-v7a': 'android-arm',
+    'x86_64': 'android-x64',
+}
+
+
+def build_evidence(product, *, expected_abis=None):
     """Read AGP's graph for this variant, with no app compilation or network resolution."""
     depfile = Path('build/app/intermediates/flutter') / product.variant / 'flutter_build.d'
     check_flutter_inputs(product, depfile.read_text())
-    output = subprocess.check_output([
+    command = [
         'android/gradlew', '-q', '--offline', '-p', 'android',
         '-I', HERE / 'android_audit.init.gradle', ':app:productAudit',
         '-Ptarget=' + TARGETS[product.product]['target'], '-PauditVariant=' + product.variant,
-    ], text=True)
+    ]
+    if expected_abis:
+        platforms = ','.join(ABI_TO_TARGET_PLATFORM[abi] for abi in sorted(expected_abis))
+        command.append('-Ptarget-platform=' + platforms)
+    output = subprocess.check_output(command, text=True)
     result, = [line.removeprefix('AUDIT_JSON=') for line in output.splitlines()
                if line.startswith('AUDIT_JSON=')]
     facts = json.loads(result)
@@ -216,7 +227,7 @@ def audit(product, path=None, *, source=True, expected_abis=None, report_out=Non
             expected_abis=expected_abis,
         )
     if source:
-        facts = build_evidence(product)
+        facts = build_evidence(product, expected_abis=expected_abis)
         report['dependencies'] = facts['dependencies']
     if product.rules.get('bundle'):
         report.update(check_bundle(path, product, tools, facts['classpath']))
