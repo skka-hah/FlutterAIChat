@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import 'diagnostics/axiom_ingest.dart';
 import 'diagnostics/diagnostic_upload.dart';
 import 'log_file_sink_base.dart';
-import 'serial_operations.dart';
 
 class NativeLogFileSink implements LogFileSink {
   NativeLogFileSink({
@@ -20,7 +21,12 @@ class NativeLogFileSink implements LogFileSink {
 
   /// Rotate once, keeping at most two files in the private log directory.
   final int maxBytes;
-  final _writes = SerialOperations();
+  final List<_PendingLogWrite> _pending = <_PendingLogWrite>[];
+  bool _draining = false;
+  int _writeCallCount = 0;
+
+  @visibleForTesting
+  int get debugWriteCallCount => _writeCallCount;
 
   @override
   Future<DiagnosticUpload?> openDiagnosticUpload() async {
@@ -42,24 +48,82 @@ class NativeLogFileSink implements LogFileSink {
 
   @override
   Future<void> writeLine(String line) {
-    return _writes.run(() async {
-      var bytes = utf8.encode('$line\n');
-      if (bytes.length > maxBytes) {
-        bytes = utf8.encode('[oversized local log omitted]\n');
+    var bytes = utf8.encode('$line\n');
+    if (bytes.length > maxBytes) {
+      bytes = utf8.encode('[oversized local log omitted]\n');
+    }
+    final entry = _PendingLogWrite(bytes);
+    _pending.add(entry);
+    if (!_draining) {
+      _draining = true;
+      unawaited(_drain());
+    }
+    return entry.completer.future;
+  }
+
+  Future<void> _drain() async {
+    try {
+      while (_pending.isNotEmpty) {
+        final batch = List<_PendingLogWrite>.of(_pending);
+        _pending.clear();
+        try {
+          await _flushBatch(batch);
+        } catch (_) {
+          // A full disk or missing directory must neither break the app nor
+          // poison subsequent writes.
+        } finally {
+          for (final entry in batch) {
+            if (!entry.completer.isCompleted) {
+              entry.completer.complete();
+            }
+          }
+        }
       }
-      if (await file.exists() &&
-          await file.length() + bytes.length > maxBytes) {
-        await file.rename('${file.path}.1');
+    } finally {
+      _draining = false;
+      if (_pending.isNotEmpty) {
+        _draining = true;
+        unawaited(_drain());
       }
+    }
+  }
+
+  Future<void> _flushBatch(List<_PendingLogWrite> batch) async {
+    var currentSize = await file.exists() ? await file.length() : 0;
+    final buffer = BytesBuilder(copy: false);
+
+    Future<void> writeBuffer() async {
+      if (buffer.isEmpty) return;
+      final chunk = buffer.takeBytes();
+      _writeCallCount += 1;
       await file.writeAsBytes(
-        bytes,
+        chunk,
         mode: FileMode.append,
         flush: true,
       );
-    }).catchError((Object _) {
-      // A full disk must neither break the app nor poison subsequent writes.
-    });
+      currentSize += chunk.length;
+    }
+
+    for (final entry in batch) {
+      final nextLength = entry.bytes.length;
+      if (currentSize + buffer.length + nextLength > maxBytes) {
+        await writeBuffer();
+        if (currentSize > 0 && await file.exists()) {
+          await file.rename('${file.path}.1');
+        }
+        currentSize = 0;
+      }
+      buffer.add(entry.bytes);
+    }
+    await writeBuffer();
   }
+}
+
+class _PendingLogWrite {
+  _PendingLogWrite(this.bytes);
+
+  final List<int> bytes;
+  final Completer<void> completer = Completer<void>();
 }
 
 Future<LogFileSink?> createPlatformLogFileSink() async {
