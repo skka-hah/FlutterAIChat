@@ -186,70 +186,111 @@ class _CodeStrokes extends CustomPainter {
   final Animation<double> motion;
   final Color accent;
   final Color ink;
+
+  // Original abstract handwriting. Each row repeats after a scroll so that
+  // the last frame and next cycle share the same geometry.
+  Path _line() {
+    final path = Path()..moveTo(0, 0);
+    for (var i = 0; i < 12; i++) {
+      final x = i * 11.0;
+      final rise = i % 3 == 0 ? 7.0 : 4.0;
+      path.cubicTo(x + 3, -rise, x + 7, -rise - 1, x + 5, 1);
+      path.cubicTo(x + 3, 6, x + 8, 2, x + 11, 0);
+    }
+    return path;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    // Two existing lines scroll upward as a new token sequence is typed.
-    // The final frame becomes the next cycle's first frame without a reset flash.
     final t = motion.value;
-    final write = (t / .76).clamp(0.0, 1.0);
-    final scroll =
-        Curves.easeInOutCubic.transform(((t - .76) / .24).clamp(0.0, 1.0));
-    const lineHeight = 25.0;
-    final width = math.min(size.width - 42, 250.0);
-    final pen = Paint()
+    // Two brisk lines per ambient cycle, with an airborne return between them.
+    final first = t < .43;
+    final returning = t >= .43 && t < .52;
+    final second = t >= .52 && t < .92;
+    final writeA = Curves.easeInOutSine.transform((t / .43).clamp(0.0, 1.0));
+    final writeB =
+        Curves.easeInOutSine.transform(((t - .52) / .40).clamp(0.0, 1.0));
+    final reset =
+        Curves.easeInOutCubic.transform(((t - .92) / .08).clamp(0.0, 1.0));
+    final path = _line();
+    final metric = path.computeMetrics().first;
+    const step = 19.0;
+    final left = (size.width - 168) / 2;
+    final base = 40.0 - step * 2 * reset;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 5;
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.35;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    canvas.translate(0, -lineHeight * scroll);
-    // Syntax-like tokens are abstract strokes, never fabricated source text.
-    const lengths = [.14, .25, .12, .19];
-    for (var row = 0; row < 4; row++) {
-      final y = 10 + row * lineHeight;
-      final opacity = row == 0
-          ? 1 - scroll
-          : row == 3
-              ? scroll
-              : 1.0;
-      final typed = row < 2
+    canvas.translate(left, 0);
+    // Old ink stays quiet; the active pen carries the emphasis.
+    for (var row = -2; row <= 1; row++) {
+      final y = base + row * step;
+      final progress = row < 0
           ? 1.0
-          : row == 2
-              ? write
-              : 0.0;
-      final indent = row % 2 == 0 ? 0.0 : 14.0;
-      var x = 22.0 + indent;
-      // A small gutter and bracket shape give the illustration an editor rhythm.
-      pen.color = ink.withValues(alpha: .22 * opacity);
-      canvas.drawLine(Offset(2, y), Offset(6, y), pen..strokeWidth = 2);
-      pen.strokeWidth = 5;
-      for (var token = 0; token < lengths.length; token++) {
-        final length = width * lengths[(token + row) % lengths.length];
-        final part = (typed * 4 - token).clamp(0.0, 1.0);
-        if (part > 0) {
-          pen.color = (token == 0 || token == 3 ? accent : ink).withValues(
-              alpha: (token == 0 || token == 3 ? .82 : .44) * opacity);
-          canvas.drawLine(Offset(x, y), Offset(x + length * part, y), pen);
-        }
-        if (row == 2 &&
-            typed < 1 &&
-            typed * 4 >= token &&
-            typed * 4 < token + 1) {
-          final cursor = x + length * part + 6;
-          canvas.drawRRect(
-              RRect.fromRectAndRadius(Rect.fromLTWH(cursor, y - 7, 3, 14),
-                  const Radius.circular(1)),
-              Paint()..color = accent);
-          // A local highlight follows the insertion point, not the whole card.
-          canvas.drawCircle(Offset(cursor + 1.5, y), 9,
-              Paint()..color = accent.withValues(alpha: .08));
-        }
-        x += length + 9;
-      }
-      if (row == 2 && typed == 1) {
-        canvas.drawRect(Rect.fromLTWH(x - 2, y - 7, 3, 14),
-            Paint()..color = accent.withValues(alpha: 1 - scroll));
-      }
+          : row == 0
+              ? writeA
+              : writeB;
+      if (progress == 0) continue;
+      final opacity = ((y + 5) / 64).clamp(0.0, .64);
+      stroke.color = ink.withValues(alpha: opacity);
+      canvas.save();
+      canvas.translate(0, y);
+      canvas.drawPath(metric.extractPath(0, metric.length * progress), stroke);
+      canvas.restore();
     }
+
+    Offset tip;
+    var lift = 0.0;
+    var angle = .48;
+    if (first || second) {
+      final progress = first ? writeA : writeB;
+      final tangent = metric.getTangentForOffset(metric.length * progress)!;
+      tip = tangent.position + Offset(0, base + (first ? 0 : step));
+      // Small wrist turns follow the actual nib motion, never random shaking.
+      angle += math.sin(progress * math.pi * 24) * .10;
+    } else if (returning) {
+      final q = Curves.easeInOutCubic.transform((t - .43) / .09);
+      lift = math.sin(q * math.pi);
+      tip = Offset(132 * (1 - q), base + step * q - 12 * lift);
+      angle -= lift * .25;
+    } else {
+      final q = reset;
+      lift = math.sin(q * math.pi);
+      tip = Offset(132 * (1 - q), base + step + step * q - 12 * lift);
+      angle -= lift * .25;
+    }
+    // A short fine nib keeps the illustration light and legible at chat size.
+    canvas.save();
+    canvas.translate(tip.dx, tip.dy);
+    canvas.rotate(angle);
+    final body = Paint()..color = accent;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(-2.8, -30, 5.6, 23),
+            const Radius.circular(1.6)),
+        body);
+    canvas.drawPath(
+        Path()
+          ..moveTo(-2.8, -7)
+          ..lineTo(2.8, -7)
+          ..lineTo(0, 0)
+          ..close(),
+        Paint()..color = ink.withValues(alpha: .9));
+    canvas.drawLine(
+        const Offset(-1, -26),
+        const Offset(-1, -10),
+        Paint()
+          ..color = ink.withValues(alpha: .25)
+          ..strokeWidth = .7);
+    canvas.drawLine(
+        const Offset(-2.5, -8),
+        const Offset(2.5, -8),
+        Paint()
+          ..color = ink.withValues(alpha: .5)
+          ..strokeWidth = 1);
+    canvas.restore();
     canvas.restore();
   }
 
