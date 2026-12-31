@@ -26,6 +26,7 @@ import 'handlers/generate_image_tool_handler.dart';
 import 'handlers/glob_tool_handler.dart';
 import 'handlers/grep_tool_handler.dart';
 import 'handlers/image_search_tool_handler.dart';
+import 'handlers/inspect_application_tool_handler.dart';
 import 'handlers/list_calendar_events_tool_handler.dart';
 import 'handlers/ls_tool_handler.dart';
 import 'handlers/read_tool_handler.dart';
@@ -105,6 +106,12 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
       CreateApplicationToolHandler(
         publisher: applicationPublisher,
         availableModules: availableModules,
+      ),
+      InspectApplicationToolHandler(
+        artifactRepository: applicationPublisher.artifactRepository,
+        fileStorageService: applicationPublisher.fileStorageService,
+        availableModules: availableModules,
+        compileReact: applicationPublisher.compileReact,
       ),
     ],
     if (skillRuntimeService != null)

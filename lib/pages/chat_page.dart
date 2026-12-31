@@ -39,6 +39,7 @@ import '../widgets/debug/debug_turn_inspector_sheet.dart';
 import '../widgets/shared/app_bottom_sheet.dart';
 import '../widgets/shared/app_chat_icons.dart';
 import '../widgets/task_notification_banner.dart';
+import '../services/application/application_headless_inspector.dart';
 import '../services/debug/debug_turn_inspector_projection_service.dart';
 import '../providers/streaming_trace_providers.dart';
 
@@ -73,6 +74,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void initState() {
     super.initState();
     _controlsOpacity.addListener(_refreshAssistantAvatarVisibility);
+    ApplicationHeadlessInspector.registerHostOverlay(
+      () => mounted ? Overlay.maybeOf(context) : null,
+    );
     _noticeLifecycle = AppLifecycleListener(onResume: () {
       if (ref.read(isBootstrapReadyProvider)) {
         unawaited(_restoreTaskNotices());
@@ -97,6 +101,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   void dispose() {
+    ApplicationHeadlessInspector.registerHostOverlay(null);
     _noticeLifecycle.dispose();
     _releaseReaderSurface?.call();
     _controlsOpacity.dispose();

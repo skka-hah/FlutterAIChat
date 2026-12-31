@@ -370,6 +370,7 @@ class DiagnosticEvent {
       'create_visualization',
       'create_application__guideline',
       'create_application',
+      'inspect_application',
       'create_reminder',
       'create_calendar_event',
       'share_result',

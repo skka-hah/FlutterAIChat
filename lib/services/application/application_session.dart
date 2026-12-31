@@ -21,6 +21,7 @@ class ApplicationSession {
     required this.perform,
     required this.onStatus,
     this.onError,
+    this.onInspectResult,
   }) : modules = ApplicationCapabilities.declared(modules);
 
   final int groupId;
@@ -34,6 +35,8 @@ class ApplicationSession {
       perform;
   final void Function(String status) onStatus;
   final void Function(ApplicationRuntimeError error)? onError;
+  final void Function(String requestId, Map<String, dynamic> report)?
+      onInspectResult;
 
   /// Per-load secret shared only with the outer host and its reply function.
   final String token = base64Url.encode(_randomBytes());
@@ -76,9 +79,21 @@ class ApplicationSession {
         event == 'threeReady' ||
         event == 'threeFallback') {
       if (event == 'error') {
+        if (raw.length > 2048) return null;
         onError?.call(ApplicationRuntimeError.fromWire(request));
       }
       onStatus(event as String);
+      return null;
+    }
+    if (event == 'inspectResult') {
+      if (raw.length > 65536) return null;
+      final requestId = request['requestId'];
+      final report = request['report'];
+      if (requestId is String &&
+          requestId.isNotEmpty &&
+          report is Map<Object?, Object?>) {
+        onInspectResult?.call(requestId, Map<String, dynamic>.from(report));
+      }
       return null;
     }
     final id = request['id'];

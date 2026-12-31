@@ -51,6 +51,8 @@ String resolveToolDisplayName(String toolName) {
       return '读取应用指南';
     case 'create_application':
       return '创建应用';
+    case 'inspect_application':
+      return '检验应用';
     case 'ask_user_question':
       return '询问用户';
     case 'create_reminder':

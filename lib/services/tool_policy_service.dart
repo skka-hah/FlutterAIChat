@@ -76,6 +76,9 @@ class ToolPolicyService {
         blockedTools.contains('create_application__guideline'),
       'create_application__guideline' =>
         blockedTools.contains('create_application'),
+      'inspect_application' =>
+        blockedTools.contains('create_application') ||
+            blockedTools.contains('create_application__guideline'),
       _ => false,
     };
     if (blockedTools.contains(tool.name) || blockedDependency) {

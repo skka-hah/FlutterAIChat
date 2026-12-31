@@ -8,6 +8,7 @@ import '../artifact/artifact_host_style_builder.dart';
 import '../artifact/artifact_icons.dart';
 import '../artifact/artifact_motion_script.dart';
 import '../artifact/artifact_source_sanitizer.dart';
+import 'application_inspection.dart';
 import 'capabilities.dart';
 
 /// Loads the fixed, packaged React runtime only for an opened React application.
@@ -45,6 +46,8 @@ String buildApplicationDocument({
   String? three,
   ApplicationDisplayMode displayMode = ApplicationDisplayMode.utility,
   ({double top, double right, double bottom, double left})? safeArea,
+  ({double width, double height})? capsuleSize,
+  bool allowAutomation = false,
 }) {
   if (three != null && (three.isEmpty || _unsafeScript.hasMatch(three))) {
     throw const FormatException('Invalid Three.js runtime');
@@ -80,8 +83,12 @@ String buildApplicationDocument({
     '--app-safe-right': _safeAreaPx(safeArea?.right),
     '--app-safe-bottom': _safeAreaPx(safeArea?.bottom),
     '--app-safe-left': _safeAreaPx(safeArea?.left),
-    '--app-capsule-width': isImmersive ? '108px' : '0px',
-    '--app-capsule-height': isImmersive ? '48px' : '0px',
+    '--app-capsule-width': capsuleSize != null
+        ? _safeAreaPx(capsuleSize.width)
+        : (isImmersive ? '108px' : '0px'),
+    '--app-capsule-height': capsuleSize != null
+        ? _safeAreaPx(capsuleSize.height)
+        : (isImmersive ? '48px' : '0px'),
   };
   final style = const ArtifactHostStyleBuilder().buildStyleBlock(hostTheme);
   final displayStyle = displayMode == ApplicationDisplayMode.immersive
@@ -128,6 +135,12 @@ $artifactControlScript
       rootStyle.setProperty('--app-safe-right', px(data.insets.right));
       rootStyle.setProperty('--app-safe-bottom', px(data.insets.bottom));
       rootStyle.setProperty('--app-safe-left', px(data.insets.left));
+      if (typeof data.insets.capsuleWidth === 'number' && Number.isFinite(data.insets.capsuleWidth) && data.insets.capsuleWidth >= 0) {
+        rootStyle.setProperty('--app-capsule-width', px(data.insets.capsuleWidth));
+      }
+      if (typeof data.insets.capsuleHeight === 'number' && Number.isFinite(data.insets.capsuleHeight) && data.insets.capsuleHeight >= 0) {
+        rootStyle.setProperty('--app-capsule-height', px(data.insets.capsuleHeight));
+      }
       return;
     }
     const call = pending.get(data?.id);
@@ -169,6 +182,9 @@ $artifactControlScript
   };
   window.addEventListener('error', e => reportError('error', e.error || e.message, e.lineno, e.colno));
   window.addEventListener('unhandledrejection', e => reportError('unhandledrejection', e.reason, null, null));
+  $applicationConsoleCaptureScript
+  $applicationInspectHandlerScript
+  ${allowAutomation ? applicationInteractHandlerScript : ''}
   $readyScript
 })();
 </script></head><body>$runtime$body</body></html>''';
@@ -183,17 +199,41 @@ $artifactControlScript
   const channel = window.ApplicationBridge;
   const frame = () => document.getElementById('app');
   const session = ${jsonEncode(session)};
+  let pendingInspectId = null;
+  let errorEventCount = 0;
+  ${allowAutomation ? 'let pendingInteractId = null;' : ''}
   window.addEventListener('message', e => {
     if (!frame() || e.source !== frame().contentWindow || e.origin !== 'null') return;
     try {
-      const payload = JSON.stringify({session, request:e.data});
-      if (payload.length > 4500000) {
-        frame().contentWindow.postMessage({id:e.data.id,error:'quota_exceeded'}, '*');
+      const data = e.data;
+      if (data && typeof data === 'object' && typeof data.event === 'string') {
+        if (data.event === 'error') {
+          if (++errorEventCount > 20) return;
+        } else if (data.event === 'inspectResult') {
+          if (!pendingInspectId || data.requestId !== pendingInspectId) return;
+          pendingInspectId = null;
+        } else if (data.event === 'interactResult') {
+          ${allowAutomation ? 'if (!pendingInteractId || data.requestId !== pendingInteractId) return; pendingInteractId = null;' : 'return;'}
+        }
+      }
+      const payload = JSON.stringify({session, request:data});
+      const eventName = data && typeof data === 'object' ? data.event : null;
+      const limit = eventName === 'error'
+        ? 2048
+        : (eventName === 'inspectResult' || eventName === 'interactResult')
+          ? 65536
+          : 4500000;
+      if (payload.length > limit) {
+        if (data && data.id !== undefined) {
+          frame().contentWindow.postMessage({id:data.id,error:'quota_exceeded'}, '*');
+        }
         return;
       }
       channel.postMessage(payload);
     } catch (_) {
-      frame().contentWindow.postMessage({id:e.data?.id,error:'invalid_argument'}, '*');
+      if (e.data && e.data.id !== undefined) {
+        frame().contentWindow.postMessage({id:e.data.id,error:'invalid_argument'}, '*');
+      }
     }
   });
   window.__deliver = (key, json) => {
@@ -202,6 +242,12 @@ $artifactControlScript
   window.__setArtifactSafeArea = (key, insets) => {
     if (session === key) frame()?.contentWindow.postMessage({type:'artifact-safe-area', insets},'*');
   };
+  window.__inspectArtifact = (key, requestId, capsuleRect) => {
+    if (session !== key || typeof requestId !== 'string' || !requestId) return;
+    pendingInspectId = requestId;
+    frame()?.contentWindow.postMessage({type:'artifact-inspect', requestId, capsuleRect}, '*');
+  };
+  ${allowAutomation ? "window.__interactArtifact = (key, requestId, steps, capsuleRect) => { if (session !== key || typeof requestId !== 'string' || !requestId) return; pendingInteractId = requestId; frame()?.contentWindow.postMessage({type:'artifact-interact', requestId, steps, capsuleRect}, '*'); };" : ''}
   ${three == null ? '' : _threeHostScript}
 })();
 </script></head><body><iframe id="app" title="应用" sandbox="allow-scripts"

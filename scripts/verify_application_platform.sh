@@ -28,12 +28,15 @@ run_offline() {
     test/services/application/application_contract_sync_test.dart \
     test/services/application/application_react_compiler_test.dart \
     test/services/application/application_session_test.dart \
+    test/services/application/application_inspection_test.dart \
     test/services/application/application_authoring_progress_parser_test.dart \
     test/services/application/application_lifecycle_test.dart \
     test/services/tool_result_context_projector_test.dart \
     test/tools/handlers/artifact_icon_lookup_test.dart \
     test/tools/handlers/create_application_tools_test.dart \
+    test/tools/handlers/inspect_application_tool_handler_test.dart \
     test/pages/application_page_test.dart \
+    test/widgets/application/draggable_immersive_capsule_test.dart \
     test/widgets/chat_blocks/artifact_block_test.dart \
     test/widgets/chat_blocks/artifact_page_loading_test.dart \
     test/widgets/chat_timeline/answer_application_link_test.dart
@@ -53,9 +56,13 @@ run_offline() {
     lib/tools/handlers/artifact_source_publisher.dart \
     lib/tools/handlers/create_application_guideline_tool_handler.dart \
     lib/tools/handlers/create_application_tool_handler.dart \
+    lib/tools/handlers/inspect_application_tool_handler.dart \
     lib/pages/application_page.dart \
+    lib/widgets/application/draggable_immersive_capsule.dart \
     lib/widgets/chat_blocks/artifact_authoring_loading.dart \
     test/services/application \
+    test/tools/handlers/inspect_application_tool_handler_test.dart \
+    test/widgets/application/draggable_immersive_capsule_test.dart \
     test/perf/application_complex_benchmark_test.dart \
     test/testing/node_react_compiler.dart
 
