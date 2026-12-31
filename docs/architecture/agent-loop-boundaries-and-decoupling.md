@@ -74,6 +74,6 @@ Standard 的[个人助手交办](../superpowers/specs/2026-12-30-personal-assist
 
 - [模型入口边界测试](../../test/scripts/model_execution_boundary_test.dart)在离线回归中检查生产代码的规划入口引用，覆盖业务直接调用和方法引用两种绕过路径。
 - [运行管理测试](../../test/services/agent_run_manager_test.dart) 验证跨会话调度、挂起、恢复和取消。
-- [循环测试](../../test/services/turn_harness_test.dart) 与[工具批次测试](../../test/services/decision_tool_call_executor_test.dart) 验证逐调用结算、授权边界、追加输入和结束条件。
+- [循环测试](../../test/services/turn_harness/) 与[工具批次测试](../../test/services/decision_tool_call_executor_test.dart) 验证逐调用结算、授权边界、追加输入和结束条件。
 - [接续轮测试](../../test/services/turn_harness_auto_compaction_restart_test.dart) 验证压缩后的轮次切换。
 - [模拟集成测试](../../test/services/simulated_turn_projection_integration_test.dart) 优先使用可控的规划与工具结果，连通真实执行、事件处理和投影，协议兼容性单独验证。
